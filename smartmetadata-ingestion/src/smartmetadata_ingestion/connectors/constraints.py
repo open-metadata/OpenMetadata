@@ -21,6 +21,7 @@ but the gap must be visible.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -239,10 +240,16 @@ class DeferredForeignKeys:
     one table's keys per entry, in first-seen table order, and holds
     only what the run itself produced — it is not a cache and never
     outlives the run.
+
+    Thread safety: the metadata table loop may run per-table work in
+    parallel (pin ``topology_runner`` threads), so the store guards its
+    map with a lock. ``deferred_tables`` still reports first-seen
+    order for a sequential run.
     """
 
     def __init__(self) -> None:
         self._by_table: dict[str, list[TableConstraintRecord]] = {}
+        self._lock = threading.Lock()
 
     def hold_foreign_keys(
         self, table_fqn: str, records: list[TableConstraintRecord]
@@ -271,15 +278,17 @@ class DeferredForeignKeys:
                     table_fqn,
                 )
                 continue
-            self._by_table.setdefault(table_fqn, []).append(record)
+            with self._lock:
+                self._by_table.setdefault(table_fqn, []).append(record)
         return kept
 
     def deferred_tables(self) -> list[DeferredTableConstraints]:
         """The held-back keys, one entry per table, in first-seen order."""
-        return [
-            DeferredTableConstraints(table_fqn=fqn, constraints=tuple(group))
-            for fqn, group in self._by_table.items()
-        ]
+        with self._lock:
+            return [
+                DeferredTableConstraints(table_fqn=fqn, constraints=tuple(group))
+                for fqn, group in self._by_table.items()
+            ]
 
     def __bool__(self) -> bool:
         return bool(self._by_table)

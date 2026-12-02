@@ -80,7 +80,6 @@ def _owners(**overrides) -> list[str]:
     config = OwnerConfig(**overrides)
     return resolve_owner_names(
         config,
-        include_owners=True,
         service_name="svc",
         database_name="db",
         schema_name="public",
@@ -88,11 +87,10 @@ def _owners(**overrides) -> list[str]:
     )
 
 
-def test_owner_resolution_returns_empty_without_config_or_flag() -> None:
+def test_owner_resolution_returns_empty_without_config() -> None:
     assert (
         resolve_owner_names(
             None,
-            include_owners=True,
             service_name="svc",
             database_name="db",
             schema_name="public",
@@ -100,16 +98,18 @@ def test_owner_resolution_returns_empty_without_config_or_flag() -> None:
         )
         == []
     )
+    # Pin resolves ownerConfig without any includeOwners gate
+    # (database_service.py:775-785): a configured owner resolves even
+    # though the pipeline's includeOwners default is false.
     assert (
         resolve_owner_names(
             OwnerConfig(default="alice"),
-            include_owners=False,
             service_name="svc",
             database_name="db",
             schema_name="public",
             entity_name="orders",
         )
-        == []
+        == ["alice"]
     )
 
 
@@ -137,7 +137,6 @@ def test_owner_resolution_without_inheritance_checks_only_entity_level() -> None
     assert (
         resolve_owner_names(
             config,
-            include_owners=True,
             service_name="svc",
             database_name="db",
             schema_name="public",
@@ -149,7 +148,6 @@ def test_owner_resolution_without_inheritance_checks_only_entity_level() -> None
     assert (
         resolve_owner_names(
             config,
-            include_owners=True,
             service_name="svc",
             database_name="db",
             schema_name="public",
@@ -168,7 +166,6 @@ def test_owner_resolution_falls_through_table_map_for_procedures() -> None:
     assert (
         resolve_owner_names(
             config,
-            include_owners=True,
             service_name="svc",
             database_name="db",
             schema_name="public",
@@ -184,14 +181,12 @@ def test_owner_names_resolver_binds_one_scope() -> None:
     )
     public = owner_names_resolver(
         config,
-        include_owners=True,
         service_name="svc",
         database_name="db",
         schema_name="public",
     )
     audit = owner_names_resolver(
         config,
-        include_owners=True,
         service_name="svc",
         database_name="db",
         schema_name="audit",

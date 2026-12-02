@@ -15,6 +15,7 @@ Uses official OSS clients: databricks-sql-connector / databricks-sdk.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -27,8 +28,16 @@ from smartmetadata_ingestion.connectors.profile_sql import (
     ProfileOptions,
     SqlProfileReader,
 )
+from smartmetadata_ingestion.connectors.tags import (
+    TagCollector,
+    TagMappingConfig,
+    map_databricks_tag,
+)
 from smartmetadata_ingestion.data_quality.sampling import StaticSampleConfig
 from smartmetadata_ingestion.errors import WorkflowError
+from smartmetadata_ingestion.fqn import build_fqn, quote_name
+
+logger = logging.getLogger(__name__)
 
 _SYSTEM_CATALOGS = frozenset({"system", "samples"})
 _SYSTEM_SCHEMAS = frozenset({"information_schema"})
@@ -78,6 +87,23 @@ class ViewRow:
     schema_name: str
     name: str
     definition: str
+
+
+@dataclass(frozen=True, slots=True)
+class TagRow:
+    """One ``information_schema`` tag row (pin databricks/queries.py:69-92
+    and unitycatalog/queries.py:17-31).
+
+    ``schema_name`` is set for schema/table/column tags, ``table_name``
+    for table/column tags and ``column_name`` only for column tags.
+    """
+
+    catalog_name: str
+    tag_name: str
+    tag_value: str | None
+    schema_name: str | None = None
+    table_name: str | None = None
+    column_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +174,14 @@ class CatalogReader(Protocol):
         self, catalog: str, start_timestamp_ms: int
     ) -> Sequence[tuple[Any, ...]]: ...
 
+    def list_catalog_tags(self, database: str) -> Sequence[TagRow]: ...
+
+    def list_schema_tags(self, database: str) -> Sequence[TagRow]: ...
+
+    def list_table_tags(self, database: str, schema: str) -> Sequence[TagRow]: ...
+
+    def list_column_tags(self, database: str, schema: str) -> Sequence[TagRow]: ...
+
 
 class ProfileReader(Protocol):
     def profile_table(
@@ -178,6 +212,10 @@ class SequenceCatalogReader:
         ddls: Mapping[tuple[str, str, str], str] | None = None,
         changed_tables: Mapping[str, Sequence[tuple[Any, ...]]] | None = None,
         deleted_tables: Mapping[str, Sequence[tuple[Any, ...]]] | None = None,
+        catalog_tags: Sequence[TagRow] = (),
+        schema_tags: Sequence[TagRow] = (),
+        table_tags: Sequence[TagRow] = (),
+        column_tags: Sequence[TagRow] = (),
     ) -> None:
         self._databases = list(databases)
         self._schemas = list(schemas)
@@ -187,6 +225,10 @@ class SequenceCatalogReader:
         self._ddls = dict(ddls or {})
         self._changed_tables = dict(changed_tables or {})
         self._deleted_tables = dict(deleted_tables or {})
+        self._catalog_tags = list(catalog_tags)
+        self._schema_tags = list(schema_tags)
+        self._table_tags = list(table_tags)
+        self._column_tags = list(column_tags)
 
     def list_databases(self) -> Sequence[DatabaseRow]:
         return self._databases
@@ -222,6 +264,26 @@ class SequenceCatalogReader:
         self, catalog: str, start_timestamp_ms: int
     ) -> Sequence[tuple[Any, ...]]:
         return list(self._deleted_tables.get(catalog, ()))
+
+    def list_catalog_tags(self, database: str) -> Sequence[TagRow]:
+        return [row for row in self._catalog_tags if row.catalog_name == database]
+
+    def list_schema_tags(self, database: str) -> Sequence[TagRow]:
+        return [row for row in self._schema_tags if row.catalog_name == database]
+
+    def list_table_tags(self, database: str, schema: str) -> Sequence[TagRow]:
+        return [
+            row
+            for row in self._table_tags
+            if row.catalog_name == database and row.schema_name == schema
+        ]
+
+    def list_column_tags(self, database: str, schema: str) -> Sequence[TagRow]:
+        return [
+            row
+            for row in self._column_tags
+            if row.catalog_name == database and row.schema_name == schema
+        ]
 
     def get_table_ddl(self, database: str, schema: str, table: str) -> str | None:
         return self._ddls.get((database, schema, table))
@@ -499,6 +561,80 @@ class CursorCatalogReader:
             for row in rows
         ]
 
+    def list_catalog_tags(self, database: str) -> Sequence[TagRow]:
+        # Pin DATABRICKS_GET_CATALOGS_TAGS / UNITY_CATALOG_GET_CATALOGS_TAGS:
+        # explicit columns instead of pin's SELECT *.
+        ident = quote_backtick_ident(database)
+        rows = self._fetch(
+            f"SELECT catalog_name, tag_name, tag_value "
+            f"FROM {ident}.information_schema.catalog_tags"
+        )
+        return [
+            TagRow(catalog_name=row[0], tag_name=row[1], tag_value=row[2])
+            for row in rows
+        ]
+
+    def list_schema_tags(self, database: str) -> Sequence[TagRow]:
+        # Pin DATABRICKS_GET_SCHEMA_TAGS / UNITY_CATALOG_GET_ALL_SCHEMA_TAGS:
+        # the whole catalog; the caller keeps its own schema's rows.
+        ident = quote_backtick_ident(database)
+        rows = self._fetch(
+            f"SELECT catalog_name, schema_name, tag_name, tag_value "
+            f"FROM {ident}.information_schema.schema_tags"
+        )
+        return [
+            TagRow(
+                catalog_name=row[0],
+                tag_name=row[2],
+                tag_value=row[3],
+                schema_name=row[1],
+            )
+            for row in rows
+        ]
+
+    def list_table_tags(self, database: str, schema: str) -> Sequence[TagRow]:
+        # Pin UNITY_CATALOG_GET_ALL_TABLE_TAGS filters by schema; pin
+        # DATABRICKS_GET_TABLE_TAGS fetches the whole catalog and filters
+        # in Python — same rows, bound here with a ? parameter.
+        ident = quote_backtick_ident(database)
+        rows = self._fetch(
+            f"SELECT catalog_name, schema_name, table_name, tag_name, tag_value "
+            f"FROM {ident}.information_schema.table_tags WHERE schema_name = ?",
+            (schema,),
+        )
+        return [
+            TagRow(
+                catalog_name=row[0],
+                tag_name=row[3],
+                tag_value=row[4],
+                schema_name=row[1],
+                table_name=row[2],
+            )
+            for row in rows
+        ]
+
+    def list_column_tags(self, database: str, schema: str) -> Sequence[TagRow]:
+        # Pin UNITY_CATALOG_GET_ALL_TABLE_COLUMNS_TAGS, same note as
+        # list_table_tags.
+        ident = quote_backtick_ident(database)
+        rows = self._fetch(
+            f"SELECT catalog_name, schema_name, table_name, column_name, "
+            f"tag_name, tag_value "
+            f"FROM {ident}.information_schema.column_tags WHERE schema_name = ?",
+            (schema,),
+        )
+        return [
+            TagRow(
+                catalog_name=row[0],
+                tag_name=row[4],
+                tag_value=row[5],
+                schema_name=row[1],
+                table_name=row[2],
+                column_name=row[3],
+            )
+            for row in rows
+        ]
+
     def get_table_ddl(self, database: str, schema: str, table: str) -> str | None:
         ident = ".".join(
             quote_backtick_ident(part) for part in (database, schema, table)
@@ -556,6 +692,74 @@ class CursorCatalogReader:
                 return list(cursor.fetchall())
             finally:
                 cursor.close()
+
+
+def collect_catalog_tags(
+    reader: CatalogReader,
+    *,
+    service_name: str,
+    database_name: str,
+    schemas: Sequence[SchemaRow],
+    mapping: TagMappingConfig,
+    include_tags: bool,
+) -> TagCollector | None:
+    """Native tags of one catalog, or None when the includeTags gate
+    is off.
+
+    Shared by the Databricks and Unity Catalog sources (pin
+    ``databricks/metadata.py`` / ``unitycatalog/metadata.py``
+    ``yield_tag``): catalog, schema, table and column tags from the
+    ``information_schema`` tag tables, mapped with pin's
+    ``map_databricks_tag`` (valued tag: classification=name /
+    tag=value; valueless tag: shared valueless classification).
+    Definitions are registered before the entities they label.
+    """
+    if not include_tags:
+        return None
+    try:
+        collector = TagCollector()
+        database_fqn = build_fqn(service_name, database_name)
+        for row in reader.list_catalog_tags(database_name):
+            collector.define(
+                map_databricks_tag(row.tag_name, row.tag_value, mapping),
+                entity_fqn=database_fqn,
+            )
+        schema_tags = reader.list_schema_tags(database_name)
+        for schema in schemas:
+            schema_fqn = build_fqn(service_name, database_name, schema.name)
+            for row in schema_tags:
+                if row.schema_name != schema.name:
+                    continue
+                collector.define(
+                    map_databricks_tag(row.tag_name, row.tag_value, mapping),
+                    entity_fqn=schema_fqn,
+                )
+            for row in reader.list_table_tags(database_name, schema.name):
+                if not row.table_name:
+                    continue
+                collector.define(
+                    map_databricks_tag(row.tag_name, row.tag_value, mapping),
+                    entity_fqn=f"{schema_fqn}.{quote_name(row.table_name)}",
+                )
+            for row in reader.list_column_tags(database_name, schema.name):
+                if not row.table_name or not row.column_name:
+                    continue
+                collector.define(
+                    map_databricks_tag(row.tag_name, row.tag_value, mapping),
+                    entity_fqn=(
+                        f"{schema_fqn}.{quote_name(row.table_name)}"
+                        f".{quote_name(row.column_name)}"
+                    ),
+                )
+    except Exception as exc:
+        # Pin yield_tag tolerates a tag-fetch failure (logs and
+        # continues without tags); a missing information_schema tag
+        # table must not abort the whole scan.
+        logger.warning(
+            "skipping tags for catalog %s: %s", database_name, exc
+        )
+        return None
+    return collector
 
 
 class CursorProfileReader:

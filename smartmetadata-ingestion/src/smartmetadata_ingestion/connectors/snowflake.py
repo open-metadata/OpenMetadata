@@ -10,15 +10,18 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 
 from smartmetadata_ingestion.config import SourceConfig
 from smartmetadata_ingestion.connectors import snowflake_common
 from smartmetadata_ingestion.connectors.constraints import (
     ConstraintRow,
+    SchemaConstraints,
     column_constraint_from_nullable,
     nullable_flag,
     schema_constraints_for_database_schema,
@@ -35,6 +38,7 @@ from smartmetadata_ingestion.connectors.owners import (
     owner_names_resolver,
     resolve_owner_names,
 )
+from smartmetadata_ingestion.connectors.parallel import map_ordered
 from smartmetadata_ingestion.connectors.procedures import (
     ProcedureRow,
     epoch_ms,
@@ -43,6 +47,10 @@ from smartmetadata_ingestion.connectors.procedures import (
 from smartmetadata_ingestion.connectors.registry import register_source
 from smartmetadata_ingestion.connectors.select import is_selected, is_selected_table
 from smartmetadata_ingestion.connectors.table_types import map_table_type
+from smartmetadata_ingestion.connectors.tags import (
+    TagCollector,
+    snowflake_tag_definition,
+)
 from smartmetadata_ingestion.datatypes import check_col_length, map_snowflake_type
 from smartmetadata_ingestion.errors import WorkflowError
 from smartmetadata_ingestion.fqn import build_fqn, quote_name
@@ -58,8 +66,12 @@ from smartmetadata_ingestion.records import (
 if TYPE_CHECKING:
     from smartmetadata_ingestion.incremental import ResolvedIncremental
 
+logger = logging.getLogger(__name__)
+
 _SYSTEM_DATABASES = frozenset({"snowflake", "snowflake_sample_data"})
 _SYSTEM_SCHEMAS = frozenset({"information_schema"})
+# Pin snowflake connection default for accountUsageSchema.
+DEFAULT_ACCOUNT_USAGE_SCHEMA = "SNOWFLAKE.ACCOUNT_USAGE"
 _UNSAFE_IDENT = re.compile(r'["\\;\n\r\x00]')
 
 
@@ -151,6 +163,23 @@ class ViewRow:
     definition: str
 
 
+@dataclass(frozen=True, slots=True)
+class TagRow:
+    """One ``tag_references`` row (pin snowflake/queries.py:94,104,117).
+
+    ``object_name`` is the tagged table for table tags and the tagged
+    schema for schema tags; ``column_name`` is set only for
+    column-level tags.
+    """
+
+    tag_name: str
+    tag_value: str | None
+    object_database: str | None = None
+    object_schema: str | None = None
+    object_name: str | None = None
+    column_name: str | None = None
+
+
 class CatalogReader(Protocol):
     def list_databases(self) -> Sequence[DatabaseRow]: ...
 
@@ -172,6 +201,12 @@ class CatalogReader(Protocol):
         include_views: bool = True,
     ) -> Sequence[IncrementalTableRow]: ...
 
+    def list_table_tags(self, database: str, schema: str) -> Sequence[TagRow]: ...
+
+    def list_schema_tags(self, database: str, schema: str) -> Sequence[TagRow]: ...
+
+    def list_database_tags(self, database: str) -> Sequence[TagRow]: ...
+
 
 class SequenceCatalogReader:
     def __init__(
@@ -187,6 +222,9 @@ class SequenceCatalogReader:
         ddls: Mapping[tuple[str, str, str], str] | None = None,
         samples: Mapping[tuple[str, str, str], list[Any]] | None = None,
         incremental_tables: Mapping[tuple[str, str], Sequence[IncrementalTableRow]] | None = None,
+        table_tags: Sequence[TagRow] = (),
+        schema_tags: Sequence[TagRow] = (),
+        database_tags: Sequence[TagRow] = (),
     ) -> None:
         self._databases = list(databases)
         self._schemas = list(schemas)
@@ -198,6 +236,9 @@ class SequenceCatalogReader:
         self._ddls = dict(ddls or {})
         self._samples = dict(samples or {})
         self._incremental_tables = dict(incremental_tables or {})
+        self._table_tags = list(table_tags)
+        self._schema_tags = list(schema_tags)
+        self._database_tags = list(database_tags)
 
     def list_databases(self) -> Sequence[DatabaseRow]:
         return self._databases
@@ -235,6 +276,23 @@ class SequenceCatalogReader:
     def list_views(self, database: str) -> Sequence[ViewRow]:
         return [row for row in self._views if row.database_name == database]
 
+    def list_table_tags(self, database: str, schema: str) -> Sequence[TagRow]:
+        return [
+            row
+            for row in self._table_tags
+            if row.object_database == database and row.object_schema == schema
+        ]
+
+    def list_schema_tags(self, database: str, schema: str) -> Sequence[TagRow]:
+        return [
+            row
+            for row in self._schema_tags
+            if row.object_database == database and row.object_name == schema
+        ]
+
+    def list_database_tags(self, database: str) -> Sequence[TagRow]:
+        return [row for row in self._database_tags if row.object_database == database]
+
     def list_procedures(self, database: str, schema: str) -> Sequence[ProcedureRow]:
         return [
             row
@@ -261,10 +319,15 @@ class SequenceCatalogReader:
 class CursorCatalogReader:
     """Reads Snowflake INFORMATION_SCHEMA through a DB-API cursor factory."""
 
-    def __init__(self, connect, account_usage_schema: str | None = None):
+    def __init__(self, connect, *, account_usage: str | None = None):
         self._connect = connect
-        self._account_usage_schema = (
-            account_usage_schema or "SNOWFLAKE.ACCOUNT_USAGE"
+        # Pin snowflake connection default: SNOWFLAKE.ACCOUNT_USAGE.
+        self._account_usage = account_usage or DEFAULT_ACCOUNT_USAGE_SCHEMA
+
+    def _account_usage_ident(self) -> str:
+        """The account-usage schema as a quoted dotted identifier."""
+        return ".".join(
+            quote_snowflake_ident(part) for part in self._account_usage.split(".")
         )
 
     def list_databases(self) -> Sequence[DatabaseRow]:
@@ -320,10 +383,7 @@ class CursorCatalogReader:
         follow the connection and source flags, with the official
         defaults (transient included, views included).
         """
-        account_usage = ".".join(
-            quote_snowflake_ident(part)
-            for part in self._account_usage_schema.split(".")
-        )
+        account_usage = self._account_usage_ident()
         sql = SNOWFLAKE_INCREMENTAL_GET_TABLE_NAMES.format(
             account_usage=account_usage,
             include_transient_tables=(
@@ -388,6 +448,75 @@ class CursorCatalogReader:
                 schema_name=row[1],
                 name=row[2],
                 definition=row[3] or "",
+            )
+            for row in rows
+        ]
+
+    def list_table_tags(self, database: str, schema: str) -> Sequence[TagRow]:
+        # Pin SNOWFLAKE_FETCH_TABLE_TAGS (queries.py:94): one row per
+        # table or column tag, COLUMN_NAME set only for column tags.
+        rows = self._fetch(
+            f"""
+            SELECT TAG_NAME, TAG_VALUE, OBJECT_DATABASE, OBJECT_SCHEMA,
+                   OBJECT_NAME, COLUMN_NAME
+            FROM {self._account_usage_ident()}.tag_references
+            WHERE OBJECT_DATABASE = %s AND OBJECT_SCHEMA = %s
+              AND OBJECT_DELETED IS NULL
+            """,
+            (database, schema),
+        )
+        return [
+            TagRow(
+                tag_name=row[0],
+                tag_value=row[1],
+                object_database=row[2],
+                object_schema=row[3],
+                object_name=row[4],
+                column_name=row[5],
+            )
+            for row in rows
+        ]
+
+    def list_schema_tags(self, database: str, schema: str) -> Sequence[TagRow]:
+        # Pin SNOWFLAKE_FETCH_SCHEMA_TAGS (queries.py:104).
+        rows = self._fetch(
+            f"""
+            SELECT TAG_NAME, TAG_VALUE, OBJECT_NAME
+            FROM {self._account_usage_ident()}.tag_references
+            WHERE OBJECT_DATABASE = %s AND OBJECT_SCHEMA IS NULL
+              AND OBJECT_NAME IS NOT NULL AND COLUMN_NAME IS NULL
+              AND DOMAIN = 'SCHEMA' AND OBJECT_DELETED IS NULL
+            """,
+            (database,),
+        )
+        return [
+            TagRow(
+                tag_name=row[0],
+                tag_value=row[1],
+                object_database=database,
+                object_name=row[2],
+            )
+            for row in rows
+            if row[2] == schema
+        ]
+
+    def list_database_tags(self, database: str) -> Sequence[TagRow]:
+        # Pin SNOWFLAKE_FETCH_DATABASE_TAGS (queries.py:117).
+        rows = self._fetch(
+            f"""
+            SELECT TAG_NAME, TAG_VALUE, OBJECT_DATABASE
+            FROM {self._account_usage_ident()}.tag_references
+            WHERE OBJECT_DATABASE = %s AND OBJECT_SCHEMA IS NULL
+              AND OBJECT_NAME IS NULL AND COLUMN_NAME IS NULL
+              AND DOMAIN = 'DATABASE' AND OBJECT_DELETED IS NULL
+            """,
+            (database,),
+        )
+        return [
+            TagRow(
+                tag_name=row[0],
+                tag_value=row[1],
+                object_database=row[2],
             )
             for row in rows
         ]
@@ -500,9 +629,21 @@ class SnowflakeSource:
         incremental: ResolvedIncremental | None = None,
     ) -> None:
         self._config = config
-        self._reader = reader or (CursorCatalogReader(connect) if connect is not None else None)
+        self._reader = reader or (
+            CursorCatalogReader(connect, account_usage=self._account_usage())
+            if connect is not None
+            else None
+        )
         self._incremental = incremental
         self._deleted_table_fqns: list[str] = []
+
+    def _account_usage(self) -> str:
+        """The configured accountUsageSchema, pin default
+        SNOWFLAKE.ACCOUNT_USAGE."""
+        return str(
+            (self._config.connection or {}).get("accountUsageSchema")
+            or DEFAULT_ACCOUNT_USAGE_SCHEMA
+        )
 
     def prepare(self) -> None:
         return None
@@ -521,69 +662,47 @@ class SnowflakeSource:
         require_ddl_support(reader, "Snowflake", enabled=self._config.include_ddl)
         require_json_sampling_support(reader, "Snowflake", enabled=self._config.extract_json_schema)
         for database in self._selected_databases(reader):
-            yield DatabaseRecord(name=database.name, service=self._config.service_name)
+            schemas = self._selected_schemas(reader, database.name)
+            # Account-usage tags of this database, defined before the
+            # entities they label (pin snowflake/metadata.py yield_tag /
+            # yield_database_tag, gated on includeTags).
+            collector = self._collect_tags(reader, database.name, schemas)
+            if collector is not None:
+                yield from collector.definitions()
             database_fqn = build_fqn(self._config.service_name, database.name)
-            for schema in self._selected_schemas(reader, database.name):
-                yield SchemaRecord(name=schema.name, database=database_fqn)
+            yield DatabaseRecord(
+                name=database.name,
+                service=self._config.service_name,
+                tags=collector.labels_for(database_fqn) if collector is not None else [],
+            )
+            for schema in schemas:
                 schema_fqn = build_fqn(self._config.service_name, database.name, schema.name)
+                yield SchemaRecord(
+                    name=schema.name,
+                    database=database_fqn,
+                    tags=collector.labels_for(schema_fqn) if collector is not None else [],
+                )
                 constraints = schema_constraints_for_database_schema(
                     reader,
                     database.name,
                     service_name=self._config.service_name,
                     schema_name=schema.name,
                 )
-                for table in self._tables_for_schema(
-                    reader, database.name, schema.name, schema_fqn
-                ):
-                    table_type = map_table_type(table.table_type)
-                    if not is_selected_table(
-                        table.name,
-                        table_type,
-                        include_tables=self._config.include_tables,
-                        exclude_tables=self._config.exclude_tables,
-                        include_views=self._config.include_views,
-                        include_tables_enabled=self._config.include_tables_enabled,
-                        fqn=f"{schema_fqn}.{quote_name(table.name)}",
-                        use_fqn=self._config.use_fqn_for_filtering,
-                    ):
-                        continue
-                    columns = self._columns(reader, table)
-                    constraints.apply(table.name, columns)
-                    ddl = table_ddl_for_database_schema(
-                        reader,
-                        "Snowflake",
-                        database.name,
-                        schema_name=schema.name,
-                        table_name=table.name,
-                        enabled=self._config.include_ddl,
-                    )
-                    attach_json_schemas_for_database_schema(
-                        reader,
-                        "Snowflake",
-                        database.name,
-                        schema.name,
-                        table.name,
-                        columns,
-                        self._config,
-                    )
-                    owner_names = resolve_owner_names(
-                        self._config.owner_config,
-                        include_owners=self._config.include_owners,
-                        service_name=self._config.service_name,
+                for record in map_ordered(
+                    self._tables_for_schema(reader, database.name, schema.name, schema_fqn),
+                    partial(
+                        self._table_record,
+                        reader=reader,
                         database_name=database.name,
-                        schema_name=schema.name,
-                        entity_name=table.name,
-                    )
-                    yield TableRecord(
-                        name=table.name,
-                        database_schema=schema_fqn,
-                        table_type=table_type,
-                        description=table.comment,
-                        columns=columns,
-                        table_constraints=constraints.for_table(table.name),
-                        owner_names=owner_names,
-                        schema_definition=ddl,
-                    )
+                        schema=schema,
+                        constraints=constraints,
+                        schema_fqn=schema_fqn,
+                        tags=collector,
+                    ),
+                    workers=self._config.threads,
+                ):
+                    if record is not None:
+                        yield record
                 yield from procedures_for_database_schema(
                     reader,
                     database.name,
@@ -595,12 +714,140 @@ class SnowflakeSource:
                     use_fqn=self._config.use_fqn_for_filtering,
                     owner_names_for=owner_names_resolver(
                         self._config.owner_config,
-                        include_owners=self._config.include_owners,
                         service_name=self._config.service_name,
                         database_name=database.name,
                         schema_name=schema.name,
                     ),
                 )
+
+    def _collect_tags(
+        self,
+        reader: CatalogReader,
+        database_name: str,
+        schemas: list[SchemaRow],
+    ) -> TagCollector | None:
+        """Account-usage tags of one database, or None when the
+        includeTags gate is off.
+
+        Pin ``snowflake/metadata.py`` (``yield_tag`` /
+        ``yield_database_tag``): classification = TAG_NAME, tag =
+        TAG_VALUE; a tag without a value carries no meaning and is
+        skipped (``snowflake_tag_definition`` / pin ``has_tag_value``).
+        Table rows with COLUMN_NAME set label that column.
+        """
+        if not self._config.include_tags:
+            return None
+        try:
+            collector = TagCollector()
+            database_fqn = build_fqn(self._config.service_name, database_name)
+            for row in reader.list_database_tags(database_name):
+                collector.define(
+                    snowflake_tag_definition(row.tag_name, row.tag_value),
+                    entity_fqn=database_fqn,
+                )
+            for schema in schemas:
+                schema_fqn = build_fqn(
+                    self._config.service_name, database_name, schema.name
+                )
+                for row in reader.list_schema_tags(database_name, schema.name):
+                    collector.define(
+                        snowflake_tag_definition(row.tag_name, row.tag_value),
+                        entity_fqn=schema_fqn,
+                    )
+                for row in reader.list_table_tags(database_name, schema.name):
+                    if not row.object_name:
+                        continue
+                    table_fqn = f"{schema_fqn}.{quote_name(row.object_name)}"
+                    entity_fqn = (
+                        f"{table_fqn}.{quote_name(row.column_name)}"
+                        if row.column_name
+                        else table_fqn
+                    )
+                    collector.define(
+                        snowflake_tag_definition(row.tag_name, row.tag_value),
+                        entity_fqn=entity_fqn,
+                    )
+        except Exception as exc:
+            # Pin yield_tag tolerates a tag-fetch failure (logs and
+            # continues without tags); a role without ACCOUNT_USAGE
+            # access must not abort the whole scan.
+            logger.warning(
+                "skipping Snowflake tags for database %s: %s", database_name, exc
+            )
+            return None
+        return collector
+
+    def _table_record(
+        self,
+        table: TableRow,
+        *,
+        reader: CatalogReader,
+        database_name: str,
+        schema: SchemaRow,
+        constraints: SchemaConstraints,
+        schema_fqn: str,
+        tags: TagCollector | None = None,
+    ) -> TableRecord | None:
+        """One table's record, or None when the table is filtered out.
+
+        Runs in a worker thread when ``threads > 1``: it only touches
+        this table's rows plus read-only shared state.
+        """
+        table_type = map_table_type(table.table_type)
+        if not is_selected_table(
+            table.name,
+            table_type,
+            include_tables=self._config.include_tables,
+            exclude_tables=self._config.exclude_tables,
+            include_views=self._config.include_views,
+            include_tables_enabled=self._config.include_tables_enabled,
+            fqn=f"{schema_fqn}.{quote_name(table.name)}",
+            use_fqn=self._config.use_fqn_for_filtering,
+        ):
+            return None
+        columns = self._columns(reader, table)
+        constraints.apply(table.name, columns)
+        ddl = table_ddl_for_database_schema(
+            reader,
+            "Snowflake",
+            database_name,
+            schema_name=schema.name,
+            table_name=table.name,
+            enabled=self._config.include_ddl,
+        )
+        attach_json_schemas_for_database_schema(
+            reader,
+            "Snowflake",
+            database_name,
+            schema.name,
+            table.name,
+            columns,
+            self._config,
+        )
+        owner_names = resolve_owner_names(
+            self._config.owner_config,
+            service_name=self._config.service_name,
+            database_name=database_name,
+            schema_name=schema.name,
+            entity_name=table.name,
+        )
+        table_fqn = f"{schema_fqn}.{quote_name(table.name)}"
+        if tags is not None:
+            for column in columns:
+                column.tags = tags.labels_for(
+                    f"{table_fqn}.{quote_name(column.name)}"
+                )
+        return TableRecord(
+            name=table.name,
+            database_schema=schema_fqn,
+            table_type=table_type,
+            description=table.comment,
+            columns=columns,
+            table_constraints=constraints.for_table(table.name),
+            owner_names=owner_names,
+            schema_definition=ddl,
+            tags=tags.labels_for(table_fqn) if tags is not None else [],
+        )
 
     def _service_record(self) -> DatabaseServiceRecord:
         connection = snowflake_common.build_service_connection_config(
@@ -619,9 +866,7 @@ class SnowflakeSource:
             return self._reader
         return CursorCatalogReader(
             _snowflake_connect(self._config.connection),
-            account_usage_schema=(self._config.connection or {}).get(
-                "accountUsageSchema"
-            ),
+            account_usage=self._account_usage(),
         )
 
     def _tables_for_schema(

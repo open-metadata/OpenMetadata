@@ -405,7 +405,7 @@ def test_snowflake_incremental_listing_queries_account_usage() -> None:
     calls: list = []
     reader = CursorCatalogReader(
         lambda: _FakeConnection(rows, calls),
-        account_usage_schema="SNOWFLAKE.ACCOUNT_USAGE",
+        account_usage="SNOWFLAKE.ACCOUNT_USAGE",
     )
     result = reader.list_incremental_tables(
         "ANALYTICS",
@@ -429,7 +429,7 @@ def test_snowflake_incremental_listing_excludes_views_when_configured() -> None:
     calls: list = []
     reader = CursorCatalogReader(
         lambda: _FakeConnection([], calls),
-        account_usage_schema="SNOWFLAKE.ACCOUNT_USAGE",
+        account_usage="SNOWFLAKE.ACCOUNT_USAGE",
     )
     reader.list_incremental_tables(
         "ANALYTICS",

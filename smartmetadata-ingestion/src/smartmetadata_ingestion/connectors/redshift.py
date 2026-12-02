@@ -14,11 +14,13 @@ Aligns to Apache OpenMetadata RedshiftSource / RedshiftConnection.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from smartmetadata_ingestion.config import SourceConfig
 from smartmetadata_ingestion.connectors import redshift_common as redshift
 from smartmetadata_ingestion.connectors.constraints import (
+    SchemaConstraints,
     column_constraint_from_nullable,
     schema_constraints_for_database_schema,
 )
@@ -31,6 +33,7 @@ from smartmetadata_ingestion.connectors.json_schema import (
     require_json_sampling_support,
 )
 from smartmetadata_ingestion.connectors.owners import resolve_owner_names
+from smartmetadata_ingestion.connectors.parallel import map_ordered
 from smartmetadata_ingestion.connectors.redshift_incremental import (
     RedshiftIncrementalTableProcessor,
 )
@@ -117,58 +120,20 @@ class RedshiftSource:
                     service_name=self._config.service_name,
                     schema_name=schema.name,
                 )
-                for table in self._tables_for_schema(
-                    reader, database.name, schema.name
-                ):
-                    table_type = map_table_type(table.table_type)
-                    if not is_selected_table(
-                        table.name,
-                        table_type,
-                        include_tables=self._config.include_tables,
-                        exclude_tables=self._config.exclude_tables,
-                        include_views=self._config.include_views,
-                        include_tables_enabled=self._config.include_tables_enabled,
-                        fqn=f"{schema_fqn}.{quote_name(table.name)}",
-                        use_fqn=self._config.use_fqn_for_filtering,
-                    ):
-                        continue
-                    columns = self._columns(reader, table)
-                    constraints.apply(table.name, columns)
-                    ddl = table_ddl_for_database_schema(
-                        reader,
-                        "Redshift",
-                        database.name,
-                        schema_name=schema.name,
-                        table_name=table.name,
-                        enabled=self._config.include_ddl,
-                    )
-                    attach_json_schemas_for_database_schema(
-                        reader,
-                        "Redshift",
-                        database.name,
-                        schema.name,
-                        table.name,
-                        columns,
-                        self._config,
-                    )
-                    owner_names = resolve_owner_names(
-                        self._config.owner_config,
-                        include_owners=self._config.include_owners,
-                        service_name=self._config.service_name,
+                for record in map_ordered(
+                    self._tables_for_schema(reader, database.name, schema.name),
+                    partial(
+                        self._table_record,
+                        reader=reader,
                         database_name=database.name,
-                        schema_name=schema.name,
-                        entity_name=table.name,
-                    )
-                    yield TableRecord(
-                        name=table.name,
-                        database_schema=schema_fqn,
-                        table_type=table_type,
-                        description=table.comment,
-                        columns=columns,
-                        table_constraints=constraints.for_table(table.name),
-                        owner_names=owner_names,
-                        schema_definition=ddl,
-                    )
+                        schema=schema,
+                        constraints=constraints,
+                        schema_fqn=schema_fqn,
+                    ),
+                    workers=self._config.threads,
+                ):
+                    if record is not None:
+                        yield record
 
     def _build_incremental_processor(
         self, reader: redshift.CatalogReader, database: str
@@ -207,6 +172,70 @@ class RedshiftSource:
             return tables
         allowed = processor.get_not_deleted(schema)
         return [table for table in tables if table.name in allowed]
+
+    def _table_record(
+        self,
+        table: redshift.TableRow,
+        *,
+        reader: redshift.CatalogReader,
+        database_name: str,
+        schema: redshift.SchemaRow,
+        constraints: SchemaConstraints,
+        schema_fqn: str,
+    ) -> TableRecord | None:
+        """One table's record, or None when the table is filtered out.
+
+        Runs in a worker thread when ``threads > 1``: it only touches
+        this table's rows plus read-only shared state.
+        """
+        table_type = map_table_type(table.table_type)
+        if not is_selected_table(
+            table.name,
+            table_type,
+            include_tables=self._config.include_tables,
+            exclude_tables=self._config.exclude_tables,
+            include_views=self._config.include_views,
+            include_tables_enabled=self._config.include_tables_enabled,
+            fqn=f"{schema_fqn}.{quote_name(table.name)}",
+            use_fqn=self._config.use_fqn_for_filtering,
+        ):
+            return None
+        columns = self._columns(reader, table)
+        constraints.apply(table.name, columns)
+        ddl = table_ddl_for_database_schema(
+            reader,
+            "Redshift",
+            database_name,
+            schema_name=schema.name,
+            table_name=table.name,
+            enabled=self._config.include_ddl,
+        )
+        attach_json_schemas_for_database_schema(
+            reader,
+            "Redshift",
+            database_name,
+            schema.name,
+            table.name,
+            columns,
+            self._config,
+        )
+        owner_names = resolve_owner_names(
+            self._config.owner_config,
+            service_name=self._config.service_name,
+            database_name=database_name,
+            schema_name=schema.name,
+            entity_name=table.name,
+        )
+        return TableRecord(
+            name=table.name,
+            database_schema=schema_fqn,
+            table_type=table_type,
+            description=table.comment,
+            columns=columns,
+            table_constraints=constraints.for_table(table.name),
+            owner_names=owner_names,
+            schema_definition=ddl,
+        )
 
     def _service_record(self) -> DatabaseServiceRecord:
         connection = redshift.build_service_connection_config(

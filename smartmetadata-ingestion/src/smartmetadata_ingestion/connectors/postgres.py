@@ -10,8 +10,10 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Protocol
 
 from smartmetadata_ingestion.config import SourceConfig
@@ -20,6 +22,7 @@ from smartmetadata_ingestion.connectors.constraints import (
     ConstraintRow,
     DeferredForeignKeys,
     DeferredTableConstraints,
+    SchemaConstraints,
     column_constraint_from_nullable,
     nullable_flag,
     schema_constraints_for_schema,
@@ -37,10 +40,16 @@ from smartmetadata_ingestion.connectors.owners import (
     owner_names_resolver,
     resolve_owner_names,
 )
+from smartmetadata_ingestion.connectors.parallel import map_ordered
 from smartmetadata_ingestion.connectors.procedures import ProcedureRow, procedures_for_schema
 from smartmetadata_ingestion.connectors.registry import register_source
 from smartmetadata_ingestion.connectors.select import is_selected, is_selected_table
 from smartmetadata_ingestion.connectors.table_types import map_table_type as _map_table_type
+from smartmetadata_ingestion.connectors.tags import (
+    POSTGRES_CLASSIFICATION_NAME,
+    TagCollector,
+    postgres_tag_definition,
+)
 from smartmetadata_ingestion.datatypes import check_col_length, map_postgres_type
 from smartmetadata_ingestion.errors import WorkflowError
 from smartmetadata_ingestion.fqn import build_fqn, quote_name
@@ -52,6 +61,8 @@ from smartmetadata_ingestion.records import (
     TableRecord,
     WorkflowRecord,
 )
+
+logger = logging.getLogger(__name__)
 
 _SYSTEM_SCHEMAS = frozenset({"information_schema", "pg_catalog", "pg_toast"})
 
@@ -88,12 +99,29 @@ class ViewRow:
     definition: str
 
 
+@dataclass(frozen=True, slots=True)
+class PolicyTagRow:
+    """One ``pg_policy`` row: a Postgres policy tag on a table.
+
+    Pin ``postgres/queries.py:78`` (``POSTGRES_GET_ALL_TABLE_PG_POLICY``):
+    the policy name becomes the tag, the classification is the
+    connection's ``classificationName``.
+    """
+
+    policy_name: str
+    table_catalog: str
+    table_schema: str
+    table_name: str
+
+
 class CatalogReader(Protocol):
     def list_schemas(self) -> Sequence[SchemaRow]: ...
 
     def list_tables(self, schema: str) -> Sequence[TableRow]: ...
 
     def list_columns(self, schema: str, table: str) -> Sequence[ColumnRow]: ...
+
+    def list_policy_tags(self, schema: str, database: str) -> Sequence[PolicyTagRow]: ...
 
     def list_views(self) -> Sequence[ViewRow]: ...
 
@@ -111,6 +139,7 @@ class SequenceCatalogReader:
         procedures: Sequence[ProcedureRow] = (),
         constraints: Sequence[ConstraintRow] = (),
         samples: Mapping[tuple[str, str], list[Any]] | None = None,
+        policy_tags: Sequence[PolicyTagRow] = (),
     ) -> None:
         self._schemas = list(schemas)
         self._tables = list(tables)
@@ -119,6 +148,7 @@ class SequenceCatalogReader:
         self._procedures = list(procedures)
         self._constraints = list(constraints)
         self._samples = dict(samples or {})
+        self._policy_tags = list(policy_tags)
 
     def list_schemas(self) -> Sequence[SchemaRow]:
         return self._schemas
@@ -144,6 +174,13 @@ class SequenceCatalogReader:
         self, schema: str, table: str, column: str, limit: int
     ) -> list[Any]:
         return list(self._samples.get((schema, table, column), ()))[:limit]
+
+    def list_policy_tags(self, schema: str, database: str) -> Sequence[PolicyTagRow]:
+        return [
+            row
+            for row in self._policy_tags
+            if row.table_schema == schema and row.table_catalog == database
+        ]
 
 
 class CursorCatalogReader:
@@ -265,6 +302,32 @@ class CursorCatalogReader:
             for row in rows
         ]
 
+    def list_policy_tags(self, schema: str, database: str) -> Sequence[PolicyTagRow]:
+        rows = self._fetch(
+            """
+            SELECT pc.oid              AS object_id,
+                   pp.polname          AS polname,
+                   current_database()  AS table_catalog,
+                   pn.nspname          AS table_schema,
+                   pc.relname          AS table_name
+            FROM      pg_policy    AS pp
+            JOIN      pg_class     AS pc ON pp.polrelid    = pc.oid
+            JOIN      pg_namespace AS pn ON pc.relnamespace = pn.oid
+            WHERE pn.nspname = %s
+              AND current_database() = %s
+            """,
+            (schema, database),
+        )
+        return [
+            PolicyTagRow(
+                policy_name=row[1],
+                table_catalog=row[2],
+                table_schema=row[3],
+                table_name=row[4],
+            )
+            for row in rows
+        ]
+
     def sample_column_values(
         self, schema: str, table: str, column: str, limit: int
     ) -> list[Any]:
@@ -323,11 +386,19 @@ class PostgresSource:
             # A filtered-out single database yields the service
             # record only: nothing below it was listed.
             return
-        yield DatabaseRecord(name=database_name, service=self._config.service_name)
         reader = self._require_reader()
         require_ddl_support(reader, "Postgres", enabled=self._config.include_ddl)
         require_json_sampling_support(reader, "Postgres", enabled=self._config.extract_json_schema)
-        for schema in self._selected_schemas(reader, database_name):
+        schemas = self._selected_schemas(reader, database_name)
+        # Policy tags of the selected schemas, defined before the
+        # database they label (pin postgres/metadata.py yield_tag,
+        # gated on includeTags; definitions first, as pin
+        # _drain_tag_definitions does).
+        collector = self._collect_tags(reader, database_name, schemas)
+        if collector is not None:
+            yield from collector.definitions()
+        yield DatabaseRecord(name=database_name, service=self._config.service_name)
+        for schema in schemas:
             database_fqn = build_fqn(self._config.service_name, database_name)
             yield SchemaRecord(name=schema.name, database=database_fqn)
             schema_fqn = build_fqn(self._config.service_name, database_name, schema.name)
@@ -337,63 +408,24 @@ class PostgresSource:
                 database_name=database_name,
                 schema_name=schema.name,
             )
-            for table in reader.list_tables(schema.name):
-                table_type = _map_table_type(table.table_type)
-                if not is_selected_table(
-                    table.name,
-                    table_type,
-                    include_tables=self._config.include_tables,
-                    exclude_tables=self._config.exclude_tables,
-                    include_views=self._config.include_views,
-                    include_tables_enabled=self._config.include_tables_enabled,
-                    fqn=f"{schema_fqn}.{quote_name(table.name)}",
-                    use_fqn=self._config.use_fqn_for_filtering,
-                ):
-                    continue
-                columns = self._columns(reader, table)
-                constraints.apply(table.name, columns)
-                # Foreign keys stay out of the create request: the server
-                # rejects a create whose referred table is not cataloged
-                # yet, and the referred table may land later in this run
-                # (ADR:2026-11-25-fk-deferral). The held-back keys are
-                # patched on after the scan, once every table has landed.
-                table_fqn = f"{schema_fqn}.{quote_name(table.name)}"
-                table_constraints = self._deferred.hold_foreign_keys(
-                    table_fqn, constraints.for_table(table.name)
-                )
-                ddl = table_ddl_for_schema(
-                    reader,
-                    "Postgres",
-                    schema_name=schema.name,
-                    table_name=table.name,
-                    enabled=self._config.include_ddl,
-                )
-                attach_json_schemas_for_schema(
-                    reader,
-                    "Postgres",
-                    schema.name,
-                    table.name,
-                    columns,
-                    self._config,
-                )
-                owner_names = resolve_owner_names(
-                    self._config.owner_config,
-                    include_owners=self._config.include_owners,
-                    service_name=self._config.service_name,
+            # Per-table extraction runs through map_ordered: sequential
+            # for the default threads=1, parallel table ingestion in
+            # input order for threads>1 (pin topology_runner threads).
+            for record in map_ordered(
+                reader.list_tables(schema.name),
+                partial(
+                    self._table_record,
+                    reader=reader,
                     database_name=database_name,
-                    schema_name=schema.name,
-                    entity_name=table.name,
-                )
-                yield TableRecord(
-                    name=table.name,
-                    database_schema=schema_fqn,
-                    table_type=table_type,
-                    description=table.comment,
-                    columns=columns,
-                    table_constraints=table_constraints,
-                    owner_names=owner_names,
-                    schema_definition=ddl,
-                )
+                    schema=schema,
+                    constraints=constraints,
+                    schema_fqn=schema_fqn,
+                    tags=collector,
+                ),
+                workers=self._config.threads,
+            ):
+                if record is not None:
+                    yield record
             yield from procedures_for_schema(
                 reader,
                 schema_fqn=schema_fqn,
@@ -404,12 +436,132 @@ class PostgresSource:
                 use_fqn=self._config.use_fqn_for_filtering,
                 owner_names_for=owner_names_resolver(
                     self._config.owner_config,
-                    include_owners=self._config.include_owners,
                     service_name=self._config.service_name,
                     database_name=database_name,
                     schema_name=schema.name,
                 ),
             )
+
+    def _collect_tags(
+        self,
+        reader: CatalogReader,
+        database_name: str,
+        schemas: list[SchemaRow],
+    ) -> TagCollector | None:
+        """Policy tags of the selected schemas, or None when the
+        includeTags gate is off.
+
+        Pin ``postgres/metadata.py`` (``yield_tag``): one query over
+        ``pg_policy`` joined to ``pg_class`` / ``pg_namespace``,
+        classification = the connection's ``classificationName``
+        (default ``PostgresPolicyTags``), tag = the policy name.
+        """
+        if not self._config.include_tags:
+            return None
+        # Pin postgres/metadata.py: the classification is the
+        # connection's classificationName, default PostgresPolicyTags.
+        classification_name = str(
+            (self._config.connection or {}).get("classificationName")
+            or POSTGRES_CLASSIFICATION_NAME
+        )
+        try:
+            collector = TagCollector()
+            for schema in schemas:
+                schema_fqn = build_fqn(
+                    self._config.service_name, database_name, schema.name
+                )
+                for row in reader.list_policy_tags(schema.name, database_name):
+                    collector.define(
+                        postgres_tag_definition(
+                            row.policy_name, classification_name=classification_name
+                        ),
+                        entity_fqn=f"{schema_fqn}.{quote_name(row.table_name)}",
+                    )
+        except Exception as exc:
+            # Pin yield_tag tolerates a tag-fetch failure (logs and
+            # continues without tags); a failed pg_policy read must
+            # not abort the whole scan.
+            logger.warning(
+                "skipping Postgres tags for database %s: %s", database_name, exc
+            )
+            return None
+        return collector
+
+    def _table_record(
+        self,
+        table: TableRow,
+        *,
+        reader: CatalogReader,
+        database_name: str,
+        schema: SchemaRow,
+        constraints: SchemaConstraints,
+        schema_fqn: str,
+        tags: TagCollector | None = None,
+    ) -> TableRecord | None:
+        """One table's record, or None when the table is filtered out.
+
+        Runs in a worker thread when ``threads > 1``: it only touches
+        this table's rows plus read-only shared state and the
+        lock-guarded deferred-keys store.
+        """
+        table_type = _map_table_type(table.table_type)
+        if not is_selected_table(
+            table.name,
+            table_type,
+            include_tables=self._config.include_tables,
+            exclude_tables=self._config.exclude_tables,
+            include_views=self._config.include_views,
+            include_tables_enabled=self._config.include_tables_enabled,
+            fqn=f"{schema_fqn}.{quote_name(table.name)}",
+            use_fqn=self._config.use_fqn_for_filtering,
+        ):
+            return None
+        columns = self._columns(reader, table)
+        constraints.apply(table.name, columns)
+        # Foreign keys stay out of the create request: the server
+        # rejects a create whose referred table is not cataloged
+        # yet, and the referred table may land later in this run
+        # (ADR:2026-11-25-fk-deferral). The held-back keys are
+        # patched on after the scan, once every table has landed.
+        table_fqn = f"{schema_fqn}.{quote_name(table.name)}"
+        table_constraints = self._deferred.hold_foreign_keys(
+            table_fqn, constraints.for_table(table.name)
+        )
+        ddl = table_ddl_for_schema(
+            reader,
+            "Postgres",
+            schema_name=schema.name,
+            table_name=table.name,
+            enabled=self._config.include_ddl,
+        )
+        attach_json_schemas_for_schema(
+            reader,
+            "Postgres",
+            schema.name,
+            table.name,
+            columns,
+            self._config,
+        )
+        owner_names = resolve_owner_names(
+            self._config.owner_config,
+            service_name=self._config.service_name,
+            database_name=database_name,
+            schema_name=schema.name,
+            entity_name=table.name,
+        )
+        table_fqn = f"{schema_fqn}.{quote_name(table.name)}"
+        table_tags = tags.labels_for(table_fqn) if tags is not None else []
+        return TableRecord(
+            name=table.name,
+            database_schema=schema_fqn,
+            table_type=table_type,
+            description=table.comment,
+            columns=columns,
+            table_constraints=table_constraints,
+            owner_names=owner_names,
+            schema_definition=ddl,
+            tags=table_tags,
+        )
 
     def _service_record(self) -> DatabaseServiceRecord:
         connection = postgres_common.build_service_connection_config(

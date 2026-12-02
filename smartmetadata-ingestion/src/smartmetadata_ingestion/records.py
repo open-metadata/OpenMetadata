@@ -44,6 +44,9 @@ class DatabaseRecord(Record):
     name: str
     service: str
     description: str | None = None
+    # Source-system tags (pin: Database carries tags; attached by the
+    # tag collector when includeTags is on).
+    tags: list[TagLabelRecord] = Field(default_factory=list)
 
     def label(self) -> str:
         return f"database:{self.service}.{self.name}"
@@ -54,6 +57,8 @@ class SchemaRecord(Record):
     name: str
     database: str
     description: str | None = None
+    # Source-system tags (pin: DatabaseSchema carries tags).
+    tags: list[TagLabelRecord] = Field(default_factory=list)
 
     def label(self) -> str:
         return f"schema:{self.database}.{self.name}"

@@ -12,9 +12,12 @@ Owners resolve most-specific-first: table, database schema, database,
 service, default. A level is one owner for everything or a map from
 entity name/FQN to its owner(s). With inheritance enabled (the default)
 a level with no match falls back up the hierarchy; with inheritance
-disabled only the entity level applies. Resolution runs only when the
-pipeline asked for owners (``includeOwners``): otherwise no names are
-attached and the sink resolves nothing.
+disabled only the entity level applies. The configured owners resolve
+whether or not the pipeline asked for owners: pin gates only the
+source-system owner (dialect ``get_table_owner``) on ``includeOwners``
+(``database_service.py:775-785``) and resolves ``ownerConfig`` first
+without any gate. This runner has no source-system owner path, so there
+is no second leg to gate.
 """
 
 from __future__ import annotations
@@ -52,7 +55,6 @@ def _level_names(
 def resolve_owner_names(
     owner_config: OwnerConfig | None,
     *,
-    include_owners: bool,
     service_name: str,
     database_name: str,
     schema_name: str,
@@ -64,7 +66,7 @@ def resolve_owner_names(
     level is the entity level, so a procedure name simply never matches
     a table key and falls back to the schema level and above.
     """
-    if not include_owners or owner_config is None:
+    if owner_config is None:
         return []
     schema_fqn = build_fqn(service_name, database_name, schema_name)
     entity_fqn = build_fqn(service_name, database_name, schema_name, entity_name)
@@ -88,7 +90,6 @@ def resolve_owner_names(
 def owner_names_resolver(
     owner_config: OwnerConfig | None,
     *,
-    include_owners: bool,
     service_name: str,
     database_name: str,
     schema_name: str,
@@ -101,7 +102,6 @@ def owner_names_resolver(
     def _resolve(entity_name: str) -> list[str]:
         return resolve_owner_names(
             owner_config,
-            include_owners=include_owners,
             service_name=service_name,
             database_name=database_name,
             schema_name=schema_name,

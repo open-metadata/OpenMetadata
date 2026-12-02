@@ -1049,6 +1049,8 @@ def _database_payload(record: DatabaseRecord) -> dict[str, Any]:
     payload: dict[str, Any] = {"name": record.name, "service": record.service}
     if record.description:
         payload["description"] = record.description
+    if record.tags:
+        payload["tags"] = [_tag_label_payload(tag) for tag in record.tags]
     return payload
 
 
@@ -1056,6 +1058,8 @@ def _schema_payload(record: SchemaRecord) -> dict[str, Any]:
     payload: dict[str, Any] = {"name": record.name, "database": record.database}
     if record.description:
         payload["description"] = record.description
+    if record.tags:
+        payload["tags"] = [_tag_label_payload(tag) for tag in record.tags]
     return payload
 
 

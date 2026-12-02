@@ -14,6 +14,7 @@ Aligns to Apache OpenMetadata Doris service tile / DorisSource.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from functools import partial
 from typing import Any
 
 from smartmetadata_ingestion.column_helpers import (
@@ -26,6 +27,7 @@ from smartmetadata_ingestion.connectors import doris_common as doris
 from smartmetadata_ingestion.connectors.constraints import (
     DeferredForeignKeys,
     DeferredTableConstraints,
+    SchemaConstraints,
     column_constraint_from_nullable,
     schema_constraints_for_schema,
 )
@@ -39,6 +41,7 @@ from smartmetadata_ingestion.connectors.json_schema import (
     require_json_sampling_support,
 )
 from smartmetadata_ingestion.connectors.owners import resolve_owner_names
+from smartmetadata_ingestion.connectors.parallel import map_ordered
 from smartmetadata_ingestion.connectors.registry import register_source
 from smartmetadata_ingestion.connectors.select import (
     is_configured_schema,
@@ -113,67 +116,96 @@ class DorisSource:
                 database_name=database_name,
                 schema_name=schema.name,
             )
-            for table in reader.list_tables(schema.name):
-                table_type = map_doris_table_type(table.table_type)
-                if not is_selected_table(
-                    table.name,
-                    table_type,
-                    include_tables=self._config.include_tables,
-                    exclude_tables=self._config.exclude_tables,
-                    include_views=self._config.include_views,
-                    include_tables_enabled=self._config.include_tables_enabled,
-                    fqn=f"{schema_fqn}.{quote_name(table.name)}",
-                    use_fqn=self._config.use_fqn_for_filtering,
-                ):
-                    continue
-                columns = self._columns(reader, table)
-                constraints.apply(table.name, columns)
-                # Foreign keys stay out of the create request: the server
-                # rejects a create whose referred table is not cataloged
-                # yet, and the referred table may land later in this run
-                # (ADR:2026-11-25-fk-deferral). The held-back keys are
-                # patched on after the scan, once every table has landed.
-                table_fqn = f"{schema_fqn}.{quote_name(table.name)}"
-                table_constraints = self._deferred.hold_foreign_keys(
-                    table_fqn, constraints.for_table(table.name)
-                )
-                ddl = table_ddl_for_schema(
-                    reader,
-                    "Doris",
-                    schema_name=schema.name,
-                    table_name=table.name,
-                    enabled=self._config.include_ddl,
-                )
-                attach_json_schemas_for_schema(
-                    reader,
-                    "Doris",
-                    schema.name,
-                    table.name,
-                    columns,
-                    self._config,
-                )
-                owner_names = resolve_owner_names(
-                    self._config.owner_config,
-                    include_owners=self._config.include_owners,
-                    service_name=self._config.service_name,
+            for record in map_ordered(
+                reader.list_tables(schema.name),
+                partial(
+                    self._table_record,
+                    reader=reader,
                     database_name=database_name,
-                    schema_name=schema.name,
-                    entity_name=table.name,
-                )
-                yield TableRecord(
-                    name=table.name,
-                    database_schema=schema_fqn,
-                    table_type=table_type,
-                    description=table.comment,
-                    columns=columns,
-                    table_constraints=table_constraints,
-                    owner_names=owner_names,
-                    schema_definition=ddl,
-                    life_cycle=life_cycle_from_ms(table.created_ms, table.updated_ms),
-                    table_partition=reader.get_table_partition_details(
-                        table.schema_name, table.name
-                    ),
-                )
+                    schema=schema,
+                    constraints=constraints,
+                    schema_fqn=schema_fqn,
+                ),
+                workers=self._config.threads,
+            ):
+                if record is not None:
+                    yield record
+
+    def _table_record(
+        self,
+        table: doris.TableRow,
+        *,
+        reader: doris.CatalogReader,
+        database_name: str,
+        schema: doris.SchemaRow,
+        constraints: SchemaConstraints,
+        schema_fqn: str,
+    ) -> TableRecord | None:
+        """One table's record, or None when the table is filtered out.
+
+        Runs in a worker thread when ``threads > 1``: it only touches
+        this table's rows plus read-only shared state and the
+        lock-guarded deferred-keys store.
+        """
+        table_type = map_doris_table_type(table.table_type)
+        if not is_selected_table(
+            table.name,
+            table_type,
+            include_tables=self._config.include_tables,
+            exclude_tables=self._config.exclude_tables,
+            include_views=self._config.include_views,
+            include_tables_enabled=self._config.include_tables_enabled,
+            fqn=f"{schema_fqn}.{quote_name(table.name)}",
+            use_fqn=self._config.use_fqn_for_filtering,
+        ):
+            return None
+        columns = self._columns(reader, table)
+        constraints.apply(table.name, columns)
+        # Foreign keys stay out of the create request: the server
+        # rejects a create whose referred table is not cataloged
+        # yet, and the referred table may land later in this run
+        # (ADR:2026-11-25-fk-deferral). The held-back keys are
+        # patched on after the scan, once every table has landed.
+        table_fqn = f"{schema_fqn}.{quote_name(table.name)}"
+        table_constraints = self._deferred.hold_foreign_keys(
+            table_fqn, constraints.for_table(table.name)
+        )
+        ddl = table_ddl_for_schema(
+            reader,
+            "Doris",
+            schema_name=schema.name,
+            table_name=table.name,
+            enabled=self._config.include_ddl,
+        )
+        attach_json_schemas_for_schema(
+            reader,
+            "Doris",
+            schema.name,
+            table.name,
+            columns,
+            self._config,
+        )
+        owner_names = resolve_owner_names(
+            self._config.owner_config,
+            service_name=self._config.service_name,
+            database_name=database_name,
+            schema_name=schema.name,
+            entity_name=table.name,
+        )
+        return TableRecord(
+            name=table.name,
+            database_schema=schema_fqn,
+            table_type=table_type,
+            description=table.comment,
+            columns=columns,
+            table_constraints=table_constraints,
+            owner_names=owner_names,
+            schema_definition=ddl,
+            life_cycle=life_cycle_from_ms(table.created_ms, table.updated_ms),
+            table_partition=reader.get_table_partition_details(
+                table.schema_name, table.name
+            ),
+        )
 
     def _service_record(self) -> DatabaseServiceRecord:
         connection = doris.build_service_connection_config(
