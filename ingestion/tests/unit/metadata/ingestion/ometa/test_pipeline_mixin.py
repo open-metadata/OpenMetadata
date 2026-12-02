@@ -17,10 +17,16 @@ Covers:
   - list_pipeline_statuses with a limit within one page reads a single page.
   - list_pipeline_statuses with a limit above one page reads pages until the
     limit, never asking for more than the server's largest page.
+  - the task PUTs rebuild the whole request, so they carry airflowDetails.
 """
 
 from unittest.mock import MagicMock
+from uuid import uuid4
 
+import pytest
+
+from metadata.generated.schema.entity.data.pipeline import AirflowDetails, Pipeline, Task
+from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.ometa.mixins.pipeline_mixin import (
     MAX_PIPELINE_STATUS_PAGE_SIZE,
     OMetaPipelineMixin,
@@ -83,3 +89,30 @@ def test_list_pipeline_statuses_with_limit_above_one_page_reads_until_the_limit(
         f"{STATUS_PATH}?startTs=1&endTs=2&limit={MAX_PIPELINE_STATUS_PAGE_SIZE}",
         f"{STATUS_PATH}?startTs=1&endTs=2&limit=500&after=older",
     ]
+
+
+@pytest.mark.parametrize(
+    "update_tasks",
+    [
+        lambda client, pipeline: client.add_task_to_pipeline(pipeline, Task(name="load")),
+        lambda client, pipeline: client.clean_pipeline_tasks(pipeline, ["extract"]),
+    ],
+    ids=["add_task_to_pipeline", "clean_pipeline_tasks"],
+)
+def test_task_updates_keep_the_bundle_details(update_tasks):
+    details = AirflowDetails(bundleName="repo", bundleVersion="4f2c9e1", relativeFileloc="dags/etl.py")
+    pipeline = Pipeline(
+        id=uuid4(),
+        name="etl",
+        fullyQualifiedName="service.etl",
+        service=EntityReference(id=uuid4(), type="pipelineService", fullyQualifiedName="service"),
+        tasks=[Task(name="extract"), Task(name="stale")],
+        airflowDetails=details,
+    )
+    client = _Client()
+    client.create_or_update = MagicMock()
+
+    update_tasks(client, pipeline)
+
+    sent = client.create_or_update.call_args.args[0]
+    assert sent.airflowDetails == details

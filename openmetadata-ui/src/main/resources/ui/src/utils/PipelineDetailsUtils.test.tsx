@@ -11,6 +11,8 @@
  *  limitations under the License.
  */
 
+import { render, screen } from '@testing-library/react';
+import { DetailPageWidgetKeys } from '../enums/CustomizeDetailPage.enum';
 import {
   Pipeline,
   StatusType,
@@ -19,8 +21,19 @@ import {
 } from '../generated/entity/data/pipeline';
 import { EntityReference } from '../generated/type/entityReference';
 import { LabelType, State } from '../generated/type/tagLabel';
-import { getTaskExecStatus } from './PipelineDetailsUtils';
+import { WidgetConfig } from '../pages/CustomizablePage/CustomizablePage.interface';
+import {
+  getPipelineWidgetsFromKey,
+  getTaskExecStatus,
+} from './PipelineDetailsUtils';
 import { extractPipelineTasks } from './TablePureUtils';
+
+jest.mock(
+  '../components/Pipeline/PipelineCodeLocation/PipelineCodeLocation',
+  () => ({
+    PipelineCodeLocation: () => <div data-testid="pipeline-code-location" />,
+  })
+);
 
 type PipelineTestData = Partial<Pipeline> &
   Pick<Omit<EntityReference, 'type'>, 'id'>;
@@ -287,5 +300,17 @@ describe('getTaskExecStatus', () => {
 
   it('returns undefined for a task the run has no line for', () => {
     expect(getTaskExecStatus('report', retriedRun)).toBeUndefined();
+  });
+});
+
+describe('getPipelineWidgetsFromKey', () => {
+  it('renders the code location widget for its layout key', () => {
+    render(
+      getPipelineWidgetsFromKey({
+        i: DetailPageWidgetKeys.PIPELINE_CODE_LOCATION,
+      } as WidgetConfig)
+    );
+
+    expect(screen.getByTestId('pipeline-code-location')).toBeInTheDocument();
   });
 });

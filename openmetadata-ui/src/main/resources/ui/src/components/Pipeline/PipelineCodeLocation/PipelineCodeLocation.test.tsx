@@ -39,23 +39,29 @@ it('shows the file location alongside the Airflow 3 DAG bundle details', () => {
     },
   });
 
-  expect(screen.getByTestId('location')).toHaveTextContent(
+  expect(screen.getByTestId('code-location-location')).toHaveTextContent(
     '/opt/airflow/bundles/repo/dags/etl.py'
   );
-  expect(screen.getByTestId('bundle')).toHaveTextContent('repo');
-  expect(screen.getByTestId('bundle-version')).toHaveTextContent('4f2c9e1');
-  expect(screen.getByTestId('relative-path')).toHaveTextContent('dags/etl.py');
+  expect(screen.getByTestId('code-location-bundle')).toHaveTextContent('repo');
+  expect(screen.getByTestId('code-location-bundle-version')).toHaveTextContent(
+    '4f2c9e1'
+  );
+  expect(screen.getByTestId('code-location-relative-path')).toHaveTextContent(
+    'dags/etl.py'
+  );
   expect(mockFilterWidgets).not.toHaveBeenCalled();
 });
 
 it('shows only the file location for a pipeline without bundle details', () => {
   renderWithData({ pipelineLocation: '/opt/airflow/dags/etl.py' });
 
-  expect(screen.getByTestId('location')).toHaveTextContent(
+  expect(screen.getByTestId('code-location-location')).toHaveTextContent(
     '/opt/airflow/dags/etl.py'
   );
-  expect(screen.queryByTestId('bundle')).not.toBeInTheDocument();
-  expect(screen.queryByTestId('bundle-version')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('code-location-bundle')).not.toBeInTheDocument();
+  expect(
+    screen.queryByTestId('code-location-bundle-version')
+  ).not.toBeInTheDocument();
 });
 
 it('hides the widget when the pipeline has no code location', () => {

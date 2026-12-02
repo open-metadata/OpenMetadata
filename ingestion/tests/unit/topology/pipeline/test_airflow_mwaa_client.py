@@ -643,6 +643,32 @@ class TestMWAAClientBuildDagDetails:
         assert result.tasks[0].task_id == "task1"
 
     @patch("metadata.ingestion.source.pipeline.airflow.api.mwaa.AWSClient")
+    def test_build_dag_details_reads_airflow_3_bundle_fields(self, mock_aws_client_cls):
+        mock_aws_client = MagicMock()
+        mock_aws_client.get_mwaa_client.return_value.invoke_rest_api.return_value = {"RestApiResponse": {"tasks": []}}
+        mock_aws_client_cls.return_value = mock_aws_client
+        client = MWAAClient(
+            AWSCredentials(awsAccessKeyId="key", awsSecretAccessKey="secret", awsRegion="us-east-1"),
+            "test-env",
+        )
+
+        result = client.build_dag_details(
+            {
+                "dag_id": "git_dag",
+                "fileloc": "/usr/local/airflow/bundles/repo/dags/etl.py",
+                "bundle_name": "repo",
+                "bundle_version": "4f2c9e1",
+                "relative_fileloc": "dags/etl.py",
+            }
+        )
+
+        assert (result.bundle_name, result.bundle_version, result.relative_fileloc) == (
+            "repo",
+            "4f2c9e1",
+            "dags/etl.py",
+        )
+
+    @patch("metadata.ingestion.source.pipeline.airflow.api.mwaa.AWSClient")
     def test_build_dag_details_tag_variations(self, mock_aws_client_cls):
         mock_aws_client = MagicMock()
         mock_mwaa_client = MagicMock()

@@ -63,7 +63,11 @@ export const PipelineCodeLocation = () => {
       title={t('label.code-location')}>
       <Box direction="col" gap={3}>
         {fields.map(({ key, label, value }) => (
-          <Box data-testid={key} direction="col" gap={1} key={key}>
+          <Box
+            data-testid={`code-location-${key}`}
+            direction="col"
+            gap={1}
+            key={key}>
             <Typography color="secondary" size="text-xs">
               {label}
             </Typography>
