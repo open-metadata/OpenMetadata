@@ -36,7 +36,7 @@ import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.opensearch.OpenSearchIndexManager;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
-import org.opensearch.testcontainers.OpensearchContainer;
+import org.opensearch.testcontainers.OpenSearchContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
@@ -67,8 +67,8 @@ class OpenSearchVectorReaderIT {
       };
 
   @Container
-  private static final OpensearchContainer<?> OPENSEARCH =
-      new OpensearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.4.0"))
+  private static final OpenSearchContainer<?> OPENSEARCH =
+      new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.4.0"))
           .withStartupTimeout(Duration.ofMinutes(5))
           .withEnv("DISABLE_SECURITY_PLUGIN", "true")
           .withEnv("DISABLE_INSTALL_DEMO_CONFIG", "true")

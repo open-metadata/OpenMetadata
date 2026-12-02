@@ -23,9 +23,10 @@ from datetime import datetime
 from functools import cached_property
 from typing import Any
 
+from metadata.data_quality.processor.test_case_runner import resolve_column_path
 from metadata.domain.table_reference import TableReference
 from metadata.entity_resolution.table_binding import TableLookup
-from metadata.entity_resolution.table_search import get_table_binding_resolution
+from metadata.entity_resolution.table_search import get_database_service_type, get_table_binding_resolution
 from metadata.generated.schema.api.data.createMetric import CreateMetricRequest
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
 from metadata.generated.schema.api.tests.createTestCase import CreateTestCaseRequest
@@ -51,6 +52,7 @@ from metadata.generated.schema.entity.data.table import (
     Table,
 )
 from metadata.generated.schema.entity.domains.dataProduct import DataProduct
+from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
 from metadata.generated.schema.entity.services.ingestionPipelines.status import (
     StackTraceError,
 )
@@ -203,6 +205,23 @@ class DbtSource(DbtServiceSource):
             for catalog, database in (self.source_config.catalogMapping or {}).items()
             if catalog and database
         }
+
+    @cached_property
+    def lineage_connection_type(self) -> str:
+        # The server returns a service connection only to bots and to users who can edit the
+        # service, so a run with a personal token may have none; serviceType names the same dialect
+        connection_config = self.config.serviceConnection.root.config if self.config.serviceConnection else None
+        if connection_config is not None and connection_config.type is not None:
+            return str(connection_config.type.value)
+        service_name = self.config.serviceName
+        if not service_name:
+            return ""
+        # Table binding may already have resolved this service. Its cached names are lowercase,
+        # whereas the dialect mapper expects the canonical enum spelling (for example BigQuery).
+        # The shared lookup handles API and transport failures; cache its miss for this dbt source
+        # too, so a failed lookup does not repeat for every model's SQL lineage.
+        service_type = get_database_service_type(self.metadata, service_name)
+        return next((item.value for item in DatabaseServiceType if item.value.lower() == service_type), "")
 
     def _map_catalogs_in_sql(self, sql: str) -> str:
         """
@@ -1633,6 +1652,24 @@ class DbtSource(DbtServiceSource):
                 )
             )
 
+    def _query_lineage_services(self, model_service: str, data_model_link: DataModelLink) -> list[str]:
+        """
+        The services the SQL's tables are looked up in: the model's own, then each one an upstream was
+        found in. catalogMapping and searchAcrossDatabases can resolve an upstream under another service,
+        and a wildcard upstream keeps the configured service's FQN while its tables can be elsewhere.
+        See ADR:2026-10-14-dbt-catalog-mapping-resolves-engine-database-names.
+        """
+        wildcard_upstreams = set(self._wildcard_upstreams(data_model_link))
+        services = [model_service]
+        for upstream in data_model_link.datamodel.upstream or []:
+            services.append(fqn.split(upstream)[0])
+            if upstream in wildcard_upstreams:
+                services.extend(
+                    fqn.split(model_str(table.fullyQualifiedName))[0]
+                    for table in self._wildcard_upstream_tables(upstream) or ()
+                )
+        return list(dict.fromkeys(services))
+
     def create_dbt_query_lineage(self, data_model_link: DataModelLink) -> Iterable[Either[LineageRequest]]:
         """
         Method to process DBT lineage from queries
@@ -1656,17 +1693,17 @@ class DbtSource(DbtServiceSource):
                 )
                 query_fqn = ".".join([f'"{i}"' for i in query_fqn.split(".")])
                 query = f"create table {query_fqn} as {self._map_catalogs_in_sql(data_model_link.datamodel.sql.root)}"
-                connection_type = str(self.config.serviceConnection.root.config.type.value)
-                dialect = ConnectionTypeDialectMapper.dialect_of(connection_type)
+                dialect = ConnectionTypeDialectMapper.dialect_of(self.lineage_connection_type)
                 lineages = get_lineage_by_query(
                     self.metadata,
                     query=query,
-                    service_names=source_elements[0],
+                    service_names=self._query_lineage_services(source_elements[0], data_model_link),
                     database_name=source_elements[1],
                     schema_name=source_elements[2],
                     dialect=dialect,
                     timeout_seconds=self.source_config.parsingTimeoutLimit,
                     lineage_source=LineageSource.DbtLineage,
+                    view_entity=to_entity,
                 )
                 override_lineage = self._overrides_lineage(data_model_link)
                 for lineage in lineages or []:
@@ -2405,7 +2442,7 @@ class DbtSource(DbtServiceSource):
                 entity_type = EntityType.COLUMN if get_manifest_column_name(manifest_node) else EntityType.TABLE
                 test_definition_name = get_dbt_test_definition_name(manifest_node, entity_type)
                 check_test_definition_exists = self.metadata.get_by_name(
-                    fqn=test_definition_name,
+                    fqn=fqn.quote_name(test_definition_name),
                     entity=TestDefinition,
                 )
                 # A TestDefinition is shared by every dbt test of the same type AND
@@ -2460,7 +2497,17 @@ class DbtSource(DbtServiceSource):
 
                     test_case = self.metadata.get_by_name(TestCase, test_case_fqn, fields=["testDefinition,testSuite"])
                     description = get_dbt_test_description(manifest_node)
-                    if test_case is None:
+                    if test_case is None and (missing_column := self._missing_test_column(table_fqn, manifest_node)):
+                        # The server rejects it with "Invalid column name"; that is a schema.yml
+                        # mistake, not an ingestion failure, so it must not fail the run
+                        dbt_test[DbtCommonEnum.SKIPPED_MISSING_COLUMN.value] = True
+                        self.status.warning(
+                            test_case_fqn or manifest_node.name,
+                            f"Skipped dbt test [{manifest_node.name}]: column [{missing_column}] does not exist"
+                            f" in table [{table_fqn}]. Fix the column name in the dbt schema.yml, or re-run"
+                            " the metadata ingestion of the table if the column was added recently.",
+                        )
+                    elif test_case is None:
                         # Create the test case only if it does not exist
                         entity_type = EntityType.COLUMN if get_manifest_column_name(manifest_node) else EntityType.TABLE
                         test_definition_name = get_dbt_test_definition_name(manifest_node, entity_type)
@@ -2468,7 +2515,7 @@ class DbtSource(DbtServiceSource):
                             right=CreateTestCaseRequest(
                                 name=manifest_node.name,
                                 description=description,
-                                testDefinition=FullyQualifiedEntityName(test_definition_name),
+                                testDefinition=FullyQualifiedEntityName(fqn.quote_name(test_definition_name)),
                                 entityLink=entity_link_str,
                                 parameterValues=create_test_case_parameter_values(dbt_test),
                                 displayName=None,
@@ -2486,6 +2533,19 @@ class DbtSource(DbtServiceSource):
                     stackTrace=traceback.format_exc(),
                 )
             )
+
+    def _missing_test_column(self, table_fqn: str, manifest_node: Any) -> str | None:
+        """
+        The column a dbt test names when the table in OpenMetadata provably lacks it. An
+        unknown table or one without columns is left for the server to judge.
+        """
+        column_name = get_manifest_column_name(manifest_node)
+        if not column_name:
+            return None
+        table = self.metadata.get_by_name(entity=Table, fqn=table_fqn)
+        if table and table.columns and resolve_column_path(table, column_name)[0] is None:
+            return column_name
+        return None
 
     def patch_dbt_test_case_description(self, test_case: TestCase, description: str | None) -> None:
         """
@@ -2660,7 +2720,7 @@ class DbtSource(DbtServiceSource):
         try:
             # Process the Test Status
             manifest_node = dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value)
-            if manifest_node:
+            if manifest_node and not dbt_test.get(DbtCommonEnum.SKIPPED_MISSING_COLUMN.value):
                 node_name = manifest_node.name
                 logger.debug(f"Adding DBT Test Case Results for node: {node_name}")
                 dbt_test_result = dbt_test.get(DbtCommonEnum.RESULTS.value)
