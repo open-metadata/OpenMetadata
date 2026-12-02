@@ -6766,6 +6766,7 @@
     "search-ranking-signal-capped": "+{{max}}（从 {{raw}} 封顶）",
     "search-ranking-signals-explanation": "层级、使用量和投票会在词法相关性之后作为有上限的平局决胜信号应用；它们不应超过更强的名称匹配。",
     "search-ranking-structural-context-explanation": "查询词匹配到资产结构，例如列、字段或 FQN 片段，在名称匹配之下提供有用上下文。",
+    "search-results-may-be-incomplete": "部分搜索未完成，因此这些结果可能不完整。",
     "search-settings-description": "基于排名的每个实体的搜索设置。",
     "search-settings-for-entity": "基于排名的{{entity}}搜索设置",
     "search-tables-and-columns": "搜索表和列",

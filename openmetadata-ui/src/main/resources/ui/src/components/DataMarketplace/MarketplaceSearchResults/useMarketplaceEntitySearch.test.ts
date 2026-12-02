@@ -17,12 +17,15 @@ import { showErrorToast } from '../../../utils/ToastUtils';
 import { useMarketplaceEntitySearch } from './useMarketplaceEntitySearch';
 
 jest.mock('../../../rest/axiosClient', () => ({ get: jest.fn() }));
+const mockSearchStore = { isNLPEnabled: true, isNLPActive: true };
 jest.mock('../../../hooks/useSearchStore', () => ({
-  useSearchStore: {
-    getState: () => ({ isNLPEnabled: true, isNLPActive: true }),
-  },
+  useSearchStore: { getState: () => mockSearchStore },
 }));
 jest.mock('../../../utils/ToastUtils', () => ({ showErrorToast: jest.fn() }));
+
+const dataProductHit = {
+  _source: { id: 'dp-1', name: 'sales', entityType: 'dataProduct' },
+};
 
 const completeResponse = {
   hits: { hits: [], total: { value: 0, relation: 'eq' } },
@@ -30,29 +33,54 @@ const completeResponse = {
   _shards: { failed: 0 },
 };
 
-describe('Marketplace NLQ failures', () => {
-  beforeEach(() => jest.clearAllMocks());
+const withHits = (response: object) => ({
+  ...completeResponse,
+  ...response,
+  hits: { hits: [dataProductHit], total: { value: 1, relation: 'eq' } },
+});
+
+describe('useMarketplaceEntitySearch', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockSearchStore.isNLPActive = true;
+  });
 
   it.each([
     { timed_out: true },
     { partial_results: true },
     { _shards: { failed: 1 } },
   ])(
-    'shows a failure for incomplete HTTP 200 results: %j',
+    'shows surviving NLQ hits with an incomplete flag: %j',
     async (diagnostics) => {
       (APIClient.get as jest.Mock).mockResolvedValue({
-        data: { ...completeResponse, ...diagnostics },
+        data: withHits(diagnostics),
       });
       const { result } = renderHook(useMarketplaceEntitySearch);
 
       await act(async () => result.current.search('sales data'));
 
-      expect(APIClient.get).toHaveBeenCalledTimes(1);
-      expect(showErrorToast).toHaveBeenCalledTimes(1);
-      expect(result.current.isSearching).toBe(false);
-      expect(result.current.dataProducts).toEqual([]);
+      expect(showErrorToast).not.toHaveBeenCalled();
+      expect(result.current.isIncomplete).toBe(true);
+      expect(result.current.dataProducts.map((dp) => dp.id)).toEqual(['dp-1']);
     }
   );
+
+  it('shows a search error when an incomplete NLQ answer has no hits', async () => {
+    (APIClient.get as jest.Mock).mockResolvedValue({
+      data: { ...completeResponse, partial_results: true },
+    });
+    const { result } = renderHook(useMarketplaceEntitySearch);
+
+    await act(async () => result.current.search('sales data'));
+
+    expect(showErrorToast).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'IncompleteSearchResultsError' }),
+      'server.entity-fetch-error'
+    );
+    expect(result.current.isIncomplete).toBe(false);
+    expect(result.current.dataProducts).toEqual([]);
+    expect(result.current.isSearching).toBe(false);
+  });
 
   it('does not show an error for a complete empty search', async () => {
     (APIClient.get as jest.Mock).mockResolvedValue({ data: completeResponse });
@@ -61,7 +89,23 @@ describe('Marketplace NLQ failures', () => {
     await act(async () => result.current.search('no matching data'));
 
     expect(showErrorToast).not.toHaveBeenCalled();
+    expect(result.current.isIncomplete).toBe(false);
     expect(result.current.isSearching).toBe(false);
+  });
+
+  it('shows a search error when keyword search fails', async () => {
+    mockSearchStore.isNLPActive = false;
+    const failure = new Error('keyword search failed');
+    (APIClient.get as jest.Mock).mockRejectedValue(failure);
+    const { result } = renderHook(useMarketplaceEntitySearch);
+
+    await act(async () => result.current.search('sales'));
+
+    expect(showErrorToast).toHaveBeenCalledWith(
+      failure,
+      'server.entity-fetch-error'
+    );
+    expect(result.current.dataProducts).toEqual([]);
   });
 
   it('ignores a failed request superseded by a newer query', async () => {

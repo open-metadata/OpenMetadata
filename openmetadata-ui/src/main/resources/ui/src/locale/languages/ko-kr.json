@@ -6766,6 +6766,7 @@
     "search-ranking-signal-capped": "+{{max}}({{raw}}에서 상한 적용)",
     "search-ranking-signals-explanation": "티어, 사용량, 투표는 어휘 관련성 이후 제한된 동점 결정 신호로 적용되며, 더 강한 이름 일치를 앞서서는 안 됩니다.",
     "search-ranking-structural-context-explanation": "검색어가 열, 필드 또는 FQN 일부 같은 자산 구조와 일치해 이름 일치보다 낮은 단계에서 유용한 컨텍스트를 더합니다.",
+    "search-results-may-be-incomplete": "검색의 일부가 완료되지 않아 이 결과가 불완전할 수 있습니다.",
     "search-settings-description": "각 엔티티별 랭킹 기반 검색 설정입니다.",
     "search-settings-for-entity": "{{entity}}의 랭킹 기반 검색 설정",
     "search-tables-and-columns": "테이블 및 열 검색",

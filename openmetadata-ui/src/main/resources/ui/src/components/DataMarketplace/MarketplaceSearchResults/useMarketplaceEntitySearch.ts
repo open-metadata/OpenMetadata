@@ -12,8 +12,8 @@
  */
 
 import { AxiosError } from 'axios';
-import { t } from 'i18next';
 import { useCallback, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { INITIAL_PAGING_VALUE } from '../../../constants/constants';
 import { SearchIndex } from '../../../enums/search.enum';
 import { DataProduct } from '../../../generated/entity/domains/dataProduct';
@@ -27,6 +27,7 @@ const PAGE_SIZE = 5;
 interface Buckets {
   dataProducts: DataProduct[];
   domains: Domain[];
+  isIncomplete?: boolean;
 }
 
 const EMPTY: Buckets = { dataProducts: [], domains: [] };
@@ -50,6 +51,7 @@ const viaNlq = async (query: string): Promise<Buckets> => {
       .filter((h) => h._source.entityType === SearchIndex.DOMAIN)
       .slice(0, PAGE_SIZE)
       .map((h) => h._source as unknown as Domain),
+    isIncomplete: res.isIncomplete,
   };
 };
 
@@ -82,51 +84,57 @@ const viaSearch = async (query: string): Promise<Buckets> => {
  * itself: as on Explore, NLQ waits for Enter.
  */
 export const useMarketplaceEntitySearch = () => {
+  const { t } = useTranslation();
   const [dataProducts, setDataProducts] = useState<DataProduct[]>([]);
   const [domains, setDomains] = useState<Domain[]>([]);
+  const [isIncomplete, setIsIncomplete] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   // Only the newest query may write state; NLQ latency is variable.
   const requestIdRef = useRef(0);
 
-  const search = useCallback(async (value: string) => {
-    const requestId = ++requestIdRef.current;
-    const isStale = () => requestId !== requestIdRef.current;
-    const apply = (buckets: Buckets) => {
-      setDataProducts(buckets.dataProducts);
-      setDomains(buckets.domains);
-    };
+  const search = useCallback(
+    async (value: string) => {
+      const requestId = ++requestIdRef.current;
+      const isStale = () => requestId !== requestIdRef.current;
+      const apply = (buckets: Buckets) => {
+        setDataProducts(buckets.dataProducts);
+        setDomains(buckets.domains);
+        setIsIncomplete(Boolean(buckets.isIncomplete));
+      };
 
-    if (!value.trim()) {
-      apply(EMPTY);
-      setIsSearching(false);
-
-      return;
-    }
-
-    setIsSearching(true);
-    try {
-      const { isNLPEnabled, isNLPActive } = useSearchStore.getState();
-      const fetcher = isNLPEnabled && isNLPActive ? viaNlq : viaSearch;
-      const buckets = await fetcher(value);
-      if (!isStale()) {
-        apply(buckets);
-      }
-    } catch (error) {
-      if (!isStale()) {
+      if (!value.trim()) {
         apply(EMPTY);
-        showErrorToast(
-          error as AxiosError,
-          t('server.entity-fetch-error', {
-            entity: t('label.search-result-plural'),
-          })
-        );
-      }
-    } finally {
-      if (!isStale()) {
         setIsSearching(false);
-      }
-    }
-  }, []);
 
-  return { dataProducts, domains, isSearching, search };
+        return;
+      }
+
+      setIsSearching(true);
+      try {
+        const { isNLPEnabled, isNLPActive } = useSearchStore.getState();
+        const fetcher = isNLPEnabled && isNLPActive ? viaNlq : viaSearch;
+        const buckets = await fetcher(value);
+        if (!isStale()) {
+          apply(buckets);
+        }
+      } catch (error) {
+        if (!isStale()) {
+          apply(EMPTY);
+          showErrorToast(
+            error as AxiosError,
+            t('server.entity-fetch-error', {
+              entity: t('label.search-result-plural'),
+            })
+          );
+        }
+      } finally {
+        if (!isStale()) {
+          setIsSearching(false);
+        }
+      }
+    },
+    [t]
+  );
+
+  return { dataProducts, domains, isIncomplete, isSearching, search };
 };

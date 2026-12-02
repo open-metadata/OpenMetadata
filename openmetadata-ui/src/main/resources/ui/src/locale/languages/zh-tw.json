@@ -6766,6 +6766,7 @@
     "search-ranking-signal-capped": "+{{max}}（自 {{raw}} 封頂）",
     "search-ranking-signals-explanation": "層級、使用量和投票會在詞彙相關性之後作為有上限的平手決勝訊號套用；它們不應超過更強的名稱符合。",
     "search-ranking-structural-context-explanation": "查詢詞符合資產結構，例如欄位、欄位描述或 FQN 片段，並在名稱符合之下加入有用上下文。",
+    "search-results-may-be-incomplete": "部分搜尋未完成，因此這些結果可能不完整。",
     "search-settings-description": "根據排名對每個實體進行搜尋設定。",
     "search-settings-for-entity": "根據 {{entity}} 的排名進行搜尋設定",
     "search-tables-and-columns": "搜尋表格和欄位",

@@ -6766,6 +6766,7 @@
     "search-ranking-signal-capped": "+{{max}} (limitado desde {{raw}})",
     "search-ranking-signals-explanation": "O nivel, o uso e os votos aplícanse como sinais de desempate limitados despois da relevancia léxica; non deberían superar coincidencias de nome máis fortes.",
     "search-ranking-structural-context-explanation": "Os termos de busca coincidiron coa estrutura do activo, como columnas, campos ou partes do FQN, engadindo contexto útil por baixo das coincidencias de nome.",
+    "search-results-may-be-incomplete": "Parte da busca non rematou, polo que estes resultados poden estar incompletos.",
     "search-settings-description": "Configuración de busca para cada entidade baseada en clasificacións.",
     "search-settings-for-entity": "Configuración de busca baseada en clasificación para {{entity}}",
     "search-tables-and-columns": "Buscar táboas e columnas",

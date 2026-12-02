@@ -6766,6 +6766,7 @@
     "search-ranking-signal-capped": "+{{max}} (הוגבל מ-{{raw}})",
     "search-ranking-signals-explanation": "רמה, שימוש והצבעות מוחלים כאותות שוברי שוויון מוגבלים לאחר הרלוונטיות הלקסיקלית; הם לא אמורים לגבור על התאמות שם חזקות יותר.",
     "search-ranking-structural-context-explanation": "מונחי החיפוש התאימו למבנה הנכס, כגון עמודות, שדות או חלקי FQN, ומוסיפים הקשר שימושי מתחת להתאמות שם.",
+    "search-results-may-be-incomplete": "חלק מהחיפוש לא הושלם, ולכן ייתכן שהתוצאות אינן מלאות.",
     "search-settings-description": "הגדרות חיפוש לכל ישות על בסיס דירוגים.",
     "search-settings-for-entity": "הגדרות חיפוש מבוססות דירוג עבור {{entity}}",
     "search-tables-and-columns": "חיפוש טבלאות ועמודות",

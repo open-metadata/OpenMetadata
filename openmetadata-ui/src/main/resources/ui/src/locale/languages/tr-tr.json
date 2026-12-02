@@ -6766,6 +6766,7 @@
     "search-ranking-signal-capped": "+{{max}} ({{raw}} değerinden sınırlandı)",
     "search-ranking-signals-explanation": "Katman, kullanım ve oylar, sözcüksel ilgiden sonra sınırlı eşitlik bozucu sinyaller olarak uygulanır; daha güçlü ad eşleşmelerini geçmemelidir.",
     "search-ranking-structural-context-explanation": "Arama terimleri sütunlar, alanlar veya FQN parçaları gibi varlık yapısıyla eşleşti ve ad eşleşmelerinin altında yararlı bağlam ekledi.",
+    "search-results-may-be-incomplete": "Aramanın bir kısmı tamamlanamadı, bu nedenle bu sonuçlar eksik olabilir.",
     "search-settings-description": "Sıralamaya göre her varlık için arama ayarları.",
     "search-settings-for-entity": "{{entity}} için sıralamaya dayalı arama ayarları",
     "search-tables-and-columns": "Tablo ve sütun ara",

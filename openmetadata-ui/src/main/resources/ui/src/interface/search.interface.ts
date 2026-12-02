@@ -480,6 +480,8 @@ export interface SearchResponse<
     failed?: number;
     failures?: unknown[];
   };
+  /** Set by the NLQ adapter when the server answered from only part of the catalog. */
+  isIncomplete?: boolean;
   hits: {
     total: {
       value: number;

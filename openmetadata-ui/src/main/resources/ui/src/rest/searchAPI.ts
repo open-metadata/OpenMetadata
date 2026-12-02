@@ -12,7 +12,6 @@
  */
 
 import { AxiosResponse } from 'axios';
-import { t } from 'i18next';
 import { isArray, isNil } from 'lodash';
 import { SKIP_DOMAIN_FILTER_HEADER } from '../constants/constants';
 import { SearchIndex } from '../enums/search.enum';
@@ -334,6 +333,23 @@ export const searchEntityTypeCounts = async (
   return formatSearchQueryResponse(response.data);
 };
 
+/** An NLQ search that timed out or lost shards and returned no hits at all. */
+export class IncompleteSearchResultsError extends Error {
+  constructor() {
+    super('NLQ search was incomplete and returned no results');
+    this.name = 'IncompleteSearchResultsError';
+  }
+}
+
+const isIncompleteSearchResponse = (data: {
+  timed_out?: boolean;
+  partial_results?: boolean;
+  _shards?: { failed?: number };
+}) =>
+  Boolean(data.timed_out) ||
+  Boolean(data.partial_results) ||
+  (data._shards?.failed ?? 0) > 0;
+
 export const nlqSearch = async <
   SI extends SearchIndex,
   TIncludeFields extends SearchSourceFields<SI>
@@ -367,20 +383,17 @@ export const nlqSearch = async <
     },
   });
 
-  // A 200 may contain only surviving shards. Do not render it as a complete or empty catalog.
-  if (
-    response.data.timed_out ||
-    response.data.partial_results ||
-    (response.data._shards?.failed ?? 0) > 0
-  ) {
-    throw new Error(
-      t('server.entity-fetch-error', {
-        entity: t('label.search-result-plural'),
-      })
-    );
+  const isIncomplete = isIncompleteSearchResponse(response.data);
+  // The server keeps a partial answer as a 200 so surviving hits stay usable. Only an
+  // incomplete answer with no hits is a failure: it cannot be told apart from "no matches".
+  if (isIncomplete && response.data.hits.total.value === 0) {
+    throw new IncompleteSearchResultsError();
   }
 
-  return formatSearchQueryResponse<SI, TIncludeFields>(response.data);
+  return {
+    ...formatSearchQueryResponse<SI, TIncludeFields>(response.data),
+    isIncomplete,
+  };
 };
 
 export const getNLPEnabledStatus = async () => {

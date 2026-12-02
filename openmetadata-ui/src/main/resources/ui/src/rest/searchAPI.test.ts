@@ -232,26 +232,77 @@ describe('searchAPI tests', () => {
     expect(config.params.fetch_source).toBe(true);
   });
 
-  it.each([
+  const incompleteDiagnostics = [
     { timed_out: true },
     { partial_results: true },
     { _shards: { failed: 1 } },
-  ])(
-    'rejects incomplete NLQ results even with HTTP 200: %j',
+  ];
+
+  it.each(incompleteDiagnostics)(
+    'keeps the surviving NLQ hits and flags them incomplete: %j',
     async (diagnostic) => {
-      const mockGet = jest.fn().mockResolvedValue({
-        data: { ...mockTableSearchResponse, ...diagnostic },
-      });
-      jest.mock('./axiosClient', () => ({ get: mockGet }));
+      jest.mock('./axiosClient', () => ({
+        get: jest.fn().mockResolvedValue({
+          data: { ...mockTableSearchResponse, ...diagnostic },
+        }),
+      }));
       const {
         nlqSearch,
       }: typeof import('./searchAPI') = require('./searchAPI');
 
-      await expect(
-        nlqSearch({ query: 'orders', searchIndex: SearchIndex.TABLE })
-      ).rejects.toThrow();
+      const res = await nlqSearch({
+        query: 'orders',
+        searchIndex: SearchIndex.TABLE,
+      });
+
+      expect(res.isIncomplete).toBe(true);
+      expect(res.hits.hits).toHaveLength(1);
+      expect(res.hits.hits[0]._source.name).toBe('raw_product_catalog');
     }
   );
+
+  it.each(incompleteDiagnostics)(
+    'rejects an incomplete NLQ answer with no hits: %j',
+    async (diagnostic) => {
+      jest.mock('./axiosClient', () => ({
+        get: jest.fn().mockResolvedValue({
+          data: {
+            ...mockTableSearchResponse,
+            ...diagnostic,
+            hits: { total: { value: 0, relation: 'eq' }, hits: [] },
+          },
+        }),
+      }));
+      const {
+        nlqSearch,
+        IncompleteSearchResultsError,
+      }: typeof import('./searchAPI') = require('./searchAPI');
+
+      await expect(
+        nlqSearch({ query: 'orders', searchIndex: SearchIndex.TABLE })
+      ).rejects.toBeInstanceOf(IncompleteSearchResultsError);
+    }
+  );
+
+  it('returns a complete empty NLQ answer as no matches', async () => {
+    jest.mock('./axiosClient', () => ({
+      get: jest.fn().mockResolvedValue({
+        data: {
+          ...mockTableSearchResponse,
+          hits: { total: { value: 0, relation: 'eq' }, hits: [] },
+        },
+      }),
+    }));
+    const { nlqSearch }: typeof import('./searchAPI') = require('./searchAPI');
+
+    const res = await nlqSearch({
+      query: 'orders',
+      searchIndex: SearchIndex.TABLE,
+    });
+
+    expect(res.isIncomplete).toBe(false);
+    expect(res.hits.hits).toEqual([]);
+  });
 
   it('nlqSearch should forward query_filter', async () => {
     const mockGet = jest

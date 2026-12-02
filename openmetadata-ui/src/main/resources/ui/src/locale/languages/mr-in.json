@@ -6766,6 +6766,7 @@
     "search-ranking-signal-capped": "+{{max}} ({{raw}} वरून मर्यादित)",
     "search-ranking-signals-explanation": "टियर, वापर आणि मते लेक्सिकल संबंधिततेनंतर मर्यादित टाय-ब्रेकर सिग्नल म्हणून लागू होतात; त्यांनी मजबूत नाव-जुळणीवर मात करू नये.",
     "search-ranking-structural-context-explanation": "शोधातील शब्द कॉलम, फील्ड किंवा FQN भागांसारख्या अ‍ॅसेट संरचनेशी जुळले, ज्यामुळे नाव-जुळणीखाली उपयुक्त संदर्भ जोडला जातो.",
+    "search-results-may-be-incomplete": "शोधाचा काही भाग पूर्ण झाला नाही, त्यामुळे हे परिणाम अपूर्ण असू शकतात.",
     "search-settings-description": "रँकिंगवर आधारित प्रत्येक एंटिटीसाठी शोध सेटिंग्ज.",
     "search-settings-for-entity": "{{entity}} साठी रँकिंगवर आधारित शोध सेटिंग्ज",
     "search-tables-and-columns": "टेबल आणि स्तंभ शोधा",

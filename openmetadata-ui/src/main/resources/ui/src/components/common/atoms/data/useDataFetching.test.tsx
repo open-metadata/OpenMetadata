@@ -15,6 +15,7 @@ import { act, renderHook } from '@testing-library/react';
 import { SearchIndex } from '../../../../enums/search.enum';
 import { SearchResponse } from '../../../../interface/search.interface';
 import { nlqSearch, searchQuery } from '../../../../rest/searchAPI';
+import { showErrorToast } from '../../../../utils/ToastUtils';
 import { useDataFetching } from './useDataFetching';
 
 jest.mock('../../../../rest/searchAPI', () => ({
@@ -91,6 +92,24 @@ describe('useDataFetching', () => {
       })
     );
     expect(mockSearchQuery).not.toHaveBeenCalled();
+  });
+
+  it('shows the search-results message when an NLQ search fails', async () => {
+    const failure = new Error(
+      'NLQ search was incomplete and returned no results'
+    );
+    mockNlqSearch.mockRejectedValueOnce(failure);
+    const { result } = renderFetching(true);
+
+    await act(async () => {
+      await result.current.searchEntities(1, 'finance', {});
+    });
+
+    expect(showErrorToast).toHaveBeenCalledWith(
+      failure,
+      'server.entity-fetch-error'
+    );
+    expect(result.current.entities).toEqual([]);
   });
 
   it('ignores a superseded response that lands after a newer one', async () => {

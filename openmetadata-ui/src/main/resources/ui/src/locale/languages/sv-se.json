@@ -6766,6 +6766,7 @@
     "search-ranking-signal-capped": "+{{max}} (begränsad från {{raw}})",
     "search-ranking-signals-explanation": "Nivå, användning och röster tillämpas som begränsade utslagsgivande signaler efter lexikal relevans; de ska inte övertrumfa starkare namnmatchningar.",
     "search-ranking-structural-context-explanation": "Söktermerna matchade tillgångens struktur, till exempel kolumner, fält eller FQN-delar, vilket lägger till användbar kontext under namnmatchningar.",
+    "search-results-may-be-incomplete": "En del av sökningen slutfördes inte, så resultaten kan vara ofullständiga.",
     "search-settings-description": "Sökinställningar för varje entitet baserat på rangordningar.",
     "search-settings-for-entity": "Sök inställningar baserat på rankning för  {{entity}}",
     "search-tables-and-columns": "Sök tabeller och kolumner",

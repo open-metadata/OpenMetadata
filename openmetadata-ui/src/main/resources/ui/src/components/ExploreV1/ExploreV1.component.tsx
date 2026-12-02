@@ -475,6 +475,31 @@ interface ExploreResultsListPanelProps {
   handleExplorePageSizeChange: (updatedPageSize: number) => void;
 }
 
+/** Shown above NLQ results that came from only part of the catalog. */
+const IncompleteResultsAlert = ({
+  isElasticSearchIssue,
+  loading,
+  searchResults,
+}: Pick<
+  ExploreResultsListPanelProps,
+  'isElasticSearchIssue' | 'loading' | 'searchResults'
+>) => {
+  const { t } = useTranslation();
+
+  if (loading || isElasticSearchIssue || !searchResults?.isIncomplete) {
+    return null;
+  }
+
+  return (
+    <Alert
+      className="tw:mb-4"
+      data-testid="incomplete-search-results-alert"
+      title={t('message.search-results-may-be-incomplete')}
+      variant="warning"
+    />
+  );
+};
+
 /** Search results list (or loader) plus the pagination controls beneath it. */
 const ExploreResultsListPanel = ({
   loading,
@@ -499,6 +524,11 @@ const ExploreResultsListPanel = ({
       <CoreCard className="tw:min-h-0 tw:flex-1 tw:rounded-b-none tw:border-b-0 tw:border-utility-gray-blue-100 tw:dark:border-subtle">
         <div className="tw:h-full tw:overflow-y-auto tw:p-5">
           {additionalSearchResults}
+          <IncompleteResultsAlert
+            isElasticSearchIssue={isElasticSearchIssue}
+            loading={loading}
+            searchResults={searchResults}
+          />
           {!loading && !isElasticSearchIssue ? (
             <SearchedData
               data={searchResults?.hits.hits ?? []}

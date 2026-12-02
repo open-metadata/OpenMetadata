@@ -6766,6 +6766,7 @@
     "search-ranking-signal-capped": "+{{max}} (begrensd vanaf {{raw}})",
     "search-ranking-signals-explanation": "Tier, gebruik en stemmen worden na lexicale relevantie toegepast als begrensde tie-breakersignalen; ze mogen sterkere naamovereenkomsten niet overtreffen.",
     "search-ranking-structural-context-explanation": "Zoektermen kwamen overeen met assetstructuur zoals kolommen, velden of FQN-delen en voegen nuttige context toe onder naamovereenkomsten.",
+    "search-results-may-be-incomplete": "Een deel van de zoekopdracht is niet voltooid, dus deze resultaten zijn mogelijk onvolledig.",
     "search-settings-description": "Zoekinstellingen voor elke entiteit gebaseerd op rankings.",
     "search-settings-for-entity": "Zoekinstellingen gebaseerd op ranking voor {{entity}}",
     "search-tables-and-columns": "Tabellen en kolommen zoeken",
