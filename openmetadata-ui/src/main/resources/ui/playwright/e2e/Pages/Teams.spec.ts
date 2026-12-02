@@ -672,82 +672,78 @@ test.describe('Teams Page', () => {
     }
   });
 
-  test(
-    'Team assets should',
-    splitWith('test_getAllTeamsWithAssetsCount_includesInheritedOwnership'),
-    async ({ page }) => {
-      test.slow();
-      const { apiContext, afterAction } = await getApiContext(page);
-      const id = uuid();
+  test('Team assets should', async ({ page }) => {
+    test.slow();
+    const { apiContext, afterAction } = await getApiContext(page);
+    const id = uuid();
 
-      const table1 = new TableClass();
-      const table2 = new TableClass();
-      const table3 = new TableClass();
-      const table4 = new TableClass();
+    const table1 = new TableClass();
+    const table2 = new TableClass();
+    const table3 = new TableClass();
+    const table4 = new TableClass();
 
-      const team1 = new TeamClass({
-        name: `pw%percent-${id}`,
-        displayName: `pw team percent ${id}`,
-        description: 'playwright team with percent description',
-        teamType: 'Group',
-      });
-      const team2 = new TeamClass({
-        name: `pw&amp-${id}`,
-        displayName: `pw team ampersand ${id}`,
-        description: 'playwright team with ampersand description',
-        teamType: 'Group',
-      });
-      const team3 = new TeamClass({
-        name: `pw.team.dot-${id}`,
-        displayName: `pw.team.dot ${id}`,
-        description: 'playwright team with dot description',
-        teamType: 'Group',
-      });
-      const team4 = new TeamClass({
-        name: `pw team space-${id}`,
-        displayName: `pw team space ${id}`,
-        description: 'playwright team with space description',
-        teamType: 'Group',
-      });
+    const team1 = new TeamClass({
+      name: `pw%percent-${id}`,
+      displayName: `pw team percent ${id}`,
+      description: 'playwright team with percent description',
+      teamType: 'Group',
+    });
+    const team2 = new TeamClass({
+      name: `pw&amp-${id}`,
+      displayName: `pw team ampersand ${id}`,
+      description: 'playwright team with ampersand description',
+      teamType: 'Group',
+    });
+    const team3 = new TeamClass({
+      name: `pw.team.dot-${id}`,
+      displayName: `pw.team.dot ${id}`,
+      description: 'playwright team with dot description',
+      teamType: 'Group',
+    });
+    const team4 = new TeamClass({
+      name: `pw team space-${id}`,
+      displayName: `pw team space ${id}`,
+      description: 'playwright team with space description',
+      teamType: 'Group',
+    });
 
-      await table1.create(apiContext);
-      await table2.create(apiContext);
-      await table3.create(apiContext);
-      await table4.create(apiContext);
-      await team1.create(apiContext);
-      await team2.create(apiContext);
-      await team3.create(apiContext);
-      await team4.create(apiContext);
+    await table1.create(apiContext);
+    await table2.create(apiContext);
+    await table3.create(apiContext);
+    await table4.create(apiContext);
+    await team1.create(apiContext);
+    await team2.create(apiContext);
+    await team3.create(apiContext);
+    await team4.create(apiContext);
 
-      try {
-        await addTeamOwnerToEntity(page, table1, team1);
-        await addTeamOwnerToEntity(page, table2, team2);
-        await addTeamOwnerToEntity(page, table3, team3);
-        await addTeamOwnerToEntity(page, table4, team4);
+    try {
+      await addTeamOwnerToEntity(page, table1, team1);
+      await addTeamOwnerToEntity(page, table2, team2);
+      await addTeamOwnerToEntity(page, table3, team3);
+      await addTeamOwnerToEntity(page, table4, team4);
 
-        // Columns are excluded from team asset counts, so only count the table itself
-        const assetCount1 = 1;
-        const assetCount2 = 1;
-        const assetCount3 = 1;
-        const assetCount4 = 1;
+      // Columns are excluded from team asset counts, so only count the table itself
+      const assetCount1 = 1;
+      const assetCount2 = 1;
+      const assetCount3 = 1;
+      const assetCount4 = 1;
 
-        await verifyTeamListingAssetCount(page, team1, assetCount1);
-        await verifyTeamListingAssetCount(page, team2, assetCount2);
-        await verifyTeamListingAssetCount(page, team3, assetCount3);
-        await verifyTeamListingAssetCount(page, team4, assetCount4);
-      } finally {
-        await table1.delete(apiContext);
-        await table2.delete(apiContext);
-        await table3.delete(apiContext);
-        await table4.delete(apiContext);
-        await team1.delete(apiContext);
-        await team2.delete(apiContext);
-        await team3.delete(apiContext);
-        await team4.delete(apiContext);
-        await afterAction();
-      }
+      await verifyTeamListingAssetCount(page, team1, assetCount1);
+      await verifyTeamListingAssetCount(page, team2, assetCount2);
+      await verifyTeamListingAssetCount(page, team3, assetCount3);
+      await verifyTeamListingAssetCount(page, team4, assetCount4);
+    } finally {
+      await table1.delete(apiContext);
+      await table2.delete(apiContext);
+      await table3.delete(apiContext);
+      await table4.delete(apiContext);
+      await team1.delete(apiContext);
+      await team2.delete(apiContext);
+      await team3.delete(apiContext);
+      await team4.delete(apiContext);
+      await afterAction();
     }
-  );
+  });
 
   test.describe('Team assets entity type filter', () => {
     let filterTable: TableClass;

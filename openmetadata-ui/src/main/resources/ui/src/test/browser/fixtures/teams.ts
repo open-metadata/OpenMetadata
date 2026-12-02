@@ -15,6 +15,7 @@ import { http, HttpResponse } from 'msw';
 import { Team, TeamType } from '../../../generated/entity/teams/team';
 import { User } from '../../../generated/entity/teams/user';
 import { EntityReference } from '../../../generated/type/entityReference';
+import Fqn from '../../../utils/Fqn';
 import { worker } from '../msw';
 import { serveEntity } from './entityPage';
 import { cursorPage, serveList, serveSearch } from './paging';
@@ -98,7 +99,8 @@ export const childTeam = (
   team({
     id: `0a8f0c1e-0000-4000-8000-0000000004${String(n).padStart(2, '0')}`,
     name,
-    fullyQualifiedName: name,
+    // TeamRepository quotes a name that needs it (one with a dot).
+    fullyQualifiedName: Fqn.build(name),
     displayName: name,
     teamType,
     parents: [ref(parent)],
@@ -117,7 +119,11 @@ export const serveTeamTree = (
   {
     members = [],
     assetCounts = {},
-  }: { members?: User[]; assetCounts?: Record<string, number> } = {}
+  }: {
+    members?: User[];
+    /** Keyed by team FQN, as `GET /teams/assets/counts` answers. */
+    assetCounts?: Record<string, number>;
+  } = {}
 ) => {
   const byId = new Map<string, Team>(
     [ORGANIZATION, ...teams].map((t) => [t.id, structuredClone(t)])
@@ -125,10 +131,18 @@ export const serveTeamTree = (
   const patches: { name: string; ops: Operation[] }[] = [];
   const deletes: { name: string; query: string }[] = [];
   const removedMembers: string[] = [];
-  const byName = (name: string) =>
-    [...byId.values()].find(
-      (t) => t.name.toLowerCase() === decodeURIComponent(name).toLowerCase()
+  // TeamRepository has quoteFqn on: it quotes the value before the lookup, so a
+  // dotted team resolves by its bare name and by its quoted FQN alike. msw
+  // hands path and query values over already decoded.
+  const byFqn = (fqn: string) => {
+    const quoted = Fqn.quoteName(fqn).toLowerCase();
+
+    return [...byId.values()].find(
+      (t) => t.fullyQualifiedName?.toLowerCase() === quoted
     );
+  };
+  const byName = (name: string) =>
+    [...byId.values()].find((t) => t.name === name);
   // TeamRepository puts a team without parents under Organization.
   const parentId = (t: Team) =>
     t.teamType === TeamType.Organization
@@ -151,7 +165,7 @@ export const serveTeamTree = (
   worker.use(
     http.get('/api/v1/teams', ({ request }) => {
       const { searchParams } = new URL(request.url);
-      const parent = byName(searchParams.get('parentTeam') ?? 'organization');
+      const parent = byFqn(searchParams.get('parentTeam') ?? 'organization');
       const wantsDeleted = searchParams.get('include') === 'deleted';
       const data = [...byId.values()]
         .filter((t) => parent && parentId(t) === parent.id)
@@ -160,8 +174,8 @@ export const serveTeamTree = (
 
       return HttpResponse.json({ data, paging: { total: data.length } });
     }),
-    http.get('/api/v1/teams/name/:name', ({ params }) => {
-      const found = byName(String(params.name));
+    http.get('/api/v1/teams/name/:fqn', ({ params }) => {
+      const found = byFqn(String(params.fqn));
 
       return found
         ? HttpResponse.json(withCounts(found))
@@ -248,16 +262,16 @@ export const serveTeamTree = (
     deletes,
     removedMembers,
     /** The team as the server holds it now, after every write so far. */
-    current: (name: string) => {
-      const found = byName(name);
+    current: (fqn: string) => {
+      const found = byFqn(fqn);
 
       return found && withCounts(found);
     },
-    parentOf: (name: string) => {
-      const found = byName(name);
+    parentOf: (fqn: string) => {
+      const found = byFqn(fqn);
       const id = found && parentId(found);
 
-      return id ? byId.get(id)?.name : undefined;
+      return id ? byId.get(id)?.fullyQualifiedName : undefined;
     },
   };
 };

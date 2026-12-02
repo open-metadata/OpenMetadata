@@ -18,6 +18,7 @@ import { CreateTeam } from '../../../generated/api/teams/createTeam';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { Team, TeamType } from '../../../generated/entity/teams/team';
 import { User } from '../../../generated/entity/teams/user';
+import { getEncodedFqn } from '../../../utils/StringUtils';
 import {
   servePickers,
   setUserOwners,
@@ -47,6 +48,15 @@ const GROUP = childTeam('pw.group', TeamType.Group, DEPARTMENT, 2);
 
 const row = (name: string) => page.getByCSS(`[data-row-key="${name}"]`);
 
+const teamUrl = (team: Team) =>
+  `/settings/members/teams/${getEncodedFqn(team.fullyQualifiedName ?? '')}`;
+
+// Every test mounts the app's toast host, and the toast queue is module
+// state: a toast left over from one test would cover the next one's targets.
+afterEach(() => {
+  toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
+});
+
 const member = (n: number): User => ({
   id: `0a8f0c1e-0000-4000-8000-0000000005${String(n).padStart(2, '0')}`,
   name: `pw_member_${n}`,
@@ -74,10 +84,6 @@ const mount = async (
 };
 
 describe('Teams › Organization', suiteTimeout(150_000), () => {
-  afterEach(() => {
-    toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
-  });
-
   test('creates a public team from the Add Team form', async () => {
     serveTeamTree([DEPARTMENT]);
     const creates: CreateTeam[] = [];
@@ -163,7 +169,10 @@ describe('Teams › Organization', suiteTimeout(150_000), () => {
       childTeam(name, TeamType.Group, undefined, 10 + i)
     );
     serveTeamTree(teams, {
-      assetCounts: Object.fromEntries(names.map((name, i) => [name, i + 1])),
+      // The server keys the counts by FQN, and the dotted name is quoted.
+      assetCounts: Object.fromEntries(
+        teams.map((team, i) => [team.fullyQualifiedName, i + 1])
+      ),
     });
     await mount('/settings/members/teams/Organization', row(names[0]));
 
@@ -188,7 +197,7 @@ describe('Teams › Add Team form', suiteTimeout(150_000), () => {
     );
     const trigger = parent ? 'add-placeholder-button' : 'add-team';
     await mount(
-      `/settings/members/teams/${parent?.name ?? 'Organization'}`,
+      parent ? teamUrl(parent) : '/settings/members/teams/Organization',
       page.getByTestId(trigger)
     );
     await userEvent.click(page.getByTestId(trigger));
@@ -258,16 +267,9 @@ describe('Teams › Add Team form', suiteTimeout(150_000), () => {
 });
 
 describe('Teams › team details', suiteTimeout(150_000), () => {
-  afterEach(() => {
-    toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
-  });
-
   test('shows the total user count', async () => {
     serveTeamTree([{ ...DEPARTMENT, userCount: 3 }]);
-    await mount(
-      `/settings/members/teams/${DEPARTMENT.name}`,
-      page.getByTestId('team-heading')
-    );
+    await mount(teamUrl(DEPARTMENT), page.getByTestId('team-heading'));
 
     await expect
       .element(page.getByTestId('team-user-count'))
@@ -276,10 +278,7 @@ describe('Teams › team details', suiteTimeout(150_000), () => {
 
   test('the breadcrumb leads back to a parent with a dot in its name', async () => {
     serveTeamTree([DEPARTMENT, GROUP]);
-    await mount(
-      `/settings/members/teams/${GROUP.name}`,
-      page.getByTestId('team-heading')
-    );
+    await mount(teamUrl(GROUP), page.getByTestId('team-heading'));
 
     await expect
       .element(page.getByTestId('team-heading'))
@@ -290,18 +289,16 @@ describe('Teams › team details', suiteTimeout(150_000), () => {
     await expect
       .element(page.getByTestId('team-heading'))
       .toHaveTextContent(DEPARTMENT.name);
+    // The link goes by the parent's quoted FQN, not its bare name.
     await expect
       .poll(currentUrl)
-      .toBe(`/settings/members/teams/${DEPARTMENT.name}`);
+      .toBe('/settings/members/teams/%22pw.department%22');
     await expect.element(row(GROUP.name)).toBeVisible();
   });
 
   test('hard deleting a team deletes its children too', async () => {
     const server = serveTeamTree([DEPARTMENT, GROUP]);
-    await mount(
-      `/settings/members/teams/${DEPARTMENT.name}`,
-      page.getByTestId('team-heading')
-    );
+    await mount(teamUrl(DEPARTMENT), page.getByTestId('team-heading'));
     await userEvent.click(page.getByTestId('manage-button'));
     await userEvent.click(page.getByTestId('delete-button'));
 
@@ -364,11 +361,7 @@ const ownedBy = (team: Team, user: User): Team => ({
 const mountAs = async (persona: Persona, stored: Team, others: Team[] = []) => {
   servePersona(persona, () => stored);
   const server = serveTeamTree([stored, ...others], { members: [member(1)] });
-  await mount(
-    `/settings/members/teams/${stored.name}`,
-    page.getByTestId('team-heading'),
-    persona
-  );
+  await mount(teamUrl(stored), page.getByTestId('team-heading'), persona);
 
   return server;
 };
@@ -426,10 +419,6 @@ const ownerEditsHeader = async (
 };
 
 describe('Teams › team details permissions', suiteTimeout(150_000), () => {
-  afterEach(() => {
-    toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
-  });
-
   test('a data consumer gets no edit controls on a team with no data', async () => {
     await mountAs(
       DATA_CONSUMER,
@@ -629,11 +618,7 @@ describe('Teams › members with EditUsers only', suiteTimeout(150_000), () => {
     const stored = childTeam('pw_edit_users', TeamType.Group, undefined, 30);
     servePersona(editUsers, () => stored);
     serveTeamTree([stored], { members: [member(1), member(2)] });
-    await mount(
-      `/settings/members/teams/${stored.name}`,
-      page.getByTestId('team-heading'),
-      editUsers
-    );
+    await mount(teamUrl(stored), page.getByTestId('team-heading'), editUsers);
 
     // Both the empty-state Add and the table header's add open the same list.
     const addMember = async (user: User) => {
@@ -731,10 +716,7 @@ describe('Teams › assets tab', suiteTimeout(150_000), () => {
         HttpResponse.json(EMPTY_LIST)
       )
     );
-    await mount(
-      `/settings/members/teams/${stored.name}`,
-      page.getByTestId('team-heading')
-    );
+    await mount(teamUrl(stored), page.getByTestId('team-heading'));
     const tableCard = page.getByTestId(
       `table-data-card_${assets[0].fullyQualifiedName}`
     );
