@@ -698,6 +698,35 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
   }
 
   @Test
+  void get_pipelineSummaryLastRunTimeIsExecutionEndNotLogicalDate_200_OK(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final Pipeline pipeline =
+        createEntity(
+            new CreatePipeline()
+                .withName(ns.prefix("pipeline_summary_last_run"))
+                .withService(service.getFullyQualifiedName()));
+    final long endTime = System.currentTimeMillis();
+    final long logicalDate = endTime - Duration.ofDays(30).toMillis();
+    client
+        .pipelines()
+        .addPipelineStatus(
+            pipeline.getFullyQualifiedName(),
+            new PipelineStatus()
+                .withTimestamp(logicalDate)
+                .withEndTime(endTime)
+                .withExecutionStatus(StatusType.Failed));
+
+    final ResultList<PipelineSummary> summaries =
+        listPipelineSummaries(client, service.getName(), pipeline.getName(), 10, null);
+
+    assertEquals(1, summaries.getData().size());
+    final PipelineSummary summary = summaries.getData().getFirst();
+    assertEquals(endTime, summary.getLastRunTime());
+    assertEquals(PipelineSummary.LastRunStatus.FAILED, summary.getLastRunStatus());
+  }
+
+  @Test
   void listPipelineSummaries_serviceTypeFilterIsBound(TestNamespace ns) {
     PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
     CreatePipeline request = new CreatePipeline();

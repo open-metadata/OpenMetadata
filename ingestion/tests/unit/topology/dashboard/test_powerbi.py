@@ -669,6 +669,26 @@ MOCK_DATASET_FROM_WORKSPACE_V3 = Dataset(
         },
     ],
 )
+MOCK_DATASET_WITH_QUERY_PARAMETERS = Dataset(
+    id="testdataset",
+    name="Test Dataset",
+    tables=[],
+    expressions=[
+        {"name": "P_SNOWFLAKE", "expression": '"-acct-" meta [IsParameterQuery=true, Type="Text"]'},
+        {"name": "P_SNOWFLAKE_DB", "expression": '"SALES_DB" meta [IsParameterQuery=true, Type="Text"]'},
+        {"name": "P_SNOWFLAKE_SCHEMA", "expression": '"REPORTING" meta [IsParameterQuery=true, Type="Text"]'},
+        {"name": "DBSchema", "expression": '"SALES_DB.REPORTING." meta [IsParameterQuery=true, Type="Text"]'},
+    ],
+)
+
+
+def _snowflake_native_query(sql: str) -> str:
+    return (
+        'let\n    Source = Value.NativeQuery(Snowflake.Databases("org"&P_SNOWFLAKE&"east1.snowflakecomputing.com",'
+        f'"WH"){{[Name="SALES_DB"]}}[Data], "{sql}", null, [EnableFolding=true])\nin\n    Source'
+    )
+
+
 MOCK_DASHBOARD_DATA_MODEL = DashboardDataModel(
     name="dummy_datamodel",
     id=uuid.uuid4(),
@@ -1124,6 +1144,23 @@ class PowerBIUnitTest(TestCase):
         self.assertEqual(result["database"], "MANUFACTURING_BUSINESS_DATA_PRODUCTS")
         self.assertEqual(result["schema"], "INVENTORY_BY_PURPOSE")
         self.assertEqual(result["table"], "CUSTOMER_TABLE")
+
+    @patch.object(WorkspaceState, "find_dataset", return_value=MOCK_DATASET_WITH_QUERY_PARAMETERS)
+    def test_snowflake_native_query_resolves_dataset_parameters(self, *_):
+        expected = [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS_WEEKLY"}]
+        for sql in (
+            'select distinct * from  " & P_SNOWFLAKE_DB &"." & P_SNOWFLAKE_SCHEMA & ".ORDERS_WEEKLY where Period_Type<>\'WEEK\'',
+            'select * from "&DBSchema&"ORDERS_WEEKLY',
+        ):
+            with self.subTest(sql=sql):
+                result = self.powerbi._parse_snowflake_source(_snowflake_native_query(sql), MOCK_DASHBOARD_DATA_MODEL)
+                self.assertEqual(result, expected)
+
+    @patch.object(WorkspaceState, "find_dataset", return_value=MOCK_DATASET_WITH_QUERY_PARAMETERS)
+    def test_snowflake_native_query_unknown_parameter_stays_unresolved(self, *_):
+        sql = 'select * from " & P_UNKNOWN & ".REPORTING.ORDERS_WEEKLY'
+        result = self.powerbi._parse_snowflake_source(_snowflake_native_query(sql), MOCK_DASHBOARD_DATA_MODEL)
+        self.assertEqual(result, [{"database": None, "schema": "REPORTING", "table": "ORDERS_WEEKLY"}])
 
     @pytest.mark.order(12)
     def test_create_dataset_upstream_dataset_column_lineage(self):

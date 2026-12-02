@@ -23,7 +23,14 @@ export const TAB_GRID_MAX_COLUMNS = 8;
 export const GRID_ROW_HEIGHT = 100;
 export const GRID_VERTICAL_MARGIN = 16;
 
-export type GridSizes = keyof typeof WidgetWidths;
+export type GridSizes = keyof typeof WidgetWidths | 'full';
+
+export const GRID_SIZE_COLUMNS: Record<GridSizes, number> = {
+  small: WidgetWidths.small,
+  medium: WidgetWidths.medium,
+  large: WidgetWidths.large,
+  full: TAB_GRID_MAX_COLUMNS,
+};
 export interface CommonWidgetType {
   fullyQualifiedName: string;
   name: string;
@@ -74,7 +81,8 @@ export const OWNER_WIDGET: CommonWidgetType = {
 export const TERMS_TABLE_WIDGET: CommonWidgetType = {
   fullyQualifiedName: GlossaryTermDetailPageWidgetKeys.TERMS_TABLE,
   name: i18n.t('label.term-plural'),
-  data: { gridSizes: ['large'] },
+  // The table needs the whole tab row, like the built-in Glossary Terms tab.
+  data: { gridSizes: ['full'] },
 };
 
 export const REFERENCES_WIDGET: CommonWidgetType = {
