@@ -14,6 +14,7 @@ import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from datetime import datetime
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -49,6 +50,38 @@ def test_stage_reports_start_before_work_and_monotonic_elapsed(caplog, monkeypat
     assert re.fullmatch(
         rf"auto_classification.stage end {timestamp} stage=sample_fetch operation_id={operation_id} elapsed_ms=1", end
     )
+
+
+def test_stage_duration_excludes_synchronous_log_and_timestamp_costs(caplog, monkeypatch):
+    clock_ns = 0
+
+    class SlowStartHandler(logging.Handler):
+        def emit(self, record):
+            nonlocal clock_ns
+            if record.getMessage().startswith("auto_classification.stage start"):
+                clock_ns += 250_000_000
+
+    class SlowWallClock:
+        @staticmethod
+        def now(tz):
+            nonlocal clock_ns
+            clock_ns += 100_000_000
+            return datetime(2026, 12, 3, tzinfo=tz)
+
+    monkeypatch.setattr(timing, "monotonic_ns", lambda: clock_ns)
+    monkeypatch.setattr(timing, "datetime", SlowWallClock)
+    handler = SlowStartHandler()
+    timing.logger.addHandler(handler)
+    try:
+        with (
+            caplog.at_level(logging.DEBUG, logger="metadata.Diagnostics"),
+            auto_classification_logging(),
+            stage(AutoClassificationStage.SAMPLE_FETCH),
+        ):
+            clock_ns += 7_000_000
+    finally:
+        timing.logger.removeHandler(handler)
+    assert stage_records(caplog)[-1].endswith(" elapsed_ms=7")
 
 
 @pytest.mark.parametrize("enabled,level", [(False, logging.DEBUG), (True, logging.INFO)])

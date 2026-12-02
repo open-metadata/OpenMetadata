@@ -60,13 +60,13 @@ def stage(name: AutoClassificationStage) -> Iterator[None]:
         return
     try:
         operation_id = uuid4().hex
-        started = monotonic_ns()
         logger.debug(
             "auto_classification.stage start timestamp=%s stage=%s operation_id=%s",
             datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
             name.value,
             operation_id,
         )
+        started = monotonic_ns()
     except Exception:
         yield
         return
@@ -74,10 +74,11 @@ def stage(name: AutoClassificationStage) -> Iterator[None]:
         yield
     finally:
         with suppress(Exception):
+            elapsed_ms = (monotonic_ns() - started) // 1_000_000
             logger.debug(
                 "auto_classification.stage end timestamp=%s stage=%s operation_id=%s elapsed_ms=%d",
                 datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
                 name.value,
                 operation_id,
-                (monotonic_ns() - started) // 1_000_000,
+                elapsed_ms,
             )
