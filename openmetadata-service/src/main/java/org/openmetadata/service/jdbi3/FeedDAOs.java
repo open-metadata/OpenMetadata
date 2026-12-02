@@ -156,6 +156,21 @@ public interface FeedDAOs {
         connectionType = POSTGRES)
     List<String> findTestCaseSuggestionIds();
 
+    /** The ids of the suggestion tasks that propose a test case and name the class. */
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT id FROM task_entity WHERE "
+                + "JSON_UNQUOTE(JSON_EXTRACT(json, '$.payload.suggestionType')) = 'TestCase' "
+                + "AND JSON_UNQUOTE(JSON_EXTRACT(json, '$.payload.suggestedValue')) "
+                + "LIKE CONCAT('%', :classId, '%')",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT id FROM task_entity WHERE json -> 'payload' ->> 'suggestionType' = 'TestCase' "
+                + "AND json -> 'payload' ->> 'suggestedValue' LIKE '%' || :classId || '%'",
+        connectionType = POSTGRES)
+    List<String> findTestCaseSuggestionIdsOfClass(@Bind("classId") String classId);
+
     @ConnectionAwareSqlUpdate(
         value = "UPDATE task_entity SET json = :json WHERE id = :id",
         connectionType = MYSQL)

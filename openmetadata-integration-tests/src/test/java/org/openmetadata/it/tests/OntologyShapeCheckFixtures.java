@@ -16,6 +16,8 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.admin;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -54,6 +56,7 @@ import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.schema.type.OntologyShapeSeverity;
 import org.openmetadata.schema.type.OntologyShapeValue;
 import org.openmetadata.schema.type.TableConstraint;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
@@ -367,6 +370,20 @@ final class OntologyShapeCheckFixtures {
     return client
         .getHttpClient()
         .execute(HttpMethod.GET, path(type, version), null, OntologyShapeChecks.class);
+  }
+
+  /**
+   * The body of an answer without the {@code proposal} of each check. A proposal follows the
+   * reconcile that an activation starts, and these answers are compared for what the compile says.
+   */
+  static JsonNode withoutProposals(final String body) {
+    final JsonNode tree = JsonUtils.readTree(body);
+    tree.findParents("proposal").forEach(parent -> ((ObjectNode) parent).remove("proposal"));
+    return tree;
+  }
+
+  static JsonNode withoutProposals(final Object answer) {
+    return withoutProposals(JsonUtils.pojoToJson(answer));
   }
 
   /** The body of the answer to {@link #checks}, as the server wrote it. */

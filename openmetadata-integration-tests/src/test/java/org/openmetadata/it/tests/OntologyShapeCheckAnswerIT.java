@@ -574,7 +574,10 @@ class OntologyShapeCheckAnswerIT extends BaseOntologyApprovalIT {
       assertEquals(
           List.of(released.getId()),
           byDefault.getShapes().stream().map(OntologyCheckedShape::getId).toList());
-      assertEquals(byDefault, checks(admin(), fixture.type("Member"), RELEASE));
+      assertEquals(
+          OntologyShapeCheckFixtures.withoutProposals(byDefault),
+          OntologyShapeCheckFixtures.withoutProposals(
+              checks(admin(), fixture.type("Member"), RELEASE)));
       assertEquals(DRAFT, drafted.getVersion().getKind());
       assertEquals(
           List.of("DraftedShape", "ReleasedShape"),

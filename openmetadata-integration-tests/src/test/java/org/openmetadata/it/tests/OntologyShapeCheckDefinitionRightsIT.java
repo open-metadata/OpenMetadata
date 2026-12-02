@@ -66,7 +66,6 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyBindingRole;
 import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.type.OntologyShapeSeverity;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
@@ -216,7 +215,9 @@ class OntologyShapeCheckDefinitionRightsIT extends BaseOntologyApprovalIT {
   }
 
   private static void assertAnswer(final OntologyShapeChecks expected, final String body) {
-    assertEquals(JsonUtils.readTree(JsonUtils.pojoToJson(expected)), JsonUtils.readTree(body));
+    assertEquals(
+        OntologyShapeCheckFixtures.withoutProposals(expected),
+        OntologyShapeCheckFixtures.withoutProposals(body));
   }
 
   private static void owns(final OpenMetadataClient reader, final OntologyShape shape) {
@@ -452,7 +453,9 @@ class OntologyShapeCheckDefinitionRightsIT extends BaseOntologyApprovalIT {
       for (final OntologyStatementVersion version : VERSIONS) {
         final String body = answer(reader, scene.order(), version);
 
-        assertEquals(answer(admin(), scene.order(), version), body);
+        assertEquals(
+            OntologyShapeCheckFixtures.withoutProposals(answer(admin(), scene.order(), version)),
+            OntologyShapeCheckFixtures.withoutProposals(body));
         assertTrue(body.contains(scene.orders().getId().toString()), body);
         assertTrue(body.contains(scene.lines().getId().toString()), body);
         PROPERTIES.forEach(

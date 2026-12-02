@@ -35,12 +35,10 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
-import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.tasks.TestCaseSuggestion;
 
 /**
@@ -79,7 +77,7 @@ final class OntologyCheckProposals {
         (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
     final TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     final Map<String, TestCase> liveTests = new HashMap<>();
-    for (final String id : dao.testCaseDAO().findGeneratedIds()) {
+    for (final String id : dao.testCaseDAO().findGeneratedIdsOfClass(classId.toString())) {
       final TestCase test =
           Entity.<TestCase>getEntity(Entity.TEST_CASE, UUID.fromString(id), "", Include.ALL);
       final TestCaseGeneratedBy by = test.getGeneratedBy();
@@ -90,7 +88,7 @@ final class OntologyCheckProposals {
       }
     }
     final Map<String, Task> byIdentity = new HashMap<>();
-    for (final String id : dao.taskDAO().findTestCaseSuggestionIds()) {
+    for (final String id : dao.taskDAO().findTestCaseSuggestionIdsOfClass(classId.toString())) {
       final Task task = Entity.<Task>getEntity(Entity.TASK, UUID.fromString(id), "", Include.ALL);
       final TestCaseGeneratedBy by =
           TestCaseSuggestion.proposalOf(JsonUtils.valueToTree(task.getPayload())).getGeneratedBy();
@@ -165,7 +163,9 @@ final class OntologyCheckProposals {
       final EntityInterface<?> entity =
           catalog.authorized(access, type, id, MetadataOperation.VIEW_BASIC);
       return entity != null;
-    } catch (final AuthorizationException | EntityNotFoundException denied) {
+    } catch (final RuntimeException denied) {
+      // A caller that cannot read the task or the test gets the state without it, whatever the
+      // reason.
       return false;
     }
   }

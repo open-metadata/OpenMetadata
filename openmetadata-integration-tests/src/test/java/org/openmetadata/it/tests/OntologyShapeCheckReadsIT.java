@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.admin;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.binding;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.bindings;
@@ -74,6 +75,7 @@ import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.schema.type.RelationProvenance;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
+import org.openmetadata.service.ontology.OntologyCheckReconcileQueue;
 import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.FilterSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.PropertySpec;
@@ -257,6 +259,7 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   /** Asks once to fill what the server caches between requests, then records the next request. */
   private static Reads reads(
       final OntologyShapeFixture fixture, final OntologyStatementVersion version) {
+    settleReconcile();
     checks(admin(), fixture.type("Order"), version);
     final List<Issued> issued = Collections.synchronizedList(new ArrayList<>());
     try (var ignored =
@@ -289,7 +292,28 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
         .filter(read -> read.request() == answering)
         .map(Issued::statement)
         .filter(statement -> statement.startsWith(SELECT) && !statement.contains(SETTINGS))
+        .takeWhile(statement -> !readsProposals(statement))
         .toList();
+  }
+
+  /**
+   * The first statement of the lookup of the tests and the suggestions of the checks. It comes
+   * after the compile and is what the rest of the request reads for each proposal it finds.
+   */
+  private static boolean readsProposals(final String statement) {
+    return statement.contains(" from test_case ") || statement.contains(" from task_entity ");
+  }
+
+  /** The reconcile that an activation starts reads the same rows, so a count waits for it. */
+  private static void settleReconcile() {
+    try {
+      assertTrue(
+          OntologyCheckReconcileQueue.instance()
+              .awaitIdle(120, java.util.concurrent.TimeUnit.SECONDS));
+    } catch (final InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(interrupted);
+    }
   }
 
   /** A statement in lower case, without the comment that names its method and on one line. */

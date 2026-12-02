@@ -72,7 +72,6 @@ import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyShapeSeverity;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.service.Entity;
 
@@ -256,7 +255,9 @@ class OntologyShapeCheckRightsIT extends BaseOntologyApprovalIT {
   /** The body is exactly the expected answer, and it names nothing of the hidden table. */
   private static void assertAnswer(
       final OntologyShapeChecks expected, final String body, final Table... hidden) {
-    assertEquals(JsonUtils.readTree(JsonUtils.pojoToJson(expected)), JsonUtils.readTree(body));
+    assertEquals(
+        OntologyShapeCheckFixtures.withoutProposals(expected),
+        OntologyShapeCheckFixtures.withoutProposals(body));
     for (final Table table : hidden) {
       assertFalse(body.contains(table.getName()), body);
       assertFalse(body.contains(table.getId().toString()), body);
