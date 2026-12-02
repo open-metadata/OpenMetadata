@@ -1,6 +1,6 @@
 # The table Queries tab follows view access on the Query resource, with conditionalAllow as access
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR:2026-12-02-resource-level-view-checks-read-conditional-access-as-allowed
 - **Revisions:** v1 2026-11-09 (initial)
 - **Deciders:** Rohit0301
 - **Guard:** `TableDetailsPageV1.test.tsx` ("Queries tab count"), `playwright/e2e/Features/Permissions/TableQueriesTabPermissions.spec.ts`
