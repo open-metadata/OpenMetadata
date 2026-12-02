@@ -28,6 +28,8 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import jakarta.json.Json;
+import jakarta.json.JsonPatch;
 import java.io.StringReader;
 import java.lang.reflect.Method;
 import java.util.*;
@@ -1907,8 +1909,19 @@ class LineageRepositoryTest {
   @Test
   void testMergeDependencyType_DirectBeatsIndirectConservatively() {
     LineageDetails direct = new LineageDetails().withDependencyType(DependencyType.DIRECT);
-    LineageDetails indirect = new LineageDetails().withDependencyType(DependencyType.INDIRECT);
+    LineageDetails indirect =
+        new LineageDetails().withDependencyType(DependencyType.INDIRECT).withColumnsLineage(null);
     LineageDetails unsetNoFacet = new LineageDetails().withColumnsLineage(null);
+    LineageDetails unsetEmptyColumns = new LineageDetails().withColumnsLineage(List.of());
+    LineageDetails unsetWithIndirectOnlyColumn =
+        new LineageDetails()
+            .withColumnsLineage(
+                List.of(
+                    new ColumnLineage()
+                        .withFromColumns(List.of("db.s.a.status"))
+                        .withToColumn("db.s.b.total")
+                        .withTransformationType("INDIRECT")
+                        .withTransformationSubtype("FILTER")));
     LineageDetails unsetWithDirectColumn =
         new LineageDetails()
             .withColumnsLineage(
@@ -1916,19 +1929,334 @@ class LineageRepositoryTest {
                     new ColumnLineage()
                         .withFromColumns(List.of("db.s.a.id"))
                         .withToColumn("db.s.b.id")));
+    LineageDetails indirectWithIndirectColumns =
+        new LineageDetails()
+            .withDependencyType(DependencyType.INDIRECT)
+            .withColumnsLineage(unsetWithIndirectOnlyColumn.getColumnsLineage());
+    LineageDetails indirectWithEmptyColumns =
+        new LineageDetails()
+            .withDependencyType(DependencyType.INDIRECT)
+            .withColumnsLineage(List.of());
 
     assertEquals(DependencyType.DIRECT, LineageRepository.mergeDependencyType(direct, indirect));
     assertEquals(DependencyType.DIRECT, LineageRepository.mergeDependencyType(indirect, direct));
     assertEquals(
         DependencyType.INDIRECT, LineageRepository.mergeDependencyType(indirect, indirect));
+    // First explicit INDIRECT classification of a legacy untyped row (without direct columns)
     assertEquals(
-        DependencyType.DIRECT, LineageRepository.mergeDependencyType(unsetNoFacet, indirect));
+        DependencyType.INDIRECT, LineageRepository.mergeDependencyType(unsetNoFacet, indirect));
+    assertEquals(
+        DependencyType.INDIRECT,
+        LineageRepository.mergeDependencyType(unsetWithDirectColumn, indirectWithIndirectColumns));
+    assertEquals(
+        DependencyType.INDIRECT,
+        LineageRepository.mergeDependencyType(unsetWithDirectColumn, indirectWithEmptyColumns));
+    // Legacy row with preserved direct column mappings stays DIRECT when incoming omits columns
+    assertEquals(
+        DependencyType.DIRECT,
+        LineageRepository.mergeDependencyType(unsetWithDirectColumn, indirect));
+    // Existing INDIRECT stays INDIRECT on no-facet, empty-list, or indirect-only incoming writes
     assertEquals(
         DependencyType.INDIRECT, LineageRepository.mergeDependencyType(indirect, unsetNoFacet));
+    assertEquals(
+        DependencyType.INDIRECT,
+        LineageRepository.mergeDependencyType(indirect, unsetEmptyColumns));
+    assertEquals(
+        DependencyType.INDIRECT,
+        LineageRepository.mergeDependencyType(indirect, unsetWithIndirectOnlyColumn));
     assertEquals(
         DependencyType.DIRECT,
         LineageRepository.mergeDependencyType(indirect, unsetWithDirectColumn));
     assertNull(LineageRepository.mergeDependencyType(unsetNoFacet, unsetNoFacet));
+  }
+
+  @Test
+  void testAddLineage_LegacyUntypedEdgeFirstIndirectClassificationPersistsIndirect() {
+    LineageDetails legacyPrior =
+        new LineageDetails().withSource(LineageDetails.Source.OPEN_LINEAGE);
+    LineageDetails incoming =
+        new LineageDetails()
+            .withSource(LineageDetails.Source.OPEN_LINEAGE)
+            .withDependencyType(DependencyType.INDIRECT)
+            .withColumnsLineage(null);
+
+    CollectionDAO dao = mock(CollectionDAO.class);
+    CollectionDAO.EntityRelationshipDAO relDAO = mock(CollectionDAO.EntityRelationshipDAO.class);
+    CollectionDAO.ChangeEventDAO changeEventDAO = mock(CollectionDAO.ChangeEventDAO.class);
+    when(dao.relationshipDAO()).thenReturn(relDAO);
+    when(dao.changeEventDAO()).thenReturn(changeEventDAO);
+    when(relDAO.getRecord(fromEntityId, toEntityId, Relationship.UPSTREAM.ordinal()))
+        .thenReturn(
+            CollectionDAO.EntityRelationshipObject.builder()
+                .json(JsonUtils.pojoToJson(legacyPrior))
+                .build());
+    mockedEntity.when(Entity::getCollectionDAO).thenReturn(dao);
+    mockedEntity
+        .when(() -> Entity.getEntityReferenceById(eq("table"), eq(fromEntityId), any()))
+        .thenReturn(fromEntity);
+    mockedEntity
+        .when(() -> Entity.getEntityReferenceById(eq("table"), eq(toEntityId), any()))
+        .thenReturn(toEntity);
+    mockTableForLineage(fromEntity, "amount");
+    mockTableForLineage(toEntity, "amount");
+
+    ArgumentCaptor<String> jsonCaptor = ArgumentCaptor.forClass(String.class);
+    new LineageRepository()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(fromEntity)
+                        .withToEntity(toEntity)
+                        .withLineageDetails(incoming)),
+            "user");
+
+    verify(relDAO)
+        .insert(
+            eq(fromEntityId),
+            eq(toEntityId),
+            any(),
+            any(),
+            eq(Relationship.UPSTREAM.ordinal()),
+            jsonCaptor.capture());
+    LineageDetails persisted = JsonUtils.readValue(jsonCaptor.getValue(), LineageDetails.class);
+    assertEquals(DependencyType.INDIRECT, persisted.getDependencyType());
+  }
+
+  @Test
+  void testPatchLineageEdge_UpdatesParentServiceRollupFromIndirectToDirect() {
+    EntityReference fromService =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.DATABASE_SERVICE)
+            .withName("svcA")
+            .withFullyQualifiedName("svcA");
+    EntityReference toService =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.DATABASE_SERVICE)
+            .withName("svcB")
+            .withFullyQualifiedName("svcB");
+    Table sourceTable = mock(Table.class);
+    when(sourceTable.getEntityReference()).thenReturn(fromEntity);
+    when(sourceTable.getService()).thenReturn(fromService);
+    Table targetTable = mock(Table.class);
+    when(targetTable.getEntityReference()).thenReturn(toEntity);
+    when(targetTable.getService()).thenReturn(toService);
+
+    LineageDetails storedChild =
+        new LineageDetails()
+            .withSource(LineageDetails.Source.QUERY_LINEAGE)
+            .withDependencyType(DependencyType.INDIRECT);
+    LineageDetails storedParentRollup =
+        new LineageDetails()
+            .withSource(LineageDetails.Source.CHILD_ASSETS)
+            .withDependencyType(DependencyType.INDIRECT)
+            .withAssetEdges(1)
+            .withIndirectAssetEdges(1);
+
+    CollectionDAO dao = mock(CollectionDAO.class);
+    CollectionDAO.EntityRelationshipDAO relDAO = mock(CollectionDAO.EntityRelationshipDAO.class);
+    when(dao.relationshipDAO()).thenReturn(relDAO);
+    when(relDAO.getRelation(fromEntityId, toEntityId, Relationship.UPSTREAM.ordinal()))
+        .thenReturn(JsonUtils.pojoToJson(storedChild));
+    when(relDAO.getRecord(fromService.getId(), toService.getId(), Relationship.UPSTREAM.ordinal()))
+        .thenReturn(
+            CollectionDAO.EntityRelationshipObject.builder()
+                .json(JsonUtils.pojoToJson(storedParentRollup))
+                .build());
+    mockedEntity.when(Entity::getCollectionDAO).thenReturn(dao);
+    mockedEntity
+        .when(() -> Entity.getEntityReferenceById(eq(Entity.TABLE), eq(fromEntityId), any()))
+        .thenReturn(fromEntity);
+    mockedEntity
+        .when(() -> Entity.getEntityReferenceById(eq(Entity.TABLE), eq(toEntityId), any()))
+        .thenReturn(toEntity);
+    mockedEntity
+        .when(() -> Entity.entityHasField(eq(Entity.TABLE), eq(Entity.FIELD_SERVICE)))
+        .thenReturn(true);
+    mockedEntity
+        .when(() -> Entity.getEntity(eq(Entity.TABLE), eq(fromEntityId), any(), any()))
+        .thenReturn(sourceTable);
+    mockedEntity
+        .when(() -> Entity.getEntity(eq(Entity.TABLE), eq(toEntityId), any(), any()))
+        .thenReturn(targetTable);
+
+    JsonPatch patch =
+        Json.createPatchBuilder().replace("/dependencyType", DependencyType.DIRECT.value()).build();
+
+    try {
+      new LineageRepository()
+          .patchLineageEdge(
+              Entity.TABLE, fromEntityId, Entity.TABLE, toEntityId, patch, "user", ignored -> {});
+    } finally {
+      mockedEntity
+          .when(() -> Entity.entityHasField(eq(Entity.TABLE), eq(Entity.FIELD_SERVICE)))
+          .thenReturn(false);
+    }
+
+    ArgumentCaptor<String> parentJsonCaptor = ArgumentCaptor.forClass(String.class);
+    verify(relDAO)
+        .insert(
+            eq(fromService.getId()),
+            eq(toService.getId()),
+            eq(Entity.DATABASE_SERVICE),
+            eq(Entity.DATABASE_SERVICE),
+            eq(Relationship.UPSTREAM.ordinal()),
+            parentJsonCaptor.capture());
+    LineageDetails updatedParent =
+        JsonUtils.readValue(parentJsonCaptor.getValue(), LineageDetails.class);
+    assertEquals(DependencyType.DIRECT, updatedParent.getDependencyType());
+    assertEquals(1, updatedParent.getAssetEdges());
+    assertEquals(0, updatedParent.getIndirectAssetEdges());
+  }
+
+  @Test
+  void testDeleteLineage_RemovingLastDirectChildReclassifiesParentServiceRollupToIndirect() {
+    EntityReference fromService =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.DATABASE_SERVICE)
+            .withName("svcA")
+            .withFullyQualifiedName("svcA");
+    EntityReference toService =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.DATABASE_SERVICE)
+            .withName("svcB")
+            .withFullyQualifiedName("svcB");
+    Table sourceTable = mock(Table.class);
+    when(sourceTable.getEntityReference()).thenReturn(fromEntity);
+    when(sourceTable.getService()).thenReturn(fromService);
+    Table targetTable = mock(Table.class);
+    when(targetTable.getEntityReference()).thenReturn(toEntity);
+    when(targetTable.getService()).thenReturn(toService);
+
+    LineageDetails directChild =
+        new LineageDetails()
+            .withSource(LineageDetails.Source.QUERY_LINEAGE)
+            .withDependencyType(DependencyType.DIRECT);
+    // Parent rollup aggregates 1 DIRECT child + 1 INDIRECT child -> currently DIRECT
+    LineageDetails storedParentRollup =
+        new LineageDetails()
+            .withSource(LineageDetails.Source.CHILD_ASSETS)
+            .withDependencyType(DependencyType.DIRECT)
+            .withAssetEdges(2)
+            .withIndirectAssetEdges(1);
+
+    CollectionDAO dao = mock(CollectionDAO.class);
+    CollectionDAO.EntityRelationshipDAO relDAO = mock(CollectionDAO.EntityRelationshipDAO.class);
+    CollectionDAO.ChangeEventDAO changeEventDAO = mock(CollectionDAO.ChangeEventDAO.class);
+    when(dao.relationshipDAO()).thenReturn(relDAO);
+    when(dao.changeEventDAO()).thenReturn(changeEventDAO);
+    when(relDAO.getRecord(fromEntityId, toEntityId, Relationship.UPSTREAM.ordinal()))
+        .thenReturn(
+            CollectionDAO.EntityRelationshipObject.builder()
+                .json(JsonUtils.pojoToJson(directChild))
+                .build());
+    when(relDAO.delete(
+            fromEntityId, Entity.TABLE, toEntityId, Entity.TABLE, Relationship.UPSTREAM.ordinal()))
+        .thenReturn(1);
+    when(relDAO.getRecord(fromService.getId(), toService.getId(), Relationship.UPSTREAM.ordinal()))
+        .thenReturn(
+            CollectionDAO.EntityRelationshipObject.builder()
+                .json(JsonUtils.pojoToJson(storedParentRollup))
+                .build());
+    mockedEntity.when(Entity::getCollectionDAO).thenReturn(dao);
+    mockedEntity
+        .when(() -> Entity.getEntityReferenceById(eq(Entity.TABLE), eq(fromEntityId), any()))
+        .thenReturn(fromEntity);
+    mockedEntity
+        .when(() -> Entity.getEntityReferenceById(eq(Entity.TABLE), eq(toEntityId), any()))
+        .thenReturn(toEntity);
+    mockedEntity
+        .when(() -> Entity.entityHasField(eq(Entity.TABLE), eq(Entity.FIELD_SERVICE)))
+        .thenReturn(true);
+    mockedEntity
+        .when(() -> Entity.getEntity(eq(Entity.TABLE), eq(fromEntityId), any(), any()))
+        .thenReturn(sourceTable);
+    mockedEntity
+        .when(() -> Entity.getEntity(eq(Entity.TABLE), eq(toEntityId), any(), any()))
+        .thenReturn(targetTable);
+
+    boolean deleted;
+    try {
+      deleted =
+          new LineageRepository()
+              .deleteLineage(
+                  Entity.TABLE,
+                  fromEntityId.toString(),
+                  Entity.TABLE,
+                  toEntityId.toString(),
+                  "user");
+    } finally {
+      mockedEntity
+          .when(() -> Entity.entityHasField(eq(Entity.TABLE), eq(Entity.FIELD_SERVICE)))
+          .thenReturn(false);
+    }
+    assertTrue(deleted);
+
+    ArgumentCaptor<String> parentJsonCaptor = ArgumentCaptor.forClass(String.class);
+    verify(relDAO)
+        .insert(
+            eq(fromService.getId()),
+            eq(toService.getId()),
+            eq(Entity.DATABASE_SERVICE),
+            eq(Entity.DATABASE_SERVICE),
+            eq(Relationship.UPSTREAM.ordinal()),
+            parentJsonCaptor.capture());
+    LineageDetails updatedParent =
+        JsonUtils.readValue(parentJsonCaptor.getValue(), LineageDetails.class);
+    assertEquals(DependencyType.INDIRECT, updatedParent.getDependencyType());
+    assertEquals(1, updatedParent.getAssetEdges());
+    assertEquals(1, updatedParent.getIndirectAssetEdges());
+  }
+
+  @Test
+  void testContainerRollupHelpers_MaintainConsistencyAcrossTransitions() {
+    LineageDetails rollup =
+        new LineageDetails()
+            .withSource(LineageDetails.Source.CHILD_ASSETS)
+            .withDependencyType(DependencyType.INDIRECT)
+            .withAssetEdges(1)
+            .withIndirectAssetEdges(1);
+
+    // Adding a DIRECT child flips rollup to DIRECT (2 total, 1 indirect)
+    LineageRepository.applyContainerChildContribution(
+        rollup, DependencyType.DIRECT, null, false);
+    assertEquals(DependencyType.DIRECT, rollup.getDependencyType());
+    assertEquals(2, rollup.getAssetEdges());
+    assertEquals(1, rollup.getIndirectAssetEdges());
+
+    // Adding a second DIRECT child keeps DIRECT (3 total, 1 indirect)
+    LineageRepository.applyContainerChildContribution(
+        rollup, DependencyType.DIRECT, null, false);
+    assertEquals(DependencyType.DIRECT, rollup.getDependencyType());
+    assertEquals(3, rollup.getAssetEdges());
+    assertEquals(1, rollup.getIndirectAssetEdges());
+
+    // Removing one DIRECT child keeps DIRECT while another DIRECT remains (2 total, 1 indirect)
+    LineageRepository.applyContainerChildRemoval(rollup, DependencyType.DIRECT, 2);
+    assertEquals(DependencyType.DIRECT, rollup.getDependencyType());
+    assertEquals(2, rollup.getAssetEdges());
+    assertEquals(1, rollup.getIndirectAssetEdges());
+
+    // Removing the last DIRECT child flips rollup back to INDIRECT (1 total, 1 indirect)
+    LineageRepository.applyContainerChildRemoval(rollup, DependencyType.DIRECT, 1);
+    assertEquals(DependencyType.INDIRECT, rollup.getDependencyType());
+    assertEquals(1, rollup.getAssetEdges());
+    assertEquals(1, rollup.getIndirectAssetEdges());
+
+    // Manually drawn container edge is never downgraded to INDIRECT when children are indirect
+    LineageDetails drawn =
+        new LineageDetails()
+            .withSource(LineageDetails.Source.MANUAL)
+            .withDependencyType(DependencyType.DIRECT)
+            .withAssetEdges(1)
+            .withIndirectAssetEdges(0);
+    LineageRepository.applyContainerChildContribution(
+        drawn, DependencyType.INDIRECT, DependencyType.DIRECT, true);
+    assertEquals(DependencyType.DIRECT, drawn.getDependencyType());
   }
 
   @Test

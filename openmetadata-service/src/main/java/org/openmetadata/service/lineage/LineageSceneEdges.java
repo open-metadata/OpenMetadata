@@ -421,6 +421,8 @@ final class LineageSceneEdges {
     }
 
     private void add(EsLineageData edge, DependencyType incomingDependencyType) {
+      dependencyType = mergeDependencyType(incomingDependencyType);
+      hasRecordedDependencyType = true;
       if (seenEdgeIdentities.add(concreteEdgeIdentity(edge))) {
         String identity = firstNonBlank(edge.getDocUniqueId(), edge.getDocId());
         underlyingEdgeIds.add(nullOrEmpty(identity) ? concreteEdgeIdentity(edge) : identity);
@@ -431,8 +433,6 @@ final class LineageSceneEdges {
         if (pipeline == null && edge.getPipeline() != null) {
           pipeline = entityReferenceValue(edge.getPipeline());
         }
-        dependencyType = mergeDependencyType(incomingDependencyType);
-        hasRecordedDependencyType = true;
       }
     }
 

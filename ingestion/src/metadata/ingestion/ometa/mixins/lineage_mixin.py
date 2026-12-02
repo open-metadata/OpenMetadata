@@ -201,39 +201,63 @@ class OMetaLineageMixin(Generic[T]):
                 )
             return None
 
+    @staticmethod
+    def _normalized_transformation_type(value: Any) -> str | None:
+        if not value:
+            return None
+        normalized = str(value).strip().upper()
+        return normalized or None
+
     def _merge_column_lineage(
         self,
         original: Sequence[dict[str, Any] | ColumnLineage] | None,
         updated: Sequence[dict[str, Any] | ColumnLineage] | None,
     ) -> list[dict[str, Any]]:
-        """Union of the stored and incoming column lineage, keyed by (fromColumns, toColumn).
+        """Union of the stored and incoming column lineage, keyed by
+        ((fromColumns, toColumn), transformationType).
 
-        The incoming ``function``, ``transformationType``, and ``transformationSubtype`` win for
-        a pair both sides carry; an incoming pair without one keeps the stored value. A stored
-        line without a ``function`` or transformation metadata is dropped when every one of its
-        (fromColumn, toColumn) pairs arrives in an incoming line that has one: a source that now
-        splits a column's inputs by function would otherwise leave the old unlabelled line first
-        on the edge, and readers that take the first matching line never see the labels.
+        Distinct transformation classifications (for example ``DIRECT`` and ``INDIRECT``)
+        for the same column pair are preserved as separate entries regardless of producer
+        order. Within the same classification bucket, the incoming ``function``,
+        ``transformationType``, and ``transformationSubtype`` win; an unlabelled incoming
+        line leaves existing labelled entries for the same pair untouched. A stored line
+        without a ``function`` or transformation metadata is dropped when every one of its
+        (fromColumn, toColumn) pairs arrives in an incoming line that has one: a source
+        that now splits a column's inputs by function would otherwise leave the old
+        unlabelled line first on the edge, and readers that take the first matching line
+        never see the labels.
         """
         original_data: list[dict[str, Any]] = [
             column.model_dump() if isinstance(column, ColumnLineage) else column for column in original or []
         ]
-        original_result: dict[tuple, tuple[Any, Any, Any]] = {}
-        merged_result: dict[tuple, tuple[Any, Any, Any]] = {}
+        original_result: dict[tuple[tuple, str | None], tuple[Any, Any, Any]] = {}
+        merged_result: dict[tuple[tuple, str | None], tuple[Any, Any, Any]] = {}
         try:
             for column in original_data:
                 if column.get("toColumn") and column.get("fromColumns"):
-                    original_result[(*column.get("fromColumns", []), column.get("toColumn"))] = (
+                    pair_key = (*column.get("fromColumns", []), column.get("toColumn"))
+                    norm_type = OMetaLineageMixin._normalized_transformation_type(column.get("transformationType"))
+                    original_result[(pair_key, norm_type)] = (
                         column.get("function"),
                         column.get("transformationType"),
                         column.get("transformationSubtype"),
                     )
             merged_result.update(original_result)
+            existing_pair_keys: set[tuple] = {pair_key for pair_key, _ in merged_result}
             labelled_pairs: set[tuple] = set()
             for column in updated or []:
                 data = column.model_dump() if isinstance(column, ColumnLineage) else column
                 if data.get("toColumn") and data.get("fromColumns"):
-                    key = (*data.get("fromColumns", []), data.get("toColumn"))
+                    pair_key = (*data.get("fromColumns", []), data.get("toColumn"))
+                    incoming_meta = (
+                        data.get("function"),
+                        data.get("transformationType"),
+                        data.get("transformationSubtype"),
+                    )
+                    if not any(incoming_meta) and pair_key in existing_pair_keys:
+                        continue
+                    norm_type = OMetaLineageMixin._normalized_transformation_type(data.get("transformationType"))
+                    key = (pair_key, norm_type)
                     prev = merged_result.get(key, (None, None, None))
                     merged_meta = (
                         data.get("function") or prev[0],
@@ -241,11 +265,13 @@ class OMetaLineageMixin(Generic[T]):
                         data.get("transformationSubtype") or prev[2],
                     )
                     merged_result[key] = merged_meta
+                    existing_pair_keys.add(pair_key)
                     if any(merged_meta):
-                        labelled_pairs.update((from_column, key[-1]) for from_column in key[:-1])
+                        labelled_pairs.update((from_column, pair_key[-1]) for from_column in pair_key[:-1])
             for key in original_result:
+                pair_key, _ = key
                 if not any(merged_result.get(key, (None, None, None))) and all(
-                    (from_column, key[-1]) in labelled_pairs for from_column in key[:-1]
+                    (from_column, pair_key[-1]) in labelled_pairs for from_column in pair_key[:-1]
                 ):
                     merged_result.pop(key, None)
         except Exception as exc:
@@ -255,13 +281,13 @@ class OMetaLineageMixin(Generic[T]):
             return original_data
         return [
             {
-                "fromColumns": list(key[:-1]),
-                "toColumn": key[-1],
+                "fromColumns": list(pair_key[:-1]),
+                "toColumn": pair_key[-1],
                 **({"function": meta[0]} if meta[0] else {}),
                 **({"transformationType": meta[1]} if meta[1] else {}),
                 **({"transformationSubtype": meta[2]} if meta[2] else {}),
             }
-            for key, meta in merged_result.items()
+            for (pair_key, _), meta in merged_result.items()
         ]
 
     @staticmethod
@@ -280,7 +306,13 @@ class OMetaLineageMixin(Generic[T]):
         updated: DependencyType | str | None,
         incoming_columns: Sequence[dict[str, Any] | ColumnLineage] | None = None,
     ) -> DependencyType | None:
-        """Merge dependencyType conservatively so DIRECT beats INDIRECT."""
+        """Merge dependencyType conservatively so explicit DIRECT beats INDIRECT.
+
+        A legacy stored row with unset dependencyType (None) displays as DIRECT for
+        backward compatibility, but carries no stored DIRECT evidence of its own: a
+        first explicit INDIRECT classification persists INDIRECT unless the effective
+        column lineage contains direct/untyped column mappings.
+        """
         orig_type = cls._as_dependency_type(original)
         upd_type = cls._as_dependency_type(updated)
         if orig_type is None and upd_type is None:
@@ -294,11 +326,7 @@ class OMetaLineageMixin(Generic[T]):
             if not t_type or str(t_type).upper() != DependencyType.INDIRECT.value:
                 has_direct_column = True
                 break
-        if orig_type == DependencyType.INDIRECT and upd_type == DependencyType.INDIRECT:
-            return DependencyType.DIRECT if has_direct_column else DependencyType.INDIRECT
-        if orig_type == DependencyType.INDIRECT:
-            return DependencyType.DIRECT if has_direct_column else DependencyType.INDIRECT
-        return DependencyType.DIRECT
+        return DependencyType.DIRECT if has_direct_column else DependencyType.INDIRECT
 
     @staticmethod
     def _merge_indirect_columns(
@@ -411,10 +439,15 @@ class OMetaLineageMixin(Generic[T]):
                         # `original` mirrors `data`, so build_patch would see no sqlQuery diff. Null it so
                         # the incoming query is added/updated, while a missing one keeps the stored value.
                         original_details.sqlQuery = None
+                        # merge the original and new column level lineage before classifying the edge
+                        merged_columns = self._merge_column_lineage(
+                            original_columns,
+                            data.edge.lineageDetails.columnsLineage,
+                        )
                         data.edge.lineageDetails.dependencyType = self._merge_dependency_type(
                             original_details.dependencyType,
                             data.edge.lineageDetails.dependencyType,
-                            data.edge.lineageDetails.columnsLineage,
+                            merged_columns,
                         )
                         merged_indirect = self._merge_indirect_columns(
                             original_indirect,
@@ -424,11 +457,6 @@ class OMetaLineageMixin(Generic[T]):
                             [IndirectColumn.model_validate(col) for col in merged_indirect]
                             if merged_indirect is not None
                             else None
-                        )
-                        # merge the original and new column level lineage
-                        merged_columns = self._merge_column_lineage(
-                            original_columns,
-                            data.edge.lineageDetails.columnsLineage,
                         )
                         data.edge.lineageDetails.columnsLineage = [
                             ColumnLineage.model_validate(col_lin) for col_lin in merged_columns
@@ -514,10 +542,14 @@ class OMetaLineageMixin(Generic[T]):
                     updated_columns = [
                         column_lineage.model_dump() for column_lineage in lineage_details.columnsLineage or []
                     ]
+                    merged_columns = self._merge_column_lineage(
+                        original_columns,
+                        updated_columns,
+                    )
                     lineage_details.dependencyType = self._merge_dependency_type(
                         original_dependency_type,
                         lineage_details.dependencyType,
-                        updated_columns,
+                        merged_columns,
                     )
                     merged_indirect = self._merge_indirect_columns(
                         original_indirect,
@@ -529,11 +561,7 @@ class OMetaLineageMixin(Generic[T]):
                         else None
                     )
                     lineage_details.columnsLineage = [
-                        ColumnLineage.model_validate(column_lineage)
-                        for column_lineage in self._merge_column_lineage(
-                            original_columns,
-                            updated_columns,
-                        )
+                        ColumnLineage.model_validate(column_lineage) for column_lineage in merged_columns
                     ]
 
                     if original.pipeline and not lineage_details.pipeline:

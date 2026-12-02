@@ -351,8 +351,8 @@ public class LineageRepository {
     EntityInterface<?> toEntity = Entity.getEntity(to.getType(), to.getId(), fields, Include.ALL);
 
     addServiceLineage(fromEntity, toEntity, lineageDetails, priorDetails, childRelationExists);
-    addDomainLineage(fromEntity, toEntity, lineageDetails, childRelationExists);
-    addDataProductsLineage(fromEntity, toEntity, lineageDetails, childRelationExists);
+    addDomainLineage(fromEntity, toEntity, lineageDetails, priorDetails, childRelationExists);
+    addDataProductsLineage(fromEntity, toEntity, lineageDetails, priorDetails, childRelationExists);
   }
 
   private void addServiceLineage(
@@ -379,9 +379,14 @@ public class LineageRepository {
     boolean childAlreadyCounted = childRelationExists && !reshaped;
 
     insertServiceShape(
-        fromService, toService, pipelineService, entityLineageDetails, childAlreadyCounted);
+        fromService,
+        toService,
+        pipelineService,
+        entityLineageDetails,
+        priorDetails,
+        childAlreadyCounted);
     if (reshaped && priorShape.isKnown()) {
-      releaseServiceShape(fromService, toService, priorShape.pipelineService());
+      releaseServiceShape(fromService, toService, priorShape.pipelineService(), priorDetails);
     }
   }
 
@@ -431,15 +436,17 @@ public class LineageRepository {
       EntityReference toService,
       EntityReference pipelineService,
       LineageDetails entityLineageDetails,
+      LineageDetails priorDetails,
       boolean childAlreadyCounted) {
     if (pipelineService != null) {
       insertServiceEdgeIfDistinct(
-          fromService, pipelineService, entityLineageDetails, childAlreadyCounted);
+          fromService, pipelineService, entityLineageDetails, priorDetails, childAlreadyCounted);
       insertServiceEdgeIfDistinct(
-          pipelineService, toService, entityLineageDetails, childAlreadyCounted);
+          pipelineService, toService, entityLineageDetails, priorDetails, childAlreadyCounted);
       return;
     }
-    insertServiceEdgeIfDistinct(fromService, toService, entityLineageDetails, childAlreadyCounted);
+    insertServiceEdgeIfDistinct(
+        fromService, toService, entityLineageDetails, priorDetails, childAlreadyCounted);
   }
 
   /**
@@ -489,13 +496,18 @@ public class LineageRepository {
       EntityReference fromService,
       EntityReference toService,
       LineageDetails entityLineageDetails,
+      LineageDetails priorDetails,
       boolean childRelationExists) {
     if (fromService.getId().equals(toService.getId())) {
       return;
     }
     LineageDetails serviceDetails =
         getOrCreateLineageDetails(
-                fromService.getId(), toService.getId(), entityLineageDetails, childRelationExists)
+                fromService.getId(),
+                toService.getId(),
+                entityLineageDetails,
+                priorDetails,
+                childRelationExists)
             .withPipeline(null);
     insertLineage(fromService, toService, serviceDetails);
   }
@@ -504,6 +516,7 @@ public class LineageRepository {
       EntityInterface<?> fromEntity,
       EntityInterface<?> toEntity,
       LineageDetails entityLineageDetails,
+      LineageDetails priorDetails,
       boolean childRelationExists) {
 
     if (!shouldAddDomainsLineage(fromEntity, toEntity)) {
@@ -521,6 +534,7 @@ public class LineageRepository {
                       fromDomain.getId(),
                       toDomain.getId(),
                       entityLineageDetails,
+                      priorDetails,
                       childRelationExists)
                   .withPipeline(null);
           insertLineage(fromDomain, toDomain, domainLineageDetails);
@@ -533,6 +547,7 @@ public class LineageRepository {
       EntityInterface<?> fromEntity,
       EntityInterface<?> toEntity,
       LineageDetails entityLineageDetails,
+      LineageDetails priorDetails,
       boolean childRelationExists) {
 
     if (!shouldAddDataProductLineage(fromEntity, toEntity)) {
@@ -547,6 +562,7 @@ public class LineageRepository {
                       fromEntityRef.getId(),
                       toEntityRef.getId(),
                       entityLineageDetails,
+                      priorDetails,
                       childRelationExists)
                   .withPipeline(null);
           insertLineage(fromEntityRef, toEntityRef, dataProductsLineageDetails);
@@ -580,7 +596,11 @@ public class LineageRepository {
   }
 
   private LineageDetails getOrCreateLineageDetails(
-      UUID fromId, UUID toId, LineageDetails entityLineageDetails, boolean childRelationExists) {
+      UUID fromId,
+      UUID toId,
+      LineageDetails entityLineageDetails,
+      LineageDetails priorDetails,
+      boolean childRelationExists) {
 
     CollectionDAO.EntityRelationshipObject existingRelation =
         dao.relationshipDAO().getRecord(fromId, toId, Relationship.UPSTREAM.ordinal());
@@ -589,15 +609,15 @@ public class LineageRepository {
       LineageDetails lineageDetails =
           JsonUtils.readValue(existingRelation.getJson(), LineageDetails.class)
               .withPipeline(entityLineageDetails.getPipeline());
-      if (!childRelationExists) {
-        lineageDetails.withAssetEdges(nullOrDefault(lineageDetails.getAssetEdges(), 0) + 1);
-      }
-      lineageDetails.setDependencyType(
-          mergeContainerDependencyType(
-              lineageDetails.getDependencyType(), entityLineageDetails.getDependencyType()));
+      applyContainerChildContribution(
+          lineageDetails,
+          entityLineageDetails.getDependencyType(),
+          priorDetails == null ? null : priorDetails.getDependencyType(),
+          childRelationExists);
       return lineageDetails;
     }
 
+    DependencyType childType = entityLineageDetails.getDependencyType();
     return new LineageDetails()
         .withCreatedAt(entityLineageDetails.getCreatedAt())
         .withCreatedBy(entityLineageDetails.getCreatedBy())
@@ -605,8 +625,9 @@ public class LineageRepository {
         .withUpdatedBy(entityLineageDetails.getUpdatedBy())
         .withSource(LineageDetails.Source.CHILD_ASSETS)
         .withPipeline(entityLineageDetails.getPipeline())
-        .withDependencyType(entityLineageDetails.getDependencyType())
-        .withAssetEdges(1);
+        .withDependencyType(childType)
+        .withAssetEdges(1)
+        .withIndirectAssetEdges(childType == DependencyType.INDIRECT ? 1 : 0);
   }
 
   private void insertLineage(
@@ -1489,9 +1510,14 @@ public class LineageRepository {
     EntityInterface<?> toEntity = Entity.getEntity(to.getType(), to.getId(), fields, Include.ALL);
 
     cleanUpServiceLineage(fromEntity, toEntity, lineageDetails);
-    cleanupListLineage(fromEntity, toEntity, FIELD_DOMAINS, EntityInterface<?>::getDomains);
+    cleanupListLineage(
+        fromEntity, toEntity, FIELD_DOMAINS, EntityInterface<?>::getDomains, lineageDetails);
     cleanUpLineageForDataProducts(
-        fromEntity, toEntity, FIELD_DATA_PRODUCTS, EntityInterface<?>::getDataProducts);
+        fromEntity,
+        toEntity,
+        FIELD_DATA_PRODUCTS,
+        EntityInterface<?>::getDataProducts,
+        lineageDetails);
   }
 
   /** Mirrors {@link #addServiceLineage}: releases exactly the edges that edge's insert created. */
@@ -1503,7 +1529,8 @@ public class LineageRepository {
       return;
     }
     if (entityLineageDetails == null || nullOrEmpty(entityLineageDetails.getPipeline())) {
-      releaseServiceShape(fromEntity.getService(), toEntity.getService(), null);
+      releaseServiceShape(
+          fromEntity.getService(), toEntity.getService(), null, entityLineageDetails);
       return;
     }
     EntityReference pipelineService = resolveAnnotatorPipelineService(entityLineageDetails);
@@ -1514,26 +1541,32 @@ public class LineageRepository {
       LOG.debug("Annotator pipeline is gone, skipping service edge release for this delete");
       return;
     }
-    releaseServiceShape(fromEntity.getService(), toEntity.getService(), pipelineService);
+    releaseServiceShape(
+        fromEntity.getService(), toEntity.getService(), pipelineService, entityLineageDetails);
   }
 
   /** Mirror of the insert branches in {@link #addServiceLineage}, for one child edge. */
   private void releaseServiceShape(
-      EntityReference fromService, EntityReference toService, EntityReference pipelineService) {
+      EntityReference fromService,
+      EntityReference toService,
+      EntityReference pipelineService,
+      LineageDetails removedChildDetails) {
     if (pipelineService != null) {
-      cleanUpServiceEdgeIfDistinct(fromService, pipelineService);
-      cleanUpServiceEdgeIfDistinct(pipelineService, toService);
+      cleanUpServiceEdgeIfDistinct(fromService, pipelineService, removedChildDetails);
+      cleanUpServiceEdgeIfDistinct(pipelineService, toService, removedChildDetails);
       return;
     }
-    cleanUpServiceEdgeIfDistinct(fromService, toService);
+    cleanUpServiceEdgeIfDistinct(fromService, toService, removedChildDetails);
   }
 
   private void cleanUpServiceEdgeIfDistinct(
-      EntityReference fromService, EntityReference toService) {
+      EntityReference fromService,
+      EntityReference toService,
+      LineageDetails removedChildDetails) {
     if (fromService.getId().equals(toService.getId())) {
       return;
     }
-    processExtendedLineageCleanup(fromService, toService);
+    processExtendedLineageCleanup(fromService, toService, removedChildDetails);
   }
 
   private boolean hasField(EntityReference entity, String field) {
@@ -1544,7 +1577,8 @@ public class LineageRepository {
       EntityInterface<?> fromEntity,
       EntityInterface<?> toEntity,
       String field,
-      Function<EntityInterface<?>, List<EntityReference>> getter) {
+      Function<EntityInterface<?>, List<EntityReference>> getter,
+      LineageDetails removedChildDetails) {
     boolean hasField =
         hasField(fromEntity.getEntityReference(), field)
             && hasField(toEntity.getEntityReference(), field);
@@ -1556,7 +1590,7 @@ public class LineageRepository {
     for (EntityReference fromRef : fromRefs) {
       for (EntityReference toRef : toRefs) {
         if (fromRef != null && toRef != null) {
-          processExtendedLineageCleanup(fromRef, toRef);
+          processExtendedLineageCleanup(fromRef, toRef, removedChildDetails);
         }
       }
     }
@@ -1566,7 +1600,8 @@ public class LineageRepository {
       EntityInterface<?> fromEntity,
       EntityInterface<?> toEntity,
       String field,
-      Function<EntityInterface<?>, List<EntityReference>> getter) {
+      Function<EntityInterface<?>, List<EntityReference>> getter,
+      LineageDetails removedChildDetails) {
     boolean hasField =
         hasField(fromEntity.getEntityReference(), field)
             && hasField(toEntity.getEntityReference(), field);
@@ -1575,15 +1610,23 @@ public class LineageRepository {
       // ADR:2026-11-26-data-product-lineage-rollups-move-by-exact-deltas-and-drawn-edges-stay
       List<EntityReference> fromRefs = listOrEmpty(getter.apply(fromEntity));
       List<EntityReference> toRefs = listOrEmpty(getter.apply(toEntity));
+      int indirectDelta =
+          removedChildDetails != null
+                  && removedChildDetails.getDependencyType() == DependencyType.INDIRECT
+              ? -1
+              : 0;
       fromRefs.forEach(
           from ->
               toRefs.forEach(
-                  to -> LineageUtil.adjustDataProductLineage(from.getId(), to.getId(), -1)));
+                  to ->
+                      LineageUtil.adjustDataProductLineage(
+                          from.getId(), to.getId(), -1, indirectDelta)));
       fromRefs.forEach(from -> toRefs.forEach(to -> invalidateLineageCacheForEdge(from, to)));
     }
   }
 
-  private void processExtendedLineageCleanup(EntityReference fromRef, EntityReference toRef) {
+  private void processExtendedLineageCleanup(
+      EntityReference fromRef, EntityReference toRef, LineageDetails removedChildDetails) {
     if (fromRef == null || toRef == null) return;
 
     CollectionDAO.EntityRelationshipObject relation =
@@ -1599,7 +1642,9 @@ public class LineageRepository {
           fromRef.getId(), fromRef.getType(), toRef.getId(), toRef.getType());
       deleteLineageFromSearch(fromRef, toRef, lineageDetails);
     } else {
-      lineageDetails.withAssetEdges(assetEdges - 1);
+      DependencyType removedType =
+          removedChildDetails == null ? null : removedChildDetails.getDependencyType();
+      applyContainerChildRemoval(lineageDetails, removedType, assetEdges - 1);
       dao.relationshipDAO()
           .insert(
               fromRef.getId(),
@@ -1639,13 +1684,14 @@ public class LineageRepository {
       EntityReference from = resolveRefForCacheInvalidation(obj.getFromEntity(), obj.getFromId());
       EntityReference to = resolveRefForCacheInvalidation(obj.getToEntity(), obj.getToId());
       deleteLineageFromSearch(from, to, lineageDetails);
-      releaseDataProductLineage(from, to);
+      releaseDataProductLineage(from, to, lineageDetails);
       emitLineageChangeEvent(EventType.ENTITY_LINEAGE_DELETED, from, to, lineageDetails, deletedBy);
     }
   }
 
   // A delete by source runs before an override run adds the edges back, which adds one again.
-  private void releaseDataProductLineage(EntityReference from, EntityReference to) {
+  private void releaseDataProductLineage(
+      EntityReference from, EntityReference to, LineageDetails lineageDetails) {
     boolean holdsDataProducts =
         from.getType() != null
             && to.getType() != null
@@ -1661,7 +1707,11 @@ public class LineageRepository {
             : null;
     if (toEntity != null) {
       cleanUpLineageForDataProducts(
-          fromEntity, toEntity, FIELD_DATA_PRODUCTS, EntityInterface<?>::getDataProducts);
+          fromEntity,
+          toEntity,
+          FIELD_DATA_PRODUCTS,
+          EntityInterface<?>::getDataProducts,
+          lineageDetails);
     }
   }
 
@@ -1894,6 +1944,13 @@ public class LineageRepository {
       dao.relationshipDAO()
           .insert(fromId, toId, fromEntity, toEntity, Relationship.UPSTREAM.ordinal(), detailsJson);
       addLineageToSearch(from, to, updated);
+      if (requiresExtendedLineageSync(original, updated)) {
+        buildExtendedLineage(from, to, updated, original, true);
+      }
+      var cachedLineage = org.openmetadata.service.cache.CacheBundle.getCachedLineage();
+      if (cachedLineage != null) {
+        cachedLineage.invalidateEdge(from.getId(), to.getId());
+      }
       return new RestUtil.PatchResponse<>(Response.Status.OK, updated, EventType.ENTITY_UPDATED)
           .toResponse();
     } else {
@@ -2235,6 +2292,7 @@ public class LineageRepository {
   static void preserveAssetEdges(LineageDetails incoming, LineageDetails prior) {
     if (prior != null) {
       incoming.setAssetEdges(prior.getAssetEdges());
+      incoming.setIndirectAssetEdges(prior.getIndirectAssetEdges());
       incoming.setDependencyType(mergeDependencyType(prior, incoming));
       incoming.setIndirectColumns(
           mergeIndirectColumns(prior.getIndirectColumns(), incoming.getIndirectColumns()));
@@ -2245,10 +2303,11 @@ public class LineageRepository {
   }
 
   /**
-   * Merges {@code dependencyType} conservatively so {@code DIRECT} always beats {@code INDIRECT}.
-   * An existing edge with unset {@code dependencyType} is treated as non-indirect ({@code DIRECT})
-   * when combined with an incoming {@code INDIRECT} signal; legacy edges where both sides leave
-   * {@code dependencyType} unset remain {@code null}.
+   * Merges {@code dependencyType} conservatively so explicit {@code DIRECT} always beats {@code
+   * INDIRECT}. A legacy stored edge with unset {@code dependencyType} displays as direct for
+   * backward compatibility, but carries no stored {@code DIRECT} evidence of its own: a first
+   * explicit {@code INDIRECT} classification persists {@code INDIRECT} unless the effective column
+   * lineage contains direct/untyped column mappings.
    */
   static DependencyType mergeDependencyType(LineageDetails prior, LineageDetails incoming) {
     DependencyType resolved;
@@ -2258,26 +2317,91 @@ public class LineageRepository {
       resolved = null;
     } else if (priorType == DependencyType.DIRECT || incomingType == DependencyType.DIRECT) {
       resolved = DependencyType.DIRECT;
-    } else if (priorType == DependencyType.INDIRECT && incomingType == DependencyType.INDIRECT) {
-      resolved = hasDirectColumnLineage(incoming) ? DependencyType.DIRECT : DependencyType.INDIRECT;
-    } else if (priorType == DependencyType.INDIRECT) {
-      resolved =
-          incoming.getColumnsLineage() == null ? DependencyType.INDIRECT : DependencyType.DIRECT;
     } else {
-      resolved = DependencyType.DIRECT;
+      LineageDetails effectiveColumns = incoming.getColumnsLineage() != null ? incoming : prior;
+      resolved =
+          hasDirectColumnLineage(effectiveColumns)
+              ? DependencyType.DIRECT
+              : DependencyType.INDIRECT;
     }
     return resolved;
   }
 
-  private static DependencyType mergeContainerDependencyType(
-      DependencyType existingType, DependencyType childType) {
-    DependencyType resolved;
-    if (existingType == null && childType == null) {
-      resolved = null;
-    } else if (existingType == DependencyType.INDIRECT && childType == DependencyType.INDIRECT) {
-      resolved = DependencyType.INDIRECT;
+  private static boolean requiresExtendedLineageSync(
+      LineageDetails original, LineageDetails updated) {
+    UUID origPipelineId = original.getPipeline() == null ? null : original.getPipeline().getId();
+    UUID updPipelineId = updated.getPipeline() == null ? null : updated.getPipeline().getId();
+    return !Objects.equals(original.getDependencyType(), updated.getDependencyType())
+        || !Objects.equals(origPipelineId, updPipelineId);
+  }
+
+  static void applyContainerChildContribution(
+      LineageDetails rollup,
+      DependencyType childType,
+      DependencyType priorChildType,
+      boolean childAlreadyCounted) {
+    int total = nullOrDefault(rollup.getAssetEdges(), 0);
+    int indirect = nullOrDefault(rollup.getIndirectAssetEdges(), 0);
+    if (!childAlreadyCounted) {
+      total += 1;
+      if (childType == DependencyType.INDIRECT) {
+        indirect += 1;
+      }
     } else {
+      boolean wasIndirect = priorChildType == DependencyType.INDIRECT;
+      boolean isIndirect = childType == DependencyType.INDIRECT;
+      if (!wasIndirect && isIndirect) {
+        indirect += 1;
+      } else if (wasIndirect && !isIndirect) {
+        indirect -= 1;
+      }
+    }
+    indirect = Math.max(0, Math.min(indirect, total));
+    rollup.setAssetEdges(total);
+    rollup.setIndirectAssetEdges(indirect);
+    rollup.setDependencyType(
+        resolveContainerDependencyType(
+            rollup.getSource(), rollup.getDependencyType(), childType, total, indirect));
+  }
+
+  static void applyContainerChildRemoval(
+      LineageDetails rollup, DependencyType deletedChildType, int newTotal) {
+    int indirect = nullOrDefault(rollup.getIndirectAssetEdges(), 0);
+    if (deletedChildType == DependencyType.INDIRECT) {
+      indirect -= 1;
+    }
+    indirect = Math.max(0, Math.min(indirect, newTotal));
+    rollup.setAssetEdges(newTotal > 0 ? newTotal : null);
+    rollup.setIndirectAssetEdges(newTotal > 0 ? indirect : null);
+    rollup.setDependencyType(
+        resolveContainerDependencyType(
+            rollup.getSource(), rollup.getDependencyType(), null, newTotal, indirect));
+  }
+
+  public static DependencyType resolveContainerDependencyType(
+      LineageDetails.Source rollupSource,
+      DependencyType existingType,
+      DependencyType latestChildType,
+      int totalAssetEdges,
+      int indirectAssetEdges) {
+    DependencyType resolved;
+    if (rollupSource != LineageDetails.Source.CHILD_ASSETS) {
+      if (latestChildType == null) {
+        resolved = existingType;
+      } else if (existingType == DependencyType.INDIRECT
+          && latestChildType == DependencyType.INDIRECT) {
+        resolved = DependencyType.INDIRECT;
+      } else {
+        resolved = DependencyType.DIRECT;
+      }
+    } else if (totalAssetEdges <= 0) {
+      resolved = existingType;
+    } else if (indirectAssetEdges >= totalAssetEdges) {
+      resolved = DependencyType.INDIRECT;
+    } else if (indirectAssetEdges > 0 || existingType != null || latestChildType != null) {
       resolved = DependencyType.DIRECT;
+    } else {
+      resolved = null;
     }
     return resolved;
   }

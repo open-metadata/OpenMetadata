@@ -1669,6 +1669,48 @@ class LineageSceneResolverTest {
     assertEquals(DependencyType.INDIRECT, scene.getEdges().getFirst().getDependencyType());
   }
 
+  @Test
+  void fieldSceneMergesDirectAndIndirectEvidenceForSameColumnPairInBothOrders() {
+    ColumnLineage indirectMapping =
+        new ColumnLineage()
+            .withFromColumns(List.of(ORDERS + ".id"))
+            .withToColumn(CUSTOMERS + ".customer_id")
+            .withFunction("INDIRECT/FILTER")
+            .withTransformationType("INDIRECT")
+            .withTransformationSubtype("FILTER");
+    ColumnLineage directMapping =
+        new ColumnLineage()
+            .withFromColumns(List.of(ORDERS + ".id"))
+            .withToColumn(CUSTOMERS + ".customer_id")
+            .withFunction("DIRECT/IDENTITY")
+            .withTransformationType("DIRECT")
+            .withTransformationSubtype("IDENTITY");
+
+    for (List<ColumnLineage> order :
+        List.of(List.of(indirectMapping, directMapping), List.of(directMapping, indirectMapping))) {
+      EsLineageData columnEdge =
+          edge("orders-customers", ORDERS, Entity.TABLE, CUSTOMERS, Entity.TABLE)
+              .withDependencyType(DependencyType.DIRECT)
+              .withColumns(order);
+      SearchLineageResult lineage =
+          result(
+              List.of(
+                  table(ORDERS, SNOWFLAKE_SERVICE, List.of("id")),
+                  table(CUSTOMERS, SNOWFLAKE_SERVICE, List.of("customer_id"))),
+              List.of(columnEdge));
+
+      LineageScene scene =
+          RESOLVER.resolveScene(
+              ORDERS, Entity.TABLE, LineageLens.SERVICE, LineageBand.FIELD, lineage, 200);
+
+      assertEquals(1, scene.getEdges().size());
+      LineageSceneEdge fieldEdge = scene.getEdges().getFirst();
+      assertEquals(DependencyType.DIRECT, fieldEdge.getDependencyType());
+      assertEquals(1, fieldEdge.getWeight());
+      assertEquals(List.of("orders-customers"), fieldEdge.getUnderlyingEdgeIds());
+    }
+  }
+
   private static UUID uuid(String value) {
     return UUID.nameUUIDFromBytes(value.getBytes(StandardCharsets.UTF_8));
   }

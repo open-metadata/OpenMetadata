@@ -15,14 +15,21 @@ The merge used to key column lines on (fromColumns, toColumn) only, so a ``funct
 dropped whenever the edge already existed and never reached the server on a re-run.
 """
 
+import json
+from unittest.mock import MagicMock
+
 import pytest
 
-from metadata.generated.schema.type.basic import FullyQualifiedEntityName
+from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
+from metadata.generated.schema.type.basic import FullyQualifiedEntityName, Uuid
 from metadata.generated.schema.type.entityLineage import (
     ColumnLineage,
     DependencyType,
+    EntitiesEdge,
     IndirectColumn,
+    LineageDetails,
 )
+from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.ometa.mixins.lineage_mixin import OMetaLineageMixin
 
 SRC = "svc.model.pub.col"
@@ -154,6 +161,15 @@ def test_merge_preserves_structured_transformation_fields():
 
 
 def test_merge_dependency_type_prefers_direct_conservatively():
+    indirect_col = ColumnLineage(
+        fromColumns=[FLAG],
+        toColumn=TOTAL,
+        function="INDIRECT/FILTER",
+        transformationType="INDIRECT",
+        transformationSubtype="FILTER",
+    )
+    direct_col = ColumnLineage(fromColumns=[AMOUNT], toColumn=TOTAL)
+
     assert (
         OMetaLineageMixin._merge_dependency_type(DependencyType.DIRECT, DependencyType.INDIRECT)
         == DependencyType.DIRECT
@@ -166,17 +182,121 @@ def test_merge_dependency_type_prefers_direct_conservatively():
         OMetaLineageMixin._merge_dependency_type(DependencyType.INDIRECT, DependencyType.INDIRECT)
         == DependencyType.INDIRECT
     )
-    assert OMetaLineageMixin._merge_dependency_type(None, DependencyType.INDIRECT) == DependencyType.DIRECT
+    # First explicit INDIRECT classification of a legacy untyped row (without direct columns)
+    assert OMetaLineageMixin._merge_dependency_type(None, DependencyType.INDIRECT) == DependencyType.INDIRECT
+    assert (
+        OMetaLineageMixin._merge_dependency_type(None, DependencyType.INDIRECT, [indirect_col])
+        == DependencyType.INDIRECT
+    )
+    assert (
+        OMetaLineageMixin._merge_dependency_type(None, DependencyType.INDIRECT, [direct_col]) == DependencyType.DIRECT
+    )
     assert OMetaLineageMixin._merge_dependency_type(DependencyType.INDIRECT, None, []) == DependencyType.INDIRECT
     assert (
-        OMetaLineageMixin._merge_dependency_type(
-            DependencyType.INDIRECT,
-            None,
-            [ColumnLineage(fromColumns=[AMOUNT], toColumn=TOTAL)],
-        )
-        == DependencyType.DIRECT
+        OMetaLineageMixin._merge_dependency_type(DependencyType.INDIRECT, None, [indirect_col])
+        == DependencyType.INDIRECT
+    )
+    assert (
+        OMetaLineageMixin._merge_dependency_type(DependencyType.INDIRECT, None, [direct_col]) == DependencyType.DIRECT
     )
     assert OMetaLineageMixin._merge_dependency_type(None, None) is None
+
+
+@pytest.mark.parametrize("direct_first", [True, False], ids=["direct-then-indirect", "indirect-then-direct"])
+def test_merge_column_lineage_preserves_direct_and_indirect_for_same_pair(direct_first):
+    direct_entry = ColumnLineage(
+        fromColumns=[AMOUNT],
+        toColumn=TOTAL,
+        function="DIRECT/AGGREGATION",
+        transformationType="DIRECT",
+        transformationSubtype="AGGREGATION",
+    )
+    indirect_entry = ColumnLineage(
+        fromColumns=[AMOUNT],
+        toColumn=TOTAL,
+        function="INDIRECT/FILTER",
+        transformationType="INDIRECT",
+        transformationSubtype="FILTER",
+    )
+
+    ordered = [direct_entry, indirect_entry] if direct_first else [indirect_entry, direct_entry]
+
+    # Single write carrying both direct and indirect entries for the same column pair
+    merged_single = OMetaLineageMixin._merge_column_lineage(None, [], ordered)
+    assert {entry["transformationType"] for entry in merged_single} == {"DIRECT", "INDIRECT"}
+    assert (
+        OMetaLineageMixin._merge_dependency_type(DependencyType.INDIRECT, DependencyType.INDIRECT, merged_single)
+        == DependencyType.DIRECT
+    )
+
+    # Sequential writes: first producer writes one classification, second producer patches the other
+    first_stored = [ordered[0].model_dump()]
+    merged_seq = OMetaLineageMixin._merge_column_lineage(None, first_stored, [ordered[1]])
+    assert {entry["transformationType"] for entry in merged_seq} == {"DIRECT", "INDIRECT"}
+    assert (
+        OMetaLineageMixin._merge_dependency_type(DependencyType.INDIRECT, DependencyType.INDIRECT, merged_seq)
+        == DependencyType.DIRECT
+    )
+
+
+def test_add_lineage_patch_classifies_legacy_untyped_row_as_indirect():
+    class StubLineageClient(OMetaLineageMixin):
+        def __init__(self, client):
+            self.client = client
+
+        def get_suffix(self, _):
+            return "/lineage"
+
+    client = MagicMock()
+    client.get.return_value = {"edge": {"columnsLineage": [], "dependencyType": None}}
+    mixin = StubLineageClient(client)
+
+    from_ref = EntityReference(
+        id=Uuid("11111111-1111-1111-1111-111111111111"),
+        type="table",
+        fullyQualifiedName="svc.db.orders",
+    )
+    to_ref = EntityReference(
+        id=Uuid("22222222-2222-2222-2222-222222222222"),
+        type="table",
+        fullyQualifiedName="svc.db.summary",
+    )
+    request = AddLineageRequest(
+        edge=EntitiesEdge(
+            fromEntity=from_ref,
+            toEntity=to_ref,
+            lineageDetails=LineageDetails(dependencyType=DependencyType.INDIRECT),
+        )
+    )
+
+    mixin.add_lineage(request, check_patch=True, return_lineage=False)
+
+    assert client.patch.call_count == 1
+    patch_ops = json.loads(client.patch.call_args.kwargs["data"])
+    assert {"op": "add", "path": "/dependencyType", "value": "INDIRECT"} in patch_ops or {
+        "op": "replace",
+        "path": "/dependencyType",
+        "value": "INDIRECT",
+    } in patch_ops
+
+    # Same legacy refresh via add_lineage_by_name
+    client.patch.reset_mock()
+    mixin.add_lineage_by_name(
+        from_entity_fqn="svc.db.orders",
+        from_entity_type="table",
+        to_entity_fqn="svc.db.summary",
+        to_entity_type="table",
+        lineage_details=LineageDetails(dependencyType=DependencyType.INDIRECT),
+        check_patch=True,
+        return_lineage=False,
+    )
+    assert client.patch.call_count == 1
+    name_patch_ops = json.loads(client.patch.call_args.kwargs["data"])
+    assert {"op": "add", "path": "/dependencyType", "value": "INDIRECT"} in name_patch_ops or {
+        "op": "replace",
+        "path": "/dependencyType",
+        "value": "INDIRECT",
+    } in name_patch_ops
 
 
 def test_merge_indirect_columns_unions_without_duplicates():

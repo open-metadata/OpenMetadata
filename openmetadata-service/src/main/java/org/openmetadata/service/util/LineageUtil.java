@@ -5,6 +5,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 import static org.openmetadata.service.jdbi3.LineageRepository.buildEntityLineageData;
 import static org.openmetadata.service.jdbi3.LineageRepository.getDocumentUniqueId;
+import static org.openmetadata.service.jdbi3.LineageRepository.resolveContainerDependencyType;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchClient.REMOVE_LINEAGE_SCRIPT;
 
@@ -24,6 +25,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
 import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.type.DependencyType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.LayerPaging;
@@ -391,7 +393,27 @@ public class LineageUtil {
       EntityReference to = Entity.getEntityReferenceById(Entity.DATA_PRODUCT, toId, Include.ALL);
       LineageDetails stored = storedLineage(from, to);
       int current = stored == null ? 0 : nullOrDefault(stored.getAssetEdges(), 0);
-      storeDataProductCount(from, to, stored, current + delta);
+      storeDataProductCount(from, to, stored, current + delta, null);
+    }
+  }
+
+  /**
+   * Adds {@code delta} asset edges and {@code indirectDelta} indirect asset edges to a pair's
+   * rollup, updating its {@code dependencyType} when the rollup is derived from child assets.
+   */
+  public static void adjustDataProductLineage(
+      UUID fromId, UUID toId, int delta, int indirectDelta) {
+    if ((delta != 0 || indirectDelta != 0) && !fromId.equals(toId)) {
+      EntityReference from =
+          Entity.getEntityReferenceById(Entity.DATA_PRODUCT, fromId, Include.ALL);
+      EntityReference to = Entity.getEntityReferenceById(Entity.DATA_PRODUCT, toId, Include.ALL);
+      LineageDetails stored = storedLineage(from, to);
+      int current = stored == null ? 0 : nullOrDefault(stored.getAssetEdges(), 0);
+      int currentIndirect = stored == null ? 0 : nullOrDefault(stored.getIndirectAssetEdges(), 0);
+      int nextCount = current + delta;
+      int nextIndirect =
+          Math.max(0, Math.min(currentIndirect + indirectDelta, Math.max(0, nextCount)));
+      storeDataProductCount(from, to, stored, nextCount, nextIndirect);
     }
   }
 
@@ -411,6 +433,15 @@ public class LineageUtil {
    */
   private static void storeDataProductCount(
       EntityReference from, EntityReference to, LineageDetails stored, int count) {
+    storeDataProductCount(from, to, stored, count, null);
+  }
+
+  private static void storeDataProductCount(
+      EntityReference from,
+      EntityReference to,
+      LineageDetails stored,
+      int count,
+      Integer indirectCount) {
     if (stored == null) {
       insertLineage(count, from, to);
     } else if (count <= 0 && stored.getSource() == LineageDetails.Source.CHILD_ASSETS) {
@@ -424,15 +455,43 @@ public class LineageUtil {
               Relationship.UPSTREAM.ordinal());
       deleteLineageFromSearch(from, to, stored);
     } else {
-      recountStoredLineage(from, to, stored, count);
+      recountStoredLineage(from, to, stored, count, indirectCount);
     }
   }
 
   private static void recountStoredLineage(
-      EntityReference from, EntityReference to, LineageDetails stored, int count) {
+      EntityReference from,
+      EntityReference to,
+      LineageDetails stored,
+      int count,
+      Integer indirectCount) {
     Integer assetEdges = count > 0 ? count : null;
-    if (!Objects.equals(stored.getAssetEdges(), assetEdges)) {
-      stored.withAssetEdges(assetEdges);
+    Integer indirectAssetEdges;
+    if (count <= 0) {
+      indirectAssetEdges = null;
+    } else if (indirectCount != null) {
+      indirectAssetEdges = Math.max(0, Math.min(indirectCount, count));
+    } else if (stored.getIndirectAssetEdges() != null) {
+      indirectAssetEdges = Math.min(stored.getIndirectAssetEdges(), count);
+    } else {
+      indirectAssetEdges = null;
+    }
+    DependencyType nextType =
+        indirectCount != null
+            ? resolveContainerDependencyType(
+                stored.getSource(),
+                stored.getDependencyType(),
+                null,
+                count,
+                indirectAssetEdges != null ? indirectAssetEdges : 0)
+            : stored.getDependencyType();
+    if (!Objects.equals(stored.getAssetEdges(), assetEdges)
+        || !Objects.equals(stored.getIndirectAssetEdges(), indirectAssetEdges)
+        || !Objects.equals(stored.getDependencyType(), nextType)) {
+      stored
+          .withAssetEdges(assetEdges)
+          .withIndirectAssetEdges(indirectAssetEdges)
+          .withDependencyType(nextType);
       Entity.getCollectionDAO()
           .relationshipDAO()
           .insert(

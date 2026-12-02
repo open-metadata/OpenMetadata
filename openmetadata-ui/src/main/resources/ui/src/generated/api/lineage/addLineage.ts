@@ -129,6 +129,10 @@ export interface LineageDetails {
      */
     description?: string;
     /**
+     * Indirect asset count in case of child assets lineage.
+     */
+    indirectAssetEdges?: number;
+    /**
      * Dataset-level upstream columns that indirectly influence the downstream entity without
      * targeting a single output column.
      */
