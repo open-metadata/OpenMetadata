@@ -12,6 +12,7 @@
 Utilities for working with the Presidio Library.
 """
 
+import importlib.metadata
 import inspect
 import ipaddress
 import logging
@@ -255,6 +256,43 @@ def set_presidio_logger_level(log_level: int | str = logging.ERROR) -> None:
     logging.getLogger(PRESIDIO_LOGGER).setLevel(log_level)
 
 
+def _find_installed_spacy_model_entry_point(model_name: str) -> importlib.metadata.EntryPoint | None:
+    """Locate the selected spaCy model entry point via package metadata without importing other models."""
+    for entry_point in importlib.metadata.entry_points(group="spacy_models", name=model_name):
+        if entry_point.name == model_name:
+            return entry_point
+    return None
+
+
+def _has_active_entity_component(nlp: Language) -> bool:
+    """Return whether the loaded spaCy pipeline has an active component that populates doc.ents."""
+    for pipe_name in nlp.pipe_names:
+        pipe_meta = nlp.get_pipe_meta(pipe_name)
+        if "doc.ents" in pipe_meta.assigns:
+            return True
+        if getattr(nlp.get_pipe(pipe_name), "annotate_ents", False) is True:
+            return True
+    return False
+
+
+def _load_spacy_model_from_entry_point(model_name: str) -> Language:
+    """Resolve and load only the selected spaCy model entry point via package metadata."""
+    entry_point = _find_installed_spacy_model_entry_point(model_name)
+    if entry_point is None:
+        raise LookupError(f"spaCy model package '{model_name}' is not installed")
+    loaded_entry = entry_point.load()
+    loader = getattr(loaded_entry, "load", None)
+    if callable(loader):
+        nlp = loader()
+    elif callable(loaded_entry):
+        nlp = loaded_entry()
+    else:
+        raise TypeError(f"spaCy model entry point '{model_name}' is not loadable")
+    if not isinstance(nlp, Language):
+        raise TypeError(f"spaCy model entry point '{model_name}' did not return a spaCy Language pipeline")
+    return nlp
+
+
 def _load_configured_spacy_model(
     model_name: str,
     requested_language: str | None,
@@ -268,15 +306,9 @@ def _load_configured_spacy_model(
             effective_language,
             "configured_model_load",
         )
-    if model_name not in spacy.util.get_installed_models():
-        raise ClassificationModelLoadError(
-            model_name,
-            requested_language,
-            effective_language,
-            "configured_model_load",
-        )
     try:
-        return spacy.load(model_name)
+        nlp = _load_spacy_model_from_entry_point(model_name)
+        has_entity_component = _has_active_entity_component(nlp)
     except MemoryError:
         raise
     except Exception as exc:
@@ -286,6 +318,17 @@ def _load_configured_spacy_model(
             effective_language,
             "configured_model_load",
         ) from exc
+    if not has_entity_component:
+        raise ClassificationModelLoadError(
+            model_name,
+            requested_language,
+            effective_language,
+            "configured_model_load",
+            detail=(
+                "The loaded spaCy pipeline has no active entity-producing component (no active pipe assigns doc.ents)."
+            ),
+        )
+    return nlp
 
 
 def _load_spacy_model(

@@ -20,6 +20,7 @@ class ClassificationModelLoadError(Exception):
         requested_language: str | None,
         effective_language: str | None,
         phase: str,
+        detail: str | None = None,
     ):
         self.model_name = model_name
         self.requested_language = requested_language
@@ -28,9 +29,9 @@ class ClassificationModelLoadError(Exception):
         language = requested_language or effective_language
         if phase == "configured_model_load":
             guidance = (
-                "Install the configured spaCy model package in the ingestion runner's Python environment, "
-                "then rerun the workflow. Configured model overrides must be installed spaCy model packages "
-                "and are not downloaded automatically."
+                "Install a spaCy model package with an active entity-producing component in the ingestion "
+                "runner's Python environment, then rerun the workflow. Configured model overrides must be "
+                "installed spaCy model packages and are not downloaded automatically."
             )
         else:
             guidance = (
@@ -40,10 +41,11 @@ class ClassificationModelLoadError(Exception):
                 else "Repair this model in the ingestion runner's Python environment, then rerun the workflow. "
                 "See `metadata install-classification-models --help`."
             )
+        detail_suffix = f" {detail}" if detail else ""
         super().__init__(
             f"Classification model '{model_name}' is unavailable during {phase} "
             f"(requested language: {requested_language or 'default'}, "
-            f"effective language: {effective_language or 'unknown'}). {guidance}"
+            f"effective language: {effective_language or 'unknown'}).{detail_suffix} {guidance}"
         )
 
     def __str__(self) -> str:

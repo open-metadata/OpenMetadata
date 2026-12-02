@@ -237,8 +237,6 @@ class TagAnalyzer:
         recognizers: list[EntityRecognizer],
         nlp_engine: NlpEngine | None = None,
         effective_language: str | None = None,
-        *,
-        normalize_all_languages: bool = False,
     ) -> AnalyzerEngine:
         effective_lang = effective_language or self._language.value
         if effective_lang == ClassificationLanguage.any.value:
@@ -246,9 +244,9 @@ class TagAnalyzer:
                 "build_analyzer_with requires a concrete language when the analyzer language is 'any'. "
                 "Pass effective_language explicitly."
             )
+        force_normalize = self._spacy_model is not None and self._language is ClassificationLanguage.any
         normalized_recs = [
-            self._normalize_recognizer_language(rec, effective_lang, force=normalize_all_languages)
-            for rec in recognizers
+            self._normalize_recognizer_language(rec, effective_lang, force=force_normalize) for rec in recognizers
         ]
         supported_languages = list(dict.fromkeys(rec.supported_language for rec in normalized_recs))
         recognizer_registry = RecognizerRegistry(recognizers=normalized_recs, supported_languages=supported_languages)
@@ -283,33 +281,14 @@ class TagAnalyzer:
                 evidence.extend(_RecognitionEvidence(value=value, result=result) for result in patched_results)
             return evidence
 
-        if self._spacy_model is not None:
-            if not recognizers:
-                return evidence
-            effective_nlp = self._nlp_engine
-            effective_lang = effective_nlp.get_supported_languages()[0]
-            analyzer = self.build_analyzer_with(
-                recognizers,
-                nlp_engine=effective_nlp,
-                effective_language=effective_lang,
-                normalize_all_languages=True,
-            )
-            for value in values:
-                value_results = analyzer.analyze(
-                    value,
-                    language=effective_lang,
-                    context=context,
-                    return_decision_process=True,
-                    nlp_artifacts=self._nlp_artifacts(value, effective_lang, effective_nlp),
-                )
-                patched_results = result_patcher(value_results, value) if result_patcher else value_results
-                evidence.extend(_RecognitionEvidence(value=value, result=result) for result in patched_results)
-            return evidence
-
         sorted_recs = sorted(recognizers, key=lambda r: r.supported_language)
         for lang, group in groupby(sorted_recs, key=lambda r: r.supported_language):
             lang_recognizers = list(group)
-            effective_nlp = load_nlp_engine_for_language(ClassificationLanguage(lang))
+            effective_nlp = (
+                self._nlp_engine
+                if self._spacy_model is not None
+                else load_nlp_engine_for_language(ClassificationLanguage(lang))
+            )
             effective_lang = effective_nlp.get_supported_languages()[0]
 
             analyzer = self.build_analyzer_with(

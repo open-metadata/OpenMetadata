@@ -76,6 +76,7 @@ Leave `spacyModel` blank to keep the release-pinned default model for the select
 
 Overrides affect runtime loading for that workflow only:
 
-- The value must be the package name of a spaCy model already installed in the same Python environment and as the same user that runs ingestion (for example, installed with `pip install` or packaged with `spacy package`). Filesystem paths and `blank:` shortcuts are not accepted.
+- The value must be the package name of a spaCy model with an active named-entity component (for example, `en_core_web_trf` or `fr_core_news_lg` — not dependency-only models such as `fr_dep_news_trf`) already installed in the same Python environment and as the same user that runs ingestion (installed with `pip install` or packaged with `spacy package`). Custom entity components should declare `assigns=["doc.ents"]`. Filesystem paths and `blank:` shortcuts are not accepted.
+- `spacyModel` requires `tag-pii-processor` (the default Auto Classification processor); the deprecated `pii-processor` rejects `spacyModel` with migration guidance.
 - `metadata install-classification-models` and `AUTO_CLASSIFICATION_LANGUAGES` continue to provision the release-pinned OpenMetadata models, not custom overrides.
-- OpenMetadata never downloads a configured `spacyModel` override at runtime. If the package is missing or cannot load, classification follows the normal failure behavior (`configured_model_load`) after sampling completes and instructs operators to install the package in the ingestion runner environment.
+- OpenMetadata never downloads a configured `spacyModel` override at runtime. If the package is missing, fails to load (including missing dependencies such as `spacy-transformers`), or has no active entity-producing component, classification follows the normal failure behavior (`configured_model_load`) after sampling completes and instructs operators to install a compatible package in the ingestion runner environment.

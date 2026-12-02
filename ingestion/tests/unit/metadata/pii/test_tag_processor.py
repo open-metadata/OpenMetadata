@@ -873,7 +873,7 @@ class TestPerWorkflowSpacyModelOverride:
         from metadata.pii.processor_factory import create_pii_processor
 
         presidio_utils.load_nlp_engine.cache_clear()
-        monkeypatch.setattr(presidio_utils.spacy.util, "get_installed_models", lambda: ["en_core_web_md"])
+        monkeypatch.setattr(presidio_utils.importlib.metadata, "entry_points", lambda **_: [])
         monkeypatch.setattr(presidio_utils, "download", Mock(side_effect=AssertionError("must not download")))
 
         server_config = OpenMetadataConnection(
@@ -903,3 +903,48 @@ class TestPerWorkflowSpacyModelOverride:
         assert processor.model_load_failure is not None
         assert processor.model_load_failure.model_name == "en_core_web_trf"
         assert processor.model_load_failure.phase == "configured_model_load"
+
+    def test_legacy_pii_processor_rejects_spacy_model_with_migration_guidance(self):
+        from metadata.generated.schema.metadataIngestion.workflow import Processor
+        from metadata.pii.processor import PIIProcessor
+        from metadata.pii.processor_factory import create_pii_processor
+
+        server_config = OpenMetadataConnection(
+            hostPort="http://localhost:8585/api",
+            authProvider="openmetadata",
+            securityConfig=OpenMetadataJWTClientConfig(jwtToken="test_token"),
+        )
+        workflow_with_override = OpenMetadataWorkflowConfig(
+            source=Source(
+                type="mysql",
+                serviceName="legacy_svc",
+                sourceConfig=SourceConfig(
+                    config=DatabaseServiceAutoClassificationPipeline(
+                        classificationLanguage=ClassificationLanguage.fr,
+                        spacyModel="en_core_web_trf",
+                    )
+                ),
+            ),
+            processor=Processor(type="pii-processor", config={}),
+            workflowConfig=WorkflowConfig(openMetadataServerConfig=server_config),
+        )
+        workflow_without_override = OpenMetadataWorkflowConfig(
+            source=Source(
+                type="mysql",
+                serviceName="legacy_svc",
+                sourceConfig=SourceConfig(
+                    config=DatabaseServiceAutoClassificationPipeline(
+                        classificationLanguage=ClassificationLanguage.en,
+                    )
+                ),
+            ),
+            processor=Processor(type="pii-processor", config={}),
+            workflowConfig=WorkflowConfig(openMetadataServerConfig=server_config),
+        )
+        metadata = Mock(spec=OpenMetadata)
+
+        with pytest.raises(ValueError, match=r"pii-processor.*spacyModel.*tag-pii-processor"):
+            create_pii_processor(metadata, workflow_with_override)
+
+        legacy_processor = create_pii_processor(metadata, workflow_without_override)
+        assert isinstance(legacy_processor, PIIProcessor)

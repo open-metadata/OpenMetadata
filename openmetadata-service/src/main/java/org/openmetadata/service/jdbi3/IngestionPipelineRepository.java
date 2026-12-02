@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -625,15 +626,24 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   }
 
   static void validateAutoClassificationConfig(IngestionPipeline pipeline) {
-    if (PipelineType.AUTO_CLASSIFICATION.equals(pipeline.getPipelineType())) {
-      Map<?, ?> config = getSourceConfigMap(getRequiredSourceConfig(pipeline));
-      Object spacyModel = config.get(SOURCE_CONFIG_SPACY_MODEL);
-      if (spacyModel != null
-          && (!(spacyModel instanceof String modelName)
-              || modelName.length() > MAX_SPACY_MODEL_LENGTH
-              || !SPACY_MODEL_PATTERN.matcher(modelName).matches())) {
-        throw new BadRequestException(INVALID_SPACY_MODEL);
+    if (!PipelineType.AUTO_CLASSIFICATION.equals(pipeline.getPipelineType())) {
+      return;
+    }
+    Object rawConfig = getRequiredSourceConfig(pipeline);
+    Map<?, ?> config = getSourceConfigMap(rawConfig);
+    Object spacyModel = config.get(SOURCE_CONFIG_SPACY_MODEL);
+    if (spacyModel == null) {
+      if (rawConfig instanceof Map<?, ?> rawMap && rawMap.containsKey(SOURCE_CONFIG_SPACY_MODEL)) {
+        Map<Object, Object> normalized = new LinkedHashMap<>(rawMap);
+        normalized.remove(SOURCE_CONFIG_SPACY_MODEL);
+        pipeline.getSourceConfig().setConfig(normalized);
       }
+      return;
+    }
+    if (!(spacyModel instanceof String modelName)
+        || modelName.length() > MAX_SPACY_MODEL_LENGTH
+        || !SPACY_MODEL_PATTERN.matcher(modelName).matches()) {
+      throw new BadRequestException(INVALID_SPACY_MODEL);
     }
   }
 

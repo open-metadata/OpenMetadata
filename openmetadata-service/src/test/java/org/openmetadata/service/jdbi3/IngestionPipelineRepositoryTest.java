@@ -1163,10 +1163,13 @@ class IngestionPipelineRepositoryTest {
   }
 
   @Test
-  void validateAutoClassificationConfigAcceptsValidAndOmittedSpacyModel() {
+  void validateAutoClassificationConfigAcceptsValidAndNormalizesNullSpacyModel() {
     Map<String, Object> nullSpacyModel = new HashMap<>();
     nullSpacyModel.put("type", "AutoClassification");
     nullSpacyModel.put("spacyModel", null);
+    IngestionPipeline nullPipeline =
+        pipelineWithConfig(Collections.unmodifiableMap(nullSpacyModel))
+            .withPipelineType(PipelineType.AUTO_CLASSIFICATION);
 
     assertDoesNotThrow(
         () ->
@@ -1174,10 +1177,10 @@ class IngestionPipelineRepositoryTest {
                 pipelineWithConfig(Map.of("type", "AutoClassification"))
                     .withPipelineType(PipelineType.AUTO_CLASSIFICATION)));
     assertDoesNotThrow(
-        () ->
-            IngestionPipelineRepository.validateAutoClassificationConfig(
-                pipelineWithConfig(nullSpacyModel)
-                    .withPipelineType(PipelineType.AUTO_CLASSIFICATION)));
+        () -> IngestionPipelineRepository.validateAutoClassificationConfig(nullPipeline));
+    Map<?, ?> normalizedConfig = (Map<?, ?>) nullPipeline.getSourceConfig().getConfig();
+    assertFalse(normalizedConfig.containsKey("spacyModel"));
+    assertEquals("AutoClassification", normalizedConfig.get("type"));
     assertDoesNotThrow(
         () ->
             IngestionPipelineRepository.validateAutoClassificationConfig(

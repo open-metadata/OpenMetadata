@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
@@ -65,6 +66,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.StepSummary;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.metadataIngestion.ApplicationPipeline;
 import org.openmetadata.schema.metadataIngestion.DashboardServiceMetadataPipeline;
+import org.openmetadata.schema.metadataIngestion.DatabaseServiceAutoClassificationPipeline;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceQueryUsagePipeline;
 import org.openmetadata.schema.metadataIngestion.DbtPipeline;
@@ -276,6 +278,179 @@ public class IngestionPipelineResourceIT
     assertEquals(400, response.statusCode());
     assertTrue(response.body().contains("sourceConfig.config.type is required"));
     assertStoredSourceConfigType(pipeline.getId(), "DatabaseMetadata");
+  }
+
+  @Test
+  void createRejectsInvalidAutoClassificationSpacyModelAndDoesNotPersist(TestNamespace ns)
+      throws Exception {
+    CreateIngestionPipeline request =
+        createAutoClassificationRequest(ns, ns.prefix("invalidSpacyCreate"), "../etc/passwd");
+
+    HttpResponse<String> response =
+        sendRawRequest(
+            "POST", IngestionPipelineResource.COLLECTION_PATH, request, "application/json");
+
+    assertEquals(400, response.statusCode());
+    assertTrue(response.body().contains("sourceConfig.config.spacyModel"));
+    OpenMetadataException notFound =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                getEntityByName(
+                    request.getService().getFullyQualifiedName() + "." + request.getName()));
+    assertEquals(404, notFound.getStatusCode());
+  }
+
+  @Test
+  void updateAndPatchRejectInvalidAutoClassificationSpacyModelAndPreserveStoredConfig(
+      TestNamespace ns) throws Exception {
+    CreateIngestionPipeline request =
+        createAutoClassificationRequest(ns, ns.prefix("invalidSpacyUpdate"), "en_core_web_trf");
+    IngestionPipeline pipeline = createEntity(request);
+
+    HttpResponse<String> putResponse =
+        sendRawRequest(
+            "PUT",
+            IngestionPipelineResource.COLLECTION_PATH,
+            requestWithSourceConfigSpacyModel(request, "blank:en"),
+            "application/json");
+
+    assertEquals(400, putResponse.statusCode());
+    assertTrue(putResponse.body().contains("sourceConfig.config.spacyModel"));
+    assertEquals(
+        "en_core_web_trf", storedSourceConfigNode(pipeline.getId()).get("spacyModel").asText());
+
+    List<Map<String, Object>> invalidPatch =
+        List.of(
+            Map.of(
+                "op",
+                "replace",
+                "path",
+                "/sourceConfig/config/spacyModel",
+                "value",
+                "en core trf"));
+    HttpResponse<String> patchResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + pipeline.getId(),
+            invalidPatch,
+            "application/json-patch+json");
+
+    assertEquals(400, patchResponse.statusCode());
+    assertTrue(patchResponse.body().contains("sourceConfig.config.spacyModel"));
+    assertEquals(
+        "en_core_web_trf", storedSourceConfigNode(pipeline.getId()).get("spacyModel").asText());
+
+    List<Map<String, Object>> emptyPatch =
+        List.of(Map.of("op", "replace", "path", "/sourceConfig/config/spacyModel", "value", ""));
+    HttpResponse<String> emptyPatchResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + pipeline.getId(),
+            emptyPatch,
+            "application/json-patch+json");
+
+    assertEquals(400, emptyPatchResponse.statusCode());
+    assertTrue(emptyPatchResponse.body().contains("sourceConfig.config.spacyModel"));
+    assertEquals(
+        "en_core_web_trf", storedSourceConfigNode(pipeline.getId()).get("spacyModel").asText());
+  }
+
+  @Test
+  void autoClassificationSpacyModelSetClearAndReadbackNormalizesNullToOmission(TestNamespace ns)
+      throws Exception {
+    CreateIngestionPipeline request =
+        createAutoClassificationRequest(ns, ns.prefix("validSpacyLifecycle"), "en_core_web_trf");
+    IngestionPipeline created = createEntity(request);
+
+    assertEquals(
+        "en_core_web_trf", storedSourceConfigNode(created.getId()).get("spacyModel").asText());
+
+    List<Map<String, Object>> replacePatch =
+        List.of(
+            Map.of(
+                "op",
+                "replace",
+                "path",
+                "/sourceConfig/config/spacyModel",
+                "value",
+                "fr_core_news_lg"));
+    HttpResponse<String> replaceResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + created.getId(),
+            replacePatch,
+            "application/json-patch+json");
+
+    assertEquals(200, replaceResponse.statusCode());
+    assertEquals(
+        "fr_core_news_lg",
+        sourceConfigNodeFromBody(replaceResponse.body()).get("spacyModel").asText());
+    assertEquals(
+        "fr_core_news_lg", storedSourceConfigNode(created.getId()).get("spacyModel").asText());
+
+    Map<String, Object> nullOp = new LinkedHashMap<>();
+    nullOp.put("op", "replace");
+    nullOp.put("path", "/sourceConfig/config/spacyModel");
+    nullOp.put("value", null);
+    HttpResponse<String> nullPatchResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + created.getId(),
+            List.of(nullOp),
+            "application/json-patch+json");
+
+    assertEquals(200, nullPatchResponse.statusCode());
+    assertFalse(sourceConfigNodeFromBody(nullPatchResponse.body()).has("spacyModel"));
+    assertFalse(storedSourceConfigNode(created.getId()).has("spacyModel"));
+
+    List<Map<String, Object>> addPatch =
+        List.of(
+            Map.of(
+                "op",
+                "add",
+                "path",
+                "/sourceConfig/config/spacyModel",
+                "value",
+                "en_core_web_trf"));
+    HttpResponse<String> addResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + created.getId(),
+            addPatch,
+            "application/json-patch+json");
+
+    assertEquals(200, addResponse.statusCode());
+    assertEquals(
+        "en_core_web_trf", storedSourceConfigNode(created.getId()).get("spacyModel").asText());
+
+    List<Map<String, Object>> removePatch =
+        List.of(Map.of("op", "remove", "path", "/sourceConfig/config/spacyModel"));
+    HttpResponse<String> removeResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + created.getId(),
+            removePatch,
+            "application/json-patch+json");
+
+    assertEquals(200, removeResponse.statusCode());
+    assertFalse(sourceConfigNodeFromBody(removeResponse.body()).has("spacyModel"));
+    assertFalse(storedSourceConfigNode(created.getId()).has("spacyModel"));
+
+    CreateIngestionPipeline nullCreateRequest =
+        createAutoClassificationRequest(ns, ns.prefix("nullSpacyCreate"), null);
+    HttpResponse<String> nullCreateResponse =
+        sendRawRequest(
+            "POST",
+            IngestionPipelineResource.COLLECTION_PATH,
+            requestWithSourceConfigSpacyModel(nullCreateRequest, null),
+            "application/json");
+
+    assertEquals(201, nullCreateResponse.statusCode());
+    JsonNode createdBody = JsonUtils.readTree(nullCreateResponse.body());
+    assertFalse(createdBody.path("sourceConfig").path("config").has("spacyModel"));
+    UUID nullCreatedId = UUID.fromString(createdBody.get("id").asText());
+    assertFalse(storedSourceConfigNode(nullCreatedId).has("spacyModel"));
   }
 
   @ParameterizedTest(name = "PATCH by name: {0}")
@@ -2998,6 +3173,57 @@ public class IngestionPipelineResourceIT
     Map<String, Object> config = (Map<String, Object>) sourceConfig.get("config");
     config.remove("type");
     return payload;
+  }
+
+  private CreateIngestionPipeline createAutoClassificationRequest(
+      TestNamespace ns, String name, String spacyModel) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseServiceAutoClassificationPipeline config =
+        new DatabaseServiceAutoClassificationPipeline();
+    if (spacyModel != null) {
+      config.withSpacyModel(spacyModel);
+    }
+    return new CreateIngestionPipeline()
+        .withName(name)
+        .withDescription("Auto classification pipeline for spacyModel IT")
+        .withPipelineType(PipelineType.AUTO_CLASSIFICATION)
+        .withService(service.getEntityReference())
+        .withSourceConfig(new SourceConfig().withConfig(config))
+        .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> requestWithSourceConfigSpacyModel(
+      CreateIngestionPipeline request, Object spacyModel) {
+    Map<String, Object> payload = JsonUtils.getMap(request);
+    Map<String, Object> sourceConfig = (Map<String, Object>) payload.get("sourceConfig");
+    Map<String, Object> config =
+        new LinkedHashMap<>((Map<String, Object>) sourceConfig.get("config"));
+    config.put("spacyModel", spacyModel);
+    sourceConfig.put("config", config);
+    return payload;
+  }
+
+  private static JsonNode sourceConfigNodeFromBody(String body) {
+    return JsonUtils.readTree(body).path("sourceConfig").path("config");
+  }
+
+  private JsonNode storedSourceConfigNode(UUID pipelineId) throws Exception {
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(
+                URI.create(
+                    SdkClients.getServerUrl()
+                        + IngestionPipelineResource.COLLECTION_PATH
+                        + pipelineId))
+            .header("Authorization", "Bearer " + SdkClients.getAdminToken())
+            .timeout(Duration.ofSeconds(30))
+            .GET()
+            .build();
+    HttpResponse<String> response =
+        HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, response.statusCode());
+    return sourceConfigNodeFromBody(response.body());
   }
 
   private void assertStoredSourceConfigType(UUID pipelineId, String expectedType) {
