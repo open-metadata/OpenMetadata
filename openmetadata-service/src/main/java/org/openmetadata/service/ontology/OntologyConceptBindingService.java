@@ -38,11 +38,13 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
+import org.openmetadata.service.jdbi3.OntologyConceptBindingStore.Mutation;
 import org.openmetadata.service.ontology.OntologyTableBindingChecks.Write;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.util.FreshReadScope;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
@@ -180,7 +182,8 @@ public final class OntologyConceptBindingService {
       final Access access, final UUID conceptId, final Replacement replacement) {
     OntologyBindingRules.validate(replacement.asset());
     final var concept = concept(access, conceptId, MetadataOperation.EDIT_ALL);
-    store.update(
+    update(
+        access,
         concept,
         (lockedConcept, locked, current) ->
             replace(access, lockedConcept, locked, current, replacement));
@@ -196,7 +199,8 @@ public final class OntologyConceptBindingService {
     OntologyBindingRules.requireRevision(expectedRevision);
     final var type = assetType(assetType);
     final var concept = concept(access, conceptId, MetadataOperation.EDIT_ALL);
-    store.update(
+    update(
+        access,
         concept,
         (lockedConcept, locked, current) -> {
           concept(access, lockedConcept.getId(), MetadataOperation.EDIT_ALL);
@@ -210,6 +214,32 @@ public final class OntologyConceptBindingService {
           return next;
         });
     return firstPage(access, concept);
+  }
+
+  /**
+   * Writes under the ontology lock, and when the write moves the binding revision of the class asks
+   * for the reconcile of its checks once the outermost transaction has committed.
+   */
+  private void update(final Access access, final OntologyConcept concept, final Mutation mutation) {
+    final boolean[] moved = {false};
+    store.update(
+        concept,
+        (lockedConcept, locked, current) -> {
+          final long next = mutation.apply(lockedConcept, locked, current);
+          moved[0] = next != current;
+          return next;
+        });
+    if (moved[0]) {
+      final UUID ontologyId = concept.getOntology().getId();
+      final String user =
+          access.securityContext() == null
+              ? Entity.ADMIN_USER_NAME
+              : access.securityContext().getUserPrincipal().getName();
+      PostCommitActionQueue.runOrDefer(
+          () ->
+              OntologyCheckReconcileQueue.instance()
+                  .afterBindingWrite(ontologyId, concept.getId(), user));
+    }
   }
 
   private long replace(

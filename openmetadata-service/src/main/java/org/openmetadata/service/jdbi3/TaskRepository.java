@@ -100,6 +100,7 @@ import org.openmetadata.service.tasks.TaskTargetOperations;
 import org.openmetadata.service.tasks.TaskWorkflowHandler;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
+import org.openmetadata.service.tasks.TestCaseSuggestion;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
@@ -419,6 +420,7 @@ public class TaskRepository extends EntityRepository<Task> {
       TaskFieldTarget.fillDefault(task);
       TaskFieldTarget.require(task);
       TableConstraintSuggestion.require(task);
+      TestCaseSuggestion.require(task);
     }
     validateNoDuplicateActiveDataAccessRequest(task);
 
@@ -1463,6 +1465,9 @@ public class TaskRepository extends EntityRepository<Task> {
     if (TableConstraintSuggestion.isTableConstraint(task)) {
       return MetadataOperation.EDIT_ALL;
     }
+    if (TestCaseSuggestion.isTestCase(task)) {
+      return MetadataOperation.CREATE_TESTS;
+    }
 
     MetadataOperation schemaBoundOperation =
         TaskFormExecutionResolver.resolve(task).permissionOperation();
@@ -1516,6 +1521,7 @@ public class TaskRepository extends EntityRepository<Task> {
       case CUSTOM_PROPERTY -> MetadataOperation.EDIT_CUSTOM_FIELDS;
         // No narrower operation covers tableConstraints: a PATCH of that field needs EditAll.
       case TABLE_CONSTRAINT -> MetadataOperation.EDIT_ALL;
+      case TEST_CASE -> MetadataOperation.CREATE_TESTS;
     };
   }
 

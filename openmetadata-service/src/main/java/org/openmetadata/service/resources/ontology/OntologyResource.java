@@ -100,6 +100,7 @@ import org.openmetadata.service.ontology.NativeOntologyDataGraphPager;
 import org.openmetadata.service.ontology.NativeOntologyDataGraphService;
 import org.openmetadata.service.ontology.NativeOntologyDataGraphService.Query;
 import org.openmetadata.service.ontology.NativeOntologyTopologyCursorCodec;
+import org.openmetadata.service.ontology.OntologyCheckReconcileQueue;
 import org.openmetadata.service.ontology.OntologyConceptBindingService;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.ontology.OntologyDraftQuery;
@@ -286,13 +287,16 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
         securityContext,
         new OperationContext(Entity.ONTOLOGY, MetadataOperation.EDIT_ALL),
         getResourceContextById(id));
-    return releaseActivation.activate(
-        id,
-        request,
-        new OntologyReleaseActivation.Access(
-            user(securityContext),
-            definition ->
-                OntologyResourceAccess.requireView(authorizer, securityContext, definition)));
+    final OntologyState state =
+        releaseActivation.activate(
+            id,
+            request,
+            new OntologyReleaseActivation.Access(
+                user(securityContext),
+                definition ->
+                    OntologyResourceAccess.requireView(authorizer, securityContext, definition)));
+    OntologyCheckReconcileQueue.instance().afterActivation(id, user(securityContext));
+    return state;
   }
 
   @POST

@@ -840,6 +840,15 @@ public interface TimeSeriesDAOs {
     List<String> findIdsByEntityFQN(
         @Bind("entityFQN") String entityFQN, @Bind("entityFQNPrefix") String entityFQNPrefix);
 
+    /** The ids of the test cases that a shape generated, deleted ones included. */
+    @ConnectionAwareSqlQuery(
+        value = "SELECT id FROM test_case WHERE JSON_EXTRACT(json, '$.generatedBy') IS NOT NULL",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value = "SELECT id FROM test_case WHERE json -> 'generatedBy' IS NOT NULL",
+        connectionType = POSTGRES)
+    List<String> findGeneratedIds();
+
     class TestCaseRecord {
       @Getter String json;
       @Getter Integer rank;

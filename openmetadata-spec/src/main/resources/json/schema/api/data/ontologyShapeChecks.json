@@ -67,6 +67,38 @@
       "required": ["conceptId", "assetId", "revision"],
       "additionalProperties": false
     },
+    "proposalState": {
+      "description": "Whether a check has reached its table as a test case. `none`: no proposal exists. `proposed`: a suggestion task is open. `rejected`: a person rejected the suggestion of the current content. `accepted`: the test case exists.",
+      "type": "string",
+      "javaType": "org.openmetadata.schema.api.data.OntologyShapeCheckProposalState",
+      "enum": ["none", "proposed", "rejected", "accepted"]
+    },
+    "proposal": {
+      "description": "How a check stands as a test on its table. A reference is left out when the caller may not view the task or the test case.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.data.OntologyShapeCheckProposal",
+      "properties": {
+        "state": { "$ref": "#/definitions/proposalState" },
+        "task": {
+          "description": "The suggestion task. Present for `proposed` and `rejected` when the caller may view it.",
+          "$ref": "../../type/entityReference.json"
+        },
+        "testCase": {
+          "description": "The test case. Present for `accepted` when the caller may view it.",
+          "$ref": "../../type/entityReference.json"
+        },
+        "latestResultStatus": {
+          "description": "Status of the latest result of the test case. Absent when it has no result or the caller may not view the test case.",
+          "$ref": "../../tests/basic.json#/definitions/testCaseStatus"
+        },
+        "latestResultTimestamp": {
+          "description": "Time of the latest result of the test case.",
+          "$ref": "../../type/basic.json#/definitions/timestamp"
+        }
+      },
+      "required": ["state"],
+      "additionalProperties": false
+    },
     "check": {
       "description": "One data quality test on one table: the test `tableCustomSQLQuery` with a statement written for the part. `testDefinition`, `entityLink` and `parameterValues` are what a request to create a test case takes. The result of the test is 0 violations exactly when every record of the class satisfies the part.",
       "type": "object",
@@ -110,6 +142,10 @@
           "type": "array",
           "items": { "$ref": "#/definitions/readBinding" },
           "default": []
+        },
+        "proposal": {
+          "description": "How the check stands as a test on its table.",
+          "$ref": "#/definitions/proposal"
         }
       },
       "required": [

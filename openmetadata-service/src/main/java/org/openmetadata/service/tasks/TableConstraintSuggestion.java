@@ -87,6 +87,11 @@ public final class TableConstraintSuggestion {
    * compared exactly, so {@code SuggestedValue} is not {@code suggestedValue}.
    */
   public static void requireDeclaredKeys(JsonNode payload) {
+    requireDeclaredKeys(payload, "A table constraint suggestion");
+  }
+
+  /** The same refusal for a suggestion type that names itself in the message. */
+  static void requireDeclaredKeys(JsonNode payload, String subject) {
     Set<String> undeclared = new TreeSet<>();
     payload
         .fieldNames()
@@ -98,16 +103,31 @@ public final class TableConstraintSuggestion {
             });
     if (!undeclared.isEmpty()) {
       throw BadRequestException.of(
-          "A table constraint suggestion carries only the keys of the suggestion payload (%s); not allowed: %s"
-              .formatted(String.join(", ", DECLARED_KEYS), String.join(", ", undeclared)));
+          "%s carries only the keys of the suggestion payload (%s); not allowed: %s"
+              .formatted(subject, String.join(", ", DECLARED_KEYS), String.join(", ", undeclared)));
     }
   }
 
   /** Refuses a payload of a table constraint suggestion that has a key the schema does not declare. */
   public static void requireDeclaredKeys(Task task) {
-    if (isTableConstraint(task)) {
-      requireDeclaredKeys(JsonUtils.valueToTree(task.getPayload()));
+    if (isKeyRestricted(task)) {
+      requireDeclaredKeys(JsonUtils.valueToTree(task.getPayload()), subjectOf(task));
     }
+  }
+
+  /** A suggestion type whose payload holds only the declared keys and keeps its type. */
+  static boolean isKeyRestricted(Task task) {
+    return isTableConstraint(task) || TestCaseSuggestion.isTestCase(task);
+  }
+
+  private static boolean isRestricted(String suggestionType) {
+    return TYPE.equals(suggestionType) || TestCaseSuggestion.TYPE.equals(suggestionType);
+  }
+
+  private static String subjectOf(Task task) {
+    return TestCaseSuggestion.isTestCase(task)
+        ? "A test case suggestion"
+        : "A table constraint suggestion";
   }
 
   /**
@@ -117,7 +137,7 @@ public final class TableConstraintSuggestion {
    * the resolution's, so it does not refuse a resolution that adds no key.
    */
   public static void requireNoNewKeys(Task task, Object requestPayload, String newValue) {
-    if (!isTableConstraint(task)) {
+    if (!isKeyRestricted(task)) {
       return;
     }
     ObjectNode added = JsonUtils.getObjectNode();
@@ -130,7 +150,7 @@ public final class TableConstraintSuggestion {
     if (newValue != null && valueField != null) {
       added.put(valueField, newValue);
     }
-    requireDeclaredKeys(added);
+    requireDeclaredKeys(added, subjectOf(task));
   }
 
   public static boolean isTableConstraint(Task task) {
@@ -155,10 +175,10 @@ public final class TableConstraintSuggestion {
     String stored = suggestionTypeOf(task.getPayload());
     String requested = suggestionTypeOf(requestPayload);
     boolean changed = !requested.isEmpty() && !requested.equals(stored);
-    if (changed && (TYPE.equals(stored) || TYPE.equals(requested))) {
+    if (changed && (isRestricted(stored) || isRestricted(requested))) {
       throw BadRequestException.of(
           "A resolution cannot change the suggestion type of a task to or from %s: the task is '%s', the resolution says '%s'"
-              .formatted(TYPE, stored, requested));
+              .formatted(isRestricted(stored) ? stored : requested, stored, requested));
     }
   }
 

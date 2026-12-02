@@ -65,6 +65,7 @@ import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.api.tests.CreateTestSuite;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.TestCaseGeneratedBy;
 import org.openmetadata.schema.tests.TestCaseParameter;
 import org.openmetadata.schema.tests.TestCaseParameterValidationRule;
 import org.openmetadata.schema.tests.TestCaseParameterValue;
@@ -874,6 +875,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
 
   @Override
   public void prepare(TestCase test, boolean update) {
+    if (!update) {
+      GeneratedTestScope.requireUnsetOnCreate(test);
+    }
     Table table = validateForWrite(test, update);
     // Create/resolve the basic test suite only after all validations pass.
     // This avoids creating side entities when request validation fails early.
@@ -1990,6 +1994,32 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     return updated;
   }
 
+  /**
+   * Rewrites what a test generated from a shape check holds, in place, so the test keeps its id and
+   * its results. Only the reconcile that keeps such tests in step with their shapes calls it.
+   */
+  public TestCase updateGenerated(
+      UUID testCaseId,
+      String entityLink,
+      List<TestCaseParameterValue> parameterValues,
+      String inspectionQuery,
+      TestCaseGeneratedBy generatedBy,
+      String user) {
+    TestCase original = get(null, testCaseId, getFields("*"));
+    TestCase updated =
+        JsonUtils.readValue(JsonUtils.pojoToJson(original), TestCase.class)
+            .withEntityLink(entityLink)
+            .withParameterValues(parameterValues)
+            .withInspectionQuery(inspectionQuery)
+            .withGeneratedBy(generatedBy)
+            .withUpdatedBy(user)
+            .withUpdatedAt(System.currentTimeMillis());
+    try (GeneratedTestScope.Handle ignored = GeneratedTestScope.enter()) {
+      getUpdater(original, updated, Operation.PATCH, null).update();
+    }
+    return updated;
+  }
+
   @Transaction
   public RestUtil.DeleteResponse<TableData> deleteTestCaseFailedRowsSample(UUID id) {
     daoCollection.entityExtensionDAO().delete(id, FAILED_ROWS_SAMPLE_EXTENSION);
@@ -2074,6 +2104,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      GeneratedTestScope.requireUnchanged(original, updated);
       validateChangedConformance();
       compareAndUpdate(
           "entity",
@@ -2115,6 +2146,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
           () ->
               recordChange(
                   "inspectionQuery", original.getInspectionQuery(), updated.getInspectionQuery()));
+      compareAndUpdate(
+          "generatedBy",
+          () -> recordChange("generatedBy", original.getGeneratedBy(), updated.getGeneratedBy()));
       compareAndUpdate(
           "computePassedFailedRowCount",
           () ->

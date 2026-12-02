@@ -144,6 +144,18 @@ public interface FeedDAOs {
       insertTask(task.getId().toString(), JsonUtils.pojoToJson(task), task.getFullyQualifiedName());
     }
 
+    /** The ids of the suggestion tasks that propose a test case, closed ones included. */
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT id FROM task_entity WHERE "
+                + "JSON_UNQUOTE(JSON_EXTRACT(json, '$.payload.suggestionType')) = 'TestCase'",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT id FROM task_entity WHERE json -> 'payload' ->> 'suggestionType' = 'TestCase'",
+        connectionType = POSTGRES)
+    List<String> findTestCaseSuggestionIds();
+
     @ConnectionAwareSqlUpdate(
         value = "UPDATE task_entity SET json = :json WHERE id = :id",
         connectionType = MYSQL)

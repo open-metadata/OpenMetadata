@@ -14,6 +14,7 @@
 package org.openmetadata.service.ontology;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -89,6 +90,41 @@ final class OntologyShapeCheckAnswer {
    *     not view
    */
   record Hidden(Set<UUID> tables, Set<URI> paths, Set<URI> classes) {}
+
+  /** One generated check with the shape, the constraint and the part it comes from. */
+  record Generated(
+      OntologyShape shape, String constraintId, OntologyShapePart part, OntologyShapeCheck check) {}
+
+  /**
+   * Every check of the compile, for no caller: nothing is masked. A caller's answer is a view of
+   * this list, and a step that creates tests reads this one, so it never reads a hidden check as
+   * absent.
+   */
+  static List<Generated> generated(
+      final OntologyShapeCheckFacts facts, final List<OntologyShape> shapes) {
+    final OntologyShapeCheckAnswer answer =
+        new OntologyShapeCheckAnswer(facts, new Hidden(Set.of(), Set.of(), Set.of()));
+    final List<Generated> found = new ArrayList<>();
+    for (final CompiledShape shape : OntologyShapeCheckCompiler.compile(facts, shapes)) {
+      for (final CompiledConstraint constraint : shape.constraints()) {
+        for (final CompiledPart part : constraint.parts()) {
+          if (part.outcome() instanceof Check checks) {
+            final Named named =
+                new Named(shape.shape().getId(), constraint.constraint().getId(), part.part());
+            for (final TableCheck test : checks.checks()) {
+              found.add(
+                  new Generated(
+                      shape.shape(),
+                      named.constraintId(),
+                      named.part(),
+                      answer.check(named, test)));
+            }
+          }
+        }
+      }
+    }
+    return List.copyOf(found);
+  }
 
   /** The part of one constraint of one shape that a test checks. */
   private record Named(UUID shapeId, String constraintId, OntologyShapePart part) {}
