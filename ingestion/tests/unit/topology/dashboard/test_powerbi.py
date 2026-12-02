@@ -2726,6 +2726,54 @@ class PowerBIUnitTest(TestCase):
             assert self._lineage_columns(helper) == []
 
     @pytest.mark.order(62)
+    def test_column_lineage_stays_on_the_table_it_loads(self):
+        """
+        Two tables of one dataset share a column name; each warehouse column links to the
+        column of the data model table it loads, not to the first same-named column
+        """
+        orders = PowerBiTable(
+            name="orders",
+            source=[],
+            columns=[PowerBiColumns(name="order_id"), PowerBiColumns(name="customer_id")],
+        )
+        warehouse_orders = Table(
+            id=uuid.uuid4(),
+            name="orders",
+            fullyQualifiedName="warehouse.db.schema.orders",
+            columns=[
+                Column(name=name, dataType=DataType.INT, fullyQualifiedName=f"warehouse.db.schema.orders.{name}")
+                for name in ["order_id", "customer_id"]
+            ],
+        )
+        datamodel = DashboardDataModel(
+            name="shared_column_datamodel",
+            id=uuid.uuid4(),
+            dataModelType=DataModelType.PowerBIDataModel.value,
+            columns=[
+                Column(
+                    name=table,
+                    dataType=DataType.TABLE,
+                    children=[
+                        Column(name=name, dataType=DataType.INT, fullyQualifiedName=f"model.{table}.{name}")
+                        for name in names
+                    ],
+                )
+                for table, names in [("customers", ["customer_id", "name"]), ("orders", ["order_id", "customer_id"])]
+            ],
+        )
+        with patch.object(self.powerbi.metadata, "search_in_any_service", return_value=warehouse_orders):
+            (result,) = list(
+                self.powerbi._get_table_and_datamodel_lineage(
+                    db_service_prefix=None, table=orders, datamodel_entity=datamodel
+                )
+            )
+        lineage = result.right.edge.lineageDetails.columnsLineage
+        assert [(model_str(item.fromColumns[0]), model_str(item.toColumn)) for item in lineage] == [
+            ("warehouse.db.schema.orders.order_id", "model.orders.order_id"),
+            ("warehouse.db.schema.orders.customer_id", "model.orders.customer_id"),
+        ]
+
+    @pytest.mark.order(62)
     def test_hidden_column_lineage_skipped_when_include_hidden_fields_disabled(self):
         """
         Only visible columns of a visible table get column lineage when includeHiddenFields is False;
