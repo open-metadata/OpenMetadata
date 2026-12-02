@@ -27,7 +27,8 @@ Deployment Flow (deployPipeline)
    - Else: create/update a native Kubernetes `CronJob`.
 4. If the pipeline has no schedule:
    - Ensure any existing CronJob/CronOMJob for that pipeline is deleted.
-5. Delete the `om-config-<pipelineName>` ConfigMap that earlier releases kept the config in, if it exists.
+5. Delete the `om-config-<pipelineName>` ConfigMap that earlier releases kept the config in, unless a Job or OMJob
+   of the pipeline is unfinished (a run an earlier release started still reads it). Best effort: never fails the deploy.
 6. On failure, rollback any newly-created resources (Secret, CronJob/CronOMJob).
 
 Secrets: role and usage
@@ -40,10 +41,12 @@ Secrets: role and usage
 - One-off runs (on-demand ingestion runs, automation workflows, applications): one Secret per run, named after its
   Job or OMJob, with key `config`, holding that run's config (with its overrides). The run owns it through an
   `ownerReference`, so Kubernetes deletes it with the run. A run whose Secret cannot be written is deleted again.
+  Killing a Job orphans its dependents, so the kill deletes the run's Secret itself; deleting the pipeline deletes
+  every Secret labelled with it.
 - OMJob/CronOMJob: the operator copies the env var, `secretKeyRef` included, into the pod spec; the kubelet resolves it
   when the pod starts.
 - Upgrading: `deploy-pipelines` after `migrate` rewrites each pipeline's Secret and CronJob/CronOMJob and deletes its
-  old ConfigMap.
+  old ConfigMap, or leaves it to the next deploy while one of its runs is in flight.
 
 SERDE between K8s API and operators
 -----------------------------------

@@ -7,7 +7,9 @@
   `testRunPipelineReadsItsConfigFromASecretTheJobOwns`,
   `testAutomationAndApplicationJobsReadTheirConfigFromASecretTheJobOwns`,
   `testRunPipelineWithOMJobOperatorCreatesMainAndExitPods`,
-  `testBuildCronOMJobReadsConfigFromThePipelineSecret`)
+  `testBuildCronOMJobReadsConfigFromThePipelineSecret`,
+  `testDeployKeepsTheEarlierReleaseConfigMapWhileARunIsUnfinished`,
+  `testKillIngestionDeletesActiveJobs`)
 - **Related:** ADR:2026-10-27-pod-labels-and-annotations-cover-every-spawned-resource
 
 ## Context
@@ -37,17 +39,23 @@ separately from the server.
   trigger fails.
 - The config itself is unchanged, token included, so the ingestion image needs no change and any
   image version works with this server.
+- Killing a run orphans its Job, which also drops the Secret's owner reference, so the kill deletes
+  the run's Secret itself. Deleting a pipeline also deletes every Secret labelled with it.
 - A deploy deletes the `om-config-<pipeline>` ConfigMap left by earlier releases, after the Secret
-  and the CronJob or CronOMJob are written. Running `deploy-pipelines` after `migrate` therefore
-  moves every deployed pipeline over.
+  and the CronJob or CronOMJob are written, unless a Job or OMJob of the pipeline is unfinished: a
+  run an earlier release started reads that ConfigMap each time one of its pods starts (a retry, an
+  exit handler). The cleanup never fails a deploy. Running `deploy-pipelines` after `migrate`
+  therefore moves every pipeline over, except those with a run in flight, which the next deploy or
+  the pipeline's deletion finishes.
 
 ## Consequences
 
-- The server's service account uses no new verb: it already created, updated and deleted Secrets
-  and ConfigMaps on deploy and delete, and deleted Jobs and OMJobs.
+- The server's service account uses no new verb: it already created, updated, listed and deleted
+  Secrets, deleted ConfigMaps, and listed and deleted Jobs and OMJobs.
 - One extra API call per one-off run, and one Secret per live run.
 - Jobs and OMJobs created by earlier releases keep their literal `config` value until they are
-  deleted. ConfigMaps of pipelines that `deploy-pipelines` skips (those of deleted services) stay
-  until the pipeline is deleted; nothing reads them.
+  deleted. ConfigMaps of pipelines that `deploy-pipelines` skips (those of deleted services), or
+  that had a run in flight, stay until the next deploy or the pipeline's deletion; once their
+  runs end nothing reads them.
 - Moving the token out of the config instead (a separate key merged by the entrypoints) would need
   a matching ingestion image; revisit only if the config must be readable without the token.

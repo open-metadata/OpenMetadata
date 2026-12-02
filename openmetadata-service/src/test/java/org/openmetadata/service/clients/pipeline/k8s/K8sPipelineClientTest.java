@@ -48,6 +48,7 @@ import io.kubernetes.client.openapi.models.V1CronJob;
 import io.kubernetes.client.openapi.models.V1CronJobSpec;
 import io.kubernetes.client.openapi.models.V1EnvVar;
 import io.kubernetes.client.openapi.models.V1Job;
+import io.kubernetes.client.openapi.models.V1JobCondition;
 import io.kubernetes.client.openapi.models.V1JobList;
 import io.kubernetes.client.openapi.models.V1JobStatus;
 import io.kubernetes.client.openapi.models.V1ObjectMeta;
@@ -57,6 +58,7 @@ import io.kubernetes.client.openapi.models.V1PodSecurityContext;
 import io.kubernetes.client.openapi.models.V1PodSpec;
 import io.kubernetes.client.openapi.models.V1SeccompProfile;
 import io.kubernetes.client.openapi.models.V1Secret;
+import io.kubernetes.client.openapi.models.V1SecretList;
 import io.kubernetes.client.openapi.models.V1SecurityContext;
 import io.kubernetes.client.openapi.models.V1Status;
 import io.kubernetes.client.util.Yaml;
@@ -268,6 +270,89 @@ class K8sPipelineClientTest {
     verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
   }
 
+  /**
+   * A run started by an earlier release reads the old ConfigMap each time one of its pods starts
+   * (a retry, an exit handler), so the deploy keeps it while any run of the pipeline is unfinished.
+   */
+  @Test
+  void testDeployKeepsTheEarlierReleaseConfigMapWhileARunIsUnfinished() throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineSecretAndCronJobCreation();
+    V1Job finished =
+        new V1Job()
+            .status(
+                new V1JobStatus()
+                    .conditions(List.of(new V1JobCondition().type("Complete").status("True"))));
+    V1Job running = new V1Job().status(new V1JobStatus().active(1));
+    stubPipelineJobs(List.of(finished, running));
+
+    PipelineServiceClientResponse response = client.deployPipeline(pipeline, testService);
+
+    assertEquals(200, response.getCode());
+    verify(coreApi, never()).deleteNamespacedConfigMap(any(), any());
+  }
+
+  @Test
+  void testDeployDeletesTheEarlierReleaseConfigMapOnceEveryRunFinished() throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineSecretAndCronJobCreation();
+    V1Job failed =
+        new V1Job()
+            .status(
+                new V1JobStatus()
+                    .conditions(List.of(new V1JobCondition().type("Failed").status("True"))));
+    stubPipelineJobs(List.of(failed));
+    stubConfigMapDeletionNotFound();
+
+    client.deployPipeline(pipeline, testService);
+
+    verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
+  }
+
+  @Test
+  void testDeployWithOMJobOperatorKeepsTheEarlierReleaseConfigMapWhileAnOMJobIsUnfinished()
+      throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    stubPipelineSecretCreation();
+    when(customObjectsApi.deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline")))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.execute()).thenThrow(new ApiException(404, "Not found"));
+    stubPipelineOMJobs(
+        Map.of(
+            "items",
+            List.of(
+                Map.of("status", Map.of("phase", "Succeeded")),
+                Map.of("status", Map.of("phase", "ExitHandlerRunning")))));
+
+    PipelineServiceClientResponse response = clientWithOMJob.deployPipeline(pipeline, testService);
+
+    assertEquals(200, response.getCode());
+    verify(coreApi, never()).deleteNamespacedConfigMap(any(), any());
+  }
+
+  /** The cleanup is best effort: a deploy that wrote the Secret and CronJob succeeds. */
+  @Test
+  void testDeploySucceedsWhenTheEarlierReleaseConfigMapCannotBeDeleted() throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineSecretAndCronJobCreation();
+    stubPipelineJobs(List.of());
+    when(coreApi.deleteNamespacedConfigMap(any(), eq(NAMESPACE)))
+        .thenReturn(deleteConfigMapRequest);
+    when(deleteConfigMapRequest.execute()).thenThrow(new ApiException(403, "Forbidden"));
+
+    PipelineServiceClientResponse response = client.deployPipeline(pipeline, testService);
+
+    assertEquals(200, response.getCode());
+    verify(coreApi, never()).deleteNamespacedSecret(any(), any());
+    verify(batchApi, never()).deleteNamespacedCronJob(any(), any());
+  }
+
   @Test
   void testRunPipelineCreatesJob() throws Exception {
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
@@ -336,6 +421,60 @@ class K8sPipelineClientTest {
             () -> client.runPipeline(pipeline, testService));
 
     assertEquals(400, failure.getResponse().getStatus());
+    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
+    verify(batchApi)
+        .deleteNamespacedJob(eq(jobCaptor.getValue().getMetadata().getName()), eq(NAMESPACE));
+  }
+
+  @Test
+  void testRunPipelineWithOMJobOperatorDeletesTheOMJobWhenItsSecretCannotBeWritten()
+      throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    when(customObjectsApi.createNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
+        .thenReturn(createCustomObjectRequest);
+    when(createCustomObjectRequest.execute())
+        .thenReturn(Map.of("metadata", Map.of("uid", OMJOB_UID)));
+    when(coreApi.createNamespacedSecret(eq(NAMESPACE), any())).thenReturn(createSecretRequest);
+    when(createSecretRequest.execute()).thenThrow(new ApiException(403, "Forbidden"));
+    when(customObjectsApi.deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.propagationPolicy(eq("Background")))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.execute()).thenReturn(Map.of("status", "deleted"));
+
+    assertThrows(
+        IngestionPipelineDeploymentException.class,
+        () -> clientWithOMJob.runPipeline(pipeline, testService));
+
+    ArgumentCaptor<V1Secret> secretCaptor = ArgumentCaptor.forClass(V1Secret.class);
+    verify(coreApi).createNamespacedSecret(eq(NAMESPACE), secretCaptor.capture());
+    verify(customObjectsApi)
+        .deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("omjobs"),
+            eq(secretCaptor.getValue().getMetadata().getName()));
+  }
+
+  @Test
+  void testRunAutomationsWorkflowDeletesTheJobWhenItsSecretCannotBeWritten() throws Exception {
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute()).thenReturn(createdJob());
+    when(coreApi.createNamespacedSecret(eq(NAMESPACE), any())).thenReturn(createSecretRequest);
+    when(createSecretRequest.execute()).thenThrow(new ApiException(403, "Forbidden"));
+    when(batchApi.deleteNamespacedJob(any(), eq(NAMESPACE))).thenReturn(deleteJobRequest);
+    when(deleteJobRequest.propagationPolicy(eq("Background"))).thenReturn(deleteJobRequest);
+    when(deleteJobRequest.execute()).thenReturn(new V1Status());
+
+    assertThrows(
+        IngestionPipelineDeploymentException.class,
+        () -> client.runAutomationsWorkflow(createTestWorkflow("Nightly Cleanup")));
+
     ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
     verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
     verify(batchApi)
@@ -573,12 +712,16 @@ class K8sPipelineClientTest {
     when(batchApi.deleteNamespacedJob(any(), eq(NAMESPACE))).thenReturn(deleteJobRequest);
     when(deleteJobRequest.propagationPolicy(any())).thenReturn(deleteJobRequest);
     when(deleteJobRequest.execute()).thenReturn(new V1Status());
+    when(coreApi.deleteNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(deleteSecretRequest);
+    when(deleteSecretRequest.execute()).thenReturn(new V1Status());
 
     PipelineServiceClientResponse response = client.killIngestion(pipeline);
 
     assertEquals(200, response.getCode());
     assertTrue(response.getReason().contains("1"));
     verify(batchApi).deleteNamespacedJob(eq("om-job-test-pipeline-abc123"), eq(NAMESPACE));
+    // Orphaning the Job drops its run Secret's owner, so the kill deletes the Secret itself
+    verify(coreApi).deleteNamespacedSecret(eq("om-job-test-pipeline-abc123"), eq(NAMESPACE));
   }
 
   @Test
@@ -648,12 +791,16 @@ class K8sPipelineClientTest {
     when(coreApi.deleteNamespacedConfigMap(any(), eq(NAMESPACE)))
         .thenReturn(deleteConfigMapRequest);
     when(deleteConfigMapRequest.execute()).thenReturn(new V1Status());
+    stubRunSecrets(
+        List.of(new V1Secret().metadata(new V1ObjectMeta().name("om-job-test-pipeline-abc123"))));
 
     PipelineServiceClientResponse response = client.deletePipeline(pipeline);
 
     assertEquals(200, response.getCode());
     verify(batchApi).deleteNamespacedCronJob(eq("om-cronjob-test-pipeline"), eq(NAMESPACE));
     verify(coreApi).deleteNamespacedSecret(eq("om-secret-test-pipeline"), eq(NAMESPACE));
+    // A killed run's Secret has no owner left, so the pipeline's deletion sweeps it
+    verify(coreApi).deleteNamespacedSecret(eq("om-job-test-pipeline-abc123"), eq(NAMESPACE));
     verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
   }
 
@@ -746,6 +893,7 @@ class K8sPipelineClientTest {
     when(coreApi.deleteNamespacedConfigMap(any(), eq(NAMESPACE)))
         .thenReturn(deleteConfigMapRequest);
     when(deleteConfigMapRequest.execute()).thenReturn(new V1Status());
+    stubRunSecrets(List.of());
   }
 
   private void stubPipelineOMJobs(Map<String, Object> omJobs) throws ApiException {
@@ -1653,7 +1801,7 @@ class K8sPipelineClientTest {
   void testDeployPipelineWithOMJobOperatorCreatesCronOMJob() throws Exception {
     K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
-    stubLegacyConfigMapDeletion();
+    stubLegacyConfigMapDeletionForOMJobs();
 
     when(coreApi.readNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(readSecretRequest);
     when(readSecretRequest.execute()).thenThrow(new ApiException(404, "Not found"));
@@ -1697,7 +1845,7 @@ class K8sPipelineClientTest {
   void testDeployPipelineWithOMJobOperatorPreservesResourceVersionOnUpdate() throws Exception {
     K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
-    stubLegacyConfigMapDeletion();
+    stubLegacyConfigMapDeletionForOMJobs();
 
     V1Secret existingSecret =
         new V1Secret()
@@ -2217,23 +2365,56 @@ class K8sPipelineClientTest {
   }
 
   private void setupDeploymentMocks() throws ApiException {
-    when(coreApi.readNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(readSecretRequest);
-    when(readSecretRequest.execute()).thenThrow(new ApiException(404, "Not found"));
-    when(coreApi.createNamespacedSecret(eq(NAMESPACE), any())).thenReturn(createSecretRequest);
-    when(createSecretRequest.execute()).thenReturn(new V1Secret());
+    stubPipelineSecretAndCronJobCreation();
     stubLegacyConfigMapDeletion();
+  }
 
+  private void stubPipelineSecretAndCronJobCreation() throws ApiException {
+    stubPipelineSecretCreation();
     when(batchApi.readNamespacedCronJob(any(), eq(NAMESPACE))).thenReturn(readCronJobRequest);
     when(readCronJobRequest.execute()).thenThrow(new ApiException(404, "Not found"));
     when(batchApi.createNamespacedCronJob(eq(NAMESPACE), any())).thenReturn(createCronJobRequest);
     when(createCronJobRequest.execute()).thenReturn(new V1CronJob());
   }
 
-  /** Deploying removes the ConfigMap earlier releases kept the config in; here it never existed. */
+  private void stubPipelineSecretCreation() throws ApiException {
+    when(coreApi.readNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(readSecretRequest);
+    when(readSecretRequest.execute()).thenThrow(new ApiException(404, "Not found"));
+    when(coreApi.createNamespacedSecret(eq(NAMESPACE), any())).thenReturn(createSecretRequest);
+    when(createSecretRequest.execute()).thenReturn(new V1Secret());
+  }
+
+  /**
+   * Deploying removes the ConfigMap earlier releases kept the config in once no run of the
+   * pipeline is unfinished; here no run exists and the ConfigMap never existed.
+   */
   private void stubLegacyConfigMapDeletion() throws ApiException {
+    stubPipelineJobs(List.of());
+    stubConfigMapDeletionNotFound();
+  }
+
+  private void stubLegacyConfigMapDeletionForOMJobs() throws ApiException {
+    stubPipelineOMJobs(Map.of("items", List.of()));
+    stubConfigMapDeletionNotFound();
+  }
+
+  private void stubConfigMapDeletionNotFound() throws ApiException {
     when(coreApi.deleteNamespacedConfigMap(any(), eq(NAMESPACE)))
         .thenReturn(deleteConfigMapRequest);
     when(deleteConfigMapRequest.execute()).thenThrow(new ApiException(404, "Not found"));
+  }
+
+  private void stubPipelineJobs(List<V1Job> jobs) throws ApiException {
+    when(batchApi.listNamespacedJob(eq(NAMESPACE))).thenReturn(listJobRequest);
+    when(listJobRequest.labelSelector(any())).thenReturn(listJobRequest);
+    when(listJobRequest.execute()).thenReturn(new V1JobList().items(jobs));
+  }
+
+  private void stubRunSecrets(List<V1Secret> secrets) throws ApiException {
+    when(coreApi.listNamespacedSecret(eq(NAMESPACE))).thenReturn(listSecretRequest);
+    when(listSecretRequest.labelSelector(eq("app.kubernetes.io/pipeline=test-pipeline")))
+        .thenReturn(listSecretRequest);
+    when(listSecretRequest.execute()).thenReturn(new V1SecretList().items(secrets));
   }
 
   private void stubRunJobCreation() throws ApiException {

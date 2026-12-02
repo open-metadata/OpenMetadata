@@ -32,6 +32,7 @@ import io.kubernetes.client.openapi.models.V1CronJobSpec;
 import io.kubernetes.client.openapi.models.V1EnvVar;
 import io.kubernetes.client.openapi.models.V1EnvVarSource;
 import io.kubernetes.client.openapi.models.V1Job;
+import io.kubernetes.client.openapi.models.V1JobCondition;
 import io.kubernetes.client.openapi.models.V1JobList;
 import io.kubernetes.client.openapi.models.V1JobSpec;
 import io.kubernetes.client.openapi.models.V1JobTemplateSpec;
@@ -44,6 +45,7 @@ import io.kubernetes.client.openapi.models.V1PodTemplateSpec;
 import io.kubernetes.client.openapi.models.V1ResourceRequirements;
 import io.kubernetes.client.openapi.models.V1Secret;
 import io.kubernetes.client.openapi.models.V1SecretKeySelector;
+import io.kubernetes.client.openapi.models.V1SecretList;
 import io.kubernetes.client.openapi.models.V1SecurityContext;
 import io.kubernetes.client.util.ClientBuilder;
 import io.kubernetes.client.util.Config;
@@ -60,6 +62,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.HttpUrl;
@@ -176,6 +179,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private static final String JOB_API_VERSION = "batch/v1";
   private static final String JOB_KIND = "Job";
   private static final String OMJOB_KIND = "OMJob";
+  private static final Set<String> JOB_FINISHED_CONDITIONS = Set.of("Complete", "Failed");
+  private static final String CONDITION_TRUE = "True";
+  private static final Set<String> OMJOB_TERMINAL_PHASES = Set.of("Succeeded", "Failed");
 
   // Default values
   private static final String DEFAULT_CRON_SCHEDULE = "0 0 * * *";
@@ -469,9 +475,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
           LOG.info("Pipeline {} is on-demand only (no schedule)", pipelineName);
         }
 
-        // Earlier releases kept the config in a ConfigMap, which nothing reads any more
-        deleteConfigMapIfExists(
-            buildKubernetesName(CONFIG_MAP_PREFIX, ingestionPipeline.getName()));
+        deleteEarlierReleaseConfigMap(ingestionPipeline);
 
         ingestionPipeline.setDeployed(true);
         LOG.info("Pipeline deployment completed successfully [correlationId={}]", correlationId);
@@ -704,6 +708,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
       try {
         deleteSecretIfExists(SECRET_PREFIX + pipelineName);
+        deleteRunSecretsForPipeline(pipelineName);
       } catch (ApiException e) {
         errors.add("Failed to delete secret: " + parseK8sErrorMessage(e));
       }
@@ -915,6 +920,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         .deleteNamespacedJob(jobName, k8sConfig.getNamespace())
                         .propagationPolicy(PROPAGATION_POLICY_ORPHAN)
                         .execute());
+            deleteKilledRunSecret(jobName);
             killedCount++;
             LOG.info("Killed job: {} [correlationId={}]", jobName, correlationId);
           }
@@ -2412,6 +2418,93 @@ public class K8sPipelineClient extends PipelineServiceClient {
       if (e.getCode() != 404) {
         throw e;
       }
+    }
+  }
+
+  /**
+   * Deletes the ConfigMap earlier releases kept the config in. A run those releases started reads
+   * it each time one of its pods starts (a retry, an exit handler), so it stays while any run of
+   * the pipeline is unfinished, for the next deploy or the pipeline's deletion. A cleanup that
+   * fails is logged and never fails the deploy.
+   */
+  private void deleteEarlierReleaseConfigMap(IngestionPipeline pipeline) {
+    String configMapName = buildKubernetesName(CONFIG_MAP_PREFIX, pipeline.getName());
+    try {
+      if (hasUnfinishedRun(sanitizeName(pipeline.getName()))) {
+        LOG.info("Keeping ConfigMap {} until the pipeline's unfinished runs end", configMapName);
+      } else {
+        deleteConfigMapIfExists(configMapName);
+      }
+    } catch (ApiException e) {
+      LOG.warn("Could not delete ConfigMap {}: {}", configMapName, parseK8sErrorMessage(e));
+    }
+  }
+
+  private boolean hasUnfinishedRun(String pipelineName) throws ApiException {
+    return useOMJobOperator ? hasUnfinishedOMJob(pipelineName) : hasUnfinishedJob(pipelineName);
+  }
+
+  private boolean hasUnfinishedJob(String pipelineName) throws ApiException {
+    V1JobList jobs =
+        batchApi
+            .listNamespacedJob(k8sConfig.getNamespace())
+            .labelSelector(LABEL_PIPELINE + "=" + pipelineName)
+            .execute();
+    return jobs.getItems().stream().anyMatch(job -> !isJobFinished(job));
+  }
+
+  private static boolean isJobFinished(V1Job job) {
+    List<V1JobCondition> conditions =
+        job.getStatus() == null ? null : job.getStatus().getConditions();
+    return conditions != null
+        && conditions.stream()
+            .anyMatch(
+                condition ->
+                    JOB_FINISHED_CONDITIONS.contains(condition.getType())
+                        && CONDITION_TRUE.equals(condition.getStatus()));
+  }
+
+  @SuppressWarnings("unchecked")
+  private boolean hasUnfinishedOMJob(String pipelineName) throws ApiException {
+    Map<String, Object> omJobs =
+        (Map<String, Object>)
+            customObjectsApi
+                .listNamespacedCustomObject(
+                    OMJOB_GROUP, OMJOB_VERSION, k8sConfig.getNamespace(), OMJOB_PLURAL)
+                .labelSelector(LABEL_PIPELINE + "=" + pipelineName)
+                .execute();
+    List<Map<String, Object>> items = (List<Map<String, Object>>) omJobs.get("items");
+    return items != null
+        && items.stream().anyMatch(item -> !OMJOB_TERMINAL_PHASES.contains(omJobPhase(item)));
+  }
+
+  private static String omJobPhase(Map<String, Object> omJob) {
+    Object status = omJob.get("status");
+    return status instanceof Map<?, ?> fields ? Objects.toString(fields.get("phase"), null) : null;
+  }
+
+  /**
+   * Killing orphans the Job's dependents, which drops the run Secret's owner reference, so it
+   * would outlive the Job. The run's container read its config when it started. A Secret left
+   * here is deleted with the pipeline.
+   */
+  private void deleteKilledRunSecret(String jobName) {
+    try {
+      deleteSecretIfExists(jobName);
+    } catch (ApiException e) {
+      LOG.warn("Could not delete Secret of killed run {}: {}", jobName, parseK8sErrorMessage(e));
+    }
+  }
+
+  /** The Secrets of the pipeline's one-off runs that outlived them, such as killed runs. */
+  private void deleteRunSecretsForPipeline(String pipelineName) throws ApiException {
+    V1SecretList secrets =
+        coreApi
+            .listNamespacedSecret(k8sConfig.getNamespace())
+            .labelSelector(LABEL_PIPELINE + "=" + pipelineName)
+            .execute();
+    for (V1Secret secret : secrets.getItems()) {
+      deleteSecretIfExists(secret.getMetadata().getName());
     }
   }
 
