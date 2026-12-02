@@ -1,5 +1,6 @@
 package org.openmetadata.service.search;
 
+import jakarta.ws.rs.ServiceUnavailableException;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.util.List;
@@ -100,7 +101,7 @@ public interface SearchManagementClient {
   /**
    * Field search with projection/exists options scoped by an explicit {@link AccessScope}.
    * Implementations MUST enforce Policy AST pushdown for {@link AccessScope.User}; the default
-   * fails closed for non-system scopes so custom clients cannot silently bypass RBAC.
+   * fails closed with HTTP 503 so custom clients without policy support never run unfiltered.
    */
   default Response searchByFieldWithOptions(
       String fieldName,
@@ -115,40 +116,14 @@ public interface SearchManagementClient {
       AccessScope scope)
       throws IOException {
     Objects.requireNonNull(scope, "scope");
-    if (scope.requiresUserPolicyPushdown()) {
-      throw new UnsupportedOperationException(
-          getClass().getSimpleName()
-              + " does not support user-scoped searchByFieldWithOptions; refuse fail-closed");
-    }
-    return searchByFieldWithOptions(
-        fieldName,
-        fieldValue,
-        index,
-        deleted,
-        from,
-        size,
-        sourceIncludes,
-        requiredExistsField,
-        trackTotalHits);
+    throw new ServiceUnavailableException(
+        getClass().getSimpleName()
+            + " does not support scoped searchByFieldWithOptions; refuse fail-closed");
   }
-
-  /** @deprecated Prefer {@link #searchByFieldWithOptions(String, String, String, Boolean, int, int, List, String, boolean, AccessScope)}. */
-  @Deprecated
-  Response searchByFieldWithOptions(
-      String fieldName,
-      String fieldValue,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      String requiredExistsField,
-      boolean trackTotalHits)
-      throws IOException;
 
   /**
    * Terms search scoped by an explicit {@link AccessScope}. Implementations MUST enforce Policy AST
-   * pushdown for {@link AccessScope.User}; the default fails closed for non-system scopes.
+   * pushdown for {@link AccessScope.User}; the default fails closed with HTTP 503.
    */
   default Response searchByTerms(
       String fieldName,
@@ -162,27 +137,9 @@ public interface SearchManagementClient {
       AccessScope scope)
       throws IOException {
     Objects.requireNonNull(scope, "scope");
-    if (scope.requiresUserPolicyPushdown()) {
-      throw new UnsupportedOperationException(
-          getClass().getSimpleName()
-              + " does not support user-scoped searchByTerms; refuse fail-closed");
-    }
-    return searchByTerms(
-        fieldName, fieldValues, index, deleted, from, size, sourceIncludes, trackTotalHits);
+    throw new ServiceUnavailableException(
+        getClass().getSimpleName() + " does not support scoped searchByTerms; refuse fail-closed");
   }
-
-  /** @deprecated Prefer {@link #searchByTerms(String, List, String, Boolean, int, int, List, boolean, AccessScope)}. */
-  @Deprecated
-  Response searchByTerms(
-      String fieldName,
-      List<String> fieldValues,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      boolean trackTotalHits)
-      throws IOException;
 
   boolean isFieldMappedInIndex(String index, String fieldPath) throws IOException;
 
@@ -272,6 +229,11 @@ public interface SearchManagementClient {
    * @return response containing paginated search results with sort values for next page
    * @throws IOException if search execution fails
    */
+  /**
+   * @deprecated Prefer {@link SearchClient#forScope(AccessScope)} {@code listWithDeepPagination} so
+   *     caller access scope is explicit.
+   */
+  @Deprecated
   SearchResultListMapper listWithDeepPagination(
       String index,
       String query,
@@ -281,6 +243,31 @@ public interface SearchManagementClient {
       int size,
       Object[] searchAfter)
       throws IOException;
+
+  /**
+   * Deep pagination using {@code search_after} scoped by an explicit {@link AccessScope}. Defaults
+   * to failing closed with HTTP 503 for non-admin user scopes so custom backends cannot silently
+   * discard policy enforcement.
+   */
+  default SearchResultListMapper listWithDeepPagination(
+      String index,
+      String query,
+      String filter,
+      String[] fields,
+      SearchSortFilter searchSortFilter,
+      int size,
+      Object[] searchAfter,
+      AccessScope scope)
+      throws IOException {
+    Objects.requireNonNull(scope, "scope");
+    if (scope.requiresUserPolicyPushdown()) {
+      throw new ServiceUnavailableException(
+          getClass().getSimpleName()
+              + " does not support user-scoped listWithDeepPagination; refuse fail-closed");
+    }
+    return listWithDeepPagination(
+        index, query, filter, fields, searchSortFilter, size, searchAfter);
+  }
 
   /**
    * Execute a direct query search with RBAC constraints.

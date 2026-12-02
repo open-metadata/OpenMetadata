@@ -3,6 +3,7 @@ package org.openmetadata.service.search.opensearch;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -25,10 +26,14 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.api.search.SearchSettings;
+import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
+import org.openmetadata.schema.dataInsight.custom.LineChart;
+import org.openmetadata.schema.dataInsight.custom.LineChartMetric;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -220,6 +225,78 @@ class OpenSearchPrivateFieldsTest {
         .withQuery("jane@acme.com")
         .withSourceFields(List.of("*"))
         .withSize(10);
+  }
+
+  @Test
+  void unqualifiedAggregationQueriesAndFiltersUseConfiguredNonPrivateFields() throws Exception {
+    OpenSearchAggregationManager manager = new OpenSearchAggregationManager(client, null);
+    SearchAggregation termsAgg =
+        SearchAggregation.fromTree(SearchAggregation.terms("byName", "name.keyword"));
+
+    manager.aggregate("alice@example.com", USER_INDEX, termsAgg, "bob@example.com", caller(false));
+    JsonNode aggRequest = json(sent.getLast());
+    assertTrue(
+        queryFields(aggRequest).findAny().isPresent(),
+        "Unqualified query/filter must expand to explicit non-private fields: " + aggRequest);
+    assertTrue(
+        queryFields(aggRequest).noneMatch(f -> f.startsWith(EMAIL)),
+        "Unqualified query/filter must not search email: " + aggRequest);
+
+    manager.genericAggregation("alice@example.com", USER_INDEX, termsAgg, caller(false));
+    JsonNode genericRequest = json(sent.getLast());
+    assertTrue(
+        queryFields(genericRequest).findAny().isPresent(),
+        "Unqualified genericAggregation query must expand to explicit non-private fields: "
+            + genericRequest);
+    assertTrue(
+        queryFields(genericRequest).noneMatch(f -> f.startsWith(EMAIL)),
+        "Unqualified genericAggregation query must not search email: " + genericRequest);
+  }
+
+  @Test
+  void liveDataInsightChartRefusesPrivateAxisAndFormulaForNonAdminHumanButAllowsAdminAndBot()
+      throws Exception {
+    OpenSearchDataInsightAggregatorManager manager =
+        new OpenSearchDataInsightAggregatorManager(client, null);
+
+    DataInsightCustomChart privateAxisChart =
+        new DataInsightCustomChart()
+            .withName("user_emails")
+            .withChartDetails(
+                JsonUtils.convertValue(
+                    new LineChart()
+                        .withSearchIndex(USER_INDEX)
+                        .withxAxisField("email.keyword")
+                        .withMetrics(List.of(new LineChartMetric().withFormula("count(k='id')"))),
+                    java.util.LinkedHashMap.class));
+    DataInsightCustomChart unqualifiedFormulaChart =
+        new DataInsightCustomChart()
+            .withName("user_email_probe")
+            .withChartDetails(
+                JsonUtils.convertValue(
+                    new LineChart()
+                        .withSearchIndex(USER_INDEX)
+                        .withxAxisField("name.keyword")
+                        .withMetrics(
+                            List.of(
+                                new LineChartMetric()
+                                    .withFormula("count(k='id', q='alice@example.com')"))),
+                    java.util.LinkedHashMap.class));
+
+    assertThrows(
+        SearchException.class,
+        () -> manager.buildDIChart(privateAxisChart, 0L, 1000L, true, caller(false)));
+    assertThrows(
+        SearchException.class,
+        () -> manager.buildDIChart(unqualifiedFormulaChart, 0L, 1000L, true, caller(false)));
+    assertTrue(sent.isEmpty(), "Refused DI charts must not query OpenSearch");
+
+    manager.buildDIChart(privateAxisChart, 0L, 1000L, true, caller(true));
+    SubjectContext bot = mock(SubjectContext.class);
+    when(bot.isAdmin()).thenReturn(false);
+    when(bot.isBot()).thenReturn(true);
+    manager.buildDIChart(privateAxisChart, 0L, 1000L, true, bot);
+    assertEquals(2, sent.size());
   }
 
   /** Every field a full-text clause of the request searches, boosts included. */

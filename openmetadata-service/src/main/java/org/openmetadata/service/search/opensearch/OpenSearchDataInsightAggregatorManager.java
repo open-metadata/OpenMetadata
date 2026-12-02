@@ -41,6 +41,7 @@ import org.openmetadata.service.search.opensearch.dataInsightAggregator.OpenSear
 import org.openmetadata.service.search.opensearch.dataInsightAggregator.OpenSearchPageViewsByEntitiesAggregator;
 import org.openmetadata.service.search.opensearch.dataInsightAggregator.OpenSearchUnusedAssetsAggregator;
 import org.openmetadata.service.search.opensearch.dataInsightAggregator.QueryCostRecordsAggregator;
+import org.openmetadata.service.search.security.PrivateSearchFields;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import os.org.opensearch.client.json.JsonData;
@@ -87,6 +88,7 @@ public class OpenSearchDataInsightAggregatorManager implements DataInsightAggreg
       boolean live,
       SubjectContext caller)
       throws IOException {
+    PrivateSearchFields.refuseReferences(caller, diChart, live);
     if (!isClientAvailable) {
       LOG.error("OpenSearch client is not available. Cannot build DI chart.");
       return null;

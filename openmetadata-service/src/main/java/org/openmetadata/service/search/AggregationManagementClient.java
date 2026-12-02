@@ -1,11 +1,14 @@
 package org.openmetadata.service.search;
 
 import jakarta.json.JsonObject;
+import jakarta.ws.rs.ServiceUnavailableException;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
+import java.util.Objects;
 import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.tests.DataQualityReport;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
@@ -23,24 +26,30 @@ public interface AggregationManagementClient {
   /**
    * Same as {@link #aggregate(AggregationRequest)} but evaluates the caller's policies against the
    * aggregation query, so an aggregation cannot surface documents the caller may not read. Defaults
-   * to failing closed for non-admin callers so custom backends cannot silently discard the subject.
-   *
-   * @param request the aggregation request containing query parameters, field names, and other
-   *     aggregation settings
-   * @param subjectContext the caller, used to build the RBAC query and per-subject memory
-   *     visibility filter
-   * @return the response containing aggregation results
-   * @throws IOException if the aggregation operation fails
+   * to failing closed with HTTP 503 unless {@code subjectContext} is a verified admin so neither a
+   * non-admin nor an accidental null variable can slip through unfiltered on a custom backend.
    */
   default Response aggregate(AggregationRequest request, SubjectContext subjectContext)
       throws IOException {
-    if (subjectContext != null && !subjectContext.isAdmin()) {
-      throw new UnsupportedOperationException(
+    if (subjectContext == null || !subjectContext.isAdmin()) {
+      throw new ServiceUnavailableException(
           getClass().getSimpleName()
-              + " does not support user-scoped aggregate(AggregationRequest, SubjectContext);"
+              + " does not support scoped aggregate(AggregationRequest, SubjectContext);"
               + " refuse fail-closed");
     }
     return aggregate(request);
+  }
+
+  /**
+   * Scope-bearing aggregation entry point requiring a non-null {@link AccessScope}. Fails closed
+   * with HTTP 503 when a custom backend does not override {@link #aggregate(AggregationRequest,
+   * SubjectContext)} for non-admin user scopes; permits verified admins and explicit {@link
+   * AccessScope.System} scopes.
+   */
+  default Response aggregateScoped(AggregationRequest request, AccessScope scope)
+      throws IOException {
+    Objects.requireNonNull(scope, "scope");
+    return scope.isSystem() ? aggregate(request) : aggregate(request, scope.subjectOrNull());
   }
 
   /** @deprecated Prefer {@link SearchClient#forScope}. */
@@ -73,10 +82,8 @@ public interface AggregationManagementClient {
 
   /**
    * Same as {@link #aggregate(String, String, SearchAggregation, String)} but evaluates the caller's
-   * policies against the aggregation query, so an aggregation cannot surface documents the caller may
-   * not read. Defaults to failing closed for non-admin callers.
-   *
-   * @param subjectContext the caller, used to build the RBAC query
+   * policies against the aggregation query. Defaults to failing closed with HTTP 503 unless {@code
+   * subjectContext} is a verified admin.
    */
   default JsonObject aggregate(
       String query,
@@ -85,13 +92,27 @@ public interface AggregationManagementClient {
       String filter,
       SubjectContext subjectContext)
       throws IOException {
-    if (subjectContext != null && !subjectContext.isAdmin()) {
-      throw new UnsupportedOperationException(
+    if (subjectContext == null || !subjectContext.isAdmin()) {
+      throw new ServiceUnavailableException(
           getClass().getSimpleName()
-              + " does not support user-scoped aggregate(query, index, agg, filter,"
-              + " SubjectContext); refuse fail-closed");
+              + " does not support scoped aggregate(query, index, agg, filter, SubjectContext);"
+              + " refuse fail-closed");
     }
     return aggregate(query, index, searchAggregation, filter);
+  }
+
+  /** Scope-bearing overload of {@link #aggregate(String, String, SearchAggregation, String)}. */
+  default JsonObject aggregateScoped(
+      String query,
+      String index,
+      SearchAggregation searchAggregation,
+      String filter,
+      AccessScope scope)
+      throws IOException {
+    Objects.requireNonNull(scope, "scope");
+    return scope.isSystem()
+        ? aggregate(query, index, searchAggregation, filter)
+        : aggregate(query, index, searchAggregation, filter, scope.subjectOrNull());
   }
 
   /** @deprecated Prefer {@link SearchClient#forScope}. */
@@ -100,20 +121,26 @@ public interface AggregationManagementClient {
 
   /**
    * Same as {@link #getEntityTypeCounts(SearchRequest, String)} but resolves per-subject
-   * visibility, so a ContextMemory count matches what the same caller sees in the
-   * {@code /contextCenter/memories} listing instead of being capped at the org-wide memories.
-   * Defaults to failing closed for non-admin callers.
-   *
-   * @param subjectContext the caller, used to evaluate per-document visibility rules
+   * visibility. Defaults to failing closed with HTTP 503 unless {@code subjectContext} is a
+   * verified admin.
    */
   default Response getEntityTypeCounts(
       SearchRequest request, String index, SubjectContext subjectContext) throws IOException {
-    if (subjectContext != null && !subjectContext.isAdmin()) {
-      throw new UnsupportedOperationException(
+    if (subjectContext == null || !subjectContext.isAdmin()) {
+      throw new ServiceUnavailableException(
           getClass().getSimpleName()
-              + " does not support user-scoped getEntityTypeCounts(SearchRequest, String,"
+              + " does not support scoped getEntityTypeCounts(SearchRequest, String,"
               + " SubjectContext); refuse fail-closed");
     }
     return getEntityTypeCounts(request, index);
+  }
+
+  /** Scope-bearing overload of {@link #getEntityTypeCounts(SearchRequest, String)}. */
+  default Response getEntityTypeCountsScoped(SearchRequest request, String index, AccessScope scope)
+      throws IOException {
+    Objects.requireNonNull(scope, "scope");
+    return scope.isSystem()
+        ? getEntityTypeCounts(request, index)
+        : getEntityTypeCounts(request, index, scope.subjectOrNull());
   }
 }

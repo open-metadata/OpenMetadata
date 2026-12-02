@@ -28,11 +28,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
+import org.openmetadata.schema.dataInsight.custom.LineChart;
+import org.openmetadata.schema.dataInsight.custom.LineChartMetric;
+import org.openmetadata.schema.dataInsight.custom.SummaryCard;
+import org.openmetadata.schema.dataInsight.custom.SummaryChartMetric;
 import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.search.SearchRequest;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.DataInsightSystemChartRepository;
 import org.openmetadata.service.search.SearchAggregation;
 import org.openmetadata.service.search.SearchAggregationNode;
 import org.openmetadata.service.search.SearchRepository;
@@ -48,6 +57,8 @@ public final class PrivateSearchFields {
   public static final String BOUND_ASSETS = "boundAssets";
   public static final String TOP_HITS_SOURCE_EXCLUDES_PARAM = "source_excludes";
   private static final String TOP_HITS_TYPE = "top_hits";
+  private static final Pattern FORMULA_FUNC_PATTERN =
+      Pattern.compile(DataInsightSystemChartRepository.FORMULA_FUNC_REGEX);
   private static final String EMAIL = "email";
   private static final String ALL_INDICES = "_all";
   private static final String REFUSED =
@@ -150,6 +161,132 @@ public final class PrivateSearchFields {
       result = new SearchAggregation(copiedTree, aggregation.getRawAggregationMetadata());
     }
     return result;
+  }
+
+  /**
+   * Refuses a {@link DataInsightCustomChart} whose resolved target index can reach user documents
+   * and whose axis, grouping, metric field, filter, or formula references a private field (or runs
+   * an unqualified formula query on a user-targeting index). Preserves admin and bot exemptions.
+   */
+  public static void refuseReferences(
+      SubjectContext subject, DataInsightCustomChart diChart, boolean live) {
+    if (!readsPrivateFields(subject) && diChart != null && diChart.getChartDetails() != null) {
+      Object details = diChart.getChartDetails();
+      String chartType = chartTypeOf(details);
+      if (LineChart.Type.LINE_CHART.value().equals(chartType) || details instanceof LineChart) {
+        LineChart lineChart =
+            details instanceof LineChart lc ? lc : JsonUtils.convertValue(details, LineChart.class);
+        String resolvedIndex = resolveChartIndex(lineChart.getSearchIndex(), live);
+        if (!matchesPrivateFields(subject, resolvedIndex) && namesPrivateField(lineChart)) {
+          throw refused();
+        }
+      } else if (SummaryCard.Type.SUMMARY_CARD.value().equals(chartType)
+          || details instanceof SummaryCard) {
+        SummaryCard summaryCard =
+            details instanceof SummaryCard sc
+                ? sc
+                : JsonUtils.convertValue(details, SummaryCard.class);
+        String resolvedIndex = resolveChartIndex(null, live);
+        if (!matchesPrivateFields(subject, resolvedIndex) && namesPrivateField(summaryCard)) {
+          throw refused();
+        }
+      } else if (details instanceof Map<?, ?> mapDetails) {
+        String rawIndex = mapDetails.get("searchIndex") instanceof String s ? s : null;
+        String resolvedIndex = resolveChartIndex(rawIndex, live);
+        if (!matchesPrivateFields(subject, resolvedIndex)
+            && PrivateFieldReferences.inQueryDsl(JsonUtils.pojoToJson(mapDetails))) {
+          throw refused();
+        }
+      }
+    }
+  }
+
+  private static String chartTypeOf(Object details) {
+    String type = null;
+    if (details instanceof Map<?, ?> map && map.get("type") instanceof String t) {
+      type = t;
+    } else if (details instanceof LineChart) {
+      type = LineChart.Type.LINE_CHART.value();
+    } else if (details instanceof SummaryCard) {
+      type = SummaryCard.Type.SUMMARY_CARD.value();
+    }
+    return type;
+  }
+
+  private static String resolveChartIndex(String configuredSearchIndex, boolean live) {
+    SearchRepository repository = Entity.getSearchRepository();
+    String resolved;
+    if (repository != null) {
+      resolved =
+          live
+              ? DataInsightSystemChartRepository.getLiveSearchIndex(configuredSearchIndex)
+              : DataInsightSystemChartRepository.getDataInsightsSearchIndex();
+    } else {
+      resolved =
+          live
+              ? (nullOrEmpty(configuredSearchIndex)
+                  ? DataInsightSystemChartRepository.ALL_SEARCH_INDEX
+                  : configuredSearchIndex)
+              : "di-data-assets-*";
+    }
+    return resolved;
+  }
+
+  private static boolean namesPrivateField(LineChart lineChart) {
+    boolean names =
+        PrivateFieldReferences.isPrivateField(lineChart.getxAxisField())
+            || PrivateFieldReferences.isPrivateField(lineChart.getGroupBy());
+    if (!names) {
+      for (LineChartMetric metric : listOrEmpty(lineChart.getMetrics())) {
+        if (metric != null
+            && namesPrivateMetric(metric.getField(), metric.getFilter(), metric.getFormula())) {
+          names = true;
+        }
+      }
+    }
+    return names;
+  }
+
+  private static boolean namesPrivateField(SummaryCard summaryCard) {
+    boolean names = false;
+    for (SummaryChartMetric metric : listOrEmpty(summaryCard.getMetrics())) {
+      if (metric != null
+          && namesPrivateMetric(metric.getField(), metric.getFilter(), metric.getFormula())) {
+        names = true;
+      }
+    }
+    return names;
+  }
+
+  private static boolean namesPrivateMetric(String field, String filter, String formula) {
+    boolean names = PrivateFieldReferences.isPrivateField(field);
+    if (!names && !nullOrEmpty(filter)) {
+      names =
+          filter.trim().startsWith("{")
+              ? PrivateFieldReferences.inQueryDsl(filter)
+              : PrivateFieldReferences.inLuceneQuery(filter);
+    }
+    if (!names && !nullOrEmpty(formula)) {
+      Matcher matcher = FORMULA_FUNC_PATTERN.matcher(formula);
+      while (matcher.find() && !names) {
+        String formulaField = matcher.group(3);
+        String formulaQuery = matcher.group(5);
+        boolean badField = PrivateFieldReferences.isPrivateField(formulaField);
+        boolean badQuery =
+            !nullOrEmpty(formulaQuery)
+                && (PrivateFieldReferences.inLuceneQuery(formulaQuery)
+                    || isUnqualifiedFormulaQuery(formulaQuery));
+        if (badField || badQuery) {
+          names = true;
+        }
+      }
+    }
+    return names;
+  }
+
+  private static boolean isUnqualifiedFormulaQuery(String formulaQuery) {
+    String trimmed = formulaQuery.trim();
+    return !trimmed.isEmpty() && !"*".equals(trimmed) && !trimmed.contains(":");
   }
 
   /** Whether query DSL the server wrote for {@code subject}, an NLQ translation, names one. */

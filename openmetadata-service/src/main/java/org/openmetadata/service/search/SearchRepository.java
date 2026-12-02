@@ -5030,13 +5030,13 @@ public class SearchRepository {
    * gets an empty result rather than a missing-index error: the index is gone on purpose, and
    * callers like the Explore Columns tab cannot tell that apart from a broken cluster.
    */
-  private boolean targetsDisabledColumnIndex(String index) {
+  boolean targetsDisabledColumnIndex(String index) {
     return !nullOrEmpty(index)
         && !isColumnIndexingEnabled()
         && getIndexOrAliasName(Entity.TABLE_COLUMN).equals(getIndexOrAliasName(index));
   }
 
-  private static Response emptySearchResponse() {
+  static Response emptySearchResponse() {
     return Response.ok(EMPTY_SEARCH_RESPONSE, MediaType.APPLICATION_JSON_TYPE).build();
   }
 
@@ -5469,18 +5469,20 @@ public class SearchRepository {
       int size,
       List<String> sourceIncludes,
       String requiredExistsField,
-      boolean trackTotalHits)
+      boolean trackTotalHits,
+      AccessScope scope)
       throws IOException {
-    return searchClient.searchByFieldWithOptions(
-        fieldName,
-        fieldValue,
-        index,
-        deleted,
-        from,
-        size,
-        sourceIncludes,
-        requiredExistsField,
-        trackTotalHits);
+    return forScope(scope)
+        .searchByFieldWithOptions(
+            fieldName,
+            fieldValue,
+            index,
+            deleted,
+            from,
+            size,
+            sourceIncludes,
+            requiredExistsField,
+            trackTotalHits);
   }
 
   public Response searchByTerms(
@@ -5491,10 +5493,12 @@ public class SearchRepository {
       int from,
       int size,
       List<String> sourceIncludes,
-      boolean trackTotalHits)
+      boolean trackTotalHits,
+      AccessScope scope)
       throws IOException {
-    return searchClient.searchByTerms(
-        fieldName, fieldValues, index, deleted, from, size, sourceIncludes, trackTotalHits);
+    return forScope(scope)
+        .searchByTerms(
+            fieldName, fieldValues, index, deleted, from, size, sourceIncludes, trackTotalHits);
   }
 
   public boolean isFieldMappedInIndex(String index, String fieldPath) throws IOException {

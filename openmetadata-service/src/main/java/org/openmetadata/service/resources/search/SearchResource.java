@@ -82,6 +82,7 @@ import org.openmetadata.service.monitoring.LatencyPhase;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.search.IndexManagementClient.IndexStats;
 import org.openmetadata.service.search.OntologyTermSearch;
+import org.openmetadata.service.search.ScopedSearchClient;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchRepository;
@@ -90,6 +91,7 @@ import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.security.PrivateSearchFields;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -432,9 +434,10 @@ public class SearchResource {
   private Response executeSearch(
       SearchRequest request, SubjectContext subjectContext, CachedSearchLayer.Operation operation)
       throws IOException {
+    ScopedSearchClient scoped = searchRepository.forScope(AccessScope.forUser(subjectContext));
     return operation == CachedSearchLayer.Operation.ENTITY_TYPE_COUNTS
-        ? searchRepository.getEntityTypeCounts(request, request.getIndex(), subjectContext)
-        : searchRepository.search(request, subjectContext);
+        ? scoped.getEntityTypeCounts(request, request.getIndex())
+        : scoped.search(request);
   }
 
   @GET
@@ -673,8 +676,9 @@ public class SearchResource {
             .withIncludeSourceFields(previewRequest.getIncludeSourceFields())
             .withExplain(previewRequest.getExplain());
 
-    return searchRepository.previewSearch(
-        searchRequest, subjectContext, previewRequest.getSearchSettings());
+    return searchRepository
+        .forScope(AccessScope.forUser(subjectContext))
+        .previewSearch(searchRequest, previewRequest.getSearchSettings());
   }
 
   private static void requireNonNegative(String fieldName, Integer value) {
@@ -869,7 +873,9 @@ public class SearchResource {
 
     final var subject = getSubjectContext(securityContext);
     return filterSearchResponses(
-        searchRepository.searchByField(fieldName, fieldValue, index, deleted, from, size, subject),
+        searchRepository
+            .forScope(AccessScope.forUser(subject))
+            .searchByField(fieldName, fieldValue, index, deleted, from, size),
         securityContext,
         new SearchRequest().withIndex(index),
         subject);
@@ -896,7 +902,9 @@ public class SearchResource {
       throws IOException {
 
     return filterTestCaseResponses(
-        searchRepository.searchBySourceUrl(sourceUrl, getSubjectContext(securityContext)),
+        searchRepository
+            .forScope(AccessScope.forSecurityContext(securityContext))
+            .searchBySourceUrl(sourceUrl),
         securityContext,
         new SearchRequest().withIndex("all"));
   }

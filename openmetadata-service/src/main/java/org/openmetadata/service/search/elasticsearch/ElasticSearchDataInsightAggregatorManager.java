@@ -53,6 +53,7 @@ import org.openmetadata.service.search.elasticsearch.dataInsightAggregators.Elas
 import org.openmetadata.service.search.elasticsearch.dataInsightAggregators.ElasticSearchPageViewsByEntitiesAggregator;
 import org.openmetadata.service.search.elasticsearch.dataInsightAggregators.ElasticSearchUnusedAssetsAggregator;
 import org.openmetadata.service.search.elasticsearch.dataInsightAggregators.QueryCostRecordsAggregator;
+import org.openmetadata.service.search.security.PrivateSearchFields;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
@@ -88,6 +89,7 @@ public class ElasticSearchDataInsightAggregatorManager implements DataInsightAgg
       boolean live,
       SubjectContext caller)
       throws IOException {
+    PrivateSearchFields.refuseReferences(caller, diChart, live);
     if (!isClientAvailable) {
       LOG.error("ElasticSearch client is not available. Cannot build DI chart.");
       return null;

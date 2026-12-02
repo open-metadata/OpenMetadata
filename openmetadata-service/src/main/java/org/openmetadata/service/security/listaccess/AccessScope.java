@@ -12,10 +12,13 @@
  */
 package org.openmetadata.service.security.listaccess;
 
+import io.micrometer.core.instrument.Metrics;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.Objects;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Explicit caller access scope required by Search and RDF read boundaries so every query either
@@ -23,6 +26,8 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  * documented system/background reason to run unfiltered.
  */
 public sealed interface AccessScope permits AccessScope.User, AccessScope.System {
+  Logger LOG = LoggerFactory.getLogger(AccessScope.class);
+  String SYSTEM_SCOPE_METRIC = "search.access_scope.system";
 
   /** Caller-scoped access that enforces the subject's RBAC policies (unless admin). */
   record User(SubjectContext subject) implements AccessScope {
@@ -33,7 +38,8 @@ public sealed interface AccessScope permits AccessScope.User, AccessScope.System
 
   /**
    * Explicit system/background access (for example, reindexing, readiness probes, or ontology
-   * loading) that intentionally runs without user-level Policy AST pushdown.
+   * loading) that intentionally runs without user-level Policy AST pushdown. Each creation is
+   * counted by {@link #SYSTEM_SCOPE_METRIC} and debug-logged so system bypasses are auditable.
    */
   record System(String reason) implements AccessScope {
     public System {
@@ -41,6 +47,8 @@ public sealed interface AccessScope permits AccessScope.User, AccessScope.System
       if (reason.isBlank()) {
         throw new IllegalArgumentException("System AccessScope requires a non-blank reason");
       }
+      Metrics.counter(SYSTEM_SCOPE_METRIC, "reason", reason).increment();
+      LOG.debug("Created system AccessScope with reason='{}'", reason);
     }
   }
 

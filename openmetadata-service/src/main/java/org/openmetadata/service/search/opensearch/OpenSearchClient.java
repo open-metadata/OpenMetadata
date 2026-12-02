@@ -444,6 +444,21 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
+  public SearchResultListMapper listWithDeepPagination(
+      String index,
+      String query,
+      String filter,
+      String[] fields,
+      SearchSortFilter searchSortFilter,
+      int size,
+      Object[] searchAfter,
+      AccessScope scope)
+      throws IOException {
+    return searchManager.listWithDeepPagination(
+        index, query, filter, fields, searchSortFilter, size, searchAfter, scope);
+  }
+
+  @Override
   public Response searchBySourceUrl(String sourceUrl, SubjectContext subjectContext)
       throws IOException {
     return searchManager.searchBySourceUrl(sourceUrl, subjectContext);
@@ -579,30 +594,6 @@ public class OpenSearchClient implements SearchClient {
       int size,
       List<String> sourceIncludes,
       String requiredExistsField,
-      boolean trackTotalHits)
-      throws IOException {
-    return searchManager.searchByFieldWithOptions(
-        fieldName,
-        fieldValue,
-        index,
-        deleted,
-        from,
-        size,
-        sourceIncludes,
-        requiredExistsField,
-        trackTotalHits);
-  }
-
-  @Override
-  public Response searchByFieldWithOptions(
-      String fieldName,
-      String fieldValue,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      String requiredExistsField,
       boolean trackTotalHits,
       AccessScope scope)
       throws IOException {
@@ -617,21 +608,6 @@ public class OpenSearchClient implements SearchClient {
         requiredExistsField,
         trackTotalHits,
         scope);
-  }
-
-  @Override
-  public Response searchByTerms(
-      String fieldName,
-      List<String> fieldValues,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      boolean trackTotalHits)
-      throws IOException {
-    return searchManager.searchByTerms(
-        fieldName, fieldValues, index, deleted, from, size, sourceIncludes, trackTotalHits);
   }
 
   @Override

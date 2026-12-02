@@ -450,6 +450,8 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
       SearchRequest.Builder searchRequestBuilder = new SearchRequest.Builder();
       String indexName = Entity.getSearchRepository().getIndexOrAliasName(index);
       searchRequestBuilder.index(indexName);
+      boolean matchesPrivateFields =
+          PrivateSearchFields.matchesPrivateFields(subjectContext, index);
 
       Query parsedQuery = null;
       if (query != null) {
@@ -458,7 +460,7 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
           final var queryToProcess = praseJsonQuery(query);
           parsedQuery = Query.of(q -> q.withJson(new StringReader(queryToProcess)));
         } else {
-          parsedQuery = Query.of(q -> q.queryString(qs -> qs.query(query)));
+          parsedQuery = plainTextQuery(indexName, query, matchesPrivateFields);
         }
       }
 
@@ -547,6 +549,8 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
       SearchRequest.Builder searchRequestBuilder = new SearchRequest.Builder();
       String indexName = Entity.getSearchRepository().getIndexOrAliasName(index);
       searchRequestBuilder.index(indexName);
+      boolean matchesPrivateFields =
+          PrivateSearchFields.matchesPrivateFields(subjectContext, index);
 
       Query parsedQuery = null;
       if (query != null) {
@@ -555,7 +559,7 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
           final var queryToProcess = praseJsonQuery(query);
           parsedQuery = Query.of(q -> q.withJson(new StringReader(queryToProcess)));
         } else {
-          parsedQuery = Query.of(q -> q.queryString(qs -> qs.query(query)));
+          parsedQuery = plainTextQuery(indexName, query, matchesPrivateFields);
         }
       }
 
@@ -566,7 +570,7 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
           final var filterToProcess = praseJsonQuery(filter);
           filterQuery = Query.of(q -> q.withJson(new StringReader(filterToProcess)));
         } else {
-          filterQuery = Query.of(q -> q.queryString(qs -> qs.query(filter)));
+          filterQuery = plainTextQuery(indexName, filter, matchesPrivateFields);
         }
       }
 

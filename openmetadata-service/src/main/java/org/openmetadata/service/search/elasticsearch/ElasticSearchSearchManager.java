@@ -253,31 +253,6 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       int size,
       List<String> sourceIncludes,
       String requiredExistsField,
-      boolean trackTotalHits)
-      throws IOException {
-    return searchByFieldWithOptions(
-        fieldName,
-        fieldValue,
-        index,
-        deleted,
-        from,
-        size,
-        sourceIncludes,
-        requiredExistsField,
-        trackTotalHits,
-        AccessScope.system("legacy-subjectless-searchByFieldWithOptions"));
-  }
-
-  @Override
-  public Response searchByFieldWithOptions(
-      String fieldName,
-      String fieldValue,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      String requiredExistsField,
       boolean trackTotalHits,
       AccessScope scope)
       throws IOException {
@@ -306,29 +281,6 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
                             .filter(f -> f.term(t -> t.field("deleted").value(deleted)))));
 
     return executeSceneSearch(query, index, from, size, sourceIncludes, trackTotalHits, scope);
-  }
-
-  @Override
-  public Response searchByTerms(
-      String fieldName,
-      List<String> fieldValues,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      boolean trackTotalHits)
-      throws IOException {
-    return searchByTerms(
-        fieldName,
-        fieldValues,
-        index,
-        deleted,
-        from,
-        size,
-        sourceIncludes,
-        trackTotalHits,
-        AccessScope.system("legacy-subjectless-searchByTerms"));
   }
 
   @Override
@@ -977,28 +929,92 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       String[] fields,
       SearchSortFilter searchSortFilter,
       int size,
+      Object[] searchAfter,
+      AccessScope scope)
+      throws IOException {
+    Objects.requireNonNull(scope, "scope");
+    return executeListWithDeepPagination(
+        index, query, filter, fields, searchSortFilter, size, searchAfter, scope.subjectOrNull());
+  }
+
+  @Override
+  public SearchResultListMapper listWithDeepPagination(
+      String index,
+      String query,
+      String filter,
+      String[] fields,
+      SearchSortFilter searchSortFilter,
+      int size,
       Object[] searchAfter)
       throws IOException {
+    return executeListWithDeepPagination(
+        index, query, filter, fields, searchSortFilter, size, searchAfter, null);
+  }
+
+  private SearchResultListMapper executeListWithDeepPagination(
+      String index,
+      String query,
+      String filter,
+      String[] fields,
+      SearchSortFilter searchSortFilter,
+      int size,
+      Object[] searchAfter,
+      SubjectContext subjectContext)
+      throws IOException {
+    if (subjectContext != null) {
+      PrivateSearchFields.refuseQueryReference(subjectContext, index, query);
+      PrivateSearchFields.refuseQueryReference(subjectContext, index, filter);
+      if (fields != null) {
+        for (String field : fields) {
+          PrivateSearchFields.refuseFieldReference(subjectContext, index, field);
+        }
+      }
+      if (searchSortFilter != null) {
+        PrivateSearchFields.refuseFieldReference(
+            subjectContext, index, searchSortFilter.getSortField());
+        PrivateSearchFields.refuseFieldReference(
+            subjectContext, index, searchSortFilter.getThenSortField());
+      }
+    }
     if (!isClientAvailable) {
       throw new IOException("Elasticsearch client is not available");
     }
 
     ElasticSearchRequestBuilder requestBuilder = new ElasticSearchRequestBuilder();
+    boolean matchesPrivateFields = PrivateSearchFields.matchesPrivateFields(subjectContext, index);
 
     // Handle query building
     if (!nullOrEmpty(query)) {
-      ElasticSearchSourceBuilderFactory searchBuilderFactory = getSearchBuilderFactory();
+      SearchSettings searchSettings =
+          SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class);
+      ElasticSearchSourceBuilderFactory searchBuilderFactory =
+          new ElasticSearchSourceBuilderFactory(searchSettings, matchesPrivateFields);
       requestBuilder = searchBuilderFactory.getSearchSourceBuilderV2(index, query, 0, size);
     }
 
-    // Handle field filtering
-    if (fields != null && fields.length > 0) {
-      requestBuilder.fetchSource(fields, null);
+    // Handle field filtering and private-field exclusions
+    List<String> sourceExcludes =
+        subjectContext == null
+            ? List.of()
+            : PrivateSearchFields.sourceExcludes(subjectContext, index, null);
+    if ((fields != null && fields.length > 0) || !sourceExcludes.isEmpty()) {
+      requestBuilder.fetchSource(
+          fields != null && fields.length > 0 ? fields : new String[0],
+          sourceExcludes.toArray(String[]::new));
     }
 
     // Apply filter
     if (filter != null && !filter.isEmpty()) {
       applySearchFilter(filter, requestBuilder);
+    }
+
+    if (subjectContext != null) {
+      applyRbacCondition(subjectContext, requestBuilder, List.of());
+      Query policyScoped =
+          ElasticRbacQueries.withAccessPolicies(
+              requestBuilder.query(), subjectContext, rbacConditionEvaluator);
+      requestBuilder.query(policyScoped);
+      requestBuilder.auditReportVisibilityResolved();
     }
 
     // Set basic parameters

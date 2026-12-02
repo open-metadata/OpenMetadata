@@ -89,7 +89,16 @@ class OpenSearchFieldQueryTest {
   void sceneFieldQueriesApplyProjectionExistsAndDisabledHitCounting() throws Exception {
     manager
         .searchByFieldWithOptions(
-            "name", "Orders*", Entity.TABLE, false, 0, 5, List.of("id"), "lineage", false)
+            "name",
+            "Orders*",
+            Entity.TABLE,
+            false,
+            0,
+            5,
+            List.of("id"),
+            "lineage",
+            false,
+            AccessScope.system("unit-test"))
         .close();
 
     assertFalse(request.get().trackTotalHits().enabled());
@@ -109,7 +118,15 @@ class OpenSearchFieldQueryTest {
   void sceneTermQueriesPreserveLiteralValuesAndCanCountHits() throws Exception {
     manager
         .searchByTerms(
-            "id", List.of("literal*", "literal?"), Entity.TABLE, true, 0, 5, List.of(), true)
+            "id",
+            List.of("literal*", "literal?"),
+            Entity.TABLE,
+            true,
+            0,
+            5,
+            List.of(),
+            true,
+            AccessScope.system("unit-test"))
         .close();
 
     assertTrue(request.get().trackTotalHits().enabled());
@@ -306,6 +323,41 @@ class OpenSearchFieldQueryTest {
               AccessScope.system("unit-test"))
           .close();
       assertFalse(requestJson().toString().contains("scoped-policy"));
+
+      settings
+          .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
+          .thenReturn(
+              new SearchSettings()
+                  .withGlobalSettings(new GlobalSettings().withEnableAccessControl(false)));
+      assertThrows(
+          SearchException.class,
+          () ->
+              policyAware.searchByTerms(
+                  "email",
+                  List.of("a@b.com"),
+                  Entity.USER,
+                  false,
+                  0,
+                  5,
+                  List.of(),
+                  true,
+                  AccessScope.forUser(nonAdmin)));
+      policyAware
+          .searchByTerms(
+              "id",
+              List.of("u1"),
+              Entity.USER,
+              false,
+              0,
+              5,
+              List.of(),
+              true,
+              AccessScope.forUser(nonAdmin))
+          .close();
+      String aclOffJson = requestJson().toString();
+      assertFalse(aclOffJson.contains("scoped-policy"));
+      assertTrue(aclOffJson.contains(callerId.toString()));
+      assertEquals(List.of("email"), request.get().source().filter().excludes());
     }
   }
 
