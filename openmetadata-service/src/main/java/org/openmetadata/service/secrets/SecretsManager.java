@@ -53,6 +53,7 @@ import org.openmetadata.service.exception.InvalidServiceConnectionException;
 import org.openmetadata.service.exception.SecretsManagerException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.secrets.converter.ClassConverterFactory;
+import org.openmetadata.service.secrets.converter.UnmatchedOptions;
 import org.openmetadata.service.util.AuthenticationMechanismBuilder;
 import org.openmetadata.service.util.IngestionPipelineBuilder;
 import org.openmetadata.service.util.ReflectionUtil;
@@ -113,7 +114,21 @@ public abstract class SecretsManager {
       String connectionName,
       ServiceType serviceType) {
     return encryptServiceConnectionConfig(
-        connectionConfig, connectionType, connectionName, serviceType, true);
+        connectionConfig, connectionType, connectionName, serviceType, UnmatchedOptions.refuse());
+  }
+
+  /**
+   * Encrypts like {@link #encryptServiceConnectionConfig(Object, String, String, ServiceType)},
+   * letting {@code unmatched} decide what happens to a value that matches none of its options.
+   */
+  public Object encryptServiceConnectionConfig(
+      Object connectionConfig,
+      String connectionType,
+      String connectionName,
+      ServiceType serviceType,
+      UnmatchedOptions.Handler unmatched) {
+    return encryptServiceConnectionConfig(
+        connectionConfig, connectionType, connectionName, serviceType, true, unmatched);
   }
 
   /** Protects prepared and approval-staged values without creating or changing external secrets. */
@@ -123,7 +138,12 @@ public abstract class SecretsManager {
       String connectionName,
       ServiceType serviceType) {
     return encryptServiceConnectionConfig(
-        connectionConfig, connectionType, connectionName, serviceType, false);
+        connectionConfig,
+        connectionType,
+        connectionName,
+        serviceType,
+        false,
+        UnmatchedOptions.refuse());
   }
 
   private Object encryptServiceConnectionConfig(
@@ -131,10 +151,12 @@ public abstract class SecretsManager {
       String connectionType,
       String connectionName,
       ServiceType serviceType,
-      boolean persistExternalSecrets) {
+      boolean persistExternalSecrets,
+      UnmatchedOptions.Handler unmatched) {
     try {
       Object newConnectionConfig =
-          SecretsUtil.convert(connectionConfig, connectionType, connectionName, serviceType);
+          SecretsUtil.convert(
+              connectionConfig, connectionType, connectionName, serviceType, unmatched);
       return encryptPasswordFields(
           newConnectionConfig,
           buildSecretId(true, serviceType.value(), connectionName),
@@ -168,7 +190,12 @@ public abstract class SecretsManager {
       Object connectionConfig, String connectionType, ServiceType serviceType) {
     try {
       Object newConnectionConfig =
-          SecretsUtil.convert(connectionConfig, connectionType, null, serviceType);
+          SecretsUtil.convert(
+              connectionConfig,
+              connectionType,
+              null,
+              serviceType,
+              UnmatchedOptions.replaceLeaves(this::decryptIfTokenized));
       return decryptPasswordFields(newConnectionConfig);
     } catch (Exception e) {
       String message =
@@ -182,6 +209,10 @@ public abstract class SecretsManager {
               "Failed to decrypt connection instance of %s. Did the Fernet Key change?",
               connectionType));
     }
+  }
+
+  private Object decryptIfTokenized(Object leaf) {
+    return leaf instanceof String value && Fernet.isTokenized(value) ? fernet.decrypt(value) : leaf;
   }
 
   public Object encryptAuthenticationMechanism(
@@ -356,11 +387,21 @@ public abstract class SecretsManager {
   }
 
   public void encryptIngestionPipeline(IngestionPipeline ingestionPipeline) {
+    encryptIngestionPipeline(ingestionPipeline, UnmatchedOptions.refuse());
+  }
+
+  /**
+   * Encrypts like {@link #encryptIngestionPipeline(IngestionPipeline)}, letting {@code unmatched}
+   * decide what happens to a value that matches none of its options.
+   */
+  public void encryptIngestionPipeline(
+      IngestionPipeline ingestionPipeline, UnmatchedOptions.Handler unmatched) {
     OpenMetadataConnection openMetadataConnection =
         encryptOpenMetadataConnection(ingestionPipeline.getOpenMetadataServerConnection(), true);
     ingestionPipeline.setOpenMetadataServerConnection(null);
     // we don't store OM conn sensitive data
-    IngestionPipelineBuilder.addDefinedConfig(ingestionPipeline);
+    UnmatchedOptions.runDuring(
+        unmatched, () -> IngestionPipelineBuilder.addDefinedConfig(ingestionPipeline));
     try {
       // A pipeline name is unique only within its service, so it cannot key the vault entry.
       encryptPasswordFields(
@@ -381,7 +422,9 @@ public abstract class SecretsManager {
         decryptOpenMetadataConnection(ingestionPipeline.getOpenMetadataServerConnection());
     ingestionPipeline.setOpenMetadataServerConnection(null);
     // we don't store OM conn sensitive data
-    IngestionPipelineBuilder.addDefinedConfigForRead(ingestionPipeline);
+    UnmatchedOptions.runDuring(
+        UnmatchedOptions.replaceLeaves(this::decryptIfTokenized),
+        () -> IngestionPipelineBuilder.addDefinedConfigForRead(ingestionPipeline));
     try {
       decryptPasswordFields(ingestionPipeline);
     } catch (Exception e) {
@@ -394,10 +437,20 @@ public abstract class SecretsManager {
   }
 
   public Workflow encryptWorkflow(Workflow workflow) {
+    return encryptWorkflow(workflow, UnmatchedOptions.refuse());
+  }
+
+  /**
+   * Encrypts like {@link #encryptWorkflow(Workflow)}, letting {@code unmatched} decide what happens
+   * to a value that matches none of its options.
+   */
+  public Workflow encryptWorkflow(Workflow workflow, UnmatchedOptions.Handler unmatched) {
     OpenMetadataConnection openMetadataConnection =
         encryptOpenMetadataConnection(workflow.getOpenMetadataServerConnection(), true);
     Workflow workflowConverted =
-        (Workflow) ClassConverterFactory.getConverter(Workflow.class).convert(workflow);
+        UnmatchedOptions.during(
+            unmatched,
+            () -> (Workflow) ClassConverterFactory.getConverter(Workflow.class).convert(workflow));
     // we don't store OM conn sensitive data
     workflowConverted.setOpenMetadataServerConnection(null);
     try {
@@ -416,7 +469,9 @@ public abstract class SecretsManager {
     OpenMetadataConnection openMetadataConnection =
         decryptOpenMetadataConnection(workflow.getOpenMetadataServerConnection());
     Workflow workflowConverted =
-        (Workflow) ClassConverterFactory.getConverter(Workflow.class).convert(workflow);
+        UnmatchedOptions.during(
+            UnmatchedOptions.replaceLeaves(this::decryptIfTokenized),
+            () -> (Workflow) ClassConverterFactory.getConverter(Workflow.class).convert(workflow));
     // we don't store OM conn sensitive data
     workflowConverted.setOpenMetadataServerConnection(null);
     try {

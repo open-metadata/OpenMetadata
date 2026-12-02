@@ -109,6 +109,7 @@ import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.security.policyevaluator.TeamHierarchyResolver;
 import org.openmetadata.service.security.session.SessionService;
+import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.tasks.TaskAssigneeCleanup;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.AsyncService.DatabaseOperation;
@@ -634,10 +635,35 @@ public class UserRepository extends EntityRepository<User> {
     return false;
   }
 
-  public boolean isTeamJoinable(String teamId) {
-    Team team =
-        daoCollection.teamDAO().findEntityById(UUID.fromString(teamId), Include.NON_DELETED);
-    return team.getIsJoinable();
+  /**
+   * Members of a team hold the team's defaultRoles as inherited roles and are governed by its
+   * policies, so joining a team that is not open to everyone grants privileges the same way naming
+   * a role does, and leaving one sheds them, deny rules included, the way dropping a role does.
+   * Only the teams that change are looked up. Every user belongs to the organization, which is
+   * never left. A null {@code currentUser} is a user being created.
+   * ADR:2026-10-30-only-admins-add-roles-or-policies-to-a-team
+   */
+  public boolean changesClosedTeamMembership(User currentUser, List<UUID> requestedTeamIds) {
+    Set<UUID> currentTeamIds =
+        currentUser == null ? Set.of() : teamIds(listOrEmpty(currentUser.getTeams()));
+    Set<UUID> requested = new HashSet<>(listOrEmpty(requestedTeamIds));
+    Stream<UUID> joined = requested.stream().filter(teamId -> !currentTeamIds.contains(teamId));
+    Stream<UUID> left =
+        currentTeamIds.stream()
+            .filter(teamId -> !requested.contains(teamId) && !isOrganization(teamId));
+    return Stream.concat(joined, left).anyMatch(this::isClosedTeam);
+  }
+
+  private boolean isClosedTeam(UUID teamId) {
+    return !daoCollection.teamDAO().findEntityById(teamId, Include.NON_DELETED).getIsJoinable();
+  }
+
+  private boolean isOrganization(UUID teamId) {
+    return teamId.equals(getOrganization().getId());
+  }
+
+  private static Set<UUID> teamIds(List<EntityReference> teams) {
+    return teams.stream().map(EntityReference::getId).collect(Collectors.toSet());
   }
 
   public void validateTeams(User user) {
@@ -1589,6 +1615,7 @@ public class UserRepository extends EntityRepository<User> {
               .withTeams(getTeams(printer, csvRecord, csvRecord.get(0)))
               .withRoles(getEntityReferences(printer, csvRecord, 7, ROLE));
       rejectPrivilegedFieldsFromNonAdmin(printer, csvRecord, user);
+      rejectClosedTeamChangeFromNonAdmin(printer, csvRecord, user);
       rejectEmailOutsideSignInDomains(printer, csvRecord, user);
       if (processRecord) {
         createUserEntity(printer, csvRecord, user);
@@ -1662,6 +1689,41 @@ public class UserRepository extends EntityRepository<User> {
 
     public static String privilegedFieldRequiresAdmin(int field, String fieldName) {
       String error = String.format("Only an admin can set %s during user import", fieldName);
+      return String.format(
+          "#%s: Field %d error - %s", CsvErrorType.INVALID_FIELD, field + 1, error);
+    }
+
+    /**
+     * A row writes the user's whole team list, so it is judged on the teams it leaves the user in,
+     * with the same check the REST paths use. Runs before the write, so a dry run reports the row
+     * as well.
+     */
+    private void rejectClosedTeamChangeFromNonAdmin(
+        CSVPrinter printer, CSVRecord csvRecord, User user) throws IOException {
+      if (processRecord
+          && !SubjectContext.getSubjectContext(importedBy).isAdmin()
+          && changesClosedTeamMembership(user)) {
+        importFailure(printer, closedTeamRequiresAdmin(6), csvRecord);
+        processRecord = false;
+      }
+    }
+
+    private static boolean changesClosedTeamMembership(User user) {
+      UserRepository repository = (UserRepository) Entity.getEntityRepository(USER);
+      User stored = repository.findMatchForImport(user);
+      User current =
+          stored == null
+              ? null
+              : repository.get(null, stored.getId(), repository.getFields(TEAMS_FIELD), ALL, false);
+      List<UUID> requestedTeamIds =
+          listOrEmpty(user.getTeams()).stream().map(EntityReference::getId).toList();
+      return repository.changesClosedTeamMembership(current, requestedTeamIds);
+    }
+
+    private static String closedTeamRequiresAdmin(int field) {
+      String error =
+          "Only an admin can add a user to, or remove a user from, a team that is not open to"
+              + " everyone";
       return String.format(
           "#%s: Field %d error - %s", CsvErrorType.INVALID_FIELD, field + 1, error);
     }
@@ -1761,8 +1823,8 @@ public class UserRepository extends EntityRepository<User> {
 
   /**
    * Every delete path runs this, including the bulk soft delete that removes a deleted bot's user
-   * without calling {@link #postDelete}, so the credential change is announced and the user's MCP
-   * grants end here.
+   * without calling {@link #postDelete}, so the credential change is announced, the user's MCP
+   * grants end and their push-feed sockets close here.
    */
   @Override
   protected DeleteLifecycle beginDeleteLifecycle(User entity, String deletedBy) {
@@ -1771,8 +1833,21 @@ public class UserRepository extends EntityRepository<User> {
       try (parentLifecycle) {
         Credentials.changed(entity.getName());
         daoCollection.oauthRefreshTokenDAO().revokeAllGrantsOfUser(entity.getName());
+        PostCommitActionQueue.runOrDefer(() -> endPushFeedAccess(entity));
       }
     };
+  }
+
+  /**
+   * Closes every push-feed socket of the deleted user, on this server and on its peers, including
+   * those opened with a token that carries no session, which revoking sessions cannot reach.
+   * ADR:2026-11-26-a-push-feed-socket-without-a-session-ends-when-its-token-expires-or-its-user-is-deleted
+   */
+  private static void endPushFeedAccess(User user) {
+    WebSocketManager sockets = WebSocketManager.getInstance();
+    if (sockets != null && user.getId() != null) {
+      sockets.endAccessForUser(user.getId());
+    }
   }
 
   @Override
@@ -1830,7 +1905,8 @@ public class UserRepository extends EntityRepository<User> {
    * Soft delete is the normal off-boarding action in the UI, so it has to cut live access too — the
    * user's existing session-bound tokens keep working until natural expiry (7 days by default)
    * otherwise. Revocation notifies the WebSocket/cross-pod listeners, so peer pods drop the user's
-   * sockets as well.
+   * session-bound sockets as well; the delete lifecycle closes the rest ({@link
+   * #endPushFeedAccess}).
    */
   private void revokeLiveSessions(User entity) {
     revokeLiveSessions(entity, AuthServeletHandlerRegistry.getSessionService());

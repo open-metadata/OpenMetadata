@@ -1278,6 +1278,27 @@ test.describe('Input Output Ports', () => {
           page.getByTestId(`port-node-${dashboard2Name}`)
         ).toBeVisible();
       });
+
+      await test.step('Clicking a port node opens it in the preview panel', async () => {
+        const table = tables[0].entityResponseData;
+        const tableDetailsResponse = waitForResponseWithStatus(
+          page,
+          (response) =>
+            response.url().includes('/api/v1/tables/name/') &&
+            response.request().method() === 'GET',
+          'ok'
+        );
+
+        await page.getByTestId(`port-node-${table.fullyQualifiedName}`).click();
+        await tableDetailsResponse;
+
+        const summaryPanel = page.getByTestId('entity-summary-panel-container');
+
+        await expect(summaryPanel).toBeVisible();
+        await expect(summaryPanel).toContainText(
+          table.displayName ?? table.name ?? ''
+        );
+      });
     });
 
     test('Lineage with only input ports', async ({ page }) => {

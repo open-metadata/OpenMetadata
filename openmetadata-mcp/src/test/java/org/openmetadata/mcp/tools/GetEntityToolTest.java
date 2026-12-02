@@ -22,9 +22,12 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -51,6 +54,7 @@ import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.tests.TestCase;
@@ -59,12 +63,16 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.Permission.Access;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityMaskException;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.PageBodyTextContributor;
+import org.openmetadata.service.search.vector.VectorDocBuilder;
 import org.openmetadata.service.search.vector.VectorIndexService;
+import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
@@ -221,17 +229,118 @@ class GetEntityToolTest {
   @ParameterizedTest
   @ValueSource(strings = {"markdown", "json"})
   void contentQueryPassagesStripInlineImagesAndDropImageOnlyChunks(String format) throws Exception {
-    String fqn = "Knowledge.DiagramGuide";
-    String diagram = "iVBORw0KGgoAAAANSUhEUg";
+    Page page = articleWithSeparateDiagram(4);
+    List<String> chunks = indexedArticleChunks(page);
+    Map<String, Object> content =
+        queryArticle(page, List.of(chunks.getLast(), chunks.getFirst()), format);
+    if ("json".equals(format)) {
+      @SuppressWarnings("unchecked")
+      List<String> passages = (List<String>) content.get("passages");
+      assertThat(passages).hasSize(1);
+      assertThat(passages.getFirst())
+          .contains("Matched passage: x >= 1. | Keep this note.")
+          .doesNotContain("base64")
+          .doesNotContain("<img");
+    } else {
+      String rendered = (String) content.get("content");
+      assertThat(rendered)
+          .contains("Matched passage: x >= 1. | Keep this note.")
+          .doesNotContain("base64")
+          .doesNotContain("<img")
+          .doesNotContain("---");
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"markdown, 4", "json, 4", "json, 4000"})
+  void contentQueryFallsBackToSanitizedBodyWhenAllPassagesWereImageOnly(
+      String format, int imageSize) throws Exception {
+    Page page = articleWithSeparateDiagram(imageSize);
+    String diagramChunk = indexedArticleChunks(page).getLast();
+    assertThat(diagramChunk).contains("<img", "chunk 2/2").doesNotContain("Matched passage");
+    Map<String, Object> content = queryArticle(page, List.of(diagramChunk), format);
+
+    assertThat(content).doesNotContainKey("passages");
+    assertThat((String) content.get("content"))
+        .contains("Matched passage: x >= 1. | Keep this note.")
+        .doesNotContain("base64", "<img", "chunk 2/2");
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "<p><img src=\"data:image/png;base64,AAAA\"></p><p>&nbsp;</p>",
+        "![Chart](data:image/png;base64,AAAA)"
+      })
+  void contentQueryReturnsEmptyContentForImageOnlyArticle(String description) throws Exception {
     Page page =
         new Page()
             .withId(UUID.randomUUID())
-            .withName("DiagramGuide")
-            .withFullyQualifiedName(fqn)
-            .withDescription(
-                "<p>Matched passage: x &gt;&#61; 1.</p><img src=\"data:image/png;base64,"
-                    + diagram
-                    + "\">");
+            .withName("DiagramOnly")
+            .withFullyQualifiedName("Knowledge.DiagramOnly")
+            .withDescription(description);
+
+    assertThat(queryArticle(page, indexedArticleChunks(page), "json"))
+        .containsExactlyEntriesOf(Map.of("content", ""));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"inline, 4", "inline, 4000", "encoded, 4", "attachment, 4"})
+  void contentQueryDropsImageAttributesSplitIntoAnotherChunk(String syntax, int imageSize)
+      throws Exception {
+    String attributes = "data:image/png;base64," + "A".repeat(imageSize);
+    String diagram =
+        switch (syntax) {
+          case "inline" -> "<p><img src=\""
+              + attributes
+              + "\" width=\"240\" alt=\"Diagram caption\" /></p>";
+          case "encoded" -> "<p>&lt;img src=&quot;"
+              + attributes
+              + "&quot; width=&quot;240&quot; alt=&quot;Diagram caption&quot; /&gt;</p>";
+          case "attachment" -> "<div data-type=\"file-attachment\" data-is-image=\"true\" data-file-name=\"Diagram.png\"></div>";
+          default -> throw new IllegalArgumentException(syntax);
+        };
+    Page page =
+        new Page()
+            .withId(UUID.randomUUID())
+            .withName("Illustration")
+            .withFullyQualifiedName("Knowledge.Illustration")
+            .withDescription("<p>" + "meaningful ".repeat(375) + "</p> " + diagram);
+    List<String> chunks = indexedArticleChunks(page);
+    assertThat(chunks.getLast())
+        .contains("chunk 2/2", "attachment".equals(syntax) ? "data-is-image" : "width=")
+        .doesNotContain("meaningful");
+
+    Map<String, Object> fallback = queryArticle(page, List.of(chunks.getLast()), "json");
+    assertThat((String) fallback.get("content"))
+        .contains("meaningful")
+        .doesNotContain("base64", "width=", "Diagram caption", "Diagram.png");
+
+    Map<String, Object> content = queryArticle(page, chunks, "markdown");
+    assertThat((String) content.get("content"))
+        .contains("meaningful", "chunk 1/2")
+        .doesNotContain("base64", "width=", "Diagram.png", "chunk 2/2");
+  }
+
+  @Test
+  void contentQueryPreservesLiteralHtmlInCode() throws Exception {
+    Page page =
+        new Page()
+            .withId(UUID.randomUUID())
+            .withName("Example")
+            .withFullyQualifiedName("Knowledge.Example")
+            .withDescription("<p><code>&lt;div&gt;</code></p>");
+
+    assertThat(queryArticle(page, indexedArticleChunks(page), "markdown").get("content"))
+        .asString()
+        .contains("<code><div></code>", "chunk 1/1");
+    assertThat(queryArticle(page, List.of(), "json"))
+        .containsExactlyEntriesOf(Map.of("content", "<p><code><div></code></p>"));
+  }
+
+  private Map<String, Object> queryArticle(Page page, List<String> matches, String format)
+      throws Exception {
+    String fqn = page.getFullyQualifiedName();
     CatalogSecurityContext securityContext = securityContextFor("alice");
     SubjectContext alice = new SubjectContext(new User().withName("alice"), null, null);
     SearchRepository searchRepository = mock(SearchRepository.class);
@@ -239,10 +348,7 @@ class GetEntityToolTest {
     VectorIndexService vectorService = mock(VectorIndexService.class);
     when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
     when(vectorService.searchChunksByParent(page.getId().toString(), "diagram", 3, alice))
-        .thenReturn(
-            List.of(
-                PageBodyTextContributor.INSTANCE.extractor().extract(page),
-                "<img src=\"data:image/png;base64," + diagram + "\">"));
+        .thenReturn(matches);
     Map<String, Object> result;
 
     try (MockedStatic<Entity> entities = mockStatic(Entity.class);
@@ -271,74 +377,34 @@ class GetEntityToolTest {
                       format));
     }
 
-    Map<String, Object> contentMap = castMap(result.get("content"));
-    if ("json".equals(format)) {
-      @SuppressWarnings("unchecked")
-      List<String> passages = (List<String>) contentMap.get("passages");
-      assertThat(passages).hasSize(1);
-      assertThat(passages.getFirst())
-          .contains("Matched passage: x >= 1.")
-          .doesNotContain("base64")
-          .doesNotContain("<img");
-    } else {
-      String rendered = (String) contentMap.get("content");
-      assertThat(rendered)
-          .contains("Matched passage: x >= 1.")
-          .doesNotContain("base64")
-          .doesNotContain("<img")
-          .doesNotContain("---");
-    }
+    return castMap(result.get("content"));
   }
 
-  @Test
-  void contentQueryFallsBackToSanitizedBodyWhenAllPassagesWereImageOnly() throws Exception {
-    String fqn = "Knowledge.OnlyImageChunks";
-    Page page =
-        new Page()
-            .withId(UUID.randomUUID())
-            .withName("OnlyImageChunks")
-            .withFullyQualifiedName(fqn)
-            .withDescription(
-                "<p>Sanitized fallback body.</p><img src=\"data:image/png;base64,AAAA\">");
-    CatalogSecurityContext securityContext = securityContextFor("alice");
-    SubjectContext alice = new SubjectContext(new User().withName("alice"), null, null);
-    SearchRepository searchRepository = mock(SearchRepository.class);
-    when(searchRepository.isVectorEmbeddingEnabled()).thenReturn(true);
-    VectorIndexService vectorService = mock(VectorIndexService.class);
-    when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
-    when(vectorService.searchChunksByParent(page.getId().toString(), "diagram", 3, alice))
-        .thenReturn(List.of("<img src=\"data:image/png;base64,BBBB\">"));
-    Map<String, Object> result;
+  private static Page articleWithSeparateDiagram(int imageSize) {
+    // The title and prose fill the first chunk so the image is the entire second chunk.
+    String prose =
+        "<p>Matched passage: x &gt;&#61; 1. | Keep this note.</p> "
+            + "<img src=\"data:image/png;base64,AAAA\"> "
+            + "detail ".repeat(364);
+    return new Page()
+        .withId(UUID.randomUUID())
+        .withName("DiagramGuide")
+        .withDisplayName("Diagram | Guide")
+        .withFullyQualifiedName("Knowledge.DiagramGuide")
+        .withDescription(
+            prose + "<p><img src=\"data:image/png;base64," + "A".repeat(imageSize) + "\"></p>");
+  }
 
-    try (MockedStatic<Entity> entities = mockStatic(Entity.class);
-        MockedStatic<DefaultAuthorizer> subjects = mockStatic(DefaultAuthorizer.class)) {
-      entities
-          .when(() -> Entity.getEntityByName(Entity.PAGE, fqn, "", Include.NON_DELETED))
-          .thenReturn(page);
-      entities.when(Entity::getSearchRepository).thenReturn(searchRepository);
-      subjects.when(() -> DefaultAuthorizer.getSubjectContext(securityContext)).thenReturn(alice);
-
-      result =
-          new GetEntityTool()
-              .execute(
-                  mock(Authorizer.class),
-                  securityContext,
-                  Map.of(
-                      "entityType",
-                      Entity.PAGE,
-                      "fqn",
-                      fqn,
-                      "include",
-                      List.of("content"),
-                      "query",
-                      "diagram"));
-    }
-
-    String rendered = (String) castMap(result.get("content")).get("content");
-    assertThat(rendered)
-        .contains("Sanitized fallback body.")
-        .doesNotContain("base64")
-        .doesNotContain("<img");
+  private static List<String> indexedArticleChunks(Page page) {
+    Page indexed = spy(page);
+    EntityReference reference = new EntityReference().withId(page.getId()).withType(Entity.PAGE);
+    when(indexed.getEntityReference()).thenReturn(reference);
+    PageBodyTextContributor.INSTANCE.register();
+    return VectorDocBuilder.fromEntityReusingEmbeddings(
+            indexed, Map.of(0, new float[] {1}, 1, new float[] {1}))
+        .stream()
+        .map(doc -> (String) doc.get("textToLLMContext"))
+        .toList();
   }
 
   @Test
@@ -1246,5 +1312,77 @@ class GetEntityToolTest {
     assertNull(GetEntityTool.parseReference("no-colon-at-all"), "a bare FQN has no entity type");
     assertNull(GetEntityTool.parseReference(":svc.db.tbl"), "an empty type is not resolvable");
     assertNull(GetEntityTool.parseReference("table:"), "an empty FQN is not resolvable");
+  }
+
+  /**
+   * A service's connection goes only to callers who can edit the service, the rule the REST
+   * resource applies; everyone else reads the service without it.
+   */
+  @Test
+  void serviceDetailsCarryTheConnectionOnlyForCallersWhoCanEditTheService() throws Exception {
+    Map<String, Object> viewer = readMysqlServiceAs(Access.NOT_ALLOW);
+    Map<String, Object> editor = readMysqlServiceAs(Access.ALLOW);
+
+    assertThat(viewer).doesNotContainKey("connection").containsEntry("name", "mysqlService");
+    JsonNode config = JsonUtils.valueToTree(editor).at("/connection/config");
+    assertEquals(PasswordEntityMasker.PASSWORD_MASK, config.at("/authType/password").asText());
+    assertEquals("localhost:3306", config.at("/hostPort").asText());
+  }
+
+  @Test
+  void viewerCanReadDetailsWhenALegacyConnectionCannotBeMasked() throws Exception {
+    final DatabaseService service = McpResponseUtilsTest.mysqlService();
+    service
+        .getConnection()
+        .setConfig(Map.of("hostPort", Map.of("legacy", "localhost:3306"), "username", "etl"));
+    EntityMaskerFactory.createEntityMasker();
+    Map<String, Object> result;
+    try (MockedStatic<Entity> entities =
+        McpResponseUtilsTest.mockServiceLookups(McpResponseUtilsTest.databaseServiceRepository())) {
+      entities
+          .when(
+              () ->
+                  Entity.getEntityByName(
+                      eq(Entity.DATABASE_SERVICE), eq("mysqlService"), anyString(), any()))
+          .thenReturn(service);
+      assertThrows(EntityMaskException.class, () -> McpResponseUtils.maskSecrets(service));
+      result =
+          new GetEntityTool()
+              .execute(
+                  McpResponseUtilsTest.authorizerWithEditAll(Access.NOT_ALLOW),
+                  securityContextFor("alice"),
+                  Map.of("entityType", Entity.DATABASE_SERVICE, "fqn", "mysqlService"));
+    }
+    assertThat(result).containsEntry("name", "mysqlService").doesNotContainKey("connection");
+    assertThat(service.getConnection()).isNotNull();
+  }
+
+  private static Map<String, Object> readMysqlServiceAs(Access editAll) throws Exception {
+    String fqn = "mysqlService";
+    DatabaseService service = McpResponseUtilsTest.mysqlService();
+    EntityMaskerFactory.createEntityMasker();
+    Map<String, Object> result;
+    final Authorizer authorizer = McpResponseUtilsTest.authorizerWithEditAll(editAll);
+
+    try (MockedStatic<Entity> entities =
+        McpResponseUtilsTest.mockServiceLookups(McpResponseUtilsTest.databaseServiceRepository())) {
+      entities
+          .when(
+              () ->
+                  Entity.getEntityByName(eq(Entity.DATABASE_SERVICE), eq(fqn), anyString(), any()))
+          .thenReturn(service);
+      result =
+          new GetEntityTool()
+              .execute(
+                  authorizer,
+                  securityContextFor("alice"),
+                  Map.of("entityType", Entity.DATABASE_SERVICE, "fqn", fqn));
+    }
+    final ArgumentCaptor<ResourceContextInterface> context =
+        ArgumentCaptor.forClass(ResourceContextInterface.class);
+    verify(authorizer).authorize(any(), any(), context.capture());
+    verify(authorizer).getPermission(any(), isNull(), same(context.getValue()));
+    assertThat(service.getConnection()).isNotNull();
+    return result;
   }
 }

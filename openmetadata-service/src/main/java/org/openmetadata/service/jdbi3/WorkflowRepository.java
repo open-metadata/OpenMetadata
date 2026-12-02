@@ -10,6 +10,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.automations.WorkflowResource;
 import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
+import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
@@ -44,6 +45,11 @@ public class WorkflowRepository extends EntityRepository<Workflow> {
     if (entity.getRequest() == null) {
       throw new IllegalArgumentException("Request must not be empty");
     }
+  }
+
+  @Override
+  protected Workflow restorePatchSecrets(Workflow original, Workflow updated) {
+    return EntityMaskerFactory.getEntityMasker().unmaskWorkflow(updated, original);
   }
 
   @Override
