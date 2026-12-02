@@ -182,6 +182,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private static final Set<String> JOB_FINISHED_CONDITIONS = Set.of("Complete", "Failed");
   private static final String CONDITION_TRUE = "True";
   private static final Set<String> OMJOB_TERMINAL_PHASES = Set.of("Succeeded", "Failed");
+  private static final String LABEL_SELECTOR_PARAM = "labelSelector";
+  private static final String JOB_NAME_LABEL = "job-name";
+  private static final String POD_PHASE_PENDING = "Pending";
 
   // Default values
   private static final String DEFAULT_CRON_SCHEDULE = "0 0 * * *";
@@ -2424,20 +2427,39 @@ public class K8sPipelineClient extends PipelineServiceClient {
   /**
    * Deletes the ConfigMap earlier releases kept the config in. A run those releases started reads
    * it each time one of its pods starts (a retry, an exit handler), so it stays while any run of
-   * the pipeline is unfinished, for the next deploy or the pipeline's deletion. A cleanup that
-   * fails is logged and never fails the deploy.
+   * the pipeline is unfinished, for the next deploy or the pipeline's deletion. Runs are listed
+   * only while the ConfigMap exists. A cleanup that fails is logged and never fails the deploy.
    */
   private void deleteEarlierReleaseConfigMap(IngestionPipeline pipeline) {
     String configMapName = buildKubernetesName(CONFIG_MAP_PREFIX, pipeline.getName());
     try {
-      if (hasUnfinishedRun(sanitizeName(pipeline.getName()))) {
+      boolean exists = configMapExists(configMapName);
+      boolean inUse = exists && hasUnfinishedRun(sanitizeName(pipeline.getName()));
+      if (inUse) {
         LOG.info("Keeping ConfigMap {} until the pipeline's unfinished runs end", configMapName);
-      } else {
+      }
+      if (exists && !inUse) {
         deleteConfigMapIfExists(configMapName);
       }
     } catch (ApiException e) {
       LOG.warn("Could not delete ConfigMap {}: {}", configMapName, parseK8sErrorMessage(e));
+    } catch (IllegalArgumentException e) {
+      // The bundled client cannot parse fields a newer cluster returns
+      LOG.warn("Could not check the runs using ConfigMap {}: {}", configMapName, e.getMessage());
     }
+  }
+
+  private boolean configMapExists(String name) throws ApiException {
+    boolean exists = true;
+    try {
+      coreApi.readNamespacedConfigMap(name, k8sConfig.getNamespace()).execute();
+    } catch (ApiException e) {
+      if (e.getCode() != 404) {
+        throw e;
+      }
+      exists = false;
+    }
+    return exists;
   }
 
   private boolean hasUnfinishedRun(String pipelineName) throws ApiException {
@@ -2485,15 +2507,40 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
   /**
    * Killing orphans the Job's dependents, which drops the run Secret's owner reference, so it
-   * would outlive the Job. The run's container read its config when it started. A Secret left
-   * here is deleted with the pipeline.
+   * would outlive the Job. A started container already read its config, but a pod still Pending
+   * would never start without it, so the Secret is then kept. A Secret left here is deleted with
+   * the pipeline.
    */
   private void deleteKilledRunSecret(String jobName) {
     try {
-      deleteSecretIfExists(jobName);
+      if (hasPendingPod(jobName)) {
+        LOG.info("Keeping Secret of killed run {}: a pod of it has not started", jobName);
+      } else {
+        deleteSecretIfExists(jobName);
+      }
     } catch (ApiException e) {
       LOG.warn("Could not delete Secret of killed run {}: {}", jobName, parseK8sErrorMessage(e));
     }
+  }
+
+  /** Read raw, so fields the bundled client cannot parse do not matter; unreadable counts as yes. */
+  private boolean hasPendingPod(String jobName) {
+    boolean pending = true;
+    try {
+      JsonNode pods =
+          POD_SUMMARY_MAPPER
+              .readTree(
+                  fetchPodMetadataRaw(
+                      LABEL_SELECTOR_PARAM, JOB_NAME_LABEL + "=" + jobName, JSON_ACCEPT))
+              .path("items");
+      pending = false;
+      for (JsonNode pod : pods) {
+        pending = pending || POD_PHASE_PENDING.equals(pod.path("status").path("phase").asText());
+      }
+    } catch (IOException e) {
+      LOG.warn("Could not read the pods of killed run {}: {}", jobName, e.getMessage());
+    }
+    return pending;
   }
 
   /** The Secrets of the pipeline's one-off runs that outlived them, such as killed runs. */

@@ -34,17 +34,21 @@ separately from the server.
 - Scheduled runs read the per-pipeline Secret `om-secret-<pipeline>`, rewritten on each deploy.
 - A one-off run gets its own Secret, named after its Job or OMJob and holding that run's config.
   The client creates the run first, then the Secret with an `ownerReference` to the run (uid from
-  the create response), so Kubernetes deletes the Secret with the run. Pods that start before the
+  the create response), so Kubernetes deletes the Secret with the run: a Job after its
+  `ttlSecondsAfterFinished`, an OMJob when it is killed or its pipeline is deleted (the operator's
+  TTL removes only its pods). Pods that start before the
   Secret exists wait for it. If the Secret cannot be created, the client deletes the run and the
   trigger fails.
 - The config itself is unchanged, token included, so the ingestion image needs no change and any
   image version works with this server.
 - Killing a run orphans its Job, which also drops the Secret's owner reference, so the kill deletes
-  the run's Secret itself. Deleting a pipeline also deletes every Secret labelled with it.
+  the run's Secret itself, unless a pod of the Job is still Pending and so still needs it. Deleting
+  a pipeline also deletes every Secret labelled with it.
 - A deploy deletes the `om-config-<pipeline>` ConfigMap left by earlier releases, after the Secret
   and the CronJob or CronOMJob are written, unless a Job or OMJob of the pipeline is unfinished: a
   run an earlier release started reads that ConfigMap each time one of its pods starts (a retry, an
-  exit handler). The cleanup never fails a deploy. Running `deploy-pipelines` after `migrate`
+  exit handler). Runs are listed only while the ConfigMap exists. The cleanup never fails a
+  deploy. Running `deploy-pipelines` after `migrate`
   therefore moves every pipeline over, except those with a run in flight, which the next deploy or
   the pipeline's deletion finishes.
 
@@ -52,7 +56,10 @@ separately from the server.
 
 - The server's service account uses no new verb: it already created, updated, listed and deleted
   Secrets, deleted ConfigMaps, and listed and deleted Jobs and OMJobs.
-- One extra API call per one-off run, and one Secret per live run.
+- One extra API call per one-off run, and one Secret per Job or OMJob that exists. OMJobs, and
+  with them their Secrets, stay until killed or until their pipeline is deleted, as their specs
+  holding the config did before. Application runs carry no pipeline label, so their OMJobs and
+  Secrets are not swept with a pipeline.
 - Jobs and OMJobs created by earlier releases keep their literal `config` value until they are
   deleted. ConfigMaps of pipelines that `deploy-pipelines` skips (those of deleted services), or
   that had a run in flight, stay until the next deploy or the pipeline's deletion; once their

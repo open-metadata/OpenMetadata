@@ -370,11 +370,13 @@ public class IngestionPipelineResourceIT
     final var apiClient =
         Config.fromConfig(new StringReader(TestSuiteBootstrap.getKubeConfigYaml()));
     apiClient.setReadTimeout(30000);
-    final var configMap =
+    final var secret =
         new CoreV1Api(apiClient)
-            .readNamespacedConfigMap("om-config-" + pipeline.getName(), "openmetadata-pipelines")
+            .readNamespacedSecret("om-secret-" + pipeline.getName(), "openmetadata-pipelines")
             .execute();
-    return YAMLUtils.readValue(configMap.getData().get("config"), OpenMetadataWorkflowConfig.class);
+    return YAMLUtils.readValue(
+        new String(secret.getData().get("config"), StandardCharsets.UTF_8),
+        OpenMetadataWorkflowConfig.class);
   }
 
   private record ServiceBindingScenario(
