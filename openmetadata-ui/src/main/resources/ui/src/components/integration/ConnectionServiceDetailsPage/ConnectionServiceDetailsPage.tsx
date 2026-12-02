@@ -27,6 +27,7 @@ import { toString } from 'lodash';
 import { PagingWithoutTotal } from 'Models';
 import React, {
   FC,
+  lazy,
   ReactNode,
   useCallback,
   useEffect,
@@ -94,18 +95,18 @@ import {
 } from '../../../utils/ServicePureUtils';
 import serviceUtilClassBase from '../../../utils/ServiceUtilClassBase';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
+import withSuspenseFallback, {
+  TAB_CONTENT_FALLBACK,
+} from '../../AppRouter/withSuspenseFallback';
 import AnnouncementsWidgetV3Body from '../../common/AnnouncementsWidget/AnnouncementsWidgetV3Body.component';
 import DeleteEntityModal from '../../common/DeleteWidget/DeleteEntityModal';
 import AnnouncementDrawer from '../../common/EntityPageInfos/AnnouncementDrawer/AnnouncementDrawer';
 import HeaderBreadcrumb from '../../common/HeaderBreadcrumb/HeaderBreadcrumb.component';
 import { HeaderVersionButton } from '../../common/HeaderVersionButton/HeaderVersionButton.component';
 import Loader from '../../common/Loader/Loader';
-import TestConnection from '../../common/TestConnection/TestConnection';
-import DataModelTable from '../../Dashboard/DataModel/DataModels/DataModelsTable';
 import { useEntityExportModalProvider } from '../../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
 import EntityNameModal from '../../Modals/EntityNameModal/EntityNameModal.component';
 import { EntityName } from '../../Modals/EntityNameModal/EntityNameModal.interface';
-import ServiceInsightsTab from '../../ServiceInsights/ServiceInsightsTab';
 import { useApplicationsProvider } from '../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
 import ServiceConnectionDetails from '../../Settings/Services/ServiceConnectionDetails/ServiceConnectionDetails.component';
 import { useSlotInset } from '../hooks/useSlotInset';
@@ -120,12 +121,7 @@ import {
 } from './connectionServiceChildren.utils';
 import DataAssetHeaderDetailsRow from './DataAssetHeaderDetailsRow/DataAssetHeaderDetailsRow';
 import DataAssetsTab from './DataAssetsTab';
-import ServiceAgentsTab from './ServiceAgentsTab';
 import ServiceAutoPilotButton from './ServiceAutoPilotButton';
-import {
-  ServiceFilesTab,
-  ServiceSpreadsheetsTab,
-} from './ServiceDriveAssetTabs';
 import { ServiceFollowButton } from './ServiceFollowButton';
 import { useActiveAnnouncements } from './useActiveAnnouncements';
 import { useServiceAgents } from './useServiceAgents';
@@ -136,6 +132,44 @@ import {
 
 type StaticTabKey = typeof DATA_ASSETS_TAB_KEY | 'connection';
 type TabKey = StaticTabKey | string;
+
+// Data assets is the default tab; the others load when opened.
+const ServiceInsightsTab = withSuspenseFallback(
+  lazy(() => import('../../ServiceInsights/ServiceInsightsTab')),
+  TAB_CONTENT_FALLBACK
+);
+
+const ServiceAgentsTab = withSuspenseFallback(
+  lazy(() => import('./ServiceAgentsTab')),
+  TAB_CONTENT_FALLBACK
+);
+
+const DataModelTable = withSuspenseFallback(
+  lazy(() => import('../../Dashboard/DataModel/DataModels/DataModelsTable')),
+  TAB_CONTENT_FALLBACK
+);
+
+const ServiceFilesTab = withSuspenseFallback(
+  lazy(() =>
+    import('./ServiceDriveAssetTabs').then((module) => ({
+      default: module.ServiceFilesTab,
+    }))
+  ),
+  TAB_CONTENT_FALLBACK
+);
+
+const ServiceSpreadsheetsTab = withSuspenseFallback(
+  lazy(() =>
+    import('./ServiceDriveAssetTabs').then((module) => ({
+      default: module.ServiceSpreadsheetsTab,
+    }))
+  ),
+  TAB_CONTENT_FALLBACK
+);
+
+const TestConnection = withSuspenseFallback(
+  lazy(() => import('../../common/TestConnection/TestConnection'))
+);
 
 interface DetailsTab {
   key: TabKey;
