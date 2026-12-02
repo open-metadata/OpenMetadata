@@ -36,6 +36,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -53,6 +55,8 @@ import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.search.SearchAccessBoundaryRules.BytecodeViolations;
+import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
+import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.security.PrivateSearchFields;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -198,7 +202,7 @@ class SearchClientAccessBoundaryTest {
 
     Map<String, Integer> bypassSystem =
         SearchAccessBoundaryRules.countSystemScopeCalls(bypassClasses);
-    assertEquals(1, bypassSystem.get(SearchClientAccessBoundaryTest.class.getName()));
+    assertEquals(2, bypassSystem.get(SearchClientAccessBoundaryTest.class.getName()));
     assertTrue(SearchAccessBoundaryRules.countSystemScopeCalls(scopedClasses).isEmpty());
 
     assertTrue(
@@ -216,6 +220,12 @@ class SearchClientAccessBoundaryTest {
         "Expected method reference AccessScope::system to be caught in"
             + " bytecode: "
             + methodRefs);
+    assertTrue(
+        methodRefs.stream().anyMatch(s -> s.contains("AccessScope$System::<init>")),
+        methodRefs.toString());
+    assertTrue(
+        methodRefs.stream().anyMatch(s -> s.contains("ElasticSearchClient::getLowLevelClient")),
+        methodRefs.toString());
     List<String> nullEntries =
         bypassBytecode
             .nullScopeCallsByClass()
@@ -230,6 +240,14 @@ class SearchClientAccessBoundaryTest {
         nullEntries.stream().anyMatch(s -> s.contains("SearchClient.forScope")),
         "Expected null AccessScope in forScope: " + nullEntries);
 
+    assertTrue(
+        nullEntries.stream()
+            .anyMatch(
+                s -> s.startsWith("nullAcrossBranch:") && s.contains("OpenSearchClient.search")),
+        nullEntries.toString());
+    assertTrue(
+        nullEntries.stream().anyMatch(s -> s.contains("FixtureRepository.forScope")),
+        nullEntries.toString());
     BytecodeViolations scopedBytecode =
         SearchAccessBoundaryRules.scanBytecode(classBytes(SampleScopedFixture.class));
     assertTrue(
@@ -520,6 +538,22 @@ class SearchClientAccessBoundaryTest {
 
   @SuppressWarnings("unused")
   private static final class SampleBypassFixture {
+    void nullAcrossBranch(OpenSearchClient client, SearchRequest request, boolean debug)
+        throws IOException {
+      AccessScope scope = null;
+      if (debug) {
+        request.getQuery();
+      }
+      client.search(request, scope);
+    }
+
+    void concreteOwnerAndConstruction(ElasticSearchClient client, FixtureRepository repository) {
+      Supplier<Object> transport = client::getLowLevelClient;
+      Function<String, AccessScope> constructor = AccessScope.System::new;
+      new AccessScope.System("fixture");
+      repository.forScope(null);
+    }
+
     void triggerBypasses(
         SearchClient client,
         AggregationRequest aggReq,
@@ -536,6 +570,12 @@ class SearchClientAccessBoundaryTest {
       AccessScope nullScope = null;
       client.search(searchReq, nullScope);
       client.forScope(null);
+    }
+  }
+
+  private static final class FixtureRepository extends SearchRepository {
+    private FixtureRepository() {
+      super(null, 1);
     }
   }
 
@@ -558,7 +598,11 @@ class SearchClientAccessBoundaryTest {
       scoped.listWithDeepPagination("table", "*", "{}", new String[0], sort, 10, null);
       scoped.buildDIChart(chart, 0L, 1L, true);
       entityRepository.listWithOffset(null, null, null, 10, null, true, null, null);
-      client.search(searchReq, AccessScope.forUser(subject));
+      AccessScope scope = null;
+      if (hasUser) {
+        scope = AccessScope.forUser(subject);
+      }
+      client.search(searchReq, scope);
     }
   }
 }

@@ -20,25 +20,31 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
-import java.util.HashMap;
-import java.util.HashSet;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.Handle;
-import org.objectweb.asm.Label;
-import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
+import org.objectweb.asm.tree.LineNumberNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.analysis.Analyzer;
+import org.objectweb.asm.tree.analysis.AnalyzerException;
+import org.objectweb.asm.tree.analysis.BasicInterpreter;
+import org.objectweb.asm.tree.analysis.BasicValue;
+import org.objectweb.asm.tree.analysis.Frame;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
@@ -142,7 +148,7 @@ public final class SearchAccessBoundaryRules {
     return counts;
   }
 
-  /** Counts {@link AccessScope#system(String)} calls per top-level class. */
+  /** Counts system-scope factories and direct constructor calls per top-level class. */
   public static Map<String, Integer> countSystemScopeCalls(JavaClasses classes) {
     Map<String, Integer> counts = new TreeMap<>();
     for (JavaClass javaClass : classes) {
@@ -150,6 +156,13 @@ public final class SearchAccessBoundaryRules {
       for (JavaMethodCall call : javaClass.getMethodCallsFromSelf()) {
         if ("system".equals(call.getName())
             && call.getTargetOwner().isEquivalentTo(AccessScope.class)) {
+          counts.merge(owner, 1, Integer::sum);
+        }
+      }
+      for (var call : javaClass.getConstructorCallsFromSelf()) {
+        if (call.getTargetOwner().isEquivalentTo(AccessScope.System.class)
+            && !(javaClass.isEquivalentTo(AccessScope.class)
+                && call.getOrigin().getName().equals("system"))) {
           counts.merge(owner, 1, Integer::sum);
         }
       }
@@ -194,7 +207,7 @@ public final class SearchAccessBoundaryRules {
    * single ASM pass for: (1) compile-time {@code null} passed to any {@link SubjectContext} or
    * {@link AccessScope} parameter of a search read/scope method, and (2) {@code INVOKEDYNAMIC}
    * method references targeting subjectless search reads, low-level escapes, or {@code
-   * AccessScope::system}.
+   * AccessScope::system} or its record constructor.
    */
   public static BytecodeViolations scanBytecode(Path classesDir) throws IOException {
     Map<String, List<String>> nullCalls = new TreeMap<>();
@@ -202,7 +215,7 @@ public final class SearchAccessBoundaryRules {
     try (Stream<Path> paths = Files.walk(classesDir)) {
       for (Path classFile : paths.filter(p -> p.toString().endsWith(".class")).toList()) {
         try (InputStream in = Files.newInputStream(classFile)) {
-          scanClassBytes(in.readAllBytes(), nullCalls, methodRefs);
+          scanClassBytes(classesDir, in.readAllBytes(), nullCalls, methodRefs);
         }
       }
     }
@@ -213,7 +226,7 @@ public final class SearchAccessBoundaryRules {
   public static BytecodeViolations scanBytecode(byte[] classBytes) {
     Map<String, List<String>> nullCalls = new TreeMap<>();
     Map<String, List<String>> methodRefs = new TreeMap<>();
-    scanClassBytes(classBytes, nullCalls, methodRefs);
+    scanClassBytes(null, classBytes, nullCalls, methodRefs);
     return new BytecodeViolations(nullCalls, methodRefs);
   }
 
@@ -301,348 +314,187 @@ public final class SearchAccessBoundaryRules {
   }
 
   private static void scanClassBytes(
-      byte[] classBytes,
-      Map<String, List<String>> nullViolations,
-      Map<String, List<String>> methodRefViolations) {
-    ClassReader reader = new ClassReader(classBytes);
-    reader.accept(
-        new NullScopeArgClassVisitor(nullViolations, methodRefViolations), ClassReader.SKIP_FRAMES);
-  }
-
-  private static final class NullScopeArgClassVisitor extends ClassVisitor {
-    private final Map<String, List<String>> nullViolations;
-    private final Map<String, List<String>> methodRefViolations;
-    private String topLevelOwner;
-    private boolean skipClass;
-
-    private NullScopeArgClassVisitor(
-        Map<String, List<String>> nullViolations, Map<String, List<String>> methodRefViolations) {
-      super(Opcodes.ASM9);
-      this.nullViolations = nullViolations;
-      this.methodRefViolations = methodRefViolations;
-    }
-
-    @Override
-    public void visit(
-        int version,
-        int access,
-        String name,
-        String signature,
-        String superName,
-        String[] interfaces) {
-      String dotted = name.replace('/', '.');
-      int dollar = dotted.indexOf('$');
-      this.topLevelOwner = dollar >= 0 ? dotted.substring(0, dollar) : dotted;
-      this.skipClass =
-          topLevelOwner.startsWith(ES_ENGINE_PKG + ".")
-              || topLevelOwner.startsWith(OS_ENGINE_PKG + ".");
-    }
-
-    @Override
-    public MethodVisitor visitMethod(
-        int access, String name, String descriptor, String signature, String[] exceptions) {
-      return skipClass
-          ? null
-          : new NullScopeArgMethodVisitor(topLevelOwner, name, nullViolations, methodRefViolations);
+      Path classesDir,
+      byte[] bytes,
+      Map<String, List<String>> nullCalls,
+      Map<String, List<String>> methodRefs) {
+    ClassReader reader = new ClassReader(bytes);
+    String name = reader.getClassName().replace('/', '.');
+    if (!name.startsWith(ES_ENGINE_PKG + ".") && !name.startsWith(OS_ENGINE_PKG + ".")) {
+      ClassNode node = new ClassNode();
+      reader.accept(node, ClassReader.SKIP_FRAMES);
+      String owner = name.split("\\$", 2)[0];
+      List<String> nullArguments = new ArrayList<>();
+      List<String> references = new ArrayList<>();
+      for (MethodNode method : node.methods) {
+        scanMethod(classesDir, node.name, method, nullArguments, references);
+      }
+      if (!nullArguments.isEmpty()) {
+        nullCalls.computeIfAbsent(owner, k -> new ArrayList<>()).addAll(nullArguments);
+      }
+      if (!references.isEmpty()) {
+        methodRefs.computeIfAbsent(owner, k -> new ArrayList<>()).addAll(references);
+      }
     }
   }
 
-  /**
-   * Lightweight intra-block JVM operand stack / local tracker that flags {@code ACONST_NULL} (and
-   * null-assigned locals reloaded in the same basic block) passed into any {@link SubjectContext}
-   * or {@link AccessScope} parameter of a search read or scope factory call, plus {@code
-   * INVOKEDYNAMIC} method references to unscoped search reads, escapes, or {@code
-   * AccessScope::system}.
-   */
-  private static final class NullScopeArgMethodVisitor extends MethodVisitor {
-    private final String ownerClass;
-    private final String methodName;
-    private final Map<String, List<String>> violations;
-    private final Map<String, List<String>> methodRefViolations;
-    private final Deque<Boolean> stack = new ArrayDeque<>();
-    private final Map<Integer, Boolean> localIsNull = new HashMap<>();
-    private final Set<Label> branchTargets = new HashSet<>();
-    private int currentLine = -1;
+  private static void scanMethod(
+      Path classesDir,
+      String owner,
+      MethodNode method,
+      List<String> nullCalls,
+      List<String> methodRefs) {
+    Frame<BasicValue>[] frames = null;
+    int line = -1;
+    for (int i = 0; i < method.instructions.size(); i++) {
+      AbstractInsnNode instruction = method.instructions.get(i);
+      if (instruction instanceof LineNumberNode source) {
+        line = source.line;
+      } else if (instruction instanceof InvokeDynamicInsnNode dynamic) {
+        for (Object arg : dynamic.bsmArgs) {
+          if (arg instanceof Handle handle && isUnscopedMethodRef(classesDir, handle)) {
+            methodRefs.add(
+                method.name
+                    + ":"
+                    + line
+                    + " -> "
+                    + simpleName(handle.getOwner())
+                    + "::"
+                    + handle.getName());
+          }
+        }
+      } else if (instruction instanceof MethodInsnNode call && guardedCall(classesDir, call)) {
+        if (frames == null) {
+          frames = analyze(owner, method);
+        }
+        if (frames[i] != null) {
+          recordNullArguments(method.name, line, call, frames[i], nullCalls);
+        }
+      }
+    }
+  }
 
-    private NullScopeArgMethodVisitor(
-        String ownerClass,
-        String methodName,
-        Map<String, List<String>> violations,
-        Map<String, List<String>> methodRefViolations) {
+  private static boolean guardedCall(Path classesDir, MethodInsnNode call) {
+    return (READ_METHODS.contains(call.name)
+            || call.name.equals("forScope")
+            || call.name.equals("forUser")
+            || call.name.equals("aggregateScoped")
+            || call.name.equals("getEntityTypeCountsScoped")
+            || call.name.equals("buildDIChartScoped"))
+        && Arrays.stream(Type.getArgumentTypes(call.desc))
+            .anyMatch(SearchAccessBoundaryRules::isScopeParameter)
+        && isSearchOwner(classesDir, call.owner);
+  }
+
+  private static boolean isScopeParameter(Type type) {
+    return ACCESS_SCOPE_DESC.equals(type.getDescriptor())
+        || SUBJECT_CONTEXT_DESC.equals(type.getDescriptor());
+  }
+
+  private static String simpleName(String internalName) {
+    return internalName.substring(internalName.lastIndexOf('/') + 1);
+  }
+
+  private static boolean isUnscopedMethodRef(Path classesDir, Handle handle) {
+    String owner = handle.getOwner();
+    String name = handle.getName();
+    boolean system =
+        (ACCESS_SCOPE_INTERNAL.equals(owner) && "system".equals(name))
+            || (Type.getInternalName(AccessScope.System.class).equals(owner)
+                && handle.getTag() == Opcodes.H_NEWINVOKESPECIAL
+                && "<init>".equals(name));
+    boolean unscopedRead =
+        READ_METHODS.contains(name)
+            && Arrays.stream(Type.getArgumentTypes(handle.getDesc()))
+                .noneMatch(SearchAccessBoundaryRules::isScopeParameter);
+    return system
+        || ((ESCAPE_METHODS.contains(name) || unscopedRead)
+            && !SCOPED_CLIENT_INTERNAL.equals(owner)
+            && isSearchOwner(classesDir, owner));
+  }
+
+  private static boolean isSearchOwner(Path classesDir, String owner) {
+    boolean matches = owner != null && SEARCH_OWNER_INTERNAL_NAMES.contains(owner);
+    if (!matches && owner != null && !owner.startsWith("[") && !owner.startsWith("java/")) {
+      String fileName = owner + ".class";
+      Path file = classesDir == null ? null : classesDir.resolve(fileName);
+      try (InputStream bytes =
+          file != null && Files.isRegularFile(file)
+              ? Files.newInputStream(file)
+              : SearchAccessBoundaryRules.class.getClassLoader().getResourceAsStream(fileName)) {
+        if (bytes == null) {
+          throw new IllegalStateException("Missing search boundary dependency " + owner);
+        }
+        ClassReader type = new ClassReader(bytes);
+        matches =
+            isSearchOwner(classesDir, type.getSuperName())
+                || Arrays.stream(type.getInterfaces())
+                    .anyMatch(parent -> isSearchOwner(classesDir, parent));
+      } catch (IOException e) {
+        throw new UncheckedIOException("Cannot read search boundary dependency " + owner, e);
+      }
+    }
+    return matches;
+  }
+
+  private static Frame<BasicValue>[] analyze(String owner, MethodNode method) {
+    try {
+      return new Analyzer<>(new NullInterpreter()).analyze(owner, method);
+    } catch (AnalyzerException e) {
+      throw new IllegalStateException(
+          "Cannot analyze " + owner + "." + method.name + method.desc, e);
+    }
+  }
+
+  private static void recordNullArguments(
+      String method,
+      int line,
+      MethodInsnNode call,
+      Frame<BasicValue> frame,
+      List<String> nullCalls) {
+    Type[] args = Type.getArgumentTypes(call.desc);
+    int start = frame.getStackSize() - args.length;
+    for (int i = 0; i < args.length; i++) {
+      if (isScopeParameter(args[i]) && NullInterpreter.NULL.equals(frame.getStack(start + i))) {
+        nullCalls.add(
+            method
+                + ":"
+                + line
+                + " passes null "
+                + args[i].getClassName()
+                + " to "
+                + simpleName(call.owner)
+                + "."
+                + call.name);
+      }
+    }
+  }
+
+  private static final class NullInterpreter extends BasicInterpreter {
+    private static final BasicValue NULL = new BasicValue(BasicInterpreter.NULL_TYPE);
+
+    private NullInterpreter() {
       super(Opcodes.ASM9);
-      this.ownerClass = ownerClass;
-      this.methodName = methodName;
-      this.violations = violations;
-      this.methodRefViolations = methodRefViolations;
     }
 
     @Override
-    public void visitTryCatchBlock(Label start, Label end, Label handler, String type) {
-      branchTargets.add(handler);
+    public BasicValue newOperation(AbstractInsnNode insn) throws AnalyzerException {
+      return insn.getOpcode() == Opcodes.ACONST_NULL ? NULL : super.newOperation(insn);
     }
 
     @Override
-    public void visitLineNumber(int line, Label start) {
-      currentLine = line;
+    public BasicValue unaryOperation(AbstractInsnNode insn, BasicValue value)
+        throws AnalyzerException {
+      return insn.getOpcode() == Opcodes.CHECKCAST && NULL.equals(value)
+          ? NULL
+          : super.unaryOperation(insn, value);
     }
 
     @Override
-    public void visitLabel(Label label) {
-      if (branchTargets.contains(label)) {
-        stack.clear();
-        localIsNull.clear();
-      }
-    }
-
-    @Override
-    public void visitInsn(int opcode) {
-      if (opcode == Opcodes.ACONST_NULL) {
-        stack.push(Boolean.TRUE);
-      } else if (opcode == Opcodes.DUP) {
-        stack.push(stack.isEmpty() ? Boolean.FALSE : stack.peek());
-      } else if (opcode == Opcodes.POP) {
-        popSafe();
-      } else if (opcode == Opcodes.POP2) {
-        popSafe();
-        popSafe();
-      } else if (opcode == Opcodes.SWAP) {
-        Boolean top = popSafe();
-        Boolean second = popSafe();
-        stack.push(top);
-        stack.push(second);
-      } else if (opcode >= Opcodes.ICONST_M1 && opcode <= Opcodes.DCONST_1) {
-        stack.push(Boolean.FALSE);
-      } else if (opcode >= Opcodes.IALOAD && opcode <= Opcodes.SALOAD) {
-        popSafe();
-        popSafe();
-        stack.push(Boolean.FALSE);
-      } else if (opcode >= Opcodes.IASTORE && opcode <= Opcodes.SASTORE) {
-        popSafe();
-        popSafe();
-        popSafe();
-      } else if (opcode >= Opcodes.IADD && opcode <= Opcodes.LXOR
-          || opcode >= Opcodes.LCMP && opcode <= Opcodes.DCMPG) {
-        popSafe();
-        popSafe();
-        stack.push(Boolean.FALSE);
-      } else if (opcode == Opcodes.ARRAYLENGTH
-          || (opcode >= Opcodes.INEG && opcode <= Opcodes.DNEG)
-          || (opcode >= Opcodes.I2L && opcode <= Opcodes.I2S)) {
-        popSafe();
-        stack.push(Boolean.FALSE);
-      } else if (opcode == Opcodes.MONITORENTER
-          || opcode == Opcodes.MONITOREXIT
-          || opcode == Opcodes.ATHROW
-          || (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN)) {
-        stack.clear();
-      } else if (opcode == Opcodes.DUP_X1 || opcode == Opcodes.DUP_X2 || opcode == Opcodes.DUP2) {
-        stack.clear();
-      }
-    }
-
-    @Override
-    public void visitIntInsn(int opcode, int operand) {
-      if (opcode == Opcodes.NEWARRAY) {
-        popSafe();
-      }
-      stack.push(Boolean.FALSE);
-    }
-
-    @Override
-    public void visitVarInsn(int opcode, int varIndex) {
-      if (opcode == Opcodes.ALOAD) {
-        stack.push(localIsNull.getOrDefault(varIndex, Boolean.FALSE));
-      } else if (opcode == Opcodes.ASTORE) {
-        localIsNull.put(varIndex, popSafe());
-      } else if (opcode >= Opcodes.ILOAD && opcode <= Opcodes.DLOAD) {
-        stack.push(Boolean.FALSE);
-      } else if (opcode >= Opcodes.ISTORE && opcode <= Opcodes.DSTORE) {
-        popSafe();
-        localIsNull.put(varIndex, Boolean.FALSE);
-      }
-    }
-
-    @Override
-    public void visitTypeInsn(int opcode, String type) {
-      if (opcode == Opcodes.NEW) {
-        stack.push(Boolean.FALSE);
-      } else if (opcode == Opcodes.ANEWARRAY || opcode == Opcodes.INSTANCEOF) {
-        popSafe();
-        stack.push(Boolean.FALSE);
-      }
-      // CHECKCAST preserves nullability of the top stack reference.
-    }
-
-    @Override
-    public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
-      if (opcode == Opcodes.GETSTATIC) {
-        stack.push(Boolean.FALSE);
-      } else if (opcode == Opcodes.PUTSTATIC) {
-        popSafe();
-      } else if (opcode == Opcodes.GETFIELD) {
-        popSafe();
-        stack.push(Boolean.FALSE);
-      } else if (opcode == Opcodes.PUTFIELD) {
-        popSafe();
-        popSafe();
-      }
-    }
-
-    @Override
-    public void visitLdcInsn(Object value) {
-      stack.push(Boolean.FALSE);
-    }
-
-    @Override
-    public void visitMultiANewArrayInsn(String descriptor, int numDimensions) {
-      for (int i = 0; i < numDimensions; i++) {
-        popSafe();
-      }
-      stack.push(Boolean.FALSE);
-    }
-
-    @Override
-    public void visitJumpInsn(int opcode, Label label) {
-      branchTargets.add(label);
-      if (opcode == Opcodes.IFEQ
-          || opcode == Opcodes.IFNE
-          || opcode == Opcodes.IFLT
-          || opcode == Opcodes.IFGE
-          || opcode == Opcodes.IFGT
-          || opcode == Opcodes.IFLE
-          || opcode == Opcodes.IFNULL
-          || opcode == Opcodes.IFNONNULL) {
-        popSafe();
-      } else if (opcode >= Opcodes.IF_ICMPEQ && opcode <= Opcodes.IF_ACMPNE) {
-        popSafe();
-        popSafe();
-      } else {
-        stack.clear();
-      }
-    }
-
-    @Override
-    public void visitTableSwitchInsn(int min, int max, Label dflt, Label... labels) {
-      branchTargets.add(dflt);
-      for (Label label : labels) {
-        branchTargets.add(label);
-      }
-      stack.clear();
-    }
-
-    @Override
-    public void visitLookupSwitchInsn(Label dflt, int[] keys, Label[] labels) {
-      branchTargets.add(dflt);
-      for (Label label : labels) {
-        branchTargets.add(label);
-      }
-      stack.clear();
-    }
-
-    @Override
-    public void visitInvokeDynamicInsn(
-        String name,
-        String descriptor,
-        Handle bootstrapMethodHandle,
-        Object... bootstrapMethodArguments) {
-      for (Object arg : bootstrapMethodArguments) {
-        if (arg instanceof Handle handle && isUnscopedMethodRefHandle(handle)) {
-          String targetOwner = handle.getOwner();
-          methodRefViolations
-              .computeIfAbsent(ownerClass, k -> new ArrayList<>())
-              .add(
-                  methodName
-                      + ":"
-                      + currentLine
-                      + " -> "
-                      + targetOwner.substring(targetOwner.lastIndexOf('/') + 1)
-                      + "::"
-                      + handle.getName());
-        }
-      }
-      Type[] args = Type.getArgumentTypes(descriptor);
-      for (int i = 0; i < args.length; i++) {
-        popSafe();
-      }
-      if (Type.getReturnType(descriptor).getSort() != Type.VOID) {
-        stack.push(Boolean.FALSE);
-      }
-    }
-
-    private boolean isUnscopedMethodRefHandle(Handle handle) {
-      String owner = handle.getOwner();
-      String targetName = handle.getName();
-      boolean forbidden = false;
-      if (ACCESS_SCOPE_INTERNAL.equals(owner) && "system".equals(targetName)) {
-        forbidden = true;
-      } else if (SEARCH_OWNER_INTERNAL_NAMES.contains(owner)
-          && !SCOPED_CLIENT_INTERNAL.equals(owner)
-          && !ACCESS_SCOPE_INTERNAL.equals(owner)) {
-        if (ESCAPE_METHODS.contains(targetName)) {
-          forbidden = true;
-        } else if (READ_METHODS.contains(targetName)) {
-          boolean hasScopeOrSubject = false;
-          for (Type param : Type.getArgumentTypes(handle.getDesc())) {
-            String desc = param.getDescriptor();
-            if (SUBJECT_CONTEXT_DESC.equals(desc) || ACCESS_SCOPE_DESC.equals(desc)) {
-              hasScopeOrSubject = true;
-            }
-          }
-          forbidden = !hasScopeOrSubject;
-        }
-      }
-      return forbidden;
-    }
-
-    @Override
-    public void visitMethodInsn(
-        int opcode, String owner, String name, String descriptor, boolean isInterface) {
-      Type[] argTypes = Type.getArgumentTypes(descriptor);
-      boolean[] argIsNull = new boolean[argTypes.length];
-      for (int i = argTypes.length - 1; i >= 0; i--) {
-        argIsNull[i] = Boolean.TRUE.equals(popSafe());
-      }
-      if (opcode != Opcodes.INVOKESTATIC) {
-        popSafe();
-      }
-
-      if (SEARCH_OWNER_INTERNAL_NAMES.contains(owner) && isGuardedNullArgTarget(name)) {
-        for (int i = 0; i < argTypes.length; i++) {
-          String argDesc = argTypes[i].getDescriptor();
-          if (argIsNull[i]
-              && (SUBJECT_CONTEXT_DESC.equals(argDesc) || ACCESS_SCOPE_DESC.equals(argDesc))) {
-            violations
-                .computeIfAbsent(ownerClass, k -> new ArrayList<>())
-                .add(
-                    methodName
-                        + ":"
-                        + currentLine
-                        + " passes null "
-                        + argTypes[i].getClassName()
-                        + " to "
-                        + owner.substring(owner.lastIndexOf('/') + 1)
-                        + "."
-                        + name);
-          }
-        }
-      }
-
-      if (Type.getReturnType(descriptor).getSort() != Type.VOID) {
-        stack.push(Boolean.FALSE);
-      }
-    }
-
-    private boolean isGuardedNullArgTarget(String targetMethod) {
-      return READ_METHODS.contains(targetMethod)
-          || "forScope".equals(targetMethod)
-          || "forUser".equals(targetMethod)
-          || "aggregateScoped".equals(targetMethod)
-          || "getEntityTypeCountsScoped".equals(targetMethod)
-          || "buildDIChartScoped".equals(targetMethod);
-    }
-
-    private Boolean popSafe() {
-      return stack.isEmpty() ? Boolean.FALSE : stack.pop();
+    public BasicValue merge(BasicValue left, BasicValue right) {
+      return left.isReference() && right.isReference() && !left.equals(right)
+          ? BasicValue.REFERENCE_VALUE
+          : super.merge(left, right);
     }
   }
 }
