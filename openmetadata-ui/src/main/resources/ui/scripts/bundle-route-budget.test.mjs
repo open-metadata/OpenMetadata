@@ -1,0 +1,180 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  checkBannedReach,
+  checkRouteBudgets,
+  importChain,
+  routeCost,
+} from './bundle-route-budget.mjs';
+
+const EDITOR = 'node_modules/@tiptap/core/dist/index.js';
+const EDITOR_DEP = 'node_modules/@tiptap/core/dist/schema.js';
+
+// entry.js → shell.js is the startup bundle. Both pages import the shell; the
+// article page also imports the editor chunk, through a barrel.
+const graph = {
+  bootFiles: ['assets/entry.js', 'assets/shell.js'],
+  pages: [
+    { module: 'src/pages/ArticlePage.tsx', file: 'assets/article.js' },
+    { module: 'src/pages/UserPage.tsx', file: 'assets/user.js' },
+  ],
+  chunks: {
+    'assets/entry.js': {
+      bytes: 1000,
+      imports: ['assets/shell.js'],
+      modules: ['index.html'],
+    },
+    'assets/shell.js': { bytes: 500, imports: [], modules: ['src/App.tsx'] },
+    'assets/article.js': {
+      bytes: 100,
+      imports: ['assets/shell.js', 'assets/editor.js'],
+      modules: ['src/pages/ArticlePage.tsx', 'src/components/index.ts'],
+    },
+    'assets/editor.js': {
+      bytes: 3000,
+      imports: [],
+      modules: ['src/components/Editor.tsx', EDITOR, EDITOR_DEP],
+    },
+    'assets/user.js': {
+      bytes: 50,
+      imports: ['assets/shell.js'],
+      modules: ['src/pages/UserPage.tsx'],
+    },
+  },
+  modules: {
+    'src/pages/ArticlePage.tsx': ['src/App.tsx', 'src/components/index.ts'],
+    'src/components/index.ts': ['src/components/Editor.tsx'],
+    'src/components/Editor.tsx': [EDITOR],
+    [EDITOR]: [EDITOR_DEP],
+    'src/pages/UserPage.tsx': ['src/App.tsx'],
+  },
+};
+
+// The user page starts importing the article page's barrel.
+const regressed = {
+  ...graph,
+  chunks: {
+    ...graph.chunks,
+    'assets/user.js': {
+      ...graph.chunks['assets/user.js'],
+      imports: ['assets/shell.js', 'assets/editor.js'],
+    },
+  },
+  modules: {
+    ...graph.modules,
+    'src/pages/UserPage.tsx': ['src/App.tsx', 'src/components/index.ts'],
+  },
+};
+
+const EDITOR_RULE = {
+  editor: {
+    match: 'node_modules/@tiptap/',
+    allowed: ['src/pages/ArticlePage.tsx'],
+  },
+};
+
+test('a route costs its static chunk closure minus the startup bundle', () => {
+  assert.deepEqual(routeCost(graph, 'assets/article.js'), {
+    files: ['assets/article.js', 'assets/editor.js'],
+    bytes: 3100,
+  });
+  assert.deepEqual(routeCost(graph, 'assets/user.js'), {
+    files: ['assets/user.js'],
+    bytes: 50,
+  });
+});
+
+test('the import chain is the shortest static path, or undefined', () => {
+  const modules = {
+    a: ['b', 'c'],
+    b: ['d'],
+    d: ['target'],
+    c: ['target'],
+  };
+
+  assert.deepEqual(
+    importChain(modules, 'a', (id) => id === 'target'),
+    ['a', 'c', 'target']
+  );
+  assert.equal(
+    importChain(modules, 'b', (id) => id === 'c'),
+    undefined
+  );
+});
+
+test('a route within its budget passes and is reported', () => {
+  const { report, failures } = checkRouteBudgets(graph, {
+    'src/pages/UserPage.tsx': 50,
+  });
+
+  assert.deepEqual(failures, []);
+  assert.match(report[0], /UserPage.tsx: 1 chunks, 50 bytes .* \(budget 50\)/);
+});
+
+test('a route over budget names the chunk and the chain that pulled it in', () => {
+  const { failures } = checkRouteBudgets(regressed, {
+    'src/pages/UserPage.tsx': 50,
+    'src/pages/GonePage.tsx': 1,
+  });
+
+  assert.equal(failures.length, 2);
+  assert.match(failures[0], /UserPage.tsx loads 3050 bytes .*maximum 50/);
+  assert.match(
+    failures[0],
+    /assets\/editor.js \(3 KiB\), via\n\s+src\/pages\/UserPage.tsx\n\s+→ src\/components\/index.ts\n\s+→ src\/components\/Editor.tsx$/m
+  );
+  assert.match(failures[1], /GonePage.tsx is no longer a lazy page chunk/);
+});
+
+test('an allowlisted page may reach a banned library', () => {
+  assert.deepEqual(checkBannedReach(graph, EDITOR_RULE), []);
+});
+
+test('any other page reaching it fails with the chain, collapsed per package', () => {
+  const failures = checkBannedReach(regressed, EDITOR_RULE);
+
+  assert.equal(failures.length, 1);
+  assert.match(
+    failures[0],
+    /^src\/pages\/UserPage.tsx statically loads editor/
+  );
+  assert.ok(
+    failures[0].endsWith(
+      'src/pages/UserPage.tsx\n      → src/components/index.ts\n      → src/components/Editor.tsx\n      → @tiptap/core'
+    ),
+    failures[0]
+  );
+});
+
+test('an allowlist entry that no longer reaches the library fails', () => {
+  const failures = checkBannedReach(graph, {
+    editor: {
+      match: 'node_modules/@tiptap/',
+      allowed: ['src/pages/ArticlePage.tsx', 'src/pages/UserPage.tsx'],
+    },
+  });
+
+  assert.deepEqual(failures, [
+    'src/pages/UserPage.tsx no longer statically loads editor; remove it from that allowlist so it cannot come back unnoticed',
+  ]);
+});
+
+test('a banned library in the startup bundle fails once, for the bundle', () => {
+  const failures = checkBannedReach(graph, {
+    app: { match: 'src/App.tsx', allowed: [] },
+  });
+
+  assert.deepEqual(failures, ['app (src/App.tsx) is in the startup bundle']);
+});
