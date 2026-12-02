@@ -1,7 +1,7 @@
 # CLI E2E v2
 
 Real source → `metadata` subprocess → real OpenMetadata sink/server → persisted SDK observations.
-MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), and Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)). Dashboard authoring is design-validated only; this suite does not ship live Metabase coverage.
+MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), and dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)). Dashboard authoring is design-validated only; this suite does not ship live Metabase coverage.
 
 | Connector | Source ownership | v1 path it replaces |
 |---|---|---|
@@ -12,6 +12,7 @@ MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is th
 | `snowflake` | fresh schema per test in one real Snowflake database | `cli_e2e/test_cli_snowflake.py` |
 | `mssql` | disposable testcontainers SQL Server + restricted login, one owned database, fresh schema per test | `cli_e2e/test_cli_mssql.py` |
 | `redshift` | fresh schema per test in one database of a shared real cluster | `cli_e2e/test_cli_redshift.py` |
+| `dbt_redshift` | fresh Redshift schema per test, dbt artifacts rendered for it, owned users and tag classification | `cli_e2e/test_cli_dbt_redshift.py` |
 
 ## Run
 
@@ -70,6 +71,8 @@ cli_e2e_v2/
   snowflake/           owned schemas in one Snowflake database, bigquery/ layout plus test_features.py
   mssql/               owned SQL Server database and one schema per test, same layout as postgres/
   redshift/            owned schemas in one database of a shared Redshift cluster, same layout as mssql/
+  features/dbt/        dbt artifact rendering, dbt invocation, data-model/test-case/lineage checks
+  dbt_redshift/        owned Redshift schema plus a committed dbt project and its artifact templates
   meta/                offline runtime and framework behavior tests
   server.py            explicit OM configuration and authentication
   conftest.py          shared fixtures and thin pytest hooks
@@ -518,3 +521,80 @@ Fixed while migrating, each found by a strict assertion here:
 `Run Redshift CLI E2E v2 tests` step, which receives the v1 job's existing `E2E_REDSHIFT_*` secrets and
 no others, with four workers. Remove the v1 Redshift test and its `ci-nightly.yml` default connector
 entry only after this suite has passed for the agreed stability window.
+
+## dbt on Redshift
+
+v1 ingested a hand-loaded `dbt_cli_e2e` schema and read the manifest, catalog and run results of a
+dbt project someone had run against it from three HTTP URLs kept as CI secrets. `dbt_redshift/`
+owns all of it instead. Each test creates an `e2e_rs_<uuid>` schema with the project's two raw
+tables (through `redshift/`'s `fresh_redshift_source`, with its own baseline), two OpenMetadata
+users and a tag classification, all removed afterwards. It renders the committed artifact
+templates for those names and creates the four model relations from the rendered manifest's
+compiled SQL, so the warehouse holds exactly what the artifacts describe. The dbt workflow reads
+the rendered files through the `local` config source: no dbt secrets, no network fetch.
+
+```bash
+export E2E_REDSHIFT_HOST_PORT=... E2E_REDSHIFT_USERNAME=... E2E_REDSHIFT_PASSWORD=...
+export E2E_REDSHIFT_DB=dev
+python -m pytest ingestion/tests/cli_e2e_v2/dbt_redshift --e2e-contract-check -n 4 -v
+```
+
+**Why templates rather than running dbt.** The locked test environment has dbt-core (through
+collate-data-diff) but no Redshift adapter, and adding dbt-redshift to the shipped ingestion lock
+for a test is not worth its pins. Running dbt per test would also mean a `dbt build` and
+`dbt docs generate` against the shared cluster in every test (minutes each, measured), and the
+artifacts would change with whatever dbt version CI resolved. The templates are what one real
+`dbt build` and `dbt docs generate` (dbt-core 1.12, dbt-redshift 1.11, manifest v12) produced from
+`dbt_redshift/project/`, with the schema, database, owners and timestamps replaced by
+placeholders and the machine-specific parts (macros, docs blocks, run arguments, environment,
+absolute paths) dropped. After editing the
+project, refresh them with a dbt that has the Redshift adapter, installed apart from `env/`:
+
+```bash
+python -m ingestion.tests.cli_e2e_v2.dbt_redshift.regenerate --dbt /path/to/dbt
+```
+
+The offline `meta/test_dbt_redshift_cases.py` parses the rendered templates with the product's
+own loader and parser, and fails when a model's raw SQL no longer matches the project file.
+
+`orders.status` has an `accepted_values` test that fails on purpose (the fixture loads one
+returned order), so the run results carry a failure, not only passes.
+
+v1 → v2 mapping:
+
+| v1 behaviour | v2 contract |
+|---|---|
+| vanilla Redshift ingestion, status floors | prerequisite of every scenario; each must also leave the dbt step with zero warnings |
+| dbt ingestion, ≤ 10 warnings, ≥ 72 sink records | every scenario: zero errors and zero warnings, then exact persisted state |
+| data model has columns, `rawSql`, `sql`, upstream, description, owners, tags | `dbt.data-model` — all six relations: exact raw and compiled SQL, upstream FQNs, declared columns with type, position, description and tags, owners, tags, path, project |
+| table description set | `dbt.descriptions` (dbt fills empty ones and keeps a source comment), `dbt.descriptions.override` (`dbtUpdateDescriptions` replaces model comments, never a source's, never with an undeclared one) |
+| table owners set | `dbt.owners` — `meta.openmetadata.owner` on the marts, the catalog's relation owner everywhere else |
+| table tags set | `dbt.tags` — exact table and column tags, and exactly the two tags created in the classification |
+| six dbt `TestDefinition`s exist server-wide | `dbt.tests` — every test case on every relation: FQN, column link, definition, parameters, and the latest result (one `Failed`) |
+| lineage (skipped for Redshift: "Lineage not configured") | `dbt.lineage` — exact upstream tables of every relation, recorded as `DbtLineage`, plus column lineage parsed from compiled SQL |
+
+The v1 count of `TestDefinition`s is server-wide state other suites share, so it is replaced by the
+per-test-case assertions, which name the definition of each case. Data-model columns are the
+columns the project declares, not every catalog column, and carry `dataLength` 1 whatever the
+type; both are how the dbt parser has always built them and are not asserted beyond the declared set.
+
+Fixed while migrating, found by a strict assertion here: a column the project declares without a
+description reached the data model as an empty description, and from there the table column as
+`""` instead of no description. Empty dbt descriptions are now treated as none.
+
+**Reuse across dbt sources.** `features/dbt/` holds what does not depend on the warehouse or on
+where the artifacts come from: `artifacts.py` (render templates, create relations from compiled
+SQL, turn a real run into templates), `config.py` (the dbt workflow invocation) and `checks.py`
+(data model, descriptions, tags, owners, test cases and dbt lineage). Another warehouse needs
+its own project, templates and owned-source fixture; the compiled SQL is adapter-specific. The
+S3, GCS, Azure and HTTP config sources read the same files, so a suite for one of them uploads
+the rendered files and passes its own `dbtConfigSource`, which `dbt_invocation` would take
+instead of `artifacts.local_config()`. dbt Cloud (#8873) fetches the artifacts from the dbt Cloud
+API, so it cannot use the renderer at all, but its persisted state is the same and the
+invocation's options and every check in `checks.py` apply unchanged.
+
+**Wired into CI.** `dbt_redshift` is in `py-cli-e2e-tests-v2.yml`'s dispatch default and runs in its
+own `Run dbt Redshift CLI E2E v2 tests` step with four workers. It receives the same three
+`E2E_REDSHIFT_*` secrets as the Redshift v2 step and `E2E_REDSHIFT_DB: dev`; v1's
+`E2E_REDSHIFT_DBT_*_HTTP_FILE_PATH` secrets reach no v2 step. Remove the v1 dbt Redshift test,
+its configs and those three secrets only after this suite has passed for the agreed stability window.
