@@ -32,7 +32,6 @@ import io.kubernetes.client.openapi.models.V1CronJobSpec;
 import io.kubernetes.client.openapi.models.V1EnvVar;
 import io.kubernetes.client.openapi.models.V1EnvVarSource;
 import io.kubernetes.client.openapi.models.V1Job;
-import io.kubernetes.client.openapi.models.V1JobCondition;
 import io.kubernetes.client.openapi.models.V1JobList;
 import io.kubernetes.client.openapi.models.V1JobSpec;
 import io.kubernetes.client.openapi.models.V1JobTemplateSpec;
@@ -183,6 +182,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private static final String CONDITION_TRUE = "True";
   private static final Set<String> OMJOB_TERMINAL_PHASES = Set.of("Succeeded", "Failed");
   private static final String LABEL_SELECTOR_PARAM = "labelSelector";
+  private static final String PODS_PATH = "/api/v1/namespaces/%s/pods";
+  private static final String JOBS_PATH = "/apis/batch/v1/namespaces/%s/jobs";
+  private static final String CONFIG_MAP_KEY_REF = "configMapKeyRef";
   private static final String JOB_NAME_LABEL = "job-name";
   private static final String POD_PHASE_PENDING = "Pending";
 
@@ -1225,10 +1227,17 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
   private String fetchPodMetadataRaw(
       String selectorParam, String selectorValue, String acceptHeader) throws IOException {
+    return fetchRaw(PODS_PATH, selectorParam, selectorValue, acceptHeader);
+  }
+
+  /** Reads a namespaced list as JSON, so fields the bundled client cannot parse do not matter. */
+  private String fetchRaw(
+      String resourcePath, String selectorParam, String selectorValue, String acceptHeader)
+      throws IOException {
     ApiClient apiClient = coreApi.getApiClient();
     HttpUrl baseUrl =
         HttpUrl.parse(
-            apiClient.getBasePath() + "/api/v1/namespaces/" + k8sConfig.getNamespace() + "/pods");
+            apiClient.getBasePath() + String.format(resourcePath, k8sConfig.getNamespace()));
 
     if (baseUrl == null) {
       throw new IOException("Invalid Kubernetes API base URL: " + apiClient.getBasePath());
@@ -1240,7 +1249,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
     try (Response response = apiClient.getHttpClient().newCall(request).execute()) {
       if (!response.isSuccessful() || response.body() == null) {
-        throw new IOException("Unexpected response fetching pod metadata: " + response);
+        throw new IOException(
+            "Unexpected response fetching " + url.encodedPath() + ": " + response);
       }
       return response.body().string();
     }
@@ -2426,26 +2436,24 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
   /**
    * Deletes the ConfigMap earlier releases kept the config in. A run those releases started reads
-   * it each time one of its pods starts (a retry, an exit handler), so it stays while any run of
-   * the pipeline is unfinished, for the next deploy or the pipeline's deletion. Runs are listed
-   * only while the ConfigMap exists. A cleanup that fails is logged and never fails the deploy.
+   * it each time one of its pods starts (a retry, an exit handler), so it stays while an
+   * unfinished run of the pipeline references it, for the next deploy or the pipeline's deletion.
+   * Runs are listed only while the ConfigMap exists, and runs that cannot be read count as using
+   * it. A cleanup that fails is logged and never fails the deploy.
    */
   private void deleteEarlierReleaseConfigMap(IngestionPipeline pipeline) {
     String configMapName = buildKubernetesName(CONFIG_MAP_PREFIX, pipeline.getName());
     try {
       boolean exists = configMapExists(configMapName);
-      boolean inUse = exists && hasUnfinishedRun(sanitizeName(pipeline.getName()));
+      boolean inUse = exists && isReadByUnfinishedRun(pipeline, configMapName);
       if (inUse) {
-        LOG.info("Keeping ConfigMap {} until the pipeline's unfinished runs end", configMapName);
+        LOG.info("Keeping ConfigMap {} until the runs reading it end", configMapName);
       }
       if (exists && !inUse) {
         deleteConfigMapIfExists(configMapName);
       }
     } catch (ApiException e) {
       LOG.warn("Could not delete ConfigMap {}: {}", configMapName, parseK8sErrorMessage(e));
-    } catch (IllegalArgumentException e) {
-      // The bundled client cannot parse fields a newer cluster returns
-      LOG.warn("Could not check the runs using ConfigMap {}: {}", configMapName, e.getMessage());
     }
   }
 
@@ -2462,47 +2470,66 @@ public class K8sPipelineClient extends PipelineServiceClient {
     return exists;
   }
 
-  private boolean hasUnfinishedRun(String pipelineName) throws ApiException {
-    return useOMJobOperator ? hasUnfinishedOMJob(pipelineName) : hasUnfinishedJob(pipelineName);
+  private boolean isReadByUnfinishedRun(IngestionPipeline pipeline, String configMapName)
+      throws ApiException {
+    String pipelineLabel = LABEL_PIPELINE + "=" + sanitizeName(pipeline.getName());
+    boolean inUse = true;
+    try {
+      inUse =
+          useOMJobOperator
+              ? isReadByUnfinishedOMJob(pipelineLabel, configMapName)
+              : isReadByUnfinishedJob(pipelineLabel, configMapName);
+    } catch (IOException e) {
+      LOG.warn("Could not read the runs using ConfigMap {}: {}", configMapName, e.getMessage());
+    }
+    return inUse;
   }
 
-  private boolean hasUnfinishedJob(String pipelineName) throws ApiException {
-    V1JobList jobs =
-        batchApi
-            .listNamespacedJob(k8sConfig.getNamespace())
-            .labelSelector(LABEL_PIPELINE + "=" + pipelineName)
+  private boolean isReadByUnfinishedJob(String pipelineLabel, String configMapName)
+      throws IOException {
+    JsonNode jobs =
+        POD_SUMMARY_MAPPER
+            .readTree(fetchRaw(JOBS_PATH, LABEL_SELECTOR_PARAM, pipelineLabel, JSON_ACCEPT))
+            .path("items");
+    boolean inUse = false;
+    for (JsonNode job : jobs) {
+      inUse = inUse || (!isJobFinished(job) && readsConfigMap(job, configMapName));
+    }
+    return inUse;
+  }
+
+  private static boolean isJobFinished(JsonNode job) {
+    boolean finished = false;
+    for (JsonNode condition : job.path("status").path("conditions")) {
+      finished =
+          finished
+              || (JOB_FINISHED_CONDITIONS.contains(condition.path("type").asText())
+                  && CONDITION_TRUE.equals(condition.path("status").asText()));
+    }
+    return finished;
+  }
+
+  private boolean isReadByUnfinishedOMJob(String pipelineLabel, String configMapName)
+      throws ApiException {
+    Object omJobs =
+        customObjectsApi
+            .listNamespacedCustomObject(
+                OMJOB_GROUP, OMJOB_VERSION, k8sConfig.getNamespace(), OMJOB_PLURAL)
+            .labelSelector(pipelineLabel)
             .execute();
-    return jobs.getItems().stream().anyMatch(job -> !isJobFinished(job));
+    boolean inUse = false;
+    for (JsonNode omJob : POD_SUMMARY_MAPPER.valueToTree(omJobs).path("items")) {
+      String phase = omJob.path("status").path("phase").asText();
+      inUse =
+          inUse || (!OMJOB_TERMINAL_PHASES.contains(phase) && readsConfigMap(omJob, configMapName));
+    }
+    return inUse;
   }
 
-  private static boolean isJobFinished(V1Job job) {
-    List<V1JobCondition> conditions =
-        job.getStatus() == null ? null : job.getStatus().getConditions();
-    return conditions != null
-        && conditions.stream()
-            .anyMatch(
-                condition ->
-                    JOB_FINISHED_CONDITIONS.contains(condition.getType())
-                        && CONDITION_TRUE.equals(condition.getStatus()));
-  }
-
-  @SuppressWarnings("unchecked")
-  private boolean hasUnfinishedOMJob(String pipelineName) throws ApiException {
-    Map<String, Object> omJobs =
-        (Map<String, Object>)
-            customObjectsApi
-                .listNamespacedCustomObject(
-                    OMJOB_GROUP, OMJOB_VERSION, k8sConfig.getNamespace(), OMJOB_PLURAL)
-                .labelSelector(LABEL_PIPELINE + "=" + pipelineName)
-                .execute();
-    List<Map<String, Object>> items = (List<Map<String, Object>>) omJobs.get("items");
-    return items != null
-        && items.stream().anyMatch(item -> !OMJOB_TERMINAL_PHASES.contains(omJobPhase(item)));
-  }
-
-  private static String omJobPhase(Map<String, Object> omJob) {
-    Object status = omJob.get("status");
-    return status instanceof Map<?, ?> fields ? Objects.toString(fields.get("phase"), null) : null;
+  /** Whether any env var in the run's spec is read from the named ConfigMap. */
+  private static boolean readsConfigMap(JsonNode run, String configMapName) {
+    return run.path("spec").findValues(CONFIG_MAP_KEY_REF).stream()
+        .anyMatch(reference -> configMapName.equals(reference.path("name").asText()));
   }
 
   /**

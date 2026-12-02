@@ -49,7 +49,6 @@ import io.kubernetes.client.openapi.models.V1CronJob;
 import io.kubernetes.client.openapi.models.V1CronJobSpec;
 import io.kubernetes.client.openapi.models.V1EnvVar;
 import io.kubernetes.client.openapi.models.V1Job;
-import io.kubernetes.client.openapi.models.V1JobCondition;
 import io.kubernetes.client.openapi.models.V1JobList;
 import io.kubernetes.client.openapi.models.V1JobStatus;
 import io.kubernetes.client.openapi.models.V1ObjectMeta;
@@ -221,7 +220,7 @@ class K8sPipelineClientTest {
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
     stubPipelineSecretAndCronJobCreation();
     stubEarlierReleaseConfigMap();
-    stubPipelineJobs(List.of());
+    stubPodListFetchOnly(itemsJson());
     stubConfigMapDeletionNotFound();
 
     client.deployPipeline(pipeline, testService);
@@ -280,20 +279,14 @@ class K8sPipelineClientTest {
 
   /**
    * A run started by an earlier release reads the old ConfigMap each time one of its pods starts
-   * (a retry, an exit handler), so the deploy keeps it while any run of the pipeline is unfinished.
+   * (a retry, an exit handler), so the deploy keeps it while such a run is unfinished.
    */
   @Test
-  void testDeployKeepsTheEarlierReleaseConfigMapWhileARunIsUnfinished() throws Exception {
+  void testDeployKeepsTheEarlierReleaseConfigMapWhileARunReadingItIsUnfinished() throws Exception {
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
     stubPipelineSecretAndCronJobCreation();
     stubEarlierReleaseConfigMap();
-    V1Job finished =
-        new V1Job()
-            .status(
-                new V1JobStatus()
-                    .conditions(List.of(new V1JobCondition().type("Complete").status("True"))));
-    V1Job running = new V1Job().status(new V1JobStatus().active(1));
-    stubPipelineJobs(List.of(finished, running));
+    stubPodListFetchOnly(itemsJson(jobJson(true, true), jobJson(false, true)));
 
     PipelineServiceClientResponse response = client.deployPipeline(pipeline, testService);
 
@@ -301,17 +294,13 @@ class K8sPipelineClientTest {
     verify(coreApi, never()).deleteNamespacedConfigMap(any(), any());
   }
 
+  /** Finished runs, and runs that read the Secret, no longer need the old ConfigMap. */
   @Test
-  void testDeployDeletesTheEarlierReleaseConfigMapOnceEveryRunFinished() throws Exception {
+  void testDeployDeletesTheEarlierReleaseConfigMapOnceNoUnfinishedRunReadsIt() throws Exception {
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
     stubPipelineSecretAndCronJobCreation();
     stubEarlierReleaseConfigMap();
-    V1Job failed =
-        new V1Job()
-            .status(
-                new V1JobStatus()
-                    .conditions(List.of(new V1JobCondition().type("Failed").status("True"))));
-    stubPipelineJobs(List.of(failed));
+    stubPodListFetchOnly(itemsJson(jobJson(true, true), jobJson(false, false)));
     stubConfigMapDeletionNotFound();
 
     client.deployPipeline(pipeline, testService);
@@ -320,31 +309,35 @@ class K8sPipelineClientTest {
   }
 
   @Test
-  void testDeployWithOMJobOperatorKeepsTheEarlierReleaseConfigMapWhileAnOMJobIsUnfinished()
+  void testDeployWithOMJobOperatorKeepsTheEarlierReleaseConfigMapWhileAnOMJobReadsIt()
       throws Exception {
     K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
-    stubPipelineSecretCreation();
-    stubEarlierReleaseConfigMap();
-    when(customObjectsApi.deleteNamespacedCustomObject(
-            eq("pipelines.openmetadata.org"),
-            eq("v1"),
-            eq(NAMESPACE),
-            eq("cronomjobs"),
-            eq("om-cronomjob-test-pipeline")))
-        .thenReturn(deleteCustomObjectRequest);
-    when(deleteCustomObjectRequest.execute()).thenThrow(new ApiException(404, "Not found"));
+    stubOnDemandOMJobDeploy();
     stubPipelineOMJobs(
-        Map.of(
-            "items",
-            List.of(
-                Map.of("status", Map.of("phase", "Succeeded")),
-                Map.of("status", Map.of("phase", "ExitHandlerRunning")))));
+        Map.of("items", List.of(omJob("Succeeded", true), omJob("ExitHandlerRunning", true))));
 
     PipelineServiceClientResponse response = clientWithOMJob.deployPipeline(pipeline, testService);
 
     assertEquals(200, response.getCode());
     verify(coreApi, never()).deleteNamespacedConfigMap(any(), any());
+  }
+
+  @Test
+  void testDeployWithOMJobOperatorDeletesTheEarlierReleaseConfigMapOnceNoOMJobReadsIt()
+      throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    stubOnDemandOMJobDeploy();
+    stubPipelineOMJobs(
+        Map.of(
+            "items",
+            List.of(omJob("Succeeded", true), omJob("Failed", true), omJob("Running", false))));
+    stubConfigMapDeletionNotFound();
+
+    clientWithOMJob.deployPipeline(pipeline, testService);
+
+    verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
   }
 
   /** The cleanup is best effort: a deploy that wrote the Secret and CronJob succeeds. */
@@ -353,7 +346,7 @@ class K8sPipelineClientTest {
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
     stubPipelineSecretAndCronJobCreation();
     stubEarlierReleaseConfigMap();
-    stubPipelineJobs(List.of());
+    stubPodListFetchOnly(itemsJson());
     when(coreApi.deleteNamespacedConfigMap(any(), eq(NAMESPACE)))
         .thenReturn(deleteConfigMapRequest);
     when(deleteConfigMapRequest.execute()).thenThrow(new ApiException(403, "Forbidden"));
@@ -365,16 +358,13 @@ class K8sPipelineClientTest {
     verify(batchApi, never()).deleteNamespacedCronJob(any(), any());
   }
 
-  /** A newer cluster can return Job fields the bundled client cannot parse; the deploy stands. */
+  /** Runs that cannot be read might still read the old ConfigMap, so it stays; the deploy stands. */
   @Test
-  void testDeploySucceedsWhenTheRunsCannotBeParsed() throws Exception {
+  void testDeployKeepsTheEarlierReleaseConfigMapWhenTheRunsCannotBeRead() throws Exception {
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
     stubPipelineSecretAndCronJobCreation();
     stubEarlierReleaseConfigMap();
-    when(batchApi.listNamespacedJob(eq(NAMESPACE))).thenReturn(listJobRequest);
-    when(listJobRequest.labelSelector(any())).thenReturn(listJobRequest);
-    when(listJobRequest.execute())
-        .thenThrow(new IllegalArgumentException("The field `x` is not defined in the `V1Job`"));
+    stubRawListFailure();
 
     PipelineServiceClientResponse response = client.deployPipeline(pipeline, testService);
 
@@ -774,6 +764,80 @@ class K8sPipelineClientTest {
     assertEquals(200, response.getCode());
     verify(batchApi).deleteNamespacedJob(eq("om-job-test-pipeline-abc123"), eq(NAMESPACE));
     verify(coreApi, never()).deleteNamespacedSecret(any(), any());
+  }
+
+  /** A pod list that cannot be read might hide a Pending pod, so the Secret stays. */
+  @Test
+  void testKillIngestionKeepsTheRunSecretWhenItsPodsCannotBeRead() throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    V1Job activeJob =
+        new V1Job()
+            .metadata(new V1ObjectMeta().name("om-job-test-pipeline-abc123"))
+            .status(new V1JobStatus().active(1));
+    stubPipelineJobs(List.of(activeJob));
+    when(batchApi.deleteNamespacedJob(any(), eq(NAMESPACE))).thenReturn(deleteJobRequest);
+    when(deleteJobRequest.propagationPolicy(any())).thenReturn(deleteJobRequest);
+    when(deleteJobRequest.execute()).thenReturn(new V1Status());
+    stubRawListFailure();
+
+    PipelineServiceClientResponse response = client.killIngestion(pipeline);
+
+    assertEquals(200, response.getCode());
+    verify(coreApi, never()).deleteNamespacedSecret(any(), any());
+  }
+
+  /**
+   * A Job of test-pipeline as the API returns it: finished or not, with its config env read from
+   * the earlier release's ConfigMap or from the pipeline Secret.
+   */
+  private static ObjectNode jobJson(boolean finished, boolean readsEarlierConfigMap) {
+    ObjectMapper mapper = new ObjectMapper();
+    ObjectNode job = mapper.createObjectNode();
+    ArrayNode conditions = job.putObject("status").putArray("conditions");
+    if (finished) {
+      conditions.addObject().put("type", "Complete").put("status", "True");
+    }
+    job.putObject("spec")
+        .putObject("template")
+        .set("spec", podSpecReadingConfig(mapper, readsEarlierConfigMap));
+    return job;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> omJob(String phase, boolean readsEarlierConfigMap) {
+    ObjectMapper mapper = new ObjectMapper();
+    ObjectNode omJob = mapper.createObjectNode();
+    omJob.putObject("status").put("phase", phase);
+    omJob.putObject("spec").set("mainPodSpec", podSpecReadingConfig(mapper, readsEarlierConfigMap));
+    return mapper.convertValue(omJob, Map.class);
+  }
+
+  private static ObjectNode podSpecReadingConfig(
+      ObjectMapper mapper, boolean readsEarlierConfigMap) {
+    ObjectNode podSpec = mapper.createObjectNode();
+    ObjectNode valueFrom =
+        podSpec
+            .putArray("containers")
+            .addObject()
+            .putArray("env")
+            .addObject()
+            .put("name", "config")
+            .putObject("valueFrom");
+    valueFrom
+        .putObject(readsEarlierConfigMap ? "configMapKeyRef" : "secretKeyRef")
+        .put("name", readsEarlierConfigMap ? "om-config-test-pipeline" : "om-secret-test-pipeline")
+        .put("key", "config");
+    return podSpec;
+  }
+
+  private static String itemsJson(ObjectNode... items) {
+    ObjectMapper mapper = new ObjectMapper();
+    ObjectNode root = mapper.createObjectNode();
+    ArrayNode array = root.putArray("items");
+    for (ObjectNode item : items) {
+      array.add(item);
+    }
+    return root.toString();
   }
 
   private static String podPhasesJson(String... phases) {
@@ -2465,6 +2529,38 @@ class K8sPipelineClientTest {
     when(coreApi.deleteNamespacedConfigMap(any(), eq(NAMESPACE)))
         .thenReturn(deleteConfigMapRequest);
     when(deleteConfigMapRequest.execute()).thenThrow(new ApiException(404, "Not found"));
+  }
+
+  /** The API server answers a raw list request with an error. */
+  private void stubRawListFailure() throws IOException {
+    when(coreApi.getApiClient()).thenReturn(apiClient);
+    when(apiClient.getBasePath()).thenReturn(K8S_BASE_PATH);
+    when(apiClient.getHttpClient()).thenReturn(httpClient);
+    Call listCall = mock(Call.class);
+    when(listCall.execute())
+        .thenReturn(
+            new Response.Builder()
+                .request(new Request.Builder().url(K8S_BASE_PATH + "/apis").build())
+                .protocol(Protocol.HTTP_1_1)
+                .code(500)
+                .message("Internal Server Error")
+                .body(ResponseBody.create("{}", MediaType.get("application/json")))
+                .build());
+    when(httpClient.newCall(any(Request.class))).thenReturn(listCall);
+  }
+
+  /** Deploying an on-demand pipeline with the operator, over an earlier release's ConfigMap. */
+  private void stubOnDemandOMJobDeploy() throws ApiException {
+    stubPipelineSecretCreation();
+    stubEarlierReleaseConfigMap();
+    when(customObjectsApi.deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline")))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.execute()).thenThrow(new ApiException(404, "Not found"));
   }
 
   private void stubPipelineJobs(List<V1Job> jobs) throws ApiException {

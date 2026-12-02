@@ -11,8 +11,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.kubernetes.client.openapi.ApiClient;
+import io.kubernetes.client.openapi.ApiException;
+import io.kubernetes.client.openapi.apis.BatchV1Api;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
+import io.kubernetes.client.openapi.models.V1EnvVar;
+import io.kubernetes.client.openapi.models.V1Job;
+import io.kubernetes.client.openapi.models.V1Secret;
 import io.kubernetes.client.util.Config;
+import java.io.IOException;
 import java.io.StringReader;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -29,6 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.awaitility.Awaitility;
 import org.joda.time.DateTime;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -131,6 +139,7 @@ public class IngestionPipelineResourceIT
   private static final Logger LOG = LoggerFactory.getLogger(IngestionPipelineResourceIT.class);
   private static final Date START_DATE = new DateTime("2022-06-10T15:06:47+00:00").toDate();
   private static final String INGESTION_PIPELINES_PATH = "/v1/services/ingestionPipelines";
+  private static final String K8S_PIPELINE_NAMESPACE = "openmetadata-pipelines";
   private static final String PUT_BACK_DESCRIPTION = "Edited through a PUT of the masked body";
 
   // IngestionPipeline only supports owners,followers fields - no tags, no domain
@@ -367,16 +376,86 @@ public class IngestionPipelineResourceIT
   }
 
   private OpenMetadataWorkflowConfig deployedWorkflow(IngestionPipeline pipeline) throws Exception {
-    final var apiClient =
-        Config.fromConfig(new StringReader(TestSuiteBootstrap.getKubeConfigYaml()));
-    apiClient.setReadTimeout(30000);
     final var secret =
-        new CoreV1Api(apiClient)
-            .readNamespacedSecret("om-secret-" + pipeline.getName(), "openmetadata-pipelines")
+        new CoreV1Api(k8sApiClient())
+            .readNamespacedSecret("om-secret-" + pipeline.getName(), K8S_PIPELINE_NAMESPACE)
             .execute();
     return YAMLUtils.readValue(
         new String(secret.getData().get("config"), StandardCharsets.UTF_8),
         OpenMetadataWorkflowConfig.class);
+  }
+
+  private static ApiClient k8sApiClient() throws IOException {
+    final ApiClient apiClient =
+        Config.fromConfig(new StringReader(TestSuiteBootstrap.getKubeConfigYaml()));
+    apiClient.setReadTimeout(30000);
+    return apiClient;
+  }
+
+  /**
+   * A run's config reaches its pod from a Secret named after the run's Job and owned by it, so
+   * the Job spec holds no config and the cluster deletes the Secret with the Job.
+   * ADR:2026-12-02-kubernetes-pipeline-pods-read-their-config-from-a-secret
+   */
+  @Test
+  void triggeredRunReadsItsConfigFromASecretTheJobOwns(TestNamespace ns) throws Exception {
+    final IngestionPipeline pipeline =
+        createEntity(createMinimalRequest(ns).withName(ns.uniqueShortId()));
+    deployPipeline(SdkClients.adminClient(), pipeline);
+    final PipelineServiceClientResponse triggered =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                IngestionPipelineResource.COLLECTION_PATH + "trigger/" + pipeline.getId(),
+                null,
+                PipelineServiceClientResponse.class);
+    assertEquals(200, triggered.getCode());
+
+    final ApiClient apiClient = k8sApiClient();
+    final BatchV1Api batchApi = new BatchV1Api(apiClient);
+    final CoreV1Api coreApi = new CoreV1Api(apiClient);
+    final V1Job job =
+        batchApi
+            .listNamespacedJob(K8S_PIPELINE_NAMESPACE)
+            .labelSelector("app.kubernetes.io/pipeline=" + pipeline.getName())
+            .execute()
+            .getItems()
+            .getFirst();
+    final String jobName = job.getMetadata().getName();
+    final V1EnvVar config =
+        job.getSpec().getTemplate().getSpec().getContainers().getFirst().getEnv().stream()
+            .filter(envVar -> "config".equals(envVar.getName()))
+            .findFirst()
+            .orElseThrow();
+    assertNull(config.getValue());
+    assertEquals(jobName, config.getValueFrom().getSecretKeyRef().getName());
+
+    final V1Secret secret = coreApi.readNamespacedSecret(jobName, K8S_PIPELINE_NAMESPACE).execute();
+    assertTrue(
+        new String(secret.getData().get("config"), StandardCharsets.UTF_8)
+            .contains("securityConfig"));
+    assertEquals(
+        job.getMetadata().getUid(), secret.getMetadata().getOwnerReferences().getFirst().getUid());
+
+    batchApi
+        .deleteNamespacedJob(jobName, K8S_PIPELINE_NAMESPACE)
+        .propagationPolicy("Background")
+        .execute();
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(2))
+        .until(() -> isSecretGone(coreApi, jobName));
+  }
+
+  private static boolean isSecretGone(CoreV1Api coreApi, String name) {
+    boolean gone = false;
+    try {
+      coreApi.readNamespacedSecret(name, K8S_PIPELINE_NAMESPACE).execute();
+    } catch (ApiException e) {
+      gone = e.getCode() == 404;
+    }
+    return gone;
   }
 
   private record ServiceBindingScenario(

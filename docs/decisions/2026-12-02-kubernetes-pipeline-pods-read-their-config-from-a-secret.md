@@ -8,8 +8,9 @@
   `testAutomationAndApplicationJobsReadTheirConfigFromASecretTheJobOwns`,
   `testRunPipelineWithOMJobOperatorCreatesMainAndExitPods`,
   `testBuildCronOMJobReadsConfigFromThePipelineSecret`,
-  `testDeployKeepsTheEarlierReleaseConfigMapWhileARunIsUnfinished`,
-  `testKillIngestionDeletesActiveJobs`)
+  `testDeployKeepsTheEarlierReleaseConfigMapWhileARunReadingItIsUnfinished`,
+  `testKillIngestionDeletesActiveJobs`); on a K3s cluster,
+  `IngestionPipelineResourceIT#triggeredRunReadsItsConfigFromASecretTheJobOwns`
 - **Related:** ADR:2026-10-27-pod-labels-and-annotations-cover-every-spawned-resource
 
 ## Context
@@ -47,8 +48,8 @@ separately from the server.
 - A deploy deletes the `om-config-<pipeline>` ConfigMap left by earlier releases, after the Secret
   and the CronJob or CronOMJob are written, unless a Job or OMJob of the pipeline is unfinished: a
   run an earlier release started reads that ConfigMap each time one of its pods starts (a retry, an
-  exit handler). Runs are listed only while the ConfigMap exists. The cleanup never fails a
-  deploy. Running `deploy-pipelines` after `migrate`
+  exit handler). Only runs whose spec references that ConfigMap count, runs are listed only while
+  it exists, and runs that cannot be read count as using it. The cleanup never fails a deploy. Running `deploy-pipelines` after `migrate`
   therefore moves every pipeline over, except those with a run in flight, which the next deploy or
   the pipeline's deletion finishes.
 

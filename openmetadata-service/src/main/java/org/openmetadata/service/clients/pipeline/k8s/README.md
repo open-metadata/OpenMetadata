@@ -27,8 +27,8 @@ Deployment Flow (deployPipeline)
    - Else: create/update a native Kubernetes `CronJob`.
 4. If the pipeline has no schedule:
    - Ensure any existing CronJob/CronOMJob for that pipeline is deleted.
-5. If an earlier release left an `om-config-<pipelineName>` ConfigMap, delete it unless a Job or OMJob of the pipeline
-   is unfinished (a run an earlier release started still reads it). Best effort: never fails the deploy.
+5. If an earlier release left an `om-config-<pipelineName>` ConfigMap, delete it unless an unfinished Job or OMJob of
+   the pipeline still references it (a run an earlier release started). Best effort: never fails the deploy.
 6. On failure, rollback any newly-created resources (Secret, CronJob/CronOMJob).
 
 Secrets: role and usage
