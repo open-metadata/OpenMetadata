@@ -9,9 +9,11 @@
 from __future__ import annotations
 
 import base64
+import json
 
 import httpx
 import pytest
+
 from smartmetadata_ingestion.client.rest import RestClient, encode_login_password
 from smartmetadata_ingestion.config import AuthConfig, ServerConfig
 from smartmetadata_ingestion.errors import RestError
@@ -385,3 +387,110 @@ def test_lineage_reads_require_fqn_and_surface_404() -> None:
             client.get_query_by_name("")
         with pytest.raises(Exception, match="fqn is required"):
             client.get_stored_procedure_by_name("")
+
+
+def test_iter_search_paginates_with_search_after() -> None:
+    seen: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        seen.append(
+            {
+                "path": request.url.path,
+                "params": dict(params),
+                "search_after": params.get_list("search_after"),
+                "include_fields": params.get_list("include_source_fields"),
+            }
+        )
+        after = params.get_list("search_after")
+        if not after:
+            return httpx.Response(
+                200,
+                json={
+                    "hits": {
+                        "hits": [
+                            {
+                                "_source": {"fullyQualifiedName": "svc.db.public.v1"},
+                                "sort": ["svc.db.public.v1", "id-1"],
+                            }
+                        ]
+                    }
+                },
+            )
+        if after == ["svc.db.public.v1", "id-1"]:
+            return httpx.Response(
+                200,
+                json={
+                    "hits": {
+                        "hits": [
+                            {
+                                "_source": {"fullyQualifiedName": "svc.db.public.v2"},
+                                "sort": ["svc.db.public.v2", "id-2"],
+                            }
+                        ]
+                    }
+                },
+            )
+        return httpx.Response(200, json={"hits": {"hits": []}})
+
+    with RestClient(_jwt_server(), transport=httpx.MockTransport(handler)) as client:
+        hits = list(
+            client.iter_search(
+                "table_search_index",
+                '{"query": {"bool": {"must": []}}}',
+                include_fields=["schemaDefinition", "fullyQualifiedName"],
+                page_size=1,
+            )
+        )
+    assert [hit["_source"]["fullyQualifiedName"] for hit in hits] == [
+        "svc.db.public.v1",
+        "svc.db.public.v2",
+    ]
+    assert len(seen) == 3
+    first = seen[0]
+    assert first["path"].endswith("/v1/search/query")
+    assert first["params"]["q"] == "*"
+    assert first["params"]["index"] == "table_search_index"
+    assert first["params"]["deleted"] == "false"
+    assert first["params"]["size"] == "1"
+    assert first["params"]["sort_field"] == "fullyQualifiedName"
+    assert first["params"]["sort_order"] == "desc"
+    assert first["include_fields"] == ["schemaDefinition", "fullyQualifiedName"]
+    assert json.loads(first["params"]["query_filter"]) == {
+        "query": {"bool": {"must": []}}
+    }
+    assert seen[1]["search_after"] == ["svc.db.public.v1", "id-1"]
+    assert seen[2]["search_after"] == ["svc.db.public.v2", "id-2"]
+
+
+def test_iter_search_stops_on_empty_page() -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(200, json={"hits": {"hits": []}})
+
+    with RestClient(_jwt_server(), transport=httpx.MockTransport(handler)) as client:
+        assert list(client.iter_search("table_search_index", "{}")) == []
+    assert calls["n"] == 1
+
+
+def test_iter_search_refuses_stalled_cursor() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "hits": {
+                    "hits": [
+                        {
+                            "_source": {"fullyQualifiedName": "svc.db.public.v1"},
+                            "sort": ["svc.db.public.v1", None],
+                        }
+                    ]
+                }
+            },
+        )
+
+    with RestClient(_jwt_server(), transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(Exception, match="cannot page"):
+            list(client.iter_search("table_search_index", "{}"))

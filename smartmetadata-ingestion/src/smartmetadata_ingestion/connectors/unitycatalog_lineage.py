@@ -6,10 +6,9 @@
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
 
-"""Unity Catalog lineage source: view/query channels over the live
-catalog and the shared query-log base. The former
-``system.access.table_lineage`` read is replaced by the query-log
-channel (cleanup K-7)."""
+"""Unity Catalog lineage source: catalog-read view channel and the
+shared query-log base. The former ``system.access.table_lineage``
+read is replaced by the query-log channel (cleanup K-7)."""
 
 from __future__ import annotations
 
@@ -24,10 +23,6 @@ from smartmetadata_ingestion.connectors.unitycatalog_query_log import (
 from smartmetadata_ingestion.lineage.dialect import dialect_for_connection_type
 from smartmetadata_ingestion.lineage.query_filters import lineage_spec_for
 from smartmetadata_ingestion.lineage.source import LineageSource
-from smartmetadata_ingestion.lineage.view_lineage import (
-    MultiDatabaseViewEnumerator,
-    ViewEnumerator,
-)
 from smartmetadata_ingestion.usage.query_log import ConnectFactory, QueryLogSource
 
 
@@ -37,18 +32,13 @@ class UnityCatalogLineageSource(LineageSource):
         self,
         config: SourceConfig,
         *,
-        catalog: dbx.CatalogReader | None = None,
-        connect: ConnectFactory | None = None,
         query_log_connect: ConnectFactory | None = None,
     ) -> None:
-        self._catalog = catalog
-        self._connect = connect
         self._query_log_connect = query_log_connect
         super().__init__(
             config,
             engine_key="unitycatalog",
             dialect=dialect_for_connection_type("unitycatalog"),
-            view_enumerator_factory=self._build_view_enumerator,
             query_log_source_factory=self._build_query_log_source,
         )
 
@@ -57,13 +47,6 @@ class UnityCatalogLineageSource(LineageSource):
             self._config.connection or {},
             require_http_path=False,
         )
-
-    def _build_view_enumerator(self) -> ViewEnumerator:
-        catalog = self._catalog or dbx.CursorCatalogReader(
-            self._connect
-            or dbx.databricks_connect(self._config.connection or {})
-        )
-        return MultiDatabaseViewEnumerator(catalog)
 
     def _build_query_log_source(self) -> QueryLogSource:
         return QueryLogSource(

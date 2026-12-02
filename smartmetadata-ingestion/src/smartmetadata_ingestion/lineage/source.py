@@ -11,11 +11,12 @@
 ``LineageSource._iter`` runs view → stored-procedure → query →
 cross-database (design §3.7), each gated by its config toggle.
 Per-engine variation is DATA supplied by the connector subclasses:
-the view enumerator, the query-log wiring (spec + connect builder +
-engine provider, shared with usage), and the opt-in procedure
-provider. The channels themselves — parsing, binding, column
-lineage, incremental skips, override deletes — live in the shared
-channel modules, not in the connectors.
+the query-log wiring (spec + connect builder + engine provider,
+shared with usage) and the opt-in procedure provider. The view
+channel reads the catalog's own search index for every engine, so
+no connector supplies a view enumerator. The channels themselves —
+parsing, binding, column lineage, incremental skips, override
+deletes — live in the shared channel modules, not in the connectors.
 
 Chunking and threads follow the pin: items are grouped into chunks
 of 200 and processed with in-process threading (multiprocessing is
@@ -68,7 +69,7 @@ from smartmetadata_ingestion.lineage.query_lineage import (
     pairs_to_column_lineage,
 )
 from smartmetadata_ingestion.lineage.resolution import LineageBindingResolver
-from smartmetadata_ingestion.lineage.view_lineage import ViewEnumerator, ViewLineageChannel
+from smartmetadata_ingestion.lineage.view_lineage import CatalogViewEnumerator, ViewLineageChannel
 from smartmetadata_ingestion.naming import resolve_connection_defaults
 from smartmetadata_ingestion.records import (
     BindingContext,
@@ -179,12 +180,12 @@ class LineageSummary:
 class LineageSource:
     """Channel orchestration for one engine's lineage source.
 
-    Subclasses supply the engine's view enumerator, query-log
-    wiring, and (opt-in) procedure provider, plus the connection
-    test in :meth:`prepare`. The REST client arrives via
-    :meth:`bind_client` (the workflow injects its client) or the
-    constructor; producing without one fails loudly, since every
-    channel binds through REST.
+    Subclasses supply the engine's query-log wiring and (opt-in)
+    procedure provider, plus the connection test in :meth:`prepare`.
+    The view channel reads the catalog's search index for every
+    engine. The REST client arrives via :meth:`bind_client` (the
+    workflow injects its client) or the constructor; producing
+    without one fails loudly, since every channel binds through REST.
     """
 
     def __init__(
@@ -194,8 +195,6 @@ class LineageSource:
         engine_key: str,
         dialect: Dialect,
         client: RestClient | None = None,
-        view_enumerator: ViewEnumerator | None = None,
-        view_enumerator_factory: Callable[[], ViewEnumerator] | None = None,
         query_log_source: QueryLogSource | None = None,
         query_log_source_factory: Callable[[], QueryLogSource] | None = None,
         procedure_provider: ProcedureProvider | None = None,
@@ -205,8 +204,6 @@ class LineageSource:
         self._engine_key = engine_key.strip().lower()
         self._dialect = dialect
         self._client = client
-        self._view_enumerator = view_enumerator
-        self._view_enumerator_factory = view_enumerator_factory
         self._query_log_source = query_log_source
         self._query_log_source_factory = query_log_source_factory
         self._procedure_provider = procedure_provider
@@ -351,7 +348,7 @@ class LineageSource:
         processor: QueryLineageProcessor,
     ) -> Iterator[WorkflowRecord]:
         config = self._config
-        enumerator = self._view_enumerator or self._build_view_enumerator()
+        enumerator = CatalogViewEnumerator(client, service_name=config.service_name)
         channel = ViewLineageChannel(
             processor,
             resolver,
@@ -388,13 +385,6 @@ class LineageSource:
             for hop in hops:
                 self._graph.add(hop)
             yield from records
-
-    def _build_view_enumerator(self) -> ViewEnumerator:
-        if self._view_enumerator_factory is None:
-            raise WorkflowError(
-                f"lineage source {self._engine_key} has no view enumerator"
-            )
-        return self._view_enumerator_factory()
 
     def _produce_procedure_channel(
         self,

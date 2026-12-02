@@ -64,3 +64,42 @@ def parent_fqn(fqn: str) -> str:
     if len(parts) < 2:
         raise ValueError(f"fqn {fqn!r} has no parent")
     return ".".join(parts[:-1])
+
+
+def split_fqn(fqn: str) -> list[str]:
+    """Quote-aware split of a dotted FQN into its parts, unquoted.
+
+    Same scan as ``parent_fqn`` (a dot splits only outside double
+    quotes; ``\\"`` inside quotes is an escaped quote), but the
+    returned parts are the raw names — a quoted segment
+    ``"weird.name"`` comes back as ``weird.name`` — so callers can
+    rebuild with ``build_fqn``. An empty FQN has no parts and raises,
+    like ``quote_name`` on an empty part.
+    """
+    if not fqn:
+        raise ValueError("fqn must not be empty")
+    parts: list[str] = []
+    current: list[str] = []
+    quoted = False
+    index = 0
+    while index < len(fqn):
+        char = fqn[index]
+        if quoted and char == "\\" and index + 1 < len(fqn):
+            current.append(fqn[index + 1])
+            index += 2
+            continue
+        if char == '"':
+            quoted = not quoted
+            index += 1
+            continue
+        if char == "." and not quoted:
+            parts.append("".join(current))
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    if quoted:
+        raise ValueError(f"unbalanced quotes in fqn {fqn!r}")
+    parts.append("".join(current))
+    return parts

@@ -43,6 +43,7 @@ LINEAGE_PATH = "/v1/lineage"
 USAGE_PATH = "/v1/usage"
 QUERIES_PATH = "/v1/queries"
 QUERY_COST_RECORD_PATH = "/v1/queryCostRecord"
+SEARCH_PATH = "/v1/search/query"
 USERS_PATH = "/v1/users"
 ENTITY_PROFILES_PATH = "/v1/entity/profiles"
 TEST_CASE_RESULTS_PATH = "/v1/dataQuality/testCases/testCaseResults"
@@ -613,6 +614,78 @@ class RestClient:
         path = f"{STORED_PROCEDURES_PATH}/name/{encode_path_segment(str(fqn).strip())}"
         params = {"fields": fields} if fields else None
         return self._as_object(self.request("GET", path, params=params))
+
+    def iter_search(
+        self,
+        index: str,
+        query_filter: str,
+        *,
+        include_fields: list[str] | None = None,
+        page_size: int = 100,
+        sort_field: str = "fullyQualifiedName",
+        sort_order: str = "desc",
+    ) -> Iterator[dict[str, Any]]:
+        """GET /v1/search/query pages, walked with the search_after cursor.
+
+        The REST form of pin's ``OpenMetadata._paginate_es_internal``
+        (``ingestion/src/metadata/ingestion/ometa/mixins/es_mixin.py:517``):
+        same URL shape (``q=*``, ``size``, ``deleted=false``,
+        ``query_filter``, ``index``, ``include_source_fields``,
+        ``sort_field``/``sort_order``, ``search_after``), same page
+        size default (100), same cursor taken from the last hit's
+        ``sort`` array.
+
+        One deliberate deviation: a page that fails raises instead of
+        being tolerated — pin allows three bad pages and then stops,
+        which would silently truncate the enumeration and drop
+        lineage; here a failed page fails the run. The stall guard is
+        pin's: an index that cannot sort on its id tiebreaker (last
+        sort value null) or a cursor that does not advance raises
+        instead of looping over the same page forever.
+        """
+        if page_size < 1:
+            raise WorkflowError("search page size must be >= 1")
+        after: list[str] = []
+        while True:
+            params: dict[str, Any] = {
+                "q": "*",
+                "size": page_size,
+                "deleted": "false",
+                "query_filter": query_filter,
+                "index": index,
+                "sort_field": sort_field,
+                "sort_order": sort_order,
+            }
+            if include_fields:
+                params["include_source_fields"] = list(include_fields)
+            if after:
+                params["search_after"] = list(after)
+            page = self.request("GET", SEARCH_PATH, params=params)
+            if not isinstance(page, dict):
+                raise RestError("search response was not a JSON object")
+            hits = (page.get("hits") or {}).get("hits") or []
+            if not hits:
+                return
+            for hit in hits:
+                if isinstance(hit, dict):
+                    yield hit
+            last_hit = hits[-1] if isinstance(hits[-1], dict) else None
+            sort = last_hit.get("sort") if last_hit else None
+            if not sort:
+                return
+            if sort[-1] is None:
+                raise WorkflowError(
+                    f"search cursor for index {index} cannot page: the index "
+                    "cannot sort on the id tiebreaker. Reindex it."
+                )
+            next_after = [str(value) for value in sort]
+            if next_after == after:
+                raise WorkflowError(
+                    f"search cursor for index {index} did not advance; "
+                    "refusing to loop over the same page"
+                )
+            after = next_after
+
     # --- Owner resolution (capability batch 1: C-8) -----------------------
     # Team lookup for owner resolution (the user lookup lives with the
     # query methods above — one definition only, no duplicates).

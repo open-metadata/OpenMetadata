@@ -8,11 +8,13 @@
 
 """View lineage channel (design §3.7 channel 1).
 
-View definitions come from the fork's existing live-catalog channel
-(D-C5: keep the channel, replace the regex with the parser, add the
-pin's filter-pattern + incremental handling — no ES client). Each
-enumerated view is parsed with the cascade, its sources resolve
-against catalog entities, and its edges carry column lineage.
+View definitions come from the catalog's own search index — the REST
+form of pin's ``OpenMetadata.yield_es_view_def`` (``es_mixin.py:667``):
+the same service + table-type + deleted + ``schemaDefinition`` filter
+over ``table_search_index``, paged with the same search_after cursor,
+through ``RestClient.iter_search`` (which mirrors pin's
+``_paginate_es_internal``). Nothing here reads the live database;
+the previous live-catalog enumerators were deleted with this change.
 
 Two behaviors need REST reads, both in this channel:
 
@@ -39,14 +41,15 @@ an edge — edges carry the original definition.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any
 
 from smartmetadata_ingestion.client.rest import RestClient
 from smartmetadata_ingestion.errors import RestError
-from smartmetadata_ingestion.fqn import build_fqn
+from smartmetadata_ingestion.fqn import build_fqn, split_fqn
 from smartmetadata_ingestion.lineage.graphs import TempHop
 from smartmetadata_ingestion.lineage.query_lineage import QueryLineageProcessor
 from smartmetadata_ingestion.lineage.resolution import LineageBindingResolver, passes_filter
@@ -64,6 +67,50 @@ logger = logging.getLogger(__name__)
 # FQN, so the name itself never appears in an edge.
 _WRAPPED_VIEW_NAME = "__lineage_view__"
 
+# View types the catalog search returns for a lineage run: pin's
+# yield_es_view_def terms (es_mixin.py:667).
+_VIEW_TABLE_TYPES = ("View", "MaterializedView", "SecureView", "Dynamic", "Stream")
+
+# The catalog search index for tables, as pin's ES_INDEX_MAP names it.
+_TABLE_SEARCH_INDEX = "table_search_index"
+
+
+def _view_definitions_query_filter(service_name: str) -> str:
+    """The search filter for a service's view definitions: pin's
+    ``yield_es_view_def`` query (``es_mixin.py:667``), verbatim in
+    structure — service term, the five view table types, not deleted,
+    and a ``schemaDefinition`` present. No ``processedLineage``
+    clause: the product never writes that field, and the incremental
+    skip lives in the channel (``_edges_intact``), not in the
+    enumeration."""
+    return json.dumps(
+        {
+            "query": {
+                "bool": {
+                    "must": [
+                        {"bool": {"should": [{"term": {"service.name.keyword": service_name}}]}},
+                        {
+                            "bool": {
+                                "must": [
+                                    {
+                                        "bool": {
+                                            "should": [
+                                                {"term": {"tableType": table_type}}
+                                                for table_type in _VIEW_TABLE_TYPES
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        },
+                        {"bool": {"should": [{"term": {"deleted": False}}]}},
+                        {"bool": {"should": [{"exists": {"field": "schemaDefinition"}}]}},
+                    ]
+                }
+            }
+        }
+    )
+
 
 @dataclass(frozen=True)
 class ViewItem:
@@ -78,10 +125,47 @@ class ViewItem:
         return build_fqn(service_name, self.database, self.schema, self.name)
 
 
-class ViewEnumerator(Protocol):
-    """Per-engine view enumeration over the live catalog."""
+class CatalogViewEnumerator:
+    """View enumeration from the catalog's own search index.
 
-    def iter_views(self) -> Iterable[ViewItem]: ...
+    The REST form of pin's ``OpenMetadata.yield_es_view_def``: the
+    same filter, the same ``table_search_index``, the same included
+    fields (``schemaDefinition``, ``fullyQualifiedName``), paged with
+    the same search_after cursor — through ``RestClient.iter_search``,
+    which mirrors pin's ``_paginate_es_internal``. Nothing here reads
+    the live database.
+    """
+
+    def __init__(self, client: RestClient, *, service_name: str) -> None:
+        self._client = client
+        self._service_name = service_name
+
+    def iter_views(self) -> Iterable[ViewItem]:
+        for hit in self._client.iter_search(
+            _TABLE_SEARCH_INDEX,
+            _view_definitions_query_filter(self._service_name),
+            include_fields=["schemaDefinition", "fullyQualifiedName"],
+        ):
+            source = hit.get("_source") or {}
+            definition = source.get("schemaDefinition") or ""
+            if not str(definition).strip():
+                continue
+            fqn = str(source.get("fullyQualifiedName") or "")
+            try:
+                parts = split_fqn(fqn)
+            except ValueError:
+                logger.warning("skipping catalog hit with malformed view fqn %r", fqn)
+                continue
+            if len(parts) != 4:
+                logger.warning("skipping catalog hit with malformed view fqn %r", fqn)
+                continue
+            _, database, schema, name = parts
+            yield ViewItem(
+                database=database,
+                schema=schema,
+                name=name,
+                definition=str(definition),
+            )
 
 
 @dataclass
@@ -289,39 +373,3 @@ class ViewLineageChannel:
             if exc.status_code == 404:
                 return
             raise
-
-
-class MultiDatabaseViewEnumerator:
-    """View enumeration over a multi-database catalog reader
-    (``list_databases`` / ``list_views(database)`` shape)."""
-
-    def __init__(self, catalog: Any) -> None:
-        self._catalog = catalog
-
-    def iter_views(self) -> Iterable[ViewItem]:
-        for database in self._catalog.list_databases():
-            for view in self._catalog.list_views(database.name):
-                yield ViewItem(
-                    database=database.name,
-                    schema=view.schema_name,
-                    name=view.name,
-                    definition=view.definition,
-                )
-
-
-class SingleDatabaseViewEnumerator:
-    """View enumeration over a single-database catalog reader
-    (``list_views()`` shape, database from the connection)."""
-
-    def __init__(self, catalog: Any, database: str) -> None:
-        self._catalog = catalog
-        self._database = database
-
-    def iter_views(self) -> Iterable[ViewItem]:
-        for view in self._catalog.list_views():
-            yield ViewItem(
-                database=self._database,
-                schema=view.schema_name,
-                name=view.name,
-                definition=view.definition,
-            )

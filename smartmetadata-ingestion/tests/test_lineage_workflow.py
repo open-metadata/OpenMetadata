@@ -27,13 +27,6 @@ from smartmetadata_ingestion.config import (
     WorkflowConfig,
     WorkflowSettings,
 )
-from smartmetadata_ingestion.connectors.postgres_common import (
-    DatabaseRow,
-    SchemaRow,
-    SequenceCatalogReader,
-    TableRow,
-    ViewRow,
-)
 from smartmetadata_ingestion.connectors.postgres_lineage import PostgresLineageSource
 from smartmetadata_ingestion.lineage.dialect import Dialect
 from smartmetadata_ingestion.lineage.source import LineageSource
@@ -160,6 +153,29 @@ def test_full_lineage_run_over_fake_http_catalog(tmp_path) -> None:
             if entity is None:
                 return httpx.Response(404, json={"message": "not found"})
             return httpx.Response(200, json=entity)
+        if request.method == "GET" and path == "/api/v1/search/query":
+            # The view channel reads the catalog's search index: one
+            # page with the orders view, then an empty page.
+            if request.url.params.get_list("search_after"):
+                return httpx.Response(200, json={"hits": {"hits": []}})
+            return httpx.Response(
+                200,
+                json={
+                    "hits": {
+                        "hits": [
+                            {
+                                "_source": {
+                                    "fullyQualifiedName": ORDERS_V,
+                                    "schemaDefinition": (
+                                        "SELECT id, email FROM public.orders"
+                                    ),
+                                },
+                                "sort": [ORDERS_V, "id-orders-v"],
+                            }
+                        ]
+                    }
+                },
+            )
         if request.method == "GET" and path == "/api/v1/tables":
             return httpx.Response(200, json={"data": [], "paging": {}})
         if request.method == "GET" and path.startswith("/api/v1/queries/name/"):
@@ -185,18 +201,7 @@ def test_full_lineage_run_over_fake_http_catalog(tmp_path) -> None:
         query_log_file_path=str(log_file),
         process_stored_procedure_lineage=False,
     )
-    catalog = SequenceCatalogReader(
-        databases=[DatabaseRow(DB)],
-        schemas=[SchemaRow(DB, SCHEMA)],
-        tables=[
-            TableRow(DB, SCHEMA, "orders", "BASE TABLE"),
-            TableRow(DB, SCHEMA, "orders_v", "VIEW"),
-        ],
-        views=[
-            ViewRow(DB, SCHEMA, "orders_v", "SELECT id, email FROM public.orders"),
-        ],
-    )
-    source = PostgresLineageSource(config.source, catalog=catalog)
+    source = PostgresLineageSource(config.source)
     client = RestClient(_server(), transport=httpx.MockTransport(handler))
     report = run_workflow(config, client=client, source=source)
     client.close()

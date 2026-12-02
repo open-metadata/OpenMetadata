@@ -22,28 +22,9 @@ from smartmetadata_ingestion.config import SourceConfig
 from smartmetadata_ingestion.connectors.databricks_lineage import (
     DatabricksLineageSource,
 )
-from smartmetadata_ingestion.connectors.mariadb_common import (
-    SchemaRow as MariaSchemaRow,
-)
-from smartmetadata_ingestion.connectors.mariadb_common import (
-    SequenceCatalogReader as MariaSequenceCatalogReader,
-)
-from smartmetadata_ingestion.connectors.mariadb_common import (
-    TableRow as MariaTableRow,
-)
-from smartmetadata_ingestion.connectors.mariadb_common import (
-    ViewRow as MariaViewRow,
-)
 from smartmetadata_ingestion.connectors.mariadb_lineage import MariaDBLineageSource
 from smartmetadata_ingestion.connectors.mssql_lineage import MssqlLineageSource
 from smartmetadata_ingestion.connectors.mysql_lineage import MysqlLineageSource
-from smartmetadata_ingestion.connectors.postgres_common import (
-    DatabaseRow,
-    SchemaRow,
-    SequenceCatalogReader,
-    TableRow,
-    ViewRow,
-)
 from smartmetadata_ingestion.connectors.postgres_lineage import PostgresLineageSource
 from smartmetadata_ingestion.connectors.redshift_lineage import RedshiftLineageSource
 from smartmetadata_ingestion.connectors.snowflake_lineage import SnowflakeLineageSource
@@ -60,7 +41,6 @@ from smartmetadata_ingestion.lineage.procedure_lineage import (
     SnowflakeProcedureProvider,
 )
 from smartmetadata_ingestion.lineage.source import LineageSource
-from smartmetadata_ingestion.lineage.view_lineage import ViewItem
 from smartmetadata_ingestion.records import LineageRecord, QueryRecord, TableQueryRecord
 
 SERVICE = "svc"
@@ -89,11 +69,14 @@ class _FakeClient:
         procedures: dict[str, dict[str, Any]] | None = None,
         queries: dict[str, dict[str, Any]] | None = None,
         lineage_graphs: dict[str, dict[str, Any]] | None = None,
+        search_hits: list[dict[str, Any]] | None = None,
     ) -> None:
         self._tables = tables or {}
         self._procedures = procedures or {}
         self._queries = queries or {}
         self._lineage_graphs = lineage_graphs or {}
+        self._search_hits = search_hits or []
+        self.search_calls: list[dict[str, Any]] = []
 
     def get_table_by_name(self, fqn: str, fields: str | None = None) -> dict[str, Any]:
         entity = self._tables.get(fqn)
@@ -134,6 +117,25 @@ class _FakeClient:
     def delete_lineage_by_source(self, entity_type: str, fqn: str, source: str):
         return None
 
+    def iter_search(
+        self,
+        index: str,
+        query_filter: str,
+        *,
+        include_fields: list[str] | None = None,
+        page_size: int = 100,
+        sort_field: str = "fullyQualifiedName",
+        sort_order: str = "desc",
+    ):
+        self.search_calls.append(
+            {
+                "index": index,
+                "query_filter": query_filter,
+                "include_fields": include_fields,
+            }
+        )
+        yield from self._search_hits
+
 
 def _catalog() -> dict[str, dict[str, Any]]:
     return {
@@ -151,14 +153,6 @@ def _config(**overrides: Any) -> SourceConfig:
     }
     values.update(overrides)
     return SourceConfig(**values)
-
-
-class _ListEnumerator:
-    def __init__(self, views: list[ViewItem]) -> None:
-        self._views = views
-
-    def iter_views(self):
-        yield from self._views
 
 
 class _ListQueryLog:
@@ -184,24 +178,30 @@ def _source(
     config: SourceConfig,
     *,
     engine_key: str = "postgres",
-    views: list[ViewItem] | None = None,
+    search_hits: list[dict[str, Any]] | None = None,
     query_records: list[TableQueryRecord] | None = None,
     calls: list[ProcedureCall] | None = None,
     provider: Any | None = None,
 ) -> LineageSource:
+    if search_hits is not None:
+        client._search_hits = search_hits
     return LineageSource(
         config,
         engine_key=engine_key,
         dialect=Dialect.POSTGRES,
         client=client,  # type: ignore[arg-type]
-        view_enumerator=_ListEnumerator(views or []),
         query_log_source=_ListQueryLog(query_records or []),
         procedure_provider=provider if provider is not None else _ListProvider(calls or []),
     )
 
 
-def _view(name: str = "orders_v", definition: str = "SELECT id FROM public.orders") -> ViewItem:
-    return ViewItem(database=DB, schema=SCHEMA, name=name, definition=definition)
+def _search_hit(
+    fqn: str, definition: str = "SELECT id FROM public.orders"
+) -> dict[str, Any]:
+    return {
+        "_source": {"fullyQualifiedName": fqn, "schemaDefinition": definition},
+        "sort": [fqn, f"id-{fqn}"],
+    }
 
 
 def _query(sql: str) -> TableQueryRecord:
@@ -218,7 +218,7 @@ def test_view_channel_only_when_other_toggles_off() -> None:
     config = _config(
         process_query_lineage=False, process_stored_procedure_lineage=False
     )
-    source = _source(client, config, views=[_view()])
+    source = _source(client, config, search_hits=[_search_hit(ORDERS_V)])
     records = list(source.produce())
     assert len(records) == 1
     assert isinstance(records[0], LineageRecord)
@@ -277,7 +277,7 @@ def test_all_channels_disabled_produces_nothing_with_warning(caplog) -> None:
         process_stored_procedure_lineage=False,
         process_cross_database_lineage=False,
     )
-    source = _source(client, config, views=[_view()])
+    source = _source(client, config, search_hits=[_search_hit(ORDERS_V)])
     with caplog.at_level(logging.WARNING):
         assert list(source.produce()) == []
     assert "all lineage channels are disabled" in caplog.text
@@ -288,7 +288,6 @@ def test_produce_without_client_fails_loudly() -> None:
         _config(),
         engine_key="postgres",
         dialect=Dialect.POSTGRES,
-        view_enumerator=_ListEnumerator([_view()]),
     )
     with pytest.raises(WorkflowError, match="no REST client"):
         list(source.produce())
@@ -296,7 +295,7 @@ def test_produce_without_client_fails_loudly() -> None:
 
 def test_threads_below_one_fails_loudly() -> None:
     client = _FakeClient(_catalog())
-    source = _source(client, _config(threads=0), views=[_view()])
+    source = _source(client, _config(threads=0), search_hits=[_search_hit(ORDERS_V)])
     with pytest.raises(WorkflowError, match="threads"):
         list(source.produce())
 
@@ -308,7 +307,7 @@ def test_query_channel_gated_off_for_undeclared_engine(caplog) -> None:
         client,
         config,
         engine_key="doris",
-        views=[_view()],
+        search_hits=[_search_hit(ORDERS_V)],
         query_records=[_query("INSERT INTO public.target SELECT * FROM public.orders")],
     )
     with caplog.at_level(logging.WARNING):
@@ -336,14 +335,13 @@ def test_cross_database_enabled_but_unnamed_warns(caplog) -> None:
 
 
 def test_procedure_channel_without_provider_warns_and_continues(caplog) -> None:
-    client = _FakeClient(_catalog())
+    client = _FakeClient(_catalog(), search_hits=[_search_hit(ORDERS_V)])
     config = _config(process_query_lineage=False)
     source = LineageSource(
         config,
         engine_key="postgres",
         dialect=Dialect.POSTGRES,
         client=client,  # type: ignore[arg-type]
-        view_enumerator=_ListEnumerator([_view()]),
         query_log_source=_ListQueryLog([]),
     )
     with caplog.at_level(logging.WARNING):
@@ -389,7 +387,7 @@ def test_empty_view_channel_warns_but_run_succeeds(caplog) -> None:
     config = _config(
         process_query_lineage=False, process_stored_procedure_lineage=False
     )
-    source = _source(client, config, views=[])
+    source = _source(client, config)
     with caplog.at_level(logging.WARNING):
         assert list(source.produce()) == []
     assert "found no views" in caplog.text
@@ -419,10 +417,10 @@ def test_temp_graph_flushes_composed_edge_at_end() -> None:
 
 def test_chunking_processes_more_than_one_chunk_with_threads() -> None:
     tables = _catalog()
-    views = []
+    hits = []
     for index in range(205):
         name = f"view_{index}"
-        views.append(_view(name=name))
+        hits.append(_search_hit(f"{SERVICE}.{DB}.{SCHEMA}.{name}"))
         tables[f"{SERVICE}.{DB}.{SCHEMA}.{name}"] = _table(
             f"{SERVICE}.{DB}.{SCHEMA}.{name}", ["id"]
         )
@@ -432,30 +430,13 @@ def test_chunking_processes_more_than_one_chunk_with_threads() -> None:
         process_stored_procedure_lineage=False,
         threads=2,
     )
-    source = _source(client, config, views=views)
+    source = _source(client, config, search_hits=hits)
     records = list(source.produce())
     assert len(records) == 205
     assert source.summary.views_seen == 205
     assert source.summary.view_edges == 205
     assert source.summary.timed_out_items == 0
     assert source.summary.failed_items == 0
-
-
-# --- connector wiring ------------------------------------------------
-
-
-def _pg_catalog() -> SequenceCatalogReader:
-    return SequenceCatalogReader(
-        databases=[DatabaseRow(DB)],
-        schemas=[SchemaRow(DB, SCHEMA)],
-        tables=[
-            TableRow(DB, SCHEMA, "orders", "BASE TABLE"),
-            TableRow(DB, SCHEMA, "orders_v", "VIEW"),
-        ],
-        views=[
-            ViewRow(DB, SCHEMA, "orders_v", "SELECT id, email FROM public.orders"),
-        ],
-    )
 
 
 def test_postgres_connector_wires_view_and_csv_query_channels(tmp_path) -> None:
@@ -470,8 +451,8 @@ def test_postgres_connector_wires_view_and_csv_query_channels(tmp_path) -> None:
         query_log_file_path=str(log_file),
         process_stored_procedure_lineage=False,
     )
-    client = _FakeClient(_catalog())
-    source = PostgresLineageSource(config, catalog=_pg_catalog())
+    client = _FakeClient(_catalog(), search_hits=[_search_hit(ORDERS_V)])
+    source = PostgresLineageSource(config)
     source.bind_client(client)  # type: ignore[arg-type]
     records = list(source.produce())
     kinds = [r.kind for r in records]
@@ -483,22 +464,14 @@ def test_postgres_connector_wires_view_and_csv_query_channels(tmp_path) -> None:
 
 
 def test_mariadb_connector_runs_view_channel_only(caplog) -> None:
-    catalog = MariaSequenceCatalogReader(
-        schemas=[MariaSchemaRow(SCHEMA)],
-        tables=[
-            MariaTableRow(SCHEMA, "orders", "BASE TABLE"),
-            MariaTableRow(SCHEMA, "orders_v", "VIEW"),
-        ],
-        views=[MariaViewRow(SCHEMA, "orders_v", "SELECT id FROM public.orders")],
-    )
     config = SourceConfig(
         type="mariadb-lineage",
         service_name=SERVICE,
         connection={"databaseName": DB},
         process_stored_procedure_lineage=False,
     )
-    client = _FakeClient(_catalog())
-    source = MariaDBLineageSource(config, catalog=catalog)
+    client = _FakeClient(_catalog(), search_hits=[_search_hit(ORDERS_V)])
+    source = MariaDBLineageSource(config)
     source.bind_client(client)  # type: ignore[arg-type]
     with caplog.at_level(logging.WARNING):
         records = list(source.produce())
@@ -572,9 +545,7 @@ def test_snowflake_connector_wires_procedure_provider() -> None:
         process_view_lineage=False,
         process_query_lineage=False,
     )
-    source = SnowflakeLineageSource(
-        config, catalog=_pg_catalog(), procedure_connect=_Connection
-    )
+    source = SnowflakeLineageSource(config, procedure_connect=_Connection)
     source.bind_client(client)  # type: ignore[arg-type]
     records = list(source.produce())
     assert len(records) == 4
