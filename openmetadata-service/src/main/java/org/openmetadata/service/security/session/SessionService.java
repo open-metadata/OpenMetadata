@@ -786,7 +786,7 @@ public class SessionService implements Managed {
   /**
    * Revokes one of the user's own live sessions, found by its {@link UserSession#publicHandle()}.
    * Returns {@code false} when none of the user's sessions has that handle, so callers cannot tell a
-   * stranger's session from a missing one.
+   * stranger's session from a missing one, or when the revoke did not take effect.
    */
   public boolean revokeUserSession(String userId, String publicHandle) {
     Optional<UserSession> ownSession =
@@ -795,8 +795,10 @@ public class SessionService implements Managed {
             : listActiveSessions(userId).stream()
                 .filter(session -> publicHandle.equals(session.publicHandle()))
                 .findFirst();
-    ownSession.ifPresent(session -> revokeSession(session.getId()));
-    return ownSession.isPresent();
+    return ownSession
+        .flatMap(session -> revokeSession(session.getId()))
+        .filter(SessionService::isTerminal)
+        .isPresent();
   }
 
   /** Signs the user out everywhere except {@code keepSessionId}, which may be null. */

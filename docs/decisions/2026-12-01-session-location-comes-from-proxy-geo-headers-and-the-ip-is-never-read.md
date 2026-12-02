@@ -27,15 +27,20 @@ When sessions are listed, the server derives `browser`, `os` and `deviceType` fr
 `User-Agent` (`UserAgentDescription`); clients display them and never parse the `User-Agent`
 themselves. `browser` and `os` are display names, left out when not recognised. `deviceType` is
 `Mobile` when the OS is iOS or Android, tablets included, and `Desktop` otherwise, including an
-unrecognised client, because laptops and desktops send the same `User-Agent`.
+unrecognised client, because laptops and desktops send the same `User-Agent`. An iPad in iPadOS's
+default desktop mode sends a Mac `User-Agent`, so it is indistinguishable from a Mac and shows as
+macOS / `Desktop`.
 
 ## Consequences
 No IP is stored, so the feature adds no new class of personal data and needs no GeoIP database or
 external lookup. Deployments without a geo-adding proxy show "Unknown location". A session keeps
 its sign-in location after the user moves.
 
-The server cannot tell a header the proxy set from one the client sent. Without a proxy that
-overwrites these headers, a client chooses its own session's location, so the location is a hint
-for recognising a device, not evidence of where a sign-in came from; the device list itself is what
-reveals an unknown session. Revisit by trusting one configured provider's headers (default none)
+The server cannot tell a header the proxy set from one the client sent, and it accepts the first
+listed provider that has any header (Cloudflare first). A proxy only overwrites its own headers, so
+even behind CloudFront or App Engine a client can send another provider's headers (for example
+`CF-IPCountry`) and choose its own session's location; only a proxy that also strips every other
+provider's headers makes it reliable. The location is therefore a hint for recognising a device,
+not evidence of where a sign-in came from; the device list itself is what reveals an unknown
+session. Revisit by trusting one configured provider's headers (default none)
 if the location must be trustworthy, or if a deployment needs other header names.

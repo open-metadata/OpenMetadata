@@ -81,6 +81,26 @@ class SessionDeviceDetailsTest {
   }
 
   @Test
+  void decodesOnlyCloudFrontValues() {
+    SessionLocation location =
+        SessionDeviceDetails.fromRequest(
+                requestWith(Map.of("X-Geo-City", "Winston+Salem", "X-Geo-Region", "100%")))
+            .location();
+
+    assertLocation(location, "Winston+Salem", "100%", null);
+  }
+
+  @Test
+  void cloudflareUnknownCodesOnlyBlankTheCountry() {
+    SessionLocation location =
+        SessionDeviceDetails.fromRequest(
+                requestWith(Map.of("CF-IPCity", "T1", "CF-Region", "XX", "CF-IPCountry", "XX")))
+            .location();
+
+    assertLocation(location, "T1", "XX", null);
+  }
+
+  @Test
   void truncatesOversizedValues() {
     SessionDeviceDetails details =
         SessionDeviceDetails.fromRequest(

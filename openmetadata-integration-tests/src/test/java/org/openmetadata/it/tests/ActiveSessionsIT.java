@@ -55,6 +55,8 @@ class ActiveSessionsIT {
     assertFalse(response.body().contains(CLIENT_IP), response.body());
     List<JsonNode> sessions = sessionsIn(response);
     assertEquals(2, sessions.size());
+    // The phone signed in later, so it was used more recently; the caller is still listed first.
+    assertTrue(sessions.getFirst().get("current").asBoolean(), response.body());
     JsonNode current = onlyCurrent(sessions);
     assertEquals(handleOf(laptop), current.get("id").asText());
     assertEquals(CHROME_ON_MAC, current.get("userAgent").asText());
@@ -85,6 +87,8 @@ class ActiveSessionsIT {
     assertEquals(200, revoke.statusCode(), revoke.body());
     assertEquals(List.of(handleOf(laptop)), idsIn(revoke));
     assertEquals(401, send(phone, "GET", SESSIONS_PATH).statusCode());
+    // Refresh accepts the session cookie as its only credential, so it must refuse it too.
+    assertEquals(401, refreshWithCookie(phone).statusCode());
     assertEquals(200, send(laptop, "GET", SESSIONS_PATH).statusCode());
   }
 
@@ -175,6 +179,21 @@ class ActiveSessionsIT {
     assertEquals(200, send(phone, "GET", SESSIONS_PATH).statusCode());
   }
 
+  @Test
+  void theVerifiedTokenWinsOverAStaleCookie(TestNamespace ns) throws Exception {
+    String password = passwordFor(ns);
+    User user = createUser(ns, password);
+    SignIn laptop = signIn(user, password, Map.of());
+    SignIn phone = signIn(user, password, Map.of());
+    SignIn tokenOfLaptopWithPhoneCookie = new SignIn(laptop.accessToken(), phone.sessionId());
+
+    HttpResponse<String> response = send(tokenOfLaptopWithPhoneCookie, "DELETE", SESSIONS_PATH);
+
+    assertEquals(200, response.statusCode(), response.body());
+    assertEquals(List.of(handleOf(laptop)), idsIn(response));
+    assertEquals(401, send(phone, "GET", SESSIONS_PATH).statusCode());
+  }
+
   private record SignIn(String accessToken, String sessionId) {}
 
   private static SignIn signIn(User user, String password, Map<String, String> headers)
@@ -198,6 +217,16 @@ class ActiveSessionsIT {
         .map(cookie -> cookie.substring("OM_SESSION=".length()).split(";", 2)[0])
         .findFirst()
         .orElseThrow(() -> new AssertionError("login did not set the session cookie"));
+  }
+
+  private static HttpResponse<String> refreshWithCookie(SignIn signIn) throws Exception {
+    return HttpClient.newHttpClient()
+        .send(
+            HttpRequest.newBuilder(URI.create(SdkClients.getServerUrl() + "/v1/auth/refresh"))
+                .header("Cookie", "OM_SESSION=" + signIn.sessionId())
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
   }
 
   private static HttpResponse<String> sendBearerOnly(SignIn signIn, String method, String path)

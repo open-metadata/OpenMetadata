@@ -23,20 +23,22 @@ public record SessionDeviceDetails(String userAgent, SessionLocation location) {
   static final int MAX_USER_AGENT_LENGTH = 512;
   static final int MAX_LOCATION_PART_LENGTH = 100;
   private static final String USER_AGENT_HEADER = "User-Agent";
-  // Cloudflare sends XX for an unknown country and T1 for Tor exit nodes.
-  private static final Set<String> UNKNOWN_VALUES = Set.of("XX", "T1");
+  // Cloudflare's country codes for an unknown country and for Tor exit nodes.
+  private static final Set<String> UNKNOWN_COUNTRIES = Set.of("XX", "T1");
 
-  private record GeoHeaders(String city, String region, String country) {}
+  /** One provider's geo headers; only CloudFront URL-encodes its values. */
+  private record GeoHeaders(String city, String region, String country, boolean isUrlEncoded) {}
 
   private static final List<GeoHeaders> GEO_HEADERS =
       List.of(
-          new GeoHeaders("CF-IPCity", "CF-Region", "CF-IPCountry"),
+          new GeoHeaders("CF-IPCity", "CF-Region", "CF-IPCountry", false),
           new GeoHeaders(
               "CloudFront-Viewer-City",
               "CloudFront-Viewer-Country-Region-Name",
-              "CloudFront-Viewer-Country"),
-          new GeoHeaders("X-AppEngine-City", "X-AppEngine-Region", "X-AppEngine-Country"),
-          new GeoHeaders("X-Geo-City", "X-Geo-Region", "X-Geo-Country"));
+              "CloudFront-Viewer-Country",
+              true),
+          new GeoHeaders("X-AppEngine-City", "X-AppEngine-Region", "X-AppEngine-Country", false),
+          new GeoHeaders("X-Geo-City", "X-Geo-Region", "X-Geo-Country", false));
 
   public static SessionDeviceDetails fromRequest(HttpServletRequest request) {
     return request == null
@@ -55,21 +57,26 @@ public record SessionDeviceDetails(String userAgent, SessionLocation location) {
   }
 
   private static SessionLocation toLocation(HttpServletRequest request, GeoHeaders headers) {
-    String city = locationPart(request, headers.city());
-    String region = locationPart(request, headers.region());
-    String country = locationPart(request, headers.country());
+    String city = locationPart(request, headers.city(), headers.isUrlEncoded());
+    String region = locationPart(request, headers.region(), headers.isUrlEncoded());
+    String country = countryPart(request, headers);
     boolean isEmpty = city == null && region == null && country == null;
     return isEmpty
         ? null
         : new SessionLocation().withCity(city).withRegion(region).withCountry(country);
   }
 
-  private static String locationPart(HttpServletRequest request, String headerName) {
-    String value = truncate(clean(decode(request.getHeader(headerName))), MAX_LOCATION_PART_LENGTH);
-    return value == null || UNKNOWN_VALUES.contains(value) ? null : value;
+  private static String locationPart(
+      HttpServletRequest request, String headerName, boolean isUrlEncoded) {
+    String raw = request.getHeader(headerName);
+    return truncate(clean(isUrlEncoded ? decode(raw) : raw), MAX_LOCATION_PART_LENGTH);
   }
 
-  // CloudFront URL-encodes city and region names.
+  private static String countryPart(HttpServletRequest request, GeoHeaders headers) {
+    String country = locationPart(request, headers.country(), headers.isUrlEncoded());
+    return country == null || UNKNOWN_COUNTRIES.contains(country) ? null : country;
+  }
+
   private static String decode(String value) {
     String decoded = value;
     if (value != null) {

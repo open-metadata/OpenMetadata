@@ -87,6 +87,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -2304,7 +2305,9 @@ public class UserResource extends EntityResource<User, UserRepository> {
       summary = "Sign out the current user's other sessions",
       description =
           "Sign out every session of the calling user, keeping the session that made this "
-              + "request unless `exceptCurrent` is false. Returns the remaining sessions.",
+              + "request unless `exceptCurrent` is false. A caller with no session (a personal "
+              + "access token, a bot token, or a public-client OIDC token) has nothing to keep, "
+              + "so every session is signed out. Returns the remaining sessions.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -2338,6 +2341,7 @@ public class UserResource extends EntityResource<User, UserRepository> {
             ? List.of()
             : sessionService.listActiveSessions(currentUserId(securityContext)).stream()
                 .map(session -> session.toActiveSession(currentSessionId))
+                .sorted(Comparator.comparing(ActiveSession::getCurrent).reversed())
                 .toList();
     return new ResultList<>(sessions);
   }
@@ -2355,12 +2359,14 @@ public class UserResource extends EntityResource<User, UserRepository> {
   }
 
   /**
-   * The cookie identifies the session in a browser; an API client sending only the bearer token is
-   * identified by the session its token is bound to, so it never signs itself out by accident.
+   * The session the verified bearer token is bound to, which is what JwtFilter authenticated; the
+   * cookie is only a fallback, so a stale cookie from another session can never make the caller sign
+   * out its own session.
    */
   private static String currentSessionIdOf(HttpServletRequest httpServletRequest) {
-    return SessionCookieUtil.getSessionId(httpServletRequest)
-        .orElseGet(() -> sessionIdOfBearerToken(httpServletRequest));
+    return Optional.ofNullable(sessionIdOfBearerToken(httpServletRequest))
+        .or(() -> SessionCookieUtil.getSessionId(httpServletRequest))
+        .orElse(null);
   }
 
   private static String sessionIdOfBearerToken(HttpServletRequest httpServletRequest) {
