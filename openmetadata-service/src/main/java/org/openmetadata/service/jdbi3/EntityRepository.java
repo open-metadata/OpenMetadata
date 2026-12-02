@@ -162,6 +162,7 @@ import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -195,6 +196,7 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.entity.type.Style;
+import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.governance.changeRequest.MutationOp;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.system.EntityError;
@@ -248,6 +250,7 @@ import org.openmetadata.service.cache.NotFoundCache;
 import org.openmetadata.service.config.CacheConfiguration;
 import org.openmetadata.service.events.ChangeEvents;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
+import org.openmetadata.service.exception.BadCursorException;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityLockedException;
@@ -3136,17 +3139,46 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return new ResultList<>(entities, errors, null, null, entities.size());
   }
 
-  @SuppressWarnings("unchecked")
+  private static final String INVALID_CURSOR = "Invalid pagination cursor";
+
   Map<String, String> parseCursorMap(String param) {
-    Map<String, String> cursorMap;
+    Map<String, String> cursorMap = new HashMap<>();
     if (param == null) {
-      cursorMap = Map.of("name", null, "id", null);
-    } else if (nullOrEmpty(param)) {
-      cursorMap = Map.of("name", "", "id", "");
+      cursorMap.put("name", null);
+      cursorMap.put("id", null);
+    } else if (param.isEmpty()) {
+      cursorMap.put("name", "");
+      cursorMap.put("id", "");
     } else {
-      cursorMap = JsonUtils.readValue(param, Map.class);
+      cursorMap = readCursorFields(param);
     }
     return cursorMap;
+  }
+
+  /** A cursor the server issued is a JSON object of string (or null) fields; reject anything else. */
+  private static Map<String, String> readCursorFields(String decodedCursor) {
+    JsonNode cursor = readCursorJson(decodedCursor);
+    if (!cursor.isObject()) {
+      throw new BadCursorException(INVALID_CURSOR);
+    }
+    Map<String, String> fields = new HashMap<>();
+    cursor.properties().forEach(field -> fields.put(field.getKey(), cursorText(field.getValue())));
+    return fields;
+  }
+
+  private static JsonNode readCursorJson(String decodedCursor) {
+    try {
+      return JsonUtils.readTree(decodedCursor);
+    } catch (JsonParsingException e) {
+      throw new BadCursorException(INVALID_CURSOR);
+    }
+  }
+
+  private static String cursorText(JsonNode value) {
+    if (!value.isNull() && !value.isTextual()) {
+      throw new BadCursorException(INVALID_CURSOR);
+    }
+    return value.isNull() ? null : value.asText();
   }
 
   public ResultList<T> listBefore(
@@ -3346,6 +3378,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
+  private static final Pattern HISTORY_CURSOR =
+      Pattern.compile(
+          "\\d{1,19}:\\p{XDigit}{8}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{12}");
   private static final String HISTORY_SORT_NEWEST_FIRST = "DESC";
   private static final String HISTORY_SORT_OLDEST_FIRST = "ASC";
   private static final String HISTORY_OLDER_THAN_CURSOR =
@@ -3502,20 +3537,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // No additional hydration by default.
   }
 
-  private static String decodeAndValidateCursor(String cursor) {
-    if (cursor == null) {
-      throw new RuntimeException("Cursor is null");
-    }
+  static String decodeAndValidateCursor(String cursor) {
     String decodedCursor = RestUtil.decodeCursor(cursor);
-    if (!decodedCursor.contains(":")) {
-      throw new RuntimeException("Cursor is not a valid cursor: " + cursor);
-    }
-    String[] parts = decodedCursor.split(":");
-    try {
-      Long.parseLong(parts[0]);
-      UUID.fromString(parts[1]);
-    } catch (IllegalArgumentException e) {
-      throw new IllegalArgumentException("Cursor is not a valid cursor: " + cursor);
+    if (decodedCursor == null || !HISTORY_CURSOR.matcher(decodedCursor).matches()) {
+      throw new BadCursorException(INVALID_CURSOR);
     }
     return decodedCursor;
   }
