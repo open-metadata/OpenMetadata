@@ -68,10 +68,14 @@
     min-height: 0;
     min-width: 0;
     height: 100%;
+
+    // resizable-panels.less leaves pane height to the caller.
+    > .reflex-element {
+      height: 100%;
+    }
   }
 
-  // react-reflex's base styles set `overflow: auto` on every `.reflex-element`;
-  // the canvas pane embeds a G6-managed `<canvas>` that paints larger than the
+  // The canvas pane embeds a G6-managed `<canvas>` that paints larger than the
   // viewport, so `overflow: auto` would let that canvas prop the pane open.
   // Lock the pane to `overflow: hidden` and give `.knowledge-graph-body` the
   // full height so G6 only ever sees the stable visible size.
@@ -83,9 +87,9 @@
     height: 100%;
   }
 
-  // react-reflex's unlayered splitter rules (a 2px grey bar between two 1px
-  // borders, with a 1s colour transition) outrank Tailwind utilities, so the
-  // 1px divider and its brand hover are set here.
+  // resizable-panels.less's unlayered splitter rules (a 2px bar between two
+  // 1px borders) outrank Tailwind utilities, so the 1px divider and its brand
+  // hover are set here.
   .kg-stage-main.reflex-container.horizontal > .kg-stage-splitter {
     height: 1px;
     border: 0;

@@ -456,6 +456,11 @@ export default [
               message:
                 'Import charts and chart types from @openmetadata/ui-core-components/charts.',
             },
+            {
+              group: ['react-reflex/styles.css'],
+              message:
+                'Its global splitter rules paint every ResizablePanels splitter grey. Import common/ResizablePanels/resizable-panels.less instead.',
+            },
           ],
         },
       ],
