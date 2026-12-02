@@ -161,9 +161,9 @@ public class OpenSearchSearchManager implements SearchManagementClient {
   }
 
   @Override
-  public Response search(
-      org.openmetadata.schema.search.SearchRequest request, SubjectContext subjectContext)
+  public Response search(org.openmetadata.schema.search.SearchRequest request, AccessScope scope)
       throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     SearchSettings searchSettings =
         SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class);
     return doSearch(request, subjectContext, searchSettings, clusterAlias);
@@ -172,15 +172,16 @@ public class OpenSearchSearchManager implements SearchManagementClient {
   @Override
   public Response previewSearch(
       org.openmetadata.schema.search.SearchRequest request,
-      SubjectContext subjectContext,
+      AccessScope scope,
       SearchSettings searchSettings)
       throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     return doSearch(request, subjectContext, searchSettings, clusterAlias);
   }
 
   @Override
-  public Response searchBySourceUrl(String sourceUrl, SubjectContext subjectContext)
-      throws IOException {
+  public Response searchBySourceUrl(String sourceUrl, AccessScope scope) throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     if (!isClientAvailable) {
       throw new IOException("OpenSearch client is not available");
     }
@@ -224,8 +225,9 @@ public class OpenSearchSearchManager implements SearchManagementClient {
       Boolean deleted,
       int from,
       int size,
-      SubjectContext subjectContext)
+      AccessScope scope)
       throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     if (!isClientAvailable) {
       throw new IOException("OpenSearch client is not available");
     }
@@ -425,48 +427,6 @@ public class OpenSearchSearchManager implements SearchManagementClient {
     return hasMappedField(children, path, index + 1);
   }
 
-  @Override
-  public SearchResultListMapper listWithOffset(
-      String filter,
-      int limit,
-      int offset,
-      String index,
-      SearchSortFilter searchSortFilter,
-      String q,
-      String queryString)
-      throws IOException {
-    if (!isClientAvailable) {
-      throw new IOException("OpenSearch client is not available");
-    }
-
-    OpenSearchRequestBuilder requestBuilder = new OpenSearchRequestBuilder();
-
-    if (!nullOrEmpty(q)) {
-      OpenSearchSourceBuilderFactory searchBuilderFactory = getSearchBuilderFactory();
-      // freeText: the */search/list endpoints document `q` as a term to match, unlike
-      // /v1/search/query whose `q` is a Lucene expression. Only the data quality branches
-      // read the flag today, so this does not change any other index's behaviour.
-      requestBuilder =
-          searchBuilderFactory.getSearchSourceBuilderV2(index, q, offset, limit, false, true, true);
-    }
-
-    if (!nullOrEmpty(queryString)) {
-      try {
-        String queryToProcess = OsUtils.parseJsonQuery(queryString);
-        Query query = Query.of(qb -> qb.wrapper(w -> w.query(queryToProcess)));
-        requestBuilder.query(query);
-      } catch (Exception e) {
-        LOG.warn("Error parsing queryString using OsUtils: {}", e.getMessage());
-      }
-    }
-
-    if (!nullOrEmpty(filter) && !filter.equals("{}")) {
-      applySearchFilter(filter, requestBuilder);
-    }
-
-    return doListWithOffset(limit, offset, index, searchSortFilter, requestBuilder);
-  }
-
   @NotNull
   private SearchResultListMapper doListWithOffset(
       int limit,
@@ -554,9 +514,10 @@ public class OpenSearchSearchManager implements SearchManagementClient {
       SearchSortFilter searchSortFilter,
       String q,
       String queryString,
-      SubjectContext subjectContext,
+      AccessScope scope,
       List<ContextMemoryStatus> statuses)
       throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     if (!isClientAvailable) {
       throw new IOException("OpenSearch client is not available");
     }
@@ -589,40 +550,42 @@ public class OpenSearchSearchManager implements SearchManagementClient {
     if (subjectContext != null) {
       requestBuilder.mergeSourceExcludes(
           PrivateSearchFields.sourceExcludes(subjectContext, index, null));
-    }
 
-    // Apply RBAC query
-    if (shouldApplyRbacConditions(subjectContext, rbacConditionEvaluator)) {
-      Query rbacQuery =
-          OpenSearchRbacQueries.cachedRbacQuery(subjectContext, rbacConditionEvaluator);
-      if (rbacQuery != null) {
-        Query existingQuery = requestBuilder.query();
-        if (existingQuery != null) {
-          Query combinedQuery =
-              Query.of(
-                  qb ->
-                      qb.bool(
-                          b -> {
-                            b.must(existingQuery);
-                            b.filter(rbacQuery);
-                            return b;
-                          }));
-          requestBuilder.query(combinedQuery);
+      // Apply RBAC query
+      if (shouldApplyRbacConditions(subjectContext, rbacConditionEvaluator)) {
+        Query rbacQuery =
+            OpenSearchRbacQueries.cachedRbacQuery(subjectContext, rbacConditionEvaluator);
+        if (rbacQuery != null) {
+          Query existingQuery = requestBuilder.query();
+          if (existingQuery != null) {
+            Query combinedQuery =
+                Query.of(
+                    qb ->
+                        qb.bool(
+                            b -> {
+                              b.must(existingQuery);
+                              b.filter(rbacQuery);
+                              return b;
+                            }));
+            requestBuilder.query(combinedQuery);
+          } else {
+            requestBuilder.query(rbacQuery);
+          }
         } else {
-          requestBuilder.query(rbacQuery);
+          requestBuilder.query(Query.of(query -> query.matchNone(m -> m)));
         }
       }
-    }
 
-    OMQueryBuilder memoryVisibility =
-        ContextMemorySearchVisibility.isMemoryListingIndex(index)
-            ? contextMemoryVisibility.buildListingVisibilityFilter(
-                subjectContext,
-                statuses,
-                matchingListingAnchors(index, requestBuilder, subjectContext, statuses))
-            : contextMemoryVisibility.buildVisibilityFilter(
-                subjectContext, statuses, ContextMemoryAnchorPins.ofQueryFilters(filter));
-    applyContextMemoryVisibility(subjectContext, requestBuilder, memoryVisibility);
+      OMQueryBuilder memoryVisibility =
+          ContextMemorySearchVisibility.isMemoryListingIndex(index)
+              ? contextMemoryVisibility.buildListingVisibilityFilter(
+                  subjectContext,
+                  statuses,
+                  matchingListingAnchors(index, requestBuilder, subjectContext, statuses))
+              : contextMemoryVisibility.buildVisibilityFilter(
+                  subjectContext, statuses, ContextMemoryAnchorPins.ofQueryFilters(filter));
+      applyContextMemoryVisibility(subjectContext, requestBuilder, memoryVisibility);
+    }
 
     return doListWithOffset(limit, offset, index, searchSortFilter, requestBuilder);
   }
@@ -709,20 +672,6 @@ public class OpenSearchSearchManager implements SearchManagementClient {
     Objects.requireNonNull(scope, "scope");
     return executeListWithDeepPagination(
         index, query, filter, fields, searchSortFilter, size, searchAfter, scope.subjectOrNull());
-  }
-
-  @Override
-  public SearchResultListMapper listWithDeepPagination(
-      String index,
-      String query,
-      String filter,
-      String[] fields,
-      SearchSortFilter searchSortFilter,
-      int size,
-      Object[] searchAfter)
-      throws IOException {
-    return executeListWithDeepPagination(
-        index, query, filter, fields, searchSortFilter, size, searchAfter, null);
   }
 
   private SearchResultListMapper executeListWithDeepPagination(
@@ -903,7 +852,8 @@ public class OpenSearchSearchManager implements SearchManagementClient {
    */
   @Override
   public Response searchWithNLQ(
-      org.openmetadata.schema.search.SearchRequest request, SubjectContext subjectContext) {
+      org.openmetadata.schema.search.SearchRequest request, AccessScope scope) {
+    SubjectContext subjectContext = scope.subjectOrNull();
     LOG.info("Searching with NLQ: {}", request.getQuery());
 
     if (nlqService != null) {
@@ -957,8 +907,8 @@ public class OpenSearchSearchManager implements SearchManagementClient {
 
   @Override
   public Response searchWithDirectQuery(
-      org.openmetadata.schema.search.SearchRequest request, SubjectContext subjectContext)
-      throws IOException {
+      org.openmetadata.schema.search.SearchRequest request, AccessScope scope) throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     LOG.info("Executing direct OpenSearch query: {}", request.getQueryFilter());
     if (!isClientAvailable) {
       throw new IOException("OpenSearch client is not available");
@@ -1045,12 +995,9 @@ public class OpenSearchSearchManager implements SearchManagementClient {
 
   @Override
   public Response searchDataQualityLineage(
-      String fqn,
-      int upstreamDepth,
-      String queryFilter,
-      boolean deleted,
-      SubjectContext subjectContext)
+      String fqn, int upstreamDepth, String queryFilter, boolean deleted, AccessScope scope)
       throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     Map<String, Object> responseMap = new HashMap<>();
     Set<EsLineageData> edges = new HashSet<>();
     Set<Map<String, Object>> nodes = new HashSet<>();
@@ -1780,8 +1727,8 @@ public class OpenSearchSearchManager implements SearchManagementClient {
 
   @Override
   public SearchResultListMapper searchForExport(
-      org.openmetadata.schema.search.SearchRequest request, SubjectContext subjectContext)
-      throws IOException {
+      org.openmetadata.schema.search.SearchRequest request, AccessScope scope) throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     SearchSettings searchSettings =
         SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class);
     OpenSearchRequestBuilder requestBuilder =
@@ -2407,7 +2354,9 @@ public class OpenSearchSearchManager implements SearchManagementClient {
       org.openmetadata.schema.search.SearchRequest request, SubjectContext subjectContext) {
     try {
       LOG.debug("Falling back to keyword search for NLQ: {}", request.getQuery());
-      return search(request, subjectContext);
+      SearchSettings settings =
+          SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class);
+      return doSearch(request, subjectContext, settings, clusterAlias);
     } catch (Exception e) {
       LOG.error("Error in fallback search: {}", e.getMessage(), e);
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR)

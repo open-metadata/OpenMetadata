@@ -157,9 +157,9 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
   }
 
   @Override
-  public Response search(
-      org.openmetadata.schema.search.SearchRequest request, SubjectContext subjectContext)
+  public Response search(org.openmetadata.schema.search.SearchRequest request, AccessScope scope)
       throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     SearchSettings searchSettings =
         SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class);
     return doSearch(request, subjectContext, searchSettings, clusterAlias);
@@ -168,15 +168,16 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
   @Override
   public Response previewSearch(
       org.openmetadata.schema.search.SearchRequest request,
-      SubjectContext subjectContext,
+      AccessScope scope,
       SearchSettings searchSettings)
       throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     return doSearch(request, subjectContext, searchSettings, clusterAlias);
   }
 
   @Override
-  public Response searchBySourceUrl(String sourceUrl, SubjectContext subjectContext)
-      throws IOException {
+  public Response searchBySourceUrl(String sourceUrl, AccessScope scope) throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     if (!isClientAvailable) {
       throw new IOException("Elasticsearch client is not available");
     }
@@ -214,8 +215,9 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       Boolean deleted,
       int from,
       int size,
-      SubjectContext subjectContext)
+      AccessScope scope)
       throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     if (!isClientAvailable) {
       throw new IOException("Elasticsearch client is not available");
     }
@@ -415,55 +417,11 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       String index,
       SearchSortFilter searchSortFilter,
       String q,
-      String queryString)
-      throws IOException {
-    if (!isClientAvailable) {
-      throw new IOException("Elasticsearch client is not available");
-    }
-
-    ElasticSearchRequestBuilder requestBuilder = new ElasticSearchRequestBuilder();
-
-    // Handle query building
-    if (!nullOrEmpty(q)) {
-      ElasticSearchSourceBuilderFactory searchBuilderFactory = getSearchBuilderFactory();
-      // freeText: the */search/list endpoints document `q` as a term to match, unlike
-      // /v1/search/query whose `q` is a Lucene expression. Only the data quality branches
-      // read the flag today, so this does not change any other index's behaviour.
-      requestBuilder =
-          searchBuilderFactory.getSearchSourceBuilderV2(index, q, offset, limit, false, true, true);
-    }
-
-    // Handle queryString parameter (raw ES query DSL)
-    if (!nullOrEmpty(queryString)) {
-      try {
-        String queryToProcess = EsUtils.parseJsonQuery(queryString);
-        Query query = Query.of(qb -> qb.withJson(new StringReader(queryToProcess)));
-        requestBuilder.query(query);
-      } catch (Exception e) {
-        LOG.warn("Error parsing queryString parameter, ignoring: {}", e.getMessage());
-      }
-    }
-
-    // Apply filter
-    if (!nullOrEmpty(filter) && !filter.equals("{}")) {
-      applySearchFilter(filter, requestBuilder);
-    }
-
-    return doListWithOffset(limit, offset, index, searchSortFilter, requestBuilder);
-  }
-
-  @Override
-  public SearchResultListMapper listWithOffset(
-      String filter,
-      int limit,
-      int offset,
-      String index,
-      SearchSortFilter searchSortFilter,
-      String q,
       String queryString,
-      SubjectContext subjectContext,
+      AccessScope scope,
       List<ContextMemoryStatus> statuses)
       throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     if (!isClientAvailable) {
       throw new IOException("Elasticsearch client is not available");
     }
@@ -496,16 +454,16 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
     if (subjectContext != null) {
       requestBuilder.mergeSourceExcludes(
           PrivateSearchFields.sourceExcludes(subjectContext, index, null));
-    }
 
-    applyRbacCondition(
-        subjectContext,
-        requestBuilder,
-        statuses,
-        ContextMemoryAnchorPins.ofQueryFilters(filter),
-        ContextMemorySearchVisibility.isMemoryListingIndex(index)
-            ? matchingListingAnchors(index, requestBuilder, subjectContext, statuses)
-            : null);
+      applyRbacCondition(
+          subjectContext,
+          requestBuilder,
+          statuses,
+          ContextMemoryAnchorPins.ofQueryFilters(filter),
+          ContextMemorySearchVisibility.isMemoryListingIndex(index)
+              ? matchingListingAnchors(index, requestBuilder, subjectContext, statuses)
+              : null);
+    }
 
     return doListWithOffset(limit, offset, index, searchSortFilter, requestBuilder);
   }
@@ -786,6 +744,8 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
         } else {
           requestBuilder.query(rbacQuery);
         }
+      } else {
+        requestBuilder.query(Query.of(q -> q.matchNone(m -> m)));
       }
     }
     OMQueryBuilder memoryVisibility =
@@ -940,20 +900,6 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
     Objects.requireNonNull(scope, "scope");
     return executeListWithDeepPagination(
         index, query, filter, fields, searchSortFilter, size, searchAfter, scope.subjectOrNull());
-  }
-
-  @Override
-  public SearchResultListMapper listWithDeepPagination(
-      String index,
-      String query,
-      String filter,
-      String[] fields,
-      SearchSortFilter searchSortFilter,
-      int size,
-      Object[] searchAfter)
-      throws IOException {
-    return executeListWithDeepPagination(
-        index, query, filter, fields, searchSortFilter, size, searchAfter, null);
   }
 
   private SearchResultListMapper executeListWithDeepPagination(
@@ -1137,7 +1083,8 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
    */
   @Override
   public Response searchWithNLQ(
-      org.openmetadata.schema.search.SearchRequest request, SubjectContext subjectContext) {
+      org.openmetadata.schema.search.SearchRequest request, AccessScope scope) {
+    SubjectContext subjectContext = scope.subjectOrNull();
     LOG.info("Searching with NLQ: {}", request.getQuery());
 
     if (nlqService != null) {
@@ -1196,9 +1143,8 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
   @Override
   public Response searchWithDirectQuery(
-      org.openmetadata.schema.search.SearchRequest request,
-      org.openmetadata.service.security.policyevaluator.SubjectContext subjectContext)
-      throws IOException {
+      org.openmetadata.schema.search.SearchRequest request, AccessScope scope) throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     if (!isClientAvailable) {
       throw new IOException("ElasticSearch client is not available");
     }
@@ -1306,12 +1252,9 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
   @Override
   public Response searchDataQualityLineage(
-      String fqn,
-      int upstreamDepth,
-      String queryFilter,
-      boolean deleted,
-      SubjectContext subjectContext)
+      String fqn, int upstreamDepth, String queryFilter, boolean deleted, AccessScope scope)
       throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     Map<String, Object> responseMap = new HashMap<>();
     Set<EsLineageData> edges = new HashSet<>();
     Set<Map<String, Object>> nodes = new HashSet<>();
@@ -1754,8 +1697,8 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
   @Override
   public SearchResultListMapper searchForExport(
-      org.openmetadata.schema.search.SearchRequest request, SubjectContext subjectContext)
-      throws IOException {
+      org.openmetadata.schema.search.SearchRequest request, AccessScope scope) throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     SearchSettings searchSettings =
         SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class);
     ElasticSearchRequestBuilder requestBuilder =
@@ -2364,7 +2307,9 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       org.openmetadata.schema.search.SearchRequest request, SubjectContext subjectContext) {
     try {
       LOG.debug("Falling back to keyword search for NLQ: {}", request.getQuery());
-      return search(request, subjectContext);
+      SearchSettings settings =
+          SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class);
+      return doSearch(request, subjectContext, settings, clusterAlias);
     } catch (Exception e) {
       LOG.error("Error in fallback search: {}", e.getMessage(), e);
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR)

@@ -81,7 +81,7 @@ public final class ScopedSearchClient {
     if (disabledIndexCheck.test(request.getIndex())) {
       response = emptyResponseSupplier.get();
     } else {
-      response = delegate.search(request, subject);
+      response = delegate.search(request, scope);
     }
     return response;
   }
@@ -93,7 +93,7 @@ public final class ScopedSearchClient {
     if (disabledIndexCheck.test(request.getIndex())) {
       result = new SearchResultListMapper(List.of(), 0L);
     } else {
-      result = delegate.searchForExport(request, subject);
+      result = delegate.searchForExport(request, scope);
     }
     return result;
   }
@@ -106,7 +106,7 @@ public final class ScopedSearchClient {
     if (disabledIndexCheck.test(request.getIndex())) {
       response = emptyResponseSupplier.get();
     } else {
-      response = delegate.previewSearch(request, subject, searchSettings);
+      response = delegate.previewSearch(request, scope, searchSettings);
     }
     return response;
   }
@@ -114,7 +114,7 @@ public final class ScopedSearchClient {
   public Response searchBySourceUrl(String sourceUrl) throws IOException {
     SubjectContext subject = scope.subjectOrNull();
     PrivateSearchFields.refuseFieldReference(subject, "all", "sourceUrl");
-    return delegate.searchBySourceUrl(sourceUrl, subject);
+    return delegate.searchBySourceUrl(sourceUrl, scope);
   }
 
   public Response searchByField(
@@ -126,7 +126,7 @@ public final class ScopedSearchClient {
     if (disabledIndexCheck.test(index)) {
       response = emptyResponseSupplier.get();
     } else {
-      response = delegate.searchByField(fieldName, fieldValue, index, deleted, from, size, subject);
+      response = delegate.searchByField(fieldName, fieldValue, index, deleted, from, size, scope);
     }
     return response;
   }
@@ -249,7 +249,7 @@ public final class ScopedSearchClient {
               searchSortFilter,
               q,
               queryString,
-              subject,
+              scope,
               memoryStatuses);
     }
     return result;
@@ -294,7 +294,7 @@ public final class ScopedSearchClient {
     if (disabledIndexCheck.test(request.getIndex())) {
       response = emptyResponseSupplier.get();
     } else {
-      response = delegate.aggregateScoped(request, scope);
+      response = delegate.aggregate(request, scope);
     }
     return response;
   }
@@ -312,7 +312,7 @@ public final class ScopedSearchClient {
     } else {
       SearchAggregation safeAggregation =
           PrivateSearchFields.withTopHitsSourceExcludes(subject, index, searchAggregation);
-      result = delegate.aggregateScoped(query, index, safeAggregation, filter, scope);
+      result = delegate.aggregate(query, index, safeAggregation, filter, scope);
     }
     return result;
   }
@@ -328,7 +328,7 @@ public final class ScopedSearchClient {
     } else {
       SearchAggregation safeAggregation =
           PrivateSearchFields.withTopHitsSourceExcludes(subject, index, aggregationMetadata);
-      result = delegate.genericAggregation(query, index, safeAggregation, subject);
+      result = delegate.genericAggregation(query, index, safeAggregation, scope);
     }
     return result;
   }
@@ -340,7 +340,7 @@ public final class ScopedSearchClient {
     if (disabledIndexCheck.test(index)) {
       response = emptyResponseSupplier.get();
     } else {
-      response = delegate.getEntityTypeCountsScoped(request, index, scope);
+      response = delegate.getEntityTypeCounts(request, index, scope);
     }
     return response;
   }
@@ -353,7 +353,7 @@ public final class ScopedSearchClient {
     if (disabledIndexCheck.test(PrivateSearchFields.resolveChartIndex(diChart, live))) {
       result = new DataInsightCustomChartResultList().withResults(List.of());
     } else {
-      result = delegate.buildDIChartScoped(diChart, start, end, live, scope);
+      result = delegate.buildDIChart(diChart, start, end, live, scope);
     }
     return result;
   }

@@ -352,14 +352,14 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
-  public Response search(SearchRequest request, SubjectContext subjectContext) throws IOException {
-    return searchManager.search(request, subjectContext);
+  public Response search(SearchRequest request, AccessScope scope) throws IOException {
+    return searchManager.search(request, scope);
   }
 
   @Override
-  public SearchResultListMapper searchForExport(
-      SearchRequest request, SubjectContext subjectContext) throws IOException {
-    return searchManager.searchForExport(request, subjectContext);
+  public SearchResultListMapper searchForExport(SearchRequest request, AccessScope scope)
+      throws IOException {
+    return searchManager.searchForExport(request, scope);
   }
 
   @Override
@@ -370,20 +370,19 @@ public class OpenSearchClient implements SearchClient {
 
   @Override
   public Response previewSearch(
-      SearchRequest request, SubjectContext subjectContext, SearchSettings searchSettings)
-      throws IOException {
-    return searchManager.previewSearch(request, subjectContext, searchSettings);
+      SearchRequest request, AccessScope scope, SearchSettings searchSettings) throws IOException {
+    return searchManager.previewSearch(request, scope, searchSettings);
   }
 
   @Override
-  public Response searchWithNLQ(SearchRequest request, SubjectContext subjectContext) {
-    return searchManager.searchWithNLQ(request, subjectContext);
+  public Response searchWithNLQ(SearchRequest request, AccessScope scope) {
+    return searchManager.searchWithNLQ(request, scope);
   }
 
   @Override
-  public Response searchWithDirectQuery(SearchRequest request, SubjectContext subjectContext)
+  public Response searchWithDirectQuery(SearchRequest request, AccessScope scope)
       throws IOException {
-    return searchManager.searchWithDirectQuery(request, subjectContext);
+    return searchManager.searchWithDirectQuery(request, scope);
   }
 
   @Override
@@ -399,48 +398,12 @@ public class OpenSearchClient implements SearchClient {
       String index,
       SearchSortFilter searchSortFilter,
       String q,
-      String queryString)
-      throws IOException {
-    return searchManager.listWithOffset(
-        filter, limit, offset, index, searchSortFilter, q, queryString);
-  }
-
-  @Override
-  public SearchResultListMapper listWithOffset(
-      String filter,
-      int limit,
-      int offset,
-      String index,
-      SearchSortFilter searchSortFilter,
-      String q,
       String queryString,
-      SubjectContext subjectContext,
+      AccessScope scope,
       List<ContextMemoryStatus> memoryStatuses)
       throws IOException {
     return searchManager.listWithOffset(
-        filter,
-        limit,
-        offset,
-        index,
-        searchSortFilter,
-        q,
-        queryString,
-        subjectContext,
-        memoryStatuses);
-  }
-
-  @Override
-  public SearchResultListMapper listWithDeepPagination(
-      String index,
-      String query,
-      String filter,
-      String[] fields,
-      SearchSortFilter searchSortFilter,
-      int size,
-      Object[] searchAfter)
-      throws IOException {
-    return searchManager.listWithDeepPagination(
-        index, query, filter, fields, searchSortFilter, size, searchAfter);
+        filter, limit, offset, index, searchSortFilter, q, queryString, scope, memoryStatuses);
   }
 
   @Override
@@ -459,9 +422,8 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
-  public Response searchBySourceUrl(String sourceUrl, SubjectContext subjectContext)
-      throws IOException {
-    return searchManager.searchBySourceUrl(sourceUrl, subjectContext);
+  public Response searchBySourceUrl(String sourceUrl, AccessScope scope) throws IOException {
+    return searchManager.searchBySourceUrl(sourceUrl, scope);
   }
 
   @Override
@@ -552,14 +514,9 @@ public class OpenSearchClient implements SearchClient {
 
   @Override
   public Response searchDataQualityLineage(
-      String fqn,
-      int upstreamDepth,
-      String queryFilter,
-      boolean deleted,
-      SubjectContext subjectContext)
+      String fqn, int upstreamDepth, String queryFilter, boolean deleted, AccessScope scope)
       throws IOException {
-    return searchManager.searchDataQualityLineage(
-        fqn, upstreamDepth, queryFilter, deleted, subjectContext);
+    return searchManager.searchDataQualityLineage(fqn, upstreamDepth, queryFilter, deleted, scope);
   }
 
   @Override
@@ -578,10 +535,9 @@ public class OpenSearchClient implements SearchClient {
       Boolean deleted,
       int from,
       int size,
-      SubjectContext subjectContext)
+      AccessScope scope)
       throws IOException {
-    return searchManager.searchByField(
-        fieldName, fieldValue, index, deleted, from, size, subjectContext);
+    return searchManager.searchByField(fieldName, fieldValue, index, deleted, from, size, scope);
   }
 
   @Override
@@ -632,48 +588,22 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
-  public Response getEntityTypeCounts(SearchRequest request, String index) throws IOException {
-    return searchManager.getEntityTypeCounts(request, index, null);
-  }
-
-  @Override
-  public Response getEntityTypeCounts(
-      SearchRequest request, String index, SubjectContext subjectContext) throws IOException {
+  public Response getEntityTypeCounts(SearchRequest request, String index, AccessScope scope)
+      throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     return searchManager.getEntityTypeCounts(request, index, subjectContext);
   }
 
   @Override
-  public Response aggregate(AggregationRequest request) throws IOException {
-    return aggregationManager.aggregate(request);
-  }
-
-  @Override
-  public Response aggregate(AggregationRequest request, SubjectContext subjectContext)
-      throws IOException {
-    return aggregationManager.aggregate(request, subjectContext);
+  public Response aggregate(AggregationRequest request, AccessScope scope) throws IOException {
+    return aggregationManager.aggregate(request, scope);
   }
 
   @Override
   public DataQualityReport genericAggregation(
-      String query, String index, SearchAggregation aggregationMetadata) throws IOException {
-    return aggregationManager.genericAggregation(query, index, aggregationMetadata);
-  }
-
-  @Override
-  public DataQualityReport genericAggregation(
-      String query,
-      String index,
-      SearchAggregation aggregationMetadata,
-      SubjectContext subjectContext)
+      String query, String index, SearchAggregation aggregationMetadata, AccessScope scope)
       throws IOException {
-    return aggregationManager.genericAggregation(query, index, aggregationMetadata, subjectContext);
-  }
-
-  @Override
-  public JsonObject aggregate(
-      String query, String index, SearchAggregation searchAggregation, String filter)
-      throws IOException {
-    return aggregationManager.aggregate(query, index, searchAggregation, filter);
+    return aggregationManager.genericAggregation(query, index, aggregationMetadata, scope);
   }
 
   @Override
@@ -682,9 +612,9 @@ public class OpenSearchClient implements SearchClient {
       String index,
       SearchAggregation searchAggregation,
       String filter,
-      SubjectContext subjectContext)
+      AccessScope scope)
       throws IOException {
-    return aggregationManager.aggregate(query, index, searchAggregation, filter, subjectContext);
+    return aggregationManager.aggregate(query, index, searchAggregation, filter, scope);
   }
 
   @Override
@@ -954,20 +884,13 @@ public class OpenSearchClient implements SearchClient {
 
   @Override
   public DataInsightCustomChartResultList buildDIChart(
-      @NotNull DataInsightCustomChart diChart, long start, long end, boolean live)
-      throws IOException {
-    return dataInsightAggregatorManager.buildDIChart(diChart, start, end, live);
-  }
-
-  @Override
-  public DataInsightCustomChartResultList buildDIChart(
       @NotNull DataInsightCustomChart diChart,
       long start,
       long end,
       boolean live,
-      SubjectContext caller)
+      AccessScope scope)
       throws IOException {
-    return dataInsightAggregatorManager.buildDIChart(diChart, start, end, live, caller);
+    return dataInsightAggregatorManager.buildDIChart(diChart, start, end, live, scope);
   }
 
   /**
@@ -1388,30 +1311,17 @@ public class OpenSearchClient implements SearchClient {
   @Override
   @lombok.SneakyThrows
   public ResultList<PageHierarchy> listPageHierarchy(
-      String parentFqn, String pageType, SearchSortFilter sortFilter, int offset, int limit) {
-    return listPageHierarchy(parentFqn, pageType, sortFilter, offset, limit, null);
-  }
-
-  @Override
-  @lombok.SneakyThrows
-  public ResultList<PageHierarchy> listPageHierarchy(
       String parentFqn,
       String pageType,
       SearchSortFilter sortFilter,
       int offset,
       int limit,
-      SubjectContext caller) {
+      AccessScope scope) {
+    SubjectContext caller = scope.subjectOrNull();
     Query pages =
         OpenSearchRbacQueries.withAccessPolicies(
             buildPageHierarchyBoolQuery(parentFqn, pageType), caller, rbacConditionEvaluator);
     return getPageHierarchyFromSearch(pages, sortFilter, offset, limit);
-  }
-
-  @Override
-  @lombok.SneakyThrows
-  public ResultList<PageHierarchy> listPageHierarchyForActivePage(
-      String activeFqn, String pageType, SearchSortFilter sortFilter, int offset, int limit) {
-    return listPageHierarchyForActivePage(activeFqn, pageType, sortFilter, offset, limit, null);
   }
 
   @Override
@@ -1422,7 +1332,8 @@ public class OpenSearchClient implements SearchClient {
       SearchSortFilter sortFilter,
       int offset,
       int limit,
-      SubjectContext caller) {
+      AccessScope scope) {
+    SubjectContext caller = scope.subjectOrNull();
     Query pages =
         OpenSearchRbacQueries.withAccessPolicies(
             buildPageHierarchyBoolQueryForActivePage(activeFqn, pageType),

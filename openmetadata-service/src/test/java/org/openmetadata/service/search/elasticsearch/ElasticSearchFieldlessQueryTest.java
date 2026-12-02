@@ -40,6 +40,7 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.nlq.NLQService;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
 
@@ -122,7 +123,7 @@ class ElasticSearchFieldlessQueryTest {
             .withSortFieldParam("_score")
             .withSortOrder("desc");
 
-    try (Response response = manager.searchWithNLQ(request, subject())) {
+    try (Response response = manager.searchWithNLQ(request, AccessScope.forUser(subject()))) {
       assertEquals(200, response.getStatus());
     }
 

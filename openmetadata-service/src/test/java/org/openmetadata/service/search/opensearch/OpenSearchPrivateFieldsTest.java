@@ -126,7 +126,7 @@ class OpenSearchPrivateFieldsTest {
   void aUserSearchLeavesEmailOutAndOffTheQueryFieldsForCallersWhoMayNotReadIt() throws Exception {
     OpenSearchSearchManager manager = new OpenSearchSearchManager(client, null, "", null);
 
-    manager.search(userSearch("jane@acme.com"), caller(false)).close();
+    manager.search(userSearch("jane@acme.com"), AccessScope.forUser(caller(false))).close();
     assertFalse(sent.isEmpty());
     for (SearchRequest request : sent) {
       assertEquals(List.of(EMAIL), request.source().filter().excludes());
@@ -134,7 +134,7 @@ class OpenSearchPrivateFieldsTest {
     }
 
     sent.clear();
-    manager.search(userSearch("jane@acme.com"), caller(true)).close();
+    manager.search(userSearch("jane@acme.com"), AccessScope.forUser(caller(true))).close();
     assertTrue(sent.getFirst().source().filter().excludes().isEmpty());
     assertTrue(queryFields(json(sent.getFirst())).anyMatch(field -> field.startsWith(EMAIL)));
   }
@@ -143,16 +143,24 @@ class OpenSearchPrivateFieldsTest {
   void aFieldQueryOnUsersLeavesEmailOutForCallersWhoMayNotReadIt() throws Exception {
     OpenSearchSearchManager manager = new OpenSearchSearchManager(client, null, "", null);
 
-    manager.searchByField("name.keyword", "*", USER_INDEX, false, 0, 10, caller(false)).close();
+    manager
+        .searchByField(
+            "name.keyword", "*", USER_INDEX, false, 0, 10, AccessScope.forUser(caller(false)))
+        .close();
     assertEquals(List.of(EMAIL), sent.getLast().source().filter().excludes());
 
-    manager.searchByField("name.keyword", "*", USER_INDEX, false, 0, 10, caller(true)).close();
+    manager
+        .searchByField(
+            "name.keyword", "*", USER_INDEX, false, 0, 10, AccessScope.forUser(caller(true)))
+        .close();
     assertNull(sent.getLast().source());
   }
 
   @Test
   void aUserAggregationKeepsEmailOutOfTopHitsAndItsTextOffEmailFields() throws Exception {
-    new OpenSearchAggregationManager(client).aggregate(userAggregation(), caller(false)).close();
+    new OpenSearchAggregationManager(client)
+        .aggregate(userAggregation(), AccessScope.forUser(caller(false)))
+        .close();
     JsonNode json = json(sent.getLast());
 
     assertFalse(json.findValues("top_hits").isEmpty());
@@ -164,7 +172,9 @@ class OpenSearchPrivateFieldsTest {
     }
     assertFalse(queryFields(json).anyMatch(field -> field.startsWith(EMAIL)));
 
-    new OpenSearchAggregationManager(client).aggregate(userAggregation(), caller(true)).close();
+    new OpenSearchAggregationManager(client)
+        .aggregate(userAggregation(), AccessScope.forUser(caller(true)))
+        .close();
     assertTrue(json(sent.getLast()).at("/aggregations").toString().contains("\"includes\""));
     assertFalse(json(sent.getLast()).at("/aggregations").toString().contains("\"" + EMAIL + "\""));
   }
@@ -176,14 +186,20 @@ class OpenSearchPrivateFieldsTest {
         .thenReturn("{\"query\":{\"prefix\":{\"email.keyword\":\"j\"}}}");
     OpenSearchSearchManager manager = new OpenSearchSearchManager(client, null, "", nlqService);
 
-    manager.searchWithNLQ(userSearch("users whose email starts with j"), caller(false)).close();
+    manager
+        .searchWithNLQ(
+            userSearch("users whose email starts with j"), AccessScope.forUser(caller(false)))
+        .close();
     assertFalse(sent.isEmpty());
     for (SearchRequest request : sent) {
       assertFalse(withWrappersDecoded(json(request)).contains("email.keyword"));
     }
 
     sent.clear();
-    manager.searchWithNLQ(userSearch("users whose email starts with j"), caller(true)).close();
+    manager
+        .searchWithNLQ(
+            userSearch("users whose email starts with j"), AccessScope.forUser(caller(true)))
+        .close();
     assertTrue(withWrappersDecoded(json(sent.getFirst())).contains("email.keyword"));
   }
 
@@ -194,15 +210,15 @@ class OpenSearchPrivateFieldsTest {
     root.addChild(SearchAggregation.topHits("sample", 1, "name.keyword", "asc"));
     SearchAggregation aggregation = SearchAggregation.fromTree(root);
 
-    manager.aggregate("*", USER_INDEX, aggregation, null, caller(false));
+    manager.aggregate("*", USER_INDEX, aggregation, null, AccessScope.forUser(caller(false)));
     String nonAdminAgg = json(sent.getLast()).at("/aggregations").toString();
     assertTrue(nonAdminAgg.contains("\"excludes\":[\"email\"]"), nonAdminAgg);
 
-    manager.genericAggregation("*", USER_INDEX, aggregation, caller(false));
+    manager.genericAggregation("*", USER_INDEX, aggregation, AccessScope.forUser(caller(false)));
     String nonAdminGeneric = json(sent.getLast()).at("/aggregations").toString();
     assertTrue(nonAdminGeneric.contains("\"excludes\":[\"email\"]"), nonAdminGeneric);
 
-    manager.aggregate("*", USER_INDEX, aggregation, null, caller(true));
+    manager.aggregate("*", USER_INDEX, aggregation, null, AccessScope.forUser(caller(true)));
     String adminAgg = json(sent.getLast()).at("/aggregations").toString();
     assertFalse(adminAgg.contains("\"email\""), adminAgg);
   }
@@ -235,7 +251,12 @@ class OpenSearchPrivateFieldsTest {
     SearchAggregation termsAgg =
         SearchAggregation.fromTree(SearchAggregation.terms("byName", "name.keyword"));
 
-    manager.aggregate("alice@example.com", USER_INDEX, termsAgg, "bob@example.com", caller(false));
+    manager.aggregate(
+        "alice@example.com",
+        USER_INDEX,
+        termsAgg,
+        "bob@example.com",
+        AccessScope.forUser(caller(false)));
     JsonNode aggRequest = json(sent.getLast());
     assertTrue(
         queryFields(aggRequest).findAny().isPresent(),
@@ -244,7 +265,8 @@ class OpenSearchPrivateFieldsTest {
         queryFields(aggRequest).noneMatch(f -> f.startsWith(EMAIL)),
         "Unqualified query/filter must not search email: " + aggRequest);
 
-    manager.genericAggregation("alice@example.com", USER_INDEX, termsAgg, caller(false));
+    manager.genericAggregation(
+        "alice@example.com", USER_INDEX, termsAgg, AccessScope.forUser(caller(false)));
     JsonNode genericRequest = json(sent.getLast());
     assertTrue(
         queryFields(genericRequest).findAny().isPresent(),
@@ -344,29 +366,40 @@ class OpenSearchPrivateFieldsTest {
 
     assertThrows(
         SearchException.class,
-        () -> manager.buildDIChart(privateAxisChart, 0L, 1000L, true, caller(false)));
+        () ->
+            manager.buildDIChart(
+                privateAxisChart, 0L, 1000L, true, AccessScope.forUser(caller(false))));
     assertThrows(
         SearchException.class,
-        () -> manager.buildDIChart(unqualifiedFormulaChart, 0L, 1000L, true, caller(false)));
+        () ->
+            manager.buildDIChart(
+                unqualifiedFormulaChart, 0L, 1000L, true, AccessScope.forUser(caller(false))));
     assertThrows(
         SearchException.class,
-        () -> manager.buildDIChart(mixedClauseFormulaChart, 0L, 1000L, true, caller(false)));
+        () ->
+            manager.buildDIChart(
+                mixedClauseFormulaChart, 0L, 1000L, true, AccessScope.forUser(caller(false))));
     assertThrows(
         SearchException.class,
-        () -> manager.buildDIChart(quotedColonFormulaChart, 0L, 1000L, true, caller(false)));
+        () ->
+            manager.buildDIChart(
+                quotedColonFormulaChart, 0L, 1000L, true, AccessScope.forUser(caller(false))));
     assertThrows(
         SearchException.class,
-        () -> manager.buildDIChart(spacelessOrFormulaChart, 0L, 1000L, true, caller(false)));
+        () ->
+            manager.buildDIChart(
+                spacelessOrFormulaChart, 0L, 1000L, true, AccessScope.forUser(caller(false))));
     assertTrue(sent.isEmpty(), "Refused DI charts must not query OpenSearch");
 
-    manager.buildDIChart(qualifiedFormulaChart, 0L, 1000L, true, caller(false));
+    manager.buildDIChart(
+        qualifiedFormulaChart, 0L, 1000L, true, AccessScope.forUser(caller(false)));
     assertEquals(1, sent.size());
 
-    manager.buildDIChart(privateAxisChart, 0L, 1000L, true, caller(true));
+    manager.buildDIChart(privateAxisChart, 0L, 1000L, true, AccessScope.forUser(caller(true)));
     SubjectContext bot = mock(SubjectContext.class);
     when(bot.isAdmin()).thenReturn(false);
     when(bot.isBot()).thenReturn(true);
-    manager.buildDIChart(privateAxisChart, 0L, 1000L, true, bot);
+    manager.buildDIChart(privateAxisChart, 0L, 1000L, true, AccessScope.forUser(bot));
     assertEquals(3, sent.size());
   }
 

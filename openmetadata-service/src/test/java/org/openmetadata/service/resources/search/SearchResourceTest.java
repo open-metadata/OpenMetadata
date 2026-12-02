@@ -214,7 +214,13 @@ class SearchResourceTest {
 
     SearchClient searchClient = mock(SearchClient.class);
     when(searchClient.searchByField(
-            eq("name"), eq("*"), eq(Entity.TABLE), eq(false), eq(0), eq(10), eq(nonAdmin)))
+            eq("name"),
+            eq("*"),
+            eq(Entity.TABLE),
+            eq(false),
+            eq(0),
+            eq(10),
+            eq(AccessScope.forUser(nonAdmin))))
         .thenAnswer(
             inv ->
                 manager.searchByField(

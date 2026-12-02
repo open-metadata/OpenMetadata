@@ -40,7 +40,7 @@ entity reads, a user's email, is masked in search and in the event listings too.
   filter comes back empty, never unscoped. A streaming session is joined only by the user who
   started it, with the same filter.
 - Vector search keeps only the hits the caller may view.
-- For callers other than admins and bots, a search that can reach user documents (the user index
+- Any user can search for other users by name or display name. For callers other than admins and bots, a search that can reach user documents (the user index
   by name or alias, or a wildcard matching it) returns `email` in no hit, top hit or sort value and
   matches on it nowhere: free text searches the user index without its email fields, and a query,
   filter, sort, field query or aggregation that names an email field (`email`, a sub-field, or a

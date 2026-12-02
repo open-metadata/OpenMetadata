@@ -28,7 +28,6 @@ import static org.mockito.Mockito.when;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import jakarta.json.Json;
-import jakarta.ws.rs.ServiceUnavailableException;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.io.InputStream;
@@ -108,7 +107,7 @@ class SearchClientAccessBoundaryTest {
               5),
           Map.entry("org.openmetadata.service.jdbi3.ColumnRepository", 2),
           Map.entry("org.openmetadata.service.resources.testsupport.TestSupportSearchResource", 2),
-          Map.entry("org.openmetadata.service.search.SearchRepository", 1),
+          Map.entry("org.openmetadata.service.search.SearchRepository", 8),
           Map.entry("org.openmetadata.service.search.fitness.SearchRestProbe", 1),
           Map.entry("org.openmetadata.service.util.OpenMetadataOperations", 1));
 
@@ -118,7 +117,6 @@ class SearchClientAccessBoundaryTest {
           Map.entry(
               "org.openmetadata.service.governance.workflows.elements.triggers.impl.FetchEntitiesImpl",
               1),
-          Map.entry("org.openmetadata.service.jdbi3.DataInsightSystemChartRepository", 1),
           Map.entry("org.openmetadata.service.jdbi3.EntityTimeSeriesRepository", 1),
           Map.entry("org.openmetadata.service.jdbi3.KpiRepository", 3),
           Map.entry("org.openmetadata.service.jdbi3.TestCaseRepository", 2),
@@ -128,9 +126,10 @@ class SearchClientAccessBoundaryTest {
 
   private static final Map<String, Integer> SYSTEM_SCOPE_CALL_LIMITS =
       Map.ofEntries(
-          Map.entry("org.openmetadata.service.jdbi3.DataInsightSystemChartRepository", 1),
+          Map.entry("org.openmetadata.service.jdbi3.DataInsightSystemChartRepository", 3),
+          Map.entry("org.openmetadata.service.jdbi3.KpiRepository", 3),
           Map.entry("org.openmetadata.service.jdbi3.GlossaryTermRepository", 1),
-          Map.entry("org.openmetadata.service.search.SearchRepository", 1),
+          Map.entry("org.openmetadata.service.search.SearchRepository", 8),
           Map.entry("org.openmetadata.service.workflows.searchIndex.ReindexingUtil", 1));
 
   @Test
@@ -203,23 +202,6 @@ class SearchClientAccessBoundaryTest {
     assertEquals(1, bypassSystem.get(SearchClientAccessBoundaryTest.class.getName()));
     assertTrue(SearchAccessBoundaryRules.countSystemScopeCalls(scopedClasses).isEmpty());
 
-    Map<String, List<String>> bypassLegacyMap =
-        SearchAccessBoundaryRules.findLegacySubjectlessReads(bypassClasses);
-    List<String> bypassLegacy =
-        bypassLegacyMap.getOrDefault(SearchClientAccessBoundaryTest.class.getName(), List.of());
-    assertTrue(
-        bypassLegacy.stream().anyMatch(s -> s.contains("SearchClient.aggregate(1 args)")),
-        "Expected legacy aggregate(1) call: " + bypassLegacy);
-    assertTrue(
-        bypassLegacy.stream().anyMatch(s -> s.contains("SearchClient.listWithOffset(7 args)")),
-        "Expected legacy listWithOffset(7) call: " + bypassLegacy);
-    assertTrue(
-        bypassLegacy.stream()
-            .anyMatch(s -> s.contains("SearchClient.listWithDeepPagination(7 args)")),
-        "Expected legacy listWithDeepPagination(7) call: " + bypassLegacy);
-    assertTrue(
-        bypassLegacy.stream().anyMatch(s -> s.contains("SearchClient.buildDIChart(4 args)")),
-        "Expected legacy buildDIChart(4) call: " + bypassLegacy);
     assertTrue(
         SearchAccessBoundaryRules.findLegacySubjectlessReads(scopedClasses).isEmpty(),
         "ScopedSearchClient and EntityRepository.listWithOffset must not be flagged");
@@ -231,8 +213,8 @@ class SearchClientAccessBoundaryTest {
             .methodReferenceBypassesByClass()
             .getOrDefault(SearchClientAccessBoundaryTest.class.getName(), List.of());
     assertTrue(
-        methodRefs.stream().anyMatch(s -> s.contains("AggregationManagementClient::aggregate")),
-        "Expected method reference AggregationManagementClient::aggregate to be caught in"
+        methodRefs.stream().anyMatch(s -> s.contains("AccessScope::system")),
+        "Expected method reference AccessScope::system to be caught in"
             + " bytecode: "
             + methodRefs);
     List<String> nullEntries =
@@ -269,102 +251,39 @@ class SearchClientAccessBoundaryTest {
   }
 
   @Test
-  void customBackendDefaultsFailClosedWithServiceUnavailableForNonAdminAndNullSubjects()
-      throws IOException {
-    SearchClient clientStub =
-        (SearchClient)
-            java.lang.reflect.Proxy.newProxyInstance(
-                SearchClient.class.getClassLoader(),
-                new Class<?>[] {SearchClient.class},
-                (proxy, method, args) -> {
-                  if (method.isDefault()) {
-                    return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args);
-                  }
-                  if (method.getReturnType().equals(SearchResultListMapper.class)) {
-                    return new SearchResultListMapper(List.of(), 0L);
-                  }
-                  return Response.ok("ok").build();
-                });
-
-    SubjectContext nonAdmin =
-        new SubjectContext(
-            new User().withId(UUID.randomUUID()).withName("reader").withIsAdmin(false), null);
-
-    assertThrows(NullPointerException.class, () -> clientStub.forScope(null));
-    assertThrows(
-        NullPointerException.class,
-        () ->
-            clientStub.searchByFieldWithOptions(
-                "name", "orders", "table", false, 0, 10, List.of(), null, false, null));
-    assertThrows(
-        NullPointerException.class,
-        () ->
-            clientStub.listWithDeepPagination(
-                "table", "*", "{}", new String[0], null, 10, null, null));
-
-    // Null SubjectContext variable passed directly to subject-bearing default MUST fail closed
-    assertThrows(
-        ServiceUnavailableException.class,
-        () ->
-            clientStub.aggregate(
-                new AggregationRequest().withIndex("table").withFieldName("id"),
-                (SubjectContext) null));
-    assertThrows(
-        ServiceUnavailableException.class,
-        () ->
-            clientStub.aggregate(
-                "*", "table", new SearchAggregation(null, List.of()), null, (SubjectContext) null));
-    assertThrows(
-        ServiceUnavailableException.class,
-        () ->
-            clientStub.getEntityTypeCounts(
-                new SearchRequest().withQuery("*"), "table", (SubjectContext) null));
-    assertThrows(
-        ServiceUnavailableException.class,
-        () ->
-            clientStub.buildDIChart(
-                new DataInsightCustomChart(), 0L, 1L, true, (SubjectContext) null));
-
-    ScopedSearchClient userScoped = clientStub.forScope(AccessScope.forUser(nonAdmin));
-    assertThrows(
-        ServiceUnavailableException.class,
-        () ->
-            userScoped.searchByFieldWithOptions(
-                "name", "orders", "table", false, 0, 10, List.of(), null, false));
-    assertThrows(
-        ServiceUnavailableException.class,
-        () ->
-            userScoped.searchByTerms(
-                "name", List.of("orders"), "table", false, 0, 10, List.of(), false));
-    assertThrows(
-        ServiceUnavailableException.class,
-        () -> userScoped.listWithDeepPagination("table", "*", "{}", new String[0], null, 10, null));
-    assertThrows(
-        ServiceUnavailableException.class,
-        () ->
-            userScoped.aggregate(new AggregationRequest().withIndex("table").withFieldName("id")));
-    assertThrows(
-        ServiceUnavailableException.class,
-        () -> userScoped.aggregate("*", "table", new SearchAggregation(null, List.of()), null));
-    assertThrows(
-        ServiceUnavailableException.class,
-        () -> userScoped.getEntityTypeCounts(new SearchRequest().withQuery("*"), "table"));
-    assertThrows(
-        ServiceUnavailableException.class,
-        () -> userScoped.buildDIChart(new DataInsightCustomChart(), 0L, 1L, true));
-
-    // Explicit AccessScope.system(...) succeeds against the stub for system-allowed defaults
-    ScopedSearchClient systemScoped = clientStub.forScope(AccessScope.system("unit-test"));
-    assertEquals(
-        200,
-        systemScoped
-            .aggregate(new AggregationRequest().withIndex("table").withFieldName("id"))
-            .getStatus());
-    assertEquals(
-        0L,
-        systemScoped
-            .listWithDeepPagination("table", "*", "{}", new String[0], null, 10, null)
-            .getTotal());
+  void eachProtectedBackendReadRequiresAnExplicitScope() {
+    var protectedReads =
+        java.util.Set.of(
+            "search",
+            "searchForExport",
+            "previewSearch",
+            "listWithOffset",
+            "listWithDeepPagination",
+            "searchByField",
+            "searchByFieldWithOptions",
+            "searchByTerms",
+            "searchBySourceUrl",
+            "searchWithNLQ",
+            "searchWithDirectQuery",
+            "searchDataQualityLineage",
+            "listPageHierarchy",
+            "listPageHierarchyForActivePage",
+            "aggregate",
+            "genericAggregation",
+            "getEntityTypeCounts",
+            "buildDIChart");
+    for (String name : protectedReads) {
+      var methods =
+          java.util.Arrays.stream(SearchClient.class.getMethods())
+              .filter(method -> method.getName().equals(name))
+              .toList();
+      assertFalse(methods.isEmpty(), name);
+      for (var method : methods) {
+        assertTrue(
+            List.of(method.getParameterTypes()).contains(AccessScope.class), method.toString());
+        assertFalse(method.isDefault(), method.toString());
+      }
+    }
   }
 
   @Test
@@ -551,9 +470,10 @@ class SearchClientAccessBoundaryTest {
       // Safe aggregation tree with top_hits passes through with email excluded without mutating
       // caller nodes
       AccessScope userScope = AccessScope.forUser(nonAdmin);
-      when(delegate.aggregateScoped(eq("*"), eq(Entity.USER), any(), eq(null), eq(userScope)))
+      when(delegate.aggregate(eq("*"), eq(Entity.USER), any(), eq(null), eq(userScope)))
           .thenReturn(Json.createObjectBuilder().build());
-      when(delegate.genericAggregation(eq("*"), eq(Entity.USER), any(), eq(nonAdmin)))
+      when(delegate.genericAggregation(
+              eq("*"), eq(Entity.USER), any(), eq(AccessScope.forUser(nonAdmin))))
           .thenReturn(new DataQualityReport());
 
       SearchAggregationNode safeTree = SearchAggregation.terms("byName", "name.keyword");
@@ -566,7 +486,7 @@ class SearchClientAccessBoundaryTest {
       ArgumentCaptor<SearchAggregation> aggCaptor =
           ArgumentCaptor.forClass(SearchAggregation.class);
       verify(delegate)
-          .aggregateScoped(eq("*"), eq(Entity.USER), aggCaptor.capture(), eq(null), eq(userScope));
+          .aggregate(eq("*"), eq(Entity.USER), aggCaptor.capture(), eq(null), eq(userScope));
       SearchAggregationNode delegatedTopHits =
           aggCaptor.getValue().getAggregationTree().getChildren().getFirst();
       assertEquals(
@@ -578,7 +498,8 @@ class SearchClientAccessBoundaryTest {
       ArgumentCaptor<SearchAggregation> genericCaptor =
           ArgumentCaptor.forClass(SearchAggregation.class);
       verify(delegate)
-          .genericAggregation(eq("*"), eq(Entity.USER), genericCaptor.capture(), eq(nonAdmin));
+          .genericAggregation(
+              eq("*"), eq(Entity.USER), genericCaptor.capture(), eq(AccessScope.forUser(nonAdmin)));
       assertEquals(
           "email",
           genericCaptor
@@ -598,11 +519,6 @@ class SearchClientAccessBoundaryTest {
     }
   }
 
-  @FunctionalInterface
-  private interface ThrowingAggFn {
-    Response apply(AggregationRequest request) throws IOException;
-  }
-
   @SuppressWarnings("unused")
   private static final class SampleBypassFixture {
     void triggerBypasses(
@@ -615,15 +531,11 @@ class SearchClientAccessBoundaryTest {
         throws IOException {
       client.getHighLevelClient();
       AccessScope.system("unchecked-fixture");
-      client.aggregate(aggReq);
-      client.listWithOffset("{}", 10, 0, "table", sort, "*", null);
-      client.listWithDeepPagination("table", "*", "{}", new String[0], sort, 10, null);
-      client.buildDIChart(chart, 0L, 1L, true);
-      ThrowingAggFn methodRef = client::aggregate;
-      methodRef.apply(aggReq);
+      java.util.function.Function<String, AccessScope> system = AccessScope::system;
+      system.apply("fixture");
       client.previewSearch(searchReq, null, settings);
-      SubjectContext nullSubject = null;
-      client.search(searchReq, nullSubject);
+      AccessScope nullScope = null;
+      client.search(searchReq, nullScope);
       client.forScope(null);
     }
   }
@@ -647,11 +559,7 @@ class SearchClientAccessBoundaryTest {
       scoped.listWithDeepPagination("table", "*", "{}", new String[0], sort, 10, null);
       scoped.buildDIChart(chart, 0L, 1L, true);
       entityRepository.listWithOffset(null, null, null, 10, null, true, null, null);
-      SubjectContext resolved = null;
-      if (hasUser) {
-        resolved = subject;
-      }
-      client.search(searchReq, resolved);
+      client.search(searchReq, AccessScope.forUser(subject));
     }
   }
 }

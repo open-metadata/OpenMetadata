@@ -44,6 +44,7 @@ import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.CompiledRule;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
@@ -145,14 +146,14 @@ class ElasticSearchAggregationRbacTest {
   }
 
   @Test
-  void nullSubjectIsNotRbacFiltered() throws Exception {
+  void systemScopeIsNotRbacFiltered() throws Exception {
     ElasticSearchAggregationManager manager =
         new ElasticSearchAggregationManager(client, evaluator);
-    aggregate(manager, null);
+    manager.aggregate(baseRequest(), AccessScope.system("test-aggregation")).close();
     JsonNode json = json(sent.getFirst());
     assertFalse(
         json.toString().contains("domains.id"),
-        "null-subject aggregation must not be RBAC-filtered: " + json);
+        "system aggregation must not be RBAC-filtered: " + json);
   }
 
   @Test
@@ -183,22 +184,11 @@ class ElasticSearchAggregationRbacTest {
   }
 
   @Test
-  void subjectLessOverloadProducesSameQueryAsNullSubject() throws Exception {
-    ElasticSearchAggregationManager manager =
-        new ElasticSearchAggregationManager(client, evaluator);
-
-    sent.clear();
-    manager.aggregate(baseRequest()).close();
-    JsonNode fromNoArg = json(sent.getFirst());
-
-    sent.clear();
-    manager.aggregate(baseRequest(), null).close();
-    JsonNode fromNullSubject = json(sent.getFirst());
-
-    assertEquals(
-        fromNoArg, fromNullSubject, "aggregate(request) must match aggregate(request, null)");
-    assertFalse(
-        fromNoArg.toString().contains("domains.id"), "null subject must not be RBAC-filtered");
+  void missingScopeIsRejectedBeforeExecuting() {
+    var manager = new ElasticSearchAggregationManager(client, evaluator);
+    org.junit.jupiter.api.Assertions.assertThrows(
+        NullPointerException.class, () -> manager.aggregate(baseRequest(), null));
+    assertTrue(sent.isEmpty());
   }
 
   @ParameterizedTest
@@ -208,7 +198,7 @@ class ElasticSearchAggregationRbacTest {
         new ElasticSearchAggregationManager(client, evaluator);
     AggregationRequest request =
         baseRequest().withIndex(index).withQuery("vacation options").withFieldName("pageType");
-    try (Response response = manager.aggregate(request)) {
+    try (Response response = manager.aggregate(request, AccessScope.system("test-aggregation"))) {
       assertEquals(200, response.getStatus());
     }
     JsonNode query = json(sent.getFirst()).path("query");
@@ -234,7 +224,8 @@ class ElasticSearchAggregationRbacTest {
 
   private void aggregate(ElasticSearchAggregationManager manager, SubjectContext subjectContext)
       throws Exception {
-    try (Response response = manager.aggregate(baseRequest(), subjectContext)) {
+    try (Response response =
+        manager.aggregate(baseRequest(), AccessScope.forUser(subjectContext))) {
       assertEquals(200, response.getStatus());
     }
   }

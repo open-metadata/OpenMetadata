@@ -81,7 +81,10 @@ class ElasticSearchFieldQueryTest {
 
   @Test
   void legacyFieldQueriesKeepEngineDefaultsAndCaseSensitiveMatching() throws Exception {
-    manager.searchByField("name", "Orders*", Entity.TABLE, false, 10, 5, null).close();
+    manager
+        .searchByField(
+            "name", "Orders*", Entity.TABLE, false, 10, 5, AccessScope.system("test-field-lookup"))
+        .close();
 
     assertEquals(List.of("table_search_index"), request.get().index());
     assertEquals(10, request.get().from());
@@ -171,7 +174,9 @@ class ElasticSearchFieldQueryTest {
           .thenReturn(
               new SearchSettings()
                   .withGlobalSettings(new GlobalSettings().withEnableAccessControl(true)));
-      policyAware.searchByField("name", "Orders*", Entity.TABLE, false, 0, 5, caller).close();
+      policyAware
+          .searchByField("name", "Orders*", Entity.TABLE, false, 0, 5, AccessScope.forUser(caller))
+          .close();
     }
 
     assertTrue(requestJson().toString().contains("caller-policy"));

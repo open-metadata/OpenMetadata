@@ -47,6 +47,7 @@ import org.openmetadata.service.search.security.ContextMemoryAnchorPins;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
 import org.openmetadata.service.search.security.PrivateSearchFields;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 @Slf4j
@@ -180,13 +181,8 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
   }
 
   @Override
-  public Response aggregate(AggregationRequest request) throws IOException {
-    return aggregate(request, (SubjectContext) null);
-  }
-
-  @Override
-  public Response aggregate(AggregationRequest request, SubjectContext subjectContext)
-      throws IOException {
+  public Response aggregate(AggregationRequest request, AccessScope scope) throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     if (!isClientAvailable) {
       LOG.error("ElasticSearch client is not available. Cannot perform aggregation.");
       throw new IOException("ElasticSearch client is not available");
@@ -356,85 +352,9 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
 
   @Override
   public DataQualityReport genericAggregation(
-      String query, String index, SearchAggregation aggregationMetadata) throws IOException {
-    if (!isClientAvailable) {
-      LOG.error("ElasticSearch client is not available. Cannot perform aggregation.");
-      throw new IOException("ElasticSearch client is not available");
-    }
-
-    try {
-      ElasticAggregationsBuilder aggregationsBuilder =
-          new ElasticAggregationsBuilder(client._transport().jsonpMapper());
-      Map<String, Aggregation> aggregations =
-          aggregationsBuilder.buildAggregations(aggregationMetadata.getAggregationTree());
-
-      SearchRequest.Builder searchRequestBuilder = new SearchRequest.Builder();
-      String indexName = Entity.getSearchRepository().getIndexOrAliasName(index);
-      searchRequestBuilder.index(indexName);
-
-      Query parsedQuery = null;
-      if (query != null) {
-        // Check if query string contains outer "query" wrapper and extract inner query
-        if (query.trim().startsWith("{")) {
-          final var queryToProcess = praseJsonQuery(query);
-          parsedQuery = Query.of(q -> q.withJson(new StringReader(queryToProcess)));
-        } else {
-          parsedQuery = Query.of(q -> q.queryString(qs -> qs.query(query)));
-        }
-      }
-      searchRequestBuilder.query(restrictToOrgWideMemories(parsedQuery));
-
-      searchRequestBuilder.aggregations(aggregations);
-      searchRequestBuilder.size(0);
-      searchRequestBuilder.timeout("30s");
-
-      SearchRequest searchRequest = searchRequestBuilder.build();
-      LOG.info(
-          "Generic Aggregation - Index: {}, Query: {}, Aggregations count: {}",
-          indexName,
-          query,
-          aggregations.size());
-      LOG.debug("Generic Aggregation - Full aggregations: {}", aggregations);
-
-      Timer.Sample searchTimerSample = RequestLatencyContext.startSearchOperation();
-      SearchResponse<JsonData> searchResponse;
-      try {
-        searchResponse = client.search(searchRequest, JsonData.class);
-      } finally {
-        if (searchTimerSample != null) {
-          RequestLatencyContext.endSearchOperation(searchTimerSample);
-        }
-      }
-
-      String response = serializeSearchResponse(searchResponse);
-      LOG.info(
-          "Generic Aggregation - Response hits total: {}",
-          searchResponse.hits().total() != null ? searchResponse.hits().total().value() : 0);
-      LOG.debug("Generic Aggregation - Full response: {}", response);
-
-      JsonObject jsonResponse = JsonUtils.readJson(response).asJsonObject();
-      Optional<JsonObject> aggregationResults =
-          Optional.ofNullable(jsonResponse.getJsonObject("aggregations"));
-      LOG.info(
-          "Generic Aggregation - Aggregation results present: {}", aggregationResults.isPresent());
-      aggregationResults.ifPresent(
-          jsonObject -> LOG.info("Generic Aggregation - Aggregation results: {}", jsonObject));
-
-      return SearchIndexUtils.parseAggregationResults(
-          aggregationResults, aggregationMetadata.getAggregationMetadata());
-    } catch (Exception e) {
-      LOG.error("Failed to execute generic aggregation", e);
-      throw new IOException("Failed to execute generic aggregation: " + e.getMessage(), e);
-    }
-  }
-
-  @Override
-  public DataQualityReport genericAggregation(
-      String query,
-      String index,
-      SearchAggregation aggregationMetadata,
-      SubjectContext subjectContext)
+      String query, String index, SearchAggregation aggregationMetadata, AccessScope scope)
       throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     if (!isClientAvailable) {
       LOG.error("ElasticSearch client is not available. Cannot perform aggregation.");
       throw new IOException("ElasticSearch client is not available");
@@ -517,19 +437,13 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
 
   @Override
   public JsonObject aggregate(
-      String query, String index, SearchAggregation searchAggregation, String filter)
-      throws IOException {
-    return aggregate(query, index, searchAggregation, filter, (SubjectContext) null);
-  }
-
-  @Override
-  public JsonObject aggregate(
       String query,
       String index,
       SearchAggregation searchAggregation,
       String filter,
-      SubjectContext subjectContext)
+      AccessScope scope)
       throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     if (!isClientAvailable) {
       LOG.error("ElasticSearch client is not available. Cannot perform aggregation.");
       throw new IOException("ElasticSearch client is not available");
@@ -681,16 +595,9 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
 
   @Override
   public Response getEntityTypeCounts(
-      org.openmetadata.schema.search.SearchRequest request, String index) throws IOException {
-    return getEntityTypeCounts(request, index, (SubjectContext) null);
-  }
-
-  @Override
-  public Response getEntityTypeCounts(
-      org.openmetadata.schema.search.SearchRequest request,
-      String index,
-      SubjectContext subjectContext)
+      org.openmetadata.schema.search.SearchRequest request, String index, AccessScope scope)
       throws IOException {
+    SubjectContext subjectContext = scope.subjectOrNull();
     if (!isClientAvailable) {
       LOG.error("ElasticSearch client is not available. Cannot perform get entity type counts");
       throw new IOException("ElasticSearch client is not available");

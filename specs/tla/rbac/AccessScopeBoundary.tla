@@ -1,8 +1,7 @@
 ------------------------ MODULE AccessScopeBoundary ------------------------
 (*
  * Formal model of OpenMetadata's Search AccessScope + ScopedSearchClient +
- * PrivateSearchFields read boundary (Elasticsearch / OpenSearch and custom
- * unsupported SearchClient backends).
+ * PrivateSearchFields read boundary for Elasticsearch and OpenSearch.
  *
  * Scope note: Vector and RDF/Fuseki pushdowns are modeled in their own PRs /
  * specs (RdfProjectionAndGuard.tla, FusekiAuthIndexMvcc.tla) rather than here.
@@ -10,7 +9,6 @@
  * Models every combination of:
  *   - Caller identity:       "null", "nonAdmin", "bot", "admin", "system"
  *   - Impersonated user:     "none", "nonAdmin", "admin" (validated bot impersonation)
- *   - Search backend:        "es_os", "custom_unsupported"
  *   - Target index:          "user", "ontology_concept", "disabled_column", "data_asset"
  *   - Read operation class:  "search", "aggregation", "di_chart"
  *   - Query / filter kind:   "none", "unqualified_text", "explicit_private_ref"
@@ -29,15 +27,12 @@
  *   4. UnfilteredOnlyAdminOrSystemWhenAclEnabled:
  *        When accessControlEnabled is ON, unfiltered execution occurs exclusively
  *        for explicit AccessScope.System or verified admin subjects.
- *   5. UnsupportedBackendRejectsNonAdmin:
- *        Custom backends without policy support ALWAYS reject non-admin/bot reads
- *        fail-closed (HTTP 503), regardless of accessControlEnabled.
- *   6. PrivateFieldRefAlwaysRefusedForNonAdminUser:
+ *   5. PrivateFieldRefAlwaysRefusedForNonAdminUser:
  *        Non-admin human callers (including a bot impersonating a non-admin human)
  *        naming a private field (email) in a search/field/pagination query,
  *        aggregation tree, or live Data Insight chart targeting user documents
  *        are ALWAYS refused before delegation, even when accessControlEnabled is OFF.
- *   7. UnqualifiedTextNeverMatchesPrivateFields:
+ *   6. UnqualifiedTextNeverMatchesPrivateFields:
  *        Unqualified free-text queries/filters on user-targeting indexes for
  *        non-admin humans NEVER expand across all fields (including email): they
  *        either restrict execution to permitted non-private fields (plainTextQuery)
@@ -58,7 +53,6 @@ EXTENDS Naturals
 
 Scopes            == {"null", "nonAdmin", "bot", "admin", "system"}
 ImpersonatedUsers == {"none", "nonAdmin", "admin"}
-Backends          == {"es_os", "custom_unsupported"}
 Targets           == {"user", "ontology_concept", "disabled_column", "data_asset"}
 Operations        == {"search", "aggregation", "di_chart"}
 QueryKinds        == {"none", "unqualified_text", "explicit_private_ref"}
@@ -71,9 +65,6 @@ ExcludeFields     == {"email", "boundAssets"}
    to the impersonated human user, never retaining bot privileges. *)
 ResolveScope(caller, impersonated) ==
   IF caller = "bot" /\ impersonated # "none" THEN impersonated ELSE caller
-
-BackendSupportsPolicyPushdown(b) ==
-  b = "es_os"
 
 IsNonAdminUser(s) ==
   s \in {"nonAdmin", "bot"}
@@ -92,7 +83,7 @@ SourceExcludes(s, t) ==
 
 (* Client boundary dispatch matching AccessScope + ScopedSearchClient + PrivateSearchFields
    + SearchUtils.shouldApplyRbacConditions *)
-Dispatch(scope, backend, target, op, qKind, aclEnabled, astOutcome) ==
+Dispatch(scope, target, op, qKind, aclEnabled, astOutcome) ==
   IF scope = "null" THEN
     "rejected"
   ELSE IF ~MatchesPrivateFields(scope, target)
@@ -107,9 +98,7 @@ Dispatch(scope, backend, target, op, qKind, aclEnabled, astOutcome) ==
   ELSE IF scope = "system" \/ scope = "admin" THEN
     "unfiltered"
   ELSE (* scope \in {"nonAdmin", "bot"} *)
-    IF ~BackendSupportsPolicyPushdown(backend) THEN
-      "rejected"
-    ELSE IF ~aclEnabled THEN
+    IF ~aclEnabled THEN
       (* SearchUtils.isAccessControlEnabled() is OFF: RBAC clause skipped, while
          PrivateSearchFields + audit-report + memory visibility still apply *)
       "unfiltered"
@@ -132,7 +121,6 @@ VARIABLES
   caller,
   impersonated,
   scope,
-  backend,
   target,
   operation,
   queryKind,
@@ -143,7 +131,7 @@ VARIABLES
   excludes
 
 vars == <<
-  caller, impersonated, scope, backend, target, operation, queryKind,
+  caller, impersonated, scope, target, operation, queryKind,
   accessControlEnabled, astOutcome, execMode, fieldScope, excludes
 >>
 
@@ -152,7 +140,6 @@ TypeOK ==
   /\ impersonated \in ImpersonatedUsers
   /\ (caller = "bot" \/ impersonated = "none")
   /\ scope \in Scopes
-  /\ backend \in Backends
   /\ target \in Targets
   /\ operation \in Operations
   /\ queryKind \in QueryKinds
@@ -167,13 +154,12 @@ Init ==
   /\ impersonated \in ImpersonatedUsers
   /\ (caller = "bot" \/ impersonated = "none")
   /\ scope = ResolveScope(caller, impersonated)
-  /\ backend \in Backends
   /\ target \in Targets
   /\ operation \in Operations
   /\ queryKind \in QueryKinds
   /\ accessControlEnabled \in BOOLEAN
   /\ astOutcome \in AstOutcomes
-  /\ execMode = Dispatch(scope, backend, target, operation, queryKind, accessControlEnabled, astOutcome)
+  /\ execMode = Dispatch(scope, target, operation, queryKind, accessControlEnabled, astOutcome)
   /\ fieldScope = QueryFieldScope(scope, target, queryKind, execMode)
   /\ excludes = IF execMode \in {"rejected", "empty_disabled"}
                 THEN {}
@@ -184,14 +170,13 @@ Next ==
   /\ impersonated' \in ImpersonatedUsers
   /\ (caller' = "bot" \/ impersonated' = "none")
   /\ scope' = ResolveScope(caller', impersonated')
-  /\ backend' \in Backends
   /\ target' \in Targets
   /\ operation' \in Operations
   /\ queryKind' \in QueryKinds
   /\ accessControlEnabled' \in BOOLEAN
   /\ astOutcome' \in AstOutcomes
   /\ execMode' = Dispatch(
-       scope', backend', target', operation', queryKind', accessControlEnabled', astOutcome')
+       scope', target', operation', queryKind', accessControlEnabled', astOutcome')
   /\ fieldScope' = QueryFieldScope(scope', target', queryKind', execMode')
   /\ excludes' = IF execMode' \in {"rejected", "empty_disabled"}
                  THEN {}
@@ -216,17 +201,12 @@ NoUnfilteredNonAdminReadWhenAclEnabled ==
 UnfilteredOnlyAdminOrSystemWhenAclEnabled ==
   (accessControlEnabled /\ execMode = "unfiltered") => (scope \in {"admin", "system"})
 
-(* Safety invariant 5: Unsupported backends reject non-admin user queries fail-closed unconditionally. *)
-UnsupportedBackendRejectsNonAdmin ==
-  (IsNonAdminUser(scope) /\ ~BackendSupportsPolicyPushdown(backend))
-    => (execMode = "rejected" \/ execMode = "empty_disabled")
-
-(* Safety invariant 6: Explicit private field references in search, agg trees, or DI charts are refused. *)
+(* Safety invariant 5: Explicit private field references in search, agg trees, or DI charts are refused. *)
 PrivateFieldRefAlwaysRefusedForNonAdminUser ==
   (scope = "nonAdmin" /\ target = "user" /\ queryKind = "explicit_private_ref")
     => (execMode = "rejected")
 
-(* Safety invariant 7: Unqualified free-text queries/filters never expand across private fields. *)
+(* Safety invariant 6: Unqualified free-text queries/filters never expand across private fields. *)
 UnqualifiedTextNeverMatchesPrivateFields ==
   (scope = "nonAdmin" /\ target = "user" /\ queryKind = "unqualified_text")
     => (execMode \in {"rejected", "empty_disabled"} \/ fieldScope = "permitted_only")

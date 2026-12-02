@@ -29,6 +29,7 @@ import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO.OrderBy;
 import org.openmetadata.service.resources.kpi.KpiResource;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
@@ -127,7 +128,9 @@ public class KpiRepository extends EntityRepository<Kpi> {
         DataInsightCustomChart chart =
             getEntity(DATA_INSIGHT_CUSTOM_CHART, entry.getKey(), null, Include.NON_DELETED);
         DataInsightCustomChartResultList resultList =
-            searchRepository.getSearchClient().buildDIChart(chart, start, end);
+            searchRepository
+                .getSearchClient()
+                .buildDIChart(chart, start, end, false, AccessScope.system("kpi-evaluation"));
 
         DataInsightCustomChartResult result = getMostRecentResult(resultList);
         if (result != null) {
@@ -225,7 +228,10 @@ public class KpiRepository extends EntityRepository<Kpi> {
     DataInsightCustomChartResultList resultList;
     try {
       resultList =
-          searchRepository.getSearchClient().buildDIChart(dataInsightCustomChart, start, end);
+          searchRepository
+              .getSearchClient()
+              .buildDIChart(
+                  dataInsightCustomChart, start, end, false, AccessScope.system("kpi-evaluation"));
     } catch (IOException e) {
       throw new RuntimeException(e);
     }
@@ -250,7 +256,10 @@ public class KpiRepository extends EntityRepository<Kpi> {
     Kpi kpi = getEntityByName(KPI, fqn, UPDATE_FIELDS, null);
     DataInsightCustomChart dataInsightCustomChart =
         getEntity(kpi.getDataInsightChart(), null, Include.NON_DELETED);
-    return searchRepository.getSearchClient().buildDIChart(dataInsightCustomChart, startTs, endTs);
+    return searchRepository
+        .getSearchClient()
+        .buildDIChart(
+            dataInsightCustomChart, startTs, endTs, false, AccessScope.system("kpi-evaluation"));
   }
 
   @Override

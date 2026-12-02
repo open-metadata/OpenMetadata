@@ -568,7 +568,9 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
         }
       }
     }
-    return getPreviewData(chart, startTimestamp, endTimestamp);
+    return searchClient()
+        .forScope(AccessScope.forUser(caller))
+        .buildDIChart(chart, startTimestamp, endTimestamp, false);
   }
 
   private static boolean underSearchAccessControl(SubjectContext caller) {
@@ -606,7 +608,9 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
 
   public DataInsightCustomChartResultList getPreviewData(
       DataInsightCustomChart chart, long startTimestamp, long endTimestamp) throws IOException {
-    return searchClient().buildDIChart(chart, startTimestamp, endTimestamp);
+    return searchClient()
+        .forScope(AccessScope.system("data-insight-system-chart"))
+        .buildDIChart(chart, startTimestamp, endTimestamp, false);
   }
 
   /** Chart data for a system report, computed on no caller's behalf. */
@@ -619,7 +623,14 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
       String serviceName)
       throws IOException {
     return listChartData(
-        chartNames, startTimestamp, endTimestamp, filter, null, live, serviceName, null);
+        chartNames,
+        startTimestamp,
+        endTimestamp,
+        filter,
+        null,
+        live,
+        serviceName,
+        AccessScope.system("data-insight-system-chart"));
   }
 
   /**
@@ -636,6 +647,28 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
       String serviceName,
       SubjectContext caller)
       throws IOException {
+    return listChartData(
+        chartNames,
+        startTimestamp,
+        endTimestamp,
+        filter,
+        scope,
+        live,
+        serviceName,
+        AccessScope.forUser(caller));
+  }
+
+  private Map<String, DataInsightCustomChartResultList> listChartData(
+      String chartNames,
+      long startTimestamp,
+      long endTimestamp,
+      String filter,
+      String scope,
+      boolean live,
+      String serviceName,
+      AccessScope access)
+      throws IOException {
+    SubjectContext caller = access.subjectOrNull();
     HashMap<String, DataInsightCustomChartResultList> result = new HashMap<>();
     // Live charts aggregate search documents under the caller's access policies; the snapshots
     // behind the other charts are not covered by them.
@@ -667,7 +700,7 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
           chartDetails.put("includeXAxisFiled", serviceName.toLowerCase());
         }
         DataInsightCustomChartResultList data =
-            searchClient().buildDIChart(chart, startTimestamp, endTimestamp, live, caller);
+            searchClient().forScope(access).buildDIChart(chart, startTimestamp, endTimestamp, live);
         result.put(chartName, data);
       }
     }

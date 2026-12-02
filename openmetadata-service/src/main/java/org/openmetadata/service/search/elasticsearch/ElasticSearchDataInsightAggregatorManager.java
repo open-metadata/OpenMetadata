@@ -55,6 +55,7 @@ import org.openmetadata.service.search.elasticsearch.dataInsightAggregators.Elas
 import org.openmetadata.service.search.elasticsearch.dataInsightAggregators.QueryCostRecordsAggregator;
 import org.openmetadata.service.search.security.PrivateSearchFields;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 @Slf4j
@@ -76,19 +77,13 @@ public class ElasticSearchDataInsightAggregatorManager implements DataInsightAgg
 
   @Override
   public DataInsightCustomChartResultList buildDIChart(
-      @NotNull DataInsightCustomChart diChart, long start, long end, boolean live)
-      throws IOException {
-    return buildDIChart(diChart, start, end, live, (SubjectContext) null);
-  }
-
-  @Override
-  public DataInsightCustomChartResultList buildDIChart(
       @NotNull DataInsightCustomChart diChart,
       long start,
       long end,
       boolean live,
-      SubjectContext caller)
+      AccessScope scope)
       throws IOException {
+    SubjectContext caller = scope.subjectOrNull();
     PrivateSearchFields.refuseReferences(caller, diChart, live);
     if (!isClientAvailable) {
       LOG.error("ElasticSearch client is not available. Cannot build DI chart.");
