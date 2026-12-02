@@ -1819,6 +1819,17 @@
         "playwright/e2e/Features/Topic.spec.ts",
         "playwright/e2e/Features/ColumnSorting.spec.ts"
       ]
+    },
+    {
+      "_comment": "Ingestion pipeline alert links: the backend builders that write the link and the UI routes it must open (the classic service page and the AI-mode /service redirect). The spec sends a real alert to the local webhook receiver, so chromium alone is enough. ADR:2026-12-02-alert-links-open-the-service-agents-metadata-tab",
+      "sources": [
+        "openmetadata-service/src/main/java/org/openmetadata/service/util/EntityUrls.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/alerting/content/template/handlebars/helpers/BuildEntityUrlHelper.java",
+        "openmetadata-ui/src/main/resources/ui/src/pages/ServiceDetailsPage/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/integration/connections.module.tsx"
+      ],
+      "projects": ["chromium"],
+      "specs": ["playwright/e2e/Flow/IngestionPipelineAlertLink.spec.ts"]
     }
   ]
 }

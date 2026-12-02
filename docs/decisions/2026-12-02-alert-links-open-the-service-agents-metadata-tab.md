@@ -5,8 +5,8 @@
 - **Deciders:** backend notifications, UI services
 - **Guard:** `EntityUrlsTest`, `BuildEntityUrlHelperTest`, `NotificationTemplateHelperAdvancedTest`
   (backend link), `ServiceDetailsPage.test.tsx` "Legacy ingestions tab" and
-  `connections.module.test.tsx` (UI redirects, classic and AI mode); `reviewer`
-  for a UI rename, which no test links to the backend constant
+  `connections.module.test.tsx` (UI redirects, classic and AI mode); `IngestionPipelineAlertLink.spec.ts` (Playwright: a real alert's
+  link opens the Agents tab in both modes, so a rename on either side fails it)
 - **Related:** open-metadata/OpenMetadata#39502, open-metadata/OpenMetadata#39501,
   open-metadata/OpenMetadata#20178
 
