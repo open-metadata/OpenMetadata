@@ -64,11 +64,14 @@ class OMetaIngestionPipelineMixin:
         :param ingestion_pipeline_fqn: Ingestion Pipeline FQN
         :param pipeline_status_run_id: Pipeline Status run id
         """
-        resp = self.client.get(
+        path = (
             f"{self.get_suffix(IngestionPipeline)}/"
-            f"{quote(ingestion_pipeline_fqn)}/pipelineStatus/{pipeline_status_run_id}",
-            **({"retries": retries} if retries is not None else {}),
+            f"{quote(ingestion_pipeline_fqn)}/pipelineStatus/{pipeline_status_run_id}"
         )
+        if retries is None:
+            resp = self.client.get(path)
+        else:
+            resp = self.client.get(path, retries=retries)
         if resp:
             return PipelineStatus(**resp)
         return None

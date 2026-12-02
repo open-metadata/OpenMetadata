@@ -18,7 +18,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from sqlalchemy import Column, false, inspect, select, text
-from sqlalchemy.engine import Dialect
+from sqlalchemy.engine import Dialect, Engine
 from sqlalchemy.orm import Query
 from sqlalchemy.orm.util import AliasedClass
 from sqlalchemy.schema import Table
@@ -88,7 +88,12 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         db_config = kwargs.get("config") or DatabaseSamplerConfig()
-        self.connection = get_ssl_connection(self.service_connection_config)
+        shared_connection = kwargs.get("connection")
+        # A caller sampling many tables passes one engine for all of them and disposes it
+        # itself; disposing it here would open a new warehouse session for every table.
+        # A subclass replacing self.connection sets _owns_connection = True (ADR:2026-12-02-auto-classification-shares-one-sampler-engine-per-database).
+        self._owns_connection = shared_connection is None
+        self.connection = shared_connection or self.build_connection(self.service_connection_config)
         self.include_columns: list[ColumnProfilerConfig] = db_config.include_columns or []
         self.exclude_columns: list[str] = db_config.exclude_columns or []
         self.partition_details: PartitionProfilerConfig | None = db_config.partition_details
@@ -96,6 +101,10 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
         self.processing_engine = db_config.processing_engine
         self._table = self.build_table_orm(self.entity, self.service_connection_config, self.ometa_client)
         self.session_factory = create_and_bind_thread_safe_session(self.connection)
+
+    @classmethod
+    def build_connection(cls, service_connection_config: Any) -> Engine:
+        return get_ssl_connection(service_connection_config)
 
     def _get_excluded_columns(self) -> set[str]:
         if self.exclude_columns:
@@ -552,11 +561,12 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
         return list(inspect(self.raw_dataset).c)
 
     def close(self):
-        """Close the connection"""
-        try:
-            self.connection.pool.dispose()
-        except Exception as e:
-            logger.warning(f"Error disposing connection pool: {e}")
+        """Dispose the engine only if this sampler built it (ADR:2026-12-02-auto-classification-shares-one-sampler-engine-per-database)."""
+        if self._owns_connection:
+            try:
+                self.connection.pool.dispose()
+            except Exception as e:
+                logger.warning(f"Error disposing connection pool: {e}")
 
     def __del__(self):
         """Destructor to ensure cleanup when object is garbage collected"""
