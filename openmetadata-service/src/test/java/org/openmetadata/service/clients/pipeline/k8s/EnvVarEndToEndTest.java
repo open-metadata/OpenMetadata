@@ -34,7 +34,7 @@ class EnvVarEndToEndTest {
 
   @Test
   void testCronOMJobEnvVarWithConfigMapKeyRef() {
-    // Create the env var as K8sPipelineClient does for CronOMJob
+    // Create an env var read from a ConfigMap
     String configMapName = "om-config-test-pipeline";
     V1EnvVar configEnvVar =
         new V1EnvVar()

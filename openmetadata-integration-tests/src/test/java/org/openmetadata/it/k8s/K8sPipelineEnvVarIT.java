@@ -43,7 +43,7 @@ class K8sPipelineEnvVarIT {
 
   @Test
   void testCronOMJobPreservesConfigMapKeyRef() {
-    // Create env vars with ConfigMapKeyRef as K8sPipelineClient does
+    // Create env vars with a ConfigMapKeyRef
     V1EnvVar configEnvVar =
         new V1EnvVar()
             .name("config")

@@ -1,0 +1,53 @@
+# Kubernetes pipeline pods read their workflow config from a Secret
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-02 (initial)
+- **Deciders:** Adrià Manero
+- **Guard:** `K8sPipelineClientTest` (`testDeployedConfigLivesOnlyInThePipelineSecret`,
+  `testRunPipelineReadsItsConfigFromASecretTheJobOwns`,
+  `testAutomationAndApplicationJobsReadTheirConfigFromASecretTheJobOwns`,
+  `testRunPipelineWithOMJobOperatorCreatesMainAndExitPods`,
+  `testBuildCronOMJobReadsConfigFromThePipelineSecret`)
+- **Related:** ADR:2026-10-27-pod-labels-and-annotations-cover-every-spawned-resource
+
+## Context
+
+The Kubernetes pipeline client hands each pod a `config` env var: the ingestion workflow YAML, the
+automation workflow JSON or the application JSON. Each of them carries the OpenMetadata server
+connection, including the bot's JWT. Scheduled runs read it from a per-pipeline ConfigMap; one-off
+runs (on-demand ingestion, automation workflows, applications) had it as a literal env value in
+the Job or OMJob spec. The per-pipeline Secret the client also wrote held only a copy of the
+security config, and no pod read it.
+
+Kubernetes gives Secrets the handling meant for credentials (their own RBAC verbs, optional
+encryption at rest, kept out of `describe` output), and gives ConfigMaps and pod specs none of it.
+The ingestion entrypoints (`main.py`, `exit_handler.py`, `run_automation.py`, the applications
+runner) read the whole config from the `config` env var, and the ingestion image is versioned
+separately from the server.
+
+## Decision
+
+- Every pod the client creates reads `config` through `valueFrom.secretKeyRef`, key `config`.
+  No ConfigMap, Job, CronJob, OMJob or CronOMJob holds the config.
+- Scheduled runs read the per-pipeline Secret `om-secret-<pipeline>`, rewritten on each deploy.
+- A one-off run gets its own Secret, named after its Job or OMJob and holding that run's config.
+  The client creates the run first, then the Secret with an `ownerReference` to the run (uid from
+  the create response), so Kubernetes deletes the Secret with the run. Pods that start before the
+  Secret exists wait for it. If the Secret cannot be created, the client deletes the run and the
+  trigger fails.
+- The config itself is unchanged, token included, so the ingestion image needs no change and any
+  image version works with this server.
+- A deploy deletes the `om-config-<pipeline>` ConfigMap left by earlier releases, after the Secret
+  and the CronJob or CronOMJob are written. Running `deploy-pipelines` after `migrate` therefore
+  moves every deployed pipeline over.
+
+## Consequences
+
+- The server's service account uses no new verb: it already created, updated and deleted Secrets
+  and ConfigMaps on deploy and delete, and deleted Jobs and OMJobs.
+- One extra API call per one-off run, and one Secret per live run.
+- Jobs and OMJobs created by earlier releases keep their literal `config` value until they are
+  deleted. ConfigMaps of pipelines that `deploy-pipelines` skips (those of deleted services) stay
+  until the pipeline is deleted; nothing reads them.
+- Moving the token out of the config instead (a separate key merged by the entrypoints) would need
+  a matching ingestion image; revisit only if the config must be readable without the token.

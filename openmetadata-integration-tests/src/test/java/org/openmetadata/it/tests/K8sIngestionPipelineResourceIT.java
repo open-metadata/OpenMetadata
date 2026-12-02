@@ -16,18 +16,23 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.kubernetes.client.openapi.ApiClient;
+import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.openapi.apis.BatchV1Api;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
-import io.kubernetes.client.openapi.models.V1ConfigMap;
 import io.kubernetes.client.openapi.models.V1CronJob;
 import io.kubernetes.client.openapi.models.V1CronJobList;
+import io.kubernetes.client.openapi.models.V1EnvVar;
+import io.kubernetes.client.openapi.models.V1Job;
 import io.kubernetes.client.openapi.models.V1JobList;
+import io.kubernetes.client.openapi.models.V1Secret;
 import io.kubernetes.client.util.Config;
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -214,31 +219,47 @@ public class K8sIngestionPipelineResourceIT {
 
     String sanitizedName = sanitizeName(pipelineName);
 
-    // Verify ConfigMap creation
+    // Verify the Secret holding the workflow config
     Awaitility.await()
         .atMost(30, TimeUnit.SECONDS)
         .pollInterval(2, TimeUnit.SECONDS)
         .until(
             () -> {
               try {
-                V1ConfigMap configMap =
+                V1Secret secret =
                     coreApi
-                        .readNamespacedConfigMap("om-config-" + sanitizedName, K8S_NAMESPACE)
+                        .readNamespacedSecret("om-secret-" + sanitizedName, K8S_NAMESPACE)
                         .execute();
-                return configMap != null
-                    && configMap.getData() != null
-                    && configMap.getData().containsKey("config");
+                return secret != null
+                    && secret.getData() != null
+                    && secret.getData().containsKey("config");
               } catch (Exception e) {
                 return false;
               }
             });
 
-    // Verify CronJob creation
+    // Verify CronJob creation, reading its config from that Secret
     V1CronJob cronJob =
         batchApi.readNamespacedCronJob("om-cronjob-" + sanitizedName, K8S_NAMESPACE).execute();
     assertNotNull(cronJob);
     assertEquals("0 * * * *", cronJob.getSpec().getSchedule());
     assertFalse(cronJob.getSpec().getSuspend());
+    V1EnvVar config =
+        cronJob
+            .getSpec()
+            .getJobTemplate()
+            .getSpec()
+            .getTemplate()
+            .getSpec()
+            .getContainers()
+            .get(0)
+            .getEnv()
+            .stream()
+            .filter(envVar -> "config".equals(envVar.getName()))
+            .findFirst()
+            .orElseThrow();
+    assertNull(config.getValue());
+    assertEquals("om-secret-" + sanitizedName, config.getValueFrom().getSecretKeyRef().getName());
 
     LOG.info("Scheduled pipeline deployed successfully with K8s backend");
   }
@@ -258,10 +279,10 @@ public class K8sIngestionPipelineResourceIT {
 
     String sanitizedName = sanitizeName(pipelineName);
 
-    // Verify ConfigMap exists
-    V1ConfigMap configMap =
-        coreApi.readNamespacedConfigMap("om-config-" + sanitizedName, K8S_NAMESPACE).execute();
-    assertNotNull(configMap);
+    // Verify the Secret holding the workflow config exists
+    V1Secret secret =
+        coreApi.readNamespacedSecret("om-secret-" + sanitizedName, K8S_NAMESPACE).execute();
+    assertNotNull(secret);
 
     // Verify NO CronJob is created for on-demand pipeline
     V1CronJobList cronJobs =
@@ -310,7 +331,52 @@ public class K8sIngestionPipelineResourceIT {
               }
             });
 
+    assertRunReadsItsConfigFromASecretTheJobOwns(sanitizedName);
+
     LOG.info("Pipeline run triggered successfully with K8s backend");
+  }
+
+  /**
+   * The run's config lives in a Secret named after its Job and owned by it: the Job spec holds no
+   * config, and the cluster deletes the Secret once the Job is gone.
+   */
+  private void assertRunReadsItsConfigFromASecretTheJobOwns(String sanitizedName) throws Exception {
+    V1Job job =
+        batchApi
+            .listNamespacedJob(K8S_NAMESPACE)
+            .labelSelector("app.kubernetes.io/pipeline=" + sanitizedName)
+            .execute()
+            .getItems()
+            .getFirst();
+    String jobName = job.getMetadata().getName();
+    V1EnvVar config =
+        job.getSpec().getTemplate().getSpec().getContainers().getFirst().getEnv().stream()
+            .filter(envVar -> "config".equals(envVar.getName()))
+            .findFirst()
+            .orElseThrow();
+    assertNull(config.getValue());
+    assertEquals(jobName, config.getValueFrom().getSecretKeyRef().getName());
+
+    V1Secret secret = coreApi.readNamespacedSecret(jobName, K8S_NAMESPACE).execute();
+    assertTrue(
+        new String(secret.getData().get("config"), StandardCharsets.UTF_8)
+            .contains("securityConfig"));
+    assertEquals(
+        job.getMetadata().getUid(), secret.getMetadata().getOwnerReferences().getFirst().getUid());
+
+    batchApi.deleteNamespacedJob(jobName, K8S_NAMESPACE).propagationPolicy("Background").execute();
+    Awaitility.await()
+        .atMost(60, TimeUnit.SECONDS)
+        .pollInterval(2, TimeUnit.SECONDS)
+        .until(
+            () -> {
+              try {
+                coreApi.readNamespacedSecret(jobName, K8S_NAMESPACE).execute();
+                return false;
+              } catch (ApiException e) {
+                return e.getCode() == 404;
+              }
+            });
   }
 
   @Test
@@ -462,9 +528,7 @@ public class K8sIngestionPipelineResourceIT {
         .until(
             () -> {
               try {
-                coreApi
-                    .readNamespacedConfigMap("om-config-" + sanitizedName, K8S_NAMESPACE)
-                    .execute();
+                coreApi.readNamespacedSecret("om-secret-" + sanitizedName, K8S_NAMESPACE).execute();
                 return false;
               } catch (Exception e) {
                 return e.getMessage() != null && e.getMessage().contains("404");
