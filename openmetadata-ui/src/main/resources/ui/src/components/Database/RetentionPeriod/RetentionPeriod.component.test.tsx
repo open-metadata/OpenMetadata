@@ -176,11 +176,17 @@ describe('isValidRetentionPeriod', () => {
     ['1 year, 6 months', true],
     ['69 days and 16 hours', true],
     ['6 Months', true],
+    ['30 Tage, 6 Monate', true],
+    ['1 Jahr und 6 Monate', true],
+    ['30 jours', true],
+    ['30日、6ヶ月', true],
+    ['30 天、6 个月', true],
     ['P', false],
     ['forever', false],
     ['30', false],
     ['days 30', false],
-    ['30 fortnights', false],
+    ['30 days of fun', false],
+    ['30 days,', false],
   ])('treats %j as valid: %s', (value, expected) => {
     expect(isValidRetentionPeriod(value)).toBe(expected);
   });

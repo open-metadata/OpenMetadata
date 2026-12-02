@@ -36,11 +36,12 @@ const pluralizeDurationUnit = (value: number, unit: string): string => {
 const ISO_DURATION_REGEX =
   /^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(\d+H)?(\d+M)?(\d+S)?)?$/;
 
-// Plain amounts the description promises, e.g. "30 days" or "1 year, 6 months".
-const DURATION_UNIT = '\\d+\\s*(second|minute|hour|day|week|month|year)s?';
+// Amounts in any locale's words, e.g. "1 year, 6 months", "1 Jahr und 6 Monate" or "30日、6ヶ月".
+const DURATION_UNIT = '\\d+\\s*\\p{L}+';
+const DURATION_SEPARATOR = '[\\s,、，]+(\\p{L}+\\s+)?';
 const PLAIN_DURATION_REGEX = new RegExp(
-  `^${DURATION_UNIT}((\\s*,\\s*|\\s+and\\s+|\\s+)${DURATION_UNIT})*$`,
-  'i'
+  `^${DURATION_UNIT}(${DURATION_SEPARATOR}${DURATION_UNIT})*$`,
+  'u'
 );
 
 /** Empty clears the period; anything else must read as a duration. */
