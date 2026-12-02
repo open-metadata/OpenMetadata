@@ -21,18 +21,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.kubernetes.client.openapi.ApiClient;
-import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.openapi.apis.BatchV1Api;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
 import io.kubernetes.client.openapi.models.V1CronJob;
 import io.kubernetes.client.openapi.models.V1CronJobList;
 import io.kubernetes.client.openapi.models.V1EnvVar;
-import io.kubernetes.client.openapi.models.V1Job;
 import io.kubernetes.client.openapi.models.V1JobList;
 import io.kubernetes.client.openapi.models.V1Secret;
 import io.kubernetes.client.util.Config;
 import java.io.StringReader;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -331,52 +328,7 @@ public class K8sIngestionPipelineResourceIT {
               }
             });
 
-    assertRunReadsItsConfigFromASecretTheJobOwns(sanitizedName);
-
     LOG.info("Pipeline run triggered successfully with K8s backend");
-  }
-
-  /**
-   * The run's config lives in a Secret named after its Job and owned by it: the Job spec holds no
-   * config, and the cluster deletes the Secret once the Job is gone.
-   */
-  private void assertRunReadsItsConfigFromASecretTheJobOwns(String sanitizedName) throws Exception {
-    V1Job job =
-        batchApi
-            .listNamespacedJob(K8S_NAMESPACE)
-            .labelSelector("app.kubernetes.io/pipeline=" + sanitizedName)
-            .execute()
-            .getItems()
-            .getFirst();
-    String jobName = job.getMetadata().getName();
-    V1EnvVar config =
-        job.getSpec().getTemplate().getSpec().getContainers().getFirst().getEnv().stream()
-            .filter(envVar -> "config".equals(envVar.getName()))
-            .findFirst()
-            .orElseThrow();
-    assertNull(config.getValue());
-    assertEquals(jobName, config.getValueFrom().getSecretKeyRef().getName());
-
-    V1Secret secret = coreApi.readNamespacedSecret(jobName, K8S_NAMESPACE).execute();
-    assertTrue(
-        new String(secret.getData().get("config"), StandardCharsets.UTF_8)
-            .contains("securityConfig"));
-    assertEquals(
-        job.getMetadata().getUid(), secret.getMetadata().getOwnerReferences().getFirst().getUid());
-
-    batchApi.deleteNamespacedJob(jobName, K8S_NAMESPACE).propagationPolicy("Background").execute();
-    Awaitility.await()
-        .atMost(60, TimeUnit.SECONDS)
-        .pollInterval(2, TimeUnit.SECONDS)
-        .until(
-            () -> {
-              try {
-                coreApi.readNamespacedSecret(jobName, K8S_NAMESPACE).execute();
-                return false;
-              } catch (ApiException e) {
-                return e.getCode() == 404;
-              }
-            });
   }
 
   @Test

@@ -292,6 +292,10 @@ class K8sPipelineClientTest {
 
     assertEquals(200, response.getCode());
     verify(coreApi, never()).deleteNamespacedConfigMap(any(), any());
+    // Full Job objects, not partial metadata: the check reads each Job's spec
+    assertRawListRequest(
+        "/apis/batch/v1/namespaces/" + NAMESPACE + "/jobs",
+        "app.kubernetes.io/pipeline=test-pipeline");
   }
 
   /** Finished runs, and runs that read the Secret, no longer need the old ConfigMap. */
@@ -764,6 +768,18 @@ class K8sPipelineClientTest {
     assertEquals(200, response.getCode());
     verify(batchApi).deleteNamespacedJob(eq("om-job-test-pipeline-abc123"), eq(NAMESPACE));
     verify(coreApi, never()).deleteNamespacedSecret(any(), any());
+    assertRawListRequest(
+        "/api/v1/namespaces/" + NAMESPACE + "/pods", "job-name=om-job-test-pipeline-abc123");
+  }
+
+  /** The raw list asked for full JSON objects at the path and selector given. */
+  private void assertRawListRequest(String path, String labelSelector) {
+    ArgumentCaptor<Request> requestCaptor = ArgumentCaptor.forClass(Request.class);
+    verify(httpClient).newCall(requestCaptor.capture());
+    Request request = requestCaptor.getValue();
+    assertEquals(path, request.url().encodedPath());
+    assertEquals(labelSelector, request.url().queryParameter("labelSelector"));
+    assertEquals("application/json", request.header("Accept"));
   }
 
   /** A pod list that cannot be read might hide a Pending pod, so the Secret stays. */
@@ -929,6 +945,31 @@ class K8sPipelineClientTest {
     // A killed run's Secret has no owner left, so the pipeline's deletion sweeps it
     verify(coreApi).deleteNamespacedSecret(eq("om-job-test-pipeline-abc123"), eq(NAMESPACE));
     verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
+  }
+
+  /** The run Secrets are swept even when the pipeline Secret's delete fails. */
+  @Test
+  void testDeletePipelineSweepsRunSecretsWhenThePipelineSecretDeleteFails() throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    when(batchApi.listNamespacedJob(eq(NAMESPACE))).thenReturn(listJobRequest);
+    when(listJobRequest.labelSelector(any())).thenReturn(listJobRequest);
+    when(listJobRequest.execute()).thenReturn(new V1JobList().items(List.of()));
+    when(batchApi.deleteNamespacedCronJob(any(), eq(NAMESPACE))).thenReturn(deleteCronJobRequest);
+    when(deleteCronJobRequest.execute()).thenReturn(new V1Status());
+    when(coreApi.deleteNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(deleteSecretRequest);
+    when(deleteSecretRequest.execute())
+        .thenThrow(new ApiException(503, "Unavailable"))
+        .thenReturn(new V1Status());
+    when(coreApi.deleteNamespacedConfigMap(any(), eq(NAMESPACE)))
+        .thenReturn(deleteConfigMapRequest);
+    when(deleteConfigMapRequest.execute()).thenReturn(new V1Status());
+    stubRunSecrets(
+        List.of(new V1Secret().metadata(new V1ObjectMeta().name("om-job-test-pipeline-abc123"))));
+
+    PipelineServiceClientResponse response = client.deletePipeline(pipeline);
+
+    assertEquals(500, response.getCode());
+    verify(coreApi).deleteNamespacedSecret(eq("om-job-test-pipeline-abc123"), eq(NAMESPACE));
   }
 
   @Test

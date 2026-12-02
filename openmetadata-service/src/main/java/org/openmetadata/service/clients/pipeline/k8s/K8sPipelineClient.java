@@ -414,7 +414,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
     }
   }
 
-  /** The CronJob, ConfigMap, Secret and Job names and the pipeline label are the name alone. */
+  /** The CronJob, Secret and Job names and the pipeline label are the name alone. */
   @Override
   public boolean addressesPipelinesByName() {
     return true;
@@ -713,9 +713,14 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
       try {
         deleteSecretIfExists(SECRET_PREFIX + pipelineName);
-        deleteRunSecretsForPipeline(pipelineName);
       } catch (ApiException e) {
         errors.add("Failed to delete secret: " + parseK8sErrorMessage(e));
+      }
+
+      try {
+        deleteRunSecretsForPipeline(pipelineName);
+      } catch (ApiException e) {
+        errors.add("Failed to delete run secrets: " + parseK8sErrorMessage(e));
       }
 
       try {

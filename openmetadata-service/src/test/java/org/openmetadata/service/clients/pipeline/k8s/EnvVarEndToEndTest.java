@@ -26,7 +26,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * End-to-end test for environment variable flow from K8sPipelineClient to Kubernetes.
- * Ensures ConfigMapKeyRef and other valueFrom sources are preserved through serialization.
+ * Ensures valueFrom sources (ConfigMapKeyRef, SecretKeyRef, FieldRef) are preserved through
+ * serialization.
  */
 class EnvVarEndToEndTest {
 
