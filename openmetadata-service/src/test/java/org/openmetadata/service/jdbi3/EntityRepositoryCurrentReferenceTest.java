@@ -26,6 +26,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityReference;
@@ -81,13 +82,52 @@ class EntityRepositoryCurrentReferenceTest {
         .thenReturn(List.of(databaseReference("Renamed").withId(renamedParent.getId())));
 
     EntityRepository.refreshStoredReferences(
-        List.of(childOfRenamed, childOfMissing),
-        Entity.DATABASE,
-        Table::getDatabase,
-        Table::setDatabase);
+        List.of(childOfRenamed, childOfMissing), Table::getDatabase, Table::setDatabase);
 
     assertEquals("Renamed", childOfRenamed.getDatabase().getDisplayName());
     assertSame(missingParent, childOfMissing.getDatabase());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void bulkRefreshReadsEachParentTypeOnceWhenAFieldPointsAtSeveralTypes() {
+    EntityRepository<Table> tables = mock(EntityRepository.class);
+    Entity.registerEntity(Table.class, Entity.TABLE, tables);
+    EntityReference storedDatabase = databaseReference("db");
+    EntityReference storedTable =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE).withDisplayName("t");
+    DataContract onDatabase = new DataContract().withEntity(storedDatabase);
+    DataContract onTable = new DataContract().withEntity(storedTable);
+    DataContract onSameTable = new DataContract().withEntity(storedTable);
+    when(databases.getReferences(List.of(storedDatabase.getId()), ALL))
+        .thenReturn(List.of(databaseReference("Renamed db").withId(storedDatabase.getId())));
+    when(tables.getReferences(List.of(storedTable.getId()), ALL))
+        .thenReturn(
+            List.of(
+                new EntityReference()
+                    .withId(storedTable.getId())
+                    .withType(Entity.TABLE)
+                    .withDisplayName("Renamed table")));
+
+    EntityRepository.refreshStoredReferences(
+        List.of(onDatabase, onTable, onSameTable),
+        DataContract::getEntity,
+        DataContract::setEntity);
+
+    assertEquals("Renamed db", onDatabase.getEntity().getDisplayName());
+    assertEquals("Renamed table", onTable.getEntity().getDisplayName());
+    assertEquals("Renamed table", onSameTable.getEntity().getDisplayName());
+  }
+
+  @Test
+  void bulkRefreshLeavesReferencesWithoutIdOrTypeAlone() {
+    EntityReference withoutType = new EntityReference().withId(UUID.randomUUID()).withName("x");
+    Table child = new Table().withDatabase(withoutType);
+
+    EntityRepository.refreshStoredReferences(
+        List.of(child), Table::getDatabase, Table::setDatabase);
+
+    assertSame(withoutType, child.getDatabase());
   }
 
   private static EntityReference databaseReference(String displayName) {

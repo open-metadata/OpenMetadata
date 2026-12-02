@@ -146,6 +146,10 @@ import org.openmetadata.service.util.ValidatorUtil;
 
 @Slf4j
 public class TableRepository extends EntityRepository<Table> {
+  private static final List<StoredParentReference<Table>> STORED_PARENT_REFERENCES =
+      List.of(
+          new StoredParentReference<>(Table::getDatabaseSchema, Table::setDatabaseSchema),
+          new StoredParentReference<>(Table::getDatabase, Table::setDatabase));
 
   // Table fields that can be patched in a PATCH request
   public static final String PATCH_FIELDS =
@@ -210,9 +214,6 @@ public class TableRepository extends EntityRepository<Table> {
   @Override
   public void setFields(Table table, Fields fields, RelationIncludes relationIncludes) {
     setDefaultFields(table);
-    table
-        .withDatabaseSchema(currentReference(table.getDatabaseSchema()))
-        .withDatabase(currentReference(table.getDatabase()));
     if (table.getUsageSummary() == null) {
       table.setUsageSummary(
           fields.contains("usageSummary")
@@ -242,9 +243,7 @@ public class TableRepository extends EntityRepository<Table> {
   public void setFieldsInBulk(Fields fields, List<Table> entities) {
     // Bulk fetch and set default fields for all tables
     fetchAndSetDefaultFields(entities);
-    refreshStoredReferences(
-        entities, DATABASE_SCHEMA, Table::getDatabaseSchema, Table::setDatabaseSchema);
-    refreshStoredReferences(entities, Entity.DATABASE, Table::getDatabase, Table::setDatabase);
+    refreshStoredParentReferences(entities);
 
     fetchAndSetFields(entities, fields);
     setInheritedFields(entities, fields);
@@ -1706,6 +1705,11 @@ public class TableRepository extends EntityRepository<Table> {
   @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
     return List.of("service");
+  }
+
+  @Override
+  protected List<StoredParentReference<Table>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 
   @Override

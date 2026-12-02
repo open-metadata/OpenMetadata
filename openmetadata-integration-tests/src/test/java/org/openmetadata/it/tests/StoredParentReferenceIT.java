@@ -1,0 +1,430 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.it.tests;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+import java.net.URI;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DriveServiceTestFactory;
+import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.ai.CreateAIFrameworkControl;
+import org.openmetadata.schema.api.ai.CreateAIGovernanceFramework;
+import org.openmetadata.schema.api.data.CreateDataContract;
+import org.openmetadata.schema.api.data.CreateDatabase;
+import org.openmetadata.schema.api.data.CreateDatabaseSchema;
+import org.openmetadata.schema.api.data.CreateDirectory;
+import org.openmetadata.schema.api.data.CreateFile;
+import org.openmetadata.schema.api.data.CreateOntology;
+import org.openmetadata.schema.api.data.CreateOntologyChangeSet;
+import org.openmetadata.schema.api.data.CreateOntologyConcept;
+import org.openmetadata.schema.api.data.CreateQuery;
+import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.tests.CreateTestCase;
+import org.openmetadata.schema.entity.ai.AIFrameworkControl;
+import org.openmetadata.schema.entity.ai.AIGovernanceFramework;
+import org.openmetadata.schema.entity.data.DataContract;
+import org.openmetadata.schema.entity.data.Database;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Directory;
+import org.openmetadata.schema.entity.data.File;
+import org.openmetadata.schema.entity.data.Ontology;
+import org.openmetadata.schema.entity.data.OntologyChangeSet;
+import org.openmetadata.schema.entity.data.OntologyConcept;
+import org.openmetadata.schema.entity.data.Query;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.services.DriveService;
+import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.TestCaseParameterValue;
+import org.openmetadata.schema.tests.TestSuite;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.OntologyConceptType;
+import org.openmetadata.schema.utils.ResultList;
+import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.fluent.DatabaseServices;
+import org.openmetadata.sdk.models.ListParams;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
+
+/**
+ * Children keep a copy of their parent's reference in their stored JSON (#38939). Renaming the
+ * parent must show the new display name on the child in GET and in list, the bulk path search
+ * reindex reads. The child is never written after the rename: writing it re-stores the parent
+ * reference from the current parent and would hide a stale read.
+ */
+@Execution(ExecutionMode.CONCURRENT)
+@ExtendWith(TestNamespaceExtension.class)
+public class StoredParentReferenceIT {
+  private static final String ONTOLOGY_NAMESPACE = "https://example.org/ontology/";
+  private static final String PAGE_LIMIT = "1000";
+
+  @Test
+  void fileShowsRenamedDirectoryAndService(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DriveService service = DriveServiceTestFactory.createGoogleDrive(ns);
+    Directory directory =
+        client
+            .directories()
+            .create(
+                new CreateDirectory()
+                    .withName(ns.prefix("directory"))
+                    .withService(service.getFullyQualifiedName()));
+    File file =
+        client
+            .files()
+            .create(
+                new CreateFile()
+                    .withName(ns.prefix("file"))
+                    .withService(service.getFullyQualifiedName())
+                    .withDirectory(directory.getFullyQualifiedName()));
+
+    String serviceDisplayName = ns.prefix("renamedDriveService");
+    String directoryDisplayName = ns.prefix("renamedDirectory");
+    client.driveServices().update(service.getId(), service.withDisplayName(serviceDisplayName));
+    client.directories().update(directory.getId(), directory.withDisplayName(directoryDisplayName));
+
+    File fetched = client.files().get(file.getId().toString());
+    assertEquals(directoryDisplayName, fetched.getDirectory().getDisplayName());
+    assertEquals(serviceDisplayName, fetched.getService().getDisplayName());
+
+    File listed =
+        client
+            .files()
+            .list(new ListParams().setDirectory(directory.getFullyQualifiedName()))
+            .getData()
+            .getFirst();
+    assertEquals(file.getId(), listed.getId());
+    assertEquals(directoryDisplayName, listed.getDirectory().getDisplayName());
+    assertEquals(serviceDisplayName, listed.getService().getDisplayName());
+  }
+
+  @Test
+  void queryShowsRenamedService(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.create(ns, "Postgres");
+    Query query =
+        client
+            .queries()
+            .create(
+                new CreateQuery()
+                    .withName(ns.prefix("query"))
+                    .withQuery("SELECT * FROM %s".formatted(ns.shortPrefix("source")))
+                    .withService(service.getFullyQualifiedName())
+                    .withDuration(0.0)
+                    .withQueryDate(System.currentTimeMillis()));
+
+    String serviceDisplayName = ns.prefix("renamedDatabaseService");
+    client.databaseServices().update(service.getId(), service.withDisplayName(serviceDisplayName));
+
+    assertEquals(
+        serviceDisplayName,
+        client.queries().get(query.getId().toString()).getService().getDisplayName());
+    Query listed =
+        client
+            .queries()
+            .list(new ListParams().setService(service.getFullyQualifiedName()))
+            .getData()
+            .getFirst();
+    assertEquals(query.getId(), listed.getId());
+    assertEquals(serviceDisplayName, listed.getService().getDisplayName());
+  }
+
+  @Test
+  void dataContractShowsRenamedEntityAndTestSuite(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = createTable(ns);
+    TestCase testCase = createRowCountTestCase(ns, table);
+    String contractName = ns.prefix("contract");
+    DataContract contract =
+        client
+            .dataContracts()
+            .create(
+                new CreateDataContract()
+                    .withName(contractName)
+                    .withEntity(table.getEntityReference())
+                    .withEntityStatus(EntityStatus.APPROVED)
+                    .withQualityExpectations(List.of(testCase.getEntityReference())));
+    assertNotNull(contract.getTestSuite(), "A contract with quality expectations owns a suite");
+
+    String tableDisplayName = ns.prefix("renamedTable");
+    String testSuiteDisplayName = ns.prefix("renamedTestSuite");
+    client.tables().update(table.getId(), table.withDisplayName(tableDisplayName));
+    TestSuite testSuite = client.testSuites().get(contract.getTestSuite().getId().toString());
+    client.testSuites().update(testSuite.getId(), testSuite.withDisplayName(testSuiteDisplayName));
+
+    DataContract fetched = client.dataContracts().get(contract.getId().toString());
+    assertEquals(tableDisplayName, fetched.getEntity().getDisplayName());
+    assertEquals(testSuiteDisplayName, fetched.getTestSuite().getDisplayName());
+
+    DataContract listed = searchedContract(contractName, contract.getId());
+    assertEquals(tableDisplayName, listed.getEntity().getDisplayName());
+    assertEquals(testSuiteDisplayName, listed.getTestSuite().getDisplayName());
+  }
+
+  @Test
+  void ontologyConceptShowsRenamedOntology(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Ontology ontology = createOntology(ns);
+    OntologyConcept concept =
+        client
+            .ontologyConcepts()
+            .create(
+                new CreateOntologyConcept()
+                    .withName(ns.prefix("concept"))
+                    .withDescription("Concept whose ontology is renamed")
+                    .withIri(
+                        URI.create("%s%s/concept".formatted(ONTOLOGY_NAMESPACE, ns.shortPrefix())))
+                    .withOntology(ontology.getFullyQualifiedName())
+                    .withConceptType(OntologyConceptType.OWL_CLASS));
+
+    String ontologyDisplayName = renameOntology(ns, ontology);
+
+    assertEquals(
+        ontologyDisplayName,
+        client.ontologyConcepts().get(concept.getId().toString()).getOntology().getDisplayName());
+    OntologyConcept listed =
+        client
+            .ontologyConcepts()
+            .list(new ListParams().addFilter("ontology", ontology.getFullyQualifiedName()))
+            .getData()
+            .getFirst();
+    assertEquals(concept.getId(), listed.getId());
+    assertEquals(ontologyDisplayName, listed.getOntology().getDisplayName());
+  }
+
+  @Test
+  void ontologyChangeSetShowsRenamedOntology(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Ontology ontology = createOntology(ns);
+    OntologyChangeSet changeSet =
+        ns.trackRoot(
+            Entity.ONTOLOGY_CHANGE_SET,
+            client
+                .ontologyChangeSets()
+                .create(
+                    new CreateOntologyChangeSet()
+                        .withName(ns.prefix("changeSet"))
+                        .withDisplayName("Native draft")
+                        .withDescription("Change set whose ontology is renamed")
+                        .withOntology(ontology.getFullyQualifiedName())
+                        .withBaseWorkingRevision(
+                            client.ontologies().state(ontology.getId()).getWorkingRevision())
+                        .withOperations(List.of())));
+
+    String ontologyDisplayName = renameOntology(ns, ontology);
+
+    assertEquals(
+        ontologyDisplayName,
+        client
+            .ontologyChangeSets()
+            .get(changeSet.getId().toString())
+            .getOntology()
+            .getDisplayName());
+    OntologyChangeSet listed =
+        client
+            .ontologyChangeSets()
+            .list(new ListParams().addFilter("ontology", ontology.getFullyQualifiedName()))
+            .getData()
+            .getFirst();
+    assertEquals(changeSet.getId(), listed.getId());
+    assertEquals(ontologyDisplayName, listed.getOntology().getDisplayName());
+  }
+
+  @Test
+  void aiFrameworkControlShowsRenamedFramework(TestNamespace ns) {
+    String frameworkName = ns.prefix("framework");
+    AIGovernanceFramework framework =
+        writeFramework(HttpMethod.POST, new CreateAIGovernanceFramework().withName(frameworkName));
+    AIFrameworkControl control =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                "/v1/aiFrameworkControls",
+                new CreateAIFrameworkControl()
+                    .withName(ns.prefix("control"))
+                    .withFramework(framework.getFullyQualifiedName()),
+                AIFrameworkControl.class);
+
+    String frameworkDisplayName = ns.prefix("renamedFramework");
+    writeFramework(
+        HttpMethod.PUT,
+        new CreateAIGovernanceFramework()
+            .withName(frameworkName)
+            .withDisplayName(frameworkDisplayName));
+
+    AIFrameworkControl fetched =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.GET,
+                "/v1/aiFrameworkControls/%s".formatted(control.getId()),
+                null,
+                AIFrameworkControl.class);
+    assertEquals(frameworkDisplayName, fetched.getFramework().getDisplayName());
+    assertEquals(
+        frameworkDisplayName, listedControl(control.getId()).getFramework().getDisplayName());
+  }
+
+  /**
+   * Short names: the contract's test suite is named after the table's FQN, and four namespace
+   * prefixes in one FQN overflow the test suite's name column.
+   */
+  private static Table createTable(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final String shortId = ns.uniqueShortId();
+    final DatabaseService service =
+        DatabaseServices.builder()
+            .name("spr_svc_" + shortId)
+            .connection(
+                DatabaseServices.postgresConnection()
+                    .hostPort("localhost:5432")
+                    .username("test")
+                    .build())
+            .create();
+    final Database database =
+        client
+            .databases()
+            .create(
+                new CreateDatabase()
+                    .withName("spr_db_" + shortId)
+                    .withService(service.getFullyQualifiedName()));
+    final DatabaseSchema schema =
+        client
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName("spr_schema_" + shortId)
+                    .withDatabase(database.getFullyQualifiedName()));
+    return client
+        .tables()
+        .create(
+            new CreateTable()
+                .withName("spr_table_" + shortId)
+                .withDatabaseSchema(schema.getFullyQualifiedName())
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT))));
+  }
+
+  private static TestCase createRowCountTestCase(TestNamespace ns, Table table) {
+    return SdkClients.adminClient()
+        .testCases()
+        .create(
+            new CreateTestCase()
+                .withName(ns.prefix("rowCount"))
+                .withEntityLink("<#E::table::%s>".formatted(table.getFullyQualifiedName()))
+                .withTestDefinition("tableRowCountToBeBetween")
+                .withParameterValues(
+                    List.of(
+                        new TestCaseParameterValue().withName("minValue").withValue("0"),
+                        new TestCaseParameterValue().withName("maxValue").withValue("100"))));
+  }
+
+  /**
+   * The list endpoint ignores its {@code entity} filter, so an unfiltered page may not hold this
+   * contract; the search endpoint narrows by name and reads through the same bulk path.
+   */
+  private static DataContract searchedContract(String contractName, UUID contractId) {
+    RequestOptions options =
+        RequestOptions.builder().queryParam("q", contractName).queryParam("limit", "50").build();
+    DataContractList page =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.GET, "/v1/dataContracts/search", null, DataContractList.class, options);
+    return page.getData().stream()
+        .filter(contract -> contractId.equals(contract.getId()))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static Ontology createOntology(TestNamespace ns) {
+    Ontology ontology =
+        SdkClients.adminClient()
+            .ontologies()
+            .upsert(
+                new CreateOntology()
+                    .withName(ns.prefix("ontology"))
+                    .withIri(URI.create("%s%s".formatted(ONTOLOGY_NAMESPACE, ns.shortPrefix())))
+                    .withNamespace(URI.create(ONTOLOGY_NAMESPACE)));
+    return ns.trackRoot(Entity.ONTOLOGY, ontology);
+  }
+
+  private static String renameOntology(TestNamespace ns, Ontology ontology) {
+    String displayName = ns.prefix("renamedOntology");
+    SdkClients.adminClient()
+        .ontologies()
+        .update(ontology.getId(), ontology.withDisplayName(displayName));
+    return displayName;
+  }
+
+  private static AIGovernanceFramework writeFramework(
+      HttpMethod method, CreateAIGovernanceFramework request) {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(method, "/v1/aiGovernanceFrameworks", request, AIGovernanceFramework.class);
+  }
+
+  /**
+   * The list endpoint ignores its {@code framework} filter and the built-in frameworks seed their
+   * own controls, so the control can sit on any page.
+   */
+  private static AIFrameworkControl listedControl(UUID controlId) {
+    AIFrameworkControl found = null;
+    String after = null;
+    do {
+      AIFrameworkControlList page = controlPage(after);
+      found =
+          page.getData().stream()
+              .filter(control -> controlId.equals(control.getId()))
+              .findFirst()
+              .orElse(null);
+      after = page.getPaging().getAfter();
+    } while (found == null && after != null);
+    assertNotNull(found, "The control must be listed");
+    return found;
+  }
+
+  private static AIFrameworkControlList controlPage(String after) {
+    RequestOptions.Builder options = RequestOptions.builder().queryParam("limit", PAGE_LIMIT);
+    if (after != null) {
+      options.queryParam("after", after);
+    }
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.GET,
+            "/v1/aiFrameworkControls",
+            null,
+            AIFrameworkControlList.class,
+            options.build());
+  }
+
+  private static class DataContractList extends ResultList<DataContract> {}
+
+  private static class AIFrameworkControlList extends ResultList<AIFrameworkControl> {}
+}

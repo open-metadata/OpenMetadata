@@ -76,6 +76,9 @@ import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
+  private static final List<StoredParentReference<DatabaseSchema>> STORED_PARENT_REFERENCES =
+      List.of(
+          new StoredParentReference<>(DatabaseSchema::getDatabase, DatabaseSchema::setDatabase));
 
   public static final String DATABASE_SCHEMA_PROFILER_CONFIG_EXTENSION =
       "databaseSchema.databaseSchemaProfilerConfig";
@@ -114,6 +117,11 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
   @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
     return List.of("service");
+  }
+
+  @Override
+  protected List<StoredParentReference<DatabaseSchema>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 
   @Override
@@ -172,7 +180,6 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
   @Override
   public void setFields(DatabaseSchema schema, Fields fields, RelationIncludes relationIncludes) {
     setDefaultFields(schema);
-    schema.withDatabase(currentReference(schema.getDatabase()));
     schema.setTables(fields.contains("tables") ? getTables(schema) : null);
     schema.setDatabaseSchemaProfilerConfig(
         fields.contains(DATABASE_SCHEMA_PROFILER_CONFIG)
@@ -228,6 +235,7 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
   public void setFieldsInBulk(Fields fields, List<DatabaseSchema> entities) {
     // Bulk fetch and set default fields for all schemas
     fetchAndSetDefaultFields(entities);
+    refreshStoredParentReferences(entities);
 
     // Fetch common fields like owners, tags, domain, etc.
     fetchAndSetFields(entities, fields);

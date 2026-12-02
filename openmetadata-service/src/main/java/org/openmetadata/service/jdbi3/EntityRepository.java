@@ -2912,6 +2912,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (entities == null || entities.isEmpty()) {
       return;
     }
+    refreshStoredParentReferences(entities);
     try (var ignored = phase("fetchFields")) {
       fetchAndSetFields(entities, fields);
     }
@@ -3878,6 +3879,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     entity.setVotes(fields.contains(FIELD_VOTES) ? getVotes(entity) : entity.getVotes());
 
     setFields(entity, fields, relationIncludes);
+    refreshStoredParentReferences(entity);
     return entity;
   }
 
@@ -7165,29 +7167,71 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return current;
   }
 
-  /** Bulk form of {@link #currentReference}: one query for the parents of a page of entities. */
+  /**
+   * Bulk form of {@link #currentReference}: one query per parent type for the parents of a page of
+   * entities. A field can point at several types (a data contract's entity), so ids are grouped by
+   * the type each stored reference names.
+   */
   protected static <E> void refreshStoredReferences(
       List<E> entities,
-      String parentType,
       Function<E, EntityReference> getter,
       BiConsumer<E, EntityReference> setter) {
-    List<UUID> parentIds =
-        entities.stream()
-            .map(getter)
-            .filter(ref -> ref != null && ref.getId() != null)
-            .map(EntityReference::getId)
-            .distinct()
-            .toList();
-    Map<UUID, EntityReference> currentById = new HashMap<>();
-    Entity.getEntityReferencesByIds(parentType, parentIds, ALL)
-        .forEach(ref -> currentById.put(ref.getId(), ref));
+    final Map<String, Set<UUID>> parentIdsByType = new HashMap<>();
+    entities.stream()
+        .map(getter)
+        .filter(EntityRepository::isResolvableReference)
+        .forEach(
+            ref ->
+                parentIdsByType
+                    .computeIfAbsent(ref.getType(), type -> new LinkedHashSet<>())
+                    .add(ref.getId()));
+    final Map<UUID, EntityReference> currentById = new HashMap<>();
+    parentIdsByType.forEach(
+        (type, ids) ->
+            Entity.getEntityReferencesByIds(type, List.copyOf(ids), ALL)
+                .forEach(ref -> currentById.put(ref.getId(), ref)));
     entities.forEach(
         entity -> {
-          EntityReference stored = getter.apply(entity);
-          if (stored != null && stored.getId() != null) {
+          final EntityReference stored = getter.apply(entity);
+          if (isResolvableReference(stored)) {
             setter.accept(entity, currentById.getOrDefault(stored.getId(), stored));
           }
         });
+  }
+
+  private static boolean isResolvableReference(EntityReference reference) {
+    return reference != null && reference.getId() != null && reference.getType() != null;
+  }
+
+  /**
+   * A parent reference an entity keeps in its stored JSON
+   * (ADR:2026-11-27-stored-parent-references-are-resolved-on-read).
+   */
+  public record StoredParentReference<E>(
+      Function<E, EntityReference> getter, BiConsumer<E, EntityReference> setter) {}
+
+  /**
+   * The parent references this entity keeps in its stored JSON. Every read replaces them with the
+   * parent's current reference: {@link #setFieldsInternal} for one entity and the default {@link
+   * #setFieldsInBulk(Fields, List)} for a page. A repository that overrides the bulk method without
+   * calling it must call {@link #refreshStoredParentReferences(List)} itself.
+   */
+  protected List<StoredParentReference<T>> getStoredParentReferences() {
+    return List.of();
+  }
+
+  protected final void refreshStoredParentReferences(List<T> entities) {
+    getStoredParentReferences()
+        .forEach(parent -> refreshStoredReferences(entities, parent.getter(), parent.setter()));
+  }
+
+  private void refreshStoredParentReferences(T entity) {
+    for (StoredParentReference<T> parent : getStoredParentReferences()) {
+      final EntityReference stored = parent.getter().apply(entity);
+      if (isResolvableReference(stored)) {
+        parent.setter().accept(entity, currentReference(stored));
+      }
+    }
   }
 
   protected ObjectNode storageJsonNode(T entity) {
