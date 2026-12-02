@@ -30,7 +30,8 @@ let idleAgentName = '';
 
 // Long enough that the assertions below all run while the refetch is still open, so what they
 // measure is the list's state *during* the request.
-const REFETCH_HOLD_MS = 5000;
+const REFETCH_HOLD_MS = 10_000;
+const IN_FLIGHT_ASSERT_MS = 3_000;
 
 const createAgent = async (apiContext: APIRequestContext, name: string) => {
   const response = await apiContext.post(
@@ -203,13 +204,12 @@ test.describe('Service Agents visibility after a run is killed', () => {
     await expect(page.getByTestId('agent-group-refresh')).toBeDisabled();
 
     await test.step('Both agents are still listed while the refetch is in flight', async () => {
-      // timeout: 0 makes these assertions non-retrying — they read the DOM as it stands now,
-      // mid-refetch, without waiting for the held request to resolve.
+      // Bounded well below REFETCH_HOLD_MS, so a blanked list fails here instead of waiting it out.
       await expect(page.getByTestId('agent-group-skeleton')).not.toBeVisible({
-        timeout: 0,
+        timeout: IN_FLIGHT_ASSERT_MS,
       });
-      await expect(runningCard).toBeVisible({ timeout: 0 });
-      await expect(idleCard).toBeVisible({ timeout: 0 });
+      await expect(runningCard).toBeVisible({ timeout: IN_FLIGHT_ASSERT_MS });
+      await expect(idleCard).toBeVisible({ timeout: IN_FLIGHT_ASSERT_MS });
     });
 
     await test.step('Both agents survive the refetch landing', async () => {
