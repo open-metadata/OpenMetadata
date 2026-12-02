@@ -104,6 +104,9 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.MetricRepository;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 
 /**
@@ -1469,6 +1472,25 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
     assertFalse(getEntity(child.getId().toString()).getDeleted());
     assertEquals(1, getWithHierarchy(parent).getChildrenCount());
+  }
+
+  @Test
+  void import_softDeletedMetric_restoresWithoutAnOuterTransaction(TestNamespace ns) {
+    final Metric metric = createEntity(createRequest(ns.prefix("import_restore"), ns));
+    SdkClients.adminClient().metrics().delete(metric.getId().toString());
+    final MetricRepository repository = (MetricRepository) Entity.getEntityRepository(Entity.METRIC);
+    final var read = repository.readForMutation(
+        metric.getId(), repository.getFields("*"), Include.ALL);
+    final Metric updated = JsonUtils.deepCopy(read.entity(), Metric.class);
+    updated.setDescription("Restored by import");
+
+    final Metric restored = repository.updateMutationForImport(
+        null, read, updated, metric.getUpdatedBy(), null).getEntity();
+
+    assertFalse(restored.getDeleted());
+    assertEquals(metric.getId(), restored.getId());
+    assertEquals("Restored by import", getEntity(metric.getId().toString()).getDescription());
+    assertFalse(getEntity(metric.getId().toString()).getDeleted());
   }
 
   @Test
