@@ -221,7 +221,10 @@ const withAppMode = {
     {
       module: 'src/components/integration/Connections.tsx',
       file: 'assets/shell.js',
-      importers: ['src/components/integration/connections.module.tsx'],
+      importers: [
+        'src/components/AppRouter/AuthenticatedAppRouter.tsx',
+        'src/components/integration/connections.module.tsx',
+      ],
     },
     {
       module: 'src/components/Editor.tsx',

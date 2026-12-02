@@ -143,8 +143,10 @@ const BANNED_STATIC_REACH = {
   'the log viewer (@melloware/react-logviewer)': {
     match: 'node_modules/@melloware/react-logviewer/',
     allowed: [
-      // The ingestion-run log modals of the health and pipeline tabs.
+      // The ingestion-run log modal of the health page.
       'src/pages/OmHealth/OmHealthPage.tsx',
+      // Eager secondary tabs: the pipeline tab's ingestion-run log modal.
+      // Make that tab lazy in a follow-up.
       'src/pages/TestSuiteDetailsPage/TestSuiteDetailsPage.component.tsx',
       'src/components/observability/TestSuiteDetail/TestSuiteDetail.tsx',
       // #39560: the Agents and Pipelines tabs.

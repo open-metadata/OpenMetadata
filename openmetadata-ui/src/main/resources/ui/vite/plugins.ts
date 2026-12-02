@@ -277,7 +277,8 @@ export const bundleGraphReport = (): Plugin => ({
           this.getModuleInfo(chunk.facadeModuleId as string)
             ?.dynamicImporters ?? []
         ).map(moduleKey),
-      }));
+      }))
+      .sort((a, b) => a.module.localeCompare(b.module));
 
     mkdirSync(path.dirname(BUNDLE_GRAPH_REPORT), { recursive: true });
     writeFileSync(
