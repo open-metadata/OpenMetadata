@@ -16,6 +16,7 @@ import {
   Breadcrumbs,
   type BreadcrumbItemType,
 } from '../components/application/breadcrumbs/breadcrumbs';
+import { SEMANTICS } from './component-semantics';
 
 const items: BreadcrumbItemType[] = [
   { id: 'home', label: 'Home', href: '#', icon: HomeLine },
@@ -37,6 +38,7 @@ const meta = {
   title: 'Components/Breadcrumbs',
   component: Breadcrumbs,
   parameters: {
+    docs: { description: { component: SEMANTICS.Breadcrumbs } },
     layout: 'padded',
   },
   args: {

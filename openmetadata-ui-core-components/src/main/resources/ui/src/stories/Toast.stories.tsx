@@ -16,11 +16,15 @@ import type { Meta, StoryObj } from '@storybook/react';
 import { Button } from '../components/base/buttons/button';
 import { ToastProvider } from '../components/application/toast/toast-provider';
 import { toast, toastQueue } from '../components/application/toast/toast-store';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Toast',
   component: ToastProvider,
-  parameters: { layout: 'centered' },
+  parameters: {
+    docs: { description: { component: SEMANTICS.Toast } },
+    layout: 'centered',
+  },
   tags: ['autodocs'],
   argTypes: {
     position: {

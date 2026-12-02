@@ -16,11 +16,13 @@ import {
   ButtonGroup,
   ButtonGroupItem,
 } from '../components/base/button-group/button-group';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/ButtonGroup',
   component: ButtonGroup,
   parameters: {
+    docs: { description: { component: SEMANTICS.ButtonGroup } },
     layout: 'centered',
   },
   tags: ['autodocs'],

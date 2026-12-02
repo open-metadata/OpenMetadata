@@ -19,11 +19,13 @@ import { Button } from '../components/base/buttons/button';
 import type { BreadcrumbItemType } from '../components/application/breadcrumbs/breadcrumbs';
 import { Breadcrumbs } from '../components/application/breadcrumbs/breadcrumbs';
 import { PageHeader } from '../components/application/page-header/page-header';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Application/PageHeader',
   component: PageHeader,
   parameters: {
+    docs: { description: { component: SEMANTICS.PageHeader } },
     layout: 'fullscreen',
   },
   tags: ['autodocs'],

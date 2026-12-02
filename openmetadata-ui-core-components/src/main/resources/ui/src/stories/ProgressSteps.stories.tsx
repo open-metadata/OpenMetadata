@@ -14,6 +14,7 @@ import { Cube01, File02, Settings01, Users01 } from '../icons';
 import type { Meta, StoryObj } from '@storybook/react';
 import type { ProgressStepItem } from '../components/application/progress-steps/progress-steps';
 import { ProgressSteps } from '../components/application/progress-steps/progress-steps';
+import { SEMANTICS } from './component-semantics';
 
 const steps: ProgressStepItem[] = [
   { title: 'Your details', description: 'Please provide your name and email' },
@@ -45,6 +46,7 @@ const meta = {
   title: 'Application/ProgressSteps',
   component: ProgressSteps,
   parameters: {
+    docs: { description: { component: SEMANTICS.ProgressSteps } },
     layout: 'padded',
   },
   tags: ['autodocs'],

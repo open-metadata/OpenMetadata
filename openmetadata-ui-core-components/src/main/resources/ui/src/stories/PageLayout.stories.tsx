@@ -14,11 +14,13 @@ import { Database01, HomeLine } from '../icons';
 import type { Meta, StoryObj } from '@storybook/react';
 import React from 'react';
 import { PageLayout } from '../components/application/page-layout/page-layout';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Application/PageLayout',
   component: PageLayout,
   parameters: {
+    docs: { description: { component: SEMANTICS.PageLayout } },
     layout: 'fullscreen',
   },
   tags: ['autodocs'],

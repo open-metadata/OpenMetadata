@@ -17,6 +17,7 @@ import type {
   TypographyWeight,
 } from '../components/foundations/typography';
 import { Typography } from '../components/foundations/typography';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Foundations/Typography',
@@ -26,6 +27,9 @@ const meta = {
     docs: {
       description: {
         component: [
+          SEMANTICS.Typography,
+          '',
+          '**Implementation note.**',
           'Typography styles its content through the `.prose` class.',
           '',
           '`styles/typography.css` applies its real rules via a *descendant*',

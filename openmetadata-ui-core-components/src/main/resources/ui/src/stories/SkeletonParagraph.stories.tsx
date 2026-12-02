@@ -12,11 +12,15 @@
  */
 import type { Meta, StoryObj } from '@storybook/react';
 import { SkeletonParagraph } from '../components/base/skeleton/skeleton-paragraph';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/SkeletonParagraph',
   component: SkeletonParagraph,
-  parameters: { layout: 'padded' },
+  parameters: {
+    docs: { description: { component: SEMANTICS.Skeleton } },
+    layout: 'padded',
+  },
   tags: ['autodocs'],
   args: { rows: 3, title: true },
 } satisfies Meta<typeof SkeletonParagraph>;

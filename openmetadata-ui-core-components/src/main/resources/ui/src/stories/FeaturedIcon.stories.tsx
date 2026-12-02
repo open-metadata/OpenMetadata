@@ -14,11 +14,13 @@
 import type { Meta, StoryObj } from '@storybook/react';
 import { InfoCircle } from '../icons';
 import { FeaturedIcon } from '../components/foundations/featured-icon/featured-icon';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Foundations/FeaturedIcon',
   component: FeaturedIcon,
   parameters: {
+    docs: { description: { component: SEMANTICS.FeaturedIcon } },
     layout: 'centered',
   },
   tags: ['autodocs'],

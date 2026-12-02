@@ -13,11 +13,13 @@
 import { Folder, Plus, Stars01, UploadCloud01 } from '../icons';
 import type { Meta, StoryObj } from '@storybook/react';
 import { EmptyPlaceholder } from '../components/application/empty-placeholder/empty-placeholder';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/EmptyPlaceholder',
   component: EmptyPlaceholder,
   parameters: {
+    docs: { description: { component: SEMANTICS.EmptyPlaceholder } },
     layout: 'centered',
   },
   decorators: [

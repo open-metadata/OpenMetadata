@@ -13,11 +13,13 @@
 import type { Meta, StoryObj } from '@storybook/react';
 import React from 'react';
 import { Box } from '../components/base/box/box';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Box',
   component: Box,
   parameters: {
+    docs: { description: { component: SEMANTICS.Box } },
     layout: 'centered',
   },
   tags: ['autodocs'],

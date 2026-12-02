@@ -14,11 +14,15 @@ import type { Meta, StoryObj } from '@storybook/react';
 import { useState } from 'react';
 import { Button } from '../components/base/buttons/button';
 import { SimpleModal } from '../components/application/modals/simple-modal';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/SimpleModal',
   component: SimpleModal,
-  parameters: { layout: 'centered' },
+  parameters: {
+    docs: { description: { component: SEMANTICS.SimpleModal } },
+    layout: 'centered',
+  },
   tags: ['autodocs'],
   args: {
     isOpen: false,

@@ -13,11 +13,13 @@
 import { Edit01, HelpCircle, InfoCircle, Trash01 } from '../icons';
 import type { Meta, StoryObj } from '@storybook/react';
 import { ButtonUtility } from '../components/base/buttons/button-utility';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/ButtonUtility',
   component: ButtonUtility,
   parameters: {
+    docs: { description: { component: SEMANTICS.ButtonUtility } },
     layout: 'centered',
   },
   tags: ['autodocs'],

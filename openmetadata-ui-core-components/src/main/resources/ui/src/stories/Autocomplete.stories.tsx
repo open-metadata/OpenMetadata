@@ -14,6 +14,7 @@ import type { Meta, StoryObj } from '@storybook/react';
 import { useListData } from 'react-stately';
 import { Autocomplete } from '../components/base/autocomplete/autocomplete';
 import type { SelectItemType } from '../components/base/select/select';
+import { SEMANTICS } from './component-semantics';
 
 const ITEMS: SelectItemType[] = [
   { id: '1', label: 'Alice Johnson' },
@@ -101,6 +102,7 @@ const meta = {
   title: 'Components/Autocomplete',
   component: Autocomplete,
   parameters: {
+    docs: { description: { component: SEMANTICS.Autocomplete } },
     layout: 'centered',
   },
   tags: ['autodocs'],

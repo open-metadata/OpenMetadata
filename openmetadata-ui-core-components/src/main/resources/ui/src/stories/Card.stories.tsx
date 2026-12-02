@@ -12,11 +12,13 @@
  */
 import type { Meta, StoryObj } from '@storybook/react';
 import { Card } from '../components/base/card/card';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Card',
   component: Card,
   parameters: {
+    docs: { description: { component: SEMANTICS.Card } },
     layout: 'centered',
   },
   tags: ['autodocs'],

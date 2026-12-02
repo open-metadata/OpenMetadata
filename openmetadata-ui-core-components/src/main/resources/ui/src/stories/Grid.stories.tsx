@@ -12,11 +12,13 @@
  */
 import type { Meta, StoryObj } from '@storybook/react';
 import { Grid } from '../components/base/grid/grid';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Grid',
   component: Grid,
   parameters: {
+    docs: { description: { component: SEMANTICS.Grid } },
     layout: 'centered',
   },
   tags: ['autodocs'],

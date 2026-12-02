@@ -94,6 +94,17 @@ const renderInTheme = (
 
 const preview: Preview = {
   parameters: {
+    options: {
+      storySort: {
+        order: [
+          'Guides',
+          ['Start here', 'AI mode page patterns'],
+          'Foundations',
+          ['Typography rules'],
+          'Patterns',
+        ],
+      },
+    },
     controls: {
       matchers: {
         color: /(background|color)$/i,

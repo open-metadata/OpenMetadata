@@ -14,11 +14,13 @@ import type { Meta, StoryObj } from '@storybook/react';
 import { HelpCircle } from '../icons';
 import { Tooltip } from '../components/base/tooltip/tooltip';
 import { Button } from '../components/base/buttons/button';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Tooltip',
   component: Tooltip,
   parameters: {
+    docs: { description: { component: SEMANTICS.Tooltip } },
     layout: 'centered',
   },
   tags: ['autodocs'],

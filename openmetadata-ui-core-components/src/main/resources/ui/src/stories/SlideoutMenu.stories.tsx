@@ -14,11 +14,13 @@ import type { Meta, StoryObj } from '@storybook/react';
 import { Button } from '../components/base/buttons/button';
 import { SlideoutMenu } from '../components/application/slideout-menus/slideout-menu';
 import { Select } from '../components/base/select/select';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/SlideoutMenu',
   component: SlideoutMenu,
   parameters: {
+    docs: { description: { component: SEMANTICS.SlideoutMenu } },
     layout: 'centered',
   },
   tags: ['autodocs'],

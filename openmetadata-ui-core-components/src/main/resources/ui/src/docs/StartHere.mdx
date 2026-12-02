@@ -1,0 +1,48 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Guides/Start here" />
+
+# Start here
+
+`@openmetadata/ui-core-components` is the design system of **OpenMetadata** and **Collate**. Every
+new screen in both products — classic mode and AI mode — is built from these components. If you are
+designing or generating a screen (by hand, or with Claude Design), use this Storybook as the
+specification: a screen that uses only what is documented here, with the documented props, looks like
+the product.
+
+## Read in this order
+
+1. [Foundations/Typography rules](?path=/docs/foundations-typography-rules--docs) — the six sizes,
+   three weights and which element gets which.
+2. [Guides/AI mode page patterns](?path=/docs/guides-ai-mode-page-patterns--docs) — the shell, the
+   page types, the compositions and what to avoid.
+3. [Patterns/AI mode](?path=/docs/patterns-ai-mode--docs) — those pages rendered.
+4. Each component's **Docs** tab — what it means, when to use it and when not, how AI mode uses it.
+
+## Ground rules
+
+- **Compose, don't draw.** A panel is a `Card`, an icon tile is a `FeaturedIcon`, a status is a
+  `BadgeWithDot`, a page is a `PageLayout` with a `PageHeader`. If no component fits, say so rather
+  than inventing one.
+- **Components own their typography, padding and borders.** Pick a `size`, `color` or `variant`
+  prop; don't restyle them.
+- **Tokens, not values.** Classes carry the `tw:` prefix and use semantic tokens: `tw:bg-primary`,
+  `tw:bg-surface`, `tw:text-secondary`, `tw:border-secondary`, `tw:text-fg-brand-primary`. Never a
+  raw palette class (`tw:bg-gray-50`) or hex — semantic tokens switch for dark mode, raw values don't.
+- **Spacing is the 4px scale.** `gap-2` (8px) inside a group, `gap-3`/`gap-4` between groups,
+  `gap-6` between sections. No arbitrary values such as `tw:p-[13px]`.
+- **Radius:** `rounded-lg` 8px (controls), `rounded-xl` 12px (cards), `rounded-2xl` 16px (shell
+  panel), `rounded-full` (badges, avatars).
+- **Font:** Inter for UI, Geist Mono for code.
+- **Every screen works in dark mode.** Use the theme switch in the toolbar to check.
+- **Icons** come from `@openmetadata/ui-core-components/icons` (see Icons/Library).
+
+## Story groups
+
+| Group                    | Holds                                     |
+| ------------------------ | ----------------------------------------- |
+| Guides                   | How to use the system                     |
+| Foundations              | Typography, featured icons, dots          |
+| Components / Application | One entry per component, with a Docs page |
+| Patterns                 | Whole screens assembled from components   |
+| Icons, Charts            | The icon set and the chart components     |

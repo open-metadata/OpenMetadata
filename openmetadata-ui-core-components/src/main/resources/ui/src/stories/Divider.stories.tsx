@@ -12,11 +12,13 @@
  */
 import type { Meta, StoryObj } from '@storybook/react';
 import { Divider } from '../components/base/divider/divider';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Divider',
   component: Divider,
   parameters: {
+    docs: { description: { component: SEMANTICS.Divider } },
     layout: 'centered',
   },
   tags: ['autodocs'],

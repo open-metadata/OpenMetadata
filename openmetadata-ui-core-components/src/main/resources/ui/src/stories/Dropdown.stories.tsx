@@ -13,11 +13,13 @@
 import { Edit01, HelpCircle, Trash01, User01 } from '../icons';
 import type { Meta, StoryObj } from '@storybook/react';
 import { Dropdown } from '../components/base/dropdown/dropdown';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Dropdown',
   component: Dropdown.Root,
   parameters: {
+    docs: { description: { component: SEMANTICS.Dropdown } },
     layout: 'centered',
   },
   tags: ['autodocs'],

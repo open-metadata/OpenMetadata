@@ -12,11 +12,13 @@
  */
 import type { Meta, StoryObj } from '@storybook/react';
 import { Toggle } from '../components/base/toggle/toggle';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Toggle',
   component: Toggle,
   parameters: {
+    docs: { description: { component: SEMANTICS.Toggle } },
     layout: 'centered',
   },
   tags: ['autodocs'],

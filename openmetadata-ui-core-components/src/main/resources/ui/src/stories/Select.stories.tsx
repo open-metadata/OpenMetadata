@@ -12,6 +12,7 @@
  */
 import type { Meta, StoryObj } from '@storybook/react';
 import { Select } from '../components/base/select/select';
+import { SEMANTICS } from './component-semantics';
 
 const ITEMS = [
   { id: '1', label: 'Option 1' },
@@ -25,6 +26,7 @@ const meta = {
   title: 'Components/Select',
   component: Select,
   parameters: {
+    docs: { description: { component: SEMANTICS.Select } },
     layout: 'centered',
   },
   tags: ['autodocs'],

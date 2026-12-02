@@ -25,11 +25,13 @@ import {
   DEFAULT_PAGE_SIZE,
   DEFAULT_PAGE_SIZE_OPTIONS,
 } from '../components/application/pagination/pagination.constants';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Pagination',
   component: PaginationPageDefault,
   parameters: {
+    docs: { description: { component: SEMANTICS.Pagination } },
     layout: 'centered',
   },
   tags: ['autodocs'],

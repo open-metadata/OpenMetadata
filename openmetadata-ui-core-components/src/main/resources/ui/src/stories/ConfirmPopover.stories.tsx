@@ -22,13 +22,17 @@ import {
 } from '../components/base/radio-buttons/radio-buttons';
 import { Typography } from '../components/foundations/typography';
 import { Trash01 } from '../icons';
+import { SEMANTICS } from './component-semantics';
 
 const wait = () => new Promise<void>((resolve) => setTimeout(resolve, 1000));
 
 const meta = {
   title: 'Components/ConfirmPopover',
   component: ConfirmPopover,
-  parameters: { layout: 'centered' },
+  parameters: {
+    docs: { description: { component: SEMANTICS.ConfirmPopover } },
+    layout: 'centered',
+  },
   tags: ['autodocs'],
 } satisfies Meta<typeof ConfirmPopover>;
 

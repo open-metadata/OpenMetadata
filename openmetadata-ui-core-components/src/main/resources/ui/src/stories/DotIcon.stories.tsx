@@ -12,11 +12,13 @@
  */
 import type { Meta, StoryObj } from '@storybook/react';
 import { Dot } from '../components/foundations/dot-icon';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Foundations/DotIcon',
   component: Dot,
   parameters: {
+    docs: { description: { component: SEMANTICS.Dot } },
     layout: 'centered',
   },
   tags: ['autodocs'],

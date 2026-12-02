@@ -16,11 +16,13 @@ import { ClassificationTag } from '../components/application/tag/classification-
 import { DataProductTag } from '../components/application/tag/data-product-tag';
 import { DomainTag } from '../components/application/tag/domain-tag';
 import { GlossaryTag } from '../components/application/tag/glossary-tag';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Application/EntityTags',
   component: ClassificationTag,
   parameters: {
+    docs: { description: { component: SEMANTICS.EntityTags } },
     layout: 'centered',
   },
   tags: ['autodocs'],

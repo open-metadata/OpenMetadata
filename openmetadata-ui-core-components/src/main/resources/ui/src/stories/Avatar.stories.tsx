@@ -14,11 +14,13 @@ import type { Meta, StoryObj } from '@storybook/react';
 import { Avatar } from '../components/base/avatar/avatar';
 import { AvatarLabelGroup } from '../components/base/avatar/avatar-label-group';
 import { AvatarProfilePhoto } from '../components/base/avatar/avatar-profile-photo';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Avatar',
   component: Avatar,
   parameters: {
+    docs: { description: { component: SEMANTICS.Avatar } },
     layout: 'centered',
   },
   tags: ['autodocs'],

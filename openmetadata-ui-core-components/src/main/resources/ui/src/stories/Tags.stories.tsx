@@ -12,11 +12,13 @@
  */
 import type { Meta, StoryObj } from '@storybook/react';
 import { Tag, TagGroup, TagList } from '../components/base/tags/tags';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Tags',
   component: TagGroup,
   parameters: {
+    docs: { description: { component: SEMANTICS.Tags } },
     layout: 'centered',
   },
   tags: ['autodocs'],

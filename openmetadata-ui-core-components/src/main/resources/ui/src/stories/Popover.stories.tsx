@@ -18,6 +18,7 @@ import {
   Popover,
   PopoverTrigger,
 } from '../components/application/popover/popover';
+import { SEMANTICS } from './component-semantics';
 
 const COUNTRY_ITEMS = [
   { id: 'us', label: 'United States' },
@@ -38,6 +39,7 @@ const meta = {
   title: 'Components/Popover',
   component: Popover,
   parameters: {
+    docs: { description: { component: SEMANTICS.Popover } },
     layout: 'centered',
   },
   tags: ['autodocs'],

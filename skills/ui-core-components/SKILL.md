@@ -218,6 +218,31 @@ the text overflows instead of wrapping.
 </div>
 ```
 
+## Typography
+
+Default text is 14px Regular. Sizes are `Typography size` values (same name as the `tw:` class):
+
+| Element | Size | Weight |
+|---|---|---|
+| Page title — `PageHeader` renders it, one per page | `text-xl` 20 | 600 |
+| Section heading (`as="h2"`) | `text-lg` 18 | 600 |
+| Subsection, modal and drawer title — `Dialog title` renders it | `text-md` 16 | 600 |
+| Card / widget title — `Card.Header` renders it | `text-sm` 14 | 600 |
+| Body, description, table cell | `text-sm` 14 | 400 |
+| Button, tab, form label — the component renders it | `text-sm` 14 | 500 |
+| Table column header (`Table.Head label`), badge, tag | `text-xs` 12 | 600 / 500 |
+| Timestamp, metadata, count | `text-xs` 12, `color="secondary"` | 400 |
+| KPI number | `display-xs` 24 | 600 |
+
+Only these sizes and the weights 400/500/600: no `weight="bold"`/`tw:font-bold`, nothing under
+12px, no arbitrary `tw:text-[13px]`, no line-height or letter-spacing overrides, never restyle a core
+component's text. Pass `size="sm"` to `Badge`/`BadgeWithDot` (the default is 14px). Full rules, the
+per-component table and the components that still drift:
+`openmetadata-ui-core-components/src/main/resources/ui/src/docs/TypographyRules.mdx` (Storybook →
+Foundations → Typography rules). AI-mode page recipes (list, detail, KPI tile, item card, dialog) are
+in `src/docs/AiModePagePatterns.mdx`, rendered in `src/stories/AiModePatterns.stories.tsx`; what each
+component means and when not to use it is in `src/stories/component-semantics.ts`.
+
 ## Color usage
 
 Never write a raw Tailwind palette class (`tw:bg-gray-50`, `tw:text-red-600`,

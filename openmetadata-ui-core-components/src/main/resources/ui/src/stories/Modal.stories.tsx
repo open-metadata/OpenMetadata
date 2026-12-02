@@ -26,11 +26,13 @@ import {
   Modal,
   ModalOverlay,
 } from '../components/application/modals/modal';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Modal',
   component: Modal,
   parameters: {
+    docs: { description: { component: SEMANTICS.Modal } },
     layout: 'centered',
   },
   tags: ['autodocs'],

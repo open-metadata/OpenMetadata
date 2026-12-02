@@ -20,11 +20,13 @@ import {
   BadgeWithDot,
   BadgeWithIcon,
 } from '../components/base/badges/badges';
+import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Badge',
   component: Badge,
   parameters: {
+    docs: { description: { component: SEMANTICS.Badge } },
     layout: 'centered',
   },
   tags: ['autodocs'],
