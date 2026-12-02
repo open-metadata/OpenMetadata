@@ -77,6 +77,8 @@ public class TableImportRollbackIT {
         .atMost(Duration.ofSeconds(30))
         .untilAsserted(() -> assertTrue(indexedLineage(target).toString().contains(removedColumn)));
     final JsonNode indexedBefore = indexedLineage(target);
+    final Table sourceBefore =
+        SdkClients.adminClient().tables().get(source.getId().toString(), "columns,tags");
     final TableRepository repository = (TableRepository) Entity.getEntityRepository(Entity.TABLE);
     final ImportMutation<Table> first = removal(repository, source);
     final ImportMutation<Table> second = removal(repository, later);
@@ -99,7 +101,7 @@ public class TableImportRollbackIT {
                 List.of(first, second), source.getUpdatedBy(), null));
 
     assertEquals(
-        first.original().entity().getColumns(),
+        sourceBefore.getColumns(),
         SdkClients.adminClient()
             .tables()
             .get(source.getId().toString(), "columns,tags")
