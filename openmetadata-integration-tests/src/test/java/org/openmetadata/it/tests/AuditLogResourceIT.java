@@ -2499,54 +2499,49 @@ public class AuditLogResourceIT {
     OpenMetadataClient client = SdkClients.adminClient();
     String glossaryName = "TagSearch" + java.util.UUID.randomUUID().toString().substring(0, 8);
     Map<String, Object> glossary = createGlossary(client, glossaryName);
-    String glossaryId = glossary.get("id").toString();
+    ns.trackRoot(Entity.GLOSSARY, java.util.UUID.fromString(glossary.get("id").toString()));
     String termFqn =
         createGlossaryTerm(client, glossaryName, "revenue").get("fullyQualifiedName").toString();
 
-    try {
-      DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-      DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-      Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
-      String tagJson =
-          String.format(
-              "[{\"op\": \"add\", \"path\": \"/tags/-\", \"value\": {\"tagFQN\": \"%s\","
-                  + " \"source\": \"Glossary\", \"labelType\": \"Manual\", \"state\":"
-                  + " \"Confirmed\"}}]",
-              termFqn);
-      client
-          .getHttpClient()
-          .executeForString(
-              HttpMethod.PATCH,
-              "/v1/tables/" + table.getId(),
-              tagJson,
-              RequestOptions.builder()
-                  .header("Content-Type", "application/json-patch+json")
-                  .build());
-      waitForAuditLogEntryMultipleTypes(
-          client,
-          table.getFullyQualifiedName(),
-          Entity.TABLE,
-          java.util.List.of("entityUpdated", "entityFieldsChanged"));
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    String tagJson =
+        String.format(
+            "[{\"op\": \"add\", \"path\": \"/tags/-\", \"value\": {\"tagFQN\": \"%s\","
+                + " \"source\": \"Glossary\", \"labelType\": \"Manual\", \"state\":"
+                + " \"Confirmed\"}}]",
+            termFqn);
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            "/v1/tables/" + table.getId(),
+            tagJson,
+            RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
+    waitForAuditLogEntryMultipleTypes(
+        client,
+        table.getFullyQualifiedName(),
+        Entity.TABLE,
+        java.util.List.of("entityUpdated", "entityFieldsChanged"));
 
-      Map<String, String> params = new HashMap<>();
-      params.put("q", glossaryName);
-      params.put("entityType", Entity.TABLE);
-      params.put("entityFQN", table.getFullyQualifiedName());
-      params.put("limit", "10");
-      JsonNode data = MAPPER.readTree(executeGet(client, AUDIT_LOGS_PATH, params)).path("data");
+    Map<String, String> params = new HashMap<>();
+    params.put("q", glossaryName);
+    params.put("entityType", Entity.TABLE);
+    params.put("entityFQN", table.getFullyQualifiedName());
+    params.put("limit", "10");
+    JsonNode data = MAPPER.readTree(executeGet(client, AUDIT_LOGS_PATH, params)).path("data");
 
-      assertFalse(
-          data.isEmpty(),
-          "searching glossary '"
-              + glossaryName
-              + "' should find the table it tagged with "
-              + termFqn);
-    } finally {
-      deleteGlossary(client, glossaryId);
-    }
+    assertFalse(
+        data.isEmpty(),
+        "searching glossary '"
+            + glossaryName
+            + "' should find the table it tagged with "
+            + termFqn);
   }
 
   @Test
+  @ExtendWith(TestNamespaceExtension.class)
   void test_search_byAssetName_findsItsSoftDeleteRow(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
