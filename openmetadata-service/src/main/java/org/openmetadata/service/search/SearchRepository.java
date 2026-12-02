@@ -1230,6 +1230,15 @@ public class SearchRepository {
         index, managedIndexMappings(), aliasIndexMap, clusterAlias);
   }
 
+  /**
+   * Where the cascades that rewrite another entity's tags or domains across the global alias, on a
+   * rename, a move or a delete, also go: the indexes outside it whose documents copy those fields
+   * for search access control. One comma-separated target, which the search clients resolve
+   * (ADR:2026-11-19-query-cost-documents-inherit-query-access-fields).
+   */
+  public static final String ACCESS_FIELD_COPIES =
+      GLOBAL_SEARCH_ALIAS + "," + Entity.QUERY_COST_RECORD;
+
   private static final String PIPELINE_RUN_INDEX = "pipelineStatus";
 
   // A query cost record carries the query's SQL, so a deny rule on the query must reach its cost
@@ -3659,7 +3668,7 @@ public class SearchRepository {
         }
       }
       searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
+          ACCESS_FIELD_COPIES,
           new ImmutablePair<>(TAGS_FQN, glossaryFQN),
           new ImmutablePair<>(UPDATE_ADDED_DELETE_GLOSSARY_TAGS, fieldData));
     }
@@ -3978,7 +3987,7 @@ public class SearchRepository {
         paramMap.put("updates", updates);
         paramMap.put("removes", removes);
         searchClient.updateChildren(
-            GLOBAL_SEARCH_ALIAS,
+            ACCESS_FIELD_COPIES,
             new ImmutablePair<>(TAGS_FQN, entity.getFullyQualifiedName()),
             new ImmutablePair<>(UPDATE_TAGS_FIELD_SCRIPT, paramMap));
       }
@@ -4623,15 +4632,21 @@ public class SearchRepository {
 
   /**
    * The global alias, plus the indexes outside it whose entities have one of {@code fields} (user
-   * and team documents hold domains, teams and owners), each with its staged index.
+   * and team documents hold domains, teams and owners), or whose documents copy them from another
+   * entity (query cost records hold their query's owners and domains), each with its staged index.
    */
   private List<String> referenceCopyTargets(List<String> fields) {
     return globalAliasAndIndexesOutsideIt(
         entityType ->
-            Entity.hasEntityRepository(entityType)
-                && !Entity.isTimeSeriesEntity(entityType)
-                && fields.stream().anyMatch(field -> Entity.entityHasField(entityType, field)));
+            (Entity.hasEntityRepository(entityType)
+                    && !Entity.isTimeSeriesEntity(entityType)
+                    && fields.stream().anyMatch(field -> Entity.entityHasField(entityType, field)))
+                || (Entity.QUERY_COST_RECORD.equals(entityType)
+                    && fields.stream().anyMatch(COST_RECORD_REFERENCE_COPIES::contains)));
   }
+
+  private static final Set<String> COST_RECORD_REFERENCE_COPIES =
+      Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS);
 
   private List<String> globalAliasAndIndexesOutsideIt(Predicate<String> entityTypeFilter) {
     Set<String> targets =
@@ -4675,7 +4690,7 @@ public class SearchRepository {
         // every referencing asset by matching domains.id. Matching the singular "domain" field left
         // stale references behind, which a same-named recreated domain then inherited (#28923).
         searchClient.updateChildren(
-            GLOBAL_SEARCH_ALIAS,
+            ACCESS_FIELD_COPIES,
             new ImmutablePair<>("domains.id", docId),
             new ImmutablePair<>(
                 REMOVE_DOMAINS_CHILDREN_SCRIPT, Collections.singletonMap("id", docId)));
@@ -4693,7 +4708,7 @@ public class SearchRepository {
               Collections.singletonMap("fqn", entity.getFullyQualifiedName())));
 
       case Entity.TAG, Entity.GLOSSARY_TERM -> searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
+          ACCESS_FIELD_COPIES,
           new ImmutablePair<>("tags.tagFQN", entity.getFullyQualifiedName()),
           new ImmutablePair<>(
               REMOVE_TAGS_CHILDREN_SCRIPT,

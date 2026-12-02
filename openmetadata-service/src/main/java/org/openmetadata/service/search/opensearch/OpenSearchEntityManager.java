@@ -55,6 +55,7 @@ import org.openmetadata.service.search.SearchEngineErrors;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchIndexUtils;
 import org.openmetadata.service.search.SearchPropagationLimits;
+import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchRetryUtil;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.UpdateByQueryOutcome;
@@ -1683,7 +1684,8 @@ public class OpenSearchEntityManager implements EntityManagementClient {
     }
 
     try {
-      String indexName = Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS);
+      String indexName =
+          Entity.getSearchRepository().getIndexOrAliasName(SearchRepository.ACCESS_FIELD_COPIES);
       LOG.info(
           "Updating asset domain FQNs by prefix in search index: index={}, oldFqn={}, newFqn={}",
           indexName,
