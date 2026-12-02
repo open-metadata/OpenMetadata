@@ -178,6 +178,9 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         super().__init__()
         self.config = config
         self.metadata = metadata
+        # Set when a bucket listing failed or was truncated mid-run. The container
+        # source state then misses live containers, so deletion must be skipped.
+        self._listing_incomplete: bool = False
         self.service_connection = self.config.serviceConnection.root.config
         self.source_config: StorageServiceMetadataPipeline = self.config.sourceConfig.config
         self._connection = create_connection(self.service_connection)
@@ -361,8 +364,12 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
             test_connection_common(self.metadata, self.connection_obj, self.service_connection)
 
     def mark_containers_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
-        """Method to mark the containers as deleted"""
-        if self.source_config.markDeletedContainers:
+        """Mark containers missing from this run as deleted, unless a listing was incomplete"""
+        if self._listing_incomplete:
+            logger.warning(
+                "Skipping container deletion because a bucket listing failed; the container source state is incomplete."
+            )
+        elif self.source_config.markDeletedContainers:
             yield from delete_entity_from_source(
                 metadata=self.metadata,
                 entity_type=Container,
@@ -524,6 +531,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         for key, size in self.list_keys(bucket_name, static_prefix):
             scanned += 1
             if scanned > MAX_KEYS_PER_GLOB:
+                self._listing_incomplete = True
                 logger.warning(
                     f"Glob '{pattern}' scanned {MAX_KEYS_PER_GLOB:,} keys in "
                     f"bucket '{bucket_name}' without completing. Stopping to "
@@ -628,6 +636,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
             try:
                 result.extend(self.expand_entry(bucket_name, entry))
             except Exception as exc:
+                self._listing_incomplete = True
                 msg = (
                     f"Failed to expand manifest entry with dataPath "
                     f"'{entry.dataPath}' in bucket '{bucket_name}': "

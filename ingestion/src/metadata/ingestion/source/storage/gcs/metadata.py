@@ -134,7 +134,11 @@ class GcsSource(StorageServiceSource):
                 manifest_entries = self._resolve_manifest_entries(bucket_name)
                 if manifest_entries:
                     expanded_entries = self.expand_entries(bucket_name=bucket_name, entries=manifest_entries)
-                    filtered_entries = self.filter_manifest_entries(bucket_name=bucket_name, entries=expanded_entries)
+                    # containerFilterPattern selects buckets only on GCS, unlike S3:
+                    # ADR:2026-12-02-gcs-container-filter-selects-buckets-only
+                    filtered_entries = [
+                        entry for entry in expanded_entries if not is_excluded_artifact(entry.dataPath or "")
+                    ]
                     yield from self._generate_structured_containers(
                         bucket_response=bucket_response,
                         entries=filtered_entries,
@@ -374,6 +378,7 @@ class GcsSource(StorageServiceSource):
                     if structured_container:
                         yield structured_container
         except Exception as err:
+            self._listing_incomplete = True
             logger.warning(
                 f"Error while generating structured containers by depth for {metadata_entry.dataPath} - {err}"
             )

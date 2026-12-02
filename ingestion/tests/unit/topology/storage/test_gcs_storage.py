@@ -521,10 +521,11 @@ class StorageUnitTest(TestCase):
 
     def _ingest_bucket(self, blob_names, default_manifest=None, bucket_manifest=None):
         """Run get_containers for one bucket whose only boundaries are mocked:
-        the GCS client, the bucket manifest file read, metrics and the OM API."""
+        the GCS client, the bucket manifest file read, metrics and the OM API.
+        The fixture's containerFilterPattern (includes ``^test_*``) stays set: on GCS it
+        selects buckets only, so it must not drop the manifest's child containers."""
         source = self.object_store_source
         source.source_config.defaultManifest = json.dumps(default_manifest) if default_manifest else None
-        source.source_config.containerFilterPattern = None
         source.metadata = Mock()
         source.metadata.get_by_name.return_value = Mock(id=Mock(root=uuid.uuid4()))
         source.context.get().upsert("objectstore_service", "gcs_test")
@@ -594,13 +595,43 @@ class StorageUnitTest(TestCase):
         client = self.object_store_source.gcs_clients.storage_client.clients["my-gcp-project"]
         blobs = [MockBlob("dim/_SUCCESS", 0), MockBlob("dim/2026/d.json.gz", 10)]
 
-        with patch.object(client, "list_blobs", return_value=blobs):
+        with (
+            patch.object(client, "list_blobs", return_value=blobs),
+            patch(
+                "metadata.ingestion.source.storage.gcs.metadata.secrets.choice",
+                side_effect=lambda keys: keys[0],
+            ),
+        ):
             result = self.object_store_source._get_sample_file_path(
                 bucket=GCSBucketResponse(name="lake", project_id="my-gcp-project"),
                 metadata_entry=MetadataEntry(dataPath="dim", structureFormat="json"),
             )
 
         self.assertEqual(result, "dim/2026/d.json.gz")
+
+    def test_failed_glob_listing_skips_container_deletion(self):
+        source = self.object_store_source
+        source.source_config.markDeletedContainers = True
+        source._bucket_projects["lake"] = "my-gcp-project"
+        client = source.gcs_clients.storage_client.clients["my-gcp-project"]
+
+        def interrupted_listing(*_args, **_kwargs):
+            yield MockBlob("dim_branch/2026/d.json.gz", 10)
+            raise NotFound("bucket listing interrupted")
+
+        with (
+            patch.object(client, "list_blobs", side_effect=interrupted_listing),
+            patch(
+                "metadata.ingestion.source.storage.storage_service.delete_entity_from_source",
+                return_value=iter([Mock()]),
+            ) as delete,
+        ):
+            entries = source.expand_entries("lake", [MetadataEntry(dataPath="dim_*/*/*.json.gz")])
+            deleted = list(source.mark_containers_as_deleted())
+
+        self.assertListEqual(entries, [])
+        self.assertListEqual(deleted, [])
+        delete.assert_not_called()
 
     def return_metadata_entry(self):
         container_config = StorageContainerConfig.model_validate(MOCK_METADATA_FILE_RESPONSE)
