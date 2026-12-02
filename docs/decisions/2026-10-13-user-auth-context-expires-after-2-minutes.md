@@ -34,6 +34,9 @@ for changes that are rare admin actions.
 ## Consequences
 
 A pod serves a stale authorization context for at most 2 minutes, with no background work. Each
-active user's context is reloaded every 2 minutes on each pod instead of every 15. Revisit if that
-reload load shows up in database metrics, or if a sub-minute bound is needed (then Redis must be
-mandatory and healthy everywhere, or polling).
+active user's context is reloaded every 2 minutes on each pod instead of every 15. Measured on
+MySQL for a user in 3 groups under a 3-level team hierarchy: a user-context reload runs 63
+statements (median 29 ms), the policy reload already on this cycle 92 (median 42 ms), so
+authorization reloads per active user per pod rise from about 0.84 to 1.29 statements a second.
+Revisit if that load shows up in database metrics, or if a sub-minute bound is needed (then Redis
+must be mandatory and healthy everywhere, or polling).
