@@ -52,6 +52,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -2013,6 +2014,47 @@ public class SystemResourceIT {
               originalSettings,
               RequestOptions.builder().build());
     }
+  }
+
+  @Test
+  void test_failedRowsRemovalUsesCurrentPolicyAfterOuterSnapshot(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = certificationPlainTable(ns);
+    CertificationFailedSample sample = certificationFailedSample(ns, table);
+    TableRepository repository = (TableRepository) Entity.getEntityRepository(Entity.TABLE);
+    MutationRead<Table> read =
+        repository.readForMutation(table.getId(), repository.getPutFields(), Include.NON_DELETED);
+    Table updated = JsonUtils.deepCopy(read.entity(), Table.class);
+    updated.setColumns(List.of(updated.getColumns().getFirst()));
+    String evidence = failedRowsRemovalEvidence(table);
+    assertThrows(
+        PreconditionFailedException.class,
+        () ->
+            repository.executeInTransaction(
+                () -> {
+                  // An earlier import row or bulk hydration can establish this snapshot before B
+                  // locks.
+                  Entity.getCollectionDAO().tagUsageDAO().getTags(table.getFullyQualifiedName());
+                  CompletableFuture.runAsync(
+                          () ->
+                              admin
+                                  .tables()
+                                  .patch(
+                                      table.getId(),
+                                      JsonUtils.readTree(
+                                          "[{\"op\":\"add\",\"path\":\"/columns/1/tags\",\"value\":[{\"tagFQN\":\"PII.Sensitive\",\"source\":\"Classification\"}]}]")))
+                      .orTimeout(30, TimeUnit.SECONDS)
+                      .join();
+                  repository.updateMutation(null, read, updated, "admin", null, null);
+                  return null;
+                }));
+    assertEquals(2, refreshCertificationTable(table).getColumns().size());
+    assertEquals(evidence, failedRowsRemovalEvidence(table));
+    TableData masked =
+        sample.reader().testCases().getFailedRowsSample(sample.testCase().getId().toString());
+    assertEquals(List.of(PIIMasker.MASKED_VALUE, "extra"), masked.getRows().getFirst());
+    assertEquals(
+        sample.data(), admin.testCases().getFailedRowsSample(sample.testCase().getId().toString()));
   }
 
   @ParameterizedTest

@@ -4,7 +4,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.schema.type.Include.ALL;
 import static org.openmetadata.service.Entity.populateEntityFieldTags;
 import static org.openmetadata.service.jdbi3.TableRepository.FAILED_ROWS_COLUMN_REMOVALS_EXTENSION;
-import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTagsGracefully;
+import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTagsWithPreFetched;
 
 import java.util.List;
 import java.util.Map;
@@ -12,6 +12,7 @@ import java.util.UUID;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.cache.SettingsCache;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.security.mask.FailedRowsSamplePolicy;
@@ -34,13 +35,29 @@ final class FailedRowsSampleStore {
     Table table = JsonUtils.readValue(json, Table.class);
     // Certification presentation filters must not hide labels from the private masking policy.
     Map<String, List<TagLabel>> shownTags =
-        dao.tagUsageDAO().getTagsByPrefix(table.getFullyQualifiedName(), "%", true);
-    populateEntityFieldTags(table.getColumns(), table.getFullyQualifiedName(), true, shownTags);
+        dao.tagUsageDAO().getPolicyTags(table.getFullyQualifiedName());
+    Map<String, List<TagLabel>> derivedTags = derivedTags(shownTags);
+    populateEntityFieldTags(
+        table.getColumns(), table.getFullyQualifiedName(), true, shownTags, derivedTags);
     table.setTags(
-        addDerivedTagsGracefully(
-            listOrEmpty(
-                shownTags.get(FullyQualifiedName.buildHash(table.getFullyQualifiedName())))));
+        addDerivedTagsWithPreFetched(
+            listOrEmpty(shownTags.get(FullyQualifiedName.buildHash(table.getFullyQualifiedName()))),
+            derivedTags));
     return table;
+  }
+
+  private Map<String, List<TagLabel>> derivedTags(Map<String, List<TagLabel>> shownTags) {
+    List<String> terms =
+        shownTags.values().stream()
+            .flatMap(List::stream)
+            .filter(tag -> tag.getSource() == TagLabel.TagSource.GLOSSARY)
+            .map(TagLabel::getTagFQN)
+            .distinct()
+            .sorted()
+            .toList();
+    return SettingsCache.isGlossaryTagPropagationEnabled() && !terms.isEmpty()
+        ? dao.tagUsageDAO().getPolicyDerivedTags(terms)
+        : Map.of();
   }
 
   RemovalRecord readRemovals(UUID id) {
