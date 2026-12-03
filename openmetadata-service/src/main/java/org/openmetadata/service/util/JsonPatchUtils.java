@@ -88,7 +88,7 @@ public class JsonPatchUtils {
       // tags applies whatever else the patch touches.
       uniqueOperations.retainAll(Set.of(MetadataOperation.EDIT_ALL));
     }
-    if (touchesCustomPropertyValues(jsonPatch, entityClass)) {
+    if (isCustomPropertyPatch(jsonPatch, entityClass)) {
       // Added after the collapse above: a value the caller may not view is not theirs to write or
       // read back through a copy, move or test
       // (ADR:2026-12-03-custom-property-values-need-view-custom-fields).
@@ -136,7 +136,7 @@ public class JsonPatchUtils {
     return locations;
   }
 
-  private static boolean touchesCustomPropertyValues(JsonPatch jsonPatch, Class<?> entityClass) {
+  private static boolean isCustomPropertyPatch(JsonPatch jsonPatch, Class<?> entityClass) {
     return entityClass != null
         && declaredFields(JsonUtils.getObjectMapper().constructType(entityClass))
             .containsKey(Entity.FIELD_EXTENSION)

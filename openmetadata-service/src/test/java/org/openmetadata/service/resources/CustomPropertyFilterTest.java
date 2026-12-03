@@ -13,20 +13,20 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.resources.EntityResource.CustomPropertyValues;
+import org.openmetadata.service.resources.EntityResource.CustomPropertyFilter;
 
 /**
  * A caller without ViewCustomFields reads an entity without its custom property values and without
  * the change entries that carry them
  * (ADR:2026-12-03-custom-property-values-need-view-custom-fields).
  */
-class CustomPropertyValuesTest {
+class CustomPropertyFilterTest {
 
   @Test
   void leavesOutTheValuesAndTheirChangeEntriesAndKeepsTheRest() {
     Table table = tableWithValues();
 
-    CustomPropertyValues.leaveOut(table);
+    CustomPropertyFilter.remove(table);
 
     assertNull(table.getExtension());
     assertEquals(List.of("description"), names(table.getChangeDescription().getFieldsUpdated()));
@@ -40,10 +40,10 @@ class CustomPropertyValuesTest {
     String version = JsonUtils.pojoToJson(tableWithValues());
 
     Table shown =
-        JsonUtils.readValue(CustomPropertyValues.leaveOut(version, Table.class), Table.class);
+        JsonUtils.readValue(CustomPropertyFilter.remove(version, Table.class), Table.class);
 
     assertNull(shown.getExtension());
-    assertFalse(CustomPropertyValues.carries(shown));
+    assertFalse(CustomPropertyFilter.hasCustomProperties(shown));
     assertEquals("orders", shown.getName());
   }
 
@@ -55,8 +55,8 @@ class CustomPropertyValuesTest {
             .withChangeDescription(
                 new ChangeDescription().withFieldsUpdated(List.of(change("extension.costCenter"))));
 
-    assertTrue(CustomPropertyValues.carries(table));
-    assertFalse(CustomPropertyValues.carries(new Table().withId(UUID.randomUUID())));
+    assertTrue(CustomPropertyFilter.hasCustomProperties(table));
+    assertFalse(CustomPropertyFilter.hasCustomProperties(new Table().withId(UUID.randomUUID())));
   }
 
   @Test
@@ -66,7 +66,7 @@ class CustomPropertyValuesTest {
             .withChangeDescription(
                 new ChangeDescription().withFieldsUpdated(List.of(change("extensionNotes"))));
 
-    CustomPropertyValues.leaveOut(table);
+    CustomPropertyFilter.remove(table);
 
     assertEquals(List.of("extensionNotes"), names(table.getChangeDescription().getFieldsUpdated()));
   }

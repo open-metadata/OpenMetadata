@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-03 (initial)
 - **Deciders:** Sonika Shah
-- **Guard:** `CustomPropertyValueAccessIT`, `CustomPropertyValuesTest`, `JsonPatchUtilsTest`
+- **Guard:** `CustomPropertyValueAccessIT`, `CustomPropertyFilterTest`, `JsonPatchUtilsTest`
 - **Related:** [#37845](https://github.com/open-metadata/OpenMetadata/issues/37845), ADR:2026-11-12-a-column-read-leaves-out-fields-the-caller-may-not-view, ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read
 
 ## Context
