@@ -146,7 +146,8 @@ export type DataAssetsHeaderProps = {
   badge?: React.ReactNode;
   /** Entity-specific primary actions, rendered ahead of the manage menu. */
   headerActions?: React.ReactNode;
-  afterDomainUpdateAction?: (asset: DataAssetWithDomains) => void;
+  /** Receives the entity after the header saves a domain or custom property change. */
+  afterEntityUpdateAction?: (asset: DataAssetWithDomains) => void;
   afterDeleteAction?: (isSoftDelete?: boolean, version?: number) => void;
   /** Called when an async delete job reports failure, to undo optimistic UI. */
   onDeleteFailure?: () => void;

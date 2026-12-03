@@ -169,7 +169,7 @@ export const DataAssetsHeader = ({
   hardDeleteMessagePostFix,
   onRestoreDataAsset,
   onDisplayNameUpdate,
-  afterDomainUpdateAction,
+  afterEntityUpdateAction,
   onProfilerSettingUpdate,
   onUpdateRetentionPeriod,
   extraDropdownContent,
@@ -546,7 +546,7 @@ export const DataAssetsHeader = ({
     entityHeader: headerConfig,
     listAll: isCustomizedView,
     canEdit: flags.canEditCustomFields,
-    onEntityUpdated: afterDomainUpdateAction,
+    onEntityUpdated: afterEntityUpdateAction,
   });
   const { can: canAutoPilot } = useEntityPermissions(
     ResourceEntity.APPLICATION,
@@ -911,7 +911,7 @@ export const DataAssetsHeader = ({
       dataAsset.fullyQualifiedName ?? '',
       dataAsset.id ?? '',
       noop,
-      afterDomainUpdateAction
+      afterEntityUpdateAction
     );
 
   const editableProperty = (

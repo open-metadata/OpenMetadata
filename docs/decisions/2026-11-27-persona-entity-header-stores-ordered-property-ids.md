@@ -30,7 +30,8 @@ per entity type in their document store entry, so the header choice belongs ther
   top-right corner at full height, not the `SlideoutMenu` drawer: the design asks for a floating
   panel over the page, the way the prompt input's menus open, and `SlideoutMenu` is a flush,
   full-height drawer.
-- The header shows the first five shown properties and puts the rest behind "Show N more"
+- The header shows the first `COLLAPSED_HEADER_PROPERTY_COUNT` (6) shown properties and puts the
+  rest behind "Show N more"
   (ADR:2026-11-27-entity-header-shows-five-properties-behind-show-more).
 
 ## Consequences
