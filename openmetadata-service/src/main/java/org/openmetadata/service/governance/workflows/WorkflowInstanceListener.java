@@ -15,7 +15,9 @@ import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 public class WorkflowInstanceListener implements JavaDelegate {
 
   private static final String STATUS_VARIABLE_KEY = "status";
-  private static final String SUSPENDED_START_VARIABLE = "startedWhileSuspended";
+
+  /** Set on a trigger run that started while its workflow was suspended; such a run starts nothing. */
+  public static final String SUSPENDED_START_VARIABLE = "startedWhileSuspended";
 
   @Override
   public void execute(DelegateExecution execution) {
