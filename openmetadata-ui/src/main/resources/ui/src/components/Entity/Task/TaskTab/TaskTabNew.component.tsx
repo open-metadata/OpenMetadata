@@ -100,10 +100,17 @@ import {
   formatDate,
   formatIsoDuration,
 } from '../../../../utils/date-time/DateTimeUtils';
+import { getTextDiffElements } from '../../../../utils/EntityDiffUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getNameFromFQN } from '../../../../utils/FqnUtils';
 import ontologyExplorerClassBase from '../../../../utils/OntologyExplorerClassBase';
 import { checkPermission } from '../../../../utils/PermissionsUtils';
+import {
+  extractProposedChanges,
+  getProposedChangeText,
+  getProposedFieldLeaf,
+  isPlainRecord,
+} from '../../../../utils/ProposedChangesUtils';
 import {
   getClassificationTagPath,
   getDomainDetailsPath,
@@ -133,6 +140,8 @@ import {
   getTaskTransitionFormSchema,
   getTaskTransitionUiSchema,
   hasTaskFormFields,
+  isTransitionCommentMissing,
+  isTransitionCommentRequired,
   shouldRequireTaskResolutionValue,
 } from '../../../../utils/TaskFormSchemaUtils';
 import {
@@ -183,6 +192,7 @@ import {
   computeTaskOwnershipFlags,
   computeWorkflowTaskAccess,
   getTaskCreatorLink,
+  isMostlyRewritten,
 } from './TaskTab.utils';
 
 const FeedbackApprovalTask = withSuspenseFallback(
@@ -193,8 +203,6 @@ const MetadataCompletionTask = withSuspenseFallback(
   lazy(() => import('../MetadataCompletionTask/MetadataCompletionTask'))
 );
 
-type ProposedChanges = Record<string, { added: string[]; removed: string[] }>;
-
 const FIELD_ROUTE_MAP: Record<string, (fqn: string) => string> = {
   tags: (fqn) => getClassificationTagPath(fqn),
   tier: (fqn) => getClassificationTagPath(fqn),
@@ -203,58 +211,9 @@ const FIELD_ROUTE_MAP: Record<string, (fqn: string) => string> = {
   domains: (fqn) => getDomainDetailsPath(fqn),
 };
 
-const stripHtmlTags = (value: string): string =>
-  value
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const toStringArray = (value: unknown): string[] =>
-  Array.isArray(value)
-    ? (value as unknown[]).filter((v): v is string => typeof v === 'string')
-    : [];
-
-const normalizeProposedChangeEntry = (
-  value: unknown
-): { added: string[]; removed: string[] } | null => {
-  if (!isPlainRecord(value)) {
-    return null;
-  }
-
-  const added = toStringArray(value.added);
-  const removed = toStringArray(value.removed);
-
-  if (added.length === 0 && removed.length === 0) {
-    return null;
-  }
-
-  return { added, removed };
-};
-
-const extractProposedChanges = (payload: unknown): ProposedChanges | null => {
-  if (!isPlainRecord(payload)) {
-    return null;
-  }
-
-  const raw = payload.proposedChanges;
-  if (!isPlainRecord(raw)) {
-    return null;
-  }
-
-  const normalized: ProposedChanges = Object.create(null) as ProposedChanges;
-  for (const [field, value] of Object.entries(raw)) {
-    const entry = normalizeProposedChangeEntry(value);
-    if (entry) {
-      normalized[field] = entry;
-    }
-  }
-
-  return Object.keys(normalized).length > 0 ? normalized : null;
-};
+// Free-text fields: a replaced value arrives whole on both sides, so it is shown as a word diff.
+// Every other field (owners, reviewers, synonyms) is a set of identifiers and stays as chips.
+const TEXT_DIFF_FIELDS = new Set(['description', 'displayName']);
 
 // A task that reviews a change request names it in its payload.
 const changeRequestIdOf = (payload: unknown): string | undefined =>
@@ -981,6 +940,17 @@ export const TaskTabNew = ({
 
         return;
       }
+      if (
+        isTransitionCommentMissing(taskFormSchema, selectedTransition, payload)
+      ) {
+        showErrorToast(
+          t('message.field-text-is-required', {
+            fieldText: t('label.comment'),
+          })
+        );
+
+        return;
+      }
       runWorkflowTransition(selectedTransition, payload);
 
       return;
@@ -1031,6 +1001,18 @@ export const TaskTabNew = ({
     );
 
     if (!task?.id) {
+      return;
+    }
+
+    // A reject that needs a reason opens its form, as picking it does.
+    const needsComment =
+      isWorkflowDrivenTask &&
+      rejectedTransition !== undefined &&
+      isTransitionCommentRequired(taskFormSchema, rejectedTransition);
+    if (needsComment) {
+      setSelectedTransitionId(rejectedTransition.id);
+      setShowEditTaskModel(true);
+
       return;
     }
 
@@ -1741,10 +1723,20 @@ export const TaskTabNew = ({
     setShowFeedEditor(false);
   }, []);
 
-  const showRejectInEditModal = useMemo(
-    () => !isTaskTestCaseResult && !showAddSuggestionButton,
-    [isTaskTestCaseResult, showAddSuggestionButton]
-  );
+  const showRejectInEditModal = useMemo(() => {
+    // On the reject transition's own form, OK is the reject.
+    const isRejectForm =
+      isWorkflowDrivenTask &&
+      selectedTransition !== undefined &&
+      isRejectTransition(selectedTransition);
+
+    return !isTaskTestCaseResult && !showAddSuggestionButton && !isRejectForm;
+  }, [
+    isTaskTestCaseResult,
+    showAddSuggestionButton,
+    isWorkflowDrivenTask,
+    selectedTransition,
+  ]);
 
   const closeEditTaskModal = () => {
     setEditablePayload(initialTaskPayload);
@@ -1845,7 +1837,9 @@ export const TaskTabNew = ({
 
   const taskTitleDisplayName = task.displayName ?? taskDisplayMessage;
 
-  const renderProposedChangesSection = () => {
+  // Memoised: each description is parsed and word-diffed, and the comment editor re-renders this
+  // component on every keystroke.
+  const proposedChangesSection = useMemo(() => {
     if (changeRequestId) {
       return (
         <div>
@@ -1875,46 +1869,67 @@ export const TaskTabNew = ({
             {Object.entries(proposedChanges).map(
               ([field, { added, removed }]) => {
                 const getUrl = FIELD_ROUTE_MAP[field];
+                const isTextEdit =
+                  TEXT_DIFF_FIELDS.has(getProposedFieldLeaf(field)) &&
+                  removed.length === 1 &&
+                  added.length === 1 &&
+                  !isMostlyRewritten(
+                    getProposedChangeText(field, removed[0]),
+                    getProposedChangeText(field, added[0])
+                  );
 
                 return (
                   <div className="task-proposed-changes-field-row" key={field}>
                     <Typography className="task-proposed-changes-field-name">
                       {startCase(field)}
                     </Typography>
-                    <div className="task-proposed-changes-chips">
-                      {removed.map((val) =>
-                        getUrl ? (
-                          <Link
-                            className="task-proposed-changes-chip task-proposed-changes-chip--removed"
-                            key={`${field}-removed-${val}`}
-                            to={getUrl(val)}>
-                            {val}
-                          </Link>
-                        ) : (
-                          <span
-                            className="task-proposed-changes-chip task-proposed-changes-chip--removed"
-                            key={`${field}-removed-${val}`}>
-                            {stripHtmlTags(val)}
-                          </span>
-                        )
-                      )}
-                      {added.map((val) =>
-                        getUrl ? (
-                          <Link
-                            className="task-proposed-changes-chip task-proposed-changes-chip--added"
-                            key={`${field}-added-${val}`}
-                            to={getUrl(val)}>
-                            {val}
-                          </Link>
-                        ) : (
-                          <span
-                            className="task-proposed-changes-chip task-proposed-changes-chip--added"
-                            key={`${field}-added-${val}`}>
-                            {stripHtmlTags(val)}
-                          </span>
-                        )
-                      )}
-                    </div>
+                    {isTextEdit ? (
+                      <Typography
+                        as="div"
+                        className="tw:whitespace-pre-wrap tw:break-words"
+                        data-testid={`proposed-changes-${field}-diff`}
+                        size="text-sm">
+                        {getTextDiffElements(
+                          getProposedChangeText(field, removed[0]),
+                          getProposedChangeText(field, added[0])
+                        )}
+                      </Typography>
+                    ) : (
+                      <div className="task-proposed-changes-chips">
+                        {removed.map((val) =>
+                          getUrl ? (
+                            <Link
+                              className="task-proposed-changes-chip task-proposed-changes-chip--removed"
+                              key={`${field}-removed-${val}`}
+                              to={getUrl(val)}>
+                              {val}
+                            </Link>
+                          ) : (
+                            <span
+                              className="task-proposed-changes-chip task-proposed-changes-chip--removed"
+                              key={`${field}-removed-${val}`}>
+                              {getProposedChangeText(field, val)}
+                            </span>
+                          )
+                        )}
+                        {added.map((val) =>
+                          getUrl ? (
+                            <Link
+                              className="task-proposed-changes-chip task-proposed-changes-chip--added"
+                              key={`${field}-added-${val}`}
+                              to={getUrl(val)}>
+                              {val}
+                            </Link>
+                          ) : (
+                            <span
+                              className="task-proposed-changes-chip task-proposed-changes-chip--added"
+                              key={`${field}-added-${val}`}>
+                              {getProposedChangeText(field, val)}
+                            </span>
+                          )
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               }
@@ -1923,7 +1938,7 @@ export const TaskTabNew = ({
         </div>
       </div>
     );
-  };
+  }, [changeRequestId, proposedChanges, task, t]);
 
   const renderFeedbackOrTaskPayload = () => {
     if (isOntologyReviewTask(task) && ReviewPanel) {
@@ -2200,7 +2215,7 @@ export const TaskTabNew = ({
       {lifecycleMove ? (
         <LifecycleApprovalCard move={lifecycleMove} />
       ) : (
-        renderProposedChangesSection()
+        proposedChangesSection
       )}
       <TaskReviewVotes currentUserId={currentUser?.id} task={task} />
       <div>

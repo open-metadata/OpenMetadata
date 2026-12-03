@@ -20,10 +20,10 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Run SSO dev server tests
+    - name: Run node script tests (SSO dev server, emoji map drift)
       if: ${{ startsWith(inputs.shard, '1/') }}
       working-directory: openmetadata-ui/src/main/resources/ui
-      run: node --test scripts/sso-dev-server.test.mjs
+      run: node --test scripts/sso-dev-server.test.mjs scripts/emoji-shortcodes.test.mjs
       shell: bash
     - name: Run unit tests
       working-directory: openmetadata-ui/src/main/resources/ui

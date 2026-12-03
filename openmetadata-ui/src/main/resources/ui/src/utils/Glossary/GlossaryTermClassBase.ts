@@ -13,7 +13,6 @@
 import React, { createElement } from 'react';
 import TabsLabel from '../../components/common/TabsLabel/TabsLabel.component';
 import { TabProps } from '../../components/common/TabsLabel/TabsLabel.interface';
-import DataQualityDashboard from '../../components/DataQuality/DataQualityDashboard/DataQualityDashboard.component';
 import { EntityDetailsObjectInterface } from '../../components/Explore/ExplorePage.interface';
 import { AssetsTabRef } from '../../components/Glossary/GlossaryTerms/tabs/AssetsTabs.component';
 import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
@@ -22,6 +21,7 @@ import { GlossaryTerm } from '../../generated/entity/data/glossaryTerm';
 import { Tab } from '../../generated/system/ui/uiCustomization';
 import { FeedCounts } from '../../interface/feed.interface';
 import { getTabLabelFromId } from '../CustomizePage/CustomizePagePureUtils';
+import { LazyDataQualityDashboard } from '../Domain/LazyDomainComponents';
 import i18n from '../i18next/LocalUtil';
 import { getGlossaryTermDetailPageTabs } from './GlossaryTermUtils';
 
@@ -61,7 +61,7 @@ class GlossaryTermClassBase {
         name: i18n.t('label.data-observability'),
       }),
       key: EntityTabs.DATA_OBSERVABILITY,
-      children: createElement(DataQualityDashboard, {
+      children: createElement(LazyDataQualityDashboard, {
         isGovernanceView: true,
         className: 'data-quality-governance-tab-wrapper',
         hiddenFilters: ['glossaryTerms'],

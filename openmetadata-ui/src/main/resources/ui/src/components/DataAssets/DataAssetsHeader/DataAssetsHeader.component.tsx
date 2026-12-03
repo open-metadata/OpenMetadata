@@ -61,16 +61,14 @@ import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import { LineageLayer } from '../../../generated/configuration/lineageSettings';
-import {
-  ContractExecutionStatus,
-  DataContract,
-} from '../../../generated/entity/data/dataContract';
+import { ContractExecutionStatus } from '../../../generated/entity/data/dataContract';
 import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
 import { Table } from '../../../generated/entity/data/table';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { EntityReference } from '../../../generated/type/entityReference';
 import { LifeCycle } from '../../../generated/type/lifeCycle';
 import { Style } from '../../../generated/type/schema';
+import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
@@ -81,7 +79,6 @@ import {
   getActiveAnnouncements,
 } from '../../../rest/announcementsAPI';
 import { triggerOnDemandApp } from '../../../rest/applicationAPI';
-import { getContractByEntityId } from '../../../rest/contractAPI';
 import { getDataQualityLineage } from '../../../rest/lineageAPI';
 import { getContainerAncestors } from '../../../rest/storageAPI';
 import {
@@ -91,8 +88,9 @@ import {
   isRecordedLifeCycleTimestamp,
 } from '../../../utils/DataAssetsHeader.utils';
 import {
+  DATE_TIME_12_HOUR_FORMAT,
   formatDateTime,
-  getRelativeTime,
+  formatDateTimeLong,
 } from '../../../utils/date-time/DateTimeUtils';
 import EntityLink from '../../../utils/EntityLink';
 import { getEntityName } from '../../../utils/EntityNameUtils';
@@ -221,17 +219,9 @@ export const DataAssetsHeader = ({
   const navigate = useNavigate();
   const [isAutoPilotTriggering, setIsAutoPilotTriggering] = useState(false);
   const { entityRules } = useEntityRules(entityType);
-  const [dataContract, setDataContract] = useState<DataContract>();
-  const fetchDataContract = useCallback(
-    async (entityId: string) => {
-      try {
-        const contract = await getContractByEntityId(entityId, entityType);
-        setDataContract(contract);
-      } catch {
-        // Do nothing
-      }
-    },
-    [entityType]
+  const { data: dataContract } = useEntityDataContract(
+    dataAsset.id,
+    entityType
   );
 
   const serviceLogoUrl = useMemo(() => {
@@ -753,12 +743,6 @@ export const DataAssetsHeader = ({
     );
   }, [dataAsset, t]);
 
-  useEffect(() => {
-    if (dataAsset.id) {
-      void fetchDataContract(dataAsset.id);
-    }
-  }, [dataAsset.id, fetchDataContract]);
-
   const canShowFollowStat = computeCanShowFollowStat(
     excludeEntityService,
     deleted,
@@ -826,7 +810,7 @@ export const DataAssetsHeader = ({
           dataTestId="source-updated-at"
           label={t('label.updated-at-source')}
           tooltip={formatDateTime(sourceUpdatedAt)}
-          value={getRelativeTime(sourceUpdatedAt)}
+          value={formatDateTimeLong(sourceUpdatedAt, DATE_TIME_12_HOUR_FORMAT)}
         />
       </>
     );

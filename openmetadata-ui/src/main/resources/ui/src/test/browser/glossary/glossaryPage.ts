@@ -1,0 +1,284 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { http, HttpResponse } from 'msw';
+import { expect } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+import { Glossary } from '../../../generated/entity/data/glossary';
+import {
+  EntityStatus,
+  GlossaryTerm,
+} from '../../../generated/entity/data/glossaryTerm';
+import { uid } from '../fixtures/entities';
+import { EMPTY_LIST, worker } from '../msw';
+import { networkIdle } from '../network';
+import { scaled } from '../timeouts';
+
+/** A term and its children; the name doubles as the display name. */
+export interface TermNode {
+  name: string;
+  status?: EntityStatus;
+  children?: TermNode[];
+}
+
+export const glossaryOf = (name: string, i: number): Glossary => ({
+  id: uid('7c2e3f9a', i),
+  name,
+  displayName: name,
+  fullyQualifiedName: name,
+  description: `Glossary ${name}`,
+});
+
+const ref = (entity: Glossary | GlossaryTerm, type: string) => ({
+  id: entity.id,
+  type,
+  name: entity.name,
+  fullyQualifiedName: entity.fullyQualifiedName,
+  displayName: entity.displayName,
+});
+
+/** Flattens a glossary's term tree the way the server stores it. */
+const flatten = (glossary: Glossary, roots: TermNode[], idPrefix: string) => {
+  const terms: GlossaryTerm[] = [];
+  const walk = (nodes: TermNode[], parent?: GlossaryTerm) =>
+    nodes.forEach((node) => {
+      const term: GlossaryTerm = {
+        id: uid(idPrefix, terms.length + 1),
+        name: node.name,
+        displayName: node.name,
+        fullyQualifiedName: `${(parent ?? glossary).fullyQualifiedName}.${
+          node.name
+        }`,
+        description: `Term ${node.name}`,
+        entityStatus: node.status ?? EntityStatus.Approved,
+        glossary: ref(glossary, 'glossary'),
+        parent: parent && ref(parent, 'glossaryTerm'),
+        childrenCount: node.children?.length ?? 0,
+      };
+      terms.push(term);
+      walk(node.children ?? [], term);
+      term.children = terms
+        .filter((t) => t.parent?.id === term.id)
+        .map((t) => ref(t, 'glossaryTerm'));
+    });
+  walk(roots);
+
+  return terms;
+};
+
+const page_ = <T>(
+  data: T[],
+  offset: number,
+  limit: number,
+  extra: Record<string, unknown> = {}
+) =>
+  HttpResponse.json({
+    data: data.slice(offset, offset + limit),
+    paging: {
+      total: data.length,
+      ...(offset + limit < data.length
+        ? { after: String(offset + limit) }
+        : {}),
+      ...extra,
+    },
+  });
+
+export interface TermRequest {
+  /** `list` (a level), `tree` (Expand All) or `search`. */
+  kind: 'list' | 'tree' | 'search';
+  params: Record<string, string>;
+}
+
+/**
+ * The Glossary page against an in-memory glossary, answering the way
+ * `GlossaryTermResource` does: a level by `directChildrenOf` (filtered by
+ * `entityStatus` when sent), the whole tree by `glossary` / `parent` id
+ * (Expand All), and `/glossaryTerms/search` matching every term under
+ * `glossaryFqn` by name or display name, ignoring case, then by status.
+ * Returns the term requests the page sent, in order.
+ */
+export const serveGlossaryPage = (
+  glossaries: { glossary: Glossary; terms: TermNode[] }[]
+) => {
+  const requests: TermRequest[] = [];
+  const terms = glossaries.flatMap(({ glossary, terms: roots }, i) =>
+    flatten(glossary, roots, `7c2e3f9b-000${i}`)
+  );
+  const byFqn = (fqn: string) =>
+    terms.find((t) => t.fullyQualifiedName === fqn);
+  const statusFilter = (csv: string | null) => (t: GlossaryTerm) =>
+    !csv || csv.split(',').includes(t.entityStatus ?? '');
+  const descendants = (fqn: string) =>
+    terms.filter((t) => t.fullyQualifiedName?.startsWith(`${fqn}.`));
+  // Like the server, `children` only when `fields` asks for it.
+  const shaped = (params: URLSearchParams, list: GlossaryTerm[]) =>
+    (params.get('fields') ?? '').split(',').includes('children')
+      ? list
+      : list.map(({ children: _children, ...term }) => term);
+  const record = (kind: TermRequest['kind'], request: Request) => {
+    const params = Object.fromEntries(new URL(request.url).searchParams);
+    requests.push({ kind, params });
+
+    return new URL(request.url).searchParams;
+  };
+
+  worker.use(
+    http.get('/api/v1/glossaries', () =>
+      HttpResponse.json({
+        data: glossaries.map((g) => g.glossary),
+        paging: { total: glossaries.length },
+      })
+    ),
+    http.get('/api/v1/glossaries/name/:fqn', ({ params }) =>
+      HttpResponse.json(
+        glossaries.find((g) => g.glossary.fullyQualifiedName === params.fqn)
+          ?.glossary
+      )
+    ),
+    http.get('/api/v1/glossaryTerms/name/:fqn', ({ params }) =>
+      HttpResponse.json(byFqn(String(params.fqn)))
+    ),
+    // A term page's relation types and its asset count: none.
+    http.get('/api/v1/relationshipTypes', () => HttpResponse.json(EMPTY_LIST)),
+    http.get('/api/v1/search/query', ({ request }) =>
+      new URL(request.url).searchParams.get('index') === 'all'
+        ? HttpResponse.json({ hits: { total: { value: 0 }, hits: [] } })
+        : undefined
+    ),
+    http.get('/api/v1/glossaryTerms/search', ({ request }) => {
+      const params = record('search', request);
+      const q = (params.get('q') ?? '').toLowerCase();
+      const matches = descendants(params.get('glossaryFqn') ?? '')
+        .filter((t) =>
+          [t.name, t.displayName ?? ''].some((v) => v.toLowerCase().includes(q))
+        )
+        .filter(statusFilter(params.get('entityStatus')));
+      const offset = Number(params.get('offset') ?? 0);
+
+      return page_(
+        shaped(params, matches),
+        offset,
+        Number(params.get('limit') ?? 10),
+        {
+          offset,
+        }
+      );
+    }),
+    http.get('/api/v1/glossaryTerms', ({ request }) => {
+      const parentFqn = new URL(request.url).searchParams.get(
+        'directChildrenOf'
+      );
+      const params = record(parentFqn ? 'list' : 'tree', request);
+      const limit = Number(params.get('limit') ?? 10);
+      const offset = Number(params.get('after') ?? 0);
+      if (parentFqn) {
+        const level = terms
+          .filter(
+            (t) => (t.parent ?? t.glossary).fullyQualifiedName === parentFqn
+          )
+          .filter(statusFilter(params.get('entityStatus')));
+
+        return page_(shaped(params, level), offset, limit);
+      }
+      const rootId = params.get('glossary') ?? params.get('parent');
+      const root =
+        glossaries.find((g) => g.glossary.id === rootId)?.glossary ??
+        terms.find((t) => t.id === rootId);
+
+      return page_(
+        shaped(params, descendants(root?.fullyQualifiedName ?? '')),
+        offset,
+        limit
+      );
+    })
+  );
+
+  return requests;
+};
+
+// The page
+
+export const termsTable = () => page.getByTestId('glossary-terms-table');
+export const termLink = (name: string) => termsTable().getByTestId(name);
+// `has` is matched inside each row, so it starts from the page.
+const termRow = (name: string) =>
+  termsTable()
+    .getByRole('row')
+    .filter({ has: page.getByTestId(name) });
+
+/** Waits for the terms table of a mounted glossary or term page. */
+export const waitForTerms = async (first: string) => {
+  await expect
+    .element(termLink(first), { timeout: scaled(60_000) })
+    .toBeVisible();
+  await networkIdle();
+};
+
+/** The rows the table shows, by term name. */
+export const shownTerms = () =>
+  termsTable()
+    .getByRole('link')
+    .elements()
+    .map((link) => link.dataset.testid ?? '');
+
+/**
+ * Picks exactly `statuses` in the Status filter and saves it. "All" toggles
+ * between every status and none, so it is clicked once more when the first
+ * click checked it.
+ */
+export const filterByStatus = async (statuses: string[] | 'all') => {
+  await userEvent.click(page.getByTestId('glossary-status-dropdown'));
+  const all = page.getByTestId('glossary-status-option-all');
+  const allBox = all.getByRole('checkbox');
+  await expect.element(all).toBeVisible();
+  await userEvent.click(all);
+  if ((allBox.element() as HTMLInputElement).checked) {
+    await userEvent.click(all);
+  }
+
+  await expect.element(allBox).not.toBeChecked();
+
+  const picks = statuses === 'all' ? ['all'] : statuses;
+  for (const status of picks) {
+    await userEvent.click(page.getByTestId(`glossary-status-option-${status}`));
+  }
+  await userEvent.click(page.getByTestId('glossary-status-save-btn'));
+  await expect.element(all).not.toBeInTheDocument();
+  await networkIdle();
+};
+
+/** Types into the terms search; the page searches 500 ms after typing stops. */
+export const searchTerms = async (text: string) => {
+  await userEvent.fill(page.getByTestId('search-glossary-terms-input'), text);
+};
+
+/** Expands a row from its chevron and waits for its children. */
+export const expandRow = async (name: string) => {
+  await userEvent.click(termRow(name).getByTestId('expand-icon'));
+
+  await expect
+    .element(termRow(name).getByTestId('expand-icon'))
+    .toHaveAttribute('aria-expanded', 'true');
+  await networkIdle();
+};
+
+/** The term requests whose params include all of `match`. */
+export const sent = (
+  requests: TermRequest[],
+  kind: TermRequest['kind'],
+  match: Record<string, string | undefined> = {}
+) =>
+  requests.filter(
+    (r) =>
+      r.kind === kind &&
+      Object.entries(match).every(([key, value]) => r.params[key] === value)
+  );

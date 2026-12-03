@@ -852,3 +852,57 @@ class TestRecognizerRegistry:
 
         threshold = registry.get_tag_confidence_threshold("category.test_tag")
         assert threshold == 1.0
+
+
+@pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any, ClassificationLanguage.de])
+def test_local_personal_date_factory_preserves_configuration(language):
+    from metadata.pii.algorithms.personal_date_recognizer import PersonalDateRecognizer
+
+    config = Recognizer(
+        name="personal-date",
+        enabled=True,
+        confidenceThreshold=0.8,
+        recognizerConfig=RecognizerConfig(
+            root=PredefinedRecognizer(
+                type="predefined",
+                name=PredefinedRecognizerName.PersonalDateRecognizer,
+                context=["geburtsdatum"],
+                supportedLanguage=language,
+                supportedEntities=["DATE_TIME"],
+            )
+        ),
+    )
+    rec = PresidioRecognizerFactory.create_recognizer(config)
+    assert isinstance(rec, PersonalDateRecognizer)
+    assert rec.name == "PersonalDateRecognizer"
+    assert rec.supported_language == language.value
+    assert rec.context == ["geburtsdatum"]
+    assert rec.supported_entities == ["DATE_TIME"]
+
+
+def test_generic_date_factory_remains_independent():
+    from metadata.pii.algorithms.presidio_utils import ValidatedDateRecognizer
+
+    config = Recognizer(
+        name="generic-date",
+        enabled=True,
+        recognizerConfig=RecognizerConfig(
+            root=PredefinedRecognizer(type="predefined", name=PredefinedRecognizerName.DateRecognizer)
+        ),
+    )
+    assert isinstance(PresidioRecognizerFactory.create_recognizer(config), ValidatedDateRecognizer)
+
+
+@pytest.mark.parametrize("entities", [["PERSON"], ["DATE_TIME", "PERSON"]])
+def test_factory_skips_unsupported_local_personal_date_entities(entities, caplog):
+    config = Recognizer(
+        name="invalid-personal-date",
+        enabled=True,
+        recognizerConfig=RecognizerConfig(
+            root=PredefinedRecognizer(
+                type="predefined", name=PredefinedRecognizerName.PersonalDateRecognizer, supportedEntities=entities
+            )
+        ),
+    )
+    assert PresidioRecognizerFactory.create_recognizer(config) is None
+    assert "DATE_TIME" in caplog.text

@@ -457,8 +457,8 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       }
       LOG.info("Starting OpenSearch container with image: {}", image);
 
-      org.opensearch.testcontainers.OpensearchContainer<?> opensearch =
-          new org.opensearch.testcontainers.OpensearchContainer<>(image);
+      org.opensearch.testcontainers.OpenSearchContainer<?> opensearch =
+          new org.opensearch.testcontainers.OpenSearchContainer<>(image);
       opensearch.withEnv("discovery.type", "single-node");
       opensearch.withEnv("DISABLE_SECURITY_PLUGIN", "true");
       opensearch.withEnv("DISABLE_INSTALL_DEMO_CONFIG", "true");

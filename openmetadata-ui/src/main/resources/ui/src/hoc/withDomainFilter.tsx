@@ -201,6 +201,13 @@ const scopeSearchFilter = (
   return JSON.stringify(filter);
 };
 
+// Natural-language search reads the same index and query_filter as /search/query but ignores a
+// `domain` param, so it is scoped through the filter too. Its aggregate takes no query_filter.
+const NLQ_SEARCH_PATH = '/hybrid/nlq/search';
+
+const isSearchWithQueryFilter = (url?: string) =>
+  Boolean(url?.includes('/search/query') || url?.endsWith(NLQ_SEARCH_PATH));
+
 const withDomainOnSearch = (
   config: InternalAxiosRequestConfig,
   activeDomain: string
@@ -276,7 +283,7 @@ export const withDomainFilter = (
     return config;
   }
 
-  if (config.url?.includes('/search/query')) {
+  if (isSearchWithQueryFilter(config.url)) {
     return withDomainOnSearch(config, activeDomain);
   }
   config.params = { ...config.params, domain: activeDomain };
