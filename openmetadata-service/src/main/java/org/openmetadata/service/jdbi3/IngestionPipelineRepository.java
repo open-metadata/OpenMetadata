@@ -2197,7 +2197,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
 
   /**
    * A killed workflow usually dies before it can report its end, so the server records the kill
-   * itself or the run shows as running forever.
+   * itself or the run shows as running forever. ADR:2026-12-03-a-killed-ingestion-run-ends-failed
    */
   public PipelineServiceClientResponse killIngestionPipeline(
       UriInfo uriInfo, IngestionPipeline ingestionPipeline) {
@@ -2223,12 +2223,24 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     long killedAt = System.currentTimeMillis();
     getRecentPipelineStatuses(pipelineFqn).stream()
         .filter(run -> isRunGoing(run) && !nullOrEmpty(run.getRunId()))
-        .forEach(
-            run ->
-                addPipelineStatus(
-                    uriInfo,
-                    pipelineFqn,
-                    run.withPipelineState(PipelineStatusType.FAILED).withEndDate(killedAt)));
+        .forEach(run -> failKilledRun(uriInfo, pipelineFqn, run, killedAt));
+  }
+
+  // The kill already succeeded, so a failed write must not turn the response into an error.
+  private void failKilledRun(
+      UriInfo uriInfo, String pipelineFqn, PipelineStatus run, long killedAt) {
+    try {
+      addPipelineStatus(
+          uriInfo,
+          pipelineFqn,
+          run.withPipelineState(PipelineStatusType.FAILED).withEndDate(killedAt));
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Failed to record killed run [{}] of pipeline [{}] as failed: {}",
+          run.getRunId(),
+          pipelineFqn,
+          e.getMessage());
+    }
   }
 
   // Single deploy-time hook for enableStreamableLogs, shared by every deploy path.

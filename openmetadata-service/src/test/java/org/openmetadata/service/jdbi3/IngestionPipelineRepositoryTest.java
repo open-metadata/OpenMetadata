@@ -1330,6 +1330,20 @@ class IngestionPipelineRepositoryTest {
     verify(killRepository, never()).addPipelineStatus(any(), any(), any());
   }
 
+  @Test
+  void killStillSucceedsWhenRecordingARunFails() {
+    IngestionPipelineRepository killRepository = repositoryKillingWith(200);
+    doThrow(new IllegalStateException("index down"))
+        .when(killRepository)
+        .addPipelineStatus(any(), any(), any());
+
+    PipelineServiceClientResponse response =
+        killRepository.killIngestionPipeline(
+            null, pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
+
+    assertEquals(200, response.getCode());
+  }
+
   private static IngestionPipeline pipelineWithConfig(Object config) {
     return new IngestionPipeline().withSourceConfig(new SourceConfig().withConfig(config));
   }
