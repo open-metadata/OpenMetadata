@@ -60,7 +60,12 @@ const isRequest = (response: Response, path: string, method: string) =>
 const isTermRequest = (response: Response, method: string) =>
   isRequest(response, 'glossaryTerms', method);
 
-const visitTerm = async (page: Page, term: GlossaryTerm) => {
+// With nothing defined in scope the page renders no properties section, so only a term that has one waits for it.
+const visitTerm = async (
+  page: Page,
+  term: GlossaryTerm,
+  { hasProperties = true }: { hasProperties?: boolean } = {}
+) => {
   const termResponse = waitForResponseWithStatus(
     page,
     (response) =>
@@ -82,14 +87,23 @@ const visitTerm = async (page: Page, term: GlossaryTerm) => {
   await expect(page.getByTestId('entity-header-display-name')).toHaveText(
     term.responseData.displayName
   );
-  await expect(page.getByTestId('glossary-term-properties')).toBeVisible();
+  if (hasProperties) {
+    await expect(page.getByTestId('glossary-term-properties')).toBeVisible();
+  }
 };
 
-const visitGlossary = async (page: Page) => {
+const visitGlossary = async (
+  page: Page,
+  { hasProperties = true }: { hasProperties?: boolean } = {}
+) => {
   await page.goto(
     `/glossary/${encodeURIComponent(glossary.responseData.fullyQualifiedName)}`
   );
-  await expect(page.getByTestId('glossary-properties')).toBeVisible();
+  if (hasProperties) {
+    await expect(page.getByTestId('glossary-properties')).toBeVisible();
+  } else {
+    await expect(page.getByTestId('add-property-button')).toBeVisible();
+  }
 };
 
 const getPropertyRow = (page: Page, name: string) =>
@@ -240,7 +254,7 @@ test.describe('Glossary term properties', () => {
     test('shows no properties section before any property exists', async ({
       adminPage,
     }) => {
-      await visitTerm(adminPage, parentTerm);
+      await visitTerm(adminPage, parentTerm, { hasProperties: false });
 
       await expect(
         adminPage.getByTestId('glossary-term-properties')
@@ -254,7 +268,7 @@ test.describe('Glossary term properties', () => {
     test('defines a property on the parent term from the Add menu', async ({
       adminPage,
     }) => {
-      await visitTerm(adminPage, parentTerm);
+      await visitTerm(adminPage, parentTerm, { hasProperties: false });
       await openAddMenuItem(adminPage, /Property/);
 
       await adminPage.getByTestId('property-name-input').fill(propertyName);
@@ -379,7 +393,7 @@ test.describe('Glossary term properties', () => {
 
       await expect(getPropertyRow(adminPage, propertyName)).toBeHidden();
 
-      await visitTerm(adminPage, childTerm);
+      await visitTerm(adminPage, childTerm, { hasProperties: false });
 
       await expect(getPropertyRow(adminPage, propertyName)).toBeHidden();
     });
@@ -505,7 +519,7 @@ test.describe('Glossary term properties', () => {
     test('declares a definition on the glossary with no value and no child-terms switch', async ({
       adminPage,
     }) => {
-      await visitGlossary(adminPage);
+      await visitGlossary(adminPage, { hasProperties: false });
       await adminPage.getByTestId('add-property-button').click();
 
       await expect(adminPage.getByTestId('property-value-input')).toBeHidden();
@@ -806,7 +820,7 @@ test.describe('Glossary term properties', () => {
     test('stores a markdown value from the rich text editor', async ({
       adminPage,
     }) => {
-      await visitTerm(adminPage, parentTerm);
+      await visitTerm(adminPage, parentTerm, { hasProperties: false });
       await adminPage.getByTestId('add-property-button').click();
 
       await adminPage.getByTestId('property-name-input').fill(markdownName);
@@ -1016,7 +1030,7 @@ test.describe('Glossary term properties', () => {
             'Defined here'
           );
 
-          await visitGlossary(page);
+          await visitGlossary(page, { hasProperties: false });
           await page.getByTestId('add-property-button').click();
           await page.getByTestId('property-name-input').fill(glossaryProperty);
           await savePropertyModal(page, { path: 'glossaries' });
