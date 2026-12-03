@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -1076,11 +1077,16 @@ public class DomainIsolationIT {
       Table parentTable = createTable(admin, p + "_tp", schema, parent, cleanup);
       Table childTable = createTable(admin, p + "_tc", schema, child, cleanup);
       Table foreignTable = createTable(admin, p + "_tf", schema, foreign, cleanup);
-      List<Table> tables = List.of(parentTable, childTable, foreignTable);
-      for (Table table : tables) {
-        createTestCase(admin, table, table.getName() + "_dq");
+      Map<String, String> tableByTableFqn = new HashMap<>();
+      Map<String, String> tableByTestCaseFqn = new HashMap<>();
+      for (Table table : List.of(parentTable, childTable, foreignTable)) {
+        String testCaseFqn =
+            createIncident(admin, table, table.getName() + "_dq", "columnValuesToBeNotNull");
+        tableByTableFqn.put(table.getFullyQualifiedName(), table.getFullyQualifiedName());
+        tableByTestCaseFqn.put(testCaseFqn, table.getFullyQualifiedName());
       }
-      OpenMetadataClient restricted = createRestrictedUserClient(admin, p, parent, cleanup);
+      OpenMetadataClient parentUser = createRestrictedUserClient(admin, p, parent, cleanup);
+      OpenMetadataClient childUser = createRestrictedUserClient(admin, p + "c", child, cleanup);
 
       // Sub-domain coverage in search is applied through search RBAC, which is gated on the global
       // enableAccessControl setting.
@@ -1090,25 +1096,50 @@ public class DomainIsolationIT {
       Set<String> parentAndChild =
           Set.of(parentTable.getFullyQualifiedName(), childTable.getFullyQualifiedName());
       Set<String> childOnly = Set.of(childTable.getFullyQualifiedName());
-      Awaitility.await("Parent-domain user sees its sub-domain's assets and their test counts")
+      String schemaFqn = schema.getFullyQualifiedName();
+      Awaitility.await("A parent-domain user sees its sub-domain; a sub-domain user not the parent")
           .atMost(Duration.ofSeconds(90))
           .pollInterval(Duration.ofSeconds(2))
           .untilAsserted(
               () -> {
-                assertEquals(
-                    parentAndChild, tableSearchFqns(restricted, p), "table search, restricted");
-                assertEquals(
-                    parentAndChild,
-                    testedTableFqns(restricted, tables, null),
-                    "DQ report, restricted");
+                assertEquals(parentAndChild, tableSearchFqns(parentUser, p), "search, parent");
+                assertEquals(parentAndChild, tableListFqns(parentUser, schemaFqn), "list, parent");
                 assertEquals(
                     parentAndChild,
-                    testedTableFqns(admin, tables, parent.getFullyQualifiedName()),
+                    reportedTableFqns(parentUser, TEST_CASE_REPORT, tableByTableFqn, null),
+                    "DQ report, parent");
+                assertEquals(
+                    parentAndChild,
+                    reportedTableFqns(
+                        admin, TEST_CASE_REPORT, tableByTableFqn, parent.getFullyQualifiedName()),
                     "DQ report, admin, parent domain filter");
                 assertEquals(
                     childOnly,
-                    testedTableFqns(admin, tables, child.getFullyQualifiedName()),
+                    reportedTableFqns(
+                        admin, TEST_CASE_REPORT, tableByTableFqn, child.getFullyQualifiedName()),
                     "DQ report, admin, child domain filter");
+                assertEquals(
+                    parentAndChild,
+                    reportedTableFqns(
+                        admin, INCIDENT_REPORT, tableByTestCaseFqn, parent.getFullyQualifiedName()),
+                    "incident DQ report, admin, parent domain filter");
+                Set<String> parentUserDomains = domainSearchFqns(parentUser);
+                assertTrue(
+                    parentUserDomains.contains(child.getFullyQualifiedName()),
+                    "sub-domain visible in domain search. Saw: " + parentUserDomains);
+                assertFalse(
+                    parentUserDomains.contains(foreign.getFullyQualifiedName()),
+                    "foreign domain hidden in domain search. Saw: " + parentUserDomains);
+
+                assertEquals(childOnly, tableSearchFqns(childUser, p), "search, child");
+                assertEquals(childOnly, tableListFqns(childUser, schemaFqn), "list, child");
+                assertEquals(
+                    childOnly,
+                    reportedTableFqns(childUser, TEST_CASE_REPORT, tableByTableFqn, null),
+                    "DQ report, child");
+                assertFalse(
+                    domainSearchFqns(childUser).contains(parent.getFullyQualifiedName()),
+                    "a sub-domain user must not see the parent domain in search");
               });
     } finally {
       drain(cleanup);
@@ -1141,35 +1172,34 @@ public class DomainIsolationIT {
     return domain;
   }
 
-  private void createTestCase(OpenMetadataClient admin, Table table, String name) {
-    admin
-        .testCases()
-        .create(
-            new CreateTestCase()
-                .withName(name)
-                .withEntityLink("<#E::table::" + table.getFullyQualifiedName() + "::columns::id>")
-                .withTestDefinition("columnValuesToBeNotNull"));
-  }
+  private record ReportShape(String index, String field) {}
+
+  private static final ReportShape TEST_CASE_REPORT =
+      new ReportShape("testCase", "originEntityFQN");
+  private static final ReportShape INCIDENT_REPORT =
+      new ReportShape("testCaseResolutionStatus", "testCase.fullyQualifiedName.keyword");
 
   /**
-   * Tables among {@code tables} that the Data Quality summary aggregation counts test cases for, as
-   * {@code client} sees it, optionally narrowed by the dashboard's {@code domain} filter.
+   * Tables the Data Quality summary aggregation counts, as {@code client} sees it, optionally
+   * narrowed by the dashboard's {@code domain} filter. {@code tableByKey} maps each value of the
+   * report's {@code field} (a table or test case FQN) to its table.
    */
-  private Set<String> testedTableFqns(OpenMetadataClient client, List<Table> tables, String domain)
+  private Set<String> reportedTableFqns(
+      OpenMetadataClient client, ReportShape shape, Map<String, String> tableByKey, String domain)
       throws Exception {
-    List<String> fqns = tables.stream().map(Table::getFullyQualifiedName).toList();
     String scope =
         MAPPER.writeValueAsString(
             Map.of(
                 "query",
                 Map.of(
-                    "bool", Map.of("filter", Map.of("terms", Map.of("originEntityFQN", fqns))))));
+                    "bool",
+                    Map.of(
+                        "filter", Map.of("terms", Map.of(shape.field(), tableByKey.keySet()))))));
     RequestOptions.Builder options =
         RequestOptions.builder()
             .queryParam("q", scope)
-            .queryParam("index", "testCase")
-            .queryParam(
-                "aggregationQuery", "bucketName=tables:aggType=terms:field=originEntityFQN");
+            .queryParam("index", shape.index())
+            .queryParam("aggregationQuery", "bucketName=rows:aggType=terms:field=" + shape.field());
     if (domain != null) {
       options.queryParam("domain", domain);
     }
@@ -1184,11 +1214,33 @@ public class DomainIsolationIT {
                 options.build());
     Set<String> counted = new HashSet<>();
     for (Datum row : report.getData()) {
-      fqns.stream()
-          .filter(fqn -> fqn.equalsIgnoreCase(row.getAdditionalProperties().get("originEntityFQN")))
-          .forEach(counted::add);
+      // Normalized keyword fields bucket by their lowercased value.
+      for (Object value : row.getAdditionalProperties().values()) {
+        tableByKey.entrySet().stream()
+            .filter(entry -> entry.getKey().equalsIgnoreCase(String.valueOf(value)))
+            .forEach(entry -> counted.add(entry.getValue()));
+      }
     }
     return counted;
+  }
+
+  private Set<String> tableListFqns(OpenMetadataClient client, String schemaFqn) throws Exception {
+    String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/tables",
+                null,
+                RequestOptions.builder()
+                    .queryParam("databaseSchema", schemaFqn)
+                    .queryParam("limit", "100")
+                    .build());
+    Set<String> fqns = new HashSet<>();
+    for (JsonNode table : MAPPER.readTree(response).path("data")) {
+      fqns.add(table.path("fullyQualifiedName").asText());
+    }
+    return fqns;
   }
 
   /**

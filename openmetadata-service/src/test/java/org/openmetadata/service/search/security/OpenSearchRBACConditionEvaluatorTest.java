@@ -314,6 +314,66 @@ class OpenSearchRBACConditionEvaluatorTest {
   }
 
   @Test
+  void testHasDomainMatchesSubDomainDocumentsByLowercasedFqn() {
+    setupMockPolicies("hasDomain()", "ALLOW");
+    when(mockUser.getDomains()).thenReturn(List.of(domainRef("Finance")));
+
+    OMQueryBuilder finalQuery = evaluator.evaluateConditions(mockSubjectContext);
+    DocumentContext jsonContext =
+        JsonPath.parse(((OpenSearchQueryBuilder) finalQuery).build().toJsonString());
+
+    assertFieldExists(
+        jsonContext,
+        "$.bool.should[?(@.bool.must[?(@.prefix['fullyQualifiedName'].value=='finance.')])]",
+        "a sub-domain's own document must match by its lowercased FQN prefix");
+  }
+
+  @Test
+  void testDenyNotHasDomainKeepsSubDomainsOutOfTheDeny() {
+    setupMockPolicies("!hasDomain()", "DENY");
+    when(mockUser.getDomains()).thenReturn(List.of(domainRef("Finance")));
+
+    OMQueryBuilder finalQuery = evaluator.evaluateConditions(mockSubjectContext);
+    DocumentContext jsonContext =
+        JsonPath.parse(((OpenSearchQueryBuilder) finalQuery).build().toJsonString());
+
+    assertFieldExists(
+        jsonContext,
+        "$..must_not..prefix['domains.fullyQualifiedName']",
+        "the deny must exempt sub-domain assets, so the prefix belongs inside must_not");
+    assertTrue(
+        jsonContext
+            .read("$..must_not..prefix['domains.fullyQualifiedName'].value")
+            .toString()
+            .contains("Finance."),
+        "the exempted prefix is the user's domain FQN plus the separator");
+  }
+
+  @Test
+  void testHasDomainCoversSubDomainsOfEveryUserDomain() {
+    setupMockPolicies("hasDomain()", "ALLOW");
+    when(mockUser.getDomains()).thenReturn(List.of(domainRef("Finance"), domainRef("Sales")));
+
+    OMQueryBuilder finalQuery = evaluator.evaluateConditions(mockSubjectContext);
+    DocumentContext jsonContext =
+        JsonPath.parse(((OpenSearchQueryBuilder) finalQuery).build().toJsonString());
+
+    for (String fqn : List.of("Finance", "Sales")) {
+      assertFieldExists(
+          jsonContext,
+          "$.bool.should[?(@.prefix['domains.fullyQualifiedName'].value=='" + fqn + ".')]",
+          "assets of " + fqn + "'s sub-domains must match");
+    }
+  }
+
+  private static EntityReference domainRef(String fqn) {
+    return new EntityReference()
+        .withId(UUID.randomUUID())
+        .withName(fqn)
+        .withFullyQualifiedName(fqn);
+  }
+
+  @Test
   void testHasDomainRestrictsDomainIndexToOwnDomains() {
     setupMockPolicies("hasDomain()", "ALLOW");
 

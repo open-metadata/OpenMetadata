@@ -1136,9 +1136,11 @@ public final class EntityUtil {
                 : resolveSelectedDomain(activeDomain(securityContext));
         boolean selectedAllowed =
             selected != null && allowed.stream().anyMatch(d -> coversDomain(d, selected));
+        // A domain covers its sub-domains, as entity access and the search RBAC filter do.
         filter.addQueryParam(
             "domainId",
-            getCommaSeparatedIdsFromRefs(selectedAllowed ? List.of(selected) : allowed));
+            (selectedAllowed ? List.of(selected) : allowed)
+                .stream().map(EntityUtil::domainAndSubDomainIds).collect(Collectors.joining(",")));
         filter.addQueryParam("domainAccessControl", "true");
       } else {
         filter.addQueryParam("domainId", NULL_PARAM);
