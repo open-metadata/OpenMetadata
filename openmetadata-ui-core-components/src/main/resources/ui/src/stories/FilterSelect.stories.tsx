@@ -10,12 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Database01, User01 } from '../icons';
 import { useState } from 'react';
 import { FilterSelect } from '../components/application/filter-select/filter-select';
 import type { FilterSelectProps } from '../components/application/filter-select/filter-select.types';
-import { SEMANTICS } from './component-semantics';
 
 const SERVICE_OPTIONS = [
   { value: 'snowflake', label: 'Snowflake', count: 1204, icon: Database01 },
@@ -80,7 +79,6 @@ const meta = {
   title: 'Components/FilterSelect',
   component: FilterSelect,
   parameters: {
-    docs: { description: { component: SEMANTICS.FilterSelect } },
     layout: 'centered',
   },
   tags: ['autodocs'],

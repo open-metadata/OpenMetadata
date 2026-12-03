@@ -10,14 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { CSSProperties } from 'react';
 import type {
   TypographySize,
   TypographyWeight,
 } from '../components/foundations/typography';
 import { Typography } from '../components/foundations/typography';
-import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Foundations/Typography',
@@ -27,9 +26,6 @@ const meta = {
     docs: {
       description: {
         component: [
-          SEMANTICS.Typography,
-          '',
-          '**Implementation note.**',
           'Typography styles its content through the `.prose` class.',
           '',
           '`styles/typography.css` applies its real rules via a *descendant*',

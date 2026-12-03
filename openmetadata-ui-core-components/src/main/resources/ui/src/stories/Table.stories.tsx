@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import React, { useState } from 'react';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { SortDescriptor } from 'react-aria-components';
 import {
   ColumnResizer,
@@ -29,7 +29,6 @@ import {
   TableCard,
   TableRowActionsDropdown,
 } from '../components/application/table/table';
-import { SEMANTICS } from './component-semantics';
 
 interface User {
   id: number;
@@ -90,7 +89,6 @@ const meta = {
   title: 'Components/Table',
   component: Table,
   parameters: {
-    docs: { description: { component: SEMANTICS.Table } },
     layout: 'padded',
   },
   tags: ['autodocs'],

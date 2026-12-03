@@ -133,6 +133,16 @@ const MobilePagination = ({
   );
 };
 
+/**
+ * **What it is:** page navigation. `PaginationCardWithControls` adds page size and goes in the
+ * footer of a `TableCard`.
+ *
+ * **Use for** lists and tables longer than one page. **Don't** hand-roll "prev · n / m · next"
+ * buttons.
+ *
+ * **In AI mode** (28 files): `PaginationCardWithControls` with `page`, `pageSize`,
+ * `pageSizeOptions`, `total`.
+ */
 export const PaginationPageDefault = ({
   rounded,
   page = 1,

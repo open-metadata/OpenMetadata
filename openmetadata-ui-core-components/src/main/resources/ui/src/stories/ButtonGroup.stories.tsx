@@ -10,19 +10,17 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Edit01, Settings01, Trash01 } from '../icons';
 import {
   ButtonGroup,
   ButtonGroupItem,
 } from '../components/base/button-group/button-group';
-import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/ButtonGroup',
   component: ButtonGroup,
   parameters: {
-    docs: { description: { component: SEMANTICS.ButtonGroup } },
     layout: 'centered',
   },
   tags: ['autodocs'],

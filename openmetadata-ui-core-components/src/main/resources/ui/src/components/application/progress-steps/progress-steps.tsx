@@ -553,6 +553,11 @@ const LineSteps = ({ steps, statuses, size }: RenderArgs) =>
  *     { title: 'Invite team', description: 'Start collaborating' },
  *   ]}
  * />
+ *
+ * **What it is:** the steps of a multi-step flow.
+ *
+ * **Use for** wizards (create agent, set up a connection). **In AI mode:** inside a `Dialog`, steps
+ * of `Card` grids.
  */
 export const ProgressSteps = ({
   steps,

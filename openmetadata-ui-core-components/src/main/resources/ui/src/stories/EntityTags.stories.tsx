@@ -10,19 +10,17 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { AutoClassificationTag } from '../components/application/tag/auto-classification-tag';
 import { ClassificationTag } from '../components/application/tag/classification-tag';
 import { DataProductTag } from '../components/application/tag/data-product-tag';
 import { DomainTag } from '../components/application/tag/domain-tag';
 import { GlossaryTag } from '../components/application/tag/glossary-tag';
-import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Application/EntityTags',
   component: ClassificationTag,
   parameters: {
-    docs: { description: { component: SEMANTICS.EntityTags } },
     layout: 'centered',
   },
   tags: ['autodocs'],

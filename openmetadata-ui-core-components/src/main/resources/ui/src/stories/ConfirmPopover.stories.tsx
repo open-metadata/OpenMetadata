@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useRef, useState } from 'react';
 import { ConfirmPopover } from '../components/application/confirm-popover/confirm-popover';
 import { Button } from '../components/base/buttons/button';
@@ -22,7 +22,6 @@ import {
 } from '../components/base/radio-buttons/radio-buttons';
 import { Typography } from '../components/foundations/typography';
 import { Trash01 } from '../icons';
-import { SEMANTICS } from './component-semantics';
 
 const wait = () => new Promise<void>((resolve) => setTimeout(resolve, 1000));
 
@@ -30,7 +29,6 @@ const meta = {
   title: 'Components/ConfirmPopover',
   component: ConfirmPopover,
   parameters: {
-    docs: { description: { component: SEMANTICS.ConfirmPopover } },
     layout: 'centered',
   },
   tags: ['autodocs'],

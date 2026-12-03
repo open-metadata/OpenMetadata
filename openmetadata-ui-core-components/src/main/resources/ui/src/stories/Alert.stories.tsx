@@ -12,10 +12,9 @@
  */
 
 import { InfoCircle } from '../icons';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Alert } from '../components/base/alert/alert';
 import { Button } from '../components/base/buttons/button';
-import { SEMANTICS } from './component-semantics';
 
 const textBlock = (subtitle: string) => <p style={{ margin: 0 }}>{subtitle}</p>;
 
@@ -27,7 +26,6 @@ const meta = {
   title: 'Components/Alert',
   component: Alert,
   parameters: {
-    docs: { description: { component: SEMANTICS.Alert } },
     layout: 'padded',
   },
   tags: ['autodocs'],

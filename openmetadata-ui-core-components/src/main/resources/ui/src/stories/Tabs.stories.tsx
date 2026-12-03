@@ -10,15 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Tabs } from '../components/application/tabs/tabs';
-import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Tabs',
   component: Tabs,
   parameters: {
-    docs: { description: { component: SEMANTICS.Tabs } },
     layout: 'padded',
   },
   tags: ['autodocs'],

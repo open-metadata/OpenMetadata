@@ -237,6 +237,23 @@ type CardComponent = typeof CardBase & {
   Footer: typeof CardFooter;
 };
 
+/**
+ * **What it is:** a bordered panel with optional `Card.Header` (title, subtitle, `extra` actions),
+ * `Card.Content` and `Card.Footer`.
+ *
+ * **Use for** any panel, tile or clickable item: KPI tiles, item cards in a grid, section panels on
+ * detail pages. **Don't use** a `div` with `rounded-xl border p-4`. Inside a modal, drawer or
+ * another surface panel, use `variant="muted"`.
+ *
+ * **In AI mode** (124 files): `size="sm"` for tiles and item cards; `variant="muted"` when nested
+ * (AI mode prefers muted where classic uses `elevated`); `isClickable` for cards that open
+ * something. Almost always `Card.Content` > `Box direction="col"`.
+ *
+ * **Typography:** header title 14/600, subtitle 14/400 tertiary.
+ *
+ * **Compose with:** `FeaturedIcon` (leading tile), `Typography` title + meta pair,
+ * `BadgeWithDot` status, `Button color="link-color"` "see all".
+ */
 export const Card = CardBase as CardComponent;
 Card.Header = CardHeader;
 Card.Content = CardContent;

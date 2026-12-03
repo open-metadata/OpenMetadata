@@ -449,6 +449,15 @@ const OptionRow = ({
  * Every row renders through the same components (`Dropdown.Item`,
  * `CheckboxBase` size `sm`), so checkbox size, alignment, and typography are
  * uniform by construction.
+ *
+ * **What it is:** a filter trigger that opens a searchable option list; selected values show as a
+ * count or chips.
+ *
+ * **Use for** the filter toolbar above a list or table. **Don't use** for a form value — that is
+ * `Select`.
+ *
+ * **In AI mode:** `bordered triggerVariant="button" selectionMode="multiple"`, next to a search
+ * `Input size="sm"`.
  */
 const FilterSelect = ({
   label,

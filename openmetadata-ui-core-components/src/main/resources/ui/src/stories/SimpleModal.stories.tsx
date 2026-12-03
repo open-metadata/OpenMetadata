@@ -10,17 +10,15 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import { Button } from '../components/base/buttons/button';
 import { SimpleModal } from '../components/application/modals/simple-modal';
-import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/SimpleModal',
   component: SimpleModal,
   parameters: {
-    docs: { description: { component: SEMANTICS.SimpleModal } },
     layout: 'centered',
   },
   tags: ['autodocs'],

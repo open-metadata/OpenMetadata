@@ -123,6 +123,18 @@ const getBoxItems = (
     ];
   });
 
+/**
+ * **What it is:** a flex container. Layout goes through props: `direction`, `align`, `justify`,
+ * `gap`, `wrap`.
+ *
+ * **Use for** every row or column of things. **Don't use** a raw `div` with `tw:flex` — and don't
+ * put colours or borders on a Box when a `Card` is what you mean.
+ *
+ * **In AI mode** (316 files, the most used component): `direction="col"` and `align="center"` on
+ * most; `gap={2}` (8px) is the default spacing, `gap={1}` for title + meta pairs,
+ * `gap={3}`/`gap={4}` between groups and cards; `justify="between"` for a title row with actions
+ * on the right.
+ */
 export const Box = forwardRef<HTMLDivElement, BoxProps>(function Box(
   {
     direction,

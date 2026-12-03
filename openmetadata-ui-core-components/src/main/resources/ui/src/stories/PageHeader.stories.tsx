@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { Database01, HomeLine, Plus } from '../icons';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import React from 'react';
 import { Avatar } from '../components/base/avatar/avatar';
 import { Badge } from '../components/base/badges/badges';
@@ -19,13 +19,11 @@ import { Button } from '../components/base/buttons/button';
 import type { BreadcrumbItemType } from '../components/application/breadcrumbs/breadcrumbs';
 import { Breadcrumbs } from '../components/application/breadcrumbs/breadcrumbs';
 import { PageHeader } from '../components/application/page-header/page-header';
-import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Application/PageHeader',
   component: PageHeader,
   parameters: {
-    docs: { description: { component: SEMANTICS.PageHeader } },
     layout: 'fullscreen',
   },
   tags: ['autodocs'],

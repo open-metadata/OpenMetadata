@@ -23,10 +23,11 @@ screens copied whichever page they looked at.
   column header 12/600, badge/tag 12/500, metadata 12/400 secondary, KPI 24/600.
 - Core components own their typography; call sites do not restyle them. A core component that
   drifts is fixed in core.
-- The core-components Storybook is the design specification for both products:
-  `src/docs/TypographyRules.mdx` (Foundations → Typography rules), `src/docs/AiModePagePatterns.mdx`,
-  `src/stories/AiModePatterns.stories.tsx`, and `src/stories/component-semantics.ts` (what each
-  component means and when not to use it, shown on its Docs page).
+- The core-components Storybook is the design specification for both products, and Storybook 11's
+  manifests are how agents read it: the MDX pages in `src/docs/` (Typography rules, AI mode page
+  patterns, Start here) reach the docs manifest, and each component's JSDoc — what it means, when
+  not to use it, how AI mode uses it, its typography — reaches the components manifest, together
+  with its props and story code. Agents query both with the `component-docs` skill.
 
 ## Consequences
 - Off-scale sizes and bold in existing screens are drift to remove when those screens are touched.

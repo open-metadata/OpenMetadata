@@ -5,16 +5,13 @@ const config: StorybookConfig = {
   stories: ['../src/**/*.mdx', '../src/**/*.stories.@(js|jsx|mjs|ts|tsx)'],
   addons: [
     '@storybook/addon-links',
-    // Docs is configured on its own so MDX gets GFM tables: the Foundations
-    // and Guides pages are mostly tables.
-    { name: '@storybook/addon-essentials', options: { docs: false } },
     {
       name: '@storybook/addon-docs',
       options: {
         mdxPluginOptions: { mdxCompileOptions: { remarkPlugins: [remarkGfm] } },
       },
     },
-    '@storybook/addon-interactions',
+    '@storybook/addon-mcp',
   ],
   framework: {
     name: '@storybook/react-vite',
@@ -30,5 +27,16 @@ const config: StorybookConfig = {
     }
     return viteConfig;
   },
+  storySorts: [
+    {
+      order: [
+        'Guides',
+        ['Start here', 'AI mode page patterns'],
+        'Foundations',
+        ['Typography rules'],
+        'Patterns',
+      ],
+    },
+  ],
 };
 export default config;

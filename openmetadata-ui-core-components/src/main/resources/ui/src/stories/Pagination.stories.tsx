@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import {
   PaginationButtonGroup,
@@ -25,13 +25,11 @@ import {
   DEFAULT_PAGE_SIZE,
   DEFAULT_PAGE_SIZE_OPTIONS,
 } from '../components/application/pagination/pagination.constants';
-import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Pagination',
   component: PaginationPageDefault,
   parameters: {
-    docs: { description: { component: SEMANTICS.Pagination } },
     layout: 'centered',
   },
   tags: ['autodocs'],

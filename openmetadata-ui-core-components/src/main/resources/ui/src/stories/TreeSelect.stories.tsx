@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import React, { useState } from 'react';
 import { Edit01, GlossaryTerm } from '../icons';
 import { ButtonUtility } from '../components/base/buttons/button-utility';
@@ -203,7 +203,7 @@ const meta = {
 
 export default meta;
 
-type StoryObj = import('@storybook/react').StoryObj<typeof meta>;
+type StoryObj = import('@storybook/react-vite').StoryObj<typeof meta>;
 
 export const GlossaryTermFilter: StoryObj = {
   render: () => {

@@ -240,8 +240,9 @@ component's text. Pass `size="sm"` to `Badge`/`BadgeWithDot` (the default is 14p
 per-component table and the components that still drift:
 `openmetadata-ui-core-components/src/main/resources/ui/src/docs/TypographyRules.mdx` (Storybook →
 Foundations → Typography rules). AI-mode page recipes (list, detail, KPI tile, item card, dialog) are
-in `src/docs/AiModePagePatterns.mdx`, rendered in `src/stories/AiModePatterns.stories.tsx`; what each
-component means and when not to use it is in `src/stories/component-semantics.ts`.
+in `src/docs/AiModePagePatterns.mdx`, rendered in `src/stories/AiModePatterns.stories.tsx`. What each
+component means, when not to use it and how AI mode uses it is the JSDoc on the component; read it
+with the `component-docs` skill (`npx storybook tools docs show --id <id>` in the package directory).
 
 ## Color usage
 

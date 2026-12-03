@@ -652,6 +652,21 @@ const TableCard = {
   Header: TableCardHeader,
 };
 
+/**
+ * **What it is:** a data table: `Table.Header` > `Table.Head`, `Table.Body` > `Table.Row` >
+ * `Table.Cell`; wrap it in `TableCard.Root` for the bordered frame.
+ *
+ * **Use for** lists that need columns, sorting or bulk actions. **Don't use** for a handful of items
+ * with no columns (`Card` list).
+ *
+ * **In AI mode** (30 files): `TableCard.Root variant="muted" size="compact"` > `Table
+ * size="compact"` (or `sm`), column titles through `Table.Head label`, then
+ * `PaginationCardWithControls`. The first cell is an icon + name (14/500 primary) + meta (12/400
+ * tertiary); status is `BadgeWithDot sm`; row actions are `ButtonUtility xs`.
+ *
+ * **Typography:** column header 12/600 (pass `label`, don't hand-write the header text), cell
+ * 14/400.
+ */
 const Table = TableRoot as typeof TableRoot & {
   Body: typeof AriaTableBody;
   Cell: typeof TableCell;

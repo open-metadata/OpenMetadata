@@ -12,17 +12,15 @@
  */
 
 import { useEffect } from 'react';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Button } from '../components/base/buttons/button';
 import { ToastProvider } from '../components/application/toast/toast-provider';
 import { toast, toastQueue } from '../components/application/toast/toast-store';
-import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Toast',
   component: ToastProvider,
   parameters: {
-    docs: { description: { component: SEMANTICS.Toast } },
     layout: 'centered',
   },
   tags: ['autodocs'],

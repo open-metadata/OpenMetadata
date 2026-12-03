@@ -193,6 +193,14 @@ const Footer = (props: ComponentPropsWithRef<'footer'>) => {
 };
 Footer.displayName = 'SlideoutFooter';
 
+/**
+ * **What it is:** a side drawer with `SlideoutMenu.Header`, `.Content` and `.Footer`.
+ *
+ * **Use for** detail, history or a secondary form while the page stays visible. **Don't** hand-roll a
+ * fixed `div` with a backdrop.
+ *
+ * **In AI mode:** `width` 520–640; header with a 16/600 title and a 14/400 secondary subtitle.
+ */
 const SlideoutMenu = Menu as typeof Menu & {
   Trigger: typeof AriaDialogTrigger;
   Content: typeof Content;

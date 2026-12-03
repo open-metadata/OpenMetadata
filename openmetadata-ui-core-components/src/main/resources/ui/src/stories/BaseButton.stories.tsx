@@ -11,16 +11,14 @@
  *  limitations under the License.
  */
 import { ChevronDown, Edit01, Plus, Trash01, UploadCloud02 } from '../icons';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Button } from '../components/base/buttons/button';
 import { ButtonUtility } from '../components/base/buttons/button-utility';
-import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/BaseButton',
   component: Button,
   parameters: {
-    docs: { description: { component: SEMANTICS.Button } },
     layout: 'centered',
   },
   tags: ['autodocs'],

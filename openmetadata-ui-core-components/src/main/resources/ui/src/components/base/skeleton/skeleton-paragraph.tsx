@@ -23,6 +23,12 @@ export interface SkeletonParagraphProps {
   animation?: SkeletonAnimation;
 }
 
+/**
+ * **What it is:** a loading placeholder that keeps the layout.
+ *
+ * **Use for** content that is loading in place: cards, rows, text. **In AI mode** (68 files):
+ * `variant="rounded"` shaped like the card or row it replaces.
+ */
 export const SkeletonParagraph = ({
   rows = 3,
   title = true,

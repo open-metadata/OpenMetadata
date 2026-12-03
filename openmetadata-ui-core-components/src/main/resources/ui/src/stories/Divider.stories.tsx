@@ -10,15 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Divider } from '../components/base/divider/divider';
-import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Divider',
   component: Divider,
   parameters: {
-    docs: { description: { component: SEMANTICS.Divider } },
     layout: 'centered',
   },
   tags: ['autodocs'],

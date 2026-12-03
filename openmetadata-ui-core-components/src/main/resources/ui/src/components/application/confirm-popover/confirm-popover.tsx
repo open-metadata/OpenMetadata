@@ -100,6 +100,14 @@ const ACTIVE_TRIGGER_CLASS = sortCx({
  * A lightweight confirmation anchored to the control that asked
  * for it. Use it instead of a confirmation modal wherever the page itself is
  * already an overlay (Settings), so the user keeps their context.
+ *
+ * **What it is:** an "are you sure?" anchored to the button that triggered it.
+ *
+ * **Use for** confirming a single destructive or irreversible action on a row or card. **Don't use**
+ * when the confirmation needs input or explanation — use a `Dialog`.
+ *
+ * **In AI mode** (23 files): default `destructive`; `variant="primary"` for non-destructive
+ * confirmations. Title 14/600, description 14/400 tertiary.
  */
 export const ConfirmPopover = ({
   children,

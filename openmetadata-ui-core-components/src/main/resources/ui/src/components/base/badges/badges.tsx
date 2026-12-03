@@ -205,6 +205,23 @@ interface BadgeProps<T extends BadgeTypes>
   href?: string;
 }
 
+/**
+ * **What it is:** a small non-interactive label. `BadgeWithDot` adds a status dot, `BadgeWithIcon`
+ * an icon, `BadgeWithButton` a remove button.
+ *
+ * **Use for** status (`BadgeWithDot`), counts next to a title, categories and "Beta"/"Preview"
+ * markers. **Don't use** for anything clickable — use `Button` or `Tag`.
+ *
+ * **Status colours:** `success` enabled/succeeded, `gray` paused/inactive, `error` failed,
+ * `warning` needs attention, `brand` informational.
+ *
+ * **In AI mode** (150 files with `BadgeWithDot`): `size="sm"` always; `type="pill-color"` for
+ * status, `type="color"` for neutral labels; a count is `Badge color="gray" size="sm"` beside a
+ * section title.
+ *
+ * **Typography:** `size="sm"` is 12px — always pass it (the default `md` is 14px). Never
+ * `size="xs"` (10px).
+ */
 export const Badge = <T extends BadgeTypes>(props: BadgeProps<T>) => {
   const {
     type = 'pill-color',

@@ -355,6 +355,26 @@ interface LinkProps
 /** Union type of button and link props */
 export type Props = ButtonProps | LinkProps;
 
+/**
+ * **What it is:** every text button and link-styled action. `color` sets the emphasis, `size` the
+ * height, `iconLeading`/`iconTrailing` an icon.
+ *
+ * **Use for** actions with a text label. **Don't use** for icon-only actions (`ButtonUtility`), for
+ * a choice between options (`ButtonGroup`, `Tabs`), or for navigation inside text (a link).
+ *
+ * **Emphasis:** one `primary` per area (create, save, run); `secondary` for the others;
+ * `tertiary` for low-emphasis actions in dense areas; `link-color` for "see all"/"view" links;
+ * `*-destructive` for delete.
+ *
+ * **In AI mode** (245 files): `size="sm"` nearly everywhere; `size="md"` only for the create
+ * button in a page header, to match the `md` search beside it. Most used: `secondary sm`,
+ * `primary sm` with `iconLeading={Plus}`, `link-color sm` with `iconTrailing={ArrowRight}`.
+ *
+ * **Typography:** 14/500 at `sm`, `md`, `lg`. Avoid `xs` (12px) and `xl` (16px).
+ *
+ * **Compose with:** grouped in `Box gap={2}` or `gap={3}`, secondary before primary, in
+ * `PageHeader actions`, `Dialog.Footer` and `Alert`.
+ */
 export const Button = forwardRef<HTMLButtonElement | HTMLAnchorElement, Props>(
   function Button(
     {

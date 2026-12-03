@@ -105,6 +105,13 @@ const styles = {
   },
 };
 
+/**
+ * **What it is:** a person's or agent's picture or initials. `AvatarLabelGroup` adds name and
+ * subtitle.
+ *
+ * **Use for** owners, authors and assignees. **In AI mode:** `xs`/`sm` in rows and cards. Use
+ * `sm` or larger when showing initials (smaller sizes render text below 12px).
+ */
 export const Avatar = ({
   contrastBorder = true,
   size = 'md',

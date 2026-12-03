@@ -10,16 +10,14 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import React from 'react';
 import { Box } from '../components/base/box/box';
-import { SEMANTICS } from './component-semantics';
 
 const meta = {
   title: 'Components/Box',
   component: Box,
   parameters: {
-    docs: { description: { component: SEMANTICS.Box } },
     layout: 'centered',
   },
   tags: ['autodocs'],
