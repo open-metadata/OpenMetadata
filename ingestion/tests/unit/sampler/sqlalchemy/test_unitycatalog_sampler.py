@@ -18,7 +18,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import Column, Integer, String
+from sqlalchemy import Column, Integer, String, create_engine
 from sqlalchemy.exc import StatementError
 from sqlalchemy.orm import DeclarativeBase
 
@@ -86,6 +86,7 @@ class UnityCatalogSamplerTest(TestCase):
     def test_handle_array_column(self, mock_build_table_orm, mock_get_connection):
         """Test array column detection"""
         mock_build_table_orm.return_value = _TestTableModel
+        mock_get_connection.return_value = create_engine("sqlite://")
 
         sampler = UnityCatalogSamplerInterface(
             service_connection_config=self.unity_catalog_conn,
