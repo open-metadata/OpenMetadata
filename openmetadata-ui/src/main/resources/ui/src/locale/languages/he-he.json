@@ -6713,6 +6713,7 @@
     "restore-entities-success": "{{entity}} שוחזר בהצלחה",
     "result-limit-message": "הגדר את הגבלת התוצאה ללוגי שאילתות.",
     "retention-period-description": "תקופת שמירה מתייחסת למשך הזמן שבו נתונים נשמרים לפני שהם נחשבים כזכאים למחיקה או לארכוב. לדוגמה: 30 ימים, 6 חודשים, שנה אחת או כל פורמט ISO 8601 ב-UTC כמו P23DT23H יהיה תקף.",
+    "retention-period-invalid": "הזינו משך כמו 30 days, 6 months או 1 year, או ערך ISO 8601 כמו P23DT23H.",
     "retention-sla-description": "<0>{{label}}</0>: הנתונים צריכים להיות נשמרים במשך <0>{{data}}</0>.",
     "review-submitted-task-count": "הסקירה נשלחה · {{count}} משימות עודכנו",
     "reviewer-multiple-users-or-single-team": "בחר מספר משתמשים או צוות יחיד כסוקרים.",

@@ -6713,6 +6713,7 @@
     "restore-entities-success": "{{entity}} återställdes",
     "result-limit-message": "Konfiguration för att ange gränsen för frågeloggar.",
     "retention-period-description": "Lagringsperiod avser den tid som data behålls innan det anses berättigat till borttagning eller arkivering. Exempel: 30 dagar, 6 månader, 1 år eller valfritt ISO 8601-format i UTC som P23DT23H är giltigt.",
+    "retention-period-invalid": "Ange en varaktighet som 30 days, 6 months eller 1 year, eller ett ISO 8601-värde som P23DT23H.",
     "retention-sla-description": "<0>{{label}}</0>: Data ska behållas i <0>{{data}}</0>",
     "review-submitted-task-count": "Granskning skickad · {{count}} uppgift(er) uppdaterade",
     "reviewer-multiple-users-or-single-team": "Välj antingen flera användare eller ett enskilt team som granskare.",
