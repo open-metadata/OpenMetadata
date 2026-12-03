@@ -35,7 +35,7 @@ const readJson = (storage: Storage, key: string) => {
 
 /**
  * Answers the preference endpoint as UserResource does: PUT stores the entry
- * and returns the user's preference list, DELETE removes it.
+ * and returns the user's UserPreferences, DELETE removes it.
  */
 const servePreference = () => {
   const requests: { method: string; body: unknown }[] = [];
@@ -44,12 +44,12 @@ const servePreference = () => {
       const body = await request.json();
       requests.push({ method: 'PUT', body });
 
-      return HttpResponse.json({ preferences: [body] });
+      return HttpResponse.json({ userId: ADMIN_USER.id, preferences: [body] });
     }),
     http.delete(PREFERENCE_URL, () => {
       requests.push({ method: 'DELETE', body: null });
 
-      return HttpResponse.json({ preferences: [] });
+      return HttpResponse.json({ userId: ADMIN_USER.id, preferences: [] });
     })
   );
 
