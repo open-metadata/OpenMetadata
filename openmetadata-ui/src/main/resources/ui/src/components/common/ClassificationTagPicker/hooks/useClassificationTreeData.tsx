@@ -27,6 +27,16 @@ import {
   RawTagResult,
 } from '../../../Tag/TagSelector/TagSelector.utils';
 
+// Same-named tags from different classifications would look identical in a
+// flat list, so each row names its classification under the tag.
+const getClassificationLabel = (result: RawTagResult): string | undefined => {
+  const classification = (
+    result.data as { classification?: { displayName?: string; name?: string } }
+  )?.classification;
+
+  return classification?.displayName || classification?.name || undefined;
+};
+
 // Flat fetcher — classification tags have no hierarchy, every node is a leaf.
 export const useClassificationTreeData =
   (): TreeSelectDataFetcher<TagLabel> => {
@@ -42,6 +52,8 @@ export const useClassificationTreeData =
         const nodes: TreeSelectNode<TagLabel>[] = results.map((result) => ({
           id: result.value,
           label: getTagDisplayLabel(result),
+          description: getClassificationLabel(result),
+          title: result.value,
           value: result.value,
           data: buildTagLabelFromResult(result),
           isLeaf: true,

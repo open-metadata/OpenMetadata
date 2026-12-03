@@ -204,17 +204,37 @@ export const TreeSelectTreeItemContent = <T,>({
             </span>
           )}
 
-          <Typography
-            className={cx(
-              'not-prose tw:grow tw:truncate',
-              // Single-choice rows carry no checkbox, so weight is the only
-              // affordance telling the user which row is active.
-              isSelected && 'tw:font-medium tw:text-primary',
-              node.disabled && 'tw:text-disabled'
-            )}
-            title={node.label}>
-            {node.label}
-          </Typography>
+          {node.description === undefined ? (
+            <Typography
+              className={cx(
+                'not-prose tw:grow tw:truncate',
+                // Single-choice rows carry no checkbox, so weight is the only
+                // affordance telling the user which row is active.
+                isSelected && 'tw:font-medium tw:text-primary',
+                node.disabled && 'tw:text-disabled'
+              )}
+              title={node.title ?? node.label}>
+              {node.label}
+            </Typography>
+          ) : (
+            <span className="tw:flex tw:min-w-0 tw:grow tw:flex-col">
+              <Typography
+                className={cx(
+                  'not-prose tw:truncate',
+                  isSelected && 'tw:font-medium tw:text-primary',
+                  node.disabled && 'tw:text-disabled'
+                )}
+                title={node.title ?? node.label}>
+                {node.label}
+              </Typography>
+              <Typography
+                className="not-prose tw:truncate tw:text-tertiary"
+                data-testid="tree-node-description"
+                size="text-xs">
+                {node.description}
+              </Typography>
+            </span>
+          )}
 
           {node.count !== undefined && node.count > 0 && (
             <Typography

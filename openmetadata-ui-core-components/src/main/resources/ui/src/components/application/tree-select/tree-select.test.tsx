@@ -134,6 +134,36 @@ describe('TreeSelect', () => {
     expect(await screen.findByTestId('tree-select-empty')).toBeInTheDocument();
   });
 
+  it('shows a node description under its label and its title on hover', async () => {
+    render(
+      <TreeSelect
+        isOpen
+        fetchData={vi.fn().mockResolvedValue({
+          nodes: [
+            {
+              id: 'SecurityLevel.Confidential',
+              label: 'Confidential',
+              value: 'SecurityLevel.Confidential',
+              description: 'SecurityLevel',
+              title: 'SecurityLevel.Confidential',
+              isLeaf: true,
+            },
+            { id: 'b', label: 'Node B', value: 'b', isLeaf: true },
+          ],
+        })}
+        renderTrigger={() => <span>trigger</span>}
+      />
+    );
+
+    expect(await screen.findByText('SecurityLevel')).toBeInTheDocument();
+    expect(screen.getAllByTestId('tree-node-description')).toHaveLength(1);
+    expect(screen.getByText('Confidential')).toHaveAttribute(
+      'title',
+      'SecurityLevel.Confidential'
+    );
+    expect(screen.getByText('Node B')).toHaveAttribute('title', 'Node B');
+  });
+
   it('fetches the root when the picker first opens', async () => {
     const fetchData = fetchNodes();
     const { rerender } = renderCustomTrigger(fetchData, false);
