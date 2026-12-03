@@ -1433,6 +1433,23 @@ class PowerbiSource(DashboardServiceSource):
             logger.debug(traceback.format_exc())
         return None
 
+    @staticmethod
+    def _get_native_query_database(
+        source_expression: str, resolve_parameter: Callable[[str], str | None]
+    ) -> str | None:
+        """Database the NativeQuery step selects (`{[Name=...]}[Data], "<sql>"`), where SQL naming no database runs"""
+        db_match = re.search(r'\{\[Name\s*=\s*(?:"([^"]+)"|(\w+))[^\]]*\]\}\s*\[Data\],\s*"', source_expression)
+        if not db_match:
+            return None
+        return db_match.group(1) or resolve_parameter(db_match.group(2))
+
+    @staticmethod
+    def _get_query_table_database(sql_database: str | None, connection_database: str | None) -> str | None:
+        """An unresolved parameter (PLACEHOLDER_DB) stays unknown; SQL naming no database runs in the step's one"""
+        if sql_database and sql_database.upper() == "PLACEHOLDER_DB":
+            return None
+        return sql_database or connection_database
+
     def _parse_snowflake_query_source(
         self, source_expression: str, resolve_parameter: Callable[[str], str | None]
     ) -> list[dict] | None:
@@ -1442,6 +1459,13 @@ class PowerbiSource(DashboardServiceSource):
         """
         try:
             logger.debug(f"parsing source expression through query parser: {source_expression[:100]}")
+            # Strip M comments outside M text literals, so a commented-out step is not taken for the live one
+            source_expression = re.sub(
+                M_TEXT_LITERAL_OR_COMMENT_PATTERN,
+                lambda match: match.group(1) or "",
+                source_expression,
+                flags=re.DOTALL,
+            )
 
             # Look for SQL query after [Data],
             # The pattern needs to handle the concatenated strings with & operators
@@ -1458,9 +1482,7 @@ class PowerbiSource(DashboardServiceSource):
             # Extract and clean the SQL query
             sql_query = m.group(1).replace('""', '"')
 
-            # SQL that names no database runs in the one the query step selects: `{[Name=...]}[Data], "<sql>"`
-            db_match = re.search(r'\{\[Name\s*=\s*(?:"([^"]+)"|(\w+))[^\]]*\]\}\s*\[Data\],\s*"', source_expression)
-            connection_database = (db_match.group(1) or resolve_parameter(db_match.group(2))) if db_match else None
+            connection_database = self._get_native_query_database(source_expression, resolve_parameter)
 
             # Substitute PowerBI parameter concatenation (e.g. `" & P_DB & "`) with the parameter's value;
             # an unresolved one becomes a placeholder database, replaced below by the query step's database.
@@ -1534,8 +1556,7 @@ class PowerbiSource(DashboardServiceSource):
                             parts = schema_str.split(".")
                             if len(parts) == 2:
                                 # Format: database.schema
-                                # Check for placeholder (case insensitive)
-                                database = parts[0] if parts[0].upper() != "PLACEHOLDER_DB" else None
+                                database = parts[0]
                                 schema = parts[1]
                             else:
                                 # Just use as is
@@ -1551,9 +1572,7 @@ class PowerbiSource(DashboardServiceSource):
                                 )
 
                     # Filter out placeholder values (case insensitive)
-                    if database and database.upper() == "PLACEHOLDER_DB":
-                        database = None
-                    database = database or connection_database
+                    database = self._get_query_table_database(database, connection_database)
 
                     table = source_table.raw_name
 
@@ -2002,9 +2021,10 @@ class PowerbiSource(DashboardServiceSource):
         if not mashup or not mashup.document:
             return results
 
-        # Drop `//` comments so a commented-out source step is never parsed as the live one.
-        # String literals ("..." with "" escapes) are matched first and kept, so a `//` inside SQL survives.
-        document = re.sub(r'("(?:[^"]|"")*")|//[^\r\n]*', lambda m: m.group(1) or "", mashup.document)
+        # Drop M comments so a commented-out source step is never parsed as the live one
+        document = re.sub(
+            M_TEXT_LITERAL_OR_COMMENT_PATTERN, lambda match: match.group(1) or "", mashup.document, flags=re.DOTALL
+        )
         queries_metadata = mashup.queriesMetadata or {}
 
         # Split the document into individual shared expressions

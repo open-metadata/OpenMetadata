@@ -1170,9 +1170,19 @@ class PowerBIUnitTest(TestCase):
         assert result == [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS_WEEKLY"}]
 
     @patch.object(WorkspaceState, "find_dataset", return_value=MOCK_DATASET_WITH_QUERY_PARAMETERS)
-    def test_snowflake_native_query_unknown_parameter_uses_query_step_database(self, *_):
+    def test_snowflake_native_query_unknown_parameter_stays_unresolved(self, *_):
         sql = 'select * from " & P_UNKNOWN & ".REPORTING.ORDERS_WEEKLY'
         result = self.powerbi._parse_snowflake_source(_snowflake_native_query(sql), MOCK_DASHBOARD_DATA_MODEL)
+        assert result == [{"database": None, "schema": "REPORTING", "table": "ORDERS_WEEKLY"}]
+
+    @patch.object(WorkspaceState, "find_dataset", return_value=MOCK_DATASET_WITH_QUERY_PARAMETERS)
+    def test_snowflake_native_query_skips_commented_out_step(self, *_):
+        old_step = _snowflake_native_query("select * from SALES_DB.REPORTING.ORDERS_OLD")
+        expression = (
+            f"/* {old_step} */\n// {old_step.splitlines()[1]}\n"
+            f"{_snowflake_native_query('select * from SALES_DB.REPORTING.ORDERS_WEEKLY')}"
+        )
+        result = self.powerbi._parse_snowflake_source(expression, MOCK_DASHBOARD_DATA_MODEL)
         assert result == [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS_WEEKLY"}]
 
     @pytest.mark.order(12)
@@ -2197,6 +2207,7 @@ class PowerBIUnitTest(TestCase):
             '      ){[Name=P_DB]}[Data],\n      "select *\n from " & P_DB_Schema & ".CUSTOMERS"  , null,\n'
             "      [EnableFolding=true]\n    )\nin\n  Source;\r\n"
             "shared Invoices = // replaced the old source\n"
+            f'/* let Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES_V1", null) */\n'
             f'// let Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES_OLD", null)\n'
             f'let\n  Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES", null)\nin\n  Source;\r\n'
             f'shared Refunds = let\n  Source = {source}"SELECT * FROM REPORTING.REFUNDS", null)\nin\n  Source;\r\n'
