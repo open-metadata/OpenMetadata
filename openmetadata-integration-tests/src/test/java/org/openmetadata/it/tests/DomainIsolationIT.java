@@ -1174,6 +1174,16 @@ public class DomainIsolationIT {
         tableByTestCaseFqn.put(testCaseFqn, table.getFullyQualifiedName());
       }
       OpenMetadataClient parentUser = createRestrictedUserClient(admin, p, parent, cleanup);
+      // A bot holding the role is narrowed like any other caller (DomainAccessFilter.shouldApply).
+      OpenMetadataClient parentBot =
+          createBotClient(
+              admin,
+              p + "_dq",
+              parent,
+              List.of(
+                  admin.roles().getByName("DataConsumer").getId(),
+                  admin.roles().getByName("DomainOnlyAccessRole").getId()),
+              cleanup);
 
       Set<String> parentAndChild =
           Set.of(parentTable.getFullyQualifiedName(), childTable.getFullyQualifiedName());
@@ -1198,6 +1208,10 @@ public class DomainIsolationIT {
                     parentAndChild,
                     reportedTableFqns(parentUser, INCIDENT_REPORT, tableByTestCaseFqn, null),
                     "incident summary, All Domains");
+                assertEquals(
+                    parentAndChild,
+                    reportedTableFqns(parentBot, TEST_CASE_REPORT, tableByTableFqn, null),
+                    "test case summary, All Domains, bot with the role");
                 JsonNode page = testCaseSearchPage(parentUser, serviceName);
                 assertEquals(2, page.path("data").size(), "listed test cases");
                 assertEquals(

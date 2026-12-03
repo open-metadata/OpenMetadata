@@ -87,6 +87,7 @@ import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.ActiveDomainContext;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.policyevaluator.DomainAccessFilter;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -1113,25 +1114,16 @@ public final class EntityUtil {
   }
 
   /**
-   * Whether the domain-only role confines {@code subjectContext} to its assigned domains. Admins and
-   * bots are exempt.
-   */
-  public static boolean isDomainRestricted(SubjectContext subjectContext) {
-    return !subjectContext.isAdmin()
-        && !subjectContext.isBot()
-        && subjectContext.hasAnyRole(DOMAIN_ONLY_ACCESS_ROLE);
-  }
-
-  /**
    * The domain-only role's scope as a search filter on {@code domainField}: the user's domains, their
    * sub-domains, and items with no domain, as entity-level {@code hasDomain()} allows. Null when the
-   * caller is not domain-restricted. Search reads apply it whatever the "Enable Roles & Policies in
+   * caller is not narrowed by {@link DomainAccessFilter#shouldApply}, which scopes bots holding the
+   * role too. Search reads apply it whatever the "Enable Roles & Policies in
    * Search" setting, so counts and totals match the rows the per-row check returns
    * (ADR:2026-12-03-search-lists-and-dq-reports-apply-the-domain-only-scope).
    */
   public static String domainAccessScopeFilter(SubjectContext subjectContext, String domainField) {
     String filter = null;
-    if (subjectContext != null && isDomainRestricted(subjectContext)) {
+    if (DomainAccessFilter.shouldApply(subjectContext)) {
       List<Object> should = new ArrayList<>();
       for (EntityReference domain : listOrEmpty(subjectContext.getUserDomains())) {
         String fqn = domain.getFullyQualifiedName();
@@ -1169,7 +1161,9 @@ public final class EntityUtil {
     if (subjectContext.isBot()) {
       return;
     }
-    boolean domainRestricted = isDomainRestricted(subjectContext);
+    // Domain-only role: admins are exempt; everyone else is restricted to their assigned domains.
+    boolean domainRestricted =
+        !subjectContext.isAdmin() && subjectContext.hasAnyRole(DOMAIN_ONLY_ACCESS_ROLE);
     if (domainRestricted) {
       List<EntityReference> allowed = subjectContext.getUserDomains();
       if (!nullOrEmpty(allowed)) {
