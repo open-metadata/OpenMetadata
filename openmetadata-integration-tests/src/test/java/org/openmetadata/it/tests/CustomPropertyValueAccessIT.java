@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -36,6 +37,7 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.network.HttpMethod;
 
@@ -104,6 +106,47 @@ class CustomPropertyValueAccessIT {
 
     assertFalse(read(denied, byId(owned)).contains(secret(owned)));
     assertFalse(read(denied, byName(owned)).contains(secret(owned)));
+  }
+
+  /**
+   * A caller who may not view the values may not write them either, nor read them back through a
+   * copy or test; a write of another field still succeeds and its response carries no value.
+   */
+  @Test
+  void viewDenyWithEditAll_refusesValueWrites_andAllowsOtherEdits(TestNamespace ns)
+      throws Exception {
+    String property = addStringProperty(ns);
+    Dashboard dashboard = dashboardWithChangedValue(ns, "edit", property, List.of());
+    OpenMetadataClient denied = clientDenied(ns, "edit", null, true);
+    String value = secret(dashboard);
+    String at = "/extension/" + property;
+
+    for (String patch :
+        List.of(
+            "[{\"op\":\"add\",\"path\":\"%s\",\"value\":\"x\"}]".formatted(at),
+            "[{\"op\":\"remove\",\"path\":\"/extension\"}]",
+            "[{\"op\":\"copy\",\"from\":\"%s\",\"path\":\"/description\"}]".formatted(at),
+            "[{\"op\":\"test\",\"path\":\"%s\",\"value\":\"%s\"}]".formatted(at, value))) {
+      assertThrows(
+          ForbiddenException.class,
+          () -> denied.dashboards().patch(dashboard.getId(), JsonUtils.readTree(patch)),
+          patch);
+    }
+    assertThrows(
+        ForbiddenException.class,
+        () -> put(denied, dashboard, Map.of(property, "overwritten")),
+        "PUT carrying extension");
+
+    Dashboard edited =
+        denied
+            .dashboards()
+            .patch(
+                dashboard.getId(),
+                JsonUtils.readTree(
+                    "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"edited\"}]"));
+    assertFalse(JsonUtils.pojoToJson(edited).contains(value), "PATCH response carries the value");
+    assertFalse(put(denied, dashboard, null).contains(value), "PUT response carries the value");
+    assertTrue(read(SdkClients.adminClient(), byId(dashboard)).contains(value), "value kept");
   }
 
   private static List<String> everyRead(Dashboard dashboard) {
@@ -185,11 +228,36 @@ class CustomPropertyValueAccessIT {
                 List.of(Map.of("id", admin.getId().toString(), "type", "user")))));
   }
 
+  private static Rule allowEditAll(String prefix) {
+    return new Rule()
+        .withName(prefix + "EditAll")
+        .withResources(List.of(DASHBOARD))
+        .withOperations(List.of(MetadataOperation.EDIT_ALL))
+        .withEffect(Rule.Effect.ALLOW);
+  }
+
+  private static String put(
+      OpenMetadataClient client, Dashboard dashboard, Map<String, Object> extension)
+      throws Exception {
+    CreateDashboard request =
+        new CreateDashboard()
+            .withName(dashboard.getName())
+            .withService(dashboard.getService().getFullyQualifiedName())
+            .withDescription("put")
+            .withExtension(extension);
+    return client.getHttpClient().executeForString(HttpMethod.PUT, "/v1/dashboards", request);
+  }
+
   private static String read(OpenMetadataClient client, String path) throws Exception {
     return client.getHttpClient().executeForString(HttpMethod.GET, path, null);
   }
 
   private OpenMetadataClient clientDenied(TestNamespace ns, String label, String condition) {
+    return clientDenied(ns, label, condition, false);
+  }
+
+  private OpenMetadataClient clientDenied(
+      TestNamespace ns, String label, String condition, boolean editAll) {
     OpenMetadataClient admin = SdkClients.adminClient();
     String p = ns.shortPrefix() + "cpv" + label;
     Rule deny =
@@ -200,7 +268,12 @@ class CustomPropertyValueAccessIT {
             .withEffect(Rule.Effect.DENY)
             .withCondition(condition);
     Policy policy =
-        admin.policies().create(new CreatePolicy().withName(p + "_pol").withRules(List.of(deny)));
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(p + "_pol")
+                    .withRules(editAll ? List.of(deny, allowEditAll(p)) : List.of(deny)));
     fixtureCleanups.push(() -> admin.policies().delete(policy.getId()));
     Role role =
         admin

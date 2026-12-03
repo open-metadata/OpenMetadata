@@ -470,24 +470,48 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   }
 
   /**
-   * The write response with its reference lists filtered as a GET filters them. The entity is the
-   * one the repository wrote, which handlers that run after the write may still read, so the
-   * response carries a filtered copy instead.
+   * The write response with its reference lists and custom property values filtered as a GET
+   * filters them. The entity is the one the repository wrote, which handlers that run after the
+   * write may still read, so the response carries a filtered copy instead.
    */
-  @SuppressWarnings("unchecked")
   private Response withViewableReferences(SecurityContext securityContext, Response response) {
+    Object written = response.getEntity();
+    return entityClass.isInstance(written)
+        ? viewableWriteResponse(securityContext, response, entityClass.cast(written))
+        : response;
+  }
+
+  private Response viewableWriteResponse(
+      SecurityContext securityContext, Response response, T entity) {
     List<ReferenceListField<T>> lists = viewFilteredReferenceFields();
-    if (lists.isEmpty() || !entityClass.isInstance(response.getEntity())) {
-      return response;
+    Set<UUID> hidden =
+        lists.isEmpty() ? Set.of() : hiddenReferences(securityContext, lists, List.of(entity));
+    boolean valuesHidden =
+        CustomPropertyValues.carries(entity)
+            && customPropertiesMayBeHidden(securityContext)
+            && readableRows(securityContext, List.of(entity), VIEW_CUSTOM_FIELDS_ONLY).isEmpty();
+    Response shown = response;
+    if (!hidden.isEmpty() || valuesHidden) {
+      T viewable = JsonUtils.deepCopy(entity, entityClass);
+      ShownReferenceLists.removeHidden(viewable, lists, hidden);
+      withCustomProperties(viewable, !valuesHidden);
+      shown = Response.fromResponse(response).entity(viewable).build();
     }
-    T entity = (T) response.getEntity();
-    Set<UUID> hidden = hiddenReferences(securityContext, lists, List.of(entity));
-    if (hidden.isEmpty()) {
-      return response;
+    return shown;
+  }
+
+  /**
+   * A full update that carries custom property values writes over values the caller must be able
+   * to view (ADR:2026-12-03-custom-property-values-need-view-custom-fields).
+   */
+  private void authorizeCustomPropertyValueWrite(
+      SecurityContext securityContext, T entity, ResourceContextInterface resourceContext) {
+    if (entity.getExtension() != null && allowedFields.contains(Entity.FIELD_EXTENSION)) {
+      authorizer.authorize(
+          securityContext,
+          new OperationContext(entityType, MetadataOperation.VIEW_CUSTOM_FIELDS),
+          resourceContext);
     }
-    T viewable = JsonUtils.deepCopy(entity, entityClass);
-    ShownReferenceLists.removeHidden(viewable, lists, hidden);
-    return Response.fromResponse(response).entity(viewable).build();
   }
 
   /** The reference lists whose targets are filtered among those a write of {@code fields} stores. */
@@ -1403,6 +1427,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
               entity.getFullyQualifiedName(), ResourceContextInterface.Operation.PUT);
       authorizer.authorize(securityContext, operationContext, resourceContext);
       authorizeUpdate(securityContext, entity, stored);
+      authorizeCustomPropertyValueWrite(securityContext, entity, resourceContext);
       keepHiddenReferences(securityContext, entity, stored);
       PutResponse<T> response =
           repository.createOrUpdate(uriInfo, entity, securityContext.getUserPrincipal().getName());
@@ -1442,6 +1467,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
       T stored = entityClass.cast(resourceContext.getEntity());
       authorizeUpdate(securityContext, entity, stored);
+      authorizeCustomPropertyValueWrite(securityContext, entity, resourceContext);
       keepHiddenReferences(securityContext, entity, stored);
       PutResponse<T> response =
           repository.createOrUpdate(uriInfo, entity, securityContext.getUserPrincipal().getName());
