@@ -91,6 +91,28 @@ describe('Sparkline', () => {
     );
   });
 
+  it('draws a one-point series as a flat line across the full width', () => {
+    const { container } = render(
+      <Sparkline ariaLabel="first day" data={[7]} height={40} width={100} />
+    );
+
+    // A flat series sits on the baseline (range falls back to 1).
+    expect(container.querySelector('polyline')?.getAttribute('points')).toEqual(
+      '0,36 100,36'
+    );
+  });
+
+  it('keeps the stroke width in screen pixels under responsive stretch', () => {
+    const { container } = render(
+      <Sparkline ariaLabel="trend" data={[1, 2]} width="100%" />
+    );
+
+    expect(container.querySelector('polyline')).toHaveAttribute(
+      'vector-effect',
+      'non-scaling-stroke'
+    );
+  });
+
   it('renders an empty labelled box for an empty series', () => {
     render(<Sparkline ariaLabel="no data" data={[]} />);
 

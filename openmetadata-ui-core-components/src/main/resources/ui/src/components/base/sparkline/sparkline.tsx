@@ -84,13 +84,16 @@ export const Sparkline = ({
 
   const stroke = color ?? TONE_COLOR[tone];
   const coordWidth = typeof width === 'number' ? width : COORD_WIDTH;
-  const max = Math.max(...data);
-  const min = Math.min(...data);
+  // A single point has no extent to draw; repeat it so the first value of a
+  // new series renders as a flat line rather than a blank box.
+  const series = data.length === 1 ? [data[0], data[0]] : data;
+  const max = Math.max(...series);
+  const min = Math.min(...series);
   const range = max - min || 1;
-  const step = data.length > 1 ? coordWidth / (data.length - 1) : coordWidth;
+  const step = coordWidth / (series.length - 1);
   const innerHeight = height - PAD_Y * 2;
 
-  const points = data
+  const points = series
     .map((value, index) => {
       const x = index * step;
       const y = PAD_Y + innerHeight - ((value - min) / range) * innerHeight;
@@ -100,7 +103,7 @@ export const Sparkline = ({
     .join(' ');
 
   const areaPoints = `${points} ${
-    (data.length - 1) * step
+    (series.length - 1) * step
   },${height} 0,${height}`;
 
   return (
@@ -127,6 +130,9 @@ export const Sparkline = ({
         strokeLinecap="round"
         strokeLinejoin="round"
         strokeWidth={1.75}
+        // preserveAspectRatio="none" stretches x and y unevenly; keep the
+        // stroke at 1.75 screen pixels regardless of the stretch.
+        vectorEffect="non-scaling-stroke"
       />
     </svg>
   );
