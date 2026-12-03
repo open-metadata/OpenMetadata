@@ -14967,6 +14967,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       entity.setOwners(ownersMap.getOrDefault(entity.getId(), entity.getOwners()));
       entity.setDomains(domainsMap.getOrDefault(entity.getId(), entity.getDomains()));
     }
+    // Authorize as a single PUT does, with inherited owners and domains (e.g. a table's from its
+    // schema); one parent load per type for the whole request, marked inherited so never written.
+    setInheritedFields(entities, new Fields(Set.of(FIELD_OWNERS, FIELD_DOMAINS)));
   }
 
   /**
