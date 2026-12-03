@@ -1592,6 +1592,7 @@ public class UserRepository extends EntityRepository<User> {
   public static class UserCsv extends EntityCsv<User> {
     public static final CsvDocumentation DOCUMENTATION = getCsvDocumentation(USER, false);
     public static final List<CsvHeader> HEADERS = DOCUMENTATION.getHeaders();
+    private static final String STORED_FIELDS = "roles,teams,personas,defaultPersona,domains";
     public final Team team;
 
     UserCsv(Team importingTeam, String updatedBy) {
@@ -1615,12 +1616,39 @@ public class UserRepository extends EntityRepository<User> {
                       .withIsAdmin(getBoolean(printer, csvRecord, 5)))
               .withTeams(getTeams(printer, csvRecord, csvRecord.get(0)))
               .withRoles(getEntityReferences(printer, csvRecord, 7, ROLE));
-      rejectUserTheImporterMayNotWrite(printer, csvRecord, user);
-      rejectPrivilegedFieldsFromNonAdmin(printer, csvRecord, user);
-      rejectClosedTeamChangeFromNonAdmin(printer, csvRecord, user);
-      rejectEmailOutsideSignInDomains(printer, csvRecord, user);
+      User stored = processRecord ? storedUser(user) : null;
+      rejectUserTheImporterMayNotWrite(printer, csvRecord, user, stored);
+      rejectPrivilegedFieldsFromNonAdmin(printer, csvRecord, user, stored);
+      rejectClosedTeamChangeFromNonAdmin(printer, csvRecord, user, stored);
+      rejectEmailOutsideSignInDomains(printer, csvRecord, user, stored);
       if (processRecord) {
+        keepStoredFieldsTheRowDoesNotWrite(user, stored);
         createUserEntity(printer, csvRecord, user);
+      }
+    }
+
+    // Loaded once per row with every field the checks and the carry-over below read.
+    private static User storedUser(User user) {
+      UserRepository repository = (UserRepository) Entity.getEntityRepository(USER);
+      User match = repository.findMatchForImport(user);
+      return match == null
+          ? null
+          : repository.get(null, match.getId(), repository.getFields(STORED_FIELDS), ALL, false);
+    }
+
+    /**
+     * A row updates only what it can write: a non-admin's row keeps the stored roles, as a
+     * non-admin PUT does, and no row has columns for personas or domains, so every row keeps them.
+     * ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write
+     */
+    private void keepStoredFieldsTheRowDoesNotWrite(User user, User stored) {
+      if (stored != null) {
+        if (!SubjectContext.getSubjectContext(importedBy).isAdmin()) {
+          user.setRoles(stored.getRoles());
+        }
+        user.setPersonas(stored.getPersonas());
+        user.setDefaultPersona(stored.getDefaultPersona());
+        user.setDomains(stored.getDomains());
       }
     }
 
@@ -1630,13 +1658,10 @@ public class UserRepository extends EntityRepository<User> {
      * ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write
      */
     private void rejectUserTheImporterMayNotWrite(
-        CSVPrinter printer, CSVRecord csvRecord, User user) throws IOException {
+        CSVPrinter printer, CSVRecord csvRecord, User user, User stored) throws IOException {
       if (processRecord && !SecurityUtil.sameIdentifier(importedBy, user.getName())) {
         try {
-          authorizeRow(
-              USER,
-              ((UserRepository) Entity.getEntityRepository(USER)).findMatchForImport(user),
-              user);
+          authorizeRow(USER, stored, user);
         } catch (AuthorizationException e) {
           importFailure(printer, e.getMessage(), csvRecord);
           processRecord = false;
@@ -1650,10 +1675,9 @@ public class UserRepository extends EntityRepository<User> {
      * Runs before the write, so a dry run reports the row as well.
      * ADR:2026-10-16-users-created-through-the-api-must-pass-the-sign-in-domain-rule
      */
-    private void rejectEmailOutsideSignInDomains(CSVPrinter printer, CSVRecord csvRecord, User user)
-        throws IOException {
-      if (!processRecord
-          || ((UserRepository) Entity.getEntityRepository(USER)).isUpdateForImport(user)) {
+    private void rejectEmailOutsideSignInDomains(
+        CSVPrinter printer, CSVRecord csvRecord, User user, User stored) throws IOException {
+      if (!processRecord || stored != null) {
         return;
       }
       Optional<String> rejection =
@@ -1679,16 +1703,16 @@ public class UserRepository extends EntityRepository<User> {
      * request context exists.
      */
     private void rejectPrivilegedFieldsFromNonAdmin(
-        CSVPrinter printer, CSVRecord csvRecord, User user) throws IOException {
+        CSVPrinter printer, CSVRecord csvRecord, User user, User stored) throws IOException {
       if (!processRecord || SubjectContext.getSubjectContext(importedBy).isAdmin()) {
         return;
       }
-      if (Boolean.TRUE.equals(user.getIsAdmin()) || isStoredAdmin(user)) {
+      if (Boolean.TRUE.equals(user.getIsAdmin()) || isStoredAdmin(stored)) {
         importFailure(printer, privilegedFieldRequiresAdmin(5, "isAdmin"), csvRecord);
         processRecord = false;
         return;
       }
-      if (Boolean.TRUE.equals(user.getIsBot()) || isStoredBot(user)) {
+      if (Boolean.TRUE.equals(user.getIsBot()) || isStoredBot(stored)) {
         importFailure(printer, privilegedFieldRequiresAdmin(6, "isBot"), csvRecord);
         processRecord = false;
         return;
@@ -1699,13 +1723,11 @@ public class UserRepository extends EntityRepository<User> {
       }
     }
 
-    private static boolean isStoredAdmin(User user) {
-      User stored = ((UserRepository) Entity.getEntityRepository(USER)).findMatchForImport(user);
+    private static boolean isStoredAdmin(User stored) {
       return stored != null && Boolean.TRUE.equals(stored.getIsAdmin());
     }
 
-    private static boolean isStoredBot(User user) {
-      User stored = ((UserRepository) Entity.getEntityRepository(USER)).findMatchForImport(user);
+    private static boolean isStoredBot(User stored) {
       return stored != null && Boolean.TRUE.equals(stored.getIsBot());
     }
 
@@ -1721,25 +1743,20 @@ public class UserRepository extends EntityRepository<User> {
      * as well.
      */
     private void rejectClosedTeamChangeFromNonAdmin(
-        CSVPrinter printer, CSVRecord csvRecord, User user) throws IOException {
+        CSVPrinter printer, CSVRecord csvRecord, User user, User stored) throws IOException {
       if (processRecord
           && !SubjectContext.getSubjectContext(importedBy).isAdmin()
-          && changesClosedTeamMembership(user)) {
+          && changesClosedTeamMembership(user, stored)) {
         importFailure(printer, closedTeamRequiresAdmin(6), csvRecord);
         processRecord = false;
       }
     }
 
-    private static boolean changesClosedTeamMembership(User user) {
-      UserRepository repository = (UserRepository) Entity.getEntityRepository(USER);
-      User stored = repository.findMatchForImport(user);
-      User current =
-          stored == null
-              ? null
-              : repository.get(null, stored.getId(), repository.getFields(TEAMS_FIELD), ALL, false);
+    private static boolean changesClosedTeamMembership(User user, User stored) {
       List<UUID> requestedTeamIds =
           listOrEmpty(user.getTeams()).stream().map(EntityReference::getId).toList();
-      return repository.changesClosedTeamMembership(current, requestedTeamIds);
+      return ((UserRepository) Entity.getEntityRepository(USER))
+          .changesClosedTeamMembership(stored, requestedTeamIds);
     }
 
     private static String closedTeamRequiresAdmin(int field) {

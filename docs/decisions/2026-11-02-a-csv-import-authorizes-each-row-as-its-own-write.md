@@ -1,7 +1,7 @@
 # A CSV import authorizes each row as its own write
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-02 (initial); v2 2026-11-03 (column rows as their PATCH, admin imports, parents); v3 2026-12-01 (user rows)
+- **Revisions:** v1 2026-11-02 (initial); v2 2026-11-03 (column rows as their PATCH, admin imports, parents); v3 2026-12-01 (user rows); v4 2026-12-03 (user rows keep roles and column-less fields)
 - **Deciders:** Sonika Shah
 - **Guard:** `DatabaseServiceResourceIT` (`test_recursiveImportCannotEditEntitiesOutsideCallerPermissions`,
   `test_recursiveImportByServiceOwnerCreatesAndUpdatesOwnHierarchy`,
@@ -9,7 +9,8 @@
   `test_recursiveImportCannotEditColumnsOfTableOutsideCallerPermissions`,
   `test_recursiveImportChecksChildOfNewDatabaseAgainstTheDatabaseOwners`,
   `test_recursiveImportChecksColumnRowsOfTableSharingStoredProcedureFqn`), `GlossaryResourceIT`,
-  `TeamResourceIT`, `UserResourceIT` (`test_usersImportCannotEditUsersOutsideCallerPermissions`),
+  `TeamResourceIT`, `UserResourceIT` (`test_usersImportCannotEditUsersOutsideCallerPermissions`,
+  `test_usersImportByNonAdminKeepsStoredRoles`, `test_usersImportKeepsPersonasAndDomains`),
   `TestCaseCsvDomainIsolationIT` (`test_importCsv_rowIsCheckedAgainstItsOwnTable`,
   `test_importCsv_explicitDenyOnTestCaseRefusesRowAllowedOnTable`)
 - **Related:** ADR:2026-10-09-bulk-edits-authorize-each-entity-as-its-patch,
@@ -40,7 +41,9 @@ its FQN, so an import could create or overwrite entities the importer may not wr
 - A refused row fails on its own and the rest of the import continues, in dry runs as well.
 - User rows are checked the same way, as the PUT of the user each row names: the users endpoint
   checks `EDIT_ALL` on users as a type, which a conditional grant such as `hasDomain()` passes
-  with no user to evaluate. The privileged-field and closed-team checks stay on top.
+  with no user to evaluate. The privileged-field and closed-team checks stay on top. As a non-admin
+  PUT does, a non-admin's row keeps the stored roles; every row keeps the fields the user CSV has
+  no column for (personas, default persona, domains), since a missing column is not a clear.
 
 ## Consequences
 An import can no longer write what the importer could not write over REST, including a child type
