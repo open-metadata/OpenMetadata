@@ -46,6 +46,7 @@ from metadata.profiler.processor.handle_partition import build_partition_predica
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.sampler.sampler_config import DatabaseSamplerConfig
 from metadata.sampler.sampler_interface import SamplerInterface
+from metadata.utils.auto_classification_logging import AutoClassificationStage, stage
 from metadata.utils.constants import UTF_8
 from metadata.utils.helpers import is_safe_sql_query
 from metadata.utils.logger import profiler_interface_registry_logger
@@ -344,20 +345,22 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
                 else:
                     select_columns.append(col)
 
-            # Create query with modified columns
-            sqa_sample = client.query(*select_columns).select_from(ds).limit(self.sample_limit).all()
+            # Query.all() includes lazy checkout, driver execution/fetch and ORM conversion.
+            with stage(AutoClassificationStage.SAMPLE_QUERY_AND_FETCH):
+                sqa_sample = client.query(*select_columns).select_from(ds).limit(self.sample_limit).all()
 
         # Process rows: handle array columns and truncate large text values
         # to prevent OOM in downstream processing.
-        processed_rows = []
-        for row in sqa_sample:
-            processed_row = []
-            for i, col in enumerate(sqa_columns):
-                value = row[i]
-                if has_array_columns and self._handle_array_column(col):
-                    value = self._process_array_value(value)
-                processed_row.append(self._truncate_cell(self._process_sample_value(col, value)))
-            processed_rows.append(processed_row)
+        with stage(AutoClassificationStage.SAMPLE_PREPARE):
+            processed_rows = []
+            for row in sqa_sample:
+                processed_row = []
+                for i, col in enumerate(sqa_columns):
+                    value = row[i]
+                    if has_array_columns and self._handle_array_column(col):
+                        value = self._process_array_value(value)
+                    processed_row.append(self._truncate_cell(self._process_sample_value(col, value)))
+                processed_rows.append(processed_row)
         if self.partition_details and not sqa_sample:
             self._warn_empty_partition()
         return TableData(
@@ -407,7 +410,8 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
             raise RuntimeError(f"SQL expression is not safe\n\n{self.sample_query}")
 
         with self.session_factory() as client:
-            rnd = client.execute(text(f"{self.sample_query}"))
+            with stage(AutoClassificationStage.SAMPLE_QUERY_EXECUTE):
+                rnd = client.execute(text(f"{self.sample_query}"))
             dialect = client.get_bind().dialect
         try:
             columns = [col.name for col in rnd.cursor.description]
@@ -425,16 +429,19 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
             None if column is None else self._result_processor(column, dialect, type_code)
             for column, type_code in zip(row_columns, type_codes, strict=True)
         ]
-        return TableData(
-            columns=columns,
-            rows=[
-                [
-                    self._user_query_cell(column, processor, cell)
-                    for column, processor, cell in zip(row_columns, processors, row, strict=True)
-                ]
-                for row in rnd.fetchmany(self.sample_limit)
-            ],
-        )
+        with stage(AutoClassificationStage.SAMPLE_QUERY_FETCH):
+            rows = rnd.fetchmany(self.sample_limit)
+        with stage(AutoClassificationStage.SAMPLE_PREPARE):
+            return TableData(
+                columns=columns,
+                rows=[
+                    [
+                        self._user_query_cell(column, processor, cell)
+                        for column, processor, cell in zip(row_columns, processors, row, strict=True)
+                    ]
+                    for row in rows
+                ],
+            )
 
     @staticmethod
     def _matching_column(name: str, table_columns: dict[str, Column]) -> Column | None:
