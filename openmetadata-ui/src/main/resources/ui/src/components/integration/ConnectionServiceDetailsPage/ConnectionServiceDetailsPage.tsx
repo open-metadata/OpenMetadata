@@ -104,6 +104,8 @@ import AnnouncementDrawer from '../../common/EntityPageInfos/AnnouncementDrawer/
 import HeaderBreadcrumb from '../../common/HeaderBreadcrumb/HeaderBreadcrumb.component';
 import { HeaderVersionButton } from '../../common/HeaderVersionButton/HeaderVersionButton.component';
 import Loader from '../../common/Loader/Loader';
+import TestConnection from '../../common/TestConnection/TestConnection.lazy';
+import DataModelTable from '../../Dashboard/DataModel/DataModels/DataModelsTable.lazy';
 import { useEntityExportModalProvider } from '../../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
 import EntityNameModal from '../../Modals/EntityNameModal/EntityNameModal.component';
 import { EntityName } from '../../Modals/EntityNameModal/EntityNameModal.interface';
@@ -149,11 +151,6 @@ const ServiceAgentsTab = withSuspenseFallback(
   TAB_CONTENT_FALLBACK
 );
 
-const DataModelTable = withSuspenseFallback(
-  lazy(() => import('../../Dashboard/DataModel/DataModels/DataModelsTable')),
-  TAB_CONTENT_FALLBACK
-);
-
 const ServiceFilesTab = withSuspenseFallback(
   lazy(() =>
     import('./ServiceDriveAssetTabs').then((module) => ({
@@ -170,10 +167,6 @@ const ServiceSpreadsheetsTab = withSuspenseFallback(
     }))
   ),
   TAB_CONTENT_FALLBACK
-);
-
-const TestConnection = withSuspenseFallback(
-  lazy(() => import('../../common/TestConnection/TestConnection'))
 );
 
 interface DetailsTab {

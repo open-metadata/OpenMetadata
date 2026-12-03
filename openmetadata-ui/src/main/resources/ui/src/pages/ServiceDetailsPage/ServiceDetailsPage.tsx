@@ -39,6 +39,8 @@ import withSuspenseFallback, {
 import AirflowMessageBanner from '../../components/common/AirflowMessageBanner/AirflowMessageBanner';
 import { PagingHandlerParams } from '../../components/common/NextPrevious/NextPrevious.interface';
 import TabsLabel from '../../components/common/TabsLabel/TabsLabel.component';
+import TestConnection from '../../components/common/TestConnection/TestConnection.lazy';
+import DataModelTable from '../../components/Dashboard/DataModel/DataModels/DataModelsTable.lazy';
 import { DataAssetsHeader } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.component';
 import { DataAssetWithDomains } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.interface';
 import EntityDetailsPageSkeleton from '../../components/Entity/EntityDetailsPageSkeleton/EntityDetailsPageSkeleton';
@@ -190,14 +192,6 @@ const ServiceMainTabContent = withSuspenseFallback(
   TAB_CONTENT_FALLBACK
 );
 
-const DataModelTable = withSuspenseFallback(
-  lazy(
-    () =>
-      import('../../components/Dashboard/DataModel/DataModels/DataModelsTable')
-  ),
-  TAB_CONTENT_FALLBACK
-);
-
 const FilesTable = withSuspenseFallback(
   lazy(
     () => import('../../components/DriveService/File/FilesTable/FilesTable')
@@ -221,10 +215,6 @@ const Ingestion = withSuspenseFallback(
       import('../../components/Settings/Services/Ingestion/Ingestion.component')
   ),
   TAB_CONTENT_FALLBACK
-);
-
-const TestConnection = withSuspenseFallback(
-  lazy(() => import('../../components/common/TestConnection/TestConnection'))
 );
 
 const CUSTOM_SERVICE_TYPES = new Set<string>([
