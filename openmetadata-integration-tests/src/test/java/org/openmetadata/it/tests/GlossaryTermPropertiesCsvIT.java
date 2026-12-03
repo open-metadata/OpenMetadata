@@ -279,6 +279,32 @@ class GlossaryTermPropertiesCsvIT {
   }
 
   @Test
+  void aRowMayReferenceATermAnEarlierRowOfTheSameFileCreates(TestNamespace ns) {
+    Glossary glossary =
+        glossary(
+            ns,
+            "csvearly",
+            property("related", GlossaryTermPropertyDatatype.ENTITY_REFERENCE)
+                .withEntityTypes(new LinkedHashSet<>(Set.of(Entity.GLOSSARY_TERM))));
+    String earlier = glossary.getName() + ".Early";
+    String csv =
+        withNewRow(glossary, newRow(glossary, "Early", ""))
+            .stripTrailing()
+            .concat("\n")
+            .concat(newRow(glossary, "Late", "related:glossaryTerm:" + earlier))
+            .concat("\n");
+
+    for (boolean dryRun : List.of(true, false)) {
+      String result = importOf(admin, glossary, csv, dryRun);
+      assertFalse(result.contains("failure"), result);
+    }
+    GlossaryTerm early = admin.glossaryTerms().getByName(earlier, "");
+    GlossaryTerm late =
+        admin.glossaryTerms().getByName(glossary.getName() + ".Late", "propertyValues");
+    assertEquals(List.of(early.getId().toString()), late.getPropertyValues().get("related"));
+  }
+
+  @Test
   void aDenyOfEditPropertyValuesBlocksTheRowThatChangesValuesOnly(TestNamespace ns) {
     Glossary glossary = glossary(ns, "csvdeny", region());
     GlossaryTerm term = term(glossary, null, "Guarded", null, Map.of("region", List.of("EU")));
