@@ -1314,7 +1314,7 @@ class IngestionPipelineRepositoryTest {
         null, pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
 
     ArgumentCaptor<PipelineStatus> written = ArgumentCaptor.forClass(PipelineStatus.class);
-    verify(killRepository).updatePipelineStatusByRunId(eq(KILLED_PIPELINE_FQN), written.capture());
+    verify(killRepository).addPipelineStatus(any(), eq(KILLED_PIPELINE_FQN), written.capture());
     assertEquals("killed-run", written.getValue().getRunId());
     assertEquals(PipelineStatusType.FAILED, written.getValue().getPipelineState());
     assertNotNull(written.getValue().getEndDate());
