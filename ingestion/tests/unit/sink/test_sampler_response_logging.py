@@ -53,6 +53,6 @@ def test_catalog_sample_and_tag_markers_preserve_results_and_errors(caplog, erro
         else:
             assert sink.write_sampler_response(record).right is entity
     emitted = [r.getMessage() for r in caplog.records if r.getMessage().startswith("auto_classification.stage")]
-    stages = [message.split(" stage=", 1)[1].split()[0] for message in emitted]
+    stages = [message.split()[3].removeprefix("stage=") for message in emitted]
     assert stages == ["catalog_sample_write", "catalog_sample_write", "catalog_tag_write", "catalog_tag_write"]
     assert all("private" not in message and "PII.Email" not in message for message in emitted)

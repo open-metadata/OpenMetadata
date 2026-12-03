@@ -127,7 +127,7 @@ def test_workflow_stage_logging_follows_actual_debug_config_and_scope(caplog, le
             workflow.execute_internal()
             assert len(workflow.steps[-1].received) == 2
             emitted = [r.getMessage() for r in caplog.records if r.getMessage().startswith("auto_classification.stage")]
-            stages = [message.split(" stage=", 1)[1].split()[0] for message in emitted]
+            stages = [message.split()[3].removeprefix("stage=") for message in emitted]
             expected = ["source_connection", "source_connection", "classifier_setup", "classifier_setup"] + [
                 "asset_classification"
             ] * 4

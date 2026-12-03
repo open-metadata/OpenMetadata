@@ -12,6 +12,7 @@
 
 These records are a short-term measure for auto-classification. The intent is to
 replace them with structured stage logging shared across ingestion workflows.
+See ADR:2026-12-03-auto-classification-stage-markers for the payload and timing contract.
 """
 
 import logging
@@ -36,7 +37,7 @@ class AutoClassificationStage(str, Enum):
     SAMPLE_FETCH = "sample_fetch"
     SAMPLE_QUERY_AND_FETCH = "sample_query_and_fetch"
     SAMPLE_QUERY_EXECUTE = "sample_query_execute"
-    SAMPLE_FETCH_PREPARE = "sample_fetch_prepare"
+    SAMPLE_QUERY_FETCH = "sample_query_fetch"
     SAMPLE_PREPARE = "sample_prepare"
     ASSET_CLASSIFICATION = "asset_classification"
     CATALOG_SAMPLE_WRITE = "catalog_sample_write"
@@ -58,6 +59,7 @@ def stage(name: AutoClassificationStage) -> Iterator[None]:
     if not _enabled.get() or not logger.isEnabledFor(logging.DEBUG):
         yield
         return
+    started = None
     try:
         operation_id = uuid4().hex
         logger.debug(
@@ -68,6 +70,8 @@ def stage(name: AutoClassificationStage) -> Iterator[None]:
         )
         started = monotonic_ns()
     except Exception:
+        pass
+    if started is None:
         yield
         return
     try:

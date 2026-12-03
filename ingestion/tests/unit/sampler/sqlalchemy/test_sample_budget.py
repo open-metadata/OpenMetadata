@@ -165,9 +165,16 @@ def test_sql_sampling_stages_preserve_the_real_sqlite_results(make_sampler, capl
         result = sampler.generate_sample_data()
     assert len(result.rows) == 2
     emitted = [r.getMessage() for r in caplog.records if r.getMessage().startswith("auto_classification.stage")]
-    stages = [message.split(" stage=", 1)[1].split()[0] for message in emitted]
+    stages = [message.split()[3].removeprefix("stage=") for message in emitted]
     expected = (
-        ["sample_query_execute", "sample_query_execute", "sample_fetch_prepare", "sample_fetch_prepare"]
+        [
+            "sample_query_execute",
+            "sample_query_execute",
+            "sample_query_fetch",
+            "sample_query_fetch",
+            "sample_prepare",
+            "sample_prepare",
+        ]
         if sample_query
         else ["sample_query_and_fetch", "sample_query_and_fetch", "sample_prepare", "sample_prepare"]
     )

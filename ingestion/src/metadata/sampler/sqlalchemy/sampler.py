@@ -429,7 +429,9 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
             None if column is None else self._result_processor(column, dialect, type_code)
             for column, type_code in zip(row_columns, type_codes, strict=True)
         ]
-        with stage(AutoClassificationStage.SAMPLE_FETCH_PREPARE):
+        with stage(AutoClassificationStage.SAMPLE_QUERY_FETCH):
+            rows = rnd.fetchmany(self.sample_limit)
+        with stage(AutoClassificationStage.SAMPLE_PREPARE):
             return TableData(
                 columns=columns,
                 rows=[
@@ -437,7 +439,7 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
                         self._user_query_cell(column, processor, cell)
                         for column, processor, cell in zip(row_columns, processors, row, strict=True)
                     ]
-                    for row in rnd.fetchmany(self.sample_limit)
+                    for row in rows
                 ],
             )
 

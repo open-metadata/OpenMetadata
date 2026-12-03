@@ -136,7 +136,8 @@ def test_opt_in_does_not_leak_into_another_thread(caplog):
     assert all("catalog_list" not in record for record in stage_records(caplog))
 
 
-def test_logging_failure_preserves_work_and_original_exception(monkeypatch, caplog):
+@pytest.mark.parametrize("error_type", [ValueError, KeyboardInterrupt])
+def test_logging_failure_preserves_work_and_original_exception(monkeypatch, caplog, error_type):
     def fail(*args, **kwargs):
         raise RuntimeError("observer failure")
 
@@ -145,10 +146,12 @@ def test_logging_failure_preserves_work_and_original_exception(monkeypatch, capl
         with stage(AutoClassificationStage.SAMPLE_FETCH):
             result = 42
         assert result == 42
-        error = ValueError("original failure")
-        with pytest.raises(ValueError) as raised, stage(AutoClassificationStage.SAMPLE_FETCH):
+        error = error_type("original failure")
+        with pytest.raises(error_type) as raised, stage(AutoClassificationStage.SAMPLE_FETCH):
             raise error
         assert raised.value is error
+        assert raised.value.__context__ is None
+        assert raised.value.__cause__ is None
 
 
 @pytest.mark.parametrize("enabled", [False, True])
