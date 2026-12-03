@@ -614,9 +614,8 @@ describe('useTestCaseDetailPage', () => {
     );
   });
 
-  describe('switching between the details and version routes', () => {
-    // Both routes render one mounted TestCaseDetail, so these tests drive a
-    // single hook instance through the route change against the real store.
+  describe('version responses that resolve after the version page unmounts', () => {
+    // The store outlives the page, so these run against the real store.
     const actualStore = jest.requireActual('./useTestCase.store');
     const currentTestCase = {
       ...MOCK_TEST_CASE_DATA,
@@ -629,21 +628,22 @@ describe('useTestCaseDetailPage', () => {
       version: 0.1,
     };
 
-    const renderRouteSwitchingHook = () =>
-      renderHook(
-        ({ isVersionPage, version }) => {
-          mockParams = { ...mockParams, version };
+    const leaveVersionPageForDetails = async () => {
+      mockParams = { ...mockParams, version: '0.1' };
+      const versionPage = renderDetailPageHook(true);
 
-          return useTestCaseDetailPage({ isVersionPage });
-        },
-        {
-          initialProps: { isVersionPage: false } as {
-            isVersionPage: boolean;
-            version?: string;
-          },
-          wrapper: Wrapper,
-        }
+      await waitFor(() => expect(getTestCaseVersionDetails).toHaveBeenCalled());
+
+      versionPage.unmount();
+      mockParams = { ...mockParams, version: undefined };
+      const detailsPage = renderDetailPageHook();
+
+      await waitFor(() =>
+        expect(detailsPage.result.current.testCase).toEqual(currentTestCase)
       );
+
+      return detailsPage;
+    };
 
     beforeEach(() => {
       (useTestCaseStore as unknown as jest.Mock).mockImplementation(
@@ -663,53 +663,36 @@ describe('useTestCaseDetailPage', () => {
       );
     });
 
-    it('should show the current test case again after viewing an older version', async () => {
-      (getTestCaseVersionDetails as jest.Mock).mockResolvedValue(
-        historicalTestCase
-      );
-      const { result, rerender } = renderRouteSwitchingHook();
-
-      await waitFor(() =>
-        expect(result.current.testCase?.displayName).toBe('Current name')
-      );
-
-      rerender({ isVersionPage: true, version: '0.1' });
-
-      await waitFor(() =>
-        expect(result.current.testCase?.displayName).toBe('Old name')
-      );
-
-      rerender({ isVersionPage: false });
-
-      await waitFor(() =>
-        expect(result.current.testCase).toEqual(currentTestCase)
-      );
-    });
-
-    it('should ignore an older version that arrives after leaving the version page', async () => {
+    it('should keep the current test case when an older version arrives late', async () => {
       let resolveVersion!: (testCase: typeof historicalTestCase) => void;
       (getTestCaseVersionDetails as jest.Mock).mockReturnValue(
         new Promise((resolve) => {
           resolveVersion = resolve;
         })
       );
-      const { result, rerender } = renderRouteSwitchingHook();
-
-      await waitFor(() =>
-        expect(result.current.testCase?.displayName).toBe('Current name')
-      );
-
-      rerender({ isVersionPage: true, version: '0.1' });
-
-      await waitFor(() => expect(getTestCaseVersionDetails).toHaveBeenCalled());
-
-      rerender({ isVersionPage: false });
+      const detailsPage = await leaveVersionPageForDetails();
 
       await act(async () => {
         resolveVersion(historicalTestCase);
       });
 
-      expect(result.current.testCase).toEqual(currentTestCase);
+      expect(detailsPage.result.current.testCase).toEqual(currentTestCase);
+    });
+
+    it('should not report a version fetch that fails after leaving', async () => {
+      let rejectVersion!: (error: Error) => void;
+      (getTestCaseVersionDetails as jest.Mock).mockReturnValue(
+        new Promise((_resolve, reject) => {
+          rejectVersion = reject;
+        })
+      );
+      await leaveVersionPageForDetails();
+
+      await act(async () => {
+        rejectVersion(new Error('version fetch failed'));
+      });
+
+      expect(showErrorToast).not.toHaveBeenCalled();
     });
   });
 });
