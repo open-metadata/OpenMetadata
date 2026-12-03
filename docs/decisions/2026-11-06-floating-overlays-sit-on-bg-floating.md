@@ -1,7 +1,7 @@
 # Floating overlays sit on bg-floating with a visible overlay shadow; modals and drawers keep bg-overlay-surface
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-06 (initial) · v2 2026-12-03 (`ContextCard` draws its own surface on `bg-surface` and fixes its slot limits; `HoverCard` gains `unstyled`)
+- **Revisions:** v1 2026-11-06 (initial) · v2 2026-12-03 (`ContextCard` draws its own surface on `bg-surface`, fixes its slot limits and is a static preview; `HoverCard` gains `unstyled`)
 - **Deciders:** Harshit Shah, design review
 - **Guard:** `theme-contract.test.js`, `popover.test.tsx`, `dropdown.theme.test.tsx`, `field-doc-popover.test.tsx`, `hover-card.test.tsx`, `context-card.test.tsx`; reviewer
 - **Related:** open-metadata/openmetadata-collate#7322, ADR:2026-10-12-dark-mode-targets-ai-mode-core-surfaces-only, ADR:2026-11-05-nested-cards-sit-one-step-off-their-panel
@@ -71,9 +71,15 @@ against the card colour, not against `bg-floating`.
   failed fact shows `--`, never 0), 2 relationship rows (empty rows are hidden first; the owner row
   of a data asset stays and shows `—`), 2 chips per row and then `+N`, 3 owner avatars and then
   `+N`, and a path of up to 3 segments (deeper paths keep the first and the last two, with `…`
-  carrying the full path). Times are relative under 7 days and a date after that, with the exact
-  time on hover. The constants live in `context-card.utils.ts`; `context-card.test.tsx` and
-  `context-card.utils.test.ts` pin each one.
+  between them). Times are relative under 7 days and a date after that. The constants live in
+  `context-card.utils.ts`; `context-card.test.tsx` and `context-card.utils.test.ts` pin each one.
+- **The card is a static preview.** It already sits in a hover card, so nothing inside it opens
+  another overlay or navigates: no tooltips (a cut title, path or pill value ends in an ellipsis;
+  `14.2K`, `--` and "40 min ago" show no exact value on hover), no owner hover card, profile link
+  or `+N` list (`Owner interactive={false}`), and no links on chips. Its only controls are
+  **View more**, shown when the description is clamped and leading to the entity page, and the
+  pager's arrows. The full path and a failed fact's reason stay as screen-reader text.
+  `context-card.test.tsx` ("ContextCard is static") fails if anything else becomes focusable.
 
 The gradient reads the `--tw-color-utility-*` and `--tw-background-color-surface` variables, the
 ones the colour utilities compile to. The raw `--color-*` theme variables resolve to nothing in

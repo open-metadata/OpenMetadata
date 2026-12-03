@@ -15,6 +15,10 @@ import { useState } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Table } from '../../../icons';
+import {
+  setOwnerHrefResolver,
+  setOwnerRenderer,
+} from '../owner/owner-renderer';
 import { ContextCard } from './context-card';
 import type {
   ContextCardFamily,
@@ -200,7 +204,7 @@ describe('ContextCard.Status', () => {
 });
 
 describe('ContextCard.Header', () => {
-  it('shows the title on one line with the full name on hover', () => {
+  it('shows the title on one line, ellipsized, with no tooltip', () => {
     render(
       <ContextCard.Header
         icon={Table}
@@ -212,7 +216,7 @@ describe('ContextCard.Header', () => {
     );
 
     expect(title).toHaveClass('tw:truncate');
-    expect(title.closest('button')).not.toBeNull();
+    expect(title.closest('button')).toBeNull();
   });
 
   it('shows a path of up to three segments in full', () => {
@@ -336,7 +340,7 @@ describe('ContextCard.Pills', () => {
     ).toEqual(['A:a', 'B:b', 'C:c', 'D:d']);
   });
 
-  it('compacts numbers, keeping the exact value for hover', () => {
+  it('compacts numbers, with no tooltip', () => {
     render(
       <ContextCard.Pills
         pills={[
@@ -353,8 +357,8 @@ describe('ContextCard.Pills', () => {
         maximumFractionDigits: 1,
       }).format(1240)
     );
-    expect(rows.closest('button')).not.toBeNull();
-    expect(pillValue('Columns').closest('button')).toBeNull();
+    expect(rows.closest('button')).toBeNull();
+    expect(pillValue('Columns')).toHaveTextContent('12');
   });
 
   it('caps a pill at 200 px and ellipsizes a long value', () => {
@@ -547,6 +551,86 @@ describe('ContextCard.Pager', () => {
 });
 
 // One test per example on the design's edge-case board.
+// The card is a read-only preview inside a hover card: nothing in it may open
+// another popover or tooltip. View more (a clamped description) and the pager
+// are its only controls.
+describe('ContextCard is static', () => {
+  beforeEach(() => {
+    // As the app registers them: every owner gets a profile link and its own
+    // hover card everywhere else.
+    setOwnerHrefResolver((owner) => `/users/${owner.name}`);
+    setOwnerRenderer((owner, chip) => (
+      <span data-testid={`owner-hover-card-${owner.id}`}>{chip}</span>
+    ));
+  });
+
+  afterEach(() => {
+    setOwnerHrefResolver(undefined);
+    setOwnerRenderer(undefined);
+  });
+
+  const interactiveElements = () =>
+    Array.from(
+      screen
+        .getByTestId('context-card')
+        .querySelectorAll('a, button, [tabindex]:not([tabindex="-1"])')
+    ).map((element) => element.getAttribute('data-testid'));
+
+  it.each([1, 6])(
+    'with %i owner(s), owners carry no link, hover card or +N list',
+    (count) => {
+      render(
+        <ContextCard family="data">
+          <ContextCard.Rows rows={[ownerRow(count)]} />
+        </ContextCard>
+      );
+
+      expect(screen.queryByTestId(/^owner-hover-card-/)).toBeNull();
+      expect(interactiveElements()).toEqual([]);
+    }
+  );
+
+  it('leaves View more and the pager as its only controls', () => {
+    mockClamped(true);
+    render(
+      <ContextCard family="quality" tone="error">
+        <ContextCard.Pager page={1} total={2} onPageChange={vi.fn()} />
+        <ContextCard.Header
+          icon={Table}
+          path={['a', 'b', 'c', 'd', 'e']}
+          title={'a_very_long_title_'.repeat(6)}
+          typeLabel="Table"
+        />
+        <ContextCard.Description text="Long text" viewMoreHref="/table/t" />
+        <ContextCard.Pills
+          pills={[
+            { label: 'Rows', value: 1_250_000 },
+            { label: 'Prefix', value: 's3://company-lake-prod/raw/events/' },
+            { label: 'Last run', unavailableReason: 'Request failed' },
+          ]}
+        />
+        <ContextCard.Rows
+          rows={[
+            ownerRow(6),
+            {
+              kind: 'chips',
+              id: 'tags',
+              label: 'Tags',
+              chips: chips(['A', 'B', 'C', 'D']),
+            },
+          ]}
+        />
+      </ContextCard>
+    );
+
+    expect(interactiveElements()).toEqual([
+      'context-card-pager-previous',
+      'context-card-pager-next',
+      'context-card-view-more',
+    ]);
+  });
+});
+
 describe('ContextCard edge cases', () => {
   const tableCard = (children: ReactNode) =>
     render(
@@ -613,13 +697,18 @@ describe('ContextCard edge cases', () => {
         />
       </ContextCard>
     );
-    const path = screen.getByTestId('context-card-path');
+    const collapsed = screen.getByTestId('context-card-path-collapsed');
+    const shown = Array.from(
+      screen.getByTestId('context-card-path').querySelectorAll('.tw\\:max-w-30')
+    ).map((segment) => segment.textContent);
 
-    expect(path).toHaveTextContent('snowflake_prod…dim_address_cleanaddress');
-    expect(path).not.toHaveTextContent('shopify');
-    expect(
-      screen.getByTestId('context-card-path-collapsed').closest('button')
-    ).not.toBeNull();
+    expect(shown).toEqual(['snowflake_prod', 'dim_address_clean', 'address']);
+    expect(collapsed.querySelector('[aria-hidden]')).toHaveTextContent('…');
+    // No tooltip: the full path is there for screen readers only.
+    expect(collapsed.querySelector('.tw\\:sr-only')).toHaveTextContent(
+      'snowflake_prod / ecommerce_db / shopify / dim_address_clean / address'
+    );
+    expect(collapsed.closest('button')).toBeNull();
   });
 
   it('no owner: the owner row stays with a dash', () => {
@@ -697,7 +786,7 @@ describe('ContextCard edge cases', () => {
     );
   });
 
-  it('unavailable: a failed fact shows --, never 0, with the reason on hover', () => {
+  it('unavailable: a failed fact shows --, never 0, with the reason for screen readers', () => {
     tableCard(
       <ContextCard.Pills
         pills={[
@@ -717,7 +806,10 @@ describe('ContextCard edge cases', () => {
     expect(pillValue('Rows')).toHaveTextContent('--');
     expect(pillValue('Rows')).not.toHaveTextContent('0');
     expect(pillValue('Last profiled')).toHaveTextContent('--');
-    expect(pillValue('Rows').closest('button')).not.toBeNull();
+    expect(pillValue('Rows').closest('button')).toBeNull();
+    expect(pillValue('Rows').querySelector('.tw\\:sr-only')).toHaveTextContent(
+      'Profiler request failed'
+    );
   });
 
   it('no access: name, type and path, then the no-access message', () => {

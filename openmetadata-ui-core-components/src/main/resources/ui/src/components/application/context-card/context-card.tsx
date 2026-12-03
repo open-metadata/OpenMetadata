@@ -191,7 +191,7 @@ const StatusTime = ({ time }: { time: ContextCardStatusProps['time'] }) => {
       align="center"
       className="tw:shrink-0 tw:gap-1.25 tw:text-fg-quaternary">
       <Clock aria-hidden size={12} />
-      <Typography color="secondary" size="text-xs" tooltip={formatted.exact}>
+      <Typography color="secondary" size="text-xs">
         <time dateTime={new Date(time as Date).toISOString()}>
           {formatted.text}
         </time>
@@ -286,9 +286,9 @@ const PathSegment = ({
       className="tw:shrink-0"
       color="secondary"
       data-testid="context-card-path-collapsed"
-      size="text-xs"
-      tooltip={item.label}>
-      …
+      size="text-xs">
+      <span aria-hidden>…</span>
+      <span className="tw:sr-only">{item.label}</span>
     </Typography>
   ) : (
     <Typography
@@ -315,7 +315,7 @@ const ContextCardHeader = ({
         <Typography
           className="tw:min-w-0"
           data-testid="context-card-title"
-          ellipsis={{ rows: 1, tooltip: true }}
+          ellipsis={{ rows: 1 }}
           size="text-lg"
           weight="semibold">
           {title}
@@ -414,9 +414,11 @@ const PillValue = ({ pill }: { pill: ContextCardPill }) => {
         data-testid="context-card-pill-value"
         ellipsis={{ rows: 1 }}
         size="text-xs"
-        tooltip={pill.unavailableReason}
         weight="semibold">
         {UNAVAILABLE_VALUE}
+        {pill.unavailableReason && (
+          <span className="tw:sr-only">{pill.unavailableReason}</span>
+        )}
       </Typography>
     );
   } else if (typeof pill.value === 'number') {
@@ -428,9 +430,6 @@ const PillValue = ({ pill }: { pill: ContextCardPill }) => {
         data-testid="context-card-pill-value"
         ellipsis={{ rows: 1 }}
         size="text-xs"
-        tooltip={
-          formatted.text === formatted.exact ? undefined : formatted.exact
-        }
         weight="semibold">
         {formatted.text}
       </Typography>
@@ -441,7 +440,7 @@ const PillValue = ({ pill }: { pill: ContextCardPill }) => {
         className={valueClassName}
         color={color}
         data-testid="context-card-pill-value"
-        ellipsis={{ rows: 1, tooltip: true }}
+        ellipsis={{ rows: 1 }}
         size="text-xs"
         weight="semibold">
         {pill.value}
@@ -501,6 +500,7 @@ const RowValue = ({ row }: { row: ContextCardRow }) => {
     value = (
       <Owner
         avatarSize={24}
+        interactive={false}
         isCompactView={false}
         maxVisibleOwners={3}
         owners={row.people}
@@ -520,7 +520,6 @@ const RowValue = ({ row }: { row: ContextCardRow }) => {
             color="gray"
             data-testid="context-card-chips-more"
             size="sm"
-            tooltip={hidden.map((chip) => chip.name).join(', ')}
             type="color">
             +{hidden.length}
           </Badge>
@@ -601,12 +600,12 @@ const ContextCardPager = ({
       </Typography>
       <Box align="center" className="tw:shrink-0 tw:gap-0.5">
         <ButtonUtility
+          aria-label={t('label.previous')}
           color="tertiary"
           data-testid="context-card-pager-previous"
           icon={ChevronLeft}
           isDisabled={page <= 1}
           size="sm"
-          tooltip={t('label.previous')}
           onPress={() => onPageChange(page - 1)}
         />
         <Typography
@@ -618,12 +617,12 @@ const ContextCardPager = ({
           {page} / {total}
         </Typography>
         <ButtonUtility
+          aria-label={t('label.next')}
           color="tertiary"
           data-testid="context-card-pager-next"
           icon={ChevronRight}
           isDisabled={page >= total}
           size="sm"
-          tooltip={t('label.next')}
           onPress={() => onPageChange(page + 1)}
         />
       </Box>
