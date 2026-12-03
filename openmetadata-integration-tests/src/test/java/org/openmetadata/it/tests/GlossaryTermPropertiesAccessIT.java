@@ -245,15 +245,36 @@ class GlossaryTermPropertiesAccessIT {
   }
 
   @Test
-  void aUserWithNoGrantAndADefaultDataStewardCannotPatchEitherField(TestNamespace ns) {
+  void aUserWithNoGrantCannotPatchEitherField(TestNamespace ns) {
     Fixture fixture = fixture(ns, glossary(ns, "denied", null));
-    for (OpenMetadataClient client :
-        List.of(userClient(ns, "plain", null), userClient(ns, "steward", "DataSteward"))) {
-      assertThrows(
-          ForbiddenException.class, () -> patch(client, fixture.phone(), SCOPE_VALUE_PATCH));
-      assertThrows(
-          ForbiddenException.class, () -> patch(client, fixture.customer(), NEW_DEFINITION_PATCH));
-    }
+    OpenMetadataClient plain = userClient(ns, "plain", null);
+
+    assertThrows(ForbiddenException.class, () -> patch(plain, fixture.phone(), SCOPE_VALUE_PATCH));
+    assertThrows(
+        ForbiddenException.class, () -> patch(plain, fixture.customer(), NEW_DEFINITION_PATCH));
+  }
+
+  @Test
+  void aDefaultDataStewardEditsValuesButCannotDefineProperties(TestNamespace ns) {
+    Fixture fixture = fixture(ns, glossary(ns, "steward", null));
+    OpenMetadataClient steward = userClient(ns, "steward", "DataSteward");
+
+    patch(steward, fixture.phone(), SCOPE_VALUE_PATCH);
+
+    assertEquals(
+        List.of("GDPR"), withStored(fixture.phone()).getPropertyValues().get("regulatoryScope"));
+    assertThrows(
+        ForbiddenException.class, () -> patch(steward, fixture.customer(), NEW_DEFINITION_PATCH));
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            patch(
+                steward,
+                fixture.customer(),
+                op("replace", "/propertyDefinitions/0/displayName", "\"Scope\"")));
+    assertThrows(
+        ForbiddenException.class,
+        () -> patch(steward, fixture.customer(), removeOp("/propertyDefinitions/1")));
   }
 
   @Test
