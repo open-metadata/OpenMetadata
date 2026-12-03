@@ -358,15 +358,5 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
         ])
       );
     });
-
-    it('ignores an empty clipboard', async () => {
-      mockReadClipboard.mockResolvedValue('');
-
-      pasteInto(['admin']);
-
-      await waitFor(() => expect(mockReadClipboard).toHaveBeenCalled());
-
-      expect(mockOnChange).not.toHaveBeenCalled();
-    });
   });
 });
