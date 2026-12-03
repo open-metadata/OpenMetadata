@@ -104,7 +104,7 @@ import {
 } from '../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
-import { PERMISSION_POLICY } from '../../utils/permissionPolicy';
+import { allowsConditionalAtResourceLevel } from '../../utils/permissionPolicy';
 import {
   DEFAULT_ENTITY_PERMISSION,
   getOperationPermissions,
@@ -153,12 +153,10 @@ const useTableQueryCount = (tableId: string, canListQueries: boolean) =>
     enabled: Boolean(tableId) && canListQueries,
   });
 
-// The Queries tab shows only with Query view access that is allow or, per
-// PERMISSION_POLICY.tableQueriesTabConditionalAllow, conditionalAllow.
 const fetchQueryResourcePermission = async () =>
   getOperationPermissions(
     await getResourcePermission(ResourceEntity.QUERY),
-    PERMISSION_POLICY.tableQueriesTabConditionalAllow === 'attempt'
+    allowsConditionalAtResourceLevel
   );
 
 const TableDetailsPageV1: React.FC = () => {

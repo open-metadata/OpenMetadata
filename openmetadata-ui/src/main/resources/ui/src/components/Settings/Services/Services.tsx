@@ -42,6 +42,7 @@ import { OPEN_METADATA } from '../../../constants/Services.constant';
 import { TABLE_COLUMNS_KEYS } from '../../../constants/TableKeys.constants';
 import { useAirflowStatus } from '../../../context/AirflowStatusProvider/AirflowStatusProvider';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
+import { ClientErrors } from '../../../enums/Axios.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { Include } from '../../../generated/type/include';
@@ -76,6 +77,7 @@ import {
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { DomainFilterChip } from '../../common/DomainFilterChip/DomainFilterChip.component';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
+import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
 import { ListView } from '../../common/ListView/ListView.component';
 import { ListViewOptions } from '../../common/ListView/ListView.interface';
 import { PagingHandlerParams } from '../../common/NextPrevious/NextPrevious.interface';
@@ -101,6 +103,8 @@ const Services = ({ serviceName }: ServicesProps) => {
   }, [navigate, serviceName]);
 
   const [isLoading, setIsLoading] = useState(true);
+  // The backend decides access: the list call returns the rows the caller may read, or 403.
+  const [isForbidden, setIsForbidden] = useState(false);
   const latestServiceRequest = useRef(0);
   const [serviceDetails, setServiceDetails] = useState<ServicesType[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -230,6 +234,7 @@ const Services = ({ serviceName }: ServicesProps) => {
         }
 
         handlePagingChange(servicePaging);
+        setIsForbidden(false);
         setServiceDetails(
           serviceName === ServiceCategory.METADATA_SERVICES
             ? services.filter(
@@ -241,6 +246,9 @@ const Services = ({ serviceName }: ServicesProps) => {
         if (requestId !== latestServiceRequest.current) {
           return;
         }
+        setIsForbidden(
+          (error as AxiosError)?.response?.status === ClientErrors.FORBIDDEN
+        );
         setServiceDetails([]);
         handlePagingChange(pagingObject);
         showErrorToast(
@@ -611,6 +619,19 @@ const Services = ({ serviceName }: ServicesProps) => {
     }
     setServiceTypeFilter(nextServiceTypeFilter);
   };
+
+  if (isForbidden) {
+    return (
+      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+        <PermissionPlaceholder
+          data-testid="permission-error-placeholder"
+          permissionValue={t('label.view-entity', {
+            entity: startCase(serviceName),
+          })}
+        />
+      </div>
+    );
+  }
 
   return (
     <Grid

@@ -918,18 +918,23 @@ describe('TestDetailsPageV1 component', () => {
       );
     });
 
-    it('should show the Queries tab when Query view access is conditional', async () => {
-      setQueryResourceAccess({ ViewBasic: Access.ConditionalAllow });
-      (getQueriesList as jest.Mock).mockResolvedValue({ paging: { total: 3 } });
+    it.each([Access.ConditionalAllow, Access.ConditionalDeny])(
+      'should show the Queries tab when Query view access is %s',
+      async (access) => {
+        setQueryResourceAccess({ ViewBasic: access });
+        (getQueriesList as jest.Mock).mockResolvedValue({
+          paging: { total: 3 },
+        });
 
-      await renderOnSchemaTab();
+        await renderOnSchemaTab();
 
-      await waitFor(() =>
-        expect(getLatestQueriesTabProps()).toEqual(
-          expect.objectContaining({ count: 3, isLoading: false })
-        )
-      );
-    });
+        await waitFor(() =>
+          expect(getLatestQueriesTabProps()).toEqual(
+            expect.objectContaining({ count: 3, isLoading: false })
+          )
+        );
+      }
+    );
 
     it('should keep the Queries tab but skip the count without table ViewQueries', async () => {
       (getQueriesList as jest.Mock).mockResolvedValue({ paging: { total: 7 } });
