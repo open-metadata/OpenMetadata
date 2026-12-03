@@ -259,7 +259,7 @@ public class DomainReassignmentAuthorizationIT {
 
     clientFor(owner)
         .getHttpClient()
-        .execute(HttpMethod.PUT, "/v1/tables", tableIn(schema, table, domain), Table.class);
+        .execute(HttpMethod.PUT, "/v1/tables", tableIn(table, domain), Table.class);
 
     assertEquals(domain.getId(), domainOf(table));
   }
@@ -351,8 +351,7 @@ public class DomainReassignmentAuthorizationIT {
         BulkApi.upsert(
             Entity.TABLE + "s",
             List.of(
-                tableIn(schema, movable, scoped.heldSubDomain()),
-                tableIn(schema, unmovable, scoped.otherDomain())),
+                tableIn(movable, scoped.heldSubDomain()), tableIn(unmovable, scoped.otherDomain())),
             false,
             tokenFor(scoped.user()));
 
@@ -370,12 +369,21 @@ public class DomainReassignmentAuthorizationIT {
     Table unheld = createTableInheritingDomain(ns, scoped.otherDomain());
 
     BulkOperationResult result =
-        bulkPutAs(scoped.user(), renamed(held, null), renamed(unheld, null));
+        BulkApi.upsert(
+            Entity.TABLE + "s",
+            List.of(
+                tableIn(held, null).withDisplayName(RENAMED),
+                tableIn(unheld, null).withDisplayName(RENAMED)),
+            false,
+            tokenFor(scoped.user()));
 
     assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus(), JsonUtils.pojoToJson(result));
-    assertForbiddenRow(result);
-    assertEquals(RENAMED, displayNameOf(held));
-    assertEquals(unheld.getDisplayName(), displayNameOf(unheld));
+    assertEquals(403, result.getFailedRequest().getFirst().getStatus());
+    assertEquals(
+        RENAMED, SdkClients.adminClient().tables().get(held.getId().toString()).getDisplayName());
+    assertEquals(
+        unheld.getDisplayName(),
+        SdkClients.adminClient().tables().get(unheld.getId().toString()).getDisplayName());
     assertInheritsDomain(held, scoped.heldDomain());
     assertInheritsDomain(unheld, scoped.otherDomain());
   }
@@ -386,10 +394,15 @@ public class DomainReassignmentAuthorizationIT {
     DomainScopedUser scoped = domainScopedUser(ns);
     Table unheld = createTableInheritingDomain(ns, scoped.otherDomain());
 
-    BulkOperationResult result = bulkPutAs(scoped.user(), renamed(unheld, scoped.heldDomain()));
+    BulkOperationResult result =
+        BulkApi.upsert(
+            Entity.TABLE + "s",
+            List.of(tableIn(unheld, scoped.heldDomain())),
+            false,
+            tokenFor(scoped.user()));
 
     assertEquals(ApiStatus.FAILURE, result.getStatus(), JsonUtils.pojoToJson(result));
-    assertForbiddenRow(result);
+    assertEquals(403, result.getFailedRequest().getFirst().getStatus());
     assertInheritsDomain(unheld, scoped.otherDomain());
   }
 
@@ -401,7 +414,12 @@ public class DomainReassignmentAuthorizationIT {
     addOwner("/v1/databaseSchemas/" + schema.getId(), owner);
     Table table = createTableIn(ns, schema, "owned", null);
 
-    BulkOperationResult result = bulkPutAs(owner, renamed(table, null));
+    BulkOperationResult result =
+        BulkApi.upsert(
+            Entity.TABLE + "s",
+            List.of(tableIn(table, null).withDisplayName(RENAMED)),
+            false,
+            tokenFor(owner));
 
     assertEquals(ApiStatus.SUCCESS, result.getStatus(), JsonUtils.pojoToJson(result));
     Table reloaded = SdkClients.adminClient().tables().get(table.getId().toString(), "owners");
@@ -881,19 +899,19 @@ public class DomainReassignmentAuthorizationIT {
 
   private static Table createTableIn(
       TestNamespace ns, DatabaseSchema schema, String suffix, Domain domain) {
-    CreateTable create = tableIn(schema, ns.shortPrefix(suffix), domain);
+    CreateTable create = tableIn(schema.getFullyQualifiedName(), ns.shortPrefix(suffix), domain);
     return SdkClients.adminClient().tables().create(create);
   }
 
-  private static CreateTable tableIn(DatabaseSchema schema, Table table, Domain domain) {
-    return tableIn(schema, table.getName(), domain);
+  private static CreateTable tableIn(Table table, Domain domain) {
+    return tableIn(table.getDatabaseSchema().getFullyQualifiedName(), table.getName(), domain);
   }
 
-  private static CreateTable tableIn(DatabaseSchema schema, String name, Domain domain) {
+  private static CreateTable tableIn(String schemaFqn, String name, Domain domain) {
     CreateTable create =
         new CreateTable()
             .withName(name)
-            .withDatabaseSchema(schema.getFullyQualifiedName())
+            .withDatabaseSchema(schemaFqn)
             .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.INT)));
     if (domain != null) {
       create.withDomains(List.of(domain.getFullyQualifiedName()));
@@ -923,34 +941,6 @@ public class DomainReassignmentAuthorizationIT {
 
   private static String tokenFor(User user) {
     return JwtAuthProvider.tokenFor(user.getEmail(), user.getEmail(), new String[] {}, 3600);
-  }
-
-  private static BulkOperationResult bulkPutAs(User user, CreateTable... tables) throws Exception {
-    return BulkApi.upsert(Entity.TABLE + "s", List.of(tables), false, tokenFor(user));
-  }
-
-  /** {@code table} as a bulk create request with a new display name, moved to {@code domain} if set. */
-  private static CreateTable renamed(Table table, Domain domain) {
-    CreateTable create =
-        new CreateTable()
-            .withName(table.getName())
-            .withDisplayName(RENAMED)
-            .withDatabaseSchema(table.getDatabaseSchema().getFullyQualifiedName())
-            .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.INT)));
-    if (domain != null) {
-      create.withDomains(List.of(domain.getFullyQualifiedName()));
-    }
-    return create;
-  }
-
-  private static void assertForbiddenRow(BulkOperationResult result) {
-    List<BulkResponse> failed = listOrEmpty(result.getFailedRequest());
-    assertEquals(1, failed.size(), JsonUtils.pojoToJson(result));
-    assertEquals(403, failed.getFirst().getStatus(), JsonUtils.pojoToJson(result));
-  }
-
-  private static String displayNameOf(Table table) {
-    return SdkClients.adminClient().tables().get(table.getId().toString()).getDisplayName();
   }
 
   /** The table still takes {@code domain} from its schema rather than holding it directly. */
