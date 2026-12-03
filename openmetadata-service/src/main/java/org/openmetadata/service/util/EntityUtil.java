@@ -1126,7 +1126,8 @@ public final class EntityUtil {
    * The domain-only role's scope as a search filter on {@code domainField}: the user's domains, their
    * sub-domains, and items with no domain, as entity-level {@code hasDomain()} allows. Null when the
    * caller is not domain-restricted. Search reads apply it whatever the "Enable Roles & Policies in
-   * Search" setting, so counts and totals match the rows the per-row check returns.
+   * Search" setting, so counts and totals match the rows the per-row check returns
+   * (ADR:2026-12-03-search-lists-and-dq-reports-apply-the-domain-only-scope).
    */
   public static String domainAccessScopeFilter(SubjectContext subjectContext, String domainField) {
     String filter = null;

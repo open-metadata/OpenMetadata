@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-30 (initial); v2 2026-11-03 (the navbar filter no longer enforces the
-  role)
+  role); v3 2026-12-03 (search-backed entity lists and Data Quality reports apply the role)
 - **Deciders:** Sonika Shah, Karan Hotchandani
 - **Guard:** `NavBar.test.tsx`, `DomainScopeControl.test.tsx`,
   `SearchAggregateRbacIT.test_aggregate_accessControlOffShowsBothDomains`
@@ -28,3 +28,9 @@ role: it limited search even with search access control off, against the behavio
 With search access control off (the default), a domain-only user on "All Domains" sees other
 domains' assets in search results, as on main without a pick, and is denied when opening them. To
 keep such users to their domains in search, turn search access control on.
+
+## Amendment
+v3 (2026-12-03): search-backed entity lists and the Data Quality report apply the role whatever
+`enableAccessControl` says, so their totals and counts match the rows a domain-only user can open
+(ADR:2026-12-03-search-lists-and-dq-reports-apply-the-domain-only-scope). Global search, Explore and
+search aggregations still apply it only with search access control on.
