@@ -236,12 +236,52 @@ describe('GlossaryTermProperties on a term', () => {
     expect(screen.getByTestId('property-inheritable')).toBeInTheDocument();
   });
 
-  it('shows the empty state when the term has no properties', () => {
+  it('renders nothing when the term has no properties and the user cannot create one', () => {
+    mockContext.permissions = { ...MOCK_PERMISSIONS, EditAll: false };
+    const { container } = renderProperties({
+      ...phoneTerm,
+      effectiveProperties: [],
+    });
+
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByText(/propert/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('glossary-term-properties')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('glossary-term-properties-empty')
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows only an add action when the term has no properties and the user can create one', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     renderProperties({ ...phoneTerm, effectiveProperties: [] });
 
+    expect(screen.getByTestId('add-property-button')).toBeInTheDocument();
     expect(
-      screen.getByText('message.glossary-term-properties-empty')
-    ).toBeInTheDocument();
+      screen.queryByTestId('glossary-term-properties')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('glossary-term-properties-empty')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('label.property-plural')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('message.glossary-term-properties-empty')
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('add-property-button'));
+
+    expect(screen.getByTestId('property-name-input')).toBeInTheDocument();
+  });
+
+  it('renders nothing for a term with no properties in a version view', () => {
+    mockContext.isVersionView = true;
+    const { container } = renderProperties({
+      ...phoneTerm,
+      effectiveProperties: [],
+    });
+
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('allows editing and deleting only the term own definition', () => {
@@ -484,6 +524,34 @@ describe('GlossaryTermProperties on a glossary', () => {
     (getGlossariesById as jest.Mock).mockResolvedValue({
       propertyDefinitions: [steward, retention],
     });
+  });
+
+  it('renders nothing when the glossary has no definitions and the user cannot create one', () => {
+    mockContext.permissions = { ...MOCK_PERMISSIONS, EditAll: false };
+    const { container } = renderProperties(
+      { ...salesGlossary, propertyDefinitions: [] },
+      'glossary'
+    );
+
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByText(/propert/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('glossary-properties')).not.toBeInTheDocument();
+  });
+
+  it('shows only an add action when the glossary has no definitions and the user can create one', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderProperties({ ...salesGlossary, propertyDefinitions: [] }, 'glossary');
+
+    expect(screen.getByTestId('add-property-button')).toBeInTheDocument();
+    expect(screen.queryByTestId('glossary-properties')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('glossary-term-properties-empty')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('label.property-plural')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('add-property-button'));
+
+    expect(screen.getByTestId('property-name-input')).toBeInTheDocument();
   });
 
   it('lists definitions with no value or source columns', () => {

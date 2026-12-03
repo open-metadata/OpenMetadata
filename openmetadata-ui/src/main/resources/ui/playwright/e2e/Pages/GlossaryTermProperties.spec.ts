@@ -210,7 +210,7 @@ test.describe('Glossary term properties', () => {
   test.describe.configure({ mode: 'serial' });
 
   test.beforeAll(async ({ browser }) => {
-    test.slow();
+    test.setTimeout(test.info().timeout * 3);
     const { apiContext, afterAction } = await performAdminLogin(browser);
     try {
       await glossary.create(apiContext);
@@ -237,14 +237,18 @@ test.describe('Glossary term properties', () => {
     const propertyName = newPropertyName('Steward');
     const privateName = newPropertyName('Private');
 
-    test('shows the empty state before any property exists', async ({
+    test('shows no properties section before any property exists', async ({
       adminPage,
     }) => {
       await visitTerm(adminPage, parentTerm);
 
       await expect(
+        adminPage.getByTestId('glossary-term-properties')
+      ).toHaveCount(0);
+      await expect(
         adminPage.getByTestId('glossary-term-properties-empty')
-      ).toContainText('No properties yet');
+      ).toHaveCount(0);
+      await expect(adminPage.getByTestId('add-property-button')).toBeVisible();
     });
 
     test('defines a property on the parent term from the Add menu', async ({

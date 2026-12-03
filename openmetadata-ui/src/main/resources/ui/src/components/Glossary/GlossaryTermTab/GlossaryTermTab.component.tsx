@@ -127,6 +127,7 @@ import {
   groupApprovalTasksByTerm,
   withTermStatuses,
 } from '../../../utils/GlossaryReview/GlossaryReview.utils';
+import { hasEffectiveProperties } from '../../../utils/governance/glossary/GlossaryTermProperties.utils';
 import { Transi18next } from '../../../utils/i18next/LocalUtil';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getGlossaryPath } from '../../../utils/RouterUtils';
@@ -613,6 +614,12 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
         expandedRowKeys
       ),
     [glossaryChildTerms, expandedRowKeys]
+  );
+
+  // The column stays out of glossaries that do not use properties.
+  const termsUseProperties = useMemo(
+    () => hasEffectiveProperties(glossaryTerms),
+    [glossaryTerms]
   );
 
   // The evidence behind the AI drafts among the loaded rows, for their status badges.
@@ -1391,18 +1398,22 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           );
         },
       },
-      {
-        title: t('label.property-plural'),
-        dataIndex: GLOSSARY_TERM_TABLE_COLUMNS_KEYS.PROPERTIES,
-        key: GLOSSARY_TERM_TABLE_COLUMNS_KEYS.PROPERTIES,
-        width: tableColumnsWidth.properties,
-        render: (_, record) =>
-          record.isLoadMoreButton ? null : (
-            <GlossaryTermPropertyCounts
-              effectiveProperties={record.effectiveProperties}
-            />
-          ),
-      },
+      ...(termsUseProperties
+        ? [
+            {
+              title: t('label.property-plural'),
+              dataIndex: GLOSSARY_TERM_TABLE_COLUMNS_KEYS.PROPERTIES,
+              key: GLOSSARY_TERM_TABLE_COLUMNS_KEYS.PROPERTIES,
+              width: tableColumnsWidth.properties,
+              render: (_: unknown, record: ModifiedGlossaryTerm) =>
+                record.isLoadMoreButton ? null : (
+                  <GlossaryTermPropertyCounts
+                    effectiveProperties={record.effectiveProperties}
+                  />
+                ),
+            },
+          ]
+        : []),
       ...ownerTableObject<ModifiedGlossaryTerm>().map((col) => ({
         ...col,
         render: (owners: EntityReference[], record: ModifiedGlossaryTerm) => {
@@ -1473,6 +1484,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     expandedRowKeys,
     loadedNestedCountByFqn,
     derivationByTermId,
+    termsUseProperties,
   ]);
 
   const handleCheckboxChange = useCallback(
