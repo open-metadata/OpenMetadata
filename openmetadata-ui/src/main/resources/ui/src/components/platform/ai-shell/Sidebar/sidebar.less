@@ -18,6 +18,10 @@
 @ask-sidebar-h-padding: 24px;
 @ask-sidebar-top-padding: 32px;
 @ask-sidebar-bottom-padding: 20px;
+// Gap between the sidebar's sections (header, search, nav, recent, footer) in
+// the main panel and the collapsed rail. Distributions set --ask-sidebar-gap
+// to tighten it (Collate fits a longer nav plus its recent chats at 10px).
+@ask-sidebar-gap: var(--ask-sidebar-gap, calc(var(--tw-spacing) * 3.5));
 
 @ask-nav-item-height: 32px;
 @ask-nav-item-padding: 4px;
@@ -311,7 +315,7 @@
   width: @ask-sidebar-width;
   height: 100%;
   padding: 12px 16px;
-  gap: calc(var(--tw-spacing) * 2.5);
+  gap: @ask-sidebar-gap;
   background: @ask-bg-page;
   border-radius: 12px;
   overflow: hidden;
@@ -926,7 +930,7 @@
   height: 100%;
   // Figma 3405:13442.
   padding: 12px 0;
-  gap: calc(var(--tw-spacing) * 2.5);
+  gap: @ask-sidebar-gap;
   // Rail width differs between sub-expanded (55px) and main-collapsed
   // (65px) — transition keeps it in lockstep with the shell's width.
   transition: flex-basis @ask-transition-duration @ask-transition-ease,
