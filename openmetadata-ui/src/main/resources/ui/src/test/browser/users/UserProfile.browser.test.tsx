@@ -29,6 +29,7 @@ import '../entity-matrix/entityMatrix';
 import {
   ADMIN,
   DATA_CONSUMER,
+  DATA_STEWARD,
   Persona,
   servePersona,
 } from '../fixtures/personas';
@@ -82,6 +83,7 @@ describe('User profile', suiteTimeout(150_000), () => {
   test.each([
     ['an admin', ADMIN],
     ['a data consumer', DATA_CONSUMER],
+    ['a data steward', DATA_STEWARD],
   ])('%s edits their own display name', async (_, persona) => {
     const server = await mountProfile(persona.user, persona);
     await openManageMenu();
@@ -199,64 +201,70 @@ const serveAccessTokens = (user: User) => {
 };
 
 describe('User profile › access token', suiteTimeout(150_000), () => {
-  test('a data consumer creates a token for each expiry, sees its date, and revokes it', async () => {
-    const tokens = serveAccessTokens(DATA_CONSUMER.user);
-    await mountProfile(DATA_CONSUMER.user, DATA_CONSUMER);
-    await userEvent.click(page.getByTestId('access-token'));
+  test.each([
+    ['a data consumer', DATA_CONSUMER],
+    ['a data steward', DATA_STEWARD],
+  ])(
+    '%s creates a token for each expiry, sees its date, and revokes it',
+    async (_, persona) => {
+      const tokens = serveAccessTokens(persona.user);
+      await mountProfile(persona.user, persona);
+      await userEvent.click(page.getByTestId('access-token'));
 
-    await expect.element(page.getByTestId('no-token')).toBeVisible();
-
-    await userEvent.click(
-      page.getByCSS('[data-testid="auth-mechanism"] > span')
-    );
-
-    for (const [i, days] of [1, 7, 30, 60, 90].entries()) {
-      await userEvent.click(page.getByTestId('token-expiry'));
-      await userEvent.click(
-        page.getByRole('option', {
-          name: `${days} day${days > 1 ? 's' : ''}`,
-          exact: true,
-        })
-      );
-      await userEvent.click(page.getByTestId('save-edit'));
-
-      // Read the expected date only once this token is stored; before that
-      // it would format as an empty string and match any date.
-      await expect.poll(() => tokens.created.length).toBe(i + 1);
-
-      const expiryDate = tokens.stored()?.expiryDate;
-
-      expect(expiryDate).toBeDefined();
-
-      await expect
-        .element(page.getByTestId('token-expiry'))
-        .toHaveTextContent(
-          `Expires on ${customFormatDateTime(
-            expiryDate,
-            `ccc d'th' MMMM, yyyy`
-          )}`
-        );
+      await expect.element(page.getByTestId('no-token')).toBeVisible();
 
       await userEvent.click(
-        page.getByTestId('center-panel').getByTestId('revoke-button')
+        page.getByCSS('[data-testid="auth-mechanism"] > span')
       );
 
-      await expect
-        .element(page.getByTestId('body-text'))
-        .toHaveTextContent(
-          'Are you sure you want to revoke access for Personal Access Token?'
+      for (const [i, days] of [1, 7, 30, 60, 90].entries()) {
+        await userEvent.click(page.getByTestId('token-expiry'));
+        await userEvent.click(
+          page.getByRole('option', {
+            name: `${days} day${days > 1 ? 's' : ''}`,
+            exact: true,
+          })
+        );
+        await userEvent.click(page.getByTestId('save-edit'));
+
+        // Read the expected date only once this token is stored; before that
+        // it would format as an empty string and match any date.
+        await expect.poll(() => tokens.created.length).toBe(i + 1);
+
+        const expiryDate = tokens.stored()?.expiryDate;
+
+        expect(expiryDate).toBeDefined();
+
+        await expect
+          .element(page.getByTestId('token-expiry'))
+          .toHaveTextContent(
+            `Expires on ${customFormatDateTime(
+              expiryDate,
+              `ccc d'th' MMMM, yyyy`
+            )}`
+          );
+
+        await userEvent.click(
+          page.getByTestId('center-panel').getByTestId('revoke-button')
         );
 
-      await userEvent.click(page.getByTestId('save-button'));
+        await expect
+          .element(page.getByTestId('body-text'))
+          .toHaveTextContent(
+            'Are you sure you want to revoke access for Personal Access Token?'
+          );
 
-      await expect
-        .element(page.getByTestId('revoke-button'))
-        .not.toBeInTheDocument();
-      expect(tokens.revoked()).toBe(i + 1);
+        await userEvent.click(page.getByTestId('save-button'));
+
+        await expect
+          .element(page.getByTestId('revoke-button'))
+          .not.toBeInTheDocument();
+        expect(tokens.revoked()).toBe(i + 1);
+      }
+
+      expect(tokens.created).toEqual(['1', '7', '30', '60', '90']);
     }
-
-    expect(tokens.created).toEqual(['1', '7', '30', '60', '90']);
-  });
+  );
 });
 
 const personaRef = (n: number) => ({
