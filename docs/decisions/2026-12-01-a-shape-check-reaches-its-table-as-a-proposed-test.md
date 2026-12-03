@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-01 (initial)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyCheckReconciliationTest` (the decision of the reconcile: every branch, a refused compile, an empty run and a second run), `TestCaseSuggestionTest` (the proposal, its digest and the rules it shares with a table constraint suggestion), `GeneratedTestScopeTest` (the read-only rule), `OntologyShapeCheckProposalIT` (a proposal accepted, rejected and kept in step, a test the reconcile deleted as the governance bot that comes back, and a hard delete, on MySQL and Postgres), `OntologyShapeCheckReadsIT` (the statements per read), `OntologyShapeProposalAskIT` (who is asked, and who may approve or reject), `OntologyCheckReconcileCostIT` (a second run writes nothing) and `TaskResourceIT` (a list of tasks gives what a GET gives)
+- **Guard:** `OntologyCheckReconciliationTest` (the decision of the reconcile: every branch, a refused compile, an empty run and a second run), `TestCaseSuggestionTest` (the proposal, its digest and the rules it shares with a table constraint suggestion), `GeneratedTestScopeTest` (the read-only rule), `OntologyShapeCheckProposalIT` (a proposal accepted, rejected and kept in step, a test the reconcile deleted as the governance bot that comes back, a hard delete, and a CSV import that changes a generated test's threshold, refused by the dry run and by the real import with the same message, on MySQL and Postgres), `OntologyShapeCheckReadsIT` (the statements per read), `OntologyShapeProposalAskIT` (who is asked, who may approve or reject, and that a filer owner finds the task under assigned and not under created), `OntologyCheckReconcileCostIT` (a second run writes nothing) and `TaskResourceIT` (a list of tasks gives the reviewers and domains that a GET gives, in the same order, including a task with none)
 - **Related:** ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered (the checks that are compiled), ADR:2026-11-26-a-suggestion-task-can-carry-a-table-constraint (the rules a suggestion task of a fixed shape follows)
 
 ## Context
@@ -35,7 +35,9 @@ assignee. An owner denied `CreateTests` may then neither approve nor reject it, 
 resolves it. A table with no owner leaves such a task with no assignee, and an administrator
 resolves it. Its source is `Ingestion`, because a deterministic compile of a shape wrote it, and no
 agent or model did. The governance bot files the task, not the person whose change started the run,
-because the server lets no filer resolve their own task (`TaskAuthorPolicy`).
+because `TaskAuthorPolicy` refuses a non-administrator's resolve of a task they filed, and that
+person is often the owner the task asks. So the task is not among the tasks that person created, and
+deleting that person leaves the task in place.
 
 **A test is not kept in a review state.** The runner reads every test case of a suite and no status of
 it, so a test that waits for a decision would run. The proposal is the task and the test does not
@@ -104,21 +106,21 @@ parameter values or `generatedBy` by anyone but the reconcile, with a 400 that s
 from a shape. A create that sends `generatedBy` is a 400, and so is a patch that changes it. A PUT
 keeps the stored `generatedBy`, so a PUT that changes only the description, owners or tags succeeds.
 A PUT finds a test by its entity link and name, so a PUT with another entity link creates a separate
-test and leaves the generated one as it was.
-The description, owners and tags stay editable, and a person may delete the test. A test a person
-deleted is not brought back unless the content changes.
+test and leaves the generated one as it was. A CSV import runs the same check, and its dry run
+reports the rows the real import refuses. The description, owners and tags stay editable, and a
+person may delete the test. A test a person deleted is not brought back unless the content changes.
 
 **What a test costs and reads.** The test is added to the basic test suite of its table, created if
-the table has none. A suite with no pipeline gets one that runs daily at midnight, and the deployment
-is best-effort, as for a data contract. Creating the test and the pipeline happens in the repositories,
-so the limits that a resource enforces on a request, which a deployment can set per feature, do not
-apply to them. OpenMetadata has no way to read the most frequent schedule a deployment allows, so the
-schedule stays daily at midnight. A check reads every row of its tables: the runner executes the
-statement of a `tableCustomSQLQuery` test with `COUNT` as written, on its own session, and never
-through the sampled data set that built-in tests read, whatever sample the table, its schema, its
-database or the pipeline sets. A list of tasks reads the reviewers and the domains of all its tasks
-together, not task by task, and gives each task the reviewers and domains that a GET of it gives,
-deleted reviewers included.
+the table has none. A suite with no pipeline gets one that runs daily at midnight, and the
+deployment is best-effort, as for a data contract. Creating the test and the pipeline happens in the
+repositories, so the limits that a resource enforces on a request, which a deployment can set per
+feature, do not apply to them. OpenMetadata has no way to read the most frequent schedule a
+deployment allows, so the schedule stays daily at midnight. A check reads every row of its tables:
+the runner executes the statement of a `tableCustomSQLQuery` test with `COUNT` as written, on its
+own session, and never through the sampled data set that built-in tests read, whatever sample the
+table, its schema, its database or the pipeline sets. A list of tasks reads the reviewers and the
+domains of all its tasks together, not task by task, and gives each task the reviewers and domains
+that a GET of it gives, in the same order, deleted reviewers included.
 
 **What a caller reads.** Each check of `GET /v1/ontologyConcepts/{id}/shapeChecks` has a `proposal`:
 `none`, `proposed` with the task, `rejected` with the task, or `accepted` with the test case and the
