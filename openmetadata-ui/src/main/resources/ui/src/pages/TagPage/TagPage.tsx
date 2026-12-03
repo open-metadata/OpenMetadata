@@ -732,7 +732,6 @@ const TagPage = () => {
           <div className="tag-page-dq-tab-pane">
             <LazyDataQualityDashboard
               isGovernanceView
-              className="data-quality-governance-tab-wrapper"
               hiddenFilters={
                 dqFilterKey === 'tags' ? ['tags'] : ['tags', dqFilterKey]
               }
