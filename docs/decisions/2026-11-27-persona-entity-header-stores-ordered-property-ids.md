@@ -32,7 +32,7 @@ per entity type in their document store entry, so the header choice belongs ther
   full-height drawer.
 - The header shows the first `COLLAPSED_HEADER_PROPERTY_COUNT` (6) shown properties and puts the
   rest behind "Show N more"
-  (ADR:2026-11-27-entity-header-shows-five-properties-behind-show-more).
+  (ADR:2026-11-27-entity-header-shows-six-properties-behind-show-more).
 
 ## Consequences
 The customize page and the entity page must build the same property catalog for a type, or a
@@ -58,7 +58,7 @@ or through the API, and the id stays stored but unused.
 **v3, 2026-12-01.** With **Show empty properties** on (the default), an empty read-only property
 (Type, Rows, Created Time, …) shows a dash instead of being hidden, so every pinned property keeps
 its place in the header on every entity and the header matches the panel's list. This replaces
-`ADR:2026-11-27-entity-header-shows-five-properties-behind-show-more`'s "an empty read-only
+`ADR:2026-11-27-entity-header-shows-six-properties-behind-show-more`'s "an empty read-only
 property is not shown" whenever empty properties are shown; with them hidden, every empty property
 is left out, as before. Usage is left out entirely for a viewer without `ViewUsage`, so a missing
 permission never reads as an empty value.
