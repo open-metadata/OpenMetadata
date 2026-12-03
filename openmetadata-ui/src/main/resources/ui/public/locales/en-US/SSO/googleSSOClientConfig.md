@@ -132,15 +132,12 @@ $$section
 $$
 
 $$section
-### OIDC Custom Parameters $(id="customParams")
+### OIDC Client Authentication Method $(id="clientAuthenticationMethod")
 
-- **Definition:** Additional parameters to send in OIDC requests.
-- **Example:** {"hd": "company.com", "prompt": "select_account"}
-- **Why it matters:** Allows customization of Google authentication behavior.
-- **Note:**
-  - `hd`: Hosted domain (restrict to specific Google Workspace domain)
-  - `prompt`: Controls authentication prompts
-  - `login_hint`: Pre-fill email address
+- **Definition:** Method used to authenticate the client with Google.
+- **Default:** client_secret_post (automatically configured)
+- **Why it matters:** OpenMetadata uses `client_secret_post` which is supported by Google OAuth.
+- **Note:** Shown read-only: the form sets it for this provider.
 $$
 
 $$section

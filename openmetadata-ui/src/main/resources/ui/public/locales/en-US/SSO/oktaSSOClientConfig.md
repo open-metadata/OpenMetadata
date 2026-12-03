@@ -137,15 +137,6 @@ $$section
 $$
 
 $$section
-### OIDC Custom Parameters $(id="customParams")
-
-- **Definition:** Additional parameters to send in OIDC requests.
-- **Example:** {"prompt": "login", "max_age": "3600"}
-- **Why it matters:** Allows customization of Okta authentication behavior.
-- **Note:** Common parameters include `prompt`, `max_age`, `login_hint`
-$$
-
-$$section
 ### OIDC Prompt $(id="prompt")
 
 - **Definition:** Controls Okta's authentication prompts.

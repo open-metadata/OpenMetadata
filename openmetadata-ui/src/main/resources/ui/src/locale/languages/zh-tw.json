@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "不允許使用特殊字元。",
     "sql-editor-footer": "行數：{{count}} · Tab 縮排 · Ctrl+Enter 儲存",
     "sql-query-tooltip": "返回一個或多個資料列的查詢將導致測試失敗。",
+    "sso-client-authentication-method-fixed": "此提供者會自動設定此值。",
     "sso-client-type-locked": "儲存 SSO 設定後，無法變更用戶端類型。",
     "sso-configuration-directly-from-the-ui": "直接從UI進行SSO配置",
     "sso-configuration-test-failed-description": "驗證失敗。請檢查您的設定並重試。",

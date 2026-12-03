@@ -136,7 +136,7 @@ $$section
 - **Definition:** Method used to authenticate the client with AWS Cognito.
 - **Default:** client_secret_post (automatically configured)
 - **Why it matters:** OpenMetadata uses `client_secret_post` which is supported by AWS Cognito.
-- **Note:** This field is hidden and automatically configured. Cognito supports both `client_secret_post` and `client_secret_basic`.
+- **Note:** Shown read-only: the form sets it for this provider.
 $$
 
 $$section
@@ -148,15 +148,6 @@ $$section
 - **Example:** 3600 (1 hour)
 - **Why it matters:** Controls the lifetime of the token used for OpenMetadata API requests.
 - **Note:** This value is not inherited from the Cognito token lifetime, but while **End Session With Identity Provider** is on it is an upper bound: OpenMetadata tokens never outlive Cognito's access token, so each refresh can renew the Cognito tokens in time.
-$$
-
-$$section
-## OIDC Custom Parameters $(id="customParams")
-
-- **Definition:** Additional parameters to send in OIDC requests.
-- **Example:** {"prompt": "login", "response_type": "code"}
-- **Why it matters:** Allows customization of AWS Cognito authentication behavior.
-- **Note:** Common parameters include `prompt`, `response_type`, `scope`
 $$
 
 $$section

@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "특수 문자는 허용되지 않습니다.",
     "sql-editor-footer": "줄: {{count}} · Tab 들여쓰기 · Ctrl+Enter 저장",
     "sql-query-tooltip": "하나 이상의 행을 반환하는 쿼리는 테스트 실패로 결과가 나옵니다.",
+    "sso-client-authentication-method-fixed": "이 공급자에 대해 자동으로 설정됩니다.",
     "sso-client-type-locked": "SSO 구성을 저장한 후에는 클라이언트 유형을 변경할 수 없습니다.",
     "sso-configuration-directly-from-the-ui": "UI에서 직접 SSO 구성",
     "sso-configuration-test-failed-description": "유효성 검사에 실패했습니다. 구성을 검토한 후 다시 시도하세요.",

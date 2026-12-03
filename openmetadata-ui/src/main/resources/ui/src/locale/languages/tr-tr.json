@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "Özel karakterlere izin verilmez.",
     "sql-editor-footer": "Satır: {{count}} · Tab girinti yapar · Ctrl+Enter kaydeder",
     "sql-query-tooltip": "Bir veya daha fazla satır döndüren sorgular testin başarısız olmasına neden olur.",
+    "sso-client-authentication-method-fixed": "Bu sağlayıcı için otomatik olarak ayarlanır.",
     "sso-client-type-locked": "SSO yapılandırması kaydedildikten sonra istemci türü değiştirilemez.",
     "sso-configuration-directly-from-the-ui": "Kullanıcı arayüzünden doğrudan SSO yapılandırması",
     "sso-configuration-test-failed-description": "Doğrulama başarısız oldu. Lütfen yapılandırmanızı gözden geçirip tekrar deneyin.",

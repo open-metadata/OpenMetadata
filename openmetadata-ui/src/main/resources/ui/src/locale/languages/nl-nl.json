@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "Speciale tekens zijn niet toegestaan.",
     "sql-editor-footer": "Regels: {{count}} · Tab springt in · Ctrl+Enter slaat op",
     "sql-query-tooltip": "Queries die één of meer rijen retourneren, resulteren in een mislukte test.",
+    "sso-client-authentication-method-fixed": "Wordt automatisch ingesteld voor deze provider.",
     "sso-client-type-locked": "Het clienttype kan niet meer worden gewijzigd nadat de SSO-configuratie is opgeslagen.",
     "sso-configuration-directly-from-the-ui": "SSO-configuratie rechtstreeks vanuit de UI",
     "sso-configuration-test-failed-description": "Validatie mislukt. Controleer uw configuratie en probeer het opnieuw.",

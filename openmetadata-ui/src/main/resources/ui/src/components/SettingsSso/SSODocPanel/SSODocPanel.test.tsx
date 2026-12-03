@@ -59,4 +59,20 @@ describe('SSODocPanel', () => {
       new RegExp(`^${section}$`)
     );
   });
+
+  // Field names that merely contain "id" keep their own section; the panel reads the last
+  // segment of the path it is given.
+  it.each([
+    'root/authenticationConfiguration/samlConfiguration/idp/entityId',
+    'root/authenticationConfiguration/samlConfiguration/idp/nameId',
+    'root/authenticationConfiguration/samlConfiguration/idp/idpX509Certificate',
+    'root/authenticationConfiguration/samlConfiguration/security/tokenValidity',
+  ])('does not send %s to the OIDC Client ID section', (activeField) => {
+    render(
+      <SSODocPanel activeField={activeField} serviceName={AuthProvider.Saml} />
+    );
+
+    expect(screen.getByTestId('doc-section')).toHaveTextContent(activeField);
+    expect(screen.getByTestId('doc-section')).not.toHaveTextContent(/^id$/);
+  });
 });

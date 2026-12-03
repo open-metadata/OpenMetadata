@@ -2699,20 +2699,58 @@ describe('SSOConfigurationForm', () => {
       }
     );
 
+    const getClientAuthMethod = () =>
+      within(
+        screen.getByTestId(
+          `select-widget-root/${OIDC}/clientAuthenticationMethod`
+        )
+      ).getByRole('button');
+
     it.each([
-      [AuthProvider.Google, false, false],
-      [AuthProvider.Auth0, false, false],
-      [AuthProvider.Okta, true, false],
-      [AuthProvider.Azure, false, true],
+      [AuthProvider.Google, false],
+      [AuthProvider.Auth0, false],
+      [AuthProvider.Okta, false],
+      [AuthProvider.Azure, true],
     ])(
-      'should match the %s OIDC fields to what the provider supports (client auth method: %s, tenant: %s)',
-      async (provider, hasClientAuthMethod, hasTenant) => {
+      'should match the %s OIDC fields to what the provider supports (tenant: %s)',
+      async (provider, hasTenant) => {
         const container = await renderProviderForm(provider);
 
-        expect(
-          isRendered(container, `${OIDC}/clientAuthenticationMethod`)
-        ).toBe(hasClientAuthMethod);
         expect(isRendered(container, `${OIDC}/tenant`)).toBe(hasTenant);
+      }
+    );
+
+    it.each([AuthProvider.Google, AuthProvider.Auth0, AuthProvider.Azure])(
+      'should show the %s client authentication method, which the form sets, read-only',
+      async (provider) => {
+        await renderProviderForm(provider);
+
+        expect(getClientAuthMethod()).toBeDisabled();
+        expect(
+          screen.getByText('message.sso-client-authentication-method-fixed')
+        ).toBeInTheDocument();
+      }
+    );
+
+    it('should let an Okta client choose its authentication method', async () => {
+      await renderProviderForm(AuthProvider.Okta);
+
+      expect(getClientAuthMethod()).toBeEnabled();
+    });
+
+    it.each([
+      AuthProvider.Google,
+      AuthProvider.Auth0,
+      AuthProvider.Okta,
+      AuthProvider.Azure,
+    ])(
+      'should not offer %s OIDC custom parameters, which the form cannot edit',
+      async (provider) => {
+        await renderProviderForm(provider);
+
+        expect(
+          screen.queryByText('OIDC Custom Parameters')
+        ).not.toBeInTheDocument();
       }
     );
 

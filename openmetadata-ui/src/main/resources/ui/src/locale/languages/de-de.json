@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "Sonderzeichen sind nicht erlaubt.",
     "sql-editor-footer": "Zeilen: {{count}} · Tab rückt ein · Ctrl+Enter speichert",
     "sql-query-tooltip": "Abfragen, die eine oder mehrere Zeilen zurückgeben, führen dazu, dass der Test fehlschlägt.",
+    "sso-client-authentication-method-fixed": "Wird für diesen Anbieter automatisch festgelegt.",
     "sso-client-type-locked": "Der Client-Typ kann nach dem Speichern der SSO-Konfiguration nicht mehr geändert werden.",
     "sso-configuration-directly-from-the-ui": "SSO-Konfiguration direkt über die Benutzeroberfläche",
     "sso-configuration-test-failed-description": "Die Validierung ist fehlgeschlagen. Bitte überprüfen Sie Ihre Konfiguration und versuchen Sie es erneut.",

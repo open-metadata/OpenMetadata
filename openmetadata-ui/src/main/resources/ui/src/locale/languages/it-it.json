@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "I caratteri speciali non sono consentiti.",
     "sql-editor-footer": "Righe: {{count}} · Tab indenta · Ctrl+Invio salva",
     "sql-query-tooltip": "Le query che restituiscono una o più righe faranno fallire il test.",
+    "sso-client-authentication-method-fixed": "Impostato automaticamente per questo provider.",
     "sso-client-type-locked": "Il tipo di client non può essere modificato dopo il salvataggio della configurazione SSO.",
     "sso-configuration-directly-from-the-ui": "Configurazione SSO direttamente dall'interfaccia",
     "sso-configuration-test-failed-description": "Convalida non riuscita. Controlla la configurazione e riprova.",

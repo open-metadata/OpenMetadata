@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "Specialtecken är inte tillåtna.",
     "sql-editor-footer": "Rader: {{count}} · Tab drar in · Ctrl+Enter sparar",
     "sql-query-tooltip": "Frågor som returnerar en eller flera rader leder till att testet misslyckas.",
+    "sso-client-authentication-method-fixed": "Ställs in automatiskt för den här leverantören.",
     "sso-client-type-locked": "Klienttypen kan inte ändras efter att SSO-konfigurationen har sparats.",
     "sso-configuration-directly-from-the-ui": "SSO-konfiguration direkt från användargränssnittet",
     "sso-configuration-test-failed-description": "Validation failed. Please review your configuration and try again.",

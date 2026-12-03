@@ -139,7 +139,10 @@ export const COMMON_UI_FIELDS = {
   // The browser holds the identity provider's own ID token, so its lifetime is the provider's
   // and sessions always follow the provider: both settings are ignored for OIDC.
   oidcTokenValidity: { 'ui:widget': 'hidden', 'ui:hideError': true },
-  oidcCustomParameters: { 'ui:title': 'OIDC Custom Parameters' },
+  // The server reads custom parameters as numbered pairs (customParamKey1, customParamValue1, …),
+  // which the form has no editor for, so it showed only an empty heading. Hiding it keeps any
+  // saved value on save.
+  oidcCustomParameters: { 'ui:widget': 'hidden', 'ui:hideError': true },
   oidcMaxAge: { 'ui:title': 'OIDC Max Age' },
   oidcPrompt: { 'ui:title': 'OIDC Prompt' },
   oidcSessionExpiry: { 'ui:title': 'OIDC Session Expiry' },
@@ -159,6 +162,16 @@ export const COMMON_UI_FIELDS = {
       'Enter value (e.g. https://www.googleapis.com/oauth2/v3/certs) and press ENTER',
   },
 };
+
+// Providers whose client authentication method the form fills in (client_secret_post) show it
+// read-only, so the OIDC settings are complete. Its help is read when the form schema is built.
+const getFixedClientAuthenticationMethodField = () => ({
+  ...COMMON_UI_FIELDS.oidcClientAuthenticationMethod,
+  'ui:disabled': true,
+  get 'ui:help'() {
+    return i18next.t('message.sso-client-authentication-method-fixed');
+  },
+});
 
 // Common hidden fields for all providers
 export const COMMON_HIDDEN_FIELDS = {
@@ -490,7 +503,7 @@ export const OIDC_UI_SCHEMA = {
   publicKeyUrls: { 'ui:widget': 'hidden', 'ui:hideError': true },
 };
 
-// Standard OAuth/OIDC providers (Auth0, AWS Cognito) - hides clientAuthenticationMethod and tenant
+// Standard OAuth/OIDC providers (Auth0, AWS Cognito) - clientAuthenticationMethod read-only, tenant hidden
 export const STANDARD_OAUTH_UI_SCHEMA = {
   ldapConfiguration: { 'ui:widget': 'hidden', 'ui:hideError': true },
   samlConfiguration: { 'ui:widget': 'hidden', 'ui:hideError': true },
@@ -506,7 +519,7 @@ export const STANDARD_OAUTH_UI_SCHEMA = {
     responseType: { 'ui:widget': 'hidden', 'ui:hideError': true },
     disablePkce: COMMON_UI_FIELDS.oidcDisablePkce,
     maxClockSkew: COMMON_UI_FIELDS.oidcMaxClockSkew,
-    clientAuthenticationMethod: { 'ui:widget': 'hidden', 'ui:hideError': true },
+    clientAuthenticationMethod: getFixedClientAuthenticationMethodField(),
     tokenValidity: COMMON_UI_FIELDS.oidcTokenValidity,
     customParams: COMMON_UI_FIELDS.oidcCustomParameters,
     tenant: { 'ui:widget': 'hidden', 'ui:hideError': true },
@@ -543,7 +556,7 @@ export const AZURE_OAUTH_UI_SCHEMA = {
     responseType: { 'ui:widget': 'hidden', 'ui:hideError': true },
     disablePkce: COMMON_UI_FIELDS.oidcDisablePkce,
     maxClockSkew: COMMON_UI_FIELDS.oidcMaxClockSkew,
-    clientAuthenticationMethod: { 'ui:widget': 'hidden', 'ui:hideError': true },
+    clientAuthenticationMethod: getFixedClientAuthenticationMethodField(),
     tokenValidity: COMMON_UI_FIELDS.oidcTokenValidity,
     customParams: COMMON_UI_FIELDS.oidcCustomParameters,
     tenant: COMMON_UI_FIELDS.oidcTenant,
@@ -620,7 +633,7 @@ export const GOOGLE_OAUTH_UI_SCHEMA = {
     responseType: { 'ui:widget': 'hidden', 'ui:hideError': true },
     disablePkce: COMMON_UI_FIELDS.oidcDisablePkce,
     maxClockSkew: COMMON_UI_FIELDS.oidcMaxClockSkew,
-    clientAuthenticationMethod: { 'ui:widget': 'hidden', 'ui:hideError': true },
+    clientAuthenticationMethod: getFixedClientAuthenticationMethodField(),
     tokenValidity: COMMON_UI_FIELDS.oidcTokenValidity,
     customParams: COMMON_UI_FIELDS.oidcCustomParameters,
     tenant: { 'ui:widget': 'hidden', 'ui:hideError': true },

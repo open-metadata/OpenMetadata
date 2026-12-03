@@ -131,12 +131,12 @@ $$section
 $$
 
 $$section
-### OIDC Custom Parameters $(id="customParams")
+### OIDC Client Authentication Method $(id="clientAuthenticationMethod")
 
-- **Definition:** Additional parameters to send in OIDC requests.
-- **Example:** {"prompt": "select_account", "domain_hint": "company.com"}
-- **Why it matters:** Allows customization of Auth0 authentication behavior.
-- **Note:** Common parameters include `prompt`, `domain_hint`, `login_hint`
+- **Definition:** Method used to authenticate the client with Auth0.
+- **Default:** client_secret_post (automatically configured)
+- **Why it matters:** OpenMetadata uses `client_secret_post` which is supported by Auth0.
+- **Note:** Shown read-only: the form sets it for this provider.
 $$
 
 $$section

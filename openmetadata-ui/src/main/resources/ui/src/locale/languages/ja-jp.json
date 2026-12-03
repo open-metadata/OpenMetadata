@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "特殊文字は使用できません。",
     "sql-editor-footer": "行数: {{count}} · Tabでインデント · Ctrl+Enterで保存",
     "sql-query-tooltip": "1行以上を返すクエリはテスト失敗と見なされます。",
+    "sso-client-authentication-method-fixed": "このプロバイダーでは自動的に設定されます。",
     "sso-client-type-locked": "SSO 設定を保存した後は、クライアントタイプを変更できません。",
     "sso-configuration-directly-from-the-ui": "UIから直接SSO設定",
     "sso-configuration-test-failed-description": "検証に失敗しました。設定を確認して、もう一度お試しください。",

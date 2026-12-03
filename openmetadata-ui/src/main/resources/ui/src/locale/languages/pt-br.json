@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "Caracteres especiais não são permitidos.",
     "sql-editor-footer": "Linhas: {{count}} · Tab indenta · Ctrl+Enter salva",
     "sql-query-tooltip": "Consultas que retornam uma ou mais linhas resultarão na falha do teste.",
+    "sso-client-authentication-method-fixed": "Definido automaticamente para este provedor.",
     "sso-client-type-locked": "O tipo de cliente não pode ser alterado depois que a configuração de SSO for salva.",
     "sso-configuration-directly-from-the-ui": "Configuração SSO diretamente da interface",
     "sso-configuration-test-failed-description": "A validação falhou. Revise sua configuração e tente novamente.",

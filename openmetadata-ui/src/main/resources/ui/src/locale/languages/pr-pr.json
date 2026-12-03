@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "کاراکترهای خاص مجاز نیستند.",
     "sql-editor-footer": "خطوط: {{count}} · Tab برای تورفتگی · Ctrl+Enter برای ذخیره",
     "sql-query-tooltip": "پرسش‌هایی که یک یا چند ردیف را برمی‌گردانند، منجر به شکست تست خواهند شد.",
+    "sso-client-authentication-method-fixed": "برای این ارائه‌دهنده به‌طور خودکار تنظیم می‌شود.",
     "sso-client-type-locked": "پس از ذخیره پیکربندی SSO، نوع کلاینت قابل تغییر نیست.",
     "sso-configuration-directly-from-the-ui": "پیکربندی SSO مستقیماً از رابط کاربری",
     "sso-configuration-test-failed-description": "اعتبارسنجی ناموفق بود. لطفاً پیکربندی خود را بررسی کنید و دوباره تلاش کنید.",

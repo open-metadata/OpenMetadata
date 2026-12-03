@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "Спецсимволы недопустимы",
     "sql-editor-footer": "Строк: {{count}} · Tab — отступ · Ctrl+Enter — сохранить",
     "sql-query-tooltip": "Запросы, возвращающие одну или несколько строк, приведут к сбою теста.",
+    "sso-client-authentication-method-fixed": "Задаётся автоматически для этого поставщика.",
     "sso-client-type-locked": "Тип клиента нельзя изменить после сохранения конфигурации SSO.",
     "sso-configuration-directly-from-the-ui": "Настройка SSO непосредственно из пользовательского интерфейса",
     "sso-configuration-test-failed-description": "Проверка не пройдена. Проверьте конфигурацию и повторите попытку.",

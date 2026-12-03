@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "אסור להשתמש בתווים מיוחדים.",
     "sql-editor-footer": "שורות: {{count}} · Tab להזחה · Ctrl+Enter לשמירה",
     "sql-query-tooltip": "שאילתות המחזירות שורה או יותר יכולות לגרום לכשל בבדיקה.",
+    "sso-client-authentication-method-fixed": "מוגדר אוטומטית עבור ספק זה.",
     "sso-client-type-locked": "לא ניתן לשנות את סוג הלקוח לאחר שמירת תצורת ה-SSO.",
     "sso-configuration-directly-from-the-ui": "תצורת SSO ישירות מהממשק",
     "sso-configuration-test-failed-description": "האימות נכשל. אנא בדוק את התצורה ונסה שוב.",

@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "ไม่อนุญาตให้ใช้ตัวอักษรพิเศษ",
     "sql-editor-footer": "บรรทัด: {{count}} · Tab เพื่อเยื้อง · Ctrl+Enter เพื่อบันทึก",
     "sql-query-tooltip": "คำสั่งที่ส่งค่ากลับหนึ่งแถวขึ้นไปจะทำให้การทดสอบล้มเหลว",
+    "sso-client-authentication-method-fixed": "ตั้งค่าโดยอัตโนมัติสำหรับผู้ให้บริการนี้",
     "sso-client-type-locked": "ไม่สามารถเปลี่ยนประเภทไคลเอนต์ได้หลังจากบันทึกการกำหนดค่า SSO แล้ว",
     "sso-configuration-directly-from-the-ui": "การกำหนดค่า SSO โดยตรงจาก UI",
     "sso-configuration-test-failed-description": "การตรวจสอบล้มเหลว โปรดตรวจสอบการกำหนดค่าของคุณแล้วลองอีกครั้ง",

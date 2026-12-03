@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "विशेष वर्ण अनुमत नाहीत.",
     "sql-editor-footer": "ओळी: {{count}} · Tab इंडेंट करते · Ctrl+Enter जतन करते",
     "sql-query-tooltip": "एक किंवा अधिक पंक्ती परत करणाऱ्या क्वेरीमुळे चाचणी अयशस्वी होईल.",
+    "sso-client-authentication-method-fixed": "या प्रदात्यासाठी आपोआप सेट केले जाते.",
     "sso-client-type-locked": "SSO कॉन्फिगरेशन जतन केल्यानंतर क्लायंट प्रकार बदलता येत नाही.",
     "sso-configuration-directly-from-the-ui": "UI मधून थेट SSO कॉन्फिगरेशन",
     "sso-configuration-test-failed-description": "पडताळणी अयशस्वी झाली. कृपया तुमची कॉन्फिगरेशन तपासा आणि पुन्हा प्रयत्न करा.",

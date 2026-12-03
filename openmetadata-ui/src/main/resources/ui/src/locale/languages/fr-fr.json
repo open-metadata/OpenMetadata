@@ -6877,6 +6877,7 @@
     "special-character-not-allowed": "Les caractères spéciaux ne sont pas autorisés",
     "sql-editor-footer": "Lignes : {{count}} · Tab pour indenter · Ctrl+Enter pour enregistrer",
     "sql-query-tooltip": "Requête avec 1 ligne ou plus entraînera l'échec du test.",
+    "sso-client-authentication-method-fixed": "Défini automatiquement pour ce fournisseur.",
     "sso-client-type-locked": "Le type de client ne peut plus être modifié une fois la configuration SSO enregistrée.",
     "sso-configuration-directly-from-the-ui": "Configuration SSO directement depuis l'interface utilisateur",
     "sso-configuration-test-failed-description": "La validation a échoué. Veuillez vérifier votre configuration et réessayer.",
