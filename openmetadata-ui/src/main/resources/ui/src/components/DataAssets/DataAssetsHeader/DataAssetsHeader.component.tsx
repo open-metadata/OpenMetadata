@@ -88,8 +88,9 @@ import {
   isRecordedLifeCycleTimestamp,
 } from '../../../utils/DataAssetsHeader.utils';
 import {
+  DATE_TIME_12_HOUR_FORMAT,
   formatDateTime,
-  getRelativeTime,
+  formatDateTimeLong,
 } from '../../../utils/date-time/DateTimeUtils';
 import EntityLink from '../../../utils/EntityLink';
 import { getEntityName } from '../../../utils/EntityNameUtils';
@@ -809,7 +810,7 @@ export const DataAssetsHeader = ({
           dataTestId="source-updated-at"
           label={t('label.updated-at-source')}
           tooltip={formatDateTime(sourceUpdatedAt)}
-          value={getRelativeTime(sourceUpdatedAt)}
+          value={formatDateTimeLong(sourceUpdatedAt, DATE_TIME_12_HOUR_FORMAT)}
         />
       </>
     );
