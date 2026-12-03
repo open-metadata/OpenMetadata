@@ -77,6 +77,7 @@ import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.policyevaluator.DomainAccessFilter;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -464,14 +465,13 @@ public class TestCaseResolutionStatusResource
   }
 
   /**
-   * The domain and sub-domain ids a domain-only caller may read incidents of, or null for anyone
-   * else. A caller with no domain gets an id no domain has, which leaves only domainless test cases.
+   * The domain and sub-domain ids a domain-only caller (bots included) may read incidents of, or
+   * null for anyone else. A caller with no domain gets an id no domain has, which leaves only
+   * domainless test cases.
    */
   private static String domainOnlyScopeIds(SubjectContext subjectContext) {
     String ids = null;
-    if (!subjectContext.isAdmin()
-        && !subjectContext.isBot()
-        && subjectContext.hasDomainOnlyAccessRole()) {
+    if (DomainAccessFilter.shouldApply(subjectContext)) {
       String scope =
           listOrEmpty(subjectContext.getUserDomains()).stream()
               .map(EntityUtil::domainAndSubDomainIds)

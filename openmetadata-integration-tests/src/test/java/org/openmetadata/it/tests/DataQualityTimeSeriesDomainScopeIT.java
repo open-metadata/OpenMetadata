@@ -40,10 +40,13 @@ import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestCase;
 import org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus;
 import org.openmetadata.schema.api.tests.CreateTestCaseResult;
+import org.openmetadata.schema.auth.JWTAuthMechanism;
+import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
@@ -229,14 +232,45 @@ public class DataQualityTimeSeriesDomainScopeIT {
       assertTrue(
           adminGroups.containsAll(Set.of(ownTable, foreignTable)),
           "admin sees both domains' groups. Saw: " + adminGroups);
-      Set<String> memberGroups = incidentTableGroups(fixture.member(), fixture);
-      assertTrue(memberGroups.contains(ownTable), "own-domain group. Saw: " + memberGroups);
-      assertFalse(
-          memberGroups.contains(foreignTable),
-          "the other domain's group is left out. Saw: " + memberGroups);
+      // A bot holding the role is narrowed like any other caller (DomainAccessFilter.shouldApply).
+      OpenMetadataClient bot =
+          createRoleBot(admin, ns.shortPrefix() + "_a", fixture.own().domain(), cleanup);
+      for (OpenMetadataClient caller : List.of(fixture.member(), bot)) {
+        Set<String> groups = incidentTableGroups(caller, fixture);
+        assertTrue(groups.contains(ownTable), "own-domain group. Saw: " + groups);
+        assertFalse(
+            groups.contains(foreignTable), "the other domain's group is left out. Saw: " + groups);
+      }
     } finally {
       drain(cleanup);
     }
+  }
+
+  /** A bot with DataConsumer and DomainOnlyAccessRole assigned directly, in {@code domain}. */
+  private OpenMetadataClient createRoleBot(
+      OpenMetadataClient admin, String name, Domain domain, Deque<Runnable> cleanup) {
+    String email = name + "_bot@test.openmetadata.org";
+    User bot =
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(name + "_bot")
+                    .withEmail(email)
+                    .withIsBot(true)
+                    .withAuthenticationMechanism(
+                        new AuthenticationMechanism()
+                            .withAuthType(AuthenticationMechanism.AuthType.JWT)
+                            .withConfig(
+                                new JWTAuthMechanism()
+                                    .withJWTTokenExpiry(JWTTokenExpiry.Unlimited)))
+                    .withDomains(List.of(domain.getFullyQualifiedName()))
+                    .withRoles(
+                        List.of(
+                            admin.roles().getByName("DataConsumer").getId(),
+                            admin.roles().getByName("DomainOnlyAccessRole").getId())));
+    cleanup.push(() -> admin.users().delete(bot.getId()));
+    return SdkClients.createClient(email, email, new String[] {});
   }
 
   private Set<String> incidentTableGroups(OpenMetadataClient client, Fixture fixture) {
