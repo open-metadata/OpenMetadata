@@ -417,7 +417,10 @@ public class TaskRepository extends EntityRepository<Task> {
     }
     for (Task task : tasks) {
       if (domains) {
-        task.setDomains(domainsOf.getOrDefault(task.getId(), List.of()));
+        task.setDomains(
+            domainsOf.getOrDefault(task.getId(), List.of()).stream()
+                .sorted(EntityUtil.compareEntityReference)
+                .collect(Collectors.toList()));
       }
       if (reviewers) {
         task.setReviewers(

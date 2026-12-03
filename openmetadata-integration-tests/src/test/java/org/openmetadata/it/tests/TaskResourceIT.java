@@ -1476,6 +1476,104 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     }
   }
 
+  @Test
+  void testListGivesReviewersAndDomainsInTheOrderAGetDoes(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    String assignee = shared.USER1.getFullyQualifiedName();
+    Domain domainZ = createDomain(ns, "order-zz");
+    Domain domainA = createDomain(ns, "order-aa");
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
+    String aboutName = "orderabout" + suffix;
+    User about =
+        SdkClients.adminClient()
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(aboutName)
+                    .withEmail(aboutName + "@test.om.org")
+                    .withDomains(
+                        List.of(domainZ.getFullyQualifiedName(), domainA.getFullyQualifiedName())));
+    String reviewerZ = "orderrevz" + suffix;
+    String reviewerA = "orderreva" + suffix;
+    for (String name : List.of(reviewerZ, reviewerA)) {
+      SdkClients.adminClient()
+          .users()
+          .create(new CreateUser().withName(name).withEmail(name + "@test.om.org"));
+    }
+    Table inDomainZ =
+        createTableWithDomainAndOwners(ns, domainZ.getEntityReference(), List.of(shared.USER1_REF));
+    Table withoutDomain = createTableWithDomainAndOwners(ns, null, List.of(shared.USER1_REF));
+    Task aboutUser =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "order-user", inDomainZ)
+                    .withAbout(entityLink("user", about.getFullyQualifiedName()))
+                    .withAssignees(List.of(assignee)));
+    Task twoReviewers =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "order-reviewers", inDomainZ)
+                    .withAssignees(List.of(assignee))
+                    .withReviewers(List.of(reviewerZ, reviewerA)));
+    Task noDomain =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "order-none", withoutDomain)
+                    .withAssignees(List.of(assignee)));
+    String filter = domainZ.getFullyQualifiedName() + "," + domainA.getFullyQualifiedName();
+
+    ListResponse<Task> assigned =
+        SdkClients.user1Client()
+            .tasks()
+            .listAssigned(null, "open", filter, "reviewers,domains", 1000);
+    ListResponse<Task> assignedUnfiltered =
+        SdkClients.user1Client()
+            .tasks()
+            .listAssigned(null, "open", null, "reviewers,domains", 1000);
+    ListResponse<Task> created =
+        SdkClients.adminClient()
+            .tasks()
+            .listCreated(null, "open", filter, "reviewers,domains", 1000);
+    ListResponse<Task> owned =
+        SdkClients.user1Client().tasks().listOwned(null, "open", filter, "reviewers,domains");
+
+    List<String> domainsOfUser = List.of(domainA.getName(), domainZ.getName());
+    List<String> reviewersInOrder = List.of(reviewerA, reviewerZ);
+    for (ListResponse<Task> listed : List.of(assigned, created)) {
+      assertEquals(domainsOfUser, namesOf(taskIn(listed, aboutUser).getDomains()));
+      assertEquals(reviewersInOrder, namesOf(taskIn(listed, twoReviewers).getReviewers()));
+    }
+    assertEquals(reviewersInOrder, namesOf(taskIn(owned, twoReviewers).getReviewers()));
+    assertEquals(List.of(), taskIn(assignedUnfiltered, noDomain).getDomains());
+    assertEquals(List.of(), taskIn(assignedUnfiltered, noDomain).getReviewers());
+    for (Task listedTask :
+        List.of(
+            taskIn(assigned, aboutUser),
+            taskIn(assigned, twoReviewers),
+            taskIn(created, aboutUser),
+            taskIn(created, twoReviewers),
+            taskIn(assignedUnfiltered, noDomain))) {
+      Task byId =
+          SdkClients.adminClient().tasks().get(listedTask.getId().toString(), "reviewers,domains");
+      assertEquals(namesOf(byId.getDomains()), namesOf(listedTask.getDomains()));
+      assertEquals(namesOf(byId.getReviewers()), namesOf(listedTask.getReviewers()));
+    }
+    assertEquals(
+        domainsOfUser,
+        namesOf(
+            SdkClients.adminClient()
+                .tasks()
+                .get(aboutUser.getId().toString(), "domains")
+                .getDomains()));
+  }
+
+  private static List<String> namesOf(List<EntityReference> references) {
+    return references == null ? null : references.stream().map(EntityReference::getName).toList();
+  }
+
   private static Task taskIn(ListResponse<Task> listed, Task wanted) {
     return listed.getData().stream()
         .filter(task -> task.getId().equals(wanted.getId()))
