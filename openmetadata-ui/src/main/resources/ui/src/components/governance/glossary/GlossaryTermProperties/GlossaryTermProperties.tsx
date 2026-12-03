@@ -92,9 +92,9 @@ const getSummary = (
   ].join(' · ');
 };
 
-const GlossaryTermProperties = ({
-  ownerType = 'glossaryTerm',
-}: GlossaryTermPropertiesProps) => {
+const GlossaryTermPropertiesCard = ({
+  ownerType,
+}: Required<GlossaryTermPropertiesProps>) => {
   const { t } = useTranslation();
   const {
     data: owner,
@@ -155,67 +155,52 @@ const GlossaryTermProperties = ({
         ) : null
       }
       headerExtra={
-        rows.length > 0 ? (
-          <Badge
-            color="gray"
-            data-testid="glossary-term-properties-count"
-            size="sm"
-            type="color">
-            {rows.length}
-          </Badge>
-        ) : null
+        <Badge
+          color="gray"
+          data-testid="glossary-term-properties-count"
+          size="sm"
+          type="color">
+          {rows.length}
+        </Badge>
       }
       title={t('label.property-plural')}>
-      {rows.length === 0 ? (
+      <Box direction="col" gap={3}>
         <Typography
           color="secondary"
-          data-testid="glossary-term-properties-empty"
-          size="text-sm">
-          {t(
-            isGlossary
-              ? 'message.glossary-properties-empty'
-              : 'message.glossary-term-properties-empty'
-          )}
+          data-testid="glossary-term-properties-summary"
+          size="text-xs">
+          {summary}
         </Typography>
-      ) : (
-        <Box direction="col" gap={3}>
-          <Typography
-            color="secondary"
-            data-testid="glossary-term-properties-summary"
-            size="text-xs">
-            {summary}
-          </Typography>
-          <Table
-            aria-label={t('label.property-plural')}
-            data-testid="glossary-term-properties-table"
-            size="sm">
-            <Table.Header>
-              <Table.Head isRowHeader id="property" label={t('label.name')} />
-              <Table.Head id="type" label={t('label.type')} />
-              {!isGlossary && (
-                <>
-                  <Table.Head id="value" label={t('label.value')} />
-                  <Table.Head id="source" label={t('label.source')} />
-                </>
-              )}
-              <Table.Head id="actions" />
-            </Table.Header>
-            <Table.Body items={tableItems}>
-              {(entry) => (
-                <GlossaryTermPropertyRow
-                  canDeleteDefinition={canDeleteProperty && !isVersionView}
-                  canEditDefinition={canEditProperty && !isVersionView}
-                  canEditValue={canEditPropertyValues && !isVersionView}
-                  entry={entry}
-                  isGlossary={isGlossary}
-                  onDelete={setDeleteName}
-                  onEdit={handleEdit}
-                />
-              )}
-            </Table.Body>
-          </Table>
-        </Box>
-      )}
+        <Table
+          aria-label={t('label.property-plural')}
+          data-testid="glossary-term-properties-table"
+          size="sm">
+          <Table.Header>
+            <Table.Head isRowHeader id="property" label={t('label.name')} />
+            <Table.Head id="type" label={t('label.type')} />
+            {!isGlossary && (
+              <>
+                <Table.Head id="value" label={t('label.value')} />
+                <Table.Head id="source" label={t('label.source')} />
+              </>
+            )}
+            <Table.Head id="actions" />
+          </Table.Header>
+          <Table.Body items={tableItems}>
+            {(entry) => (
+              <GlossaryTermPropertyRow
+                canDeleteDefinition={canDeleteProperty && !isVersionView}
+                canEditDefinition={canEditProperty && !isVersionView}
+                canEditValue={canEditPropertyValues && !isVersionView}
+                entry={entry}
+                isGlossary={isGlossary}
+                onDelete={setDeleteName}
+                onEdit={handleEdit}
+              />
+            )}
+          </Table.Body>
+        </Table>
+      </Box>
       {modal && (
         <GlossaryTermPropertyModal
           canEditValues={canEditPropertyValues}
@@ -236,6 +221,67 @@ const GlossaryTermProperties = ({
       )}
     </WidgetCard>
   );
+};
+
+const AddFirstProperty = ({
+  ownerType,
+}: Required<GlossaryTermPropertiesProps>) => {
+  const { t } = useTranslation();
+  const { data: owner, permissions } = useGenericContext<
+    GlossaryTerm | Glossary
+  >();
+  const { canEditPropertyValues } = getDerivedPermissionFlags(
+    permissions,
+    owner.deleted
+  );
+  const [isOpen, setIsOpen] = useState(false);
+
+  return (
+    <>
+      <Box justify="start">
+        <Button
+          color="link-color"
+          data-testid="add-property-button"
+          iconLeading={Plus}
+          size="sm"
+          onPress={() => setIsOpen(true)}>
+          {t('label.add-property')}
+        </Button>
+      </Box>
+      {isOpen && (
+        <GlossaryTermPropertyModal
+          canEditValues={canEditPropertyValues}
+          mode="new"
+          owner={owner}
+          ownerType={ownerType}
+          onClose={() => setIsOpen(false)}
+        />
+      )}
+    </>
+  );
+};
+
+// A glossary that does not use properties shows nothing, so existing ones look as before.
+const GlossaryTermProperties = ({
+  ownerType = 'glossaryTerm',
+}: GlossaryTermPropertiesProps) => {
+  const {
+    data: owner,
+    permissions,
+    isVersionView,
+  } = useGenericContext<GlossaryTerm | Glossary>();
+  const { canCreateProperty } = getDerivedPermissionFlags(
+    permissions,
+    owner.deleted
+  );
+
+  if (getOwnerRows(owner, ownerType).length > 0) {
+    return <GlossaryTermPropertiesCard ownerType={ownerType} />;
+  }
+
+  return canCreateProperty && !isVersionView ? (
+    <AddFirstProperty ownerType={ownerType} />
+  ) : null;
 };
 
 export default GlossaryTermProperties;

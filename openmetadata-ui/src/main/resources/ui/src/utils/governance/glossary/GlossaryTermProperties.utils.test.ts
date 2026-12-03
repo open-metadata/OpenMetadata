@@ -34,6 +34,7 @@ import {
   getInheritableEntries,
   getPropertyCounts,
   getPropertySource,
+  hasEffectiveProperties,
   isMissingRequiredValue,
   parseEnumValues,
   sanitizePropertyName,
@@ -815,5 +816,29 @@ describe('buildPropertySavePatch', () => {
     ).toEqual([
       { op: 'add', path: '/propertyValues', value: { retentionDays: ['9'] } },
     ]);
+  });
+});
+
+describe('hasEffectiveProperties', () => {
+  const property = effective(retention, 'Sales');
+
+  it('is false when no term, at any depth, has a property', () => {
+    expect(hasEffectiveProperties([])).toBe(false);
+    expect(
+      hasEffectiveProperties([
+        { effectiveProperties: [], children: [{ children: [{}] }] },
+      ])
+    ).toBe(false);
+  });
+
+  it('is true when a term or a nested child has a property', () => {
+    expect(
+      hasEffectiveProperties([{}, { effectiveProperties: [property] }])
+    ).toBe(true);
+    expect(
+      hasEffectiveProperties([
+        { children: [{ effectiveProperties: [property] }] },
+      ])
+    ).toBe(true);
   });
 });
