@@ -491,7 +491,7 @@ public final class OntologyCheckReconciler {
       try {
         switch (write) {
           case CreateTask create -> createTask(
-              ontologyId, user, planned(found, create.classId(), create.identity()));
+              ontologyId, planned(found, create.classId(), create.identity()));
           case ReplaceTask replace -> replaceTask(
               user, replace.taskId(), planned(found, replace.classId(), replace.identity()));
           case CancelTask cancel -> cancelTask(user, cancel);
@@ -564,7 +564,7 @@ public final class OntologyCheckReconciler {
         + UUID.randomUUID().toString().replace("-", "").substring(0, NAME_SUFFIX_LENGTH);
   }
 
-  private void createTask(final UUID ontologyId, final String user, final Planned planned) {
+  private void createTask(final UUID ontologyId, final Planned planned) {
     final TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     final OntologyShapeCheck check = planned.generated().check();
     final TestCaseProposal proposal = proposal(planned, newName(check.getIdentity()));
@@ -582,9 +582,10 @@ public final class OntologyCheckReconciler {
             .withPayload(suggestion(proposal))
             .withAssignees(assignees(ontologyId, table))
             .withUseEntityOwnerFallback(false)
-            .withCreatedBy(Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED))
+            .withCreatedBy(
+                Entity.getEntityReferenceByName(Entity.USER, DELETE_AS, Include.NON_DELETED))
             .withCreatedAt(now)
-            .withUpdatedBy(user)
+            .withUpdatedBy(DELETE_AS)
             .withUpdatedAt(now);
     tasks.create(null, task);
   }

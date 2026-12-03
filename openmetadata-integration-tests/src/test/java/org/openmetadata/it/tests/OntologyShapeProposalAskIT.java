@@ -43,12 +43,15 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.RdfAccessFixtures;
+import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyConcept;
+import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
@@ -375,6 +378,104 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
       assertEquals(TaskEntityStatus.Open, admin().tasks().get(taskId).getStatus());
       assertEquals(0, generated(fixture.table("accounts").getFullyQualifiedName(), "all").size());
       assertFalse(hasTestSuite(tableId));
+    }
+  }
+
+  private static JsonNode taskWithFiler(final String taskId) {
+    return JsonUtils.readTree(
+        admin()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET, "/v1/tasks/" + taskId + "?fields=assignees,createdBy", null));
+  }
+
+  private static void activateAs(
+      final OpenMetadataClient activator, final TestNamespace ns, final Ontology ontology) {
+    final OntologyRelease release = capture(ontology);
+    final var review = submit(ns, Entity.ONTOLOGY_RELEASE, release.getFullyQualifiedName());
+    SdkClients.user1Client()
+        .tasks()
+        .resolve(review.getId().toString(), decision(TaskResolutionType.Approved));
+    activator
+        .ontologies()
+        .activate(
+            ontology.getId(),
+            new ActivateOntologyRelease()
+                .withReleaseId(release.getId())
+                .withExpectedActivationRevision(
+                    admin().ontologies().state(ontology.getId()).getActivationRevision()));
+    OntologyShapeCheckProposalIT.settle();
+  }
+
+  @Test
+  void theOwnerWhoActivatesMayApprove(final TestNamespace ns) {
+    final Ontology ontology = ontologyWith(ns, "filerapprove");
+    try (OntologyShapeFixture fixture =
+            new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows();
+        RdfAccessFixtures access = new RdfAccessFixtures("pri")) {
+      fixture.bindAll();
+      declareKey(fixture, "accounts", List.of("id"), "email");
+      final OpenMetadataClient owner =
+          OntologyBindingFixtures.client(access.userToken("filer", List.of()));
+      final EntityReference ownerUser = OntologyBindingFixtures.readerReference(owner);
+      final String tableFqn = fixture.table("accounts").getFullyQualifiedName();
+      ownedBy("/v1/tables/" + fixture.table("accounts").getId(), "user", ownerUser);
+      ownedBy("/v1/ontologies/" + ontology.getId(), "user", ownerUser);
+      declare(ontology, fixture, "AccountShape", "Account", listed(fixture));
+
+      activateAs(owner, ns, ontology);
+
+      final JsonNode filed = onlyTask(fixture.type("Account"));
+      final JsonNode task = taskWithFiler(filed.path("id").asText());
+      assertEquals("governance-bot", task.path("createdBy").path("name").asText());
+      assertEquals("governance-bot", task.path("updatedBy").asText());
+      assertEquals(List.of(ownerUser.getName()), assignees(task));
+      assertEquals(0, generated(tableFqn, "all").size());
+
+      owner
+          .tasks()
+          .resolve(
+              filed.path("id").asText(),
+              new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+      assertEquals(1, generated(tableFqn, "all").size());
+    }
+  }
+
+  @Test
+  void theOwnerWhoWritesABindingMayReject(final TestNamespace ns) {
+    final Ontology ontology = ontologyWith(ns, "filerreject");
+    try (OntologyShapeFixture fixture =
+            new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows();
+        RdfAccessFixtures access = new RdfAccessFixtures("prj")) {
+      declareKey(fixture, "accounts", List.of("id"), "email");
+      final OpenMetadataClient owner =
+          OntologyBindingFixtures.client(access.userToken("binder", List.of()));
+      final EntityReference ownerUser = OntologyBindingFixtures.readerReference(owner);
+      final String tableFqn = fixture.table("accounts").getFullyQualifiedName();
+      ownedBy("/v1/tables/" + fixture.table("accounts").getId(), "user", ownerUser);
+      ownedBy("/v1/ontologies/" + ontology.getId(), "user", ownerUser);
+      declare(ontology, fixture, "AccountShape", "Account", listed(fixture));
+      release(ns, ontology);
+      assertEquals(0, openTasks(fixture.type("Account")).size());
+
+      fixture.bindAll(owner);
+      OntologyShapeCheckProposalIT.settle();
+
+      final JsonNode filed = onlyTask(fixture.type("Account"));
+      final JsonNode task = taskWithFiler(filed.path("id").asText());
+      assertEquals("governance-bot", task.path("createdBy").path("name").asText());
+      assertEquals(List.of(ownerUser.getName()), assignees(task));
+
+      owner
+          .tasks()
+          .resolve(
+              filed.path("id").asText(),
+              new ResolveTask().withResolutionType(TaskResolutionType.Rejected));
+
+      assertEquals(
+          TaskEntityStatus.Rejected, admin().tasks().get(filed.path("id").asText()).getStatus());
+      assertEquals(0, generated(tableFqn, "all").size());
     }
   }
 
