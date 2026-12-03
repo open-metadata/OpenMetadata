@@ -20,6 +20,7 @@ import {
   User,
 } from '../../../generated/entity/teams/user';
 import { worker } from '../msw';
+import { uid } from './entities';
 import { cursorPage, RecordedCall } from './paging';
 
 /** A bot and the bot user it owns, as BotRepository stores them. */
@@ -28,9 +29,6 @@ export interface BotRecord {
   user: User;
   auth: AuthenticationMechanism;
 }
-
-const id = (prefix: string, i: number) =>
-  `${prefix}-0000-4000-8000-${String(i).padStart(12, '0')}`;
 
 /**
  * A JWT whose payload carries `iat`, so pages that read the issue time from
@@ -61,7 +59,7 @@ export const botRecord = (
   } = {}
 ): BotRecord => {
   const user: User = {
-    id: id('0b0b0b0b', i),
+    id: uid('0b0b0b0b', i),
     name,
     fullyQualifiedName: name,
     displayName,
@@ -77,7 +75,7 @@ export const botRecord = (
   return {
     user,
     bot: {
-      id: id('0b0b0b0c', i),
+      id: uid('0b0b0b0c', i),
       name,
       fullyQualifiedName: name,
       displayName,

@@ -192,10 +192,23 @@ test.describe(
           )
           .toBe(1);
 
+        const botLink = page.getByTestId(`bot-link-${name}`);
+        const ingestionBotRow = page.getByTestId('bot-delete-ingestion-bot');
+
         await redirectToBotPage(page);
+
+        // The list keeps its old rows while a search loads, so start from a
+        // result the email cannot match; the ingestion row leaving then proves
+        // the email search has rendered.
+        await searchBotFromSearchInput(page, 'ingestion-bot');
+
+        await expect(ingestionBotRow).toBeVisible();
+        await expect(botLink).toHaveCount(0);
+
         await searchBotFromSearchInput(page, email);
 
-        await expect(page.getByTestId(`bot-link-${name}`)).toBeVisible();
+        await expect(ingestionBotRow).toHaveCount(0);
+        await expect(botLink).toBeVisible();
       } finally {
         await apiContext.delete(`/api/v1/bots/name/${name}?hardDelete=true`);
         // Left behind when the bot create fails after the user create.
