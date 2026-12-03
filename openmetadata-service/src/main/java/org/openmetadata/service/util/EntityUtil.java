@@ -1126,9 +1126,9 @@ public final class EntityUtil {
                 : resolveSelectedDomain(activeDomain(securityContext));
         boolean selectedAllowed =
             selected != null && allowed.stream().anyMatch(d -> coversDomain(d, selected));
+        // A domain covers its sub-domains, as entity access and the search RBAC filter do.
         filter.addQueryParam(
-            "domainId",
-            getCommaSeparatedIdsFromRefs(selectedAllowed ? List.of(selected) : allowed));
+            "domainId", domainsAndSubDomainIds(selectedAllowed ? List.of(selected) : allowed));
         filter.addQueryParam("domainAccessControl", "true");
       } else {
         filter.addQueryParam("domainId", NULL_PARAM);
@@ -1268,16 +1268,68 @@ public final class EntityUtil {
   // Resolved up front so list queries bind plain ids: planners estimate an id list well, but not a
   // fqnHash LIKE inside the query (e.g. Postgres generic plans then probe every domain asset).
   public static String domainAndSubDomainIds(EntityReference domain) {
-    String fqn = domain.getFullyQualifiedName();
-    if (nullOrEmpty(fqn)) {
-      return domain.getId().toString();
+    return domainsAndSubDomainIds(List.of(domain));
+  }
+
+  private static final int MAX_SUBTREES_PER_REQUEST = 16;
+
+  // One request can build the same list filter many times (the services overview does it per
+  // service type), so the resolved subtrees are kept for the request; PerRequestContextCleaner
+  // drops them.
+  private static final ThreadLocal<Map<String, String>> REQUEST_DOMAIN_SUBTREES =
+      ThreadLocal.withInitial(
+          () ->
+              new java.util.LinkedHashMap<>(MAX_SUBTREES_PER_REQUEST, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                  return size() > MAX_SUBTREES_PER_REQUEST;
+                }
+              });
+
+  public static void clearRequestDomainSubtrees() {
+    REQUEST_DOMAIN_SUBTREES.remove();
+  }
+
+  /** The domains and all their sub-domains as comma-separated ids, resolved in one query. */
+  static String domainsAndSubDomainIds(List<EntityReference> domains) {
+    String key =
+        domains.stream()
+            .map(domain -> domain.getId() + "=" + domain.getFullyQualifiedName())
+            .sorted()
+            .collect(Collectors.joining(","));
+    return REQUEST_DOMAIN_SUBTREES.get().computeIfAbsent(key, k -> resolveSubtrees(domains));
+  }
+
+  private static String resolveSubtrees(List<EntityReference> domains) {
+    Set<String> ids = new java.util.LinkedHashSet<>();
+    List<String> conditions = new ArrayList<>();
+    Map<String, String> bindings = new HashMap<>();
+    for (EntityReference domain : domains) {
+      ids.add(domain.getId().toString());
+      String fqn = domain.getFullyQualifiedName();
+      // A domain nested under another listed one is already inside that subtree.
+      boolean subtreeRoot =
+          !nullOrEmpty(fqn)
+              && domains.stream()
+                  .noneMatch(
+                      other ->
+                          other.getFullyQualifiedName() != null
+                              && FullyQualifiedName.isParent(fqn, other.getFullyQualifiedName()));
+      if (subtreeRoot) {
+        int index = bindings.size() / 2;
+        String fqnHash = FullyQualifiedName.buildHash(fqn);
+        bindings.put("h" + index, fqnHash);
+        bindings.put("p" + index, fqnHash + Entity.SEPARATOR + "%");
+        conditions.add(String.format("fqnHash = :h%d OR fqnHash LIKE :p%d", index, index));
+      }
     }
-    String fqnHash = FullyQualifiedName.buildHash(fqn);
-    List<String> ids =
-        Entity.getCollectionDAO()
-            .domainDAO()
-            .listSubtreeIds(fqnHash, fqnHash + Entity.SEPARATOR + "%");
-    return ids.isEmpty() ? domain.getId().toString() : String.join(",", ids);
+    if (!conditions.isEmpty()) {
+      ids.addAll(
+          Entity.getCollectionDAO()
+              .domainDAO()
+              .listSubtreesIds(String.join(" OR ", conditions), bindings));
+    }
+    return String.join(",", ids);
   }
 
   // An allowed domain covers itself and its sub-domains, as domain access does.

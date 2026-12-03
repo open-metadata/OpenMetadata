@@ -15,11 +15,11 @@ import static org.openmetadata.service.search.SearchUtils.getAggregationBuckets;
 import static org.openmetadata.service.search.SearchUtils.getAggregationKeyValue;
 import static org.openmetadata.service.search.SearchUtils.getAggregationObject;
 import static org.openmetadata.service.util.FullyQualifiedName.quoteName;
-import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.escapeDoubleQuotes;
 
 import jakarta.json.Json;
 import jakarta.json.JsonArray;
 import jakarta.json.JsonArrayBuilder;
+import jakarta.json.JsonException;
 import jakarta.json.JsonObject;
 import jakarta.json.JsonObjectBuilder;
 import jakarta.json.JsonPatch;
@@ -484,70 +484,79 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
     return result;
   }
 
+  // The domain param narrows the report (access is enforced by the subject context in
+  // genericAggregation); it applies to every q shape, including plain text and unwrapped JSON.
   private String addDomainFilter(String query, String domain, String index) {
-    if (nullOrEmpty(domain)) {
-      return query;
+    String result = query;
+    if (!nullOrEmpty(domain)) {
+      String domainField =
+          Entity.TEST_CASE_RESOLUTION_STATUS.equals(index)
+              ? "testCase.domains.fullyQualifiedName"
+              : "domains.fullyQualifiedName";
+      // A domain covers its sub-domains, as the test case list's navbar domain filter does.
+      JsonObject domainFilter =
+          Json.createObjectBuilder()
+              .add(
+                  "bool",
+                  Json.createObjectBuilder()
+                      .add(
+                          "should",
+                          Json.createArrayBuilder()
+                              .add(singleField("term", domainField, domain))
+                              .add(singleField("prefix", domainField, domain + Entity.SEPARATOR)))
+                      .add("minimum_should_match", 1))
+              .build();
+      result = withFilter(innerQuery(query), domainFilter).toString();
     }
+    return result;
+  }
 
-    String domainField =
-        Entity.TEST_CASE_RESOLUTION_STATUS.equals(index)
-            ? "testCase.domains.fullyQualifiedName"
-            : "domains.fullyQualifiedName";
+  private static JsonObject singleField(String queryType, String field, String value) {
+    return Json.createObjectBuilder()
+        .add(queryType, Json.createObjectBuilder().add(field, value))
+        .build();
+  }
 
-    String domainFilterStr =
-        String.format("{\"term\": {\"%s\": \"%s\"}}", domainField, escapeDoubleQuotes(domain));
-
-    if (nullOrEmpty(query)) {
-      return String.format("{\"query\": {\"bool\": {\"filter\": [%s]}}}", domainFilterStr);
-    }
-
-    try (JsonReader queryReader = Json.createReader(new java.io.StringReader(query));
-        JsonReader domainReader = Json.createReader(new java.io.StringReader(domainFilterStr))) {
-
-      JsonObject queryJson = queryReader.readObject();
-      JsonObject queryObj = queryJson.getJsonObject("query");
-
-      if (queryObj == null) {
-        return query;
+  // Mirrors how the aggregation managers read q: JSON with or without a "query" wrapper, else a
+  // query_string.
+  private static JsonObject innerQuery(String query) {
+    JsonObject inner = null;
+    if (!nullOrEmpty(query) && query.trim().startsWith("{")) {
+      try (JsonReader reader = Json.createReader(new java.io.StringReader(query))) {
+        JsonObject json = reader.readObject();
+        inner = json.containsKey("query") ? json.getJsonObject("query") : json;
+      } catch (JsonException | ClassCastException e) {
+        throw new IllegalArgumentException("Invalid data quality report query: " + e.getMessage());
       }
+    } else if (!nullOrEmpty(query)) {
+      inner = singleField("query_string", "query", query);
+    }
+    return inner;
+  }
 
-      JsonObject domainFilterObj = domainReader.readObject();
-      JsonObject boolObj = queryObj.getJsonObject("bool");
-
-      JsonObjectBuilder newBoolBuilder = Json.createObjectBuilder();
-      JsonArrayBuilder filterBuilder = Json.createArrayBuilder();
-      filterBuilder.add(domainFilterObj);
-
-      if (boolObj != null) {
-        for (String key : boolObj.keySet()) {
-          if ("filter".equals(key)) {
-            JsonArray existingFilters = boolObj.getJsonArray("filter");
-            if (existingFilters != null) {
-              for (JsonValue value : existingFilters) {
-                filterBuilder.add(value);
-              }
+  private static JsonObject withFilter(JsonObject inner, JsonObject filter) {
+    JsonObjectBuilder bool = Json.createObjectBuilder();
+    JsonArrayBuilder filters = Json.createArrayBuilder().add(filter);
+    JsonObject existingBool = inner == null ? null : inner.getJsonObject("bool");
+    if (existingBool != null) {
+      existingBool.forEach(
+          (key, value) -> {
+            if (!"filter".equals(key)) {
+              bool.add(key, value);
+            } else if (value instanceof JsonArray filterArray) {
+              filterArray.forEach(filters::add);
+            } else {
+              // A bool filter may be a single clause rather than an array.
+              filters.add(value);
             }
-          } else {
-            newBoolBuilder.add(key, boolObj.get(key));
-          }
-        }
-      } else {
-        JsonArrayBuilder mustBuilder = Json.createArrayBuilder();
-        mustBuilder.add(queryObj);
-        newBoolBuilder.add("must", mustBuilder);
-      }
-
-      newBoolBuilder.add("filter", filterBuilder);
-
-      JsonObjectBuilder resultBuilder = Json.createObjectBuilder();
-      resultBuilder.add("query", Json.createObjectBuilder().add("bool", newBoolBuilder));
-
-      return resultBuilder.build().toString();
-    } catch (Exception e) {
-      LOG.error("Error adding domain filter to query: {}", e.getMessage());
+          });
+    } else if (inner != null) {
+      bool.add("must", Json.createArrayBuilder().add(inner));
     }
-
-    return query;
+    bool.add("filter", filters);
+    return Json.createObjectBuilder()
+        .add("query", Json.createObjectBuilder().add("bool", bool))
+        .build();
   }
 
   public static TestSummary getTestSummary(List<ResultSummary> testCaseResults) {
