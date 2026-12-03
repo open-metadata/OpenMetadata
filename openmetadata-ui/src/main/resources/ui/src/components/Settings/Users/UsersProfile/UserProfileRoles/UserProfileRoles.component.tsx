@@ -21,9 +21,9 @@ import {
 } from '@openmetadata/ui-core-components';
 import {
   ActivityOwnerChanged,
-  Check,
+  CloseCircleFilled,
   Edit01,
-  XClose,
+  Save,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { debounce, toLower, uniqBy } from 'lodash';
@@ -293,7 +293,7 @@ const UserProfileRoles = ({
                     <ButtonUtility
                       color="primary"
                       data-testid="user-profile-edit-roles-cancel-button"
-                      icon={XClose}
+                      icon={CloseCircleFilled}
                       size="sm"
                       tooltip={t('label.cancel')}
                       onClick={handleCloseEditRole}
@@ -301,7 +301,7 @@ const UserProfileRoles = ({
                     <ButtonUtility
                       color="primary"
                       data-testid="user-profile-edit-roles-save-button"
-                      icon={Check}
+                      icon={Save}
                       isLoading={isLoading}
                       size="sm"
                       tooltip={t('label.save')}

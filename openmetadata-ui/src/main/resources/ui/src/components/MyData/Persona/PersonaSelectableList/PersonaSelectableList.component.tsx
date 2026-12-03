@@ -19,10 +19,10 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  Check,
+  CloseCircleFilled,
   Edit01,
   Persona,
-  XClose,
+  Save,
 } from '@openmetadata/ui-core-components/icons';
 import { debounce } from 'lodash';
 import { Key, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -287,7 +287,7 @@ export const PersonaSelectableList = ({
               data-testid={`user-profile${
                 isDefaultPersona ? '-default' : ''
               }persona-edit-cancel`}
-              icon={XClose}
+              icon={CloseCircleFilled}
               tooltip={t('label.cancel')}
               onClick={handleCloseEditTeam}
             />
@@ -296,7 +296,7 @@ export const PersonaSelectableList = ({
               data-testid={`user-profile${
                 isDefaultPersona ? '-default' : ''
               }-persona-edit-save`}
-              icon={Check}
+              icon={Save}
               isLoading={isSaving}
               tooltip={t('label.save')}
               onClick={handlePersonaUpdate}
