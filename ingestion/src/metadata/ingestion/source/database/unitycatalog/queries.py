@@ -76,6 +76,7 @@ UNITY_CATALOG_NATIVE_LINEAGE = textwrap.dedent(
             AND event_time >= current_date() - INTERVAL {query_log_duration} DAYS
             AND (source_table_full_name IS NOT NULL OR source_path IS NOT NULL)
             AND (target_table_full_name IS NOT NULL OR target_path IS NOT NULL)
+            {target_filter}
         GROUP BY source_table_full_name, source_path, target_table_full_name, target_path
     ),
     column_edges AS (
@@ -93,6 +94,7 @@ UNITY_CATALOG_NATIVE_LINEAGE = textwrap.dedent(
             AND (target_table_full_name IS NOT NULL OR target_path IS NOT NULL)
             AND source_column_name IS NOT NULL
             AND target_column_name IS NOT NULL
+            {target_filter}
         GROUP BY source_table_full_name, source_path, target_table_full_name, target_path
     )
     SELECT
@@ -133,7 +135,18 @@ UNITY_CATALOG_QUERY_HISTORY_JOIN = textwrap.dedent(
 ).rstrip()
 
 
-def unity_catalog_native_lineage_query(query_log_duration: int, include_query_history: bool) -> str:
+UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH = "AND target_table_full_name IS NULL"
+
+
+def native_lineage_target_in_catalog(catalog: str) -> str:
+    """Scope native lineage to the edges that end in one catalog."""
+    literal = catalog.replace("\\", "\\\\").replace("'", "\\'")
+    return f"AND target_table_catalog = '{literal}'"
+
+
+def unity_catalog_native_lineage_query(
+    query_log_duration: int, include_query_history: bool, target_filter: str = ""
+) -> str:
     """
     Table edges, their column mappings and the statement that wrote them, in one query.
 
@@ -144,6 +157,9 @@ def unity_catalog_native_lineage_query(query_log_duration: int, include_query_hi
     Ordered by target so the rows of one target arrive together and the reader can emit
     them and move on, instead of holding every edge of the catalog to group them.
 
+    `target_filter` narrows both system tables to the edges of one read, see
+    `native_lineage_target_in_catalog`.
+
     `include_query_history` is False when `system.query.history` cannot be read: the
     statement columns and the join are then left out entirely so a missing grant costs
     the SQL text rather than all of the lineage.
@@ -151,12 +167,14 @@ def unity_catalog_native_lineage_query(query_log_duration: int, include_query_hi
     if not include_query_history:
         return UNITY_CATALOG_NATIVE_LINEAGE.format(
             query_log_duration=query_log_duration,
+            target_filter=target_filter,
             statement_columns="",
             statement_text="CAST(NULL AS STRING)",
             history_join="",
         )
     return UNITY_CATALOG_NATIVE_LINEAGE.format(
         query_log_duration=query_log_duration,
+        target_filter=target_filter,
         statement_columns=UNITY_CATALOG_LATEST_STATEMENT_COLUMNS,
         statement_text="history.statement_text",
         # A statement that ran just before midnight of the oldest lineage day is still
