@@ -13,6 +13,7 @@
 Test Container sampler processor functionality
 """
 
+import logging
 import sqlite3
 import uuid
 from unittest.mock import MagicMock, Mock, patch
@@ -64,6 +65,7 @@ from metadata.sampler.processor import SamplerProcessor
 from metadata.sampler.sampler_config import DatabaseSamplerConfig
 from metadata.sampler.sqlalchemy.databricks.sampler import DatabricksSamplerInterface
 from metadata.sampler.sqlalchemy.sampler import SQASampler
+from metadata.utils.auto_classification_logging import auto_classification_logging
 
 
 @pytest.fixture
@@ -129,8 +131,9 @@ def workflow_config():
     return config
 
 
+@pytest.mark.parametrize("error", [None, RuntimeError("synthetic source failure")])
 @patch("metadata.sampler.processor.import_sampler_class")
-def test_sampler_processor_handles_container(mock_import_sampler, container_entity, workflow_config):
+def test_sampler_processor_handles_container(mock_import_sampler, container_entity, workflow_config, caplog, error):
     """Test that SamplerProcessor can handle Container entities"""
 
     mock_sampler_class = MagicMock()
@@ -146,6 +149,7 @@ def test_sampler_processor_handles_container(mock_import_sampler, container_enti
             ["2", "Bob", "bob@example.com"],
         ],
     )
+    mock_sampler_instance.generate_sample_data.side_effect = error
     mock_sampler_class.create.return_value = mock_sampler_instance
     mock_import_sampler.return_value = mock_sampler_class
 
@@ -160,7 +164,19 @@ def test_sampler_processor_handles_container(mock_import_sampler, container_enti
     profiler_source = MagicMock()
     record = ProfilerSourceAndEntity.model_construct(profiler_source=profiler_source, entity=container_entity)
 
-    result = processor._run(record)
+    with caplog.at_level(logging.DEBUG, logger="metadata.Diagnostics"), auto_classification_logging():
+        result = processor._run(record)
+
+    emitted = [
+        record.getMessage() for record in caplog.records if record.getMessage().startswith("auto_classification.stage")
+    ]
+    assert len(emitted) == 2
+    assert all("stage=sample_fetch" in message for message in emitted)
+    if error is not None:
+        assert result.right is None
+        assert result.left is not None
+        assert str(error) in result.left.error
+        return
 
     assert result.right is not None
     assert result.left is None
