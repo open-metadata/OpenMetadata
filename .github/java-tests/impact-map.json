@@ -348,6 +348,7 @@
         "*HardDelete*IT",
         "*Benchmark*IT",
         "*OptimisticLock*IT",
+        "StoredParentReference*IT",
         "org/openmetadata/it/tests/repositories/**",
         "LifeCycle*IT"
       ]

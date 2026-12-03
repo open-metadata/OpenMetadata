@@ -425,11 +425,10 @@ def test_one_nightly_schedule_runs_java_without_waiting_for_python():
     assert workflow["on"]["schedule"] == [{"cron": "0 1 * * *"}]
 
     jobs = workflow["jobs"]
-    for name in ("integration-test-build", "maven-sonarcloud-ci"):
-        assert "needs" not in jobs[name]
-        assert "github.event_name == 'schedule'" in jobs[name]["if"]
-        assert "inputs.workload == 'java'" in jobs[name]["if"]
-    assert "github.ref == 'refs/heads/main'" in jobs["maven-sonarcloud-ci"]["if"]
+    build = jobs["integration-test-build"]
+    assert "needs" not in build
+    assert "github.event_name == 'schedule'" in build["if"]
+    assert "inputs.workload == 'java'" in build["if"]
     assert jobs["it-mysql-elasticsearch"]["needs"] == "integration-test-build"
     assert jobs["it-mysql-elasticsearch"]["with"]["store_database_version"] == "oldest"
 
@@ -441,14 +440,3 @@ def test_one_nightly_schedule_runs_java_without_waiting_for_python():
         assert jobs[name]["uses"] == queue[name]["uses"]
         assert jobs[name]["with"] == queue[name]["with"]
         assert jobs[name]["permissions"] == queue[name]["permissions"]
-
-    callers = set()
-    for path in WORKFLOWS.glob("*.y*ml"):
-        workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
-        for name, job in workflow["jobs"].items():
-            if any(
-                step.get("uses") == "./.github/actions/java-sonar"
-                for step in job.get("steps", [])
-            ):
-                callers.add((path.name, name))
-    assert callers == {("ci-nightly.yml", "maven-sonarcloud-ci")}

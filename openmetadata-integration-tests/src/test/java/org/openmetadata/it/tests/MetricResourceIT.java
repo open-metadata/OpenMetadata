@@ -4088,16 +4088,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
   }
 
   private static void assertApiStatus(int expectedStatus, Executable request) {
-    Throwable current = assertThrows(Throwable.class, request);
-    OpenMetadataException apiFailure = null;
-    while (current != null) {
-      if (current instanceof OpenMetadataException candidate && candidate.getStatusCode() > 0) {
-        apiFailure = candidate;
-        break;
-      }
-      current = current.getCause();
-    }
-    assertNotNull(apiFailure, "Expected an SDK API exception with an HTTP status");
+    OpenMetadataException apiFailure = assertThrows(OpenMetadataException.class, request);
     assertEquals(expectedStatus, apiFailure.getStatusCode());
   }
 
