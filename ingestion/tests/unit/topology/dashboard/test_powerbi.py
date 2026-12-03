@@ -1159,6 +1159,17 @@ class PowerBIUnitTest(TestCase):
                 self.assertEqual(result, expected)
 
     @patch.object(WorkspaceState, "find_dataset", return_value=MOCK_DATASET_WITH_QUERY_PARAMETERS)
+    def test_snowflake_native_query_multiline_layout(self, *_):
+        expression = (
+            "let\n    Source =\n        Value.NativeQuery(\n            Snowflake.Databases(\n"
+            '                "org" & P_SNOWFLAKE & "east1.snowflakecomputing.com", "WH"\n'
+            '            ){[Name="SALES_DB"]}[Data],\n            "select * from " & DBSchema & "ORDERS_WEEKLY"  , null\n'
+            "        )\nin\n    Source"
+        )
+        result = self.powerbi._parse_snowflake_source(expression, MOCK_DASHBOARD_DATA_MODEL)
+        assert result == [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS_WEEKLY"}]
+
+    @patch.object(WorkspaceState, "find_dataset", return_value=MOCK_DATASET_WITH_QUERY_PARAMETERS)
     def test_snowflake_native_query_unknown_parameter_stays_unresolved(self, *_):
         sql = 'select * from " & P_UNKNOWN & ".REPORTING.ORDERS_WEEKLY'
         result = self.powerbi._parse_snowflake_source(_snowflake_native_query(sql), MOCK_DASHBOARD_DATA_MODEL)
@@ -2179,7 +2190,7 @@ class PowerBIUnitTest(TestCase):
         )
         doc = (
             "section Section1;\r\n"
-            f'shared Orders = let\n  Source = {source}"SELECT * FROM " & P_DB_Schema & ".ORDERS", null, '
+            f'shared Orders = let\n  Source = {source}"SELECT * // all columns#(lf)FROM " & P_DB_Schema & ".ORDERS", null, '
             "[EnableFolding=true])\nin\n  Source;\r\n"
             "shared Customers = let\n  Source =\n    Value.NativeQuery(\n      Snowflake.Databases(\n"
             '        "acme" & P_Account & ".snowflakecomputing.com",\n        P_Warehouse\n'
@@ -2188,10 +2199,12 @@ class PowerBIUnitTest(TestCase):
             "shared Invoices = // replaced the old source\n"
             f'// let Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES_OLD", null)\n'
             f'let\n  Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES", null)\nin\n  Source;\r\n'
+            'shared Users = let\n  Source = Sql.Database("dwsql", "dw", [Query="SELECT a FROM dbo.Users '
+            "WHERE u LIKE '% //%'\"])\nin\n  Source;\r\n"
             'shared P_DB_Schema = "SALES_DB.REPORTING" meta [IsParameterQuery = true, Type = type text];\r\n'
             'shared P_DB = "SALES_DB" meta [IsParameterQuery = true, Type = type text];\r\n'
         )
-        entities = ["Orders", "Customers", "Invoices"]
+        entities = ["Orders", "Customers", "Invoices", "Users"]
         export = DataflowExportResponse(
             name="TestDataflow",
             entities=[],
@@ -2207,6 +2220,7 @@ class PowerBIUnitTest(TestCase):
             "Orders": [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS"}],
             "Customers": [{"database": "SALES_DB", "schema": "REPORTING", "table": "CUSTOMERS"}],
             "Invoices": [{"database": "SALES_DB", "schema": "REPORTING", "table": "INVOICES"}],
+            "Users": [{"database": "dw", "schema": "dbo", "table": "Users"}],
         }
 
     @pytest.mark.order(46)

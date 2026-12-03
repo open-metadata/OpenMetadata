@@ -1625,7 +1625,7 @@ class PowerbiSource(DashboardServiceSource):
             if "Snowflake.Databases" not in source_expression:
                 # Not a snowflake valid expression
                 return None
-            if SNOWFLAKE_QUERY_EXPRESSION_KW in source_expression:
+            if SNOWFLAKE_QUERY_EXPRESSION_KW in re.sub(r"\s+", "", source_expression):
                 # snowflake query source identified
                 return self._parse_snowflake_query_source(
                     source_expression, lambda name: self._get_dataset_parameter(name, datamodel_entity)
@@ -1998,8 +1998,8 @@ class PowerbiSource(DashboardServiceSource):
             return results
 
         # Drop `//` comments so a commented-out source step is never parsed as the live one.
-        # A `//` inside a string (e.g. "https://...") follows a non-space character and is kept.
-        document = re.sub(r"(^|\s)//[^\n]*", r"\1", mashup.document)
+        # String literals ("..." with "" escapes) are matched first and kept, so a `//` inside SQL survives.
+        document = re.sub(r'("(?:[^"]|"")*")|//[^\r\n]*', lambda m: m.group(1) or "", mashup.document)
         queries_metadata = mashup.queriesMetadata or {}
 
         # Split the document into individual shared expressions
