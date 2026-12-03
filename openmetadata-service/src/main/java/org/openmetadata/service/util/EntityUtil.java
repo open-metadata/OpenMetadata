@@ -1278,16 +1278,7 @@ public final class EntityUtil {
   // Resolved up front so list queries bind plain ids: planners estimate an id list well, but not a
   // fqnHash LIKE inside the query (e.g. Postgres generic plans then probe every domain asset).
   public static String domainAndSubDomainIds(EntityReference domain) {
-    String fqn = domain.getFullyQualifiedName();
-    if (nullOrEmpty(fqn)) {
-      return domain.getId().toString();
-    }
-    String fqnHash = FullyQualifiedName.buildHash(fqn);
-    List<String> ids =
-        Entity.getCollectionDAO()
-            .domainDAO()
-            .listSubtreeIds(fqnHash, fqnHash + Entity.SEPARATOR + "%");
-    return ids.isEmpty() ? domain.getId().toString() : String.join(",", ids);
+    return domainsAndSubDomainIds(List.of(domain));
   }
 
   private static final int MAX_SUBTREES_PER_REQUEST = 16;
@@ -1328,7 +1319,7 @@ public final class EntityUtil {
       String fqn = domain.getFullyQualifiedName();
       // A domain nested under another listed one is already inside that subtree.
       boolean subtreeRoot =
-          fqn != null
+          !nullOrEmpty(fqn)
               && domains.stream()
                   .noneMatch(
                       other ->

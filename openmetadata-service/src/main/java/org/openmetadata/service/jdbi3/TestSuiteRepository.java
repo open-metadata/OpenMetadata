@@ -485,8 +485,8 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
     return result;
   }
 
-  // Fails closed: every query shape gets the domain filter, so an API caller cannot count other
-  // domains by sending a plain-text or unwrapped q.
+  // The domain param narrows the report (access is enforced by the subject context in
+  // genericAggregation); it applies to every q shape, including plain text and unwrapped JSON.
   private String addDomainFilter(String query, String domain, String index) {
     String result = query;
     if (!nullOrEmpty(domain)) {

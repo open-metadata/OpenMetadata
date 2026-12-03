@@ -1741,9 +1741,6 @@ class EntityUtilTest {
     CollectionDAO collectionDAO = mock(CollectionDAO.class);
     GovernanceDAOs.DomainDAO domainDAO = mock(GovernanceDAOs.DomainDAO.class);
     when(collectionDAO.domainDAO()).thenReturn(domainDAO);
-    when(domainDAO.listSubtreeIds(
-            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
-        .thenReturn(ids);
     when(domainDAO.listSubtreesIds(
             org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyMap()))
         .thenReturn(ids);
