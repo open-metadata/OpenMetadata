@@ -293,7 +293,8 @@ const UserListPageV1 = () => {
    * A delete or restore changes no filter, so no effect refetches the list.
    * With a search, clearing it brings back the list from page 1. Without one,
    * refetch the page on screen; if that page is now empty (its only user left
-   * the list), go back to the first page.
+   * the list), go back to the first page. The e2e helpers rely on the list
+   * refetch: ADR:2026-12-03-users-list-refresh-after-delete-clears-search-or-refetches-page.
    */
   const refreshUserList = async () => {
     if (searchValue) {

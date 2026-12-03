@@ -124,7 +124,8 @@ describe(
     });
 
     // The Playwright helpers (permanentDeleteUser, softDeleteUser) wait on
-    // this list refetch after acting on a searched user.
+    // this list refetch after acting on a searched user:
+    // ADR:2026-12-03-users-list-refresh-after-delete-clears-search-or-refetches-page.
     test('deleting a searched user clears the search and refetches the list', async () => {
       const other = person(3, {
         name: 'other',
