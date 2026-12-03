@@ -29,6 +29,7 @@ from metadata.profiler.orm.converter.base import build_orm_col
 from metadata.profiler.orm.converter.common import CommonMapTypes
 from metadata.profiler.orm.converter.converter_registry import converter_registry
 from metadata.profiler.orm.registry import CustomTypes
+from metadata.profiler.orm.types.custom_hex_byte_string import HexTextByteString
 from metadata.profiler.processor.metric_filter import MetricFilter
 from metadata.sampler.sqlalchemy.sampler import SQASampler
 
@@ -58,7 +59,12 @@ def selected(column, rules, service=DatabaseServiceType.Mysql):
 @pytest.mark.parametrize("data_type", BINARY_TYPES)
 def test_binary_catalog_mapping_preserves_identity(service, data_type):
     column = build_column(data_type, service)
-    assert type(column.type) is CustomTypes.BYTES.value
+    expected_type = (
+        HexTextByteString
+        if service == DatabaseServiceType.Redshift and data_type in (DataType.BINARY, DataType.VARBINARY)
+        else CustomTypes.BYTES.value
+    )
+    assert type(column.type) is expected_type
     assert column.info[PROFILER_DATA_TYPE_KEY] == data_type
     assert data_type in converter_registry[service].map_sqa_to_om_types()[type(column.type)]
 
@@ -106,15 +112,17 @@ def test_exact_default_rule_beats_alias_disable(data_type, alias_type, metrics):
     assert selected(build_column(data_type), [{"dataType": alias_type, "disabled": True}, rule]) == DEFAULTS
 
 
+@pytest.mark.parametrize("service", [DatabaseServiceType.Mysql, DatabaseServiceType.Redshift])
+@pytest.mark.parametrize("data_type", [DataType.BINARY, DataType.VARBINARY])
 @pytest.mark.parametrize("reverse", [False, True])
-def test_absent_exact_rule_preserves_first_alias_fallback(reverse):
+def test_absent_exact_rule_preserves_first_alias_fallback(service, data_type, reverse):
     rules = [
         {"dataType": DataType.BLOB, "disabled": True},
         {"dataType": DataType.BYTES, "metrics": ["nullCount"]},
     ]
     if reverse:
         rules.reverse()
-    assert selected(build_column(DataType.BINARY), rules) == ({"nullCount"} if reverse else set())
+    assert selected(build_column(data_type, service), rules, service) == ({"nullCount"} if reverse else set())
 
 
 @pytest.mark.parametrize("reverse", [False, True])
