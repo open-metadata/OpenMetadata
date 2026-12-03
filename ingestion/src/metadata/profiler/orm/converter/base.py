@@ -24,7 +24,7 @@ from sqlalchemy.orm import DeclarativeBase
 
 from metadata.generated.schema.entity.data.database import Database, databaseService
 from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
-from metadata.generated.schema.entity.data.table import Column, Table
+from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.profiler.constants import BINARY_DATA_TYPES, PROFILER_DATA_TYPE_KEY
 from metadata.profiler.orm.converter.converter_registry import converter_registry
@@ -103,6 +103,11 @@ def check_if_should_quote_column_name(table_service_type) -> bool | None:
     return None
 
 
+def build_column_info(data_type: DataType | None) -> dict[str, DataType]:
+    """Retain catalog identity for binary types sharing a SQL representation."""
+    return {PROFILER_DATA_TYPE_KEY: data_type} if data_type is not None and data_type in BINARY_DATA_TYPES else {}
+
+
 def build_orm_col(
     idx: int, col: Column, table_service_type, *, _quote=None, key: str | None = None
 ) -> sqlalchemy.Column:
@@ -127,7 +132,7 @@ def build_orm_col(
     return sqlalchemy.Column(
         name=str(col.name.root),
         type_=converter_registry[table_service_type]().map_types(col, table_service_type),
-        info={PROFILER_DATA_TYPE_KEY: col.dataType} if col.dataType in BINARY_DATA_TYPES else {},
+        info=build_column_info(col.dataType),
         primary_key=not bool(idx),  # The first col seen is used as PK
         quote=quote,
         # Add lowercase column name as key for snowflake case sensitive columns

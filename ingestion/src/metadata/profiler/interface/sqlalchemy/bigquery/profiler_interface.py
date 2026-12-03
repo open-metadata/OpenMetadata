@@ -25,7 +25,6 @@ from metadata.generated.schema.entity.data.table import Column as CatalogColumn
 from metadata.generated.schema.entity.data.table import SystemProfile, TableType
 from metadata.generated.schema.security.credentials.gcpValues import SingleProjectId
 from metadata.ingestion.ometa.utils import model_str
-from metadata.profiler.constants import BINARY_DATA_TYPES, PROFILER_DATA_TYPE_KEY
 from metadata.profiler.interface.sqlalchemy.profiler_interface import (
     SQAProfilerInterface,
 )
@@ -33,6 +32,7 @@ from metadata.profiler.metrics.system.bigquery.system import (
     BigQuerySystemMetricsComputer,
 )
 from metadata.profiler.metrics.system.system import System
+from metadata.profiler.orm.converter.base import build_column_info
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.utils.logger import profiler_interface_registry_logger
 from metadata.utils.ssl_manager import get_ssl_connection
@@ -89,11 +89,7 @@ class BigQueryProfilerInterface(SQAProfilerInterface):
         for key, value in columns:
             catalog_column = catalog_by_name.get(key)
             if not isinstance(value, STRUCT):
-                info = (
-                    {PROFILER_DATA_TYPE_KEY: catalog_column.dataType}
-                    if catalog_column is not None and catalog_column.dataType in BINARY_DATA_TYPES
-                    else {}
-                )
+                info = build_column_info(catalog_column.dataType if catalog_column is not None else None)
                 col = Column(f"{parent}.{key}", value, info=info)
                 # pylint: disable=protected-access
                 col._set_parent(

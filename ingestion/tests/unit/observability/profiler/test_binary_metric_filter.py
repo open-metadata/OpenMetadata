@@ -22,10 +22,12 @@ from metadata.generated.schema.entity.data.database import Database
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.entity.services.connections.database.sqliteConnection import SQLiteConnection
 from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
+from metadata.profiler.constants import PROFILER_DATA_TYPE_KEY
 from metadata.profiler.interface.sqlalchemy.profiler_interface import SQAProfilerInterface
 from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.orm.converter.base import build_orm_col
 from metadata.profiler.orm.converter.common import CommonMapTypes
+from metadata.profiler.orm.converter.converter_registry import converter_registry
 from metadata.profiler.orm.registry import CustomTypes
 from metadata.profiler.processor.metric_filter import MetricFilter
 from metadata.sampler.sqlalchemy.sampler import SQASampler
@@ -54,6 +56,14 @@ def selected(column, rules, service=DatabaseServiceType.Mysql):
 
 @pytest.mark.parametrize("service", SERVICES)
 @pytest.mark.parametrize("data_type", BINARY_TYPES)
+def test_binary_catalog_mapping_preserves_identity(service, data_type):
+    column = build_column(data_type, service)
+    assert type(column.type) is CustomTypes.BYTES.value
+    assert column.info[PROFILER_DATA_TYPE_KEY] == data_type
+    assert data_type in converter_registry[service].map_sqa_to_om_types()[type(column.type)]
+
+
+@pytest.mark.parametrize("data_type", BINARY_TYPES)
 @pytest.mark.parametrize(
     "rule,expected",
     [
@@ -63,10 +73,9 @@ def selected(column, rules, service=DatabaseServiceType.Mysql):
         ({"metrics": []}, DEFAULTS),
     ],
 )
-def test_binary_catalog_rules(service, data_type, rule, expected):
-    column = build_column(data_type, service)
-    assert type(column.type) is CustomTypes.BYTES.value
-    assert selected(column, [{"dataType": data_type, **rule}], service) == expected
+def test_binary_catalog_rules(data_type, rule, expected):
+    column = build_column(data_type)
+    assert selected(column, [{"dataType": data_type, **rule}]) == expected
 
 
 @pytest.mark.parametrize("data_type", BINARY_TYPES)

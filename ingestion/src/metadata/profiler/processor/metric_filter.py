@@ -180,20 +180,22 @@ class MetricFilter:
             om_data_types = {column.type}
 
         # Binary aliases share a SQL type, but explicit catalog rules remain independent.
-        col_dtype_config = next(
-            (
-                metric_config
-                for metric_config in self.global_profiler_config.metricConfiguration
-                if exact_data_type is not None and metric_config.dataType == exact_data_type
-            ),
-            None,
-        )
-        if col_dtype_config is None:
+        col_dtype_config = None
+        if exact_data_type is not None:
             col_dtype_config = next(
                 (
                     metric_config
                     for metric_config in self.global_profiler_config.metricConfiguration
-                    if metric_config.dataType in (om_data_types or set())
+                    if metric_config.dataType == exact_data_type
+                ),
+                None,
+            )
+        if col_dtype_config is None and om_data_types:
+            col_dtype_config = next(
+                (
+                    metric_config
+                    for metric_config in self.global_profiler_config.metricConfiguration
+                    if metric_config.dataType in om_data_types
                 ),
                 None,
             )
