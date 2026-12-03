@@ -64,6 +64,17 @@ def infer_structure_format(key: str) -> str | None:
     return None
 
 
+def sample_key_candidates(keys: list[str], structure_format: str | None) -> list[str]:
+    """Keys to sample a schema from: those with the exact extension, else those of the
+    same format (a glob infers "json" for *.json.gz), else all keys."""
+    fmt = (structure_format or "").strip().lower()
+    if not fmt:
+        return keys
+    exact = [key for key in keys if key.lower().endswith(f".{fmt}")]
+    same_format = [key for key in keys if infer_structure_format(key) == fmt]
+    return exact or same_format or keys
+
+
 def extract_static_prefix(pattern: str) -> str:
     """Return the longest leading portion of a glob pattern with no wildcards.
 
