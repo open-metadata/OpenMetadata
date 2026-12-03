@@ -31,18 +31,22 @@ import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.ServiceUnavailableException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.configuration.EntityRulesSettings;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
+import org.openmetadata.schema.governance.changeRequest.MutationOpType;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry.GatingRule;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.resources.settings.SettingsCache;
@@ -91,6 +95,94 @@ class DataProductMembershipApprovalTest {
           BadRequestException.class,
           () -> DataProductMembershipApproval.requireCreateWithoutMembership(table));
     }
+  }
+
+  @Test
+  void admissionStagesExactlyOneProductAndRejectsBulkMembershipOrCompetingWorkflow() {
+    final Table original =
+        new Table().withId(ASSET).withFullyQualifiedName("catalog.schema.asset").withVersion(1.0);
+    final Table updated =
+        new Table().withId(ASSET).withFullyQualifiedName(original.getFullyQualifiedName());
+    final EntityReference product = ref(Entity.DATA_PRODUCT);
+    final EntityReference owner = ref(Entity.USER);
+    updated.setDataProducts(List.of(product));
+    final var edit = ApprovalGate.Edit.patch(Set.of(Entity.FIELD_DATA_PRODUCTS));
+    final var setting = new EntityRulesSettings();
+
+    try (var entities = mockStatic(Entity.class);
+        var registry = mockStatic(GovernanceApprovalRegistry.class);
+        var settings = mockStatic(SettingsCache.class)) {
+      entities.when(() -> Entity.getEntityTypeFromObject(updated)).thenReturn(Entity.TABLE);
+      registry
+          .when(() -> GovernanceApprovalRegistry.gatingRules(Entity.TABLE))
+          .thenReturn(List.of());
+      stubAdmissionDependencies(entities, settings, setting, owner);
+
+      assertTrue(ApprovalGate.admit(original, updated, REQUESTER, null, edit).isEmpty());
+      setting.setRequireDataProductMembershipApproval(true);
+      var staged = ApprovalGate.admit(original, updated, REQUESTER, null, edit).orElseThrow();
+      assertEquals(ASSET, staged.entityId());
+      assertEquals(1.0, staged.baseVersion());
+      assertEquals(REQUESTER, staged.requestedBy());
+      assertEquals(WORKFLOW, staged.workflowDefinitionId());
+      assertEquals(product.getId(), ChangeRequestKeys.dataProductScope(staged.ops()));
+      assertEquals(MutationOpType.ADD, staged.ops().getFirst().getOp());
+
+      updated.setDataProducts(List.of(product, ref(Entity.DATA_PRODUCT)));
+      assertTrue(
+          assertThrows(
+                  BadRequestException.class,
+                  () -> ApprovalGate.admit(original, updated, REQUESTER, null, edit))
+              .getMessage()
+              .contains("each data product membership change on its own"));
+
+      updated.setDataProducts(List.of(product));
+      final var customRule =
+          new GatingRule(
+              UUID.randomUUID(),
+              "custom",
+              List.of(Entity.FIELD_DATA_PRODUCTS),
+              List.of(),
+              null,
+              Set.of());
+      registry
+          .when(() -> GovernanceApprovalRegistry.gatingRules(Entity.TABLE))
+          .thenReturn(List.of(customRule));
+      assertTrue(
+          assertThrows(
+                  BadRequestException.class,
+                  () -> ApprovalGate.admit(original, updated, REQUESTER, null, edit))
+              .getMessage()
+              .contains("custom approval workflow"));
+    }
+  }
+
+  private static void stubAdmissionDependencies(
+      MockedStatic<Entity> entities,
+      MockedStatic<SettingsCache> settings,
+      EntityRulesSettings setting,
+      EntityReference owner) {
+    entities.when(Entity::getCollectionDAO).thenReturn(mock(CollectionDAO.class));
+    entities
+        .when(() -> Entity.getEntity(Entity.TABLE, ASSET, Entity.FIELD_OWNERS, Include.NON_DELETED))
+        .thenReturn(new Table().withOwners(List.of(owner)));
+    entities
+        .when(() -> Entity.getEntityOrNull(Entity.USER, owner.getId(), "", Include.NON_DELETED))
+        .thenReturn(new User().withName(OWNER));
+    entities
+        .when(
+            () ->
+                Entity.findByNameOrNull(
+                    Entity.WORKFLOW_DEFINITION,
+                    DataProductMembershipApproval.WORKFLOW_NAME,
+                    Include.NON_DELETED))
+        .thenReturn(new WorkflowDefinition().withId(WORKFLOW));
+    settings
+        .when(
+            () ->
+                SettingsCache.getSetting(
+                    SettingsType.ENTITY_RULES_SETTINGS, EntityRulesSettings.class))
+        .thenReturn(setting);
   }
 
   @Test
