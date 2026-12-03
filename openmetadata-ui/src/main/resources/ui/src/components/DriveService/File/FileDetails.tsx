@@ -336,7 +336,7 @@ function FileDetails({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateFileDetailsState}
+            afterEntityUpdateAction={updateFileDetailsState}
             dataAsset={fileDetails}
             entityType={EntityType.FILE}
             openTaskCount={feedCount.openTaskCount}

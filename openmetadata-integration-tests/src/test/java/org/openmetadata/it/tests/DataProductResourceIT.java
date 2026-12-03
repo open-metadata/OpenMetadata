@@ -3,6 +3,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -13,7 +14,9 @@ import static org.openmetadata.it.bootstrap.SharedEntities.*;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -83,6 +86,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -1067,10 +1071,13 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     forged.setDataProducts(List.of(product.getEntityReference()));
 
     // The rule must judge the asset's domain by its stored FQN, not the one in the request.
-    InvalidRequestException rejected =
+    // The SDK wraps a patch failure, so the server's 400 is on the cause.
+    OpenMetadataException wrapped =
         assertThrows(
-            InvalidRequestException.class,
+            OpenMetadataException.class,
             () -> SdkClients.adminClient().tables().update(forged.getId().toString(), forged));
+    InvalidRequestException rejected =
+        assertInstanceOf(InvalidRequestException.class, wrapped.getCause());
     assertTrue(
         rejected.getMessage().contains("Data Product Domain Validation"), rejected.getMessage());
     assertFalse(
@@ -4880,6 +4887,67 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         created.getId(),
         reimported.getId(),
         "re-import of a non-slug productID must update the existing product, not create a duplicate");
+  }
+
+  @Test
+  void exportToODPS_defaultsMissingTypeToDataset(TestNamespace ns) throws Exception {
+    DataProduct untyped = createEntity(createRequest(ns.prefix("odps_untyped"), ns));
+    String basePath = "/v1/dataProducts/%s/odps".formatted(untyped.getId());
+
+    ODPSDataProduct fromJson =
+        JsonUtils.readValue(getOdps(basePath, "application/json"), ODPSDataProduct.class);
+    ODPSDataProduct fromYaml =
+        new YAMLMapper()
+            .readValue(
+                getOdps("%s/yaml".formatted(basePath), "application/yaml"), ODPSDataProduct.class);
+
+    assertEquals(ODPSProductDetails.OdpsType.DATASET, odpsType(fromJson));
+    assertEquals(ODPSProductDetails.OdpsType.DATASET, odpsType(fromYaml));
+  }
+
+  @Test
+  void exportToODPSYaml_writesTheDataProductType(TestNamespace ns) throws Exception {
+    DataProduct typed =
+        createEntity(
+            createRequest(ns.prefix("odps_typed"), ns)
+                .withDataProductType(CreateDataProduct.DataProductType.REPORTS));
+
+    String yaml =
+        getOdps("/v1/dataProducts/%s/odps/yaml".formatted(typed.getId()), "application/yaml");
+
+    assertEquals(
+        ODPSProductDetails.OdpsType.REPORTS,
+        odpsType(new YAMLMapper().readValue(yaml, ODPSDataProduct.class)));
+  }
+
+  @Test
+  void exportToODPSYaml_writesUpdatedAsIsoString(TestNamespace ns) throws Exception {
+    DataProduct dataProduct = createEntity(createRequest(ns.prefix("odps_dates"), ns));
+
+    JsonNode updated =
+        new YAMLMapper()
+            .readTree(
+                getOdps(
+                    "/v1/dataProducts/%s/odps/yaml".formatted(dataProduct.getId()),
+                    "application/yaml"))
+            .at("/product/details/en/updated");
+
+    assertTrue(
+        updated.isTextual(), "ODPS requires updated as a string, got: %s".formatted(updated));
+    assertEquals(
+        dataProduct.getUpdatedAt(),
+        OffsetDateTime.parse(updated.asText()).toInstant().toEpochMilli());
+  }
+
+  private static ODPSProductDetails.OdpsType odpsType(ODPSDataProduct odps) {
+    return odps.getProduct().getDetails().getAdditionalProperties().get("en").getType();
+  }
+
+  private String getOdps(String path, String accept) {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.GET, path, null, RequestOptions.builder().header("Accept", accept).build());
   }
 
   private DataProduct putOdps(String domainFqn, ODPSDataProduct odps) {

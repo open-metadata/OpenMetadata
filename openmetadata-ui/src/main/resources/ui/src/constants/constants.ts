@@ -150,6 +150,8 @@ export const DESCRIPTION_LENGTH = 100;
 
 export const CHART_WIDGET_DAYS_DURATION = 14;
 
+export const LEGACY_INGESTIONS_TAB = 'ingestions';
+
 export const ROUTES = {
   HOME: '/',
   CALLBACK: '/callback',
