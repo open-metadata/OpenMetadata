@@ -12,10 +12,15 @@
  *  limitations under the License.
  */
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
+import {
+  checkBannedReach,
+  checkRouteBudgets,
+  staticClosure,
+} from './bundle-route-budget.mjs';
 
 // Ratchets, not knife-edges: each carries a little headroom so one new dynamic import does not
 // fail an unrelated PR, while still catching the fragmentation this budget exists to prevent.
@@ -57,6 +62,104 @@ const SMALL_JS_BYTES = 20 * 1024;
 const ROUTE_FIRST_VIEW_BROTLI_BYTES = {
   'src/pages/LoginPage/SignInPage.tsx': 930 * 1024,
   'src/pages/MyDataPage/MyDataPage.component.tsx': 1040 * 1024,
+};
+// What opening a key route costs beyond the startup bundle: minified bytes of
+// the page chunk's static closure minus the bootstrap's. Ratchets about 7 %
+// above the reference build (bytes in each comment), rounded up to 10 KiB.
+// Lower one when its route shrinks; a breach lists the route's largest chunks
+// and the import chain that reaches each.
+// ADR:2026-12-02-ui-routes-carry-a-byte-budget-and-heavy-libraries-a-reach-allowlist
+const ROUTE_BEYOND_BOOT_BYTES = {
+  // 462117 bytes, 25 chunks.
+  'src/pages/MyDataPage/MyDataPage.component.tsx': 490 * 1024,
+  // 1982169 bytes, 154 chunks.
+  'src/pages/ExplorePage/ExplorePageV1.component.tsx': 2080 * 1024,
+  // 1988245 bytes, 220 chunks.
+  'src/pages/TableDetailsPageV1/TableDetailsPageV1.tsx': 2080 * 1024,
+  // 2232300 bytes, 222 chunks.
+  'src/pages/DatabaseDetailsPage/DatabaseDetailsPage.tsx': 2340 * 1024,
+  // 3523910 bytes, 293 chunks.
+  'src/pages/ServiceDetailsPage/ServiceDetailsPage.tsx': 3690 * 1024,
+  // 2679021 bytes, 221 chunks.
+  'src/pages/Glossary/GlossaryPage/GlossaryPage.component.tsx': 2800 * 1024,
+  // 1572472 bytes, 183 chunks.
+  'src/pages/UserPage/UserPage.component.tsx': 1650 * 1024,
+  // AI mode. 5359319 bytes, 403 chunks.
+  'src/components/discovery/personal-space/PersonalSpaceModal/PersonalSpaceModal.tsx':
+    5610 * 1024,
+  // AI mode. 3361958 bytes, 259 chunks.
+  'src/components/integration/ConnectionServiceDetailsPage/index.tsx':
+    3520 * 1024,
+  // AI mode. 1070846 bytes, 95 chunks.
+  'src/components/integration/ConnectionsPage/ConnectionsPage.tsx': 1120 * 1024,
+  // AI mode. 404569 bytes, 41 chunks.
+  'src/components/discovery/entity/EntityDetailPage.tsx': 430 * 1024,
+};
+// Libraries too heavy for any route that does not need them up front: of the
+// route chunks (the lazy page chunks under src/pages/ plus the lazy routes
+// AI-mode `*.module.tsx` files and the ai-shell mount), only those listed may
+// load them through static imports; every other route must reach them behind
+// React.lazy / import(). Other lazy components are not checked: many are the
+// lazy boundary around the library itself. Measured, so an entry that stops
+// matching fails too and the list only shrinks. Entries marked #39560 are
+// eagerly imported secondary tabs that it makes lazy; that PR must drop them.
+const BANNED_STATIC_REACH = {
+  'the rich-text editor (tiptap)': {
+    match: 'node_modules/@tiptap/',
+    allowed: [
+      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.tsx',
+    ],
+  },
+  katex: {
+    match: 'node_modules/katex/',
+    allowed: [
+      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.tsx',
+    ],
+  },
+  'the query builder (@react-awesome-query-builder)': {
+    match: 'node_modules/@react-awesome-query-builder/',
+    allowed: [
+      'src/pages/Configuration/DataAssetRules/DataAssetRulesPage.tsx',
+      'src/pages/ContextCenterPage/ContextCenterAIContextPage/ContextCenterAIContextDetailPage.tsx',
+      'src/pages/ContextCenterPage/ContextCenterAIContextPage/ContextCenterAIContextPage.tsx',
+      'src/pages/CustomizablePage/CustomizablePage.tsx',
+      'src/pages/CustomizeDetailsPage/CustomizeDetailsPage.tsx',
+      'src/pages/DataInsightPage/DataInsightPage.component.tsx',
+      'src/pages/ExplorePage/ExplorePageV1.component.tsx',
+      'src/pages/platform/persona/PersonaAppLayoutPage/PersonaAppLayoutPage.tsx',
+      'src/pages/WorkflowDefinitions/WorkflowBuilder/WorkflowBuilder.tsx',
+      // #39560: the Data asset rules panel of the profile.
+      'src/components/discovery/personal-space/PersonalSpaceModal/PersonalSpaceModal.tsx',
+    ],
+  },
+  echarts: {
+    match: 'node_modules/echarts/',
+    allowed: [
+      'src/pages/DataInsightPage/DataInsightPage.component.tsx',
+      'src/pages/DataQuality/DataQualityPage.tsx',
+      'src/components/observability/IncidentManager/IncidentManagerPage.tsx',
+    ],
+  },
+  'the log viewer (@melloware/react-logviewer)': {
+    match: 'node_modules/@melloware/react-logviewer/',
+    allowed: [
+      // The ingestion-run log modal of the health page.
+      'src/pages/OmHealth/OmHealthPage.tsx',
+      // Eager secondary tabs: the pipeline tab's ingestion-run log modal.
+      // Make that tab lazy in a follow-up.
+      'src/pages/TestSuiteDetailsPage/TestSuiteDetailsPage.component.tsx',
+      'src/components/observability/TestSuiteDetail/TestSuiteDetail.tsx',
+      // #39560: the Agents and Pipelines tabs.
+      'src/pages/ServiceDetailsPage/ServiceDetailsPage.tsx',
+      'src/pages/ServicesPage/ServicesPage.tsx',
+      // #39560: the Agents tab.
+      'src/components/integration/ConnectionServiceDetailsPage/index.tsx',
+      // #39560: the Applications panel of the profile.
+      'src/components/discovery/personal-space/PersonalSpaceModal/PersonalSpaceModal.tsx',
+    ],
+  },
+  // Not bundled at all: the shortcode map is generated into the source tree.
+  'emojibase-data': { match: 'node_modules/emojibase-data/', allowed: [] },
 };
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 // Written by the `bundle-graph-report` plugin (vite/plugins.ts) during `yarn build`.
@@ -176,6 +279,28 @@ if (!existsSync(bundleGraphPath)) {
   );
 }
 const bundleGraph = JSON.parse(readFileSync(bundleGraphPath, 'utf8'));
+// The report lives in node_modules/.cache and outlives checkouts, so one
+// written by an older build can lack the graphs these checks read.
+const missingGraphKeys = ['chunks', 'modules', 'lazyEntries'].filter(
+  (key) => bundleGraph[key] === undefined
+);
+if (missingGraphKeys.length > 0) {
+  throw new Error(
+    `Bundle graph report predates the ${missingGraphKeys.join(
+      ', '
+    )} graph(s). Run \`yarn build\` to regenerate it.`
+  );
+}
+const staleChunks = Object.keys(bundleGraph.chunks).filter(
+  (fileName) => !existsSync(path.join(distDirectory, fileName))
+);
+if (staleChunks.length > 0) {
+  throw new Error(
+    `Bundle graph report lists chunks missing from dist (${staleChunks
+      .slice(0, 3)
+      .join(', ')}). Run \`yarn build\` to regenerate both.`
+  );
+}
 const allowedBootPackages = new Set(
   JSON.parse(readFileSync(bootPackagesPath, 'utf8'))
 );
@@ -211,12 +336,6 @@ const brotliSizeOf = (fileName) => {
 
   return brotliCache.get(fileName);
 };
-const staticImportsOf = (fileName) =>
-  [
-    ...readFileSync(path.join(distDirectory, fileName), 'utf8').matchAll(
-      /(?:import|export)\s*(?:[^'"()]*?from\s*)?["']\.\/([^"']+\.js)["']/g
-    ),
-  ].map(([, imported]) => `assets/${imported}`);
 const bootFiles = new Set(bundleGraph.bootFiles);
 for (const [route, budget] of Object.entries(ROUTE_FIRST_VIEW_BROTLI_BYTES)) {
   const page = bundleGraph.pages.find(({ module }) => module === route);
@@ -226,18 +345,10 @@ for (const [route, budget] of Object.entries(ROUTE_FIRST_VIEW_BROTLI_BYTES)) {
     );
     continue;
   }
-  const files = new Set(bootFiles);
-  const pending = [page.file];
-  while (pending.length) {
-    const fileName = pending.pop();
-    if (
-      !files.has(fileName) &&
-      existsSync(path.join(distDirectory, fileName))
-    ) {
-      files.add(fileName);
-      pending.push(...staticImportsOf(fileName));
-    }
-  }
+  const files = new Set([
+    ...bootFiles,
+    ...staticClosure(bundleGraph.chunks, [page.file]),
+  ]);
   const bytes = [...files].reduce(
     (total, file) => total + brotliSizeOf(file),
     0
@@ -252,8 +363,16 @@ for (const [route, budget] of Object.entries(ROUTE_FIRST_VIEW_BROTLI_BYTES)) {
   }
 }
 
+const routeBudgets = checkRouteBudgets(bundleGraph, ROUTE_BEYOND_BOOT_BYTES);
+console.log(routeBudgets.report.join('\n'));
+// Banned reach first: its chain names the exact import to make lazy.
+failures.push(
+  ...checkBannedReach(bundleGraph, BANNED_STATIC_REACH),
+  ...routeBudgets.failures
+);
+
 if (failures.length > 0) {
-  throw new Error(`Bundle budget exceeded: ${failures.join('; ')}.`);
+  throw new Error(`Bundle budget exceeded: ${failures.join(';\n  ')}.`);
 }
 
 console.log(
