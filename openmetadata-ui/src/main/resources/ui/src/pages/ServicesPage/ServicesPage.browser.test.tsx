@@ -11,11 +11,10 @@
  *  limitations under the License.
  */
 /**
- * A domain-scoped user (a `hasDomain()` rule on `databaseService`) gets a conditional answer from
- * the resource-level permission check, because there is no service yet to evaluate the condition
- * on. The Services list must open for them and show what the list API returns, while the Add
- * button stays hidden (OpenMetadata#31783,
- * ADR:2026-12-02-resource-level-view-checks-read-conditional-access-as-allowed).
+ * A domain-scoped user (`ViewAll` on `databaseService` if `hasDomain()`) gets `conditionalAllow`
+ * from `/permissions`, which the UI reads as not allowed. The Services page must not pre-gate on
+ * that answer: it calls the list API and shows what the backend returns, or the permission
+ * placeholder on a 403 (OpenMetadata#31783).
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
@@ -38,19 +37,17 @@ const DOMAIN_USER = {
 
 const SERVICE = makeDatabaseService();
 
-const withAccess = (resource: string, access: Access) => ({
-  resource,
-  permissions: Object.values(Operation).map((operation) => ({
-    operation,
-    access,
-  })),
-});
-
-/** Every resource allowed except `databaseService`, which answers `access` for every operation. */
-const serveDatabaseServiceAccess = (access: Access) => {
+/** What `/permissions` answers for a `hasDomain()` grant: every databaseService operation is conditional. */
+const serveConditionalDatabaseServiceAccess = () => {
   const permissionOf = (resource: string) =>
     resource === ResourceEntity.DATABASE_SERVICE
-      ? withAccess(resource, access)
+      ? {
+          resource,
+          permissions: Object.values(Operation).map((operation) => ({
+            operation,
+            access: Access.ConditionalAllow,
+          })),
+        }
       : allowAll(resource);
 
   worker.use(
@@ -65,14 +62,13 @@ const serveDatabaseServiceAccess = (access: Access) => {
   );
 };
 
-/** The list the backend returns: only the services the caller can read. */
-const serveDatabaseServices = () => {
+const serveDatabaseServices = (response: () => Response) => {
   const requests: URL[] = [];
   worker.use(
     http.get('/api/v1/services/databaseServices', ({ request }) => {
       requests.push(new URL(request.url));
 
-      return HttpResponse.json({ data: [SERVICE], paging: { total: 1 } });
+      return response();
     })
   );
 
@@ -83,62 +79,36 @@ describe(
   'Settings → Services → Databases for a domain-scoped user',
   suiteTimeout(120_000),
   () => {
-    test.each([Access.ConditionalAllow, Access.ConditionalDeny])(
-      'lists the services the backend returns, without Add, when access is %s',
-      async (access) => {
-        serveDatabaseServiceAccess(access);
-        const requests = serveDatabaseServices();
-
-        await renderApp('/settings/services/databases', DOMAIN_USER);
-
-        await expect
-          .element(page.getByTestId(`service-name-${SERVICE.name}`), {
-            timeout: scaled(60_000),
-          })
-          .toBeVisible();
-
-        expect(requests.length).toBeGreaterThan(0);
-        await expect
-          .element(page.getByTestId('permission-error-placeholder'))
-          .not.toBeInTheDocument();
-        await expect
-          .element(page.getByTestId('add-service-button'))
-          .not.toBeInTheDocument();
-      }
-    );
-
-    test('shows the permission placeholder and skips the list when access is notAllow', async () => {
-      serveDatabaseServiceAccess(Access.NotAllow);
-      const requests = serveDatabaseServices();
+    test('lists the services the backend returns, without the Add button', async () => {
+      serveConditionalDatabaseServiceAccess();
+      const requests = serveDatabaseServices(() =>
+        HttpResponse.json({ data: [SERVICE], paging: { total: 1 } })
+      );
 
       await renderApp('/settings/services/databases', DOMAIN_USER);
 
       await expect
-        .element(page.getByTestId('permission-error-placeholder'), {
+        .element(page.getByTestId(`service-name-${SERVICE.name}`), {
           timeout: scaled(60_000),
         })
         .toBeVisible();
 
-      expect(requests).toHaveLength(0);
+      expect(requests.length).toBeGreaterThan(0);
+      await expect
+        .element(page.getByTestId('permission-error-placeholder'))
+        .not.toBeInTheDocument();
+      await expect
+        .element(page.getByTestId('add-service-button'))
+        .not.toBeInTheDocument();
     });
 
-    // A conditional answer only filters the list when the backend can honour the condition at list
-    // time (e.g. hasDomain()). For a condition it cannot evaluate without an entity (isOwner(),
-    // matchTeam(), …) the list call is 403, even though the resource-level check said "conditional".
-    // The page opens, the list is attempted, and the 403 must flip it to the permission placeholder
-    // rather than a broken/empty page.
-    test('shows the permission placeholder when the list call is forbidden', async () => {
-      serveDatabaseServiceAccess(Access.ConditionalAllow);
-      const requests: URL[] = [];
-      worker.use(
-        http.get('/api/v1/services/databaseServices', ({ request }) => {
-          requests.push(new URL(request.url));
-
-          return HttpResponse.json(
-            { message: 'Principal does not have permission' },
-            { status: 403 }
-          );
-        })
+    test('shows the permission placeholder when the backend answers 403', async () => {
+      serveConditionalDatabaseServiceAccess();
+      const requests = serveDatabaseServices(() =>
+        HttpResponse.json(
+          { code: 403, message: 'Principal does not have permission' },
+          { status: 403 }
+        )
       );
 
       await renderApp('/settings/services/databases', DOMAIN_USER);

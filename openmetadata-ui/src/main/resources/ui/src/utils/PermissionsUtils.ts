@@ -11,13 +11,11 @@
  *  limitations under the License.
  */
 
-import { AxiosError } from 'axios';
 import { has, mapValues } from 'lodash';
 import {
   OperationPermission,
   UIPermission,
 } from '../context/PermissionProvider/PermissionProvider.interface';
-import { ClientErrors } from '../enums/Axios.enum';
 import { ResourceEntity } from '../enums/permissions.enum';
 import {
   Access,
@@ -25,17 +23,6 @@ import {
   ResourcePermission,
 } from '../generated/entity/policies/accessControl/resourcePermission';
 import { Operation } from '../generated/entity/policies/policy';
-
-/**
- * A resource-level conditional View grant (see {@link PERMISSION_POLICY}) lets a list page open,
- * but the backend returns a filtered list only when it can honour the condition without an entity
- * (e.g. `hasDomain()` becomes a domain filter). For a condition it cannot evaluate at list time
- * (`isOwner()`, `matchTeam()`, …) the list call is `403`. Pages use this to fall back to the
- * permission placeholder instead of rendering an empty, half-broken page.
- */
-export const isForbiddenError = (error: unknown): boolean =>
-  (error as AxiosError | undefined)?.response?.status ===
-  ClientErrors.FORBIDDEN;
 
 /**
  *
@@ -86,17 +73,13 @@ export const checkPermissionEntityResource = (
  * Translate access level to boolean, with optional handling for conditional grants.
  *
  * @param access - The access level from the backend (Allow, ConditionalAllow, etc.)
- * @param operation - The operation being checked; used to consult `allowConditional`
- *                    when it is operation-scoped.
- * @param allowConditional - Either a flat boolean (entity-level gating passes `false`),
- *                           or a predicate over the operation (resource-level gating,
- *                           see `PERMISSION_POLICY.resourceLevelConditionalOperations`).
+ * @param allowConditional - If true, treat ConditionalAllow as true (for resource-level gating).
+ *                           If false, ConditionalAllow is false (for entity-level gating).
  * @returns boolean - true if access is allowed, false otherwise
  */
 const toAllowedBoolean = (
   access: Access | undefined,
-  operation: Operation,
-  allowConditional: boolean | ((operation: Operation) => boolean)
+  allowConditional: boolean
 ): boolean => {
   // Generated Permission.access is optional — absent means not granted.
   if (access === undefined) {
@@ -106,15 +89,10 @@ const toAllowedBoolean = (
     case Access.Allow:
       return true;
     case Access.ConditionalAllow:
+      // "Depends on the entity" — truthy only for resource-level gating,
+      // where the backend cannot evaluate conditions without an entity.
+      return allowConditional;
     case Access.ConditionalDeny:
-      // Both mean "depends on the entity": no unconditional rule matched and
-      // at least one conditional rule did, whose effect decides which of the
-      // two the backend reports. Truthy only for resource-level gating,
-      // where the backend cannot evaluate conditions without an entity, and
-      // then only for the operations the policy allow-lists.
-      return typeof allowConditional === 'function'
-        ? allowConditional(operation)
-        : allowConditional;
     case Access.Deny:
     case Access.NotAllow:
       return false;
@@ -135,13 +113,12 @@ const toAllowedBoolean = (
 /**
  *
  * @param permission ResourcePermission
- * @param allowConditional If true, treat ConditionalAllow/ConditionalDeny as true; if a predicate,
- *   treat them as true only for the operations it accepts. Default false (entity-level strict gating).
+ * @param allowConditional If true, treat ConditionalAllow as true. Default false (entity-level strict gating).
  * @returns OperationPermission - {Operation:true/false}
  */
 export const getOperationPermissions = (
   permission: ResourcePermission,
-  allowConditional: boolean | ((operation: Operation) => boolean) = false
+  allowConditional = false
 ): OperationPermission => {
   return permission.permissions.reduce(
     (acc: OperationPermission, curr: Permission) => {
@@ -149,7 +126,6 @@ export const getOperationPermissions = (
         ...acc,
         [curr.operation as Operation]: toAllowedBoolean(
           curr.access,
-          curr.operation as Operation,
           allowConditional
         ),
       };
@@ -161,13 +137,12 @@ export const getOperationPermissions = (
 /**
  *
  * @param permissions Take ResourcePermission list
- * @param allowConditional If true, treat ConditionalAllow/ConditionalDeny as true; if a predicate,
- *   treat them as true only for the operations it accepts. Default false (entity-level strict gating).
+ * @param allowConditional If true, treat ConditionalAllow as true. Default false (entity-level strict gating).
  * @returns UIPermission
  */
 export const getUIPermission = (
   permissions: ResourcePermission[],
-  allowConditional: boolean | ((operation: Operation) => boolean) = false
+  allowConditional = false
 ): UIPermission => {
   return permissions.reduce((acc: UIPermission, curr: ResourcePermission) => {
     return {

@@ -42,6 +42,7 @@ import { OPEN_METADATA } from '../../../constants/Services.constant';
 import { TABLE_COLUMNS_KEYS } from '../../../constants/TableKeys.constants';
 import { useAirflowStatus } from '../../../context/AirflowStatusProvider/AirflowStatusProvider';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
+import { ClientErrors } from '../../../enums/Axios.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { Include } from '../../../generated/type/include';
@@ -61,10 +62,7 @@ import {
 } from '../../../utils/EntitySearchUtils';
 import { getColumnSorter } from '../../../utils/EntitySortUtils';
 import { shouldShowPager } from '../../../utils/PaginationUtils';
-import {
-  checkPermission,
-  isForbiddenError,
-} from '../../../utils/PermissionsUtils';
+import { checkPermission } from '../../../utils/PermissionsUtils';
 import { getServiceDetailsPath } from '../../../utils/RouterUtils';
 import {
   getResourceEntityFromServiceCategory,
@@ -105,8 +103,7 @@ const Services = ({ serviceName }: ServicesProps) => {
   }, [navigate, serviceName]);
 
   const [isLoading, setIsLoading] = useState(true);
-  // A resource-level conditional View grant opens this page, but the list call still 403s when the
-  // backend cannot honour the condition at list time; show the permission placeholder then.
+  // The backend decides access: the list call returns the rows the caller may read, or 403.
   const [isForbidden, setIsForbidden] = useState(false);
   const latestServiceRequest = useRef(0);
   const [serviceDetails, setServiceDetails] = useState<ServicesType[]>([]);
@@ -249,7 +246,9 @@ const Services = ({ serviceName }: ServicesProps) => {
         if (requestId !== latestServiceRequest.current) {
           return;
         }
-        setIsForbidden(isForbiddenError(error));
+        setIsForbidden(
+          (error as AxiosError)?.response?.status === ClientErrors.FORBIDDEN
+        );
         setServiceDetails([]);
         handlePagingChange(pagingObject);
         showErrorToast(

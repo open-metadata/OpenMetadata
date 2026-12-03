@@ -153,13 +153,12 @@ const useTableQueryCount = (tableId: string, canListQueries: boolean) =>
     enabled: Boolean(tableId) && canListQueries,
   });
 
-// The Queries tab shows only with Query view access that is allow or conditional
-// (PERMISSION_POLICY.resourceLevelConditionalOperations); the backend filters the list.
+// The Queries tab shows only with Query view access that is allow or, per
+// PERMISSION_POLICY.tableQueriesTabConditionalAllow, conditionalAllow.
 const fetchQueryResourcePermission = async () =>
   getOperationPermissions(
     await getResourcePermission(ResourceEntity.QUERY),
-    (operation) =>
-      PERMISSION_POLICY.resourceLevelConditionalOperations.has(operation)
+    PERMISSION_POLICY.tableQueriesTabConditionalAllow === 'attempt'
   );
 
 const TableDetailsPageV1: React.FC = () => {
