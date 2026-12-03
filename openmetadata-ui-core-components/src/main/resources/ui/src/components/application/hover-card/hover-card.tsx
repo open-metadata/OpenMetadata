@@ -41,6 +41,11 @@ export interface HoverCardProps {
   offset?: number;
   /** Whether to show an arrow pointing toward the trigger. @default false */
   arrow?: boolean;
+  /**
+   * Drop the card surface (padding, background, outline, radius and shadow) so
+   * the content draws its own, as `ContextCard` does. @default false
+   */
+  unstyled?: boolean;
   /** Classes for the card surface. */
   className?: string;
 }
@@ -54,6 +59,7 @@ export const HoverCard = ({
   isDisabled,
   offset = 8,
   arrow = false,
+  unstyled = false,
   className,
 }: HoverCardProps) => {
   const triggerRef = useRef<HTMLSpanElement>(null);
@@ -152,7 +158,9 @@ export const HoverCard = ({
         <div
           {...mergeProps(cardHoverProps, cardFocusWithinProps)}
           className={cx(
-            'tw:rounded-xl tw:bg-floating tw:p-4 tw:shadow-raised tw:dark:text-primary tw:outline-1 tw:outline-secondary_alt',
+            'tw:dark:text-primary',
+            !unstyled &&
+              'tw:rounded-xl tw:bg-floating tw:p-4 tw:shadow-raised tw:outline-1 tw:outline-secondary_alt',
             className
           )}>
           {content}
