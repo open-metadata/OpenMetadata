@@ -119,6 +119,7 @@ const UserListPageV1 = () => {
   );
 
   const fetchUsersList = async (params: UsersQueryParams) => {
+    let users: User[] = [];
     setIsDataLoading(true);
     try {
       const { data, paging: userPaging } = await getUsers({
@@ -131,6 +132,7 @@ const UserListPageV1 = () => {
         limit: pageSize,
         ...params,
       });
+      users = data;
       setUserList(data);
       handlePagingChange(userPaging);
     } catch (error) {
@@ -142,6 +144,8 @@ const UserListPageV1 = () => {
       );
     }
     setIsDataLoading(false);
+
+    return users;
   };
 
   const userQuerySearch = (
@@ -195,10 +199,12 @@ const UserListPageV1 = () => {
   const getSearchedUsers = (value: string, pageNumber: number) => {
     setIsDataLoading(true);
 
-    userQuerySearch(value, pageNumber, isAdminPage, isDeleted).then(
+    return userQuerySearch(value, pageNumber, isAdminPage, isDeleted).then(
       (resUsers) => {
         setUserList(resUsers);
         setIsDataLoading(false);
+
+        return resUsers;
       }
     );
   };
@@ -206,7 +212,7 @@ const UserListPageV1 = () => {
   const fetchCurrentUsersPage = () => {
     const { cursorType, cursorValue } = pagingCursor ?? {};
 
-    fetchUsersList({
+    return fetchUsersList({
       isAdmin: isAdminPage,
       include: isDeleted ? Include.Deleted : Include.NonDeleted,
       ...(cursorType && cursorValue ? { [cursorType]: cursorValue } : {}),
@@ -214,11 +220,18 @@ const UserListPageV1 = () => {
   };
 
   // A delete or restore changes no filter, so no effect refetches the list.
-  const refreshUserList = () => {
-    if (searchValue) {
-      getSearchedUsers(searchValue, currentPage);
-    } else {
-      fetchCurrentUsersPage();
+  const refreshUserList = async () => {
+    const users = searchValue
+      ? await getSearchedUsers(searchValue, currentPage)
+      : await fetchCurrentUsersPage();
+
+    // The action can empty a later page (its only user left the list); going
+    // back to the first page makes the effects refetch a page that has users.
+    if (isEmpty(users) && currentPage > INITIAL_PAGING_VALUE) {
+      handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      });
     }
   };
 

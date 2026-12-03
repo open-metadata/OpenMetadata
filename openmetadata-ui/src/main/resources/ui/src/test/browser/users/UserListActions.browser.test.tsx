@@ -155,5 +155,25 @@ describe(
         .element(page.getByTestId(other.name))
         .not.toBeInTheDocument();
     });
+
+    test('deleting the only user on a later page goes back to the first page', async () => {
+      const users = Array.from({ length: 16 }, (_, i) => person(i + 1));
+      const last = users[15];
+      const server = await mountList(users);
+      await userEvent.click(page.getByTestId('next'));
+
+      await expect.element(page.getByTestId(last.name)).toBeVisible();
+
+      await userEvent.click(page.getByTestId(`delete-user-btn-${last.name}`));
+      await userEvent.click(page.getByTestId('soft-delete'));
+      await userEvent.click(page.getByTestId('confirm-button'));
+
+      // The refetched second page is empty, so the page returns to the first.
+      await expect.element(page.getByTestId(users[0].name)).toBeVisible();
+      await expect
+        .element(page.getByTestId(last.name))
+        .not.toBeInTheDocument();
+      expect(server.listCalls.at(-1)?.searchParams.get('after')).toBeNull();
+    });
   }
 );
