@@ -24,6 +24,7 @@ on:
     paths:
       - "**/pom.xml"
       - "docker/ci/Dockerfile.m2-cache"
+      - ".github/maven/ci-settings.xml"
       - ".github/scripts/prune_ghcr_package.py"
       - ".github/workflows/ci-builder-images.yml"
   schedule:
