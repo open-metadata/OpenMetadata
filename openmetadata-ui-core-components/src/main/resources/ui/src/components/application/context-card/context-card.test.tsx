@@ -739,6 +739,12 @@ describe('ContextCard edge cases', () => {
     expect(screen.getByTestId('context-card-no-access')).toHaveTextContent(
       'message.no-access-to-asset'
     );
+    // A note on the core Card, one step off the card surface, with no
+    // role="alert" that would announce on every hover.
+    expect(screen.getByTestId('context-card-no-access')).toHaveClass(
+      'tw:bg-secondary'
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('deleted: red Deleted status with its time', () => {

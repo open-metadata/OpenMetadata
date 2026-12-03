@@ -21,6 +21,7 @@ import {
 } from 'react';
 import { Badge } from '@/components/base/badges/badges';
 import { Box } from '@/components/base/box/box';
+import { Card } from '@/components/base/card/card';
 import { Button } from '@/components/base/buttons/button';
 import { ButtonUtility } from '@/components/base/buttons/button-utility';
 import { Divider } from '@/components/base/divider/divider';
@@ -630,18 +631,25 @@ const ContextCardPager = ({
   );
 };
 
+// A plain note, not an Alert: an Alert carries role="alert", which would
+// announce the message every time the hover card opens. The card sits one step
+// off the bg-surface card (ADR:2026-11-05-nested-cards-sit-one-step-off-their-panel).
 const ContextCardNoAccess = () => {
   const { t } = useCoreTranslation();
 
   return (
-    <div
-      className="tw:flex tw:items-center tw:gap-2 tw:rounded-lg tw:bg-secondary tw:px-3 tw:py-2.5 tw:text-fg-quaternary"
-      data-testid="context-card-no-access">
-      <Lock01 aria-hidden className="tw:shrink-0" size={14} />
-      <Typography color="secondary" size="text-xs">
-        {t('message.no-access-to-asset')}
-      </Typography>
-    </div>
+    <Card
+      className="tw:rounded-lg tw:px-3 tw:py-2.5"
+      color="secondary"
+      data-testid="context-card-no-access"
+      variant="ghost">
+      <Box align="center" className="tw:text-fg-quaternary" gap={2}>
+        <Lock01 aria-hidden className="tw:shrink-0" size={14} />
+        <Typography color="secondary" size="text-xs">
+          {t('message.no-access-to-asset')}
+        </Typography>
+      </Box>
+    </Card>
   );
 };
 
