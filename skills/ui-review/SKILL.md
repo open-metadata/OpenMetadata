@@ -11,10 +11,12 @@ Run every command from `openmetadata-ui-core-components/src/main/resources/ui`, 
 
 ```bash
 cd openmetadata-ui-core-components/src/main/resources/ui
-npx storybook skills ui-review
+npx --no-install storybook skills ui-review
 ```
 
 Follow that command's output: it lists the Storybook commands for this step and when to use them.
+Run those with `npx --no-install` too. If it fails, Storybook is not installed here: run `yarn install`
+in the package first, never a bare `npx storybook`, which would fetch an unpinned version.
 The instructions ship with the installed `storybook` package, so they match its version.
 
 For the design rules the components follow, read the guide pages the same commands list:

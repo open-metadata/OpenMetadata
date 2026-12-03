@@ -119,15 +119,21 @@ export type Props = ButtonProps | LinkProps;
 /**
  * **What it is:** an icon-only button that carries its own tooltip.
  *
- * **Use for** compact repeated actions: edit, close, delete, copy, expand, ⋯ menus, thumbs up/down.
- * **Don't use** for a primary action, or without `tooltip` — the tooltip is the label.
+ * **Use for** icon-only actions: edit, close, delete, copy, expand, ⋯ menus, thumbs up/down, send.
+ * Always pass `tooltip` — it is the label.
  *
- * **Size** (ADR:2026-10-14-icon-only-actions-are-tertiary-button-utility-with-one-edit-icon): `lg`
- * for headers, drawers, and table-row, card and list-row actions; `xs` only for expanders, chip
- * remove, input clear and in-cell hover edits.
+ * **Size and colour** (ADR:2026-10-14-icon-only-actions-are-tertiary-button-utility-with-one-edit-icon):
+ * - `lg` — an action that stands on its own: table-row, card and list-row actions, toolbar and
+ *   canvas controls, page-header actions, close, collapse.
+ * - `sm` — tied to a label or section: edit/add beside a section title, header widgets, inline ✓/×,
+ *   activity-feed footer actions, a stat card's open arrow.
+ * - `xs` — expanders, chip remove, input clear, in-cell hover edits, tree-row hover actions.
+ * - `xl` with `color="secondary"` — a bordered icon-only action beside an `md` `Button`
+ *   (`lg` beside an `sm` one).
+ * - Colour is `tertiary`; a primary action (save, confirm, send) stays `color="primary"`;
+ *   `tertiary-destructive` for delete.
  *
- * **In AI mode:** * default `tertiary` colour; `tertiary-destructive` for delete. Icons: `XClose`, `Edit01`,
- * `DotsVertical`, `Trash01`.
+ * **In AI mode:** icons `XClose`, `Edit01`, `DotsVertical`, `Trash01`.
  */
 export const ButtonUtility = forwardRef<
   HTMLButtonElement | HTMLAnchorElement,

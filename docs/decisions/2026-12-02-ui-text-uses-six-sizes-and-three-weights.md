@@ -32,6 +32,7 @@ screens copied whichever page they looked at.
 ## Consequences
 - Off-scale sizes and bold in existing screens are drift to remove when those screens are touched.
 - Core components that do not match yet are listed under "Known gaps" on the Typography rules page
-  (Badge weight and default size, Tabs selected weight, TableCard title, `xs`/`xl` control sizes);
+  (Badge weight and default size, Tabs selected weight, TableCard title, `xs`/`xl` control sizes,
+  and `Typography as="h1"`–`"h4"`, whose unlayered `.prose` heading styles override `size`);
   fixing them changes every consumer and needs its own PR.
 - A new size or weight, or uppercase "eyebrow" labels, need an amendment here first.

@@ -234,6 +234,9 @@ Default text is 14px Regular. Sizes are `Typography size` values (same name as t
 | Timestamp, metadata, count | `text-xs` 12, `color="secondary"` | 400 |
 | KPI number | `display-xs` 24 | 600 |
 
+Known gap: `Typography as="h1"`–`"h4"` currently renders the `.prose` heading size (30/24/20/18px)
+whatever `size` you pass; write the intended `size` anyway, a core fix is pending.
+
 Only these sizes and the weights 400/500/600: no `weight="bold"`/`tw:font-bold`, nothing under
 12px, no arbitrary `tw:text-[13px]`, no line-height or letter-spacing overrides, never restyle a core
 component's text. Pass `size="sm"` to `Badge`/`BadgeWithDot` (the default is 14px). Full rules, the
@@ -242,7 +245,7 @@ per-component table and the components that still drift:
 Foundations → Typography rules). AI-mode page recipes (list, detail, KPI tile, item card, dialog) are
 in `src/docs/AiModePagePatterns.mdx`, rendered in `src/stories/AiModePatterns.stories.tsx`. What each
 component means, when not to use it and how AI mode uses it is the JSDoc on the component; read it
-with the `component-docs` skill (`npx storybook tools docs show --id <id>` in the package directory).
+with the `component-docs` skill (`npx --no-install storybook tools docs show --id <id>` in the package directory).
 
 ## Color usage
 

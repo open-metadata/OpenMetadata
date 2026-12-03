@@ -194,7 +194,7 @@ const fetchGlossaryTerms = async ({
 };
 
 const meta = {
-  title: 'Components/FilterSelect',
+  title: 'Components/FilterSelect/Tree',
   component: FilterSelect.Tree,
   parameters: {
     layout: 'centered',
