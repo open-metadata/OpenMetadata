@@ -102,6 +102,8 @@ import org.openmetadata.service.util.ValidatorUtil;
 @Slf4j
 @Repository
 public class DataContractRepository extends EntityRepository<DataContract> {
+  private static final List<StoredParentReference<DataContract>> STORED_PARENT_REFERENCES =
+      List.of(new StoredParentReference<>(DataContract::getEntity, DataContract::setEntity, true));
 
   private static final String DATA_CONTRACT_UPDATE_FIELDS =
       "entity,owners,reviewers,entityStatus,schema,qualityExpectations,contractUpdates,semantics,termsOfUse,security,sla,latestResult,extension,odcsQualityRules,odcsElementExtensions,odcsPreservedFields";
@@ -529,9 +531,11 @@ public class DataContractRepository extends EntityRepository<DataContract> {
       }
     }
     if (!nullOrEmpty(dataContract.getReviewers())) {
-      for (EntityReference reviewer : dataContract.getReviewers()) {
-        Entity.getEntityReferenceById(reviewer.getType(), reviewer.getId(), Include.NON_DELETED);
-      }
+      List<EntityReference> reviewersToValidate =
+          dataContract.getReviewers().stream()
+              .map(ref -> JsonUtils.deepCopy(ref, EntityReference.class))
+              .collect(Collectors.toList());
+      EntityRepository.validateReviewers(reviewersToValidate);
     }
   }
 
@@ -1229,6 +1233,7 @@ public class DataContractRepository extends EntityRepository<DataContract> {
     IngestionPipeline pipeline =
         Entity.getEntity(testSuite.getPipelines().get(0), "*", Include.NON_DELETED);
 
+    IngestionPipelineRepository.validateTestSuiteConfig(pipeline, testSuite);
     refreshDeployedPipelineBeforeRun(pipeline, testSuite);
     prepareAndRunIngestionPipeline(pipeline, testSuite);
   }
@@ -1982,5 +1987,10 @@ public class DataContractRepository extends EntityRepository<DataContract> {
               + "and can only be removed by removing the entity from the Data Product or by creating "
               + "an entity-specific contract that overrides the inherited one.");
     }
+  }
+
+  @Override
+  protected List<StoredParentReference<DataContract>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 }

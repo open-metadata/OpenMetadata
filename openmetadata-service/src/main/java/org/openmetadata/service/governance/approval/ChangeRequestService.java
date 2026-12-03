@@ -81,6 +81,16 @@ public final class ChangeRequestService {
 
   private ChangeRequestService() {}
 
+  /**
+   * The stored status values the asset-page indicator treats as "open" (Pending or Approved). The
+   * open set is owned by the service so the indicator cannot drift from it; an intercepted request
+   * is unique per asset and requester, so the set is bounded by the number of people holding an
+   * edit, never by the asset's history.
+   */
+  static List<String> openStatusValues() {
+    return OPEN_STATUS_VALUES;
+  }
+
   public static ChangeRequest submit(StagedChange staged) {
     EntityRepository<?> repository = Entity.getEntityRepository(staged.entityType());
     try {
@@ -211,15 +221,55 @@ public final class ChangeRequestService {
   /** What saving {@code patch} on the entity would do under approval gating, without saving it. */
   public static ChangeRequestPreview preview(
       String entityType, UUID entityId, JsonPatch patch, String user) {
-    Optional<StagedChange> staged =
-        Entity.getEntityRepository(entityType).previewPatch(entityId, user, patch);
+    EntityRepository<?> repository = Entity.getEntityRepository(entityType);
+    Optional<StagedChange> staged = repository.previewPatch(entityId, user, patch);
     return new ChangeRequestPreview()
         .withEntityType(entityType)
         .withEntityId(entityId)
         .withRequiresApproval(staged.isPresent())
         .withWorkflowDefinitionId(staged.map(StagedChange::workflowDefinitionId).orElse(null))
-        .withOps(staged.map(StagedChange::ops).orElse(List.of()));
+        .withOps(
+            staged
+                .map(StagedChange::ops)
+                .orElseGet(
+                    () ->
+                        DESCRIPTIVE_FIELDS.containsAll(JsonUtils.extractPatchedFields(patch))
+                            ? descriptiveOnly(repository.previewPatchOps(entityId, user, patch))
+                            : List.of()));
   }
+
+  /**
+   * The ops of an ungated preview, or none when preparing the patch changed a field outside {@link
+   * #DESCRIPTIVE_FIELDS}: an ungated preview returns ops only for descriptive fields.
+   */
+  static List<MutationOp> descriptiveOnly(List<MutationOp> ops) {
+    return ops.stream().allMatch(op -> DESCRIPTIVE_FIELDS.contains(op.getField()))
+        ? ops
+        : List.of();
+  }
+
+  /**
+   * The fields an edit no workflow holds is previewed for: descriptive metadata only. An edit that
+   * touches anything else, such as a connection or a configuration, gets no ops, as before
+   * (ADR:2026-11-20-a-change-request-preview-shows-an-ungated-edit-of-descriptive-metadata).
+   */
+  static final Set<String> DESCRIPTIVE_FIELDS =
+      Set.of(
+          "description",
+          "displayName",
+          "tags",
+          "owners",
+          "domains",
+          "dataProducts",
+          "columns",
+          "certification",
+          "synonyms",
+          "relatedTerms",
+          "parent",
+          "metricExpression",
+          "metricType",
+          "granularity",
+          "relatedMetrics");
 
   /**
    * Links a review task to the revision it reviews. Returns false when the request has ended or

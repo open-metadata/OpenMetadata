@@ -18,7 +18,7 @@ working with OpenMetadata entities.
 import traceback
 import types
 from collections import OrderedDict
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from itertools import chain
 from typing import (
     Any,
@@ -55,6 +55,7 @@ from metadata.ingestion.models.custom_pydantic import BaseModel
 from metadata.ingestion.models.topology import get_entity_hierarchy_depth
 from metadata.ingestion.ometa.auth_provider import OpenMetadataAuthenticationProvider
 from metadata.ingestion.ometa.client import REST, APIError, ClientConfig
+from metadata.ingestion.ometa.http_adapter import sent_once
 from metadata.ingestion.ometa.mixins.announcement_mixin import OMetaAnnouncementMixin
 from metadata.ingestion.ometa.mixins.container_mixin import OMetaContainerMixin
 from metadata.ingestion.ometa.mixins.conversation_mixin import OMetaConversationMixin
@@ -336,7 +337,7 @@ class OpenMetadata(
             # The OpenMetadata API never answers HTML, so a page here means the
             # request reached the UI or a proxy instead of the API.
             raise_on_html=True,
-            **(additional_client_config_arguments or {}),
+            **{"get_retry_codes": [502], **(additional_client_config_arguments or {})},
         )
 
         self.client = REST(client_config)
@@ -657,9 +658,15 @@ class OpenMetadata(
         params: dict[str, str] | None = None,
         skip_on_failure: bool = False,
         include: str | None = None,
+        on_skip: Callable[[dict[str, Any], Exception], None] | None = None,
+        *,
+        retry_safe_get: bool = True,
     ) -> EntityList[T]:
         """
         Helps us paginate over the collection
+
+        Best-effort callers can disable GET-only status retries with
+        ``retry_safe_get=False``; shared response and transport retries remain.
         """
 
         suffix = self.get_suffix(entity)
@@ -671,6 +678,7 @@ class OpenMetadata(
         resp = self.client.get(
             path=f"{suffix}{url_limit}{url_after}{url_before}{url_fields}{url_include}",
             data=params,
+            retry_safe_get=retry_safe_get,
         )
 
         if self._use_raw_data:
@@ -684,6 +692,8 @@ class OpenMetadata(
                 except Exception as exc:
                     logger.error(f"Error creating entity [{entity.__name__}]. Failed with exception {exc}")
                     logger.debug(f"Can't create [{entity.__name__}] from [{elmt}]. Skipping.")
+                    if on_skip:
+                        on_skip(elmt, exc)
                     continue
         else:
             entities = [entity(**elmt) for elmt in resp["data"]]
@@ -701,6 +711,7 @@ class OpenMetadata(
         params: dict[str, str] | None = None,
         skip_on_failure: bool = False,
         include: str | None = None,
+        on_skip: Callable[[dict[str, Any], Exception], None] | None = None,
     ) -> Iterable[T]:
         """
         Utility method that paginates over all EntityLists
@@ -720,6 +731,7 @@ class OpenMetadata(
             params=params,
             skip_on_failure=skip_on_failure,
             include=include,
+            on_skip=on_skip,
         )
         yield from entity_list.entities
 
@@ -733,6 +745,7 @@ class OpenMetadata(
                 after=after,
                 skip_on_failure=skip_on_failure,
                 include=include,
+                on_skip=on_skip,
             )
             yield from entity_list.entities
             after = entity_list.after
@@ -755,7 +768,7 @@ class OpenMetadata(
         Service listing does not implement paging
         """
 
-        resp = self.client.get(self.get_suffix(entity))
+        resp = self.client.get(self.get_suffix(entity), retry_safe_get=True)
         if self._use_raw_data:
             return resp
 
@@ -827,7 +840,11 @@ class OpenMetadata(
             request["allowEmptySeenFqns"] = True
         url = f"{self.get_suffix(entity)}/deleteStale"
         try:
-            resp = self.client.delete(url, json=request)
+            # Sent once: the server keeps deleting after a gateway answers 504 or the connection
+            # drops, and the next run resumes whatever a failed call left.
+            # ADR:2026-11-30-a-write-whose-response-timed-out-is-not-resent
+            with sent_once():
+                resp = self.client.delete(url, json=request, retries=0)
         except APIError as err:
             # A server without the endpoint routes DELETE /<collection>/deleteStale to
             # `deleteById`, whose UUID path param rejects "deleteStale" with a 404.
@@ -838,7 +855,11 @@ class OpenMetadata(
                 )
                 return None
             raise
-        return BulkOperationResult.model_validate(resp) if resp else None
+        if not resp:
+            # Only a 404 means an older server; falling back here would delete client-side while
+            # the server may still be deleting the same rows.
+            raise RuntimeError(f"No result from {url}; the server may still be deleting")
+        return BulkOperationResult.model_validate(resp)
 
     def delete_async(
         self,

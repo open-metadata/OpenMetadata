@@ -38,14 +38,9 @@ import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { LEARNING_PAGE_IDS } from '../../../constants/Learning.constants';
 import { AssetsOfEntity } from '../../../enums/Assets.enum';
-import {
-  EntityTabs,
-  EntityType,
-  TabSpecificField,
-} from '../../../enums/entity.enum';
+import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { SearchIndex } from '../../../enums/search.enum';
-import { DataContract } from '../../../generated/entity/data/dataContract';
 import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
 import {
   ChangeDescription,
@@ -54,6 +49,7 @@ import {
 import { PageType } from '../../../generated/system/ui/page';
 import { ContractExecutionStatus } from '../../../generated/type/contractExecutionStatus';
 import { Style } from '../../../generated/type/tagLabel';
+import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
@@ -69,7 +65,6 @@ import {
   AnnouncementEntity,
   getActiveAnnouncements,
 } from '../../../rest/announcementsAPI';
-import { getContractByEntityId } from '../../../rest/contractAPI';
 import {
   exportDataProductToODPSYaml,
   getDataProductPortsView,
@@ -105,6 +100,7 @@ import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import AnnouncementsWidgetV3Body from '../../common/AnnouncementsWidget/AnnouncementsWidgetV3Body.component';
 import { CoverImage } from '../../common/CoverImage/CoverImage.component';
+import { useEditCoverImage } from '../../common/CoverImage/useEditCoverImage';
 import DeleteModal from '../../common/DeleteModal/DeleteModal';
 import { DomainMismatchAlert } from '../../common/DomainMismatchAlert/DomainMismatchAlert.component';
 import AnnouncementDrawer from '../../common/EntityPageInfos/AnnouncementDrawer/AnnouncementDrawer';
@@ -530,7 +526,10 @@ const DataProductsDetailsPage = ({
   const [activeAnnouncements, setActiveAnnouncements] = useState<
     AnnouncementEntity[]
   >([]);
-  const [dataContract, setDataContract] = useState<DataContract>();
+  const { data: dataContract } = useEntityDataContract(
+    dataProduct.id,
+    EntityType.DATA_PRODUCT
+  );
   const [inputPortsCount, setInputPortsCount] = useState(0);
   const [outputPortsCount, setOutputPortsCount] = useState(0);
   const handleFeedCount = useCallback((data: FeedCounts) => {
@@ -578,19 +577,6 @@ const DataProductsDetailsPage = ({
       setActiveAnnouncements(announcements.data ?? []);
     } catch (error) {
       showErrorToast(error as AxiosError);
-    }
-  };
-
-  const fetchDataProductContract = async () => {
-    try {
-      const contract = await getContractByEntityId(
-        dataProduct.id,
-        EntityType.DATA_PRODUCT,
-        [TabSpecificField.OWNERS]
-      );
-      setDataContract(contract);
-    } catch {
-      setDataContract(undefined);
     }
   };
 
@@ -685,6 +671,13 @@ const DataProductsDetailsPage = ({
       deleteDataProductPermission: canDelete,
     };
   }, [isVersionsView, canEditDisplayName, canEditAll, canDelete]);
+
+  const { coverAction, coverModal } = useEditCoverImage({
+    entity: dataProduct,
+    entityType: EntityType.DATA_PRODUCT,
+    canEdit: editAllPermission,
+    onUpdate,
+  });
 
   const { currentUser } = useApplicationStore();
 
@@ -797,6 +790,7 @@ const DataProductsDetailsPage = ({
 
   const onStyleSave = async (data: Style) => {
     const style: Style = {
+      ...dataProduct.style,
       // if color/iconURL is empty or undefined send undefined
       color: data.color ?? undefined,
       iconURL: data.iconURL ?? undefined,
@@ -920,7 +914,6 @@ const DataProductsDetailsPage = ({
     fetchTaskCounts();
     fetchActivityCount();
     fetchActiveAnnouncement();
-    fetchDataProductContract();
     fetchPortCounts();
   }, [dataProductFqn, fetchPortCounts]);
 
@@ -1002,6 +995,7 @@ const DataProductsDetailsPage = ({
         className="data-product-details tw:flex tw:flex-col tw:gap-1.5"
         data-testid="data-product-details">
         <CoverImage
+          action={coverAction}
           imageUrl={coverImageProps.imageUrl}
           position={coverImageProps.position}
         />
@@ -1164,6 +1158,8 @@ const DataProductsDetailsPage = ({
         onCancel={() => setIsStyleEditing(false)}
         onSubmit={onStyleSave}
       />
+
+      {coverModal}
 
       <AnnouncementDrawer
         createPermission={editAllPermission}

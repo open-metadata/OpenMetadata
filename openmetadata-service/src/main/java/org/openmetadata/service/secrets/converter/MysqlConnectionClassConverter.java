@@ -40,10 +40,10 @@ public class MysqlConnectionClassConverter extends ClassConverter {
   public Object convert(Object object) {
     MysqlConnection mysqlConnection = (MysqlConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(mysqlConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
+    tryToConvert("authType", mysqlConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
         .ifPresent(mysqlConnection::setAuthType);
 
-    tryToConvert(mysqlConnection.getSslConfig(), SSL_SOURCE_CLASS)
+    tryToConvert("sslConfig", mysqlConnection.getSslConfig(), SSL_SOURCE_CLASS)
         .ifPresent(mysqlConnection::setSslConfig);
 
     return mysqlConnection;
