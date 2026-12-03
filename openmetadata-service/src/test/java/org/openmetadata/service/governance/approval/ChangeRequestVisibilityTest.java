@@ -14,6 +14,7 @@
 package org.openmetadata.service.governance.approval;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -40,6 +41,10 @@ import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
+import org.openmetadata.schema.governance.changeRequest.ChangeRevision;
+import org.openmetadata.schema.governance.changeRequest.MembershipOperation;
+import org.openmetadata.schema.governance.changeRequest.MutationOp;
+import org.openmetadata.schema.governance.changeRequest.MutationOpType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -282,6 +287,31 @@ class ChangeRequestVisibilityTest {
     assertThrows(
         BadRequestException.class,
         () -> ChangeRequestVisibility.list(authorizer, securityContext, null, null, false, LIMIT));
+  }
+
+  @Test
+  void projectsOnlyMatchingGatedMembershipAddsAndRemoves() {
+    UUID product = UUID.randomUUID();
+    MutationOp edit =
+        new MutationOp()
+            .withField(Entity.FIELD_DATA_PRODUCTS)
+            .withKey(product.toString())
+            .withGated(true)
+            .withOp(MutationOpType.ADD);
+    ChangeRevision revision = new ChangeRevision().withOps(List.of(edit));
+
+    assertEquals(
+        MembershipOperation.ADD, ChangeRequestVisibility.membershipOperation(product, revision));
+    edit.setOp(MutationOpType.REMOVE);
+    assertEquals(
+        MembershipOperation.REMOVE, ChangeRequestVisibility.membershipOperation(product, revision));
+    assertNull(ChangeRequestVisibility.membershipOperation(UUID.randomUUID(), revision));
+    edit.setOp(MutationOpType.SET);
+    assertNull(ChangeRequestVisibility.membershipOperation(product, revision));
+    edit.setOp(MutationOpType.ADD);
+    edit.setGated(false);
+    assertNull(ChangeRequestVisibility.membershipOperation(product, revision));
+    assertNull(ChangeRequestVisibility.membershipOperation(product, null));
   }
 
   @Test

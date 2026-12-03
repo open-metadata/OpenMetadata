@@ -32,6 +32,8 @@ import java.util.stream.Collectors;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRevision;
+import org.openmetadata.schema.governance.changeRequest.MembershipOperation;
+import org.openmetadata.schema.governance.changeRequest.MutationOp;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -93,12 +95,38 @@ public final class ChangeRequestVisibility {
     authorizer.authorize(
         context, new OperationContext(Entity.DATA_PRODUCT, MetadataOperation.VIEW_BASIC), product);
     boolean productOwner = seesAll(context.getUserPrincipal().getName(), product);
-    return ChangeRequestService.dao()
-        .changeRequestDAO()
-        .listByDataProduct(productId, limit)
-        .stream()
-        .filter(request -> canViewMembership(authorizer, context, request, productOwner))
+    List<ChangeRequest> visible =
+        ChangeRequestService.dao().changeRequestDAO().listByDataProduct(productId, limit).stream()
+            .filter(request -> canViewMembership(authorizer, context, request, productOwner))
+            .toList();
+    Map<UUID, ChangeRevision> revisions = ChangeRequestService.activeRevisions(visible);
+    // Product owners who can see this list are not necessarily authorized to read the revision.
+    // Return only the operation kind, not the underlying values or the rest of the revision.
+    return visible.stream()
+        .map(
+            request ->
+                request.withMembershipOperation(
+                    membershipOperation(productId, revisions.get(request.getActiveRevisionId()))))
         .toList();
+  }
+
+  static MembershipOperation membershipOperation(UUID productId, ChangeRevision revision) {
+    MembershipOperation operation = null;
+    if (revision != null && revision.getOps() != null && revision.getOps().size() == 1) {
+      MutationOp edit = revision.getOps().getFirst();
+      if (Entity.FIELD_DATA_PRODUCTS.equals(edit.getField())
+          && Boolean.TRUE.equals(edit.getGated())
+          && productId.toString().equals(edit.getKey())
+          && edit.getOp() != null) {
+        operation =
+            switch (edit.getOp()) {
+              case ADD -> MembershipOperation.ADD;
+              case REMOVE -> MembershipOperation.REMOVE;
+              case SET -> null;
+            };
+      }
+    }
+    return operation;
   }
 
   private static boolean canViewMembership(

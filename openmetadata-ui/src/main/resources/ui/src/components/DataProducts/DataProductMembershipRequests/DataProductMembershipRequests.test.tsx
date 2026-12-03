@@ -16,20 +16,25 @@ import { MemoryRouter } from 'react-router-dom';
 import {
   ChangeRequestOrigin,
   ChangeRequestStatus,
+  MembershipOperation,
 } from '../../../generated/governance/changeRequest/changeRequest';
 import { getDataProductMembershipRequests } from '../../../rest/changeRequestsAPI';
+import { searchQuery } from '../../../rest/searchAPI';
 import { DataProductMembershipRequests } from './DataProductMembershipRequests';
 
 jest.mock('../../../rest/changeRequestsAPI', () => ({
   getDataProductMembershipRequests: jest.fn(),
 }));
 
-const mockRequests = getDataProductMembershipRequests as jest.MockedFunction<
-  typeof getDataProductMembershipRequests
->;
+jest.mock('../../../rest/searchAPI', () => ({
+  searchQuery: jest.fn(),
+}));
+
+const mockRequests = jest.mocked(getDataProductMembershipRequests);
+const mockSearch = jest.mocked(searchQuery);
 
 describe('DataProductMembershipRequests', () => {
-  it('shows product-scoped decisions and links to the pending review task', async () => {
+  it('distinguishes proposed additions from removals and links to the review task', async () => {
     mockRequests.mockResolvedValue([
       {
         id: 'pending-request',
@@ -37,6 +42,7 @@ describe('DataProductMembershipRequests', () => {
         entityType: 'table',
         entityFullyQualifiedName: 'service.db.schema.pending',
         dataProductId: 'product-a',
+        membershipOperation: MembershipOperation.Add,
         requestedBy: 'steward',
         status: ChangeRequestStatus.Pending,
         taskId: 'review-task',
@@ -53,6 +59,7 @@ describe('DataProductMembershipRequests', () => {
         entityType: 'table',
         entityFullyQualifiedName: 'service.db.schema.rejected',
         dataProductId: 'product-a',
+        membershipOperation: MembershipOperation.Remove,
         requestedBy: 'steward',
         status: ChangeRequestStatus.Rejected,
         statusReason: 'Not for this product',
@@ -64,6 +71,20 @@ describe('DataProductMembershipRequests', () => {
         workflowDefinitionId: 'workflow-a',
       },
     ]);
+    mockSearch.mockImplementation(() =>
+      Promise.resolve({
+        hits: {
+          hits: [
+            {
+              _source: {
+                id: 'pending-asset',
+                displayName: 'Approval sample table',
+              },
+            },
+          ],
+        },
+      } as Awaited<ReturnType<typeof searchQuery>>)
+    );
     render(
       <QueryClientProvider client={new QueryClient()}>
         <MemoryRouter>
@@ -73,15 +94,28 @@ describe('DataProductMembershipRequests', () => {
     );
 
     const panel = await screen.findByTestId('data-product-membership-requests');
+    const pending = await within(panel).findByText('Approval sample table');
+
+    expect(pending).toBeVisible();
+    expect(within(panel).getByText('service.db.schema.pending')).toBeVisible();
     expect(
-      await within(panel).findByText('service.db.schema.pending')
+      within(panel).getByText(/add-to-product|Add to product/)
     ).toBeVisible();
+    expect(
+      within(panel).getByText(/pending-additions-note|Pending additions appear/)
+    ).toBeVisible();
+    expect(within(panel).getByText(/pending-count|1 pending/)).toBeVisible();
     expect(within(panel).getByText('service.db.schema.rejected')).toBeVisible();
+    expect(
+      within(panel).getByText(/remove-from-product|Remove from product/)
+    ).toBeVisible();
     expect(within(panel).getByText('Not for this product')).toBeVisible();
-    expect(within(panel).getByRole('link')).toHaveAttribute(
-      'href',
-      '/tasks/review-task'
-    );
+    expect(
+      within(panel).getByRole('link', {
+        name: /view-membership-request|View request/,
+      })
+    ).toHaveAttribute('href', '/tasks/review-task');
     expect(mockRequests).toHaveBeenCalledWith('product-a');
+    expect(mockSearch).toHaveBeenCalledTimes(1);
   });
 });

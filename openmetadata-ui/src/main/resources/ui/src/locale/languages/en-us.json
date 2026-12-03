@@ -1,5 +1,11 @@
 {
   "label": {
+    "membership-requests": "Membership requests",
+    "membership-request-pending-count_one": "{{count}} pending",
+    "membership-request-pending-count_other": "{{count}} pending",
+    "membership-add-to-product": "Add to product",
+    "membership-remove-from-product": "Remove from product",
+    "view-membership-request": "View request",
     "-with-colon": "{{text}}:",
     "1-day": "1 day",
     "1-hr": "1 hour",
@@ -4349,6 +4355,11 @@
     "zoom-out": "Zoom Out"
   },
   "message": {
+    "membership-approval-add-title": "Add {{asset}} to {{product}}",
+    "membership-approval-remove-title": "Remove {{asset}} from {{product}}",
+    "membership-approval-add-question": "Approve adding {{asset}} to the data product {{product}}?",
+    "membership-approval-remove-question": "Approve removing {{asset}} from the data product {{product}}?",
+    "membership-pending-additions-note": "Pending additions appear in Assets after approval.",
     "require-data-product-membership-approval": "New additions wait for an asset owner to approve. Existing memberships and removals are not affected.",
     "accepts-file-up-to-size": "Accepts {{fileType}} up to {{size}}",
     "access-block-time-message": "Access will be blocked for seconds after max failed login attempts performed.",

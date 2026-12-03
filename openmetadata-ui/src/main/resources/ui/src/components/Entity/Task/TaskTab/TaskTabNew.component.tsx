@@ -103,6 +103,10 @@ import {
 import { getTextDiffElements } from '../../../../utils/EntityDiffUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getNameFromFQN } from '../../../../utils/FqnUtils';
+import {
+  getMembershipApprovalChange,
+  getMembershipApprovalTitle,
+} from '../../../../utils/MembershipApprovalCopy';
 import ontologyExplorerClassBase from '../../../../utils/OntologyExplorerClassBase';
 import { checkPermission } from '../../../../utils/PermissionsUtils';
 import {
@@ -181,6 +185,7 @@ import {
   getTaskTypeMessageKey,
   isRevisionRequest,
 } from '../MetadataCompletionTask/MetadataCompletionTask.utils';
+import MembershipApprovalPrompt from '../MembershipApprovalPrompt';
 import TaskReviewVotes from '../TaskReviewVotes/TaskReviewVotes';
 import TaskTabIncidentManagerHeaderNewFromTask from '../TaskTabIncidentManagerHeader/TasktabIncidentManagerHeaderNewFromTask';
 import './task-tab-new.less';
@@ -705,44 +710,57 @@ export const TaskTabNew = ({
     });
   }, [navigate, task]);
 
-  const taskLinkTitleElement = useMemo(
-    () =>
-      isEntityDetailsAvailable ? (
-        <EntityPopOverCard entityFQN={entityFQN} entityType={entityType}>
-          <Button
-            className="task-feed-message font-medium text-md tw:justify-start tw:text-left tw:whitespace-normal tw:*:data-text:flex tw:*:data-text:flex-wrap tw:*:data-text:items-center"
-            color="link-color"
-            data-testid="task-title"
-            onPress={handleTaskLinkClick}>
-            <Typography className="p-0 task-id text-sm task-details-id">{`#${taskDisplayId} `}</Typography>
+  const membershipApproval = getMembershipApprovalChange(task);
+  const membershipTitle = getMembershipApprovalTitle(task, t);
+  const taskLinkTitleElement = useMemo(() => {
+    if (membershipTitle) {
+      return (
+        <Button
+          className="tw:justify-start tw:text-left tw:whitespace-normal"
+          color="link-color"
+          data-testid="task-title"
+          onPress={handleTaskLinkClick}>
+          {`#${taskDisplayId} ${membershipTitle}`}
+        </Button>
+      );
+    }
 
-            <Typography className="p-xss task-details">
-              {t(getTaskTypeMessageKey(task) ?? 'label.task')}
-            </Typography>
+    return isEntityDetailsAvailable ? (
+      <EntityPopOverCard entityFQN={entityFQN} entityType={entityType}>
+        <Button
+          className="task-feed-message font-medium text-md tw:justify-start tw:text-left tw:whitespace-normal tw:*:data-text:flex tw:*:data-text:flex-wrap tw:*:data-text:items-center"
+          color="link-color"
+          data-testid="task-title"
+          onPress={handleTaskLinkClick}>
+          <Typography className="p-0 task-id text-sm task-details-id">{`#${taskDisplayId} `}</Typography>
 
-            {taskColumnName}
+          <Typography className="p-xss task-details">
+            {t(getTaskTypeMessageKey(task) ?? 'label.task')}
+          </Typography>
 
-            <Typography
-              className="break-all text-sm entity-link header-link whitespace-normal"
-              data-testid="entity-link">
-              {getNameFromFQN(entityFQN)}
-            </Typography>
+          {taskColumnName}
 
-            <Typography className="p-l-xss entity-type header-link whitespace-normal">{`(${entityType})`}</Typography>
-          </Button>
-        </EntityPopOverCard>
-      ) : null,
-    [
-      entityFQN,
-      entityType,
-      handleTaskLinkClick,
-      isEntityDetailsAvailable,
-      task,
-      taskColumnName,
-      taskDisplayId,
-      t,
-    ]
-  );
+          <Typography
+            className="break-all text-sm entity-link header-link whitespace-normal"
+            data-testid="entity-link">
+            {getNameFromFQN(entityFQN)}
+          </Typography>
+
+          <Typography className="p-l-xss entity-type header-link whitespace-normal">{`(${entityType})`}</Typography>
+        </Button>
+      </EntityPopOverCard>
+    ) : null;
+  }, [
+    entityFQN,
+    entityType,
+    handleTaskLinkClick,
+    isEntityDetailsAvailable,
+    membershipTitle,
+    task,
+    taskColumnName,
+    taskDisplayId,
+    t,
+  ]);
 
   const refreshIncidentStatus = async (taskId: string) => {
     const refreshed = await getListTestCaseIncidentByStateId(taskId, {
@@ -1721,7 +1739,11 @@ export const TaskTabNew = ({
       <div className="action-required-card d-flex flex-wrap justify-between items-center">
         <div>
           <Typography className="action-required-text">
-            {t('label.action-required')}
+            {membershipApproval ? (
+              <MembershipApprovalPrompt change={membershipApproval} />
+            ) : (
+              t('label.action-required')
+            )}
           </Typography>
         </div>
         {actionButtons}

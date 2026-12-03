@@ -72,6 +72,7 @@ import {
   isAllowedDecider,
   isTaskPendingFurtherApproval,
 } from '../../../utils/TaskNavigationUtils';
+import { getMembershipApprovalTitle } from '../../../utils/MembershipApprovalCopy';
 import { getNormalizedTaskPayload } from '../../../utils/TaskPayloadUtils';
 import {
   getTaskResolveBody,
@@ -99,6 +100,16 @@ const getTaskRowGapClassName = (
 
   return isTaskDescription ? undefined : 'tw:gap-y-3.5';
 };
+
+const getTaskCardLabel = (
+  taskDisplayId: string,
+  t: ReturnType<typeof useTranslation>['t'],
+  task: Task,
+  membershipTitle?: string
+) =>
+  `#${taskDisplayId} ${
+    membershipTitle ?? t(getTaskTypeMessageKey(task) ?? 'label.task')
+  }`;
 
 const getTaskStatusIcon = (status?: TaskEntityStatus) =>
   status === TaskEntityStatus.Open ? TotalOccurrences : SuccessfulTests;
@@ -201,57 +212,71 @@ const TaskFeedCardFromTask = ({
     return null;
   }, [fieldPath, t]);
 
-  const handleTaskLinkClick = () => {
+  const handleTaskLinkClick = useCallback(() => {
     navigate(getTaskDetailPathFromTask(task));
     setActiveTask(task);
-  };
+  }, [navigate, setActiveTask, task]);
 
   const handleCardClick = useCallback(() => {
     onTaskClick?.(task);
   }, [onTaskClick, task]);
 
-  const taskLinkTitleElement = useMemo(
-    () =>
-      isEntityDetailsAvailable ? (
-        <EntityPopOverCard entityFQN={entityFQN} entityType={entityType}>
-          <Button
-            ellipsis
-            className="tw:max-w-full"
-            color="link-color"
-            data-testid="redirect-task-button-link"
-            tooltip={`#${taskDisplayId} ${t(
-              getTaskTypeMessageKey(task) ?? 'label.task'
-            )} ${getNameFromFQN(entityFQN)} (${entityType})`}
-            onClick={handleTaskLinkClick}>
-            <Typography className="m-r-xss task-details-id">{`#${taskDisplayId} `}</Typography>
+  const membershipTitle = getMembershipApprovalTitle(task, t);
+  const taskLinkTitleElement = useMemo(() => {
+    if (membershipTitle) {
+      return (
+        <Button
+          ellipsis
+          className="tw:max-w-full"
+          color="link-color"
+          data-testid="redirect-task-button-link"
+          tooltip={`#${taskDisplayId} ${membershipTitle}`}
+          onClick={handleTaskLinkClick}>
+          {`#${taskDisplayId} ${membershipTitle}`}
+        </Button>
+      );
+    }
 
-            <Typography className="m-r-xss  m-r-xss task-details-entity-link">
-              {t(getTaskTypeMessageKey(task) ?? 'label.task')}
-            </Typography>
+    return isEntityDetailsAvailable ? (
+      <EntityPopOverCard entityFQN={entityFQN} entityType={entityType}>
+        <Button
+          ellipsis
+          className="tw:max-w-full"
+          color="link-color"
+          data-testid="redirect-task-button-link"
+          tooltip={`#${taskDisplayId} ${t(
+            getTaskTypeMessageKey(task) ?? 'label.task'
+          )} ${getNameFromFQN(entityFQN)} (${entityType})`}
+          onClick={handleTaskLinkClick}>
+          <Typography className="m-r-xss task-details-id">{`#${taskDisplayId} `}</Typography>
 
-            {taskColumnName}
+          <Typography className="m-r-xss  m-r-xss task-details-entity-link">
+            {t(getTaskTypeMessageKey(task) ?? 'label.task')}
+          </Typography>
 
-            <Typography
-              className="break-all header-link text-sm tw:text-primary"
-              data-testid="entity-link">
-              {getNameFromFQN(entityFQN)}
-            </Typography>
+          {taskColumnName}
 
-            <Typography className="p-l-xss text-sm entity-type">{`(${entityType})`}</Typography>
-          </Button>
-        </EntityPopOverCard>
-      ) : null,
-    [
-      entityFQN,
-      entityType,
-      handleTaskLinkClick,
-      isEntityDetailsAvailable,
-      t,
-      task,
-      taskDisplayId,
-      taskColumnName,
-    ]
-  );
+          <Typography
+            className="break-all header-link text-sm tw:text-primary"
+            data-testid="entity-link">
+            {getNameFromFQN(entityFQN)}
+          </Typography>
+
+          <Typography className="p-l-xss text-sm entity-type">{`(${entityType})`}</Typography>
+        </Button>
+      </EntityPopOverCard>
+    ) : null;
+  }, [
+    entityFQN,
+    entityType,
+    handleTaskLinkClick,
+    isEntityDetailsAvailable,
+    membershipTitle,
+    t,
+    task,
+    taskDisplayId,
+    taskColumnName,
+  ]);
 
   const isTaskTestCaseResult = task.type === TaskEntityType.TestCaseResolution;
   const isTaskApprovalRequest = [
@@ -449,9 +474,7 @@ const TaskFeedCardFromTask = ({
     // border and active state; Card adds the clickable/focus behaviour.
     <Card
       isClickable
-      aria-label={`#${taskDisplayId} ${t(
-        getTaskTypeMessageKey(task) ?? 'label.task'
-      )}`}
+      aria-label={getTaskCardLabel(taskDisplayId, t, task, membershipTitle)}
       className={classNames(
         className,
         'task-feed-card-v1-new',

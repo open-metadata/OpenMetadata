@@ -55,6 +55,7 @@ import {
   EXTENSION_POINTS,
   InboxTaskPanelContribution,
 } from '../../../../../utils/ExtensionPointTypes';
+import { getMembershipApprovalChange } from '../../../../../utils/MembershipApprovalCopy';
 import ontologyExplorerClassBase from '../../../../../utils/OntologyExplorerClassBase';
 import { getPermissionErrorText } from '../../../../../utils/StringUtils';
 import {
@@ -69,6 +70,7 @@ import {
 import { showErrorToast } from '../../../../../utils/ToastUtils';
 import CommentComposer from '../../../../common/CommentComposer/CommentComposer';
 import NoDataPlaceholder from '../../../../common/EmptyPlaceholder/NoDataPlaceholder';
+import MembershipApprovalPrompt from '../../../../Entity/Task/MembershipApprovalPrompt';
 import TaskReviewVotes from '../../../../Entity/Task/TaskReviewVotes/TaskReviewVotes';
 import { useApplicationsProvider } from '../../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
 import { formatInboxDate, isTaskOpen } from '../inbox.utils';
@@ -106,6 +108,20 @@ import TaskDetailSkeleton from './TaskDetailSkeleton';
 import TaskDetailSummary from './TaskDetailSummary';
 import TaskTitle from './TaskTitle';
 import TaskTransitionFormModal from './TaskTransitionFormModal';
+
+const renderMembershipDecisionPrompt = (
+  task: Task,
+  actions: TaskResolveAction[]
+) => {
+  const approval = getMembershipApprovalChange(task);
+
+  return approval &&
+    actions.some(({ kind }) => kind === 'approve' || kind === 'reject') ? (
+    <Typography className="tw:mb-2" size="text-sm" weight="medium">
+      <MembershipApprovalPrompt change={approval} />
+    </Typography>
+  ) : null;
+};
 
 const TASK_FIELDS =
   'about,createdBy,reviewers,assignees,resolution,approvedBy,approvedAt,availableTransitions,payload,comments';
@@ -977,6 +993,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
           isBodyScrolled && 'tw:shadow-sm'
         )}
         direction="col">
+        {renderMembershipDecisionPrompt(task, actions)}
         <TaskDetailHeader
           actions={actions}
           loadingTransitionId={loadingTransitionId}
