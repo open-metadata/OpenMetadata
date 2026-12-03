@@ -376,7 +376,10 @@ describe('Access Control › roles', suiteTimeout(150_000), () => {
   });
 
   test('deletes a role from the roles list', async () => {
-    const server = serveAccessControl({ roles: [ROLE] });
+    const kept = role('AaPW%Roles-3', 3, [DATA_CONSUMER_POLICY], {
+      displayName: 'AaPW Roles 3',
+    });
+    const server = serveAccessControl({ roles: [ROLE, kept] });
     await mount('roles', rolesList().getByTestId(`role-${ROLE.displayName}`));
     await userEvent.click(
       rolesList().getByTestId(`delete-action-${ROLE.displayName}`)
@@ -387,6 +390,10 @@ describe('Access Control › roles', suiteTimeout(150_000), () => {
     await userEvent.click(page.getByTestId('delete-role-popover-confirm'));
 
     await expect.element(toast(/successfully/i)).toBeVisible();
+    // The list reloads after the delete; the kept row marks it loaded.
+    await expect
+      .element(rolesList().getByTestId(`role-${kept.displayName}`))
+      .toBeVisible();
     await expect
       .element(rolesList().getByTestId(`role-${ROLE.displayName}`))
       .not.toBeInTheDocument();
@@ -670,7 +677,9 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
   });
 
   test('deletes a policy from the policies list', async () => {
-    const server = serveAccessControl({ policies: [POLICY] });
+    const server = serveAccessControl({
+      policies: [POLICY, DATA_CONSUMER_POLICY],
+    });
     await mount(
       'policies',
       policiesList().getByTestId(`policy-${POLICY.displayName}`)
@@ -686,6 +695,12 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
     await userEvent.click(page.getByTestId('delete-policy-popover-confirm'));
 
     await expect.element(toast(/successfully/i)).toBeVisible();
+    // The list reloads after the delete; the kept row marks it loaded.
+    await expect
+      .element(
+        policiesList().getByTestId(`policy-${DATA_CONSUMER_POLICY.displayName}`)
+      )
+      .toBeVisible();
     await expect
       .element(policiesList().getByTestId(`policy-${POLICY.displayName}`))
       .not.toBeInTheDocument();

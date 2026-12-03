@@ -275,7 +275,8 @@ describe('Settings › Roles', suiteTimeout(150_000), () => {
   });
 
   test('deletes a role opened from the list from its manage menu', async () => {
-    const server = serveAccessControl({ roles: [ROLE] });
+    const kept = role('Role-kept', 2, [DATA_CONSUMER_POLICY]);
+    const server = serveAccessControl({ roles: [ROLE, kept] });
     await mount(ROLES_URL, roleLink(ROLE));
     await userEvent.click(roleLink(ROLE));
     const manage = page
@@ -286,7 +287,8 @@ describe('Settings › Roles', suiteTimeout(150_000), () => {
     await userEvent.click(page.getByTestId('confirm-button'));
 
     await expect.poll(currentUrl).toBe(ROLES_URL);
-    await expect.element(page.getByTestId('add-role')).toBeVisible();
+    // The kept row marks the reloaded list as loaded.
+    await expect.element(roleLink(kept)).toBeVisible();
     await expect.element(roleLink(ROLE)).not.toBeInTheDocument();
 
     expect(server.deletes).toHaveLength(1);
