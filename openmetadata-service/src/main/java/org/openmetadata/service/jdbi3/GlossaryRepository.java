@@ -86,6 +86,7 @@ import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.glossary.GlossaryPropertyGuard;
 import org.openmetadata.service.glossary.GlossaryPropertyPatchOperations;
+import org.openmetadata.service.glossary.GlossaryTermPropertyCsv;
 import org.openmetadata.service.glossary.GlossaryTermPropertyImpacts;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPass;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
@@ -94,6 +95,7 @@ import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRec
 import org.openmetadata.service.ontology.RelationshipTypeResolver;
 import org.openmetadata.service.resources.glossary.GlossaryResource;
 import org.openmetadata.service.security.ChangeActor;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater;
@@ -385,11 +387,13 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     List<GlossaryTerm> terms =
         repository.listAllForCSV(
             repository.getFields(
-                "owners,reviewers,tags,relatedTerms,synonyms,extension,parent,domains"),
+                "owners,reviewers,tags,relatedTerms,synonyms,extension,parent,domains,propertyValues"),
             glossary.getFullyQualifiedName(),
             user);
     terms.sort(Comparator.comparing(EntityInterface<?>::getFullyQualifiedName));
-    return new GlossaryCsv(glossary, user).exportCsv(terms, callback);
+    return new GlossaryCsv(glossary, user)
+        .withPropertyCells(repository.propertyCellsForExport(terms, user))
+        .exportCsv(terms, callback);
   }
 
   /** Load CSV provided for bulk upload */
@@ -411,13 +415,26 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     public static final CsvDocumentation DOCUMENTATION =
         getCsvDocumentation(Entity.GLOSSARY, false);
     public static final List<CsvHeader> HEADERS = DOCUMENTATION.getHeaders();
+    private static final int PROPERTIES_COLUMN = 15;
     private final Glossary glossary;
     private final Set<String> validRelationTypeNames;
+    private Map<UUID, String> propertyCells = Map.of();
 
     GlossaryCsv(Glossary glossary, String user) {
       super(GLOSSARY_TERM, HEADERS, user);
       this.glossary = glossary;
       this.validRelationTypeNames = loadValidRelationTypeNames();
+    }
+
+    /** The {@code properties} cell of each term the export writes, by term id. */
+    GlossaryCsv withPropertyCells(Map<UUID, String> cells) {
+      this.propertyCells = cells;
+      return this;
+    }
+
+    @Override
+    protected int optionalTrailingColumns() {
+      return 1;
     }
 
     @Override
@@ -479,8 +496,12 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
 
       if (processRecord) {
         try {
-          repository.keepStoredPropertiesForImport(glossaryTerm);
-        } catch (Exception ex) {
+          repository.applyPropertiesForImport(
+              glossaryTerm,
+              GlossaryTermPropertyCsv.parse(csvRecord.get(PROPERTIES_COLUMN)),
+              this::findPropertyReference,
+              ChangeActor.recorded(importedBy, ImpersonationContext.getImpersonatedBy()));
+        } catch (RuntimeException ex) {
           importFailure(printer, ex.getMessage(), csvRecord);
           processRecord = false;
           return;
@@ -490,6 +511,34 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       if (processRecord) {
         createEntity(printer, csvRecord, glossaryTerm, GLOSSARY_TERM);
       }
+    }
+
+    // A term this import creates earlier is looked up by name before it is stored.
+    private EntityReference findPropertyReference(String type, String fqn) {
+      EntityInterface<?> created =
+          GLOSSARY_TERM.equals(type) ? dryRunCreatedEntities.get(fqn) : null;
+      return created != null
+          ? created.getEntityReference()
+          : Entity.getEntityReferenceByName(type, fqn, Include.ALL);
+    }
+
+    /**
+     * A row that changes the values of a term that exists needs EditPropertyValues on it, on top
+     * of what every row needs, so a deny of that operation holds in an import as it does in a patch.
+     */
+    @Override
+    protected void authorizeRow(GlossaryTerm original, GlossaryTerm entity) {
+      if (checksRowWrites() && original != null && changesValues(original, entity)) {
+        authorize(
+            new OperationContext(GLOSSARY_TERM, MetadataOperation.EDIT_PROPERTY_VALUES),
+            new ResourceContext<>(GLOSSARY_TERM, original.getId(), null, Include.ALL));
+      }
+    }
+
+    private static boolean changesValues(GlossaryTerm original, GlossaryTerm entity) {
+      return !Objects.equals(
+          nullOrEmpty(original.getPropertyValues()) ? null : original.getPropertyValues(),
+          nullOrEmpty(entity.getPropertyValues()) ? null : entity.getPropertyValues());
     }
 
     private List<TermReference> getTermReferences(CSVPrinter printer, CSVRecord csvRecord)
@@ -671,6 +720,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       addField(recordList, entity.getStyle() != null ? entity.getStyle().getIconURL() : null);
       addDomains(recordList, getDirectDomains(entity.getDomains()));
       addExtension(recordList, entity.getExtension());
+      addField(recordList, propertyCells.get(entity.getId()));
       addRecord(csvFile, recordList);
     }
 

@@ -18,6 +18,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.GlossaryTermProperty;
 import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.glossary.GlossaryTermPropertyImportValues.Imported;
 import org.openmetadata.service.glossary.GlossaryTermPropertyReferences.Typed;
 import org.openmetadata.service.glossary.GlossaryTermPropertyResolver.DeclaredProperty;
 import org.openmetadata.service.glossary.GlossaryTermPropertyScopes.Above;
@@ -183,6 +184,55 @@ public final class GlossaryTermPropertyGuard {
   public void requireValuesForImport(final GlossaryTerm row) {
     final Above above = scopes.above(row.getParent(), row.getGlossary());
     GlossaryTermPropertyRules.validateRequired(row, above.ancestors(), above.glossary());
+  }
+
+  /**
+   * Sets the values a CSV row names on top of the ones it already carries, checks the changed ones
+   * as a write checks them, and keeps the stored ids the importer was not shown.
+   */
+  public void applyImportedValues(
+      final GlossaryTerm row, final GlossaryTerm stored, final Imported imported) {
+    final Above above = scopes.above(row.getParent(), row.getGlossary());
+    final Map<String, List<String>> before =
+        nullOrEmpty(row.getPropertyValues()) ? Map.of() : row.getPropertyValues();
+    final Map<String, GlossaryTermProperty> effective = new HashMap<>();
+    GlossaryTermPropertyResolver.declaredProperties(row, above.ancestors(), above.glossary())
+        .forEach(
+            declared -> effective.putIfAbsent(declared.property().getName(), declared.property()));
+    row.setPropertyValues(GlossaryTermPropertyImportValues.merge(before, imported, effective));
+    if (stored != null) {
+      GlossaryTermPropertyViews.addBackHidden(
+          row, stored, imported.hidden(), imported.singleValued());
+    }
+    GlossaryTermPropertyRules.removeEmptyValues(row.getPropertyValues());
+    GlossaryTermPropertyRules.validateKeys(
+        row,
+        above.ancestors(),
+        above.glossary(),
+        GlossaryTermPropertyRules.changedKeys(before, row.getPropertyValues()));
+    if (row.getPropertyValues().isEmpty()) {
+      row.setPropertyValues(null);
+    }
+  }
+
+  /** The names of the reference properties each term has, its own, inherited and its glossary's. */
+  public Map<UUID, Set<String>> referencePropertyNames(final List<GlossaryTerm> terms) {
+    final Map<String, Above> above = scopes.aboveMany(terms);
+    final Map<UUID, Set<String>> names = new HashMap<>();
+    for (final GlossaryTerm term : terms) {
+      final Above scope = above.get(term.getFullyQualifiedName());
+      names.put(
+          term.getId(),
+          GlossaryTermPropertyResolver.declaredProperties(term, scope.ancestors(), scope.glossary())
+              .stream()
+              .map(DeclaredProperty::property)
+              .filter(
+                  property ->
+                      property.getDatatype() == GlossaryTermPropertyDatatype.ENTITY_REFERENCE)
+              .map(GlossaryTermProperty::getName)
+              .collect(Collectors.toSet()));
+    }
+    return names;
   }
 
   /**

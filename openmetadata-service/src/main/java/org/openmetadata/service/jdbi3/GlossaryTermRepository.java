@@ -64,6 +64,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -134,10 +135,13 @@ import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.glossary.GlossaryPropertyPatchOperations;
+import org.openmetadata.service.glossary.GlossaryTermPropertyExport;
 import org.openmetadata.service.glossary.GlossaryTermPropertyGuard;
 import org.openmetadata.service.glossary.GlossaryTermPropertyGuard.PropertyWrite;
 import org.openmetadata.service.glossary.GlossaryTermPropertyHistory;
 import org.openmetadata.service.glossary.GlossaryTermPropertyImpacts;
+import org.openmetadata.service.glossary.GlossaryTermPropertyImportValues.Imported;
+import org.openmetadata.service.glossary.GlossaryTermPropertyImportValues.ReferenceLookup;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPass;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
 import org.openmetadata.service.glossary.GlossaryTermPropertyRules;
@@ -1310,18 +1314,56 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     return copy;
   }
 
-  /** A CSV row has no property columns, so an existing term keeps what it stores. */
-  public void keepStoredPropertiesForImport(GlossaryTerm row) {
-    GlossaryTerm stored = storedTermForImport(row);
+  /**
+   * A CSV row carries no definitions, so an existing term keeps what it stores. Its values are the
+   * stored ones with the properties the {@code properties} cell names set on top.
+   */
+  public void applyPropertiesForImport(
+      final GlossaryTerm row,
+      final Map<String, List<String>> cell,
+      final ReferenceLookup lookup,
+      final ChangeActor actor) {
+    final GlossaryTerm stored = storedTermForImport(row);
     if (stored != null) {
-      row.setPropertyDefinitions(stored.getPropertyDefinitions());
-      row.setPropertyValues(stored.getPropertyValues());
-      if (!Objects.equals(parentFqn(stored), parentFqn(row))) {
-        propertyGuard.checkMove(
-            stored, stored.getFullyQualifiedName(), row.getParent(), row.getGlossary());
-      }
+      keepStoredPropertiesAndCheckMove(row, stored);
+    }
+    if (!nullOrEmpty(cell)) {
+      final Set<UUID> hidden = stored == null ? Set.of() : importerHiddenIds(actor, stored);
+      final Set<String> singleValued =
+          hidden.isEmpty() ? Set.of() : getSingleValuedPropertyNames(stored.getId());
+      propertyGuard.applyImportedValues(
+          row, stored, new Imported(cell, lookup, hidden, singleValued));
     }
     propertyGuard.requireValuesForImport(row);
+  }
+
+  private void keepStoredPropertiesAndCheckMove(final GlossaryTerm row, final GlossaryTerm stored) {
+    row.setPropertyDefinitions(stored.getPropertyDefinitions());
+    row.setPropertyValues(copyOfValues(stored.getPropertyValues()));
+    if (!Objects.equals(parentFqn(stored), parentFqn(row))) {
+      propertyGuard.checkMove(
+          stored, stored.getFullyQualifiedName(), row.getParent(), row.getGlossary());
+    }
+  }
+
+  private Set<UUID> importerHiddenIds(final ChangeActor actor, final GlossaryTerm stored) {
+    return mayBeShownLess(actor) ? referencesHiddenFrom(actor, stored.getId()) : Set.of();
+  }
+
+  private static Map<String, List<String>> copyOfValues(final Map<String, List<String>> values) {
+    final Map<String, List<String>> copy = values == null ? null : new LinkedHashMap<>();
+    if (values != null) {
+      values.forEach((name, ids) -> copy.put(name, new ArrayList<>(ids)));
+    }
+    return copy;
+  }
+
+  /** The {@code properties} cell of each term to export, by term id; see the exporter's view. */
+  public Map<UUID, String> propertyCellsForExport(
+      final List<GlossaryTerm> terms, final String user) {
+    return new GlossaryTermPropertyExport(
+            propertyGuard.references(), new ViewPermissionFilter(Entity.getAuthorizer()))
+        .cells(terms, propertyGuard.referencePropertyNames(terms), user);
   }
 
   private GlossaryTerm storedTermForImport(GlossaryTerm row) {
@@ -3872,7 +3914,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       throws IOException {
     Fields fields =
         getFields(
-            "owners,reviewers,tags,relatedTerms,synonyms,references,extension,parent,domains");
+            "owners,reviewers,tags,relatedTerms,synonyms,references,extension,parent,domains,propertyValues");
     GlossaryTerm glossaryTerm = getByName(null, name, fields);
     GlossaryRepository glossaryRepository =
         (GlossaryRepository) Entity.getEntityRepository(GLOSSARY);
@@ -3882,7 +3924,9 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     List<GlossaryTerm> terms = listAllForCSV(fields, glossaryTerm.getFullyQualifiedName(), user);
 
     terms.sort(Comparator.comparing(EntityInterface<?>::getFullyQualifiedName));
-    return new GlossaryRepository.GlossaryCsv(glossary, user).exportCsv(terms, callback);
+    return new GlossaryRepository.GlossaryCsv(glossary, user)
+        .withPropertyCells(propertyCellsForExport(terms, user))
+        .exportCsv(terms, callback);
   }
 
   @Override
