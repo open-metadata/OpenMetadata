@@ -13,6 +13,8 @@
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/base';
+import { performAdminLogin } from '../../utils/admin';
+import { okJson } from '../../utils/apiResponse';
 import {
   BOT_DETAILS,
   createBot,
@@ -24,6 +26,7 @@ import {
   updateBotDetails,
   verifyGenerateTokenAPIContract,
 } from '../../utils/bot';
+import { uuid } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 
 // use the admin user to login
@@ -35,7 +38,7 @@ test.describe(
   () => {
     test(
       'Bots Page should work properly',
-      // Not covered elsewhere: the real user index matching a bot by email.
+      // Email matching in the real index lives in the next test, kept here.
       migratedTo.split(
         'src/pages/BotsPageV1/BotsPageV1.browser.test.tsx',
         'UserResourceIT#test_generateToken_adminForBotUser_200_ok'
@@ -119,5 +122,67 @@ test.describe(
         });
       }
     );
+
+    // Browser tests only prove the page asks for email.keyword; this checks
+    // the real user index answers it.
+    test('Search bot by email in the real search index', async ({
+      browser,
+      page,
+    }) => {
+      const name = `pw-email-bot-${uuid()}`;
+      const email = `${name}@mail.com`;
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+
+      try {
+        await okJson(
+          await apiContext.put('/api/v1/users', {
+            data: {
+              email,
+              name,
+              isBot: true,
+              botName: name,
+              authenticationMechanism: {
+                authType: 'JWT',
+                config: { JWTTokenExpiry: 'Unlimited' },
+              },
+            },
+          }),
+          `Create bot user ${name}`
+        );
+        await okJson(
+          await apiContext.post('/api/v1/bots', {
+            data: { botUser: name, name },
+          }),
+          `Create bot ${name}`
+        );
+
+        // The user index refreshes asynchronously; wait until it holds the bot.
+        await expect
+          .poll(
+            async () => {
+              const body = await okJson<{ hits: { total: { value: number } } }>(
+                await apiContext.get('/api/v1/search/query', {
+                  params: { q: `name:"${name}"`, index: 'user_search_index' },
+                }),
+                'Search bot user'
+              );
+
+              return body.hits.total.value;
+            },
+            { timeout: 60_000, intervals: [1_000, 2_000, 5_000] }
+          )
+          .toBe(1);
+
+        await redirectToBotPage(page);
+        await searchBotFromSearchInput(page, email);
+
+        await expect(page.getByTestId(`bot-link-${name}`)).toBeVisible();
+      } finally {
+        await apiContext.delete(`/api/v1/bots/name/${name}?hardDelete=true`);
+        // Left behind when the bot create fails after the user create.
+        await apiContext.delete(`/api/v1/users/name/${name}?hardDelete=true`);
+        await afterAction();
+      }
+    });
   }
 );
