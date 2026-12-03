@@ -657,7 +657,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
                 )
             return
 
-        for table_root, files in group_files_by_table(matched).items():
+        for table_root, files in group_files_by_table(matched, bool(entry.autoPartitionDetection)).items():
             container_name = table_root.strip(KEY_SEPARATOR)
             if not container_name:
                 continue
@@ -684,7 +684,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
                     for col in detected
                 ] or None
                 has_subdirs = any(
-                    KEY_SEPARATOR in k[len(table_root) :].lstrip(KEY_SEPARATOR).rsplit(KEY_SEPARATOR, 1)[0]
+                    KEY_SEPARATOR in k[len(table_root) :].lstrip(KEY_SEPARATOR)
                     for k in file_keys
                     if k.startswith(table_root)
                 )

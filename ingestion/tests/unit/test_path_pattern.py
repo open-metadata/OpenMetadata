@@ -171,6 +171,16 @@ class TestExtractTableRoot:
         # We treat 8+ digits as partition but not 4 digits alone
         assert extract_table_root("data/2024/file.parquet") == "data/2024"
 
+    def test_year_folder_starts_partition_when_detecting_year_folders(self):
+        assert extract_table_root("dim_branch/2026/dim_branch_20260206.json.gz", detect_year_folders=True) == (
+            "dim_branch"
+        )
+        assert extract_table_root("fact/2026/01/15/f.json.gz", detect_year_folders=True) == "fact"
+
+    def test_non_year_numbers_stay_in_root_when_detecting_year_folders(self):
+        assert extract_table_root("stores/1001/f.json", detect_year_folders=True) == "stores/1001"
+        assert extract_table_root("data/2024.json", detect_year_folders=True) == "data"
+
 
 class TestDetectHivePartitions:
     def test_basic_int_partitions(self):
@@ -262,6 +272,15 @@ class TestDetectHivePartitions:
 
 
 class TestGroupFilesByTable:
+    def test_year_folders_group_under_dataset_when_detecting_year_folders(self):
+        keys = [
+            ("dim_branch/2026/dim_branch_20260206.json.gz", 1),
+            ("dim_branch/2025/dim_branch_20251206.json.gz", 1),
+            ("dim_branch/dim_branch_20240101.json.gz", 1),
+        ]
+        assert list(group_files_by_table(keys, detect_year_folders=True)) == ["dim_branch"]
+        assert sorted(group_files_by_table(keys)) == ["dim_branch", "dim_branch/2025", "dim_branch/2026"]
+
     def test_groups_by_partition_root(self):
         keys = [
             ("data/events/year=2024/month=01/a.parquet", 100),
