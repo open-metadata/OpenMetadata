@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { applyPatch, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -81,22 +82,29 @@ interface SecurityWrites {
   patches: PatchOp[][];
 }
 
-/** The security configuration as the server keeps it; validation passes. */
+/**
+ * The security configuration as the server keeps it: PUT stores and returns
+ * it, a JSON Patch applies to it (204); validation passes.
+ */
 const serveSecurityConfig = (initial: typeof BASIC_CONFIG): SecurityWrites => {
   const writes: SecurityWrites = { puts: [], patches: [] };
+  let current = structuredClone(initial);
   worker.use(
     http.get('/api/v1/system/security/config', () =>
-      HttpResponse.json(initial)
+      HttpResponse.json(current)
     ),
     http.put('/api/v1/system/security/config', async ({ request }) => {
-      writes.puts.push((await request.json()) as typeof BASIC_CONFIG);
+      current = (await request.json()) as typeof BASIC_CONFIG;
+      writes.puts.push(current);
 
-      return HttpResponse.json({});
+      return HttpResponse.json(current);
     }),
     http.patch('/api/v1/system/security/config', async ({ request }) => {
-      writes.patches.push((await request.json()) as PatchOp[]);
+      const ops = (await request.json()) as Operation[];
+      writes.patches.push(ops as PatchOp[]);
+      current = applyPatch(structuredClone(current), ops).newDocument;
 
-      return HttpResponse.json(initial);
+      return new HttpResponse(null, { status: 204 });
     }),
     http.post('/api/v1/system/security/validate', () =>
       HttpResponse.json({

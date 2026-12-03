@@ -97,7 +97,10 @@ describe('Profile › Applications', suiteTimeout(180_000), () => {
     await expect.poll(() => server.patches.length).toBe(1);
 
     expect(server.patches[0]).toEqual([
-      expect.objectContaining({ path: '/appSchedule/cronExpression' }),
+      expect.objectContaining({
+        path: '/appSchedule/cronExpression',
+        value: expect.stringMatching(/ \* \* 3$/),
+      }),
     ]);
 
     await toast('Schedule saved successfully');

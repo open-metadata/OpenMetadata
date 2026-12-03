@@ -972,7 +972,10 @@ describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
       http.put('/api/v1/system/settings/reset/searchSettings', () => {
         resets += 1;
 
-        return HttpResponse.json({});
+        return HttpResponse.json({
+          config_type: 'searchSettings',
+          config_value: SEARCH_SETTINGS,
+        });
       })
     );
     await openPage('search', 'search-settings');

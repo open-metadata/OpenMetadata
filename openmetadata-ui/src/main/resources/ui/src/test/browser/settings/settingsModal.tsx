@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
+import { applyPatch, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { useCallback } from 'react';
 import { afterEach, expect } from 'vitest';
@@ -129,17 +130,10 @@ export const serveSetting = <T extends Record<string, unknown>>(
     http.patch(`/api/v1/system/settings/${configType}`, async ({ request }) => {
       const ops = (await request.json()) as PatchOp[];
       state.patches.push(ops);
-      state.value = ops.reduce<T>((value, { op, path, value: opValue }) => {
-        const key = path.replace(/^\//, '');
-        const next: Record<string, unknown> = { ...value };
-        if (op === 'remove') {
-          delete next[key];
-        } else {
-          next[key] = opValue;
-        }
-
-        return next as T;
-      }, state.value);
+      state.value = applyPatch(
+        structuredClone(state.value),
+        ops as Operation[]
+      ).newDocument;
 
       return HttpResponse.json({
         config_type: configType,
