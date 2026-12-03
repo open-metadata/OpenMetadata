@@ -6715,6 +6715,7 @@
     "restore-entities-success": "تم استعادة {{entity}} بنجاح",
     "result-limit-message": "تكوين لتعيين الحد الأقصى لسجلات الاستعلام.",
     "retention-period-description": "تشير فترة الاستبقاء إلى المدة التي يتم خلالها الاحتفاظ بالبيانات قبل اعتبارها مؤهلة للحذف أو الأرشفة. مثال: 30 يومًا، 6 أشهر، سنة واحدة أو أي تنسيق ISO 8601 بتوقيت UTC مثل P23DT23H سيكون صالحًا.",
+    "retention-period-invalid": "أدخل مدة مثل 30 days أو 6 months أو 1 year، أو قيمة بتنسيق ISO 8601 مثل P23DT23H.",
     "retention-sla-description": "<0>{{label}}</0>: يجب الاحتفاظ بالبيانات لمدة <0>{{data}}</0>",
     "review-submitted-task-count": "تم إرسال المراجعة · تم تحديث {{count}} مهمة/مهام",
     "reviewer-multiple-users-or-single-team": "حدد إما عدة مستخدمين أو فريقاً واحداً كمراجعين.",

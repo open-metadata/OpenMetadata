@@ -6715,6 +6715,7 @@
     "restore-entities-success": "{{entity}} restored successfully",
     "result-limit-message": "Configuration to set the limit for query logs.",
     "retention-period-description": "Retention period refers to the duration for which data is retained before it is considered eligible for deletion or archival. Example: 30 days, 6 months, 1 year or any ISO 8601 format in UTC like P23DT23H will be valid.",
+    "retention-period-invalid": "Enter a duration like 30 days, 6 months or 1 year, or an ISO 8601 value like P23DT23H.",
     "retention-sla-description": "<0>{{label}}</0>: Data should be retained for <0>{{data}}</0>",
     "review-submitted-task-count": "Review submitted · {{count}} task(s) updated",
     "reviewer-multiple-users-or-single-team": "Select either multiple users or a single team as reviewers.",

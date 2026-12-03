@@ -6715,6 +6715,7 @@
     "restore-entities-success": "{{entity}} erfolgreich wiederhergestellt",
     "result-limit-message": "Konfiguration zur Festlegung des Limits für Abfrageprotokolle.",
     "retention-period-description": "Die Aufbewahrungsfrist bezieht sich auf die Dauer, für die Daten gespeichert werden, bevor sie für die Löschung oder Archivierung in Betracht gezogen werden. Beispiel: 30 Tage, 6 Monate, 1 Jahr oder jedes gültige ISO-8601-Format in UTC wie P23DT23H.",
+    "retention-period-invalid": "Geben Sie eine Dauer wie 30 days, 6 months oder 1 year ein oder einen ISO-8601-Wert wie P23DT23H.",
     "retention-sla-description": "<0>{{label}}</0>: Daten sollten für <0>{{data}}</0> aufbewahrt werden.",
     "review-submitted-task-count": "Prüfung eingereicht · {{count}} Aufgabe(n) aktualisiert",
     "reviewer-multiple-users-or-single-team": "Wählen Sie entweder mehrere Benutzer oder ein einzelnes Team als Prüfer aus.",
