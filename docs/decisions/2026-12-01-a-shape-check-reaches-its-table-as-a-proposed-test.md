@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-01 (initial)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyCheckReconciliationTest` (the decision of the reconcile: every branch, a refused compile, an empty run and a second run), `TestCaseSuggestionTest` (the proposal, its digest and the rules it shares with a table constraint suggestion), `GeneratedTestScopeTest` (the read-only rule), `OntologyShapeCheckProposalIT` (a proposal accepted, rejected and kept in step, a test the reconcile deleted as the governance bot that comes back, and a hard delete, on MySQL and Postgres), `OntologyShapeCheckReadsIT` (the statements per read)
+- **Guard:** `OntologyCheckReconciliationTest` (the decision of the reconcile: every branch, a refused compile, an empty run and a second run), `TestCaseSuggestionTest` (the proposal, its digest and the rules it shares with a table constraint suggestion), `GeneratedTestScopeTest` (the read-only rule), `OntologyShapeCheckProposalIT` (a proposal accepted, rejected and kept in step, a test the reconcile deleted as the governance bot that comes back, and a hard delete, on MySQL and Postgres), `OntologyShapeCheckReadsIT` (the statements per read), `OntologyShapeProposalAskIT` (who is asked, and who may approve or reject), `OntologyCheckReconcileCostIT` (a second run writes nothing) and `TaskResourceIT` (a list of tasks gives what a GET gives)
 - **Related:** ADR:2026-11-23-a-shape-check-is-exact-or-it-is-not-offered (the checks that are compiled), ADR:2026-11-26-a-suggestion-task-can-carry-a-table-constraint (the rules a suggestion task of a fixed shape follows)
 
 ## Context
@@ -34,7 +34,8 @@ assignee, and the server gives it to the owners of the table, as it does any tas
 assignee. An owner denied `CreateTests` may then neither approve nor reject it, so an administrator
 resolves it. A table with no owner leaves such a task with no assignee, and an administrator
 resolves it. Its source is `Ingestion`, because a deterministic compile of a shape wrote it, and no
-agent or model did.
+agent or model did. The governance bot files the task, not the person whose change started the run,
+because the server lets no filer resolve their own task (`TaskAuthorPolicy`).
 
 **A test is not kept in a review state.** The runner reads every test case of a suite and no status of
 it, so a test that waits for a decision would run. The proposal is the task and the test does not
@@ -102,6 +103,8 @@ asserts that the second count is zero.
 parameter values or `generatedBy` by anyone but the reconcile, with a 400 that says the test comes
 from a shape. A create that sends `generatedBy` is a 400, and so is a patch that changes it. A PUT
 keeps the stored `generatedBy`, so a PUT that changes only the description, owners or tags succeeds.
+A PUT finds a test by its entity link and name, so a PUT with another entity link creates a separate
+test and leaves the generated one as it was.
 The description, owners and tags stay editable, and a person may delete the test. A test a person
 deleted is not brought back unless the content changes.
 
@@ -113,7 +116,9 @@ apply to them. OpenMetadata has no way to read the most frequent schedule a depl
 schedule stays daily at midnight. A check reads every row of its tables: the runner executes the
 statement of a `tableCustomSQLQuery` test with `COUNT` as written, on its own session, and never
 through the sampled data set that built-in tests read, whatever sample the table, its schema, its
-database or the pipeline sets.
+database or the pipeline sets. A list of tasks reads the reviewers and the domains of all its tasks
+together, not task by task, and gives each task the reviewers and domains that a GET of it gives,
+deleted reviewers included.
 
 **What a caller reads.** Each check of `GET /v1/ontologyConcepts/{id}/shapeChecks` has a `proposal`:
 `none`, `proposed` with the task, `rejected` with the task, or `accepted` with the test case and the
