@@ -426,13 +426,7 @@ $$
 
 ### Domain Restriction
 
-To restrict access to users from a specific Google Workspace domain, add the `hd` (hosted domain) parameter to your OIDC Custom Parameters:
-
-```json
-{
-  "hd": "company.com"
-}
-```
+To let only users from your Google Workspace domains sign in, list the domains in **Allowed Email Domains**.
 
 ### Required API Scopes
 
