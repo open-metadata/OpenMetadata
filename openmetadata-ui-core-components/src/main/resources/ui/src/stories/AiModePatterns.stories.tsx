@@ -136,8 +136,28 @@ const AGENTS = [
   },
 ];
 
-const AgentCard = ({ agent }: { agent: (typeof AGENTS)[number] }) => (
-  <Card isClickable className="tw:h-full" size="sm">
+// `isClickable` is styling only, so the card carries its own role, focus and keys.
+const AgentCard = ({
+  agent,
+  onOpen,
+}: {
+  agent: (typeof AGENTS)[number];
+  onOpen: () => void;
+}) => (
+  <Card
+    isClickable
+    aria-label={agent.name}
+    className="tw:h-full"
+    role="button"
+    size="sm"
+    tabIndex={0}
+    onClick={onOpen}
+    onKeyDown={(event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        onOpen();
+      }
+    }}>
     <Card.Content>
       <Box direction="col" gap={3}>
         <Box align="start" justify="between">
@@ -217,7 +237,7 @@ export const ListPage: Story = {
             <Grid gap="4">
               {AGENTS.map((agent) => (
                 <Grid.Item key={agent.name} span={8}>
-                  <AgentCard agent={agent} />
+                  <AgentCard agent={agent} onOpen={() => undefined} />
                 </Grid.Item>
               ))}
             </Grid>
@@ -240,7 +260,7 @@ const RunsTable = () => {
   const [pageSize, setPageSize] = useState(15);
 
   return (
-    <TableCard.Root size="compact" variant="muted">
+    <TableCard.Root size="compact">
       <Table aria-label="Runs" size="compact">
         <Table.Header>
           <Table.Head isRowHeader id="started" label="Started" />

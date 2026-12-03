@@ -659,8 +659,13 @@ const TableCard = {
  * **Use for** lists that need columns, sorting or bulk actions. **Don't use** for a handful of items
  * with no columns (`Card` list).
  *
- * **In AI mode:** `TableCard.Root variant="muted" size="compact"` > `Table
- * size="compact"` (or `sm`), column titles through `Table.Head label`, then
+ * **Surface:** `TableCard.Root` keeps the default variant on a page; `variant="muted"` only inside
+ * the settings modal and incident views
+ * (ADR:2026-10-27-settings-modal-surfaces-use-the-muted-step,
+ * ADR:2026-10-28-incident-tables-and-filters-use-the-muted-step).
+ *
+ * **In AI mode:** `TableCard.Root size="compact"` > `Table size="compact"` (or `sm`), column
+ * titles through `Table.Head label`, then
  * `PaginationCardWithControls`. The first cell is an icon + name (14/500) + meta (12/400
  * tertiary); status is `BadgeWithDot sm`; row actions are `ButtonUtility lg`.
  *

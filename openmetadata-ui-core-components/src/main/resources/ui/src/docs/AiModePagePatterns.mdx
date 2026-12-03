@@ -18,26 +18,26 @@ AI Automations, AI Analytics, chat — and AI Governance). Neither uses Ant Desi
 Most used first, across OpenMetadata and Collate. Icons come from
 `@openmetadata/ui-core-components/icons`.
 
-| Component                                                         | How it is used                                                                                     |
-| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `Box`                                                             | Every flex row and column. `direction="col"`, `align="center"`, `gap` 1–4 (2 is the most common)   |
-| `Typography`                                                      | All text. 14px (`text-sm`) for anything read, 12px (`text-xs`) for metadata                        |
-| `Button`                                                          | `sm` everywhere; `md` only for a page-header create button next to an `md` search                  |
-| `Card`                                                            | Every panel, tile and clickable item; `size="sm"`, `variant="muted"` when nested                   |
-| `Badge`, `BadgeWithDot`                                           | `size="sm"` always. `BadgeWithDot` for status, `Badge` for counts and labels                       |
-| `ButtonUtility`                                                   | Icon-only actions (edit, close, delete, ⋯), always with `tooltip`; `lg` in headers, rows and cards |
-| `Skeleton`                                                        | Loading placeholders, `variant="rounded"`                                                          |
-| `Input`                                                           | `icon={Search}` for search; `sm` in toolbars, `md` in page headers                                 |
-| `Tabs`                                                            | `type="underline" size="sm"` for page tabs, `type="button-border" size="sm"` for in-page filters   |
-| `Dropdown`                                                        | Action and ⋯ menus                                                                                 |
-| `Dialog` + `Modal` + `ModalOverlay`                               | Every modal                                                                                        |
-| `FeaturedIcon`                                                    | The icon tile on cards, KPI tiles, page headers and dialogs                                        |
-| `PageLayout` (+ `.PageHeader`)                                    | Every page                                                                                         |
-| `Tooltip`                                                         | Hover hints                                                                                        |
-| `Toggle`, `Select`, `TextArea`                                    | Forms and settings                                                                                 |
-| `Table` + `TableCard`                                             | Lists that need columns                                                                            |
-| `Alert`                                                           | Inline warnings: limits reached, feature unavailable                                               |
-| `Divider`, `ConfirmPopover`, `PaginationCardWithControls`, `Grid` | Separators, inline confirms, list paging (15/25/50), card grids                                    |
+| Component                                                         | How it is used                                                                                                    |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `Box`                                                             | Every flex row and column. `direction="col"`, `align="center"`, `gap` 1–4 (2 is the most common)                  |
+| `Typography`                                                      | All text. 14px (`text-sm`) for anything read, 12px (`text-xs`) for metadata                                       |
+| `Button`                                                          | `sm` everywhere; `md` only for a page-header create button next to an `md` search                                 |
+| `Card`                                                            | Every panel, tile and clickable item; `size="sm"`, `variant="muted"` only inside a surface panel, modal or drawer |
+| `Badge`, `BadgeWithDot`                                           | `size="sm"` always. `BadgeWithDot` for status, `Badge` for counts and labels                                      |
+| `ButtonUtility`                                                   | Icon-only actions (edit, close, delete, ⋯), always with `tooltip`; `lg` in headers, rows and cards                |
+| `Skeleton`                                                        | Loading placeholders, `variant="rounded"`                                                                         |
+| `Input`                                                           | `icon={Search}` for search; `sm` in toolbars, `md` in page headers                                                |
+| `Tabs`                                                            | `type="underline" size="sm"` for page tabs, `type="button-border" size="sm"` for in-page filters                  |
+| `Dropdown`                                                        | Action and ⋯ menus                                                                                                |
+| `Dialog` + `Modal` + `ModalOverlay`                               | Every modal                                                                                                       |
+| `FeaturedIcon`                                                    | The icon tile on cards, KPI tiles, page headers and dialogs                                                       |
+| `PageLayout` (+ `.PageHeader`)                                    | Every page                                                                                                        |
+| `Tooltip`                                                         | Hover hints                                                                                                       |
+| `Toggle`, `Select`, `TextArea`                                    | Forms and settings                                                                                                |
+| `Table` + `TableCard`                                             | Lists that need columns                                                                                           |
+| `Alert`                                                           | Inline warnings: limits reached, feature unavailable                                                              |
+| `Divider`, `ConfirmPopover`, `PaginationCardWithControls`, `Grid` | Separators, inline confirms, list paging (15/25/50), card grids                                                   |
 
 ## The shell
 
@@ -46,7 +46,8 @@ The AI shell belongs to OpenMetadata (`components/platform/ai-shell`); Collate a
 - **Ground:** `bg-utility-gray-blue-50` (light). A left sidebar card (274px open, 65px as a rail).
 - **Content panel:** white (`bg-primary`), `rounded-2xl` (16px), inset 6px from the viewport. Pages
   render inside it.
-- **Density:** AI mode is compact — `PageLayout` puts 8px around the header and 16px above the content.
+- **Density:** AI mode is compact — `PageLayout` pads the page and its content by 8px (`p-2`); AI list
+  pages add `className="tw:gap-y-4"`, which puts 24px between the header card and the content.
   Classic mode uses 20px gutters.
 - **Overlays:** global search (`Dialog` 960px), settings and profile (`Dialog` 1600px, not a route).
 
@@ -66,7 +67,7 @@ PageLayout (scroll="page", className="tw:gap-y-4")
      └─ Box direction="col" gap={4} className="tw:px-2"
           ├─ KPI row: Grid colGap="4" > Grid.Item span={8} > Card size="sm"
           ├─ toolbar: Input sm + FilterSelect bordered triggerVariant="button" + ButtonGroup (grid/list)
-          └─ Grid gap="4" > Grid.Item span={8} > Card isClickable   — or —   TableCard > Table
+          └─ Grid gap="4" > Grid.Item span={8} > Card isClickable (operable)   — or —   TableCard > Table
 ```
 
 ### Detail page — an automation, a dashboard, a connection
@@ -105,17 +106,17 @@ PageLayout scroll="page"
 
 ## Recurring compositions
 
-| Composition                     | Built from                                                                                                                                                                                                          |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **KPI tile**                    | `Card size="sm"` > `Card.Content` > `Box align="center" gap={4}` > `FeaturedIcon shape="square" size="md" theme="light"` + `Box direction="col"` [value `display-xs` semibold, label `text-xs` secondary]           |
-| **Item card**                   | `Card isClickable size="sm"` > `Box direction="col" gap={3}` > icon tile + status badge row, title `text-sm` semibold, description `text-xs` `color="secondary"` `ellipsis={{ rows: 2 }}`, meta `text-xs` secondary |
-| **List row / first table cell** | icon or `Avatar` + `Box direction="col"` [name `text-sm` medium, meta `text-xs` `color="secondary"`]                                                                                                                |
-| **Section header with count**   | `Typography text-sm semibold` + `Badge color="gray" size="sm"`                                                                                                                                                      |
-| **"See all" link**              | `Button color="link-color" size="sm" iconTrailing={ArrowRight}`                                                                                                                                                     |
-| **Row actions**                 | `ButtonUtility size="lg"` with `tooltip`, or `Dropdown` with a `DotsVertical` trigger; destructive ones behind `ConfirmPopover`                                                                                     |
-| **Status**                      | `BadgeWithDot size="sm" type="pill-color"`: success = enabled/succeeded, gray = paused, error = failed, warning = needs attention                                                                                   |
-| **Empty state**                 | `EmptyPlaceholder` (in OpenMetadata, its `NoDataPlaceholder` / `FeaturesPlaceholder` wrappers)                                                                                                                      |
-| **Icon tile**                   | `FeaturedIcon shape="square"` — never a hand-made rounded `div` around an icon                                                                                                                                      |
+| Composition                     | Built from                                                                                                                                                                                                                                                                                  |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **KPI tile**                    | `Card size="sm"` > `Card.Content` > `Box align="center" gap={4}` > `FeaturedIcon shape="square" size="md" theme="light"` + `Box direction="col"` [value `display-xs` semibold, label `text-xs` secondary]                                                                                   |
+| **Item card**                   | `Card isClickable size="sm"` made operable (link, or `role="button"` + `tabIndex={0}` + Enter/Space) > `Box direction="col" gap={3}` > icon tile + status badge row, title `text-sm` semibold, description `text-xs` `color="secondary"` `ellipsis={{ rows: 2 }}`, meta `text-xs` secondary |
+| **List row / first table cell** | icon or `Avatar` + `Box direction="col"` [name `text-sm` medium, meta `text-xs` `color="secondary"`]                                                                                                                                                                                        |
+| **Section header with count**   | `Typography text-sm semibold` + `Badge color="gray" size="sm"`                                                                                                                                                                                                                              |
+| **"See all" link**              | `Button color="link-color" size="sm" iconTrailing={ArrowRight}`                                                                                                                                                                                                                             |
+| **Row actions**                 | `ButtonUtility size="lg"` with `tooltip`, or `Dropdown` with a `DotsVertical` trigger; destructive ones behind `ConfirmPopover`                                                                                                                                                             |
+| **Status**                      | `BadgeWithDot size="sm" type="pill-color"`: success = enabled/succeeded, gray = paused, error = failed, warning = needs attention                                                                                                                                                           |
+| **Empty state**                 | `EmptyPlaceholder` (in OpenMetadata, its `NoDataPlaceholder` / `FeaturesPlaceholder` wrappers)                                                                                                                                                                                              |
+| **Icon tile**                   | `FeaturedIcon shape="square"` — never a hand-made rounded `div` around an icon                                                                                                                                                                                                              |
 
 ## AI-specific look
 
@@ -126,7 +127,7 @@ PageLayout scroll="page"
 - **AI insight banner** — rounded-xl `bg-utility-gray-blue-50` panel, sparkle icon, 12px text, a
   `Button link-color sm` footer.
 - **What AI mode changes against classic:** gradient header (not flat), underline tabs (not
-  button-border), muted cards (not elevated), tighter gaps, breadcrumb inside the header.
+  button-border), tighter gaps, breadcrumb inside the header.
 
 ## Spacing, radius and colour
 

@@ -243,11 +243,14 @@ type CardComponent = typeof CardBase & {
  *
  * **Use for** any panel, tile or clickable item: KPI tiles, item cards in a grid, section panels on
  * detail pages. **Don't use** a `div` with `rounded-xl border p-4`. Inside a modal, drawer or
- * another surface panel, use `variant="muted"`.
+ * another surface panel, use `variant="muted"`
+ * (ADR:2026-11-05-nested-cards-sit-one-step-off-their-panel); a card on the page keeps the default.
  *
- * **In AI mode:** `size="sm"` for tiles and item cards; `variant="muted"` when nested
- * (AI mode prefers muted where classic uses `elevated`); `isClickable` for cards that open
- * something. Almost always `Card.Content` > `Box direction="col"`.
+ * **Clickable cards:** `isClickable` only adds the pointer and hover styles. Make the card operable
+ * too: a link, or `role="button"`, `tabIndex={0}` and an Enter/Space handler.
+ *
+ * **In AI mode:** `size="sm"` for tiles and item cards. Almost always `Card.Content` >
+ * `Box direction="col"`.
  *
  * **Typography:** header title 14/600, subtitle 14/400 tertiary.
  *
