@@ -20,7 +20,7 @@ machines.
 - The integration-test build job is the only integration-test job that reaches a Maven
   repository. After the build it runs each database profile's lane lifecycle with no test
   selected, which fetches failsafe's provider, and bundles its whole local Maven repository
-  (`maven-repository.tar.gz`) for the lanes.
+  (`maven-repository.tar.zst`) for the lanes.
 - Before uploading, the build job unpacks the bundle into an empty directory and runs each
   database profile the workflow runs `--offline` against it. A gap fails the build job, naming the
   profile, instead of failing lanes at random. One lane per profile is enough: the lane profiles

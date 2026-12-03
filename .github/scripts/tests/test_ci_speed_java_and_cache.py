@@ -605,10 +605,10 @@ def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests
     assert ".github/maven/ci-settings.xml" in lane_run["run"]
     [restore] = [s for s in reusable_steps if s.get("name") == "Restore Integration Test Runtime"]
     assert 'rm -rf "$HOME/.m2/repository"' in restore["run"]
-    assert "maven-repository.tar.gz" in restore["run"]
+    assert "maven-repository.tar.zst" in restore["run"]
 
     build_script = "\n".join(s.get("run", "") for s in build_steps)
-    assert "maven-repository.tar.gz" in build_script
+    assert "maven-repository.tar.zst" in build_script
     assert "--offline" in build_script, "the build job must prove the bundle runs offline"
 
     rollup_needs = jobs["backend-checks-status"]["needs"]

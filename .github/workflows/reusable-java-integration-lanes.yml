@@ -114,7 +114,7 @@ jobs:
           # The bundle is the whole repository; start from nothing so the lane uses only it.
           rm -rf "$HOME/.m2/repository"
           mkdir -p "$HOME/.m2/repository"
-          tar -C "$HOME/.m2/repository" -xzf "$bundle/maven-repository.tar.gz"
+          tar -C "$HOME/.m2/repository" -I zstd -xf "$bundle/maven-repository.tar.zst"
 
           project_repository="$HOME/.m2/repository/org/open-metadata"
           test -s "$project_repository/platform/$project_version/platform-$project_version.pom"

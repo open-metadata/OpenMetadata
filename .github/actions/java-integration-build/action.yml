@@ -71,18 +71,18 @@ runs:
           exit 1
         fi
 
-    # Run each database profile's lane lifecycle with no test selected. Failsafe then resolves the
-    # JUnit provider it otherwise fetches only when it launches tests, which a -DskipITs build never
-    # does. The run stops at integration-test because the pom makes failsafe:verify fail when no
-    # test ran; that goal is the only one left and comes from the same plugin. One lane per profile
-    # is enough: the lane profiles (integrationTests.lane) change only which test classes run and a
-    # few properties, never a plugin or a dependency, so every lane needs the same artifacts.
+    # The build already ran every plugin of the lanes' lifecycle except failsafe's test launch, so
+    # the only thing missing is the JUnit provider failsafe fetches when it launches tests. Running
+    # just that goal, with no test selected, fetches it without replaying the lifecycle (13s for
+    # three profiles instead of 82s). One lane per profile is enough: the lane profiles
+    # (integrationTests.lane) change only which test classes run and a few properties, never a
+    # plugin or a dependency, so every lane needs the same artifacts.
     - name: Resolve what the lanes need
       shell: bash
       run: |
         while read -r profile; do
-          mvn -B integration-test -pl :openmetadata-integration-tests "-P$profile" \
-            -DintegrationTests.lane=parallel '-Dit.test=TableResourceIT#__resolve_only' \
+          mvn -B failsafe:integration-test@parallel-tests -pl :openmetadata-integration-tests \
+            "-P$profile" -DintegrationTests.lane=parallel '-Dit.test=TableResourceIT#__resolve_only' \
             -Dfailsafe.failIfNoSpecifiedTests=false -Dskip.embedded.bootstrap=true
         done <<< "$IT_PROFILES"
 
@@ -95,25 +95,27 @@ runs:
         mkdir -p "$IT_BUNDLE"
         find "$repository" -type f \( -name '*-boot.jar' -o -name '*.lastUpdated' \
           -o -name 'resolver-status.properties' \) -delete
-        tar -C "$repository" -czf "$IT_BUNDLE/maven-repository.tar.gz" .
+        # zstd packs this about three times faster than gzip at the same size.
+        tar -C "$repository" -I 'zstd -T0 -3' -cf "$IT_BUNDLE/maven-repository.tar.zst" .
         (
           cd "$IT_BUNDLE"
-          sha256sum maven-repository.tar.gz > maven-repository.sha256
+          sha256sum maven-repository.tar.zst > maven-repository.sha256
         )
         printf '%s\n' "$IT_PROJECT_VERSION" > "$IT_BUNDLE/project-version.txt"
         printf '%s\n' "$SOURCE_SHA" > "$IT_BUNDLE/source-sha.txt"
-        echo "- Integration-test bundle: $(du -h "$IT_BUNDLE/maven-repository.tar.gz" | cut -f1)" \
+        echo "- Integration-test bundle: $(du -h "$IT_BUNDLE/maven-repository.tar.zst" | cut -f1)" \
           | tee -a "$GITHUB_STEP_SUMMARY"
 
     # The lanes run offline from this bundle alone, so prove that here, where a gap is one clear
-    # failure instead of fourteen.
+    # failure instead of fourteen. This runs the lanes' whole lifecycle up to the test launch, not
+    # just the failsafe goal, so it also proves every other plugin they use is in the bundle.
     - name: Check each profile runs offline from the bundle
       shell: bash
       run: |
         offline_repository="$RUNNER_TEMP/java-it-offline-check"
         rm -rf "$offline_repository"
         mkdir -p "$offline_repository"
-        tar -C "$offline_repository" -xzf "$IT_BUNDLE/maven-repository.tar.gz"
+        tar -C "$offline_repository" -I zstd -xf "$IT_BUNDLE/maven-repository.tar.zst"
         while read -r profile; do
           log="$RUNNER_TEMP/offline-check-$profile.log"
           if ! mvn -B --offline integration-test -pl :openmetadata-integration-tests "-P$profile" \
