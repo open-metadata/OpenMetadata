@@ -1,0 +1,117 @@
+#  Copyright 2026 Collate
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#  http://www.apache.org/licenses/LICENSE-2.0
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+
+# UI line coverage on main, per layer and combined, with the change since a
+# week earlier. Reported, never gated. Replaces the UI SonarCloud analysis
+# (ADR:2026-12-03-ui-quality-runs-in-eslint-not-sonarcloud).
+name: UI Coverage Trend
+
+on:
+  # After the 00:00 full browser run, whose coverage it reuses.
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-coverage-trend
+  cancel-in-progress: true
+
+env:
+  UI_DIR: openmetadata-ui/src/main/resources/ui
+
+jobs:
+  coverage:
+    name: UI coverage trend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      # Downloads the browser coverage and last week's trend from earlier runs.
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-ui
+
+      - name: Jest with coverage
+        id: jest
+        # A failing test still leaves coverage worth recording; the job fails at the end.
+        continue-on-error: true
+        working-directory: ${{ env.UI_DIR }}
+        run: yarn jest --coverage --coverageReporters json --silent --reporters=summary
+
+      - name: Download the latest browser coverage and last week's trend
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest_run() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1&per_page=100" \
+              --jq "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"main\") | select(.created_at <= \"$2\")][0].workflow_run.id // empty"
+          }
+          now=$(date -u +%FT%TZ)
+          browser_run=$(latest_run browser-coverage "$now")
+          if [ -n "$browser_run" ]; then
+            gh run download "$browser_run" -R "$GITHUB_REPOSITORY" -n browser-coverage -D "$RUNNER_TEMP/browser"
+          fi
+          # The newest trend at least six days old, so a missed day still compares a week.
+          previous_run=$(latest_run ui-coverage-trend "$(date -u -d '6 days ago' +%FT%TZ)")
+          if [ -n "$previous_run" ]; then
+            gh run download "$previous_run" -R "$GITHUB_REPOSITORY" -n ui-coverage-trend -D "$RUNNER_TEMP/previous"
+          fi
+
+      - name: Write the trend
+        id: trend
+        working-directory: ${{ env.UI_DIR }}
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/trend"
+          node scripts/coverage-trend.mjs \
+            --jest src/test/unit/coverage/coverage-final.json \
+            --browser "$RUNNER_TEMP/browser/coverage-final.json" \
+            --previous "$RUNNER_TEMP/previous/trend.json" \
+            --out "$RUNNER_TEMP/trend/trend.json" \
+            --slack "$RUNNER_TEMP/slack.txt" \
+            | tee "$RUNNER_TEMP/trend/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "weekly=$([ "$(date -u +%u)" = 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ui-coverage-trend
+          path: ${{ runner.temp }}/trend/
+          retention-days: 90
+
+      - name: Slack payload
+        if: github.event_name == 'schedule' && steps.trend.outputs.weekly == 'true'
+        run: |
+          jq -n --rawfile text "$RUNNER_TEMP/slack.txt" '{channel: "C03DGRKFH1D", text: $text}' > "$RUNNER_TEMP/payload.json"
+
+      - name: Weekly figure to Slack
+        if: github.event_name == 'schedule' && steps.trend.outputs.weekly == 'true'
+        continue-on-error: true
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+        with:
+          method: chat.postMessage
+          token: ${{ secrets.SLACK_BOT_TOKEN }}
+          errors: true
+          payload-file-path: ${{ runner.temp }}/payload.json
+
+      - name: Fail if Jest failed
+        if: steps.jest.outcome == 'failure'
+        run: |
+          echo "::error::Jest failed on main; the coverage above includes the failing run."
+          exit 1
