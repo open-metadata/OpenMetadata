@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-03 (initial)
 - **Deciders:** Adrià Manero
-- **Guard:** `test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests` and `test_it_build_checks_offline_every_profile_the_workflow_runs` in `.github/scripts/tests/test_ci_speed_java_and_cache.py`; the offline check in `.github/actions/java-integration-build/action.yml`
+- **Guard:** `test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests`, `test_it_build_checks_offline_every_profile_the_workflow_runs` and `test_every_ci_maven_call_uses_the_ci_settings` in `.github/scripts/tests/test_ci_speed_java_and_cache.py`; the offline check in `.github/actions/java-integration-build/action.yml`
 - **Related:** https://github.com/open-metadata/OpenMetadata/issues/34348, ADR:2026-11-24-backend-ci-gates-integration-lanes-behind-unit-tests-and-builds-once, ADR:2026-11-24-ci-caches-live-in-ghcr-with-actions-cache-fallback
 
 ## Context
@@ -27,12 +27,20 @@ machines.
   change which test classes run, never a plugin or a dependency.
 - The lanes restore no Maven cache. They unpack the bundle into an empty `~/.m2/repository` and
   run Maven `--offline`.
-- Every CI Maven call that downloads (the build job, the GHCR cache image) uses
-  `.github/maven/ci-settings.xml`: Google's mirror of Central first, Central as the fallback for
-  artifacts the mirror has not synced yet. These calls fail on a checksum mismatch
-  (`--strict-checksums`), because the mirror is a third party, and retry 429 and 5xx answers with
-  backoff. The lanes use the same settings file, because Maven trusts an artifact offline only if
-  it knows the repository it came from. Developers' builds are not affected.
+- Every CI job that runs Maven uses `.github/maven/ci-settings.xml` through the
+  `maven-ci-settings` action, which `hydrate-maven-cache` and `setup-openmetadata-test-environment`
+  call for their jobs: Google's mirror of Central first, Central as the fallback for artifacts the
+  mirror has not synced yet. These calls fail on a checksum mismatch (`--strict-checksums`),
+  because the mirror is a third party, and retry 429 and 5xx answers with backoff. So a throttled
+  Central cannot fail unit tests, checkstyle or the image build either, and those gate the lanes.
+  The GHCR cache image uses the same settings. Developers' builds are not affected.
+- The one exception is `publish-maven-package.yml`: it deploys with the credentials `setup-java`
+  writes to `~/.m2/settings.xml`, which `-s` would replace.
+- Maven records which repository each artifact came from, and trusts an artifact only for a build
+  that lists that repository: a job without these settings re-downloads every file a job with
+  them saved. So CI records the origin in `_ci.repositories` instead of `_remote.repositories`,
+  and a file whose origin a build cannot read counts as installed locally. Caches stay usable by
+  any job, including release branches, which restore `main`'s Maven cache by prefix.
 - Each caller's `profiles` input to the build action lists exactly the `maven_profile` values
   of its `it-*` jobs.
 - The lanes get no `packages` permission: they pull no cache image.

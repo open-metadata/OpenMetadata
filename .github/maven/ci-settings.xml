@@ -3,11 +3,8 @@
   Maven settings for CI only (ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle).
   Maven Central throttles shared CI egress with HTTP 429, so CI reads from Google's mirror of
   Central first and falls back to Central for an artifact the mirror does not have yet (it syncs
-  several times a day, so a release from the last few hours can be missing). Developers' builds do
-  not use this file.
-
-  The integration-test lanes run offline with this same file: Maven records which repository id
-  each artifact came from, and an offline build only trusts artifacts from repositories it knows.
+  several times a day, so a release from the last few hours can be missing). Every CI Maven job
+  uses this file through .github/actions/maven-ci-settings; developers' builds do not.
 -->
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

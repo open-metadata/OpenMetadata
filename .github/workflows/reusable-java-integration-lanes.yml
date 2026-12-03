@@ -80,6 +80,10 @@ jobs:
         run: bash .github/scripts/configure_docker_storage.sh
       # No Maven cache: the bundle holds the complete Maven repository this lane needs, and the
       # lane runs offline (ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle).
+      # The lane uses the build job's settings, because the bundle records each artifact's origin
+      # where those settings look for it.
+      - name: Use the CI Maven settings
+        uses: ./.github/actions/maven-ci-settings
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
@@ -146,7 +150,7 @@ jobs:
           maven_log="$diagnostics/maven.log"
           set +e
           timeout --signal=TERM --kill-after=60s 65m \
-            mvn --offline --no-snapshot-updates -s "$GITHUB_WORKSPACE/.github/maven/ci-settings.xml" \
+            mvn --offline --no-snapshot-updates \
               verify -pl :openmetadata-integration-tests "-P${IT_MAVEN_PROFILE}" \
               -DintegrationTests.lane="${IT_LANE}" \
               -DintegrationTests.parallelStrategy=fixed \

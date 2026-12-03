@@ -602,8 +602,15 @@ def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests
     )
     [lane_run] = [s for s in reusable_steps if s.get("id") == "integration-tests"]
     assert "mvn --offline" in lane_run["run"]
-    assert ".github/maven/ci-settings.xml" in lane_run["run"]
-    [restore] = [s for s in reusable_steps if s.get("name") == "Restore Integration Test Runtime"]
+    settings_index = next(
+        i
+        for i, s in enumerate(reusable_steps)
+        if s.get("uses") == "./.github/actions/maven-ci-settings"
+    )
+    assert settings_index < reusable_steps.index(lane_run)
+    [restore] = [
+        s for s in reusable_steps if s.get("name") == "Restore Integration Test Runtime"
+    ]
     assert 'rm -rf "$HOME/.m2/repository"' in restore["run"]
     assert "maven-repository.tar.zst" in restore["run"]
 
@@ -651,6 +658,93 @@ def test_it_build_checks_offline_every_profile_the_workflow_runs(workflow: str) 
     }
     assert len(checked) == len(set(checked))
     assert set(checked) == run
+
+
+ACTIONS = ROOT / ".github" / "actions"
+CI_SETTINGS_ACTION = "./.github/actions/maven-ci-settings"
+# Deploys with the server credentials setup-java writes to ~/.m2/settings.xml, which `-s` replaces.
+CI_SETTINGS_EXEMPT = {"publish-maven-package.yml"}
+# `mvn --version` downloads nothing.
+_MVN = re.compile(
+    r"(^|[\s;|&(])(mvn(?!\s+(--version|-v)\b)|\./docker/run_local_docker\S*\.sh)\s",
+    re.MULTILINE,
+)
+
+
+def _runs_maven(step: dict) -> bool:
+    script = "\n".join(
+        line
+        for line in step.get("run", "").splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    return bool(_MVN.search(script))
+
+
+def _local_action(step: dict) -> Path | None:
+    uses = step.get("uses", "")
+    return (
+        ACTIONS / uses.removeprefix("./.github/actions/")
+        if uses.startswith("./.github/actions/")
+        else None
+    )
+
+
+def _action_steps(action: Path) -> list[dict]:
+    return load(action / "action.yml")["runs"].get("steps", [])
+
+
+def _maven_settings_order(steps: list[dict]) -> tuple[int | None, int | None]:
+    """Index of the first step that sets the CI Maven settings and of the first that runs Maven."""
+    settings = maven = None
+    for index, step in enumerate(steps):
+        action = _local_action(step)
+        sets, runs = step.get("uses") == CI_SETTINGS_ACTION, _runs_maven(step)
+        if action is not None and action.name != "maven-ci-settings":
+            inner_settings, inner_maven = _maven_settings_order(_action_steps(action))
+            sets = inner_settings is not None
+            runs = inner_maven is not None and inner_settings is None
+        if sets and settings is None:
+            settings = index
+        if runs and maven is None:
+            maven = index
+    return settings, maven
+
+
+def _maven_jobs() -> list[tuple[str, list[dict]]]:
+    jobs = [
+        (f"{path.name}:{name}", job["steps"])
+        for path in sorted(WORKFLOWS.glob("*.yml"))
+        if path.name not in CI_SETTINGS_EXEMPT
+        for name, job in (load(path).get("jobs") or {}).items()
+        if "steps" in job
+    ]
+    jobs += [
+        (f"actions/{path.parent.name}", _action_steps(path.parent))
+        for path in sorted(ACTIONS.glob("*/action.yml"))
+    ]
+    return jobs
+
+
+def test_every_ci_maven_call_uses_the_ci_settings() -> None:
+    """Mirror, retries and checksums for every Maven download, and caches any job can reuse
+    (ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle)."""
+    unprotected = []
+    for name, steps in _maven_jobs():
+        settings, maven = _maven_settings_order(steps)
+        if (
+            maven is not None
+            and (settings is None or settings > maven)
+            and not name.startswith("actions/")
+        ):
+            unprotected.append(name)
+    assert unprotected == []
+
+
+def test_composite_actions_that_set_the_ci_settings_do_so_before_maven() -> None:
+    for name, steps in _maven_jobs():
+        settings, maven = _maven_settings_order(steps)
+        if name.startswith("actions/") and settings is not None:
+            assert maven is None or settings < maven, name
 
 
 # ---------------------------------------------------------------------------
