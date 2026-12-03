@@ -55,10 +55,18 @@ The matching rules are the same as a bucket-level `openmetadata.json`, but the s
       "containerName": "analytics-prod",
       "dataPath": "logs/**/*.json",
       "structureFormat": "json"
+    },
+    {
+      "containerName": "analytics-prod",
+      "dataPath": "exports/**/*.json.gz",
+      "structureFormat": "json",
+      "yearFolderPartitions": true
     }
   ]
 }
 ```
+
+Glob entries group matched files into one container per folder, starting a new partition at Hive-style folders (`year=2024`) and date folders (`20240115`, `2024-01-15`). For data stored under plain year folders, such as `exports/sales/2026/01/15/file.json.gz`, set `yearFolderPartitions` to `true`. A folder named `1900`–`2099` then also starts a partition, so these files become one `exports/sales` container instead of one container per day. Use it only for date-foldered data: numeric ID folders in that range are grouped too.
 $$
 
 $$section
