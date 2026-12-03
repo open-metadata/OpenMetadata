@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { http, HttpResponse } from 'msw';
+import { http, HttpResponse, ws } from 'msw';
 import AppRouter from '../../../components/AppRouter/AppRouter';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import {
@@ -22,6 +22,8 @@ import { EMPTY_LIST, worker } from '../msw';
 import { renderApp } from '../renderWithApp';
 
 const NO_HITS = { hits: { total: { value: 0 }, hits: [] }, aggregations: {} };
+
+const FEED_SOCKET = ws.link(/\/api\/v1\/push\/feed\//);
 
 /**
  * What either shell's chrome (sidebar, profile card, search, landing page)
@@ -63,15 +65,13 @@ export const serveShellChrome = () =>
     http.get('/api/v1/analytics/dataInsights/system/charts/listChartData', () =>
       HttpResponse.json({ results: {} })
     ),
-    // AuthenticatedApp's page-view tracking and feed socket (socket.io polls
-    // over HTTP first); neither is under test.
+    // AuthenticatedApp's page-view tracking and feed socket (WebSocketProvider
+    // forces the websocket transport); neither is under test, so the socket
+    // connects and stays silent.
     http.put('/api/v1/analytics/web/events/collect', () =>
       HttpResponse.json({})
     ),
-    http.get(
-      '/api/v1/push/feed/',
-      () => new HttpResponse(null, { status: 404 })
-    )
+    FEED_SOCKET.addEventListener('connection', () => undefined)
   );
 
 /**
