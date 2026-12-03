@@ -29,7 +29,7 @@ import { TestConnectionProps } from '../../components/common/TestConnection/Test
 import { DataAssetsHeaderProps } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.interface';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { ServiceInsightsTabProps } from '../../components/ServiceInsights/ServiceInsightsTab.interface';
-import { ROUTES } from '../../constants/constants';
+import { LEGACY_INGESTIONS_TAB, ROUTES } from '../../constants/constants';
 import { OPEN_METADATA } from '../../constants/Services.constant';
 import { useAirflowStatus } from '../../context/AirflowStatusProvider/AirflowStatusProvider';
 import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
@@ -39,6 +39,7 @@ import { CursorType } from '../../enums/pagination.enum';
 import { ServiceAgentSubTabs, ServiceCategory } from '../../enums/service.enum';
 import { WorkflowStatus } from '../../generated/governance/workflows/workflowInstanceState';
 import { Include } from '../../generated/type/include';
+import { useAuth } from '../../hooks/authHooks';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useFqn } from '../../hooks/useFqn';
 import { useTableFilters } from '../../hooks/useTableFilters';
@@ -63,6 +64,7 @@ import {
   getWorkflowInstanceStateById,
 } from '../../rest/workflowAPI';
 import { getPrioritizedViewPermission } from '../../utils/PermissionsUtils';
+import { getServiceDetailsPath } from '../../utils/RouterUtils';
 import {
   getCountLabel,
   shouldTestConnection,
@@ -663,6 +665,78 @@ describe('ServiceDetailsPage', () => {
       );
     });
   };
+
+  describe('Legacy ingestions tab', () => {
+    afterEach(() => {
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: EntityTabs.INSIGHTS,
+      });
+    });
+
+    it('replaces an /ingestions link with the agents metadata tab', async () => {
+      const mockNavigate = jest.fn();
+      (useNavigate as jest.Mock).mockReturnValue(mockNavigate);
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: LEGACY_INGESTIONS_TAB,
+      });
+
+      await renderComponent();
+
+      expect(getServiceDetailsPath).toHaveBeenCalledWith(
+        'test-service',
+        ServiceCategory.DATABASE_SERVICES,
+        EntityTabs.AGENTS,
+        ServiceAgentSubTabs.METADATA
+      );
+      expect(mockNavigate).toHaveBeenCalledWith('/service-details', {
+        replace: true,
+      });
+    });
+
+    it('does not redirect a current tab', async () => {
+      const mockNavigate = jest.fn();
+      (useNavigate as jest.Mock).mockReturnValue(mockNavigate);
+
+      await renderComponent();
+
+      expect(mockNavigate).not.toHaveBeenCalledWith(expect.anything(), {
+        replace: true,
+      });
+    });
+  });
+
+  describe('Tab the user cannot see', () => {
+    afterEach(() => {
+      (useAuth as jest.Mock).mockReturnValue({ isAdminUser: true });
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: EntityTabs.INSIGHTS,
+      });
+    });
+
+    it('selects the first visible tab when the Agents tab is hidden from a non-owner', async () => {
+      (useAuth as jest.Mock).mockReturnValue({ isAdminUser: false });
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: EntityTabs.AGENTS,
+      });
+
+      await renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getAllByRole('tab')[0]).toHaveAttribute(
+          'aria-selected',
+          'true'
+        );
+      });
+
+      expect(
+        screen.queryByRole('tab', { name: 'label.agent-plural' })
+      ).not.toBeInTheDocument();
+    });
+  });
 
   describe('Agents refresh', () => {
     beforeEach(() => {

@@ -34,6 +34,8 @@ import org.openmetadata.service.formatter.decorators.MessageDecorator;
 import org.openmetadata.service.formatter.util.FormatterUtil;
 
 public class IngestionPipelineFormatter implements EntityFormatter {
+  public static final String SERVICE_AGENTS_TAB = "agents/metadata";
+
   private static final String PIPELINE_STATUS_FIELD = "pipelineStatus";
 
   @Override
@@ -108,7 +110,7 @@ public class IngestionPipelineFormatter implements EntityFormatter {
             ? formatter.getEntityUrl(
                 String.format("service/%ss", serviceRef.getType()),
                 serviceRef.getFullyQualifiedName(),
-                "ingestions")
+                SERVICE_AGENTS_TAB)
             : "";
       }
     }
