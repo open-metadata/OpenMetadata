@@ -646,15 +646,21 @@ class ChangeRequestImportAndBulkIT {
 
       DataProduct directPatch = dataProduct(ns, domain, "assetpatch");
       admin.executeForString(
-          HttpMethod.PATCH, "/v1/tables/" + asset.getId(),
-          JsonUtils.valueToTree(List.of(Map.of(
-              "op", "add",
-              "path", "/dataProducts/-",
-              "value", directPatch.getEntityReference()))), null);
+          HttpMethod.PATCH,
+          "/v1/tables/" + asset.getId(),
+          JsonUtils.valueToTree(
+              List.of(
+                  Map.of(
+                      "op", "add",
+                      "path", "/dataProducts/-",
+                      "value", directPatch.getEntityReference()))),
+          null);
       Awaitility.await("direct asset PATCH is held")
           .atMost(Duration.ofSeconds(30))
-          .until(() -> requestsFor(asset.getId()).stream()
-              .anyMatch(pending -> directPatch.getId().equals(pending.getDataProductId())));
+          .until(
+              () ->
+                  requestsFor(asset.getId()).stream()
+                      .anyMatch(pending -> directPatch.getId().equals(pending.getDataProductId())));
       assertFalse(productListsAsset(directPatch, asset));
 
       updateMembershipRule(setting, false);
@@ -666,6 +672,77 @@ class ChangeRequestImportAndBulkIT {
     } finally {
       updateMembershipRule(setting, prior.asBoolean(false));
     }
+  }
+
+  @Test
+  void membershipRequestListsSeparatePendingAndPageResolvedHistory(TestNamespace ns) {
+    String setting = "/v1/system/settings/entityRulesSettings";
+    OpenMetadataClient admin = SdkClients.adminClient();
+    JsonNode original = requestJson(admin, setting);
+    JsonNode prior = original.path("config_value").path("requireDataProductMembershipApproval");
+    Domain domain = domain(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    EntityReference owner = SharedEntities.get().USER1.getEntityReference();
+    DataProduct product = dataProduct(ns, domain, "listmembers");
+    DataProduct unrelated = dataProduct(ns, domain, "othermembers");
+    Table accepted = table(ns, schema, domain, "memberaccept", owner);
+    Table rejected = table(ns, schema, domain, "memberreject", owner);
+    Table waiting = table(ns, schema, domain, "memberwaiting", owner);
+
+    try {
+      updateMembershipRule(setting, true);
+      ChangeRequest applied = proposeMembership(product, accepted);
+      ChangeRequest denied = proposeMembership(product, rejected);
+      ChangeRequest pending = proposeMembership(product, waiting);
+      ChangeRequest other = proposeMembership(unrelated, waiting);
+      reviewMembership(
+          applied, "approve", TaskResolutionType.Approved, ChangeRequestStatus.APPLIED);
+      reviewMembership(denied, "reject", TaskResolutionType.Rejected, ChangeRequestStatus.REJECTED);
+
+      String path = "/v1/changeRequests/dataProduct/" + product.getId();
+      String open = path + "?statusGroup=open&limit=1";
+      JsonNode ownerRows = requestJson(SdkClients.user1Client(), open).path("data");
+      assertEquals(1, ownerRows.size());
+      JsonNode visible = ownerRows.get(0);
+      assertEquals(pending.getId().toString(), visible.path("id").asText());
+      assertEquals("Pending", visible.path("status").asText());
+      assertEquals("add", visible.path("membershipOperation").asText());
+      assertFalse(visible.hasNonNull("activeRevision"));
+      assertTrue(requestJson(SdkClients.user2Client(), open).path("data").isEmpty());
+      assertEquals(
+          other.getId().toString(),
+          requestJson(
+                  admin,
+                  "/v1/changeRequests/dataProduct/" + unrelated.getId() + "?statusGroup=open")
+              .path("data")
+              .get(0)
+              .path("id")
+              .asText());
+
+      String history = path + "/history?limit=1";
+      JsonNode first = requestJson(admin, history);
+      assertEquals(1, first.path("data").size());
+      String cursor = first.path("after").asText();
+      assertFalse(cursor.isBlank());
+      JsonNode second =
+          requestJson(
+              admin, history + "&after=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8));
+      assertEquals(1, second.path("data").size());
+      assertFalse(second.hasNonNull("after"));
+      assertEquals(
+          Set.of(applied.getId().toString(), denied.getId().toString()),
+          Set.of(
+              first.path("data").get(0).path("id").asText(),
+              second.path("data").get(0).path("id").asText()));
+      assertTrue(requestJson(SdkClients.user2Client(), history).path("data").isEmpty());
+    } finally {
+      updateMembershipRule(setting, prior.asBoolean(false));
+    }
+  }
+
+  private static JsonNode requestJson(OpenMetadataClient client, String path) {
+    return JsonUtils.readTree(
+        client.getHttpClient().executeForString(HttpMethod.GET, path, null, null));
   }
 
   private static void updateMembershipRule(String path, boolean enabled) {
