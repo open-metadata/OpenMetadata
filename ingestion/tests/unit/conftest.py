@@ -13,6 +13,7 @@ from pytest import fixture
 # workers whose first collected test only imports sub-modules may never trigger
 # __init__.py, causing @inject-decorated functions to raise DependencyNotFoundError.
 import metadata  # noqa: F401
+from metadata.ingestion.models.secret_masker import clear_registered_secrets
 
 # Prevent unit tests from connecting to the OpenMetadata server.
 # Three code paths trigger HTTP calls to localhost:8585:
@@ -64,6 +65,15 @@ def local_tz(monkeypatch):
     yield _set
     monkeypatch.undo()
     time.tzset()
+
+
+@fixture(autouse=True)
+def forget_registered_secrets():
+    """Tests share one process, and a password one test registers is masked in every log line
+    after it. Each test starts with none, so a fixture password such as `password` cannot change
+    what another test's log assertions see."""
+    clear_registered_secrets()
+    yield
 
 
 @fixture(scope="session", autouse=True)

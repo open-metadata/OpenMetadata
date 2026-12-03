@@ -14,7 +14,6 @@ Module centralising logger configs
 
 import logging
 import re
-from copy import deepcopy
 from enum import Enum
 from functools import singledispatch
 from types import DynamicClassAttribute
@@ -47,8 +46,6 @@ METADATA_LOGGER = "metadata"
 DATA_DIFF_PROGRESS_LOGGER = "data_diff.progress"
 BASE_LOGGING_FORMAT = "[%(asctime)s] %(levelname)-8s {%(name)s:%(module)s:%(lineno)d} - %(message)s"
 logging.basicConfig(format=BASE_LOGGING_FORMAT, datefmt="%Y-%m-%d %H:%M:%S")
-
-REDACTED_KEYS = {"serviceConnection", "securityConfig"}
 
 
 class Loggers(Enum):
@@ -401,21 +398,3 @@ class StatusWarningHandler(logging.Handler):
 def sanitize_url_credentials(message: str) -> str:
     """Mask credentials embedded in URLs (e.g., https://token@host)"""
     return re.sub(r"https://[^@]+@", "https://****@", message)
-
-
-def redacted_config(config: dict[str, str | dict]) -> dict[str, str | dict]:
-    config_copy = deepcopy(config)
-
-    def traverse_and_modify(obj):
-        if isinstance(obj, dict):
-            for key, value in obj.items():
-                if key in REDACTED_KEYS:
-                    obj[key] = "REDACTED"
-                else:
-                    traverse_and_modify(value)
-        elif isinstance(obj, list):
-            for item in obj:
-                traverse_and_modify(item)
-
-    traverse_and_modify(config_copy)
-    return config_copy
