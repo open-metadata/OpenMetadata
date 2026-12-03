@@ -14,6 +14,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.type.EffectiveGlossaryTermProperty;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.GlossaryTermProperty;
 import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
@@ -64,12 +65,13 @@ public final class GlossaryTermPropertyGuard {
     final Map<String, EntityReference> resolved = references.resolve(held);
     for (final GlossaryTerm term : terms) {
       final Above scope = above.get(term.getFullyQualifiedName());
-      term.setEffectiveProperties(
+      final List<EffectiveGlossaryTermProperty> effective =
           GlossaryTermPropertyResolver.resolve(
               term,
               scope.ancestors(),
               scope.glossary(),
-              liveReferences(held.get(term.getId()), resolved)));
+              liveReferences(held.get(term.getId()), resolved));
+      term.setEffectiveProperties(effective.isEmpty() ? null : effective);
     }
   }
 
