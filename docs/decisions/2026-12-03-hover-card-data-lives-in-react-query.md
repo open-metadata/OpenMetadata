@@ -1,0 +1,43 @@
+# Hover-card data lives in React Query: the entity for 5 minutes, live facts for 1
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-03 (initial)
+- **Deciders:** Shrabanti Paul
+- **Guard:** `useEntityHoverCard.test.tsx` (stale times and query keys), `EntityPopOverCard.test.tsx`; reviewer
+- **Related:** open-metadata/openmetadata-collate#9183, ADR:2026-11-06-floating-overlays-sit-on-bg-floating
+
+## Context
+
+The entity hover card (`EntityPopOverCard`) cached what it fetched in the application store's
+`cachedEntityData`: a plain object keyed by FQN that grew with every entity hovered and never
+expired. That was harmless while the card showed only a name, owners and tags. The new card also
+shows facts that change while a page is open (whether tests are failing, when the table was last
+profiled), and an object with no lifetime would keep showing a stale "Tests passing" for the rest
+of the session. It was also an unbounded cache, which the repository forbids.
+
+## Decision
+
+- The hover card reads through React Query on the app's shared `queryClient`; `cachedEntityData`
+  and `updateCachedEntityData` are removed from the application store.
+- **The entity** (the GET by FQN with the type's `fields`) is keyed
+  `['entity-hover-card', entityType, fqn, fields]` and is fresh for **5 minutes**
+  (`HOVER_CARD_ENTITY_STALE_TIME_MS`). Name, description, owners and tags rarely change while a
+  page is open, and hovering the same link again should not refetch it.
+- **Live facts** (a request beyond the entity: the test summary, the latest table profile) are keyed
+  `['entity-hover-card', entityType, fqn, 'fact', factId]` and are fresh for **1 minute**
+  (`HOVER_CARD_FACT_STALE_TIME_MS`), so a re-hover after a test run shows the new result.
+- An unused card's queries are dropped after **10 minutes** (`HOVER_CARD_GC_TIME_MS`). That is the
+  cache's bound: only cards hovered in the last ten minutes are held, however many entities a
+  session touches.
+- A stale entry still renders immediately and refreshes in the background (React Query's default),
+  so a re-hover never shows a loader.
+- The values live in `utils/entity/hover-card/hoverCard.constants.ts`.
+
+## Consequences
+
+Each card makes at most one entity request per 5 minutes and one request per fact per minute, and
+the memory held is bounded by recent use rather than by the size of the catalog. Editing an entity
+elsewhere in the app does not update an open hover card until its entity entry goes stale; if that
+matters for a type, invalidate its `['entity-hover-card', entityType, fqn]` prefix after the edit.
+Revisit the lifetimes if a type's facts need to be live to the second (an incident feed, a running
+pipeline), by giving that fact a shorter stale time rather than shortening them all.

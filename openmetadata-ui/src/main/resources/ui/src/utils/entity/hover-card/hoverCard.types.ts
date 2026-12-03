@@ -1,0 +1,111 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import type {
+  ContextCardFamily,
+  ContextCardPill,
+  ContextCardStatusType,
+  ContextCardTone,
+} from '@openmetadata/ui-core-components';
+import type { TFunction } from 'i18next';
+import type { EntityReference } from '../../../generated/entity/type';
+import type { TagLabel } from '../../../generated/type/tagLabel';
+
+export interface HoverCardStatus {
+  status: ContextCardStatusType;
+  label?: string;
+  time?: number;
+}
+
+export interface HoverCardBadge {
+  id: string;
+  label: string;
+  color: 'blue' | 'gray';
+}
+
+/** A labelled row. Empty rows are hidden by the card, and only the first two stay. */
+export type HoverCardRow =
+  | {
+      kind: 'people';
+      id: string;
+      label: string;
+      people: EntityReference[];
+      /** The owner row of a data asset stays and shows "—". */
+      showWhenEmpty?: boolean;
+    }
+  | {
+      kind: 'tags';
+      id: string;
+      label: string;
+      tags: TagLabel[];
+    }
+  | {
+      kind: 'domains';
+      id: string;
+      label: string;
+      domains: EntityReference[];
+    };
+
+/**
+ * What one card shows, as data. A config builds it from the entity; the card
+ * component turns it into `ContextCard` slots, so configs stay free of React.
+ */
+export interface HoverCardView {
+  /** Picks the icon in the tile; the card component owns the type → icon map. */
+  entityType: string;
+  typeLabel: string;
+  title: string;
+  path: string[];
+  status?: HoverCardStatus;
+  description?: string;
+  badges?: HoverCardBadge[];
+  pills: ContextCardPill[];
+  rows: HoverCardRow[];
+}
+
+/** What a live fact adds to the card once its request succeeds. */
+export interface HoverCardFactResult {
+  status?: HoverCardStatus;
+  pills?: ContextCardPill[];
+}
+
+/**
+ * A fact that needs a request beyond the entity itself (test results, the
+ * latest profile). Its pills show a skeleton until it loads and "--" with a
+ * reason if it fails; its status line appears only when it succeeds.
+ */
+export interface HoverCardLiveFact<E = unknown> {
+  id: string;
+  /** The pills it fills, in order, so the card keeps its shape while it loads. */
+  pills: (t: TFunction) => Array<Pick<ContextCardPill, 'id' | 'label'>>;
+  /** null when the fact does not apply to this entity, e.g. a table with no tests. */
+  load: (
+    entity: E,
+    fqn: string,
+    t: TFunction
+  ) => Promise<HoverCardFactResult> | null;
+}
+
+export interface HoverCardConfig<E = unknown> {
+  family: ContextCardFamily;
+  /** Only quality types set it: their wash follows the status. */
+  tone?: ContextCardTone;
+  /** What the GET-by-FQN asks for. */
+  fields: string;
+  /**
+   * How to fetch the entity, when `entityUtilClassBase.getEntityByFqn` has no
+   * handler for the type (a column has its own endpoint).
+   */
+  fetch?: (fqn: string, fields: string) => Promise<E>;
+  toCard: (entity: E, fqn: string, t: TFunction) => HoverCardView;
+  liveFacts?: Array<HoverCardLiveFact<E>>;
+}

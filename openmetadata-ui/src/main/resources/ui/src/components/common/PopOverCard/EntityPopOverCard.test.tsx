@@ -11,17 +11,17 @@
  *  limitations under the License.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   act,
   fireEvent,
-  render,
+  render as renderWithClient,
   screen,
   waitFor,
 } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { ReactElement, ReactNode } from 'react';
 import { EntityType } from '../../../enums/entity.enum';
 import { ServiceCategoryPlural } from '../../../enums/service.enum';
-import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { MOCK_TAG_DATA, MOCK_TAG_ENCODED_FQN } from '../../../mocks/Tags.mock';
 import { getAlertsFromName } from '../../../rest/alertsAPI';
 import { getApiCollectionByFQN } from '../../../rest/apiCollectionsAPI';
@@ -48,11 +48,17 @@ import { getSearchIndexDetailsByFQN } from '../../../rest/SearchIndexAPI';
 import { getServiceByFQN } from '../../../rest/serviceAPI';
 import { getTagByFqn } from '../../../rest/tagAPI';
 import { getTeamByName } from '../../../rest/teamsAPI';
-import { getTestCaseByFqn, getTestSuiteByName } from '../../../rest/testAPI';
+import {
+  getLatestTableProfileByFqn,
+  getTableDetailsByFQN,
+} from '../../../rest/tableAPI';
+import {
+  getTestCaseByFqn,
+  getTestCaseExecutionSummary,
+  getTestSuiteByName,
+} from '../../../rest/testAPI';
 import { getUserByName } from '../../../rest/userAPI';
 import EntityPopOverCard, { PopoverContent } from './EntityPopOverCard';
-
-const updateCachedEntityData = jest.fn();
 
 jest.mock('../../../utils/FqnUtils', () => ({
   getTableFQNFromColumnFQN: jest.fn(),
@@ -60,6 +66,7 @@ jest.mock('../../../utils/FqnUtils', () => ({
 
 jest.mock('../../../utils/EntityNameUtils', () => ({
   getEntityName: jest.fn(),
+  EntityTypeName: { table: 'label.table' },
 }));
 
 jest.mock('../../../utils/StringUtils', () => ({
@@ -69,10 +76,6 @@ jest.mock('../../../utils/StringUtils', () => ({
 
 jest.mock('../../common/Loader/Loader', () => {
   return jest.fn().mockImplementation(() => <p>Loader</p>);
-});
-
-jest.mock('../../ExploreV1/ExploreSearchCard/ExploreSearchCard', () => {
-  return jest.fn().mockImplementation(() => <p>ExploreSearchCard</p>);
 });
 
 jest.mock('../../../rest/dashboardAPI', () => ({
@@ -127,6 +130,10 @@ jest.mock('../../../rest/storedProceduresAPI', () => ({
 
 jest.mock('../../../rest/tableAPI', () => ({
   getTableDetailsByFQN: jest.fn().mockImplementation(() => Promise.resolve({})),
+  getLatestTableProfileByFqn: jest
+    .fn()
+    .mockImplementation(() => Promise.resolve({})),
+  getColumnByFQN: jest.fn().mockImplementation(() => Promise.resolve({})),
 }));
 
 jest.mock('../../../rest/tagAPI', () => ({
@@ -203,6 +210,9 @@ jest.mock('../../../rest/serviceAPI', () => ({
 jest.mock('../../../rest/testAPI', () => ({
   getTestCaseByFqn: jest.fn().mockImplementation(() => Promise.resolve({})),
   getTestSuiteByName: jest.fn().mockImplementation(() => Promise.resolve({})),
+  getTestCaseExecutionSummary: jest
+    .fn()
+    .mockImplementation(() => Promise.resolve({})),
 }));
 
 jest.mock('../../../rest/teamsAPI', () => ({
@@ -227,21 +237,27 @@ jest.mock('../../../rest/ingestionPipelineAPI', () => ({
     .mockImplementation(() => Promise.resolve({})),
 }));
 
-jest.mock('../../../hooks/useApplicationStore', () => ({
-  useApplicationStore: jest.fn().mockImplementation(() => ({
-    cachedEntityData: {},
-    updateCachedEntityData,
-  })),
-}));
+// One client per test: the card's queries keep their own gcTime, so a shared
+// client would carry one test's entity into the next.
+let queryClient: QueryClient;
+
+const render = (ui: ReactElement) =>
+  renderWithClient(ui, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
 
 describe('Test EntityPopoverCard component', () => {
   beforeEach(() => {
-    updateCachedEntityData.mockClear();
+    jest.clearAllMocks();
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+  });
 
-    (useApplicationStore as unknown as jest.Mock).mockImplementation(() => ({
-      cachedEntityData: {},
-      updateCachedEntityData,
-    }));
+  afterEach(() => {
+    queryClient.clear();
   });
 
   it('EntityPopoverCard should render element', () => {
@@ -250,65 +266,38 @@ describe('Test EntityPopoverCard component', () => {
         entityFQN={MOCK_TAG_ENCODED_FQN}
         entityType={EntityType.TAG}>
         <div data-testid="popover-container">Test_Popover</div>
-      </EntityPopOverCard>,
-      { wrapper: MemoryRouter }
+      </EntityPopOverCard>
     );
 
     expect(screen.getByTestId('popover-container')).toBeInTheDocument();
   });
 
-  it('EntityPopoverCard should render loader on initial render', async () => {
+  it('opens at once with the name and path from the FQN while the entity loads', () => {
+    (getTableDetailsByFQN as jest.Mock).mockImplementationOnce(
+      () => new Promise(() => undefined)
+    );
+
     render(
       <PopoverContent
-        entityFQN={MOCK_TAG_ENCODED_FQN}
-        entityType={EntityType.TAG}
+        entityFQN="sample_data.ecommerce_db.shopify.dim_address"
+        entityType={EntityType.TABLE}
       />
     );
 
-    const loader = screen.getByText('Loader');
-
-    expect(loader).toBeInTheDocument();
-  });
-
-  it("EntityPopoverCard should show no data placeholder if entity type doesn't match", async () => {
-    await act(async () => {
-      render(
-        <PopoverContent
-          entityFQN={MOCK_TAG_ENCODED_FQN}
-          entityType={EntityType.APPLICATION}
-        />
-      );
-    });
-
-    expect(screen.getByText('label.no-data-found')).toBeInTheDocument();
-  });
-
-  it('EntityPopoverCard should show no data placeholder if api call fail', async () => {
-    (getTagByFqn as jest.Mock).mockImplementationOnce(() =>
-      Promise.reject({
-        response: {
-          data: { message: 'Error!' },
-        },
-      })
+    expect(screen.getByTestId('context-card-title')).toHaveTextContent(
+      'dim_address'
     );
-
-    await act(async () => {
-      render(
-        <PopoverContent
-          entityFQN={MOCK_TAG_ENCODED_FQN}
-          entityType={EntityType.TAG}
-        />
-      );
-    });
-
-    expect(screen.getByText('label.no-data-found')).toBeInTheDocument();
+    expect(screen.getByTestId('context-card-path')).toHaveTextContent(
+      'sample_data'
+    );
+    expect(
+      screen.getAllByTestId('context-card-pill-skeleton').length
+    ).toBeGreaterThan(0);
   });
 
-  it('EntityPopoverCard should show permission placeholder when the api returns 403', async () => {
+  it('renders the minimal card for a type with no hover-card config', async () => {
     (getTagByFqn as jest.Mock).mockImplementationOnce(() =>
-      Promise.reject({
-        response: { status: 403, data: { message: 'Forbidden!' } },
-      })
+      Promise.resolve(MOCK_TAG_DATA)
     );
 
     await act(async () => {
@@ -321,32 +310,96 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     expect(
-      screen.getByText('message.no-permission-to-view')
+      await screen.findByText(MOCK_TAG_DATA.name, {
+        selector: '[data-testid="context-card-title"]',
+      })
     ).toBeInTheDocument();
-    expect(screen.queryByText('label.no-data-found')).toBeNull();
+    expect(screen.getByTestId('context-card-description')).toHaveTextContent(
+      MOCK_TAG_DATA.description
+    );
   });
 
-  it('EntityPopoverCard should open the preview on hover and close it on leave', async () => {
+  it('keeps the header, never a blank card, when the request fails', async () => {
+    (getTagByFqn as jest.Mock).mockImplementationOnce(() =>
+      Promise.reject({ response: { data: { message: 'Error!' } } })
+    );
+
     await act(async () => {
       render(
-        <EntityPopOverCard
-          entityFQN={MOCK_TAG_ENCODED_FQN}
-          entityType={EntityType.TAG}>
-          <div data-testid="popover-container">Test_Popover</div>
-        </EntityPopOverCard>
+        <PopoverContent entityFQN="Mock.Tag_1" entityType={EntityType.TAG} />
       );
     });
 
-    expect(screen.queryByText('label.no-data-found')).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByTestId('context-card-pill-skeleton')).toBeNull()
+    );
 
+    expect(screen.getByTestId('context-card-title')).toHaveTextContent('Tag_1');
+    expect(screen.queryByTestId('context-card-no-access')).toBeNull();
+  });
+
+  it('says the details could not be loaded when the entity is not found', async () => {
+    (getTagByFqn as jest.Mock).mockImplementationOnce(() =>
+      Promise.reject({ response: { status: 404 } })
+    );
+
+    await act(async () => {
+      render(
+        <PopoverContent entityFQN="Mock.Tag_1" entityType={EntityType.TAG} />
+      );
+    });
+
+    expect(
+      await screen.findByText('message.hover-card-entity-unavailable')
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('context-card-title')).toHaveTextContent(
+      'Tag_1'
+    );
+    expect(screen.queryByTestId('context-card-no-access')).toBeNull();
+  });
+
+  it('shows the no-access card when the api returns 403', async () => {
+    (getTagByFqn as jest.Mock).mockImplementationOnce(() =>
+      Promise.reject({
+        response: { status: 403, data: { message: 'Forbidden!' } },
+      })
+    );
+
+    await act(async () => {
+      render(
+        <PopoverContent entityFQN="Mock.Tag_1" entityType={EntityType.TAG} />
+      );
+    });
+
+    expect(
+      await screen.findByTestId('context-card-no-access')
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('context-card-title')).toHaveTextContent('Tag_1');
+    expect(screen.queryByTestId('context-card-description')).toBeNull();
+  });
+
+  it('opens the card on hover and closes it on leave', async () => {
+    render(
+      <EntityPopOverCard
+        entityFQN={MOCK_TAG_ENCODED_FQN}
+        entityType={EntityType.TAG}>
+        <div data-testid="popover-container">Test_Popover</div>
+      </EntityPopOverCard>
+    );
+
+    expect(screen.queryByTestId('context-card')).toBeNull();
+
+    fireEvent.mouseMove(document);
     fireEvent.mouseEnter(screen.getByTestId('popover-container'));
 
-    expect(await screen.findByText('label.no-data-found')).toBeInTheDocument();
+    const card = await screen.findByTestId('context-card');
+
+    expect(card).toHaveAttribute('data-family', 'governance');
 
     fireEvent.mouseLeave(screen.getByTestId('popover-container'));
 
     await waitFor(() =>
-      expect(screen.queryByText('label.no-data-found')).toBeNull()
+      expect(screen.queryByTestId('context-card')).toBeNull()
     );
   });
 
@@ -365,52 +418,141 @@ describe('Test EntityPopoverCard component', () => {
     expect(mockTagAPI.mock.calls[0][0]).toBe(MOCK_TAG_ENCODED_FQN);
   });
 
-  it('EntityPopoverCard should call api and trigger updateCachedEntityData in provider', async () => {
-    const mockTagAPI = getTagByFqn as jest.Mock;
-
-    (getTagByFqn as jest.Mock).mockImplementationOnce(() =>
+  it('reuses the cached entity when the same card opens again', async () => {
+    (getTagByFqn as jest.Mock).mockImplementation(() =>
       Promise.resolve(MOCK_TAG_DATA)
     );
 
-    await act(async () => {
-      render(
-        <PopoverContent
-          entityFQN={MOCK_TAG_ENCODED_FQN}
-          entityType={EntityType.TAG}
-        />
-      );
+    const first = render(
+      <PopoverContent entityFQN="Mock.Tag_1" entityType={EntityType.TAG} />
+    );
+    await screen.findByText(MOCK_TAG_DATA.name, {
+      selector: '[data-testid="context-card-title"]',
     });
+    first.unmount();
 
-    expect(mockTagAPI.mock.calls[0][0]).toBe(MOCK_TAG_ENCODED_FQN);
+    render(
+      <PopoverContent entityFQN="Mock.Tag_1" entityType={EntityType.TAG} />
+    );
 
-    expect(updateCachedEntityData).toHaveBeenCalledWith({
-      id: MOCK_TAG_ENCODED_FQN,
-      entityDetails: MOCK_TAG_DATA,
-    });
+    expect(screen.getByTestId('context-card-title')).toHaveTextContent(
+      MOCK_TAG_DATA.name
+    );
+    expect(getTagByFqn).toHaveBeenCalledTimes(1);
   });
 
-  it('EntityPopoverCard should not call api if cached data is available', async () => {
-    const mockTagAPI = getTagByFqn as jest.Mock;
+  describe('table card', () => {
+    const TABLE_FQN = 'sample_data.ecommerce_db.shopify.dim_address';
+    const TABLE = {
+      id: 'table-id',
+      name: 'dim_address',
+      fullyQualifiedName: TABLE_FQN,
+      description: 'One row per customer shipping address.',
+      columns: [],
+      owners: [
+        { id: 'owner-1', type: 'user', name: 'aaron', displayName: 'Aaron' },
+      ],
+      tags: [],
+      testSuite: { id: 'suite-1', type: 'testSuite' },
+    };
 
-    (useApplicationStore as unknown as jest.Mock).mockImplementation(() => ({
-      cachedEntityData: {
-        [MOCK_TAG_ENCODED_FQN]: {
-          name: 'test',
-        },
-      },
-    }));
+    it('asks for the fields its config names, and the latest profile and test summary', async () => {
+      (getTableDetailsByFQN as jest.Mock).mockResolvedValueOnce(TABLE);
+      (getLatestTableProfileByFqn as jest.Mock).mockResolvedValueOnce({
+        profile: { rowCount: 14200, columnCount: 12, timestamp: Date.now() },
+      });
+      (getTestCaseExecutionSummary as jest.Mock).mockResolvedValueOnce({
+        total: 3,
+        success: 1,
+        failed: 2,
+      });
 
-    await act(async () => {
       render(
-        <PopoverContent
-          entityFQN={MOCK_TAG_ENCODED_FQN}
-          entityType={EntityType.TAG}
-        />
+        <PopoverContent entityFQN={TABLE_FQN} entityType={EntityType.TABLE} />
+      );
+
+      expect(
+        await screen.findByText('label.tests-failing-count')
+      ).toBeInTheDocument();
+      expect(getTableDetailsByFQN).toHaveBeenCalledWith(TABLE_FQN, {
+        fields: 'owners,tags,domains,testSuite',
+      });
+      expect(getLatestTableProfileByFqn).toHaveBeenCalledWith(TABLE_FQN);
+      expect(getTestCaseExecutionSummary).toHaveBeenCalledWith('suite-1');
+      expect(screen.getByTestId('context-card-status-dot')).toHaveAttribute(
+        'data-status',
+        'error'
+      );
+      expect(screen.getByTestId('context-card-row-owners')).toHaveTextContent(
+        'Aaron'
+      );
+      expect(
+        screen
+          .getAllByTestId('context-card-pill')
+          .map((pill) => pill.textContent)
+      ).toEqual(
+        expect.arrayContaining([expect.stringContaining('label.row-plural')])
       );
     });
 
-    expect(mockTagAPI.mock.calls).toEqual([]);
-    expect(screen.getByText('ExploreSearchCard')).toBeInTheDocument();
+    it('shows -- for a live fact that fails, never 0', async () => {
+      (getTableDetailsByFQN as jest.Mock).mockResolvedValueOnce({
+        ...TABLE,
+        testSuite: undefined,
+      });
+      (getLatestTableProfileByFqn as jest.Mock).mockRejectedValueOnce({
+        response: { status: 500 },
+      });
+
+      render(
+        <PopoverContent entityFQN={TABLE_FQN} entityType={EntityType.TABLE} />
+      );
+
+      await waitFor(() =>
+        expect(screen.queryByTestId('context-card-pill-skeleton')).toBeNull()
+      );
+      const values = screen.getAllByTestId('context-card-pill-value');
+
+      // The card shows "--"; why it failed is screen-reader text, not a tooltip.
+      expect(values.map((value) => value.firstChild?.textContent)).toEqual([
+        '--',
+        '--',
+        '--',
+      ]);
+      expect(values[0].querySelector('.tw\\:sr-only')).toHaveTextContent(
+        'message.hover-card-fact-unavailable'
+      );
+      expect(getTestCaseExecutionSummary).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('context-card-status')).toBeNull();
+    });
+
+    it('shows a deleted table as Deleted, over its test status', async () => {
+      (getTableDetailsByFQN as jest.Mock).mockResolvedValueOnce({
+        ...TABLE,
+        deleted: true,
+        updatedAt: Date.now() - 60_000,
+      });
+      (getTestCaseExecutionSummary as jest.Mock).mockResolvedValueOnce({
+        failed: 2,
+      });
+
+      render(
+        <PopoverContent entityFQN={TABLE_FQN} entityType={EntityType.TABLE} />
+      );
+
+      const dot = await screen.findByTestId('context-card-status-dot');
+
+      expect(dot).toHaveAttribute('data-status', 'deleted');
+
+      await waitFor(() =>
+        expect(getTestCaseExecutionSummary).toHaveBeenCalled()
+      );
+
+      expect(screen.getByTestId('context-card-status-dot')).toHaveAttribute(
+        'data-status',
+        'deleted'
+      );
+    });
   });
 
   it('EntityPopoverCard should call bot API if entity type is BOT', async () => {
@@ -442,7 +584,7 @@ describe('Test EntityPopoverCard component', () => {
     expect(getAlertsFromName).toHaveBeenCalledWith(mockAlertFQN);
   });
 
-  it('EntityPopoverCard should call bot API and trigger updateCachedEntityData', async () => {
+  it('EntityPopoverCard should call bot API and return the entity', async () => {
     const mockBotFQN = 'test-bot';
     const mockBotData = { id: 'bot-id', name: 'test-bot' };
 
@@ -459,13 +601,9 @@ describe('Test EntityPopoverCard component', () => {
     expect(getBotByName).toHaveBeenCalledWith(mockBotFQN, {
       fields: [EntityType.BOT],
     });
-    expect(updateCachedEntityData).toHaveBeenCalledWith({
-      id: mockBotFQN,
-      entityDetails: mockBotData,
-    });
   });
 
-  it('EntityPopoverCard should call alerts API and trigger updateCachedEntityData', async () => {
+  it('EntityPopoverCard should call alerts API and return the entity', async () => {
     const mockAlertFQN = 'test-alert';
     const mockAlertData = { id: 'alert-id', name: 'test-alert' };
 
@@ -483,10 +621,6 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     expect(getAlertsFromName).toHaveBeenCalledWith(mockAlertFQN);
-    expect(updateCachedEntityData).toHaveBeenCalledWith({
-      id: mockAlertFQN,
-      entityDetails: mockAlertData,
-    });
   });
 
   it('EntityPopoverCard should call role API if entity type is ROLE', async () => {
@@ -501,7 +635,7 @@ describe('Test EntityPopoverCard component', () => {
     expect(getRoleByName).toHaveBeenCalledWith(mockRoleFQN, '');
   });
 
-  it('EntityPopoverCard should call role API and trigger updateCachedEntityData', async () => {
+  it('EntityPopoverCard should call role API and return the entity', async () => {
     const mockRoleFQN = 'test-role';
     const mockRoleData = { id: 'role-id', name: 'test-role' };
 
@@ -516,10 +650,6 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     expect(getRoleByName).toHaveBeenCalledWith(mockRoleFQN, '');
-    expect(updateCachedEntityData).toHaveBeenCalledWith({
-      id: mockRoleFQN,
-      entityDetails: mockRoleData,
-    });
   });
 
   it('EntityPopoverCard should call policy API if entity type is POLICY', async () => {
@@ -537,7 +667,7 @@ describe('Test EntityPopoverCard component', () => {
     expect(getPolicyByName).toHaveBeenCalledWith(mockPolicyFQN, '');
   });
 
-  it('EntityPopoverCard should call policy API and trigger updateCachedEntityData', async () => {
+  it('EntityPopoverCard should call policy API and return the entity', async () => {
     const mockPolicyFQN = 'test-policy';
     const mockPolicyData = { id: 'policy-id', name: 'test-policy' };
 
@@ -555,10 +685,6 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     expect(getPolicyByName).toHaveBeenCalledWith(mockPolicyFQN, '');
-    expect(updateCachedEntityData).toHaveBeenCalledWith({
-      id: mockPolicyFQN,
-      entityDetails: mockPolicyData,
-    });
   });
 
   it('EntityPopoverCard should call service API for all service types', async () => {
