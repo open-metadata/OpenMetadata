@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.STORED_FIELDS;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.op;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.patch;
@@ -28,9 +29,11 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.GlossaryTermPropertyImpact;
+import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
@@ -79,7 +82,7 @@ class GlossaryPropertiesIT {
   }
 
   private static EffectiveGlossaryTermProperty effective(GlossaryTerm term, String name) {
-    return term.getEffectiveProperties().stream()
+    return listOrEmpty(term.getEffectiveProperties()).stream()
         .filter(entry -> entry.getProperty().getName().equals(name))
         .findFirst()
         .orElse(null);
@@ -745,6 +748,81 @@ class GlossaryPropertiesIT {
             .create(
                 new CreateUser().withName(name).withEmail(email).withRoles(List.of(role.getId()))));
     return SdkClients.createClient(name, email, new String[] {});
+  }
+
+  @Test
+  void aVoteAnswersWithoutTheReferencesTheCallerMayNotView(TestNamespace ns) {
+    Guarded guarded = guardedTerm(ns);
+    VoteRequest upVote = new VoteRequest().withUpdatedVoteType(VoteRequest.VoteType.VOTED_UP);
+
+    String seen = send(guarded.client(), HttpMethod.PUT, voteUrl(guarded.term()), upVote);
+    String adminSeen = send(admin, HttpMethod.PUT, voteUrl(guarded.term()), upVote);
+
+    assertFalse(seen.contains(guarded.hidden().getId().toString()), seen);
+    assertTrue(seen.contains(guarded.shown().getId().toString()), seen);
+    assertTrue(adminSeen.contains(guarded.hidden().getId().toString()), adminSeen);
+  }
+
+  @Test
+  void aSoftDeleteAndARestoreAnswerWithoutTheReferencesTheCallerMayNotView(TestNamespace ns) {
+    Guarded guarded = guardedTerm(ns);
+    String hiddenId = guarded.hidden().getId().toString();
+
+    String deleted =
+        send(
+            guarded.client(),
+            HttpMethod.DELETE,
+            "/v1/glossaryTerms/" + guarded.term().getId(),
+            null);
+    String restored =
+        send(
+            guarded.client(),
+            HttpMethod.PUT,
+            "/v1/glossaryTerms/restore",
+            new RestoreEntity().withId(guarded.term().getId()));
+
+    assertFalse(deleted.contains(hiddenId), deleted);
+    assertFalse(restored.contains(hiddenId), restored);
+    assertTrue(restored.contains(guarded.shown().getId().toString()), restored);
+    assertEquals(
+        List.of(hiddenId, guarded.shown().getId().toString()),
+        withStored(guarded.term()).getPropertyValues().get("steward"));
+  }
+
+  private record Guarded(OpenMetadataClient client, GlossaryTerm term, Team hidden, Team shown) {}
+
+  private Guarded guardedTerm(TestNamespace ns) {
+    User editor =
+        userHidingUnownedTeams(
+            ns, MetadataOperation.EDIT_ALL, MetadataOperation.DELETE, MetadataOperation.VIEW_ALL);
+    OpenMetadataClient client =
+        SdkClients.createClient(editor.getEmail(), editor.getEmail(), new String[] {});
+    Team hidden = team(ns, "hidden", null);
+    Team shown = team(ns, "shown", editor.getEntityReference());
+    Glossary glossary =
+        glossary(
+            ns,
+            "guarded",
+            property("steward", GlossaryTermPropertyDatatype.ENTITY_REFERENCE)
+                .withEntityTypes(new LinkedHashSet<>(Set.of(Entity.TEAM)))
+                .withMultiValued(true));
+    GlossaryTerm term =
+        term(
+            glossary,
+            null,
+            "Guarded",
+            null,
+            Map.of("steward", List.of(hidden.getId().toString(), shown.getId().toString())));
+    return new Guarded(client, term, hidden, shown);
+  }
+
+  private static String voteUrl(GlossaryTerm term) {
+    return "/v1/glossaryTerms/" + term.getId() + "/vote";
+  }
+
+  private static String send(
+      OpenMetadataClient client, HttpMethod method, String url, Object body) {
+    return client.getHttpClient().executeForString(method, url, body);
   }
 
   private Team team(TestNamespace ns, String name, EntityReference owner) {

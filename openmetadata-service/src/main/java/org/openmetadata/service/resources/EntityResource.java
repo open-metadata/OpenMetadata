@@ -100,6 +100,7 @@ import org.openmetadata.service.cache.CacheProvider;
 import org.openmetadata.service.csv.BulkImportVersioning;
 import org.openmetadata.service.csv.CsvAsyncJob;
 import org.openmetadata.service.csv.CsvAsyncJobManager;
+import org.openmetadata.service.events.ChangeEventHandler;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -219,9 +220,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       SecurityContext securityContext, UUID entityId, UUID userId) {
     authorizeFollowerMutation(securityContext, userId);
     authorizeView(securityContext, entityId);
-    return repository
-        .addFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
-        .toResponse();
+    return withViewableValues(
+        securityContext,
+        repository
+            .addFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
+            .toResponse());
   }
 
   protected Response deleteFollowerInternal(
@@ -229,18 +232,22 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     authorizeFollowerMutation(securityContext, userId);
     // The response carries the entity, so a follower who has since lost access must not read it.
     authorizeView(securityContext, entityId);
-    return repository
-        .deleteFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
-        .toResponse();
+    return withViewableValues(
+        securityContext,
+        repository
+            .deleteFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
+            .toResponse());
   }
 
   /** The vote response carries the whole entity, so voting takes the same view as reading it. */
   protected Response updateVoteInternal(
       SecurityContext securityContext, UUID entityId, VoteRequest request) {
     authorizeView(securityContext, entityId);
-    return repository
-        .updateVote(securityContext.getUserPrincipal().getName(), entityId, request)
-        .toResponse();
+    return withViewableValues(
+        securityContext,
+        repository
+            .updateVote(securityContext.getUserPrincipal().getName(), entityId, request)
+            .toResponse());
   }
 
   private void authorizeView(SecurityContext securityContext, UUID entityId) {
@@ -425,14 +432,28 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   /** Adds back to a PUT the stored values the caller was not shown. None by default. */
   protected void keepHiddenValues(SecurityContext securityContext, T entity, T stored) {}
 
+  /**
+   * The response with the entity it carries shown as a read shows it, whether the entity is the
+   * body or the entity of the change event a vote or a follower change answers with.
+   */
   @SuppressWarnings("unchecked")
   private Response withViewableValues(SecurityContext securityContext, Response response) {
-    if (!entityClass.isInstance(response.getEntity())) {
-      return response;
+    Object body = response.getEntity();
+    Response shown = response;
+    if (entityClass.isInstance(body)) {
+      T viewable = viewableValues(securityContext, (T) body);
+      shown =
+          viewable == body ? response : Response.fromResponse(response).entity(viewable).build();
+    } else if (body instanceof ChangeEvent event && entityClass.isInstance(event.getEntity())) {
+      T viewable = viewableValues(securityContext, (T) event.getEntity());
+      shown =
+          viewable == event.getEntity()
+              ? response
+              : Response.fromResponse(response)
+                  .entity(ChangeEventHandler.copyChangeEvent(event).withEntity(viewable))
+                  .build();
     }
-    T entity = (T) response.getEntity();
-    T viewable = viewableValues(securityContext, entity);
-    return viewable == entity ? response : Response.fromResponse(response).entity(viewable).build();
+    return shown;
   }
 
   /** A reference-list field of {@code E} whose targets are filtered per caller. */
@@ -1708,7 +1729,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       limits.invalidateCache(entityType);
     }
     addHref(uriInfo, response.entity());
-    return response.toResponse();
+    return withViewableValues(securityContext, response.toResponse());
   }
 
   public Response deleteByIdAsync(
@@ -1801,7 +1822,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         repository.deleteByName(
             securityContext.getUserPrincipal().getName(), name, recursive, hardDelete);
     addHref(uriInfo, response.entity());
-    return response.toResponse();
+    return withViewableValues(securityContext, response.toResponse());
   }
 
   public Response restoreEntity(UriInfo uriInfo, SecurityContext securityContext, UUID id) {
@@ -1838,7 +1859,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         "Restored {}:{}",
         Entity.getEntityTypeFromObject(response.getEntity()),
         response.getEntity().getId());
-    return response.toResponse();
+    return withViewableValues(securityContext, response.toResponse());
   }
 
   /**
