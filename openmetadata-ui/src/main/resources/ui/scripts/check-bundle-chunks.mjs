@@ -279,6 +279,18 @@ if (!existsSync(bundleGraphPath)) {
   );
 }
 const bundleGraph = JSON.parse(readFileSync(bundleGraphPath, 'utf8'));
+// The report lives in node_modules/.cache and outlives checkouts, so one
+// written by an older build can lack the graphs these checks read.
+const missingGraphKeys = ['chunks', 'modules', 'lazyEntries'].filter(
+  (key) => bundleGraph[key] === undefined
+);
+if (missingGraphKeys.length > 0) {
+  throw new Error(
+    `Bundle graph report predates the ${missingGraphKeys.join(
+      ', '
+    )} graph(s). Run \`yarn build\` to regenerate it.`
+  );
+}
 const staleChunks = Object.keys(bundleGraph.chunks).filter(
   (fileName) => !existsSync(path.join(distDirectory, fileName))
 );
