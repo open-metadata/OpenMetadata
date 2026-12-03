@@ -17,6 +17,7 @@ import { Trans, useTranslation } from 'react-i18next';
 import type { MembershipApprovalChange } from '../../../../../utils/MembershipApprovalCopy';
 import ContextNewTabLink from '../../../../common/ContextNewTabLink/ContextNewTabLink';
 import { useMembershipApprovalProduct } from '../../../../Entity/Task/MembershipApprovalPrompt';
+import MembershipApprovalSummary from '../../../../Entity/Task/MembershipApprovalSummary';
 
 // Match only the workflow's exact generated description (CreateTask.java).
 // Preserve other text, including user-added explanations after that prefix.
@@ -56,24 +57,7 @@ const TaskDetailMembership = ({
 
   return (
     <Box direction="col" gap={3}>
-      <Box
-        className="tw:rounded-xl tw:border tw:border-secondary tw:px-4 tw:py-3"
-        data-testid="task-membership-change"
-        direction="col"
-        gap={1}>
-        <Typography size="text-sm" weight="semibold">
-          {t('message.membership-approval-proposed-change')}
-        </Typography>
-        <Typography size="text-sm">
-          {t(
-            change.isAddition
-              ? 'message.membership-approval-add-to-product'
-              : 'message.membership-approval-remove-from-product'
-          )}
-          {': '}
-          <ProductReference path={product.path}>{productName}</ProductReference>
-        </Typography>
-      </Box>
+      <MembershipApprovalSummary change={change} />
       {showContext && (
         <Typography data-testid="task-membership-context" size="text-sm">
           <Trans

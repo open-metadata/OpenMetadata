@@ -169,6 +169,7 @@ import CommentCard from '../../../ActivityFeed/ActivityFeedCardNew/CommentCard.c
 import ActivityFeedEditorNew from '../../../ActivityFeed/ActivityFeedEditor/ActivityFeedEditorNew';
 import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
+import ContextNewTabLink from '../../../common/ContextNewTabLink/ContextNewTabLink';
 import InlineEdit from '../../../common/InlineEdit/InlineEdit.component';
 import EntityPopOverCard from '../../../common/PopOverCard/EntityPopOverCard';
 import UserPopOverCard from '../../../common/PopOverCard/UserPopOverCard';
@@ -182,12 +183,12 @@ import { rankByIncidentStage } from '../../../discovery/personal-space/InboxPage
 import ChangeRequestChangesById from '../../../PendingChanges/ChangeRequestChanges/ChangeRequestChangesById.component';
 import LifecycleApprovalCard from '../LifecycleApprovalCard/LifecycleApprovalCard';
 import { getLifecycleMove } from '../LifecycleApprovalCard/LifecycleApprovalCard.utils';
+import MembershipApprovalPrompt from '../MembershipApprovalPrompt';
+import MembershipApprovalSummary from '../MembershipApprovalSummary';
 import {
   getTaskTypeMessageKey,
   isRevisionRequest,
 } from '../MetadataCompletionTask/MetadataCompletionTask.utils';
-import ContextNewTabLink from '../../../common/ContextNewTabLink/ContextNewTabLink';
-import MembershipApprovalPrompt from '../MembershipApprovalPrompt';
 import TaskPersonLink, { getTaskPersonPath } from '../TaskPersonLink';
 import TaskReviewVotes from '../TaskReviewVotes/TaskReviewVotes';
 import TaskTabIncidentManagerHeaderNewFromTask from '../TaskTabIncidentManagerHeader/TasktabIncidentManagerHeaderNewFromTask';
@@ -513,34 +514,56 @@ export const TaskTabNew = ({
       ),
     [task, taskFormSchema]
   );
+  const membershipApproval = useMemo(
+    () => getMembershipApprovalChange(task),
+    [task]
+  );
+  const isMembershipApproval = Boolean(membershipApproval);
   // A Data Access Request only needs the "Select Columns" field for
   // column-level access; hide it entirely for FullAccess / Masked so the
   // read-only detail doesn't show an empty "--" row.
+  const payloadComment = readOnlyTaskPayload?.comment;
+  const shouldHideComment = useMemo(
+    () =>
+      isMembershipApproval &&
+      (typeof payloadComment !== 'string' ||
+        payloadComment.trim().length === 0),
+    [isMembershipApproval, payloadComment]
+  );
   const readOnlyFormSchema = useMemo(() => {
     const formSchema = taskFormSchema?.formSchema;
     const uiSchema = taskFormSchema?.uiSchema;
     const shouldHideColumns =
       task.category === TaskCategory.DataAccess &&
       readOnlyTaskPayload?.accessType !== AccessType.ColumnLevel;
+    const hiddenFields = [
+      shouldHideColumns ? 'columns' : undefined,
+      shouldHideComment ? 'comment' : undefined,
+    ];
 
-    if (!shouldHideColumns || !formSchema) {
+    if ((!shouldHideColumns && !shouldHideComment) || !formSchema) {
       return { formSchema, uiSchema };
     }
 
     const properties: Record<string, JsonSchemaObject> = Object.fromEntries(
       Object.entries(
         (formSchema.properties as Record<string, JsonSchemaObject>) ?? {}
-      ).filter(([field]) => field !== 'columns')
+      ).filter(([field]) => !hiddenFields.includes(field))
     );
     const uiOrder = (uiSchema?.['ui:order'] as string[] | undefined)?.filter(
-      (field) => field !== 'columns'
+      (field) => !hiddenFields.includes(field)
     );
 
     return {
       formSchema: { ...formSchema, properties },
       uiSchema: uiOrder ? { ...uiSchema, 'ui:order': uiOrder } : uiSchema,
     };
-  }, [task.category, taskFormSchema, readOnlyTaskPayload?.accessType]);
+  }, [
+    readOnlyTaskPayload?.accessType,
+    shouldHideComment,
+    task.category,
+    taskFormSchema,
+  ]);
   const initialTaskPayload = useMemo(
     () =>
       applyTaskFormSchemaDefaults(
@@ -675,8 +698,16 @@ export const TaskTabNew = ({
     return [taskTypeLabel, taskScope].filter(Boolean).join(' ').trim();
   }, [entityFQN, task, taskColumnLabel, t]);
   const shouldRenderTaskPayload = useMemo(() => {
-    return hasTaskFormFields(taskFormSchema?.formSchema);
-  }, [taskFormSchema?.formSchema]);
+    return hasTaskFormFields(
+      isMembershipApproval
+        ? readOnlyFormSchema.formSchema
+        : taskFormSchema?.formSchema
+    );
+  }, [
+    isMembershipApproval,
+    readOnlyFormSchema.formSchema,
+    taskFormSchema?.formSchema,
+  ]);
 
   const createdByLink = getTaskCreatorLink(task);
 
@@ -740,7 +771,6 @@ export const TaskTabNew = ({
     });
   }, [navigate, task]);
 
-  const membershipApproval = getMembershipApprovalChange(task);
   const membershipTitle = getMembershipApprovalTitle(task, t);
   const taskLinkTitleElement = useMemo(() => {
     if (membershipTitle) {
@@ -1910,6 +1940,10 @@ export const TaskTabNew = ({
   // Memoised: each description is parsed and word-diffed, and the comment editor re-renders this
   // component on every keystroke.
   const proposedChangesSection = useMemo(() => {
+    if (membershipApproval) {
+      return <MembershipApprovalSummary change={membershipApproval} />;
+    }
+
     if (changeRequestId) {
       return (
         <div>
@@ -2020,7 +2054,7 @@ export const TaskTabNew = ({
         </div>
       </div>
     );
-  }, [changeRequestId, proposedChanges, task, t]);
+  }, [changeRequestId, membershipApproval, proposedChanges, task, t]);
 
   const renderFeedbackOrTaskPayload = () => {
     if (isOntologyReviewTask(task) && ReviewPanel) {
