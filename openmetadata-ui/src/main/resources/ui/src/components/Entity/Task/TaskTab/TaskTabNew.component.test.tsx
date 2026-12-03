@@ -463,6 +463,38 @@ jest.mock(
   }
 );
 
+// The edit modal's form (the one with `onChange`) as a plain comment field the
+// tests can type in; the read-only payload details render for real.
+jest.mock('../../../../pages/TasksPage/shared/TaskPayloadSchemaFields', () => {
+  const Actual = jest.requireActual(
+    '../../../../pages/TasksPage/shared/TaskPayloadSchemaFields'
+  ).default;
+
+  return {
+    __esModule: true,
+    default: (props: {
+      payload?: Record<string, unknown>;
+      onChange?: (payload: Record<string, unknown>) => void;
+    }) =>
+      props.onChange ? (
+        <textarea
+          aria-label="comment"
+          data-testid="transition-comment"
+          value={
+            typeof props.payload?.comment === 'string'
+              ? props.payload.comment
+              : ''
+          }
+          onChange={(event) =>
+            props.onChange?.({ ...props.payload, comment: event.target.value })
+          }
+        />
+      ) : (
+        <Actual {...props} />
+      ),
+  };
+});
+
 jest.mock('../../../common/InlineEdit/InlineEdit.component', () => ({
   __esModule: true,
   default: jest.fn().mockImplementation(({ children }) => children),
@@ -1066,6 +1098,230 @@ describe('TaskTabNew Component', () => {
     ).toBeInTheDocument();
   });
 
+  it('diffs a markdown description against its editor HTML re-save word by word', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                description: {
+                  removed: [
+                    'Ordered **deal → segment** for the "Acquisition" deal\'s team.',
+                  ],
+                  added: [
+                    '<p>Ordered <strong>deal → segment</strong> for the &#34;Acquisition&#34; deal&#39;s team. Test change</p>',
+                  ],
+                },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    const diff = screen.getByTestId('proposed-changes-description-diff');
+
+    expect(diff).toHaveTextContent(
+      'Ordered deal → segment for the "Acquisition" deal\'s team. Test change'
+    );
+    expect(diff).not.toHaveTextContent('&#34;');
+    expect(diff).not.toHaveTextContent('**');
+    expect(screen.queryByTestId('diff-removed')).not.toBeInTheDocument();
+    expect(
+      screen
+        .getAllByTestId('diff-added')
+        .map((node) => node.textContent)
+        .join('')
+    ).toBe('Test change');
+  });
+
+  it('keeps a single owner swap as removed and added chips, not a word diff', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                owners: { removed: ['Data Team'], added: ['Data Platform'] },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(
+      screen.queryByTestId('proposed-changes-owners-diff')
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('Data Team')).toHaveClass(
+      'task-proposed-changes-chip--removed'
+    );
+    expect(screen.getByText('Data Platform')).toHaveClass(
+      'task-proposed-changes-chip--added'
+    );
+  });
+
+  it('diffs a display name as plain text without reading it as markdown', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                displayName: { removed: ['Orders'], added: ['# of Orders'] },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(
+      screen.getByTestId('proposed-changes-displayName-diff')
+    ).toHaveTextContent('# of Orders');
+  });
+
+  it('shows a rich-text custom property as readable text, not raw editor HTML', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                'extension.notes': {
+                  removed: ['<p>Reviewed by <strong>finance</strong></p>'],
+                  added: ['<p>Reviewed by the team&#39;s lead</p>'],
+                },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(screen.getByText('Reviewed by finance')).toHaveClass(
+      'task-proposed-changes-chip--removed'
+    );
+    expect(screen.getByText("Reviewed by the team's lead")).toHaveClass(
+      'task-proposed-changes-chip--added'
+    );
+  });
+
+  it('reads a nested column description as rich text', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                'columns.customer_id.description': {
+                  removed: ['Customer **id** of the buyer account'],
+                  added: [
+                    '<p>Customer <strong>id</strong> of the buyer&#39;s main account</p>',
+                  ],
+                },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    const diff = screen.getByTestId(
+      'proposed-changes-columns.customer_id.description-diff'
+    );
+
+    expect(diff).toHaveTextContent("Customer id of the buyer's main account");
+    expect(diff).not.toHaveTextContent('<strong>');
+    expect(screen.queryByTestId('diff-removed')).not.toBeInTheDocument();
+  });
+
+  it('shows a rewritten description as whole removed and added blocks of readable text', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                description: {
+                  removed: [
+                    'The **interest rate** a lender charges on a loan, as an annual percentage.',
+                  ],
+                  added: [
+                    '<p>The annual cost of borrowing on a loan&#39;s outstanding principal.</p>',
+                  ],
+                },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(
+      screen.queryByTestId('proposed-changes-description-diff')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'The interest rate a lender charges on a loan, as an annual percentage.'
+      )
+    ).toHaveClass('task-proposed-changes-chip--removed');
+    expect(
+      screen.getByText(
+        "The annual cost of borrowing on a loan's outstanding principal."
+      )
+    ).toHaveClass('task-proposed-changes-chip--added');
+  });
+
   it('renders schema-driven payload details for custom tasks', async () => {
     const {
       getResolvedTaskFormSchema,
@@ -1236,6 +1492,113 @@ describe('TaskTabNew Component', () => {
       screen.getByTestId('workflow-task-action-primary')
     ).toBeInTheDocument();
     expect(screen.getByTestId('comments-input-field')).toBeInTheDocument();
+  });
+
+  describe('a transition that needs a comment', () => {
+    const transition = (
+      id: string,
+      resolutionType: TaskResolutionType,
+      targetTaskStatus: TaskEntityStatus
+    ) => ({
+      id,
+      label: id,
+      targetStageId: id,
+      targetTaskStatus,
+      resolutionType,
+      requiresComment: true,
+    });
+    const APPROVE = transition(
+      'approve',
+      TaskResolutionType.Approved,
+      TaskEntityStatus.Approved
+    );
+    const REJECT = transition(
+      'reject',
+      TaskResolutionType.Rejected,
+      TaskEntityStatus.Rejected
+    );
+
+    const renderWorkflowTask = async (
+      availableTransitions: Task['availableTransitions']
+    ) => {
+      const { useAuth } = require('../../../../hooks/authHooks');
+      useAuth.mockReturnValue({ isAdminUser: true });
+
+      await act(async () => {
+        render(
+          <TaskTabNew
+            {...mockProps}
+            task={{ ...MOCK_WORKFLOW_TASK, availableTransitions }}
+          />,
+          { wrapper: MemoryRouter }
+        );
+      });
+    };
+
+    const pressOk = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'label.ok' }));
+      });
+
+    it('is not submitted until a comment is written', async () => {
+      const { resolveTask } = require('../../../../rest/tasksAPI');
+      await renderWorkflowTask([REJECT]);
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('workflow-task-action-primary'));
+      });
+      await pressOk();
+
+      expect(resolveTask).not.toHaveBeenCalled();
+      expect(mockShowErrorToast).toHaveBeenCalledWith(
+        'message.field-text-is-required'
+      );
+
+      fireEvent.change(screen.getByTestId('transition-comment'), {
+        target: { value: '<p></p>' },
+      });
+      await pressOk();
+
+      expect(resolveTask).not.toHaveBeenCalled();
+
+      fireEvent.change(screen.getByTestId('transition-comment'), {
+        target: { value: '<p>Not a real change</p>' },
+      });
+      await pressOk();
+
+      await waitFor(() =>
+        expect(resolveTask).toHaveBeenCalledWith(
+          MOCK_WORKFLOW_TASK.id,
+          expect.objectContaining({
+            transitionId: 'reject',
+            resolutionType: TaskResolutionType.Rejected,
+            comment: '<p>Not a real change</p>',
+          })
+        )
+      );
+    });
+
+    // The edit modal's Reject used to resolve straight away, with no comment.
+    it("opens the reject's form from the modal's Reject instead of rejecting", async () => {
+      const { resolveTask } = require('../../../../rest/tasksAPI');
+      await renderWorkflowTask([APPROVE, REJECT]);
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('workflow-task-action-primary'));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'label.reject' }));
+      });
+
+      expect(resolveTask).not.toHaveBeenCalled();
+      expect(
+        screen.queryByRole('button', { name: 'label.reject' })
+      ).not.toBeInTheDocument();
+
+      await pressOk();
+
+      expect(resolveTask).not.toHaveBeenCalled();
+    });
   });
 
   it('leads an assigned incident with Resolve, not its return to New', async () => {

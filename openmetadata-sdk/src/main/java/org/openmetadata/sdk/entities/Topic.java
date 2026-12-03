@@ -67,7 +67,7 @@ public class Topic extends org.openmetadata.schema.entity.data.Topic {
           new com.fasterxml.jackson.databind.ObjectMapper();
       com.fasterxml.jackson.databind.JsonNode patchNode = mapper.readTree(jsonPatch);
       return getClient().topics().patch(id, patchNode);
-    } catch (Exception e) {
+    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
       throw new org.openmetadata.sdk.exceptions.OpenMetadataException(
           "Failed to parse JSON patch: " + e.getMessage(), e);
     }

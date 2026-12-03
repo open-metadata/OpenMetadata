@@ -811,7 +811,7 @@ def test_catalog_reader_uses_sdk_pagination_parent_scope_and_requested_fields():
     def payload(entity, fqn):
         return fake.entities[(entity, fqn)].model_dump(mode="json", exclude_none=True)
 
-    def get(path, data=None):
+    def get(path, data=None, **_kwargs):
         if path == "/services/databaseServices/name/svc":
             assert data is None
             return payload(DatabaseService, "svc")

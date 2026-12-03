@@ -24,6 +24,7 @@ import {
   CursorClick01,
   Plus,
   Settings01,
+  Workflow,
   ZapFast,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
@@ -31,7 +32,6 @@ import classNames from 'classnames';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as WorkflowIcon } from '../../../assets/svg/workflow.svg';
 import FeaturesPlaceholder from '../../../components/common/EmptyPlaceholder/FeaturesPlaceholder';
 import PermissionPlaceholder from '../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
@@ -192,7 +192,7 @@ const WorkflowsPage = () => {
 
         const result = (res.data || []).map((workflow: WorkflowDefinition) => ({
           ...workflow,
-          icon: WorkflowIcon,
+          icon: Workflow,
           key: workflow.fullyQualifiedName || '',
           label: workflow.displayName ?? workflow.name,
         }));

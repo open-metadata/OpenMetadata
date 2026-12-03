@@ -43,7 +43,9 @@ import type { SearchDropdownOption } from '../../components/SearchDropdown/Searc
 import { DEFAULT_DIMENSIONS_DATA } from '../../constants/DataQuality.constants';
 import { DATA_QUALITY_DIMENSION_INDEX_FIELD } from '../../constants/DataQualityDimension.constants';
 import { TEST_CASE_FILTERS } from '../../constants/profiler.constant';
+import { EntityFields } from '../../enums/AdvancedSearch.enum';
 import { DataQualityDimensions } from '../../enums/DataQuality.enum';
+import { EntityType } from '../../enums/entity.enum';
 import { TestCaseType } from '../../enums/TestSuite.enum';
 import type { CreateTestCase } from '../../generated/api/tests/createTestCase';
 import type { Table } from '../../generated/entity/data/table';
@@ -67,6 +69,7 @@ import type {
 } from '../../rest/testAPI';
 import { formatDate } from '../date-time/DateTimeUtils';
 import { CUSTOM_DATE_RANGE_KEY } from '../DatePickerMenuUtils';
+import { getDomainSubtreeClauses } from '../DomainFilterUtils';
 import EntityLink from '../EntityLink';
 import { getColumnNameFromEntityLink } from '../EntityPureUtils';
 import { getEntityFQN } from '../FeedUtilsPure';
@@ -540,6 +543,38 @@ export const buildDataQualityTableFilters = (
 
   return mustFilter;
 };
+
+/**
+ * Explore filter for the Data Assets Coverage "Not covered" segment. The chart
+ * counts coverage from test-case results in the selected time range, which the
+ * table index cannot express, so "no test suite" is the closest table-level match.
+ */
+export const getNotCoveredTablesQueryFilter = (
+  filters?: DataQualityDashboardChartFilters
+) => ({
+  query: {
+    bool: {
+      must: [
+        {
+          bool: {
+            should: [
+              {
+                term: { [EntityFields.ENTITY_TYPE_KEYWORD]: EntityType.TABLE },
+              },
+            ],
+          },
+        },
+        ...buildDataQualityTableFilters(filters),
+        // The chart scopes counts by domain (and its sub-domains) through the
+        // API's domain param, so the domain has to travel as an explicit clause here.
+        ...(filters?.domainFqn
+          ? [{ bool: { should: getDomainSubtreeClauses(filters.domainFqn) } }]
+          : []),
+      ],
+      must_not: [{ exists: { field: 'testSuite.id' } }],
+    },
+  },
+});
 
 const buildDataQualityDimensionFilter = (dimension: string) => {
   // No Dimension is represented by an absent field in the search document,
