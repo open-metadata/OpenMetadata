@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -44,6 +45,7 @@ import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.context.center.MemorySourceLifecycle;
 import org.openmetadata.service.context.center.MemorySourceSharing;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO.OrderBy;
 import org.openmetadata.service.jdbi3.KnowledgeAssetDAOs.ContextFileDAO.FolderCount;
@@ -666,6 +668,22 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
   public ContextFileContent getContentById(String id) {
     UUID contentId = parseUuid(id);
     return contentId == null ? null : contentRepository.getById(contentId);
+  }
+
+  /** Reads the current extracted text for a file the caller has already been allowed to read. */
+  public String getCanonicalText(ContextFile file) {
+    String text = file.getExtractedText();
+    try {
+      final ContextFileContent content = getContentById(file.getHeadContentId());
+      if (content != null
+          && content.getContextFile() != null
+          && file.getId().equals(content.getContextFile().getId())) {
+        text = content.getExtractedText();
+      }
+    } catch (EntityNotFoundException e) {
+      LOG.debug("Context file {} has no current content snapshot", file.getId(), e);
+    }
+    return Objects.toString(text, "");
   }
 
   /**

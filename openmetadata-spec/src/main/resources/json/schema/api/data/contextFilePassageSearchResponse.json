@@ -1,0 +1,57 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/contextFilePassageSearchResponse.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "contextFilePassageSearchResponse",
+  "description": "Ranked matching passages from a Context Center file.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.ContextFilePassageSearchResponse",
+  "properties": {
+    "fileId": {
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "fileName": {
+      "type": "string"
+    },
+    "totalChars": {
+      "description": "Length of the extracted text in UTF-16 code units.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "passages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/passage"
+      }
+    }
+  },
+  "definitions": {
+    "passage": {
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.data.ContextFilePassage",
+      "properties": {
+        "offset": {
+          "description": "Zero-based start in the extracted text, in UTF-16 code units.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "length": {
+          "description": "Length of the passage in UTF-16 code units.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "text": {
+          "type": "string"
+        },
+        "score": {
+          "description": "BM25 relevance within the file.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": ["offset", "length", "text", "score"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["fileId", "fileName", "totalChars", "passages"],
+  "additionalProperties": false
+}

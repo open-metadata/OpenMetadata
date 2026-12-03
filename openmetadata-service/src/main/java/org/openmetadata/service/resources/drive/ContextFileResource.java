@@ -10,6 +10,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
@@ -49,6 +52,8 @@ import java.util.zip.ZipOutputStream;
 import lombok.extern.slf4j.Slf4j;
 import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
 import org.glassfish.jersey.media.multipart.FormDataParam;
+import org.openmetadata.schema.api.data.ContextFilePassageSearchResponse;
+import org.openmetadata.schema.api.data.ContextFileTextResponse;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.api.data.MoveContextFileRequest;
 import org.openmetadata.schema.api.data.RestoreEntity;
@@ -72,6 +77,7 @@ import org.openmetadata.service.attachments.AssetService;
 import org.openmetadata.service.attachments.AssetServiceFactory;
 import org.openmetadata.service.attachments.AzureAssetService;
 import org.openmetadata.service.attachments.S3AssetService;
+import org.openmetadata.service.context.center.ContextFilePassageSearch;
 import org.openmetadata.service.context.center.ContextFileProcessingService;
 import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.exception.BadRequestException;
@@ -312,11 +318,46 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       @PathParam("id") UUID id,
       @QueryParam("fields") String fieldsParam,
       @QueryParam("include") @DefaultValue("non-deleted") Include include) {
-    ContextFile file =
-        getInternal(
-            uriInfo, securityContext, id, ContextFileVisibility.guardFields(fieldsParam), include);
-    ContextFileVisibility.enforceVisibility(file, securityContext);
-    return file;
+    return visibleFile(uriInfo, securityContext, id, fieldsParam, include);
+  }
+
+  @GET
+  @Path("/{id}/passages")
+  @Operation(operationId = "searchDriveFilePassages", summary = "Search a file's extracted text")
+  public ContextFilePassageSearchResponse searchPassages(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @QueryParam("q") @NotBlank String query,
+      @QueryParam("limit") @DefaultValue("5") @Min(1) @Max(10) int limit) {
+    final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
+    final String text = repository.getCanonicalText(file);
+    return new ContextFilePassageSearchResponse()
+        .withFileId(file.getId())
+        .withFileName(file.getName())
+        .withTotalChars(text.length())
+        .withPassages(ContextFilePassageSearch.search(text, query, limit));
+  }
+
+  @GET
+  @Path("/{id}/text")
+  @Operation(operationId = "readDriveFileText", summary = "Read a slice of a file's extracted text")
+  public ContextFileTextResponse readText(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @QueryParam("offset") @DefaultValue("0") @Min(0) int offset,
+      @QueryParam("length") @DefaultValue("4000") @Min(1) @Max(8000) int length) {
+    final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
+    final String text = repository.getCanonicalText(file);
+    final int start = Math.min(offset, text.length());
+    final int end = start + Math.min(length, text.length() - start);
+    return new ContextFileTextResponse()
+        .withFileId(file.getId())
+        .withFileName(file.getName())
+        .withTotalChars(text.length())
+        .withOffset(start)
+        .withText(text.substring(start, end));
   }
 
   @GET
@@ -379,8 +420,14 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
   /** The file, for a caller who may see it; anybody else is refused. */
   private ContextFile visibleFile(
       UriInfo uriInfo, SecurityContext securityContext, UUID id, Include include) {
-    ContextFile file =
-        getInternal(uriInfo, securityContext, id, ContextFileVisibility.guardFields(""), include);
+    return visibleFile(uriInfo, securityContext, id, "", include);
+  }
+
+  private ContextFile visibleFile(
+      UriInfo uriInfo, SecurityContext securityContext, UUID id, String fields, Include include) {
+    final ContextFile file =
+        getInternal(
+            uriInfo, securityContext, id, ContextFileVisibility.guardFields(fields), include);
     ContextFileVisibility.enforceVisibility(file, securityContext);
     return file;
   }

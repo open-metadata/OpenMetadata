@@ -4,8 +4,10 @@ import static jakarta.ws.rs.core.Response.Status.CREATED;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.dropwizard.jackson.Jackson;
@@ -38,6 +40,7 @@ import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import javax.imageio.ImageIO;
+import org.apache.http.client.HttpResponseException;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -53,6 +56,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.schema.api.data.ContextFilePassage;
+import org.openmetadata.schema.api.data.ContextFilePassageSearchResponse;
+import org.openmetadata.schema.api.data.ContextFileTextResponse;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.api.data.CreateFolder;
 import org.openmetadata.schema.api.domains.CreateDomain;
@@ -333,6 +339,64 @@ class DriveFileUploadIT {
               assertTrue(refreshed.getExtractedText().contains(expectedText));
             });
     return fetchFile(fileId);
+  }
+
+  @Test
+  void testPassageSearchAndTextReadUseCanonicalUpload(TestNamespace ns) throws Exception {
+    final String term = "tailcheckpoint";
+    final String text = "Background.\n\n".repeat(16_000) + "The " + term + " is here.";
+    final ContextFile file = uploadText(ns, "passages", text);
+    final ContextFile processed = awaitProcessed(file.getId(), "Background.");
+    assertFalse(processed.getExtractedText().contains(term));
+
+    final RestClient rest = RestClient.admin();
+    final String path = FILE_PATH + "/" + file.getId();
+    final ContextFilePassageSearchResponse matches =
+        rest.get(path + "/passages?q=" + term, ContextFilePassageSearchResponse.class);
+    assertEquals(file.getId(), matches.getFileId());
+    assertEquals(file.getName(), matches.getFileName());
+    assertEquals(text.length(), matches.getTotalChars());
+    assertEquals(1, matches.getPassages().size());
+
+    final ContextFilePassage passage = matches.getPassages().getFirst();
+    final ContextFileTextResponse slice =
+        rest.get(path + "/text?offset=" + passage.getOffset(), ContextFileTextResponse.class);
+    assertEquals(file.getId(), slice.getFileId());
+    assertEquals(file.getName(), slice.getFileName());
+    assertEquals(text.length(), slice.getTotalChars());
+    assertEquals(passage.getOffset(), slice.getOffset());
+    assertEquals(text.substring(passage.getOffset()), slice.getText());
+    assertTrue(slice.getText().startsWith(passage.getText()));
+  }
+
+  @Test
+  void testTextRoutesDenyAccessToPrivateUploadLikeGetById(TestNamespace ns) throws Exception {
+    final RestClient admin = RestClient.admin();
+    final ContextFile uploaded = uploadText(ns, "private-passages", "Private retrieval text.");
+    final ContextFile file = awaitProcessed(uploaded.getId(), "retrieval");
+    final String original = JsonUtils.pojoToJson(file);
+    file.setShareConfig(new MemoryShareConfig().withVisibility(MemoryVisibility.PRIVATE));
+    admin.patch(FILE_PATH, file.getId(), original, file, ContextFile.class);
+
+    final User reader = DriveTestUsers.createUser(ns, "passage-reader");
+    final RestClient other = RestClient.forUser(reader.getEmail(), new String[] {});
+    final String path = FILE_PATH + "/" + file.getId();
+    final int status = getFailureStatus(other, path);
+    assertTrue(status == 403 || status == 404);
+    assertEquals(status, getFailureStatus(other, path + "/passages?q=retrieval"));
+    assertEquals(status, getFailureStatus(other, path + "/text?offset=0"));
+  }
+
+  private ContextFile uploadText(TestNamespace ns, String name, String text) throws IOException {
+    try (Response response =
+        uploadFile(ns.prefix(name) + ".txt", text.getBytes(StandardCharsets.UTF_8), null, null)) {
+      return readCreatedContextFile(response, "Upload failed");
+    }
+  }
+
+  private static int getFailureStatus(RestClient rest, String path) {
+    return assertThrows(HttpResponseException.class, () -> rest.get(path, String.class))
+        .getStatusCode();
   }
 
   private byte[] createPdf(String text) throws IOException {

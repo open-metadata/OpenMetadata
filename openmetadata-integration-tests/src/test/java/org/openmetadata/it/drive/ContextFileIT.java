@@ -25,6 +25,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.context.CreateContextMemory;
+import org.openmetadata.schema.api.data.ContextFilePassageSearchResponse;
+import org.openmetadata.schema.api.data.ContextFileTextResponse;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.api.data.CreateFolder;
 import org.openmetadata.schema.api.data.MoveContextFileRequest;
@@ -73,6 +75,49 @@ class ContextFileIT {
   private ContextFile getFile(RestClient rest, UUID id, String fields)
       throws HttpResponseException {
     return rest.getById(FILE_PATH, id, fields, ContextFile.class);
+  }
+
+  @Test
+  void testPassagesUseLegacyTextWithoutContentSnapshot(TestNamespace ns) throws Exception {
+    final RestClient rest = RestClient.admin();
+    final ContextFile file =
+        createFile(rest, new CreateContextFile().withName(ns.prefix("legacy-text")));
+    final String original = JsonUtils.pojoToJson(file);
+    final String text = "The legacy archive. " + "background ".repeat(500);
+    rest.patch(FILE_PATH, file.getId(), original, file.withExtractedText(text), ContextFile.class);
+
+    final String path = FILE_PATH + "/" + file.getId();
+    final ContextFilePassageSearchResponse matches =
+        rest.get(path + "/passages?q=legacy&limit=1", ContextFilePassageSearchResponse.class);
+    assertEquals(text.length(), matches.getTotalChars());
+    assertEquals(1, matches.getPassages().size());
+    assertTrue(matches.getPassages().getFirst().getText().startsWith("The legacy archive."));
+    final ContextFileTextResponse slice = rest.get(path + "/text", ContextFileTextResponse.class);
+    assertEquals(0, slice.getOffset());
+    assertEquals(text.substring(0, 4000), slice.getText());
+    final ContextFileTextResponse pastEnd =
+        rest.get(path + "/text?offset=" + (text.length() + 1), ContextFileTextResponse.class);
+    assertEquals(text.length(), pastEnd.getOffset());
+    assertEquals("", pastEnd.getText());
+  }
+
+  @Test
+  void testPassageAndTextQueryValidation(TestNamespace ns) throws Exception {
+    final RestClient rest = RestClient.admin();
+    final ContextFile file =
+        createFile(rest, new CreateContextFile().withName(ns.prefix("text-validation")));
+    final String path = FILE_PATH + "/" + file.getId();
+    for (String invalid :
+        List.of(
+            "/passages",
+            "/passages?q=%20",
+            "/passages?q=word&limit=11",
+            "/text?offset=-1",
+            "/text?length=8001")) {
+      final HttpResponseException error =
+          assertThrows(HttpResponseException.class, () -> rest.get(path + invalid, String.class));
+      assertEquals(400, error.getStatusCode(), invalid);
+    }
   }
 
   private Folder createFolder(RestClient rest, CreateFolder request) throws HttpResponseException {

@@ -1239,7 +1239,8 @@
         "openmetadata-service/src/main/resources/json/data/worksheet/**",
         "openmetadata-service/src/main/resources/json/data/driveService/**",
         "openmetadata-spec/src/main/resources/json/schema/attachments/**",
-        "openmetadata-spec/src/main/resources/json/schema/api/attachments/**"
+        "openmetadata-spec/src/main/resources/json/schema/api/attachments/**",
+        "openmetadata-spec/src/main/resources/json/schema/api/data/contextFile*Response.json"
       ],
       "tests": [
         "Directory*IT",
