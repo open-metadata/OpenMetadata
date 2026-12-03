@@ -728,6 +728,69 @@ export const SeveralResults: Story = {
   render: () => <SeveralResultsCard />,
 };
 
+// Callers may pass chips and visuals that link or carry tooltips; inside the
+// card none of them reacts to the pointer. Only View more and the pager do.
+export const CallerContentStaysStatic: Story = {
+  render: () => (
+    <ContextCard family="data">
+      <TableHeader />
+      <ContextCard.Visual>
+        <a href="#linked-badge">
+          <Badge color="blue" size="sm" type="color">
+            Linked badge
+          </Badge>
+        </a>
+      </ContextCard.Visual>
+      <ContextCard.Rows
+        rows={[
+          {
+            kind: 'chips',
+            id: 'tags',
+            label: 'Tags',
+            chips: [
+              {
+                id: 'pii',
+                name: 'PII.Sensitive',
+                node: (
+                  <ClassificationTag
+                    href="#pii"
+                    label="PII.Sensitive"
+                    size="sm"
+                    tooltip="Personally identifiable"
+                  />
+                ),
+              },
+            ],
+          },
+          {
+            kind: 'chips',
+            id: 'domain',
+            label: 'Domain',
+            chips: [
+              {
+                id: 'sales',
+                name: 'Sales',
+                node: <DomainTag href="#sales" label="Sales" size="sm" />,
+              },
+              {
+                id: 'assistants',
+                name: 'Assistants',
+                node: (
+                  <DataProductTag
+                    href="#assistants"
+                    label="Assistants"
+                    size="sm"
+                  />
+                ),
+              },
+            ],
+          },
+        ]}
+      />
+    </ContextCard>
+  ),
+};
+
 // ─── In a hover card ────────────────────────────────────────────────────────
 
 export const WithTrigger: Story = {

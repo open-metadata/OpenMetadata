@@ -590,6 +590,31 @@ describe('ContextCard is static', () => {
     }
   );
 
+  it('turns off the pointer for everything but its own controls', () => {
+    mockClamped(true);
+    render(
+      <ContextCard family="data">
+        <ContextCard.Pager page={1} total={2} onPageChange={vi.fn()} />
+        <ContextCard.Description text="Long text" viewMoreHref="/table/t" />
+      </ContextCard>
+    );
+
+    // Real pointer behaviour is checked in a browser (the app's
+    // EntityPopOverCard browser test); here, the rule and its exemptions.
+    expect(screen.getByTestId('context-card').className).toContain(
+      'tw:[&_*:not([data-card-control])]:pointer-events-none'
+    );
+    expect(
+      Array.from(document.querySelectorAll('[data-card-control]')).map(
+        (control) => control.getAttribute('data-testid')
+      )
+    ).toEqual([
+      'context-card-pager-previous',
+      'context-card-pager-next',
+      'context-card-view-more',
+    ]);
+  });
+
   it('leaves View more and the pager as its only controls', () => {
     mockClamped(true);
     render(

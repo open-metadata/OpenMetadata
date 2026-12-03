@@ -172,6 +172,12 @@ const ContextCardRoot = ({
           // Fixed width, height from content, never scrolls: no max-height and no overflow.
           'tw:box-border tw:flex tw:w-89 tw:flex-col tw:gap-3.5 tw:rounded-3xl tw:bg-surface tw:p-4.5 tw:text-primary tw:shadow-lg',
           'tw:outline-1 tw:-outline-offset-1 tw:outline-secondary',
+          // A static preview: nothing inside reacts to the pointer (no chip,
+          // badge, avatar or caller-supplied node can open a popover, show a
+          // tooltip or navigate), except the card's own controls, which carry
+          // `data-card-control`. The surface itself keeps the pointer, so the
+          // hover card stays open while the pointer is over it.
+          'tw:[&_*:not([data-card-control])]:pointer-events-none',
           COLOR_STYLES[color].wash,
           className
         )}>
@@ -386,6 +392,7 @@ const ContextCardDescription = ({
       </Typography>
       {canViewMore && (
         <Button
+          data-card-control
           color="link-color"
           data-testid="context-card-view-more"
           href={viewMoreHref}
@@ -600,6 +607,7 @@ const ContextCardPager = ({
       </Typography>
       <Box align="center" className="tw:shrink-0 tw:gap-0.5">
         <ButtonUtility
+          data-card-control
           aria-label={t('label.previous')}
           color="tertiary"
           data-testid="context-card-pager-previous"
@@ -617,6 +625,7 @@ const ContextCardPager = ({
           {page} / {total}
         </Typography>
         <ButtonUtility
+          data-card-control
           aria-label={t('label.next')}
           color="tertiary"
           data-testid="context-card-pager-next"

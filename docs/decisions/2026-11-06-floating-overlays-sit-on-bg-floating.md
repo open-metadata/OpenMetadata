@@ -74,12 +74,17 @@ against the card colour, not against `bg-floating`.
   between them). Times are relative under 7 days and a date after that. The constants live in
   `context-card.utils.ts`; `context-card.test.tsx` and `context-card.utils.test.ts` pin each one.
 - **The card is a static preview.** It already sits in a hover card, so nothing inside it opens
-  another overlay or navigates: no tooltips (a cut title, path or pill value ends in an ellipsis;
-  `14.2K`, `--` and "40 min ago" show no exact value on hover), no owner hover card, profile link
-  or `+N` list (`Owner interactive={false}`), and no links on chips. Its only controls are
-  **View more**, shown when the description is clamped and leading to the entity page, and the
-  pager's arrows. The full path and a failed fact's reason stay as screen-reader text.
-  `context-card.test.tsx` ("ContextCard is static") fails if anything else becomes focusable.
+  another overlay or navigates. The card enforces this itself rather than relying on each child:
+  every descendant has `pointer-events: none` except the card's own controls, which carry
+  `data-card-control`: **View more** (shown when the description is clamped; it leads to the entity
+  page) and the pager's arrows. So a chip, badge, avatar or caller-supplied node with a link,
+  tooltip or registered hover card stays inert, whoever renders it, and the pointer falls through to
+  the card surface, which keeps the hover card open. The card's own slots also drop their
+  tooltips (a cut title, path or pill value ends in an ellipsis; `14.2K`, `--` and "40 min ago"
+  show no exact value), and the owner row passes `Owner interactive={false}`, which also takes the
+  owner links out of the tab order. The full path and a failed fact's reason stay as screen-reader
+  text. Text inside the card cannot be selected with the mouse. `context-card.test.tsx` ("ContextCard
+  is static") pins the rule; the app's `EntityPopOverCard.browser.test.tsx` checks it in a browser.
 
 The gradient reads the `--tw-color-utility-*` and `--tw-background-color-surface` variables, the
 ones the colour utilities compile to. The raw `--color-*` theme variables resolve to nothing in
