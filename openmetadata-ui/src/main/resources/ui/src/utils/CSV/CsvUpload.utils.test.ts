@@ -179,6 +179,21 @@ describe('CsvUpload utils', () => {
     expect(repairMojibake('itâ€™s')).toBe('it’s');
     expect(repairMojibake('Größe and Ãx')).toBe('Größe and Ãx');
     expect(repairMojibake('plain text')).toBe('plain text');
+    expect(repairMojibake('â€žZitatâ€œ')).toBe('„Zitat“');
+    expect(repairMojibake('10 â‚¬ at 20 Â°C')).toBe('10 € at 20 °C');
+  });
+
+  it('leaves real text that only looks like UTF-8 bytes alone', () => {
+    // é + no-break space + » and ß + “ are valid UTF-8 sequences when read as Windows-1252 bytes.
+    for (const text of [
+      '« Clé\u00A0»',
+      '„Gruß“',
+      'Café, naïve façade',
+      'Straße\u00A0“Mitte”',
+      'Ångström ±0,5 µm',
+    ]) {
+      expect(repairMojibake(text)).toBe(text);
+    }
   });
 
   it('reports repaired cells as a note', () => {

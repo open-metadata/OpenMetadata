@@ -195,7 +195,8 @@ const CP1252_EXTRA: Record<string, number> = {
   Ÿ: 0x9f,
 };
 const NOT_CP1252 = -1;
-const MOJIBAKE_HINT = /[\u00C2-\u00EF]/;
+// Â, Ã and â: the Windows-1252 reading of the lead bytes C2, C3 and E2.
+const MOJIBAKE_LEAD = /[\u00C2\u00C3\u00E2]/;
 
 const cp1252Byte = (character: string): number => {
   const code = character.codePointAt(0) ?? 0;
@@ -206,24 +207,38 @@ const cp1252Byte = (character: string): number => {
   return CP1252_EXTRA[character] ?? NOT_CP1252;
 };
 
-const isContinuation = (byte: number) => byte >= 0x80 && byte <= 0xbf;
+const isContinuation = (byte: number | undefined) =>
+  byte !== undefined && byte >= 0x80 && byte <= 0xbf;
 
-/** Bytes in a UTF-8 sequence starting with this lead byte, or 0 when it does not start one. */
-const sequenceLength = (lead: number) => {
-  if (lead >= 0xc2 && lead <= 0xdf) {
+const isLatin1Lead = (byte: number | undefined) =>
+  byte === 0xc2 || byte === 0xc3;
+
+const isPunctuationLead = (
+  lead: number | undefined,
+  second: number | undefined
+) => lead === 0xe2 && (second === 0x80 || second === 0x82);
+
+/**
+ * Bytes in the double-encoded sequence starting here, or 0. Only the shapes double encoding leaves
+ * are taken: a Latin-1 letter or sign (C2 or C3, then a continuation byte) and a punctuation mark
+ * or currency sign (E2 80 or E2 82, then a continuation byte). Other runs that happen to be valid
+ * UTF-8, such as "é »" (with a no-break space) or "ß“", are real text.
+ */
+const doubleEncodedLength = (bytes: number[], index: number) => {
+  const [lead, second, third] = bytes.slice(index, index + 3);
+  if (isLatin1Lead(lead) && isContinuation(second)) {
     return 2;
   }
 
-  return lead >= 0xe0 && lead <= 0xef ? 3 : 0;
+  return isPunctuationLead(lead, second) && isContinuation(third) ? 3 : 0;
 };
 
 /**
  * Undoes UTF-8 that was read as Windows-1252 and saved again ("prÃ¤ferenz" for "präferenz"), as
- * happens when a UTF-8 CSV is opened in Excel. Only whole UTF-8 sequences are rewritten, so text
- * that merely contains an "Ã" is left as it is.
+ * happens when a UTF-8 CSV is opened in Excel.
  */
 export const repairMojibake = (value: string): string => {
-  if (!MOJIBAKE_HINT.test(value)) {
+  if (!MOJIBAKE_LEAD.test(value)) {
     return value;
   }
   const characters = Array.from(value);
@@ -232,14 +247,11 @@ export const repairMojibake = (value: string): string => {
   let repaired = '';
   let index = 0;
   while (index < characters.length) {
-    const length = sequenceLength(bytes[index]);
-    const sequence = bytes.slice(index, index + length);
-    const whole =
-      length > 0 &&
-      sequence.length === length &&
-      sequence.slice(1).every(isContinuation);
-    if (whole) {
-      repaired += decoder.decode(new Uint8Array(sequence));
+    const length = doubleEncodedLength(bytes, index);
+    if (length > 0) {
+      repaired += decoder.decode(
+        new Uint8Array(bytes.slice(index, index + length))
+      );
       index += length;
     } else {
       repaired += characters[index];
