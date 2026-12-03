@@ -1,7 +1,8 @@
 # Glossary term properties design
 
-- **Status:** v2 design for review, 2026-11-30. The branch implements v1 (2026-11-12).
-  [Changes in v2](#changes-in-v2) lists what v2 changes.
+- **Status:** v2 design for review, 2026-11-30, with the v4 changes of 2026-12-03. The branch
+  implements v1 (2026-11-12). [Changes in v2](#changes-in-v2) and [Changes in v4](#changes-in-v4)
+  list what changed.
 - **Owner:** Sriharsha Chintalapani
 - **Records:** ADR:2026-11-12-glossary-terms-declare-their-own-properties-and-values and v2 of
   ADR:2026-10-17-glossaries-do-not-own-ontology-models.
@@ -504,6 +505,29 @@ glossary or term.
 | 409 | A name clashes in some term's effective properties, a shape change would break a stored value, or a move would leave values that no property covers. The message names up to 20 terms and gives the total. |
 | 412 | The request sent `If-Match`, and the entity changed since that version (`EntityResource.patchInternal`, `:1346-1356`). |
 
+## CSV properties column
+
+The glossary CSV has a `properties` column after `extension`. Its syntax mirrors `extension`.
+- A cell holds `name:value` pairs separated by `;`. Values of one property are separated by `|`. A
+  reference is written `type:fqn`.
+- A name or value that holds `;`, `|`, a double quote, a line break or an edge space is wrapped in
+  double quotes with each quote doubled.
+- Export writes the term's own values. It resolves each reference id to `type:fqn`, and leaves out
+  a reference whose entity is gone or that the exporting user may not view. An admin is shown all.
+- Import reads an empty cell, or a file without the column, as "keep the stored values". A non-empty
+  cell sets the properties it names and keeps the others. `name:` with no value removes that
+  property's value. Definitions have no column.
+- Each named value is checked as a write is: the property must be effective for the term, the value
+  must fit the datatype, enum, count and size limits, and a reference must name an existing entity
+  of a listed type. A row that fails any check fails alone, with the reason, in a dry run and in the
+  import. A new term missing a required value fails with the property name.
+- A row that changes the values of an existing term needs `EditPropertyValues` on that term, on top
+  of the access every row needs, so an explicit deny holds. The values of a new term need only
+  `Create`, as in a single create.
+- The ids of references the importer may not view stay on the term, as they do for a PUT.
+- `EntityCsv` accepts a file whose header lacks the trailing optional columns and reads the missing
+  cells as empty.
+
 ## Write rules
 
 A glossary property's scope is every term in the glossary. A term property's scope is the declaring
@@ -597,8 +621,9 @@ Strict enforcement has consequences that the owner of a required property must a
   scope that lacks a value, until someone fills the value. That includes bot and ingestion PUTs,
   `GlossaryRdfImporter.persistGlossary`, `OntologyChangeOperationExecutor.upsertTerm`, CSV imports,
   moves, renames, approvals of draft terms, accepted suggestions and every PATCH.
-- CSV has no property columns in v1. A CSV import therefore cannot create a term in the scope of a
-  required property, and it cannot update a term in that scope that lacks a value.
+- A CSV row is checked for required values. A new term in the scope of a required property needs the
+  value in its `properties` cell, and a row for an existing term in that scope that lacks a value
+  fails until its cell supplies it.
 - A governed glossary's approval of a draft term that lacks a required value fails. The approval
   task reports the 400, and the term stays in review until someone fills the value.
 - A move under a parent, or into a glossary, with required properties needs the values first, on
@@ -877,9 +902,9 @@ A new field can get lost in several known ways. Each item closes one.
 - `clearFields` (`:757`) returns the fields only when `fields` names them, on both entities.
 - A field fetcher (`:197`) serves `effectiveProperties` to list endpoints, and `setFields` calls it
   with a one-item list.
-- `GlossaryCsv.createEntity` (`GlossaryRepository.java:309-357`) copies both stored fields from the
-  stored term. A CSV update writes whole rows without the updater (`updateManyEntitiesForImport`,
-  `EntityRepository.java:4622`), so the fields would otherwise be lost. CSV has no column for them.
+- `GlossaryCsv.createEntity` copies both stored fields from the stored term and sets on top the values
+  the `properties` cell names. A CSV update writes whole rows without the updater
+  (`updateManyEntitiesForImport`), so the fields would otherwise be lost. Definitions have no column.
 - The term fields join the `glossaryTerm` entry of `workflowTriggerFields.json` (`:297-307`), and
   the glossary field joins its `glossary` entry (`:294`).
 - `GlossaryTermIndex.getExcludedFields` (`:29`), `GlossaryIndex` and `RdfPropertyMapper` leave out
@@ -925,17 +950,16 @@ two, and `PolicyEvaluator` calls it instead of repeating the prefix test. A deny
 of the four beats an allow from `EditAll` or `All`, as a deny of any operation does today.
 
 **Default roles.** No default role or policy gains `CreateProperty`, `EditProperty` or
-`DeleteProperty`. Admins grant them through policy rules. This design recommends that the Data
-Steward policy gain `EditPropertyValues`, and that the Data Consumer policy does not. That choice is
-open, see [Open questions](#open-questions). If any default role gains an operation, a data migration
-adds it to the stored rule, `DataStewardPolicy-EditRule` (`DataStewardPolicy.json:13`), on MySQL and
-Postgres, because the seed file does not rewrite a stored policy.
+`DeleteProperty`. Admins grant them through policy rules. The Data Steward policy gains
+`EditPropertyValues` on `glossaryTerm` in its own rule, `DataStewardPolicy-EditPropertyValuesRule`
+(v4). The Data Consumer policy gains nothing. The 2.2.0 `postDataMigrationSQLScript.sql` appends
+the rule to a stored policy on MySQL and Postgres, once, because the seed file does not rewrite a
+stored policy.
 - The default organization policy gives an owner every operation on what they own
   (`OrganizationPolicy.json:11-16`). A glossary owner can declare glossary properties, and a term
   owner can declare term properties and set the term's values.
-- Without that migration, the Data Steward policy grants none of the four
-  (`DataStewardPolicy.json:13`). An organization that wants stewards to set values adds a rule that
-  grants `EditPropertyValues`.
+- A steward sets the values of a term and cannot create, edit or delete a property. A deny of
+  `EditPropertyValues` still holds for a steward.
 
 **Removals in scope.** A removal below the declaring term, or across a glossary, needs only the
 operation of the change on the declaring entity. That is `DeleteProperty` for a deleted definition,
@@ -975,8 +999,8 @@ For the Python rule, the schema change ships in a minor release, never in a patc
 ### Stored data and upgrade
 
 - No DDL. Reference values use the existing `custom_property_reference` table.
-- No data migration, unless a default role gains one of the four operations, see
-  [Permissions](#permissions).
+- One data migration: the 2.2.0 script appends `DataStewardPolicy-EditPropertyValuesRule` to the
+  stored Data Steward policy, see [Permissions](#permissions).
 - Stored glossaries and terms have none of the new keys and resolve to no properties.
 - No search mapping change and no reindex, because the search indexes exclude every new field.
 - Version rows gain the new keys only for versions written after an entity gains properties.
@@ -1044,9 +1068,9 @@ DELETE FROM custom_property_reference WHERE columnKey = '#glossaryTermProperty';
 - **Retired fields.** The new fields use new names. `GlossaryModelBoundaryTest` stays unchanged,
   and the 2.1.0 strip matches only the retired keys.
 - **Search and RDF.** Both leave the new fields out.
-- **CSV.** Export columns do not change. Importing an existing term keeps its stored properties. A
-  term created by CSV has none, so a CSV import cannot create a term in the scope of a required
-  property.
+- **CSV.** The glossary CSV has a `properties` column after `extension`, see
+  [CSV properties column](#csv-properties-column). A file without it imports as before and keeps
+  the stored values.
 - **Change events.** A write to the declaring glossary or term records `propertyDefinitions`
   changes matched by name. A term write records each changed value as `propertyValues.<name>`.
   Removals in scope publish nothing for the terms that lose a value.
@@ -1238,7 +1262,7 @@ a property cannot be renamed.
 
 ## Not in v1
 
-- Search on property values, CSV columns, RDF projection and MCP tools for term properties.
+- Search on property values, RDF projection and MCP tools for term properties.
 - Renaming a property.
 - A move that drops values no property covers under the new parent.
 - A `createMany` batch in which a child sets a value for a property that its new parent declares in
@@ -1291,7 +1315,8 @@ stores `["GDPR", "CCPA"]`.
   term from another glossary into `Data Glossary` without the value gets 400 by PATCH and by
   `moveAsync` before the job starts.
 - A CSV import that creates a term in `Data Glossary` while `dataSteward` is required fails for
-  that row, dry run included.
+  that row, dry run included, and names `dataSteward`. A row that carries the value in its
+  `properties` cell succeeds.
 - Hard-deleting the team that `Customer.Phone` references removes its reference row. The next GET
   shows no reference, and the next write of `Customer.Phone` removes the id from `propertyValues`.
 - A caller who may not view the referenced team does not see it in `effectiveProperties` or
@@ -1346,7 +1371,7 @@ Each step ends in a check before the next starts.
 3. Backend scope rules. Rules 2 and 5 to 9 across glossaries and subtrees, both impact endpoints,
    `validateMoveOperation` and the CSV checks. Part 2 of `GlossaryTermPropertiesIT`.
 4. Permissions. The four operations, the `isEditOperation` change, the diff authorization and the
-   removal of `EditGlossaryTermProperties`. The default-policy migration, if the owner grants Data
+   removal of `EditGlossaryTermProperties`. The default-policy migration that grants Data
    Steward `EditPropertyValues`.
 5. Entity references. The reference rows under the marker, resolution, the view filter and the
    write-back rule. Part 3 of `GlossaryTermPropertiesIT`.
@@ -1395,15 +1420,26 @@ in v2.
 8. The checks also run in the `validatePatch` hook, so an approval request fails at submission
    rather than after approval.
 
+## Changes in v4
+
+Review on 2026-12-03 decided these points.
+1. The Data Steward policy gains `EditPropertyValues` on `glossaryTerm`, and a 2.2.0 migration
+   appends the rule to a stored policy.
+2. The glossary CSV gains a `properties` column, and a CSV import enforces required properties from
+   it, see [CSV properties column](#csv-properties-column).
+3. Vote, follower, delete and restore responses show the term as a read shows it. A reference the
+   caller may not view is left out of the values and of their changes.
+4. A term with nothing in scope reads with no `effectiveProperties`, not an empty list.
+
+Known limits, not fixed.
+- Change events, the activity feed and webhooks carry the full values.
+- Reference validation tells a caller whether an id names an entity.
+- A CSV import records no property change in the term's version.
+
 ## Open questions
 
-- Should the Data Steward policy gain `EditPropertyValues` by default? This design recommends it,
-  and recommends against granting it to Data Consumer. Granting it needs a migration of the stored
-  default policy.
 - Should `EditPropertyValues` be evaluated on the declaring glossary or term instead of the term
   whose values change? This design evaluates it on the edited term, so owner and domain conditions
   of that term apply.
-- Should CSV gain property columns before required properties ship? Without them, a CSV import
-  cannot create a term in the scope of a required property.
 - Should a move be able to drop the values that no property covers under the new parent, after a
   confirmation, instead of returning 409?
