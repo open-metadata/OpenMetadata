@@ -469,6 +469,20 @@ const GlossaryV1 = ({
     [glossaryPermission]
   );
 
+  // The new term is created under the open glossary or term, so that is whose permission counts.
+  const { canCreateProperty } = useMemo(
+    () =>
+      getDerivedPermissionFlags(
+        getActiveGlossaryPermission(
+          isGlossaryActive,
+          glossaryPermission,
+          glossaryTermPermission
+        ),
+        selectedData?.deleted
+      ),
+    [isGlossaryActive, glossaryPermission, glossaryTermPermission, selectedData]
+  );
+
   const glossaryContent = useMemo(() => {
     if (!glossaryFlags.hasViewAccess) {
       return (
@@ -561,6 +575,7 @@ const GlossaryV1 = ({
 
       {isEditModalOpen && (
         <GlossaryTermDrawer
+          canCreateProperty={canCreateProperty}
           editMode={editMode}
           glossaryFQN={
             activeGlossaryTerm?.glossary?.fullyQualifiedName ??

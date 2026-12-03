@@ -356,6 +356,20 @@ export const isMissingRequiredValue = (
   entry: Pick<EffectiveGlossaryTermProperty, 'property' | 'values'>
 ): boolean => Boolean(entry.property.required) && entry.values.length === 0;
 
+interface TermWithEffectiveProperties {
+  effectiveProperties?: EffectiveGlossaryTermProperty[];
+  children?: TermWithEffectiveProperties[];
+}
+
+export const hasEffectiveProperties = (
+  terms: TermWithEffectiveProperties[]
+): boolean =>
+  terms.some(
+    (term) =>
+      !isEmpty(term.effectiveProperties) ||
+      hasEffectiveProperties(term.children ?? [])
+  );
+
 export const getPropertyCounts = (
   effectiveProperties: EffectiveGlossaryTermProperty[] = []
 ): GlossaryTermPropertyCounts => {

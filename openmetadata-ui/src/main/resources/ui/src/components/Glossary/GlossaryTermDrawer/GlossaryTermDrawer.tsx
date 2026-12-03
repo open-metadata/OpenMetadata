@@ -55,6 +55,7 @@ const GLOSSARY_TERM_FIELDS = [
 const FORM_QUERY_KEY = 'glossary-term-form';
 
 const GlossaryTermDrawer = ({
+  canCreateProperty,
   editMode,
   glossaryTermFQN,
   glossaryFQN,
@@ -232,6 +233,7 @@ const GlossaryTermDrawer = ({
           <Loader />
         ) : (
           <AddGlossaryTermForm
+            canCreateProperty={canCreateProperty}
             editMode={editMode}
             form={form}
             glossaryTerm={glossaryTerm}

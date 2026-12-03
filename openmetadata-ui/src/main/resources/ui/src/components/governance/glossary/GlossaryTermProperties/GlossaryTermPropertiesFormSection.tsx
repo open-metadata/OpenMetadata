@@ -57,6 +57,8 @@ import GlossaryTermPropertyTypeTile from './GlossaryTermPropertyTypeTile';
 import GlossaryTermPropertyValueInput from './GlossaryTermPropertyValueInput';
 
 interface GlossaryTermPropertiesFormSectionProps {
+  /** With nothing inherited, declaring a property is the only thing the section offers. */
+  canCreateProperty?: boolean;
   form: UseFormReturn<GlossaryTermFormValues>;
   /** What the new term gets from its glossary and ancestors, each with a value to fill. */
   inheritedProperties: InheritedPropertyEntry[];
@@ -65,6 +67,7 @@ interface GlossaryTermPropertiesFormSectionProps {
 }
 
 const GlossaryTermPropertiesFormSection = ({
+  canCreateProperty = false,
   form,
   inheritedProperties,
   parentName,
@@ -116,6 +119,26 @@ const GlossaryTermPropertiesFormSection = ({
     const { [name]: _removed, ...rest } = appliedValues;
     appliedField.onChange(text === '' ? rest : { ...rest, [name]: text });
   };
+
+  const isUnused = inheritedProperties.length === 0 && fields.length === 0;
+
+  const addPropertyButton = (
+    <Button
+      color={isUnused ? 'link-color' : 'secondary'}
+      data-testid="add-property-row"
+      iconLeading={Plus}
+      size="sm"
+      onPress={() => append(newPropertyRow(uuid()))}>
+      {t('label.add-property')}
+    </Button>
+  );
+
+  // A glossary that does not use properties shows nothing here.
+  if (isUnused) {
+    return canCreateProperty ? (
+      <Box justify="start">{addPropertyButton}</Box>
+    ) : null;
+  }
 
   return (
     <Box
@@ -287,14 +310,7 @@ const GlossaryTermPropertiesFormSection = ({
       })}
 
       <Box align="start" direction="col" gap={2}>
-        <Button
-          color="secondary"
-          data-testid="add-property-row"
-          iconLeading={Plus}
-          size="sm"
-          onPress={() => append(newPropertyRow(uuid()))}>
-          {t('label.add-property')}
-        </Button>
+        {addPropertyButton}
         <Typography color="secondary" size="text-xs">
           {t('message.glossary-term-properties-create-note')}
         </Typography>

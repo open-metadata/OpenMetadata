@@ -45,7 +45,13 @@ const inherited = [
 
 const onSubmit = jest.fn();
 
-const Harness = () => {
+const Harness = ({
+  inheritedProperties = inherited,
+  canCreateProperty = false,
+}: {
+  inheritedProperties?: InheritedPropertyEntry[];
+  canCreateProperty?: boolean;
+}) => {
   const form = useForm<GlossaryTermFormValues>({
     defaultValues: GLOSSARY_TERM_FORM_DEFAULTS,
   });
@@ -53,8 +59,9 @@ const Harness = () => {
   return (
     <form noValidate onSubmit={form.handleSubmit(onSubmit)}>
       <GlossaryTermPropertiesFormSection
+        canCreateProperty={canCreateProperty}
         form={form}
-        inheritedProperties={inherited}
+        inheritedProperties={inheritedProperties}
       />
       <button data-testid="submit" type="submit">
         submit
@@ -63,10 +70,42 @@ const Harness = () => {
   );
 };
 
+const renderWithoutProperties = (canCreateProperty: boolean) =>
+  render(
+    <Harness canCreateProperty={canCreateProperty} inheritedProperties={[]} />
+  );
+
 describe('GlossaryTermPropertiesFormSection', () => {
   const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
 
   beforeEach(() => onSubmit.mockClear());
+
+  it('renders nothing without inherited properties when the user cannot create one', () => {
+    renderWithoutProperties(false);
+
+    expect(screen.queryByText(/propert/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('glossary-term-properties-section')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('add-property-row')).not.toBeInTheDocument();
+  });
+
+  it('offers only an add action without inherited properties when the user can create one', async () => {
+    renderWithoutProperties(true);
+
+    expect(screen.getByTestId('add-property-row')).toBeInTheDocument();
+    expect(screen.queryByText('label.property-plural')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('message.glossary-term-properties-create-note')
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('add-property-row'));
+
+    expect(
+      screen.getByTestId('glossary-term-properties-section')
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('property-name-0')).toBeInTheDocument();
+  });
 
   it('lists what the term gets with its source and an empty value field', () => {
     render(<Harness />);

@@ -54,6 +54,7 @@ const ICON_OPTIONS: FormSelectItem[] = [
 ].map((icon) => ({ icon: icon.component, id: icon.name, label: icon.name }));
 
 const AddGlossaryTermForm = ({
+  canCreateProperty,
   editMode,
   form,
   glossaryTerm,
@@ -352,6 +353,7 @@ const AddGlossaryTermForm = ({
 
       {!editMode && (
         <GlossaryTermPropertiesFormSection
+          canCreateProperty={canCreateProperty}
           form={form}
           inheritedProperties={inheritedProperties}
           parentName={parentName}

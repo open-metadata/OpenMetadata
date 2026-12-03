@@ -52,6 +52,8 @@ export interface GlossaryTermFormValues {
 }
 
 export interface AddGlossaryTermFormProps {
+  // Whether the user may declare a property on the parent the term is created under.
+  canCreateProperty?: boolean;
   editMode: boolean;
   form: UseFormReturn<GlossaryTermFormValues>;
   glossaryTerm?: GlossaryTerm;
