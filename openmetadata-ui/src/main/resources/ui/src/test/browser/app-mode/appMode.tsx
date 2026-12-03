@@ -1,0 +1,84 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { http, HttpResponse } from 'msw';
+import AppRouter from '../../../components/AppRouter/AppRouter';
+import { useAppModeStore } from '../../../hooks/useAppMode';
+import { ADMIN_USER } from '../fixtures/user';
+import { EMPTY_LIST, worker } from '../msw';
+import { renderApp } from '../renderWithApp';
+
+const NO_HITS = { hits: { total: { value: 0 }, hits: [] }, aggregations: {} };
+
+/**
+ * What either shell's chrome (sidebar, profile card, search, landing page)
+ * and AuthenticatedApp ask for on every page. Registered at mount, after a
+ * test's own handlers, so a test cannot override these endpoints: `worker.use`
+ * puts the newest handler first.
+ */
+const serveShellChrome = () =>
+  worker.use(
+    http.get('/api/v1/system/version', () =>
+      HttpResponse.json({ version: '1.12.0' })
+    ),
+    http.get('/api/v1/users/name/admin', () => HttpResponse.json(ADMIN_USER)),
+    http.get('/api/v1/tasks/visible', () => HttpResponse.json(EMPTY_LIST)),
+    http.get('/api/v1/tasks/assigned', () => HttpResponse.json(EMPTY_LIST)),
+    http.get('/api/v1/search/query', () => HttpResponse.json(NO_HITS)),
+    http.get('/api/v1/system/search/nlq', () => HttpResponse.json(false)),
+    http.get('/api/v1/metadata/types/customProperties', () =>
+      HttpResponse.json({})
+    ),
+    // The landing page's widgets, all empty.
+    http.get('/api/v1/limits/config', () =>
+      HttpResponse.json({ enable: false })
+    ),
+    http.get('/api/v1/system/settings/lineageSettings', () =>
+      HttpResponse.json({
+        config_type: 'lineageSettings',
+        config_value: {
+          upstreamDepth: 2,
+          downstreamDepth: 2,
+          lineageLayer: 'EntityLineage',
+        },
+      })
+    ),
+    http.get('/api/v1/domains/hierarchy', () => HttpResponse.json(EMPTY_LIST)),
+    http.get('/api/v1/domains/assets/counts', () => HttpResponse.json({})),
+    http.get('/api/v1/dataProducts/assets/counts', () => HttpResponse.json({})),
+    http.get('/api/v1/kpi', () => HttpResponse.json(EMPTY_LIST)),
+    http.get('/api/v1/analytics/dataInsights/system/charts/listChartData', () =>
+      HttpResponse.json({ results: {} })
+    ),
+    // AuthenticatedApp's page-view tracking and feed socket (socket.io polls
+    // over HTTP first); neither is under test.
+    http.put('/api/v1/analytics/web/events/collect', () =>
+      HttpResponse.json({})
+    ),
+    http.get(
+      '/api/v1/push/feed/',
+      () => new HttpResponse(null, { status: 404 })
+    )
+  );
+
+/**
+ * Mounts the signed-in app through the real AppRouter, which picks the AI
+ * shell or the classic one from the stored app mode. Stand-in: in the product
+ * `AuthProvider` resolves and writes the mode at sign-in; here the store is set
+ * directly, so the boot resolver is not under test.
+ */
+export const mountApp = (url: string, mode: string) => {
+  serveShellChrome();
+  useAppModeStore.setState({ currentMode: mode });
+
+  return renderApp(url, ADMIN_USER, { router: <AppRouter /> });
+};

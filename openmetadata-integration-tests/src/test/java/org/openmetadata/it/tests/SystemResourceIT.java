@@ -478,6 +478,73 @@ public class SystemResourceIT {
   }
 
   @Test
+  void test_putAppConfiguration_nonAdminForbidden() throws Exception {
+    String original = getAppConfigurationJson();
+    String update = appConfigurationWith("classic");
+
+    assertEquals(
+        403,
+        statusOf(
+            () ->
+                SdkClients.user1Client()
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.PUT,
+                        "/v1/system/settings",
+                        update,
+                        RequestOptions.builder().build())));
+    assertEquals(MAPPER.readTree(original), MAPPER.readTree(getAppConfigurationJson()));
+  }
+
+  @Test
+  void test_putAppConfiguration_adminWritesTheTenantDefault() throws Exception {
+    String original = getAppConfigurationJson();
+    String current = MAPPER.readTree(original).path("config_value").path("defaultAppMode").asText();
+    String other = "classic".equals(current) ? "ai" : "classic";
+    try {
+      SdkClients.adminClient()
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PUT,
+              "/v1/system/settings",
+              appConfigurationWith(other),
+              RequestOptions.builder().build());
+
+      assertEquals(
+          other,
+          MAPPER
+              .readTree(getAppConfigurationJson())
+              .path("config_value")
+              .path("defaultAppMode")
+              .asText());
+    } finally {
+      SdkClients.adminClient()
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PUT, "/v1/system/settings", original, RequestOptions.builder().build());
+    }
+  }
+
+  private static String getAppConfigurationJson() {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.GET,
+            "/v1/system/settings/" + SettingsType.APP_CONFIGURATION.value(),
+            null,
+            RequestOptions.builder().build());
+  }
+
+  private static String appConfigurationWith(String defaultAppMode) throws Exception {
+    return MAPPER.writeValueAsString(
+        Map.of(
+            "config_type",
+            SettingsType.APP_CONFIGURATION.value(),
+            "config_value",
+            Map.of("defaultAppMode", defaultAppMode)));
+  }
+
+  @Test
   void testGlossaryTagPropagationPreference(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     String settingsPath = "/v1/system/settings/" + SettingsType.GLOSSARY_SETTINGS.value();
