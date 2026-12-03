@@ -18,6 +18,7 @@ import {
 } from '../../../generated/type/glossaryTermProperty';
 import {
   GlossaryTermPropertyRow,
+  GlossaryTermWithProperties,
   InheritedPropertyEntry,
 } from './GlossaryTermProperties.types';
 import {
@@ -635,15 +636,15 @@ describe('patch builders', () => {
   });
 
   it('deletes a definition without touching the values, which the server drops', () => {
-    expect(
-      buildDeletePropertyPatch(
-        {
-          propertyDefinitions: [scope, retention],
-          propertyValues: { retentionDays: ['365'], regulatoryScope: ['GDPR'] },
-        },
-        'retentionDays'
-      )
-    ).toEqual([
+    const term: Pick<
+      GlossaryTermWithProperties,
+      'propertyDefinitions' | 'propertyValues'
+    > = {
+      propertyDefinitions: [scope, retention],
+      propertyValues: { retentionDays: ['365'], regulatoryScope: ['GDPR'] },
+    };
+
+    expect(buildDeletePropertyPatch(term, 'retentionDays')).toEqual([
       {
         op: 'test',
         path: '/propertyDefinitions/1/name',
