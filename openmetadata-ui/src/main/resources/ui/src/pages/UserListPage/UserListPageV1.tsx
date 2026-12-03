@@ -87,7 +87,6 @@ const UserListPageV1 = () => {
 
   const [isLoading, setIsLoading] = useState(false);
   const latestSearchIdRef = useRef(0);
-  const latestListRequestRef = useRef(0);
   const {
     filters: { isDeleted, user: searchValue },
     setFilters,
@@ -119,17 +118,8 @@ const UserListPageV1 = () => {
     [tab]
   );
 
-  /**
-   * Fetches a page of the list. Resolves to its users, or to `undefined` when
-   * the request failed or a newer one superseded it (its response is dropped,
-   * so a late answer never overwrites the list on screen).
-   */
-  const fetchUsersList = async (
-    params: UsersQueryParams
-  ): Promise<User[] | undefined> => {
-    const requestId = ++latestListRequestRef.current;
-    const isLatest = () => requestId === latestListRequestRef.current;
-    let users: User[] | undefined;
+  const fetchUsersList = async (params: UsersQueryParams) => {
+    let users: User[] = [];
     setIsDataLoading(true);
     try {
       const { data, paging: userPaging } = await getUsers({
@@ -142,24 +132,18 @@ const UserListPageV1 = () => {
         limit: pageSize,
         ...params,
       });
-      if (isLatest()) {
-        users = data;
-        setUserList(data);
-        handlePagingChange(userPaging);
-      }
+      users = data;
+      setUserList(data);
+      handlePagingChange(userPaging);
     } catch (error) {
-      if (isLatest()) {
-        showErrorToast(
-          error as AxiosError,
-          t('server.entity-fetch-error', {
-            entity: t('label.user'),
-          })
-        );
-      }
+      showErrorToast(
+        error as AxiosError,
+        t('server.entity-fetch-error', {
+          entity: t('label.user'),
+        })
+      );
     }
-    if (isLatest()) {
-      setIsDataLoading(false);
-    }
+    setIsDataLoading(false);
 
     return users;
   };
@@ -215,12 +199,40 @@ const UserListPageV1 = () => {
   const getSearchedUsers = (value: string, pageNumber: number) => {
     setIsDataLoading(true);
 
-    userQuerySearch(value, pageNumber, isAdminPage, isDeleted).then(
+    return userQuerySearch(value, pageNumber, isAdminPage, isDeleted).then(
       (resUsers) => {
         setUserList(resUsers);
         setIsDataLoading(false);
+
+        return resUsers;
       }
     );
+  };
+
+  const fetchCurrentUsersPage = () => {
+    const { cursorType, cursorValue } = pagingCursor ?? {};
+
+    return fetchUsersList({
+      isAdmin: isAdminPage,
+      include: isDeleted ? Include.Deleted : Include.NonDeleted,
+      ...(cursorType && cursorValue ? { [cursorType]: cursorValue } : {}),
+    });
+  };
+
+  // A delete or restore changes no filter, so no effect refetches the list.
+  const refreshUserList = async () => {
+    const users = searchValue
+      ? await getSearchedUsers(searchValue, currentPage)
+      : await fetchCurrentUsersPage();
+
+    // The action can empty a later page (its only user left the list); going
+    // back to the first page makes the effects refetch a page that has users.
+    if (isEmpty(users) && currentPage > INITIAL_PAGING_VALUE) {
+      handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      });
+    }
   };
 
   const handleUserPageChange = useCallback(
@@ -278,36 +290,6 @@ const UserListPageV1 = () => {
       getSearchedUsers(searchValue, currentPage);
     }
   }, [searchValue, currentPage, isDeleted]);
-
-  const fetchCurrentUsersPage = () => {
-    const { cursorType, cursorValue } = pagingCursor ?? {};
-
-    return fetchUsersList({
-      isAdmin: isAdminPage,
-      include: isDeleted ? Include.Deleted : Include.NonDeleted,
-      ...(cursorType && cursorValue ? { [cursorType]: cursorValue } : {}),
-    });
-  };
-
-  /**
-   * A delete or restore changes no filter, so no effect refetches the list.
-   * With a search, clearing it brings back the list from page 1. Without one,
-   * refetch the page on screen; if that page is now empty (its only user left
-   * the list), go back to the first page.
-   */
-  const refreshUserList = async () => {
-    if (searchValue) {
-      handleSearch('');
-    } else {
-      const users = await fetchCurrentUsersPage();
-      if (users?.length === 0 && currentPage > INITIAL_PAGING_VALUE) {
-        handlePageChange(INITIAL_PAGING_VALUE, {
-          cursorType: null,
-          cursorValue: undefined,
-        });
-      }
-    }
-  };
 
   useEffect(() => {
     if (!searchValue) {

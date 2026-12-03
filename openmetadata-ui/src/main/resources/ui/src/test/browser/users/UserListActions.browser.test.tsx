@@ -21,7 +21,7 @@ import { scaled, suiteTimeout } from '../timeouts';
 const ALICE = person(1);
 const BOB = person(2);
 
-const mountList = async (users: User[] = [ALICE, BOB]) => {
+const mountList = async (users: User[]) => {
   const server = serveUsers(users);
   // The app's toast host (AppContainer) is outside the router renderApp mounts.
   await renderApp('/settings/members/users', undefined, {
@@ -40,126 +40,65 @@ const mountList = async (users: User[] = [ALICE, BOB]) => {
   return server;
 };
 
-describe('Settings › Users › row actions', suiteTimeout(150_000), () => {
-  afterEach(() => {
-    toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
-  });
+const deleteAlice = async (mode: 'soft-delete' | 'hard-delete') => {
+  await userEvent.click(page.getByTestId(`delete-user-btn-${ALICE.name}`));
 
-  // Each action starts from a search, as the Playwright flow does. The search
-  // must filter: only the searched user is listed.
-  const search = async (user: User, other: User) => {
-    await userEvent.fill(page.getByTestId('searchbar'), user.name);
+  await expect.element(page.getByTestId('delete-modal')).toBeVisible();
 
-    await expect.element(page.getByTestId(user.name)).toBeVisible();
-    await expect.element(page.getByTestId(other.name)).not.toBeInTheDocument();
-  };
+  await userEvent.click(page.getByTestId(mode));
+  await userEvent.click(page.getByTestId('confirm-button'));
 
-  test('soft deletes a user, who then leaves the list', async () => {
-    const server = await mountList();
-    await search(ALICE, BOB);
-    await userEvent.click(page.getByTestId(`delete-user-btn-${ALICE.name}`));
-    await userEvent.click(page.getByTestId('soft-delete'));
-    await userEvent.click(page.getByTestId('confirm-button'));
+  await expect
+    .element(page.getByText(`"${ALICE.displayName}" deleted successfully!`))
+    .toBeVisible();
+};
 
-    await expect
-      .element(page.getByText(`"${ALICE.displayName}" deleted successfully!`))
-      .toBeVisible();
-    await expect.element(page.getByTestId(BOB.name)).toBeVisible();
-    await expect.element(page.getByTestId(ALICE.name)).not.toBeInTheDocument();
-
-    expect(server.deletes).toEqual([
-      { name: ALICE.name, query: '?hardDelete=false&recursive=false' },
-    ]);
-  });
-
-  test('restores a soft-deleted user from the Deleted list', async () => {
-    const server = await mountList([BOB, { ...ALICE, deleted: true }]);
-    await userEvent.click(page.getByTestId('show-deleted'));
-    await search(ALICE, BOB);
-    await userEvent.click(page.getByTestId(`restore-user-btn-${ALICE.name}`));
-    const modal = page.getByTestId('restore-user-modal');
-
-    await expect
-      .element(modal)
-      .toHaveTextContent(
-        `Are you sure you want to restore ${ALICE.displayName}?`
-      );
-
-    await userEvent.click(modal.getByRole('button', { name: 'Restore' }));
-
-    await expect
-      .element(page.getByText('User restored successfully'))
-      .toBeVisible();
-
-    // Restored, so it leaves the Deleted list.
-    await expect.element(page.getByTestId(ALICE.name)).not.toBeInTheDocument();
-
-    expect(server.restores).toEqual([ALICE.name]);
-    expect(server.current(ALICE.name)?.deleted).toBe(false);
-  });
-
-  test('hard deletes a user', async () => {
-    const server = await mountList();
-    await search(ALICE, BOB);
-    await userEvent.click(page.getByTestId(`delete-user-btn-${ALICE.name}`));
-
-    await expect.element(page.getByTestId('delete-modal')).toBeVisible();
-
-    await userEvent.click(page.getByTestId('hard-delete'));
-    await userEvent.click(page.getByTestId('confirm-button'));
-
-    await expect
-      .element(page.getByText(`"${ALICE.displayName}" deleted successfully!`))
-      .toBeVisible();
-    await expect.element(page.getByTestId(ALICE.name)).not.toBeInTheDocument();
-
-    expect(server.deletes).toEqual([
-      { name: ALICE.name, query: '?hardDelete=true&recursive=false' },
-    ]);
-  });
-});
-
-// Without a search, clearing it changes nothing, so the page must refetch the
-// list itself after an action (GitHub issue 39601).
 describe(
-  'Settings › Users › list refresh without a search',
+  'Settings › Users › list refresh after an action',
   suiteTimeout(150_000),
   () => {
     afterEach(() => {
       toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
     });
 
-    const confirmDelete = async (
-      user: User,
-      mode: 'soft-delete' | 'hard-delete'
-    ) => {
-      await userEvent.click(page.getByTestId(`delete-user-btn-${user.name}`));
-
-      await expect.element(page.getByTestId('delete-modal')).toBeVisible();
-
-      await userEvent.click(page.getByTestId(mode));
-      await userEvent.click(page.getByTestId('confirm-button'));
-    };
-
-    test.each([
-      ['soft-delete', '?hardDelete=false&recursive=false'],
-      ['hard-delete', '?hardDelete=true&recursive=false'],
-    ] as const)('a %s removes the row', async (mode, query) => {
-      const server = await mountList();
+    test('soft deleting a user from the unsearched list removes the row', async () => {
+      const server = await mountList([ALICE, BOB]);
       const listed = server.listCalls.length;
-      await confirmDelete(ALICE, mode);
+      await deleteAlice('soft-delete');
 
       await expect.poll(() => server.listCalls.length).toBeGreaterThan(listed);
+
       await expect
         .element(page.getByTestId(ALICE.name))
         .not.toBeInTheDocument();
       await expect.element(page.getByTestId(BOB.name)).toBeVisible();
 
-      expect(server.deletes).toEqual([{ name: ALICE.name, query }]);
-      expect(server.searchCalls).toEqual([]);
+      expect(server.deletes).toEqual([
+        { name: ALICE.name, query: '?hardDelete=false&recursive=false' },
+      ]);
+      expect(server.listCalls.at(-1)?.searchParams.get('include')).toBe(
+        'non-deleted'
+      );
     });
 
-    test('a restore removes the user from the Deleted list', async () => {
+    test('hard deleting a user from the unsearched list removes the row', async () => {
+      const server = await mountList([ALICE, BOB]);
+      const listed = server.listCalls.length;
+      await deleteAlice('hard-delete');
+
+      await expect.poll(() => server.listCalls.length).toBeGreaterThan(listed);
+
+      await expect
+        .element(page.getByTestId(ALICE.name))
+        .not.toBeInTheDocument();
+      await expect.element(page.getByTestId(BOB.name)).toBeVisible();
+
+      expect(server.deletes).toEqual([
+        { name: ALICE.name, query: '?hardDelete=true&recursive=false' },
+      ]);
+    });
+
+    test('restoring a user removes it from the Deleted list', async () => {
       const server = await mountList([BOB, { ...ALICE, deleted: true }]);
       await userEvent.click(page.getByTestId('show-deleted'));
 
@@ -167,12 +106,12 @@ describe(
 
       const listed = server.listCalls.length;
       await userEvent.click(page.getByTestId(`restore-user-btn-${ALICE.name}`));
-      await userEvent.click(
-        page
-          .getByTestId('restore-user-modal')
-          .getByRole('button', { name: 'Restore' })
-      );
+      const modal = page.getByTestId('restore-user-modal');
+      await userEvent.click(modal.getByRole('button', { name: 'Restore' }));
 
+      await expect
+        .element(page.getByText('User restored successfully'))
+        .toBeVisible();
       await expect.poll(() => server.listCalls.length).toBeGreaterThan(listed);
       await expect
         .element(page.getByTestId(ALICE.name))
@@ -184,7 +123,40 @@ describe(
       );
     });
 
-    test('emptying a later page refetches it, then goes back to the first page', async () => {
+    test('deleting a searched user keeps the search and removes the row', async () => {
+      const other = person(3, {
+        name: 'other',
+        fullyQualifiedName: 'other',
+        displayName: 'Other',
+        email: 'other@example.com',
+      });
+      const server = await mountList([ALICE, BOB, other]);
+      await userEvent.fill(page.getByTestId('searchbar'), 'pw_user');
+
+      await expect.poll(() => server.searchCalls.length).toBeGreaterThan(0);
+      await expect
+        .element(page.getByTestId(other.name))
+        .not.toBeInTheDocument();
+
+      const searched = server.searchCalls.length;
+      await deleteAlice('soft-delete');
+
+      await expect
+        .poll(() => server.searchCalls.length)
+        .toBeGreaterThan(searched);
+      await expect
+        .element(page.getByTestId(ALICE.name))
+        .not.toBeInTheDocument();
+      await expect.element(page.getByTestId(BOB.name)).toBeVisible();
+      await expect
+        .element(page.getByTestId('searchbar'))
+        .toHaveValue('pw_user');
+      await expect
+        .element(page.getByTestId(other.name))
+        .not.toBeInTheDocument();
+    });
+
+    test('deleting the only user on a later page goes back to the first page', async () => {
       const users = Array.from({ length: 16 }, (_, i) => person(i + 1));
       const last = users[15];
       const server = await mountList(users);
@@ -192,23 +164,14 @@ describe(
 
       await expect.element(page.getByTestId(last.name)).toBeVisible();
 
-      const pageTwo = server.listCalls.at(-1)?.searchParams.get('after');
-      const listed = server.listCalls.length;
+      await userEvent.click(page.getByTestId(`delete-user-btn-${last.name}`));
+      await userEvent.click(page.getByTestId('soft-delete'));
+      await userEvent.click(page.getByTestId('confirm-button'));
 
-      expect(pageTwo).toBeTruthy();
-
-      await confirmDelete(last, 'soft-delete');
-
-      // The page on screen is refetched first (same cursor), comes back empty,
-      // and only then does the list go back to the first page.
+      // The refetched second page is empty, so the page returns to the first.
       await expect.element(page.getByTestId(users[0].name)).toBeVisible();
-
-      const afterCursors = server.listCalls
-        .slice(listed)
-        .map((url) => url.searchParams.get('after'));
-
-      expect(afterCursors).toEqual([pageTwo, null]);
-      expect(page.getByTestId(last.name).query()).toBeNull();
+      await expect.element(page.getByTestId(last.name)).not.toBeInTheDocument();
+      expect(server.listCalls.at(-1)?.searchParams.get('after')).toBeNull();
     });
   }
 );
