@@ -34,6 +34,7 @@ import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.security.client.OpenMetadataJWTClientConfig;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -50,6 +51,23 @@ class ChangeEventMaskingTest {
     // The map is keyed by the lower-cased entity type.
     EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.put(
         Entity.INGESTION_PIPELINE.toLowerCase(Locale.ROOT), IngestionPipeline.class);
+  }
+
+  @Test
+  void aCopyKeepsTheDomainsTheRecursiveFlagAndTheIncrementalChangeDescription() {
+    final UUID domain = UUID.randomUUID();
+    final ChangeDescription incremental = new ChangeDescription().withPreviousVersion(0.1);
+    final ChangeEvent original =
+        userEvent(bot())
+            .withDomains(List.of(domain))
+            .withRecursive(true)
+            .withIncrementalChangeDescription(incremental);
+
+    final ChangeEvent copy = ChangeEventHandler.copyChangeEvent(original);
+
+    assertEquals(List.of(domain), copy.getDomains());
+    assertEquals(true, copy.getRecursive());
+    assertEquals(incremental, copy.getIncrementalChangeDescription());
   }
 
   @Test
