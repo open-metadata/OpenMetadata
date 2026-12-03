@@ -220,11 +220,19 @@ describe('User profile › access token', suiteTimeout(150_000), () => {
       );
       await userEvent.click(page.getByTestId('save-edit'));
 
+      // Read the expected date only once this token is stored; before that
+      // it would format as an empty string and match any date.
+      await expect.poll(() => tokens.created.length).toBe(i + 1);
+
+      const expiryDate = tokens.stored()?.expiryDate;
+
+      expect(expiryDate).toBeDefined();
+
       await expect
         .element(page.getByTestId('token-expiry'))
         .toHaveTextContent(
           `Expires on ${customFormatDateTime(
-            tokens.stored()?.expiryDate,
+            expiryDate,
             `ccc d'th' MMMM, yyyy`
           )}`
         );
