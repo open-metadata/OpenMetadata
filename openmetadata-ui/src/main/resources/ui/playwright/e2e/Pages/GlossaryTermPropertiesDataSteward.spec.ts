@@ -45,6 +45,7 @@ const test = base.extend<{ stewardPage: Page }>({
 
 const TERM_PROPERTY = `Steward${uuid()}`;
 const GLOSSARY_PROPERTY = `Scope${uuid()}`;
+const OWN_PROPERTY = `Own${uuid()}`;
 const VALUE = 'Filled by a data steward';
 
 const visitTerm = async (page: Page, term: GlossaryTerm) => {
@@ -111,6 +112,19 @@ test.describe('Data Steward and glossary term properties', () => {
       ]);
       childTerm.data.parent = parentTerm.responseData.fullyQualifiedName;
       await childTerm.create(apiContext);
+      await childTerm.patch(apiContext, [
+        {
+          op: 'add',
+          path: '/propertyDefinitions',
+          value: [
+            {
+              name: OWN_PROPERTY,
+              displayName: OWN_PROPERTY,
+              datatype: 'string',
+            },
+          ],
+        },
+      ]);
     } finally {
       await afterAction();
     }
@@ -150,35 +164,36 @@ test.describe('Data Steward and glossary term properties', () => {
 
     await expect(stewardPage.getByTestId('add-property-button')).toBeHidden();
     await expect(
-      stewardPage.getByTestId(`delete-property-${TERM_PROPERTY}`)
+      stewardPage.getByTestId(`delete-property-${OWN_PROPERTY}`)
     ).toBeHidden();
 
-    const patchResponse = waitForResponseWithStatus(
-      stewardPage,
-      (response) =>
-        response.url().includes('/api/v1/glossaryTerms/') &&
-        response.request().method() === 'PATCH',
-      200
-    );
-    await stewardPage.getByTestId(`edit-property-${TERM_PROPERTY}`).click();
-    await stewardPage.getByTestId('property-value-input').fill(VALUE);
-    await stewardPage.getByTestId('property-save').click();
-    await patchResponse;
+    const fillValue = async (name: string) => {
+      const patchResponse = waitForResponseWithStatus(
+        stewardPage,
+        (response) =>
+          response.url().includes('/api/v1/glossaryTerms/') &&
+          response.request().method() === 'PATCH',
+        200
+      );
+      await stewardPage.getByTestId(`edit-property-${name}`).click();
+      await stewardPage.getByTestId('property-value-input').fill(VALUE);
+      await stewardPage.getByTestId('property-save').click();
+      await patchResponse;
+      await expect(stewardPage.getByTestId('property-save')).toBeHidden();
+    };
 
-    await expect(stewardPage.getByTestId('property-save')).toBeHidden();
-    await expect(
-      stewardPage.getByTestId(`glossary-term-property-value-${TERM_PROPERTY}`)
-    ).toHaveText(VALUE);
+    await fillValue(OWN_PROPERTY);
+    await fillValue(TERM_PROPERTY);
+    await fillValue(GLOSSARY_PROPERTY);
 
     await stewardPage.reload();
     await waitForAllLoadersToDisappear(stewardPage);
 
-    await expect(
-      stewardPage.getByTestId(`glossary-term-property-value-${TERM_PROPERTY}`)
-    ).toHaveText(VALUE);
-    await expect(
-      stewardPage.getByTestId(`edit-property-${GLOSSARY_PROPERTY}`)
-    ).toBeVisible();
+    for (const name of [OWN_PROPERTY, TERM_PROPERTY, GLOSSARY_PROPERTY]) {
+      await expect(
+        stewardPage.getByTestId(`glossary-term-property-value-${name}`)
+      ).toHaveText(VALUE);
+    }
   });
 
   test('sees the glossary definitions without the control to add one', async ({
