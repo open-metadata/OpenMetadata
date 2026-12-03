@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -118,6 +119,7 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.DatabaseServices;
@@ -5055,6 +5057,90 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     addTestCaseResult(admin, testCase, TestCaseStatus.Failed, null);
     admin.testCases().addFailedRowsSample(testCase.getId().toString(), idSample());
     return testCase;
+  }
+
+  @Test
+  void patchTestCase_denyEditOwnersAndEditTagsAreEnforced(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    TestCase testCase =
+        TestCaseBuilder.create(admin)
+            .name(ns.prefix("deny_patch"))
+            .forTable(createTable(ns))
+            .testDefinition("tableRowCountToEqual")
+            .parameter("value", "100")
+            .create();
+    String id = testCase.getId().toString();
+
+    OpenMetadataClient ownersDenied =
+        clientEditAllButDeniedOnTestCase(ns.shortPrefix("tcdo"), MetadataOperation.EDIT_OWNERS);
+    TestCase withOwner = ownersDenied.testCases().get(id, "owners");
+    withOwner.setOwners(List.of(shared.USER1_REF));
+    assertForbidden(() -> ownersDenied.testCases().update(id, withOwner));
+
+    TestCase withDescription = ownersDenied.testCases().get(id);
+    withDescription.setDescription("edited by a user denied only EditOwners");
+    assertEquals(
+        "edited by a user denied only EditOwners",
+        ownersDenied.testCases().update(id, withDescription).getDescription());
+
+    OpenMetadataClient tagsDenied =
+        clientEditAllButDeniedOnTestCase(ns.shortPrefix("tcdt"), MetadataOperation.EDIT_TAGS);
+    TestCase withTag = tagsDenied.testCases().get(id, "tags");
+    withTag.setTags(List.of(shared.PII_SENSITIVE_TAG_LABEL));
+    assertForbidden(() -> tagsDenied.testCases().update(id, withTag));
+
+    TestCase stored = admin.testCases().get(id, "owners,tags");
+    assertTrue(stored.getOwners() == null || stored.getOwners().isEmpty());
+    assertTrue(stored.getTags() == null || stored.getTags().isEmpty());
+  }
+
+  /** The SDK wraps a refused test case update; the 403 is its cause. */
+  private static void assertForbidden(org.junit.jupiter.api.function.Executable update) {
+    OpenMetadataException error = assertThrows(OpenMetadataException.class, update);
+    assertInstanceOf(ForbiddenException.class, error.getCause(), error.getMessage());
+  }
+
+  /** A client allowed EditAll on tables and test cases, but denied {@code denied} on test cases. */
+  private static OpenMetadataClient clientEditAllButDeniedOnTestCase(
+      String uniquePrefix, MetadataOperation denied) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Rule allow =
+        new Rule()
+            .withName(uniquePrefix + "_allow")
+            .withResources(List.of(Entity.TABLE, Entity.TEST_CASE))
+            .withOperations(List.of(MetadataOperation.VIEW_ALL, MetadataOperation.EDIT_ALL))
+            .withEffect(Rule.Effect.ALLOW);
+    Rule deny =
+        new Rule()
+            .withName(uniquePrefix + "_deny")
+            .withResources(List.of(Entity.TEST_CASE))
+            .withOperations(List.of(denied))
+            .withEffect(Rule.Effect.DENY);
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(uniquePrefix + "_policy")
+                    .withDescription("Allows EditAll but denies one test case operation")
+                    .withRules(List.of(allow, deny)));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(uniquePrefix + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    User user =
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(uniquePrefix + "_user")
+                    .withEmail(uniquePrefix + "_user@test.openmetadata.org")
+                    .withRoles(List.of(role.getId())));
+    return clientFor(user);
   }
 
   private static OpenMetadataClient clientGrantedOnTestCase(

@@ -927,9 +927,9 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
         new OperationContext(Entity.TABLE, MetadataOperation.EDIT_TESTS);
     ResourceContextInterface tableRC = TestCaseResourceContext.builder().id(id).build();
 
-    OperationContext testCaseOpContext =
-        new OperationContext(Entity.TEST_CASE, MetadataOperation.EDIT_ALL);
-    ResourceContextInterface testCaseRC = TestCaseResourceContext.builder().id(id).build();
+    OperationContext testCaseOpContext = new OperationContext(Entity.TEST_CASE, patch);
+    ResourceContextInterface testCaseRC =
+        getResourceContextById(id, ResourceContextInterface.Operation.PATCH);
 
     List<AuthRequest> requests =
         List.of(
