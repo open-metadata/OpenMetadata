@@ -13,6 +13,8 @@
 
 package org.openmetadata.service.resources.services.ingestionpipelines;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,6 +44,9 @@ public final class IngestionPipelineSecrets {
 
   private static final List<String> APPLICATION_CONFIG_FIELDS =
       List.of("appConfig", "appPrivateConfig");
+  static final String APPLICATION_CONFIG_WRITE_REFUSED =
+      "Only a bot can set the appConfig or appPrivateConfig of an application pipeline. Leave both"
+          + " out of the pipeline and edit the app's configuration on the App instead.";
 
   private IngestionPipelineSecrets() {}
 
@@ -136,6 +141,46 @@ public final class IngestionPipelineSecrets {
           .forEach(field -> incoming.put(field, stored.get(field)));
       ingestionPipeline.getSourceConfig().setConfig(incoming);
     }
+  }
+
+  /**
+   * Accepts a write that adds, changes or removes an application pipeline's {@code appConfig} or
+   * {@code appPrivateConfig} only from a bot. {@code storedIngestionPipeline} is null for a create.
+   * Apps update their pipeline through the repository, and people edit an app's configuration on
+   * the App entity. ADR:2026-12-02-application-pipeline-configuration-is-returned-only-to-bots
+   */
+  public static void acceptApplicationConfigOnlyFromBots(
+      Authorizer authorizer,
+      SecurityContext securityContext,
+      IngestionPipeline ingestionPipeline,
+      IngestionPipeline storedIngestionPipeline) {
+    if (authorizer.shouldMaskPasswords(securityContext)
+        && !applicationConfigOf(ingestionPipeline)
+            .equals(applicationConfigOf(storedIngestionPipeline))) {
+      throw new BadRequestException(APPLICATION_CONFIG_WRITE_REFUSED);
+    }
+  }
+
+  /**
+   * An application pipeline's {@code appConfig} and {@code appPrivateConfig}, as JSON. An empty map
+   * counts as left out, since it carries no configuration.
+   */
+  private static Map<String, JsonNode> applicationConfigOf(IngestionPipeline ingestionPipeline) {
+    Map<String, JsonNode> applicationConfig = new LinkedHashMap<>();
+    if (isApplicationPipeline(ingestionPipeline)) {
+      Map<String, Object> config = configOf(ingestionPipeline);
+      APPLICATION_CONFIG_FIELDS.stream()
+          .filter(field -> hasContent(config.get(field)))
+          .forEach(
+              field ->
+                  applicationConfig.put(
+                      field, JsonUtils.readTree(JsonUtils.pojoToJson(config.get(field)))));
+    }
+    return applicationConfig;
+  }
+
+  private static boolean hasContent(Object value) {
+    return value != null && !(value instanceof Map<?, ?> map && map.isEmpty());
   }
 
   private static boolean isApplicationPipeline(IngestionPipeline ingestionPipeline) {

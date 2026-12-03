@@ -145,6 +145,7 @@ public class IngestionPipelineResource
   private IngestionLogStreamFactory logStreamFactory;
   static final String FIELDS = "owners,followers";
   private static final String SOURCE_CONFIG_FIELD = "sourceConfig";
+  private static final String PIPELINE_TYPE_FIELD = "pipelineType";
   private static final String NO_LOG_BACKEND =
       "No log backend is configured on this deployment, so ingestion logs cannot be streamed.";
   private static final String LOG_STREAM_FIELDS = "pipelineStatuses,ingestionRunner";
@@ -652,6 +653,8 @@ public class IngestionPipelineResource
     IngestionPipeline ingestionPipeline =
         mapper.createToEntity(create, securityContext.getUserPrincipal().getName());
     EntityMaskerFactory.getEntityMasker().requireNoEncryptedSecrets(ingestionPipeline);
+    IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
+        authorizer, securityContext, ingestionPipeline, null);
     Response response = create(uriInfo, securityContext, ingestionPipeline);
     validateProfileSample(ingestionPipeline);
     decryptOrNullify(securityContext, (IngestionPipeline) response.getEntity(), false);
@@ -1585,6 +1588,8 @@ public class IngestionPipelineResource
     }
     IngestionPipelineSecrets.keepStoredApplicationConfig(
         ingestionPipeline, originalIngestionPipeline);
+    IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
+        authorizer, securityContext, ingestionPipeline, originalIngestionPipeline);
     EntityMaskerFactory.getEntityMasker()
         .unmaskIngestionPipeline(ingestionPipeline, originalIngestionPipeline);
   }
@@ -1597,12 +1602,12 @@ public class IngestionPipelineResource
       JsonPatch patch,
       ChangeSource changeSource,
       String ifMatchHeader) {
-    if (mayRetargetSecrets(securityContext, patch)) {
+    if (needsSourceConfigCheck(securityContext, patch)) {
       authorizer.authorize(
           securityContext,
           new OperationContext(entityType, patch),
           getResourceContextById(id, ResourceContextInterface.Operation.PATCH));
-      requireSecretsReenteredOnRetarget(repository.find(id, Include.NON_DELETED), patch);
+      requireAcceptedPatch(securityContext, repository.find(id, Include.NON_DELETED), patch);
     }
     return super.patchInternal(uriInfo, securityContext, id, patch, changeSource, ifMatchHeader);
   }
@@ -1615,33 +1620,48 @@ public class IngestionPipelineResource
       JsonPatch patch,
       ChangeSource changeSource,
       String ifMatchHeader) {
-    if (mayRetargetSecrets(securityContext, patch)) {
+    if (needsSourceConfigCheck(securityContext, patch)) {
       authorizer.authorize(
           securityContext,
           new OperationContext(entityType, patch),
           getResourceContextByName(fqn, ResourceContextInterface.Operation.PATCH));
-      requireSecretsReenteredOnRetarget(repository.findByName(fqn, Include.NON_DELETED), patch);
+      requireAcceptedPatch(securityContext, repository.findByName(fqn, Include.NON_DELETED), patch);
     }
     return super.patchInternal(uriInfo, securityContext, fqn, patch, changeSource, ifMatchHeader);
   }
 
-  /** Only a patch that can rewrite the source config can carry a stored secret elsewhere. */
-  private static boolean mayRetargetSecrets(SecurityContext securityContext, JsonPatch patch) {
+  /**
+   * Only a patch from a caller other than a bot that can rewrite the source config or the pipeline
+   * type can carry a stored secret elsewhere or change an app's configuration.
+   */
+  private boolean needsSourceConfigCheck(SecurityContext securityContext, JsonPatch patch) {
+    Set<String> patchedFields = JsonUtils.extractPatchedFields(patch);
     return (JsonPatchUtils.replacesWholeDocument(patch)
-            || JsonUtils.extractPatchedFields(patch).contains(SOURCE_CONFIG_FIELD)
+            || patchedFields.contains(SOURCE_CONFIG_FIELD)
+            || patchedFields.contains(PIPELINE_TYPE_FIELD)
             || JsonPatchUtils.readsFrom(patch, "/" + SOURCE_CONFIG_FIELD))
-        && !ConnectionSecretsGuard.readsStoredSecrets(securityContext);
+        && authorizer.shouldMaskPasswords(securityContext);
   }
 
-  private void requireSecretsReenteredOnRetarget(IngestionPipeline original, JsonPatch patch) {
+  private void requireAcceptedPatch(
+      SecurityContext securityContext, IngestionPipeline original, JsonPatch patch) {
+    IngestionPipeline patched = JsonUtils.applyPatch(original, patch, IngestionPipeline.class);
+    IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
+        authorizer, securityContext, patched, original);
+    if (!ConnectionSecretsGuard.readsStoredSecrets(securityContext)) {
+      requireSecretsReenteredOnRetarget(original, patched, patch);
+    }
+  }
+
+  private static void requireSecretsReenteredOnRetarget(
+      IngestionPipeline original, IngestionPipeline patched, JsonPatch patch) {
     // The caller reads the source's secrets masked; a copy or move out of it would place a stored
     // one where it is served as stored.
     if (JsonPatchUtils.readsFrom(patch, "/" + SOURCE_CONFIG_FIELD)) {
       throw new BadRequestException(
           "A patch cannot copy or move a value out of the source config.");
     }
-    ConnectionSecretsGuard.requireSecretsReenteredOnRetarget(
-        JsonUtils.applyPatch(original, patch, IngestionPipeline.class), original);
+    ConnectionSecretsGuard.requireSecretsReenteredOnRetarget(patched, original);
   }
 
   private PipelineServiceClientResponse deployPipelineInternal(

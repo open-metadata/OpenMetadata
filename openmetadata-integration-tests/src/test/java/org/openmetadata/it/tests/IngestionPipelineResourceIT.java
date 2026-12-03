@@ -33,6 +33,7 @@ import org.joda.time.DateTime;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -3222,8 +3223,79 @@ public class IngestionPipelineResourceIT
     assertEquals(PUT_BACK_DESCRIPTION, readMasked(pipeline.getId()).getDescription());
   }
 
+  /**
+   * Only a bot sets an application pipeline's {@code appConfig} or {@code appPrivateConfig}: a
+   * create, PUT or PATCH from anyone else that adds, changes or removes either one is refused, and
+   * the stored configuration stays as it was.
+   */
+  @Test
+  void test_applicationConfigIsAcceptedOnlyFromBots(TestNamespace ns) {
+    String secret = "exporter-key-" + ns.uniqueShortId();
+    String privateSecret = "exporter-private-" + ns.uniqueShortId();
+    IngestionPipeline pipeline = createExporterShapedPipeline(ns, secret, privateSecret);
+    UUID id = pipeline.getId();
+    String host = "/sourceConfig/config/appConfig/connectionConfig/hostPort";
+
+    assertApplicationConfigRefused(
+        () ->
+            SdkClients.adminClient()
+                .ingestionPipelines()
+                .create(exporterShapedRequest(ns, "exporterByAdmin", secret, privateSecret)));
+    assertApplicationConfigRefused(
+        () ->
+            putBackAsRead(
+                id,
+                new SourceConfig()
+                    .withConfig(
+                        new ApplicationPipeline()
+                            .withAppConfig(Map.of("type", "MetadataExporter")))));
+    assertApplicationConfigRefused(
+        () ->
+            SdkClients.adminClient()
+                .ingestionPipelines()
+                .patch(id, patchOp("add", host, "elsewhere:1")));
+    assertApplicationConfigRefused(
+        () ->
+            SdkClients.adminClient()
+                .ingestionPipelines()
+                .patch(id, patchOp("remove", "/sourceConfig/config/appPrivateConfig", null)));
+
+    String botSecret = "exporter-private-bot-" + ns.uniqueShortId();
+    SdkClients.ingestionBotClient()
+        .ingestionPipelines()
+        .patch(id, replace("/sourceConfig/config/appPrivateConfig/token", botSecret));
+    String asBot = botPipelineJson(id);
+    assertTrue(asBot.contains(secret) && asBot.contains(botSecret), asBot);
+    assertFalse(asBot.contains("elsewhere:1"), asBot);
+  }
+
+  private static void assertApplicationConfigRefused(Executable write) {
+    OpenMetadataException refused = assertThrows(OpenMetadataException.class, write);
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+    assertTrue(
+        refused.getMessage().contains("Only a bot can set the appConfig or appPrivateConfig"),
+        refused.getMessage());
+  }
+
+  private static ArrayNode patchOp(String op, String path, Object value) {
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    ObjectNode operation = patch.addObject().put("op", op).put("path", path);
+    if (value != null) {
+      operation.set("value", JsonUtils.valueToTree(value));
+    }
+    return patch;
+  }
+
+  /** Created by the ingestion bot, as only a bot sets an application pipeline's configuration. */
   private IngestionPipeline createExporterShapedPipeline(
       TestNamespace ns, String secret, String privateSecret) {
+    return SdkClients.ingestionBotClient()
+        .ingestionPipelines()
+        .create(exporterShapedRequest(ns, "exporterShaped", secret, privateSecret));
+  }
+
+  private static CreateIngestionPipeline exporterShapedRequest(
+      TestNamespace ns, String name, String secret, String privateSecret) {
     Map<String, Object> connection =
         Map.of(
             "type",
@@ -3232,19 +3304,18 @@ public class IngestionPipelineResourceIT
             Map.of("gcpConfig", Map.of("type", "service_account", "privateKey", secret)));
     Map<String, Object> appConfig =
         Map.of("type", "MetadataExporter", "connectionConfig", connection);
-    return createEntity(
-        new CreateIngestionPipeline()
-            .withName(ns.prefix("exporterShaped"))
-            .withDescription("First version")
-            .withPipelineType(PipelineType.APPLICATION)
-            .withService(DatabaseServiceTestFactory.createPostgres(ns).getEntityReference())
-            .withSourceConfig(
-                new SourceConfig()
-                    .withConfig(
-                        new ApplicationPipeline()
-                            .withAppConfig(appConfig)
-                            .withAppPrivateConfig(Map.of("token", privateSecret))))
-            .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE)));
+    return new CreateIngestionPipeline()
+        .withName(ns.prefix(name))
+        .withDescription("First version")
+        .withPipelineType(PipelineType.APPLICATION)
+        .withService(DatabaseServiceTestFactory.createPostgres(ns).getEntityReference())
+        .withSourceConfig(
+            new SourceConfig()
+                .withConfig(
+                    new ApplicationPipeline()
+                        .withAppConfig(appConfig)
+                        .withAppPrivateConfig(Map.of("token", privateSecret))))
+        .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
   }
 
   private static List<String> applicationPipelineReads(

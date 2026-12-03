@@ -6,7 +6,9 @@
 - **Guard:** `IngestionPipelineSecretsTest`, `McpResponseUtilsTest#readsLeaveOutApplicationPipelineConfig`,
   `IngestionPipelineResourceIT#test_applicationConfigIsReturnedOnlyToBots`,
   `IngestionPipelineResourceIT#test_writeResponsesLeaveOutApplicationConfig`,
-  `IngestionPipelineResourceIT#test_putOfAnApplicationPipelineReadWithoutItsConfigKeepsIt`
+  `IngestionPipelineResourceIT#test_putOfAnApplicationPipelineReadWithoutItsConfigKeepsIt`,
+  `IngestionPipelineResourceIT#test_applicationConfigIsAcceptedOnlyFromBots`,
+  `ApplicationWorkflowConfigTest`
 - **Related:** ADR:2026-10-26-service-connection-visibility-follows-edit-permission,
   ADR:2026-10-20-mcp-responses-mask-stored-credentials
 
@@ -33,16 +35,30 @@ pipeline reads them with its bot, and people read and edit an app's configuratio
 - MCP responses leave out both maps for every caller, as they mask the rest of the source config.
 - Deploy, run and the other paths that hand the pipeline to the pipeline service client keep both
   maps.
+- Only a bot sets `appConfig` or `appPrivateConfig` through REST. A create, PUT or PATCH from
+  any other caller, an administrator included, that adds, changes or removes either map of an
+  application pipeline is refused with 400
+  (`IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots`). This covers a change of `pipelineType` to or from `application` that would carry a map over,
+  and an edit of one value inside a map. An empty map counts as left out.
 - A PUT of an application pipeline that leaves out `appConfig` or `appPrivateConfig` keeps the
   stored value, so a pipeline read without them and sent back unchanged keeps its app's
-  configuration. A PUT that carries either one replaces it. A PATCH applies to the stored
-  pipeline, so it keeps both maps unless it replaces them.
+  configuration. A PATCH applies to the stored pipeline, so one that does not touch the maps keeps
+  them. A bot's PUT that carries either map replaces it.
+- What a runner receives for an application carries `appConfig` and `appPrivateConfig` with every
+  Fernet-encrypted value decrypted, as the runner holds no key: `ApplicationWorkflowConfig`
+  decrypts a copy when it builds the app's workflow config, which `K8sPipelineClient` uses. The
+  stored pipeline keeps its encrypted values. A server with no Fernet key hands the values on as
+  stored.
 - Responses for typed source config are unchanged.
 
 ## Consequences
 
-- Clients read an app's configuration from the App entity. A client that reads it from the
-  pipeline must do so with a bot token.
+- Clients read and edit an app's configuration on the App entity. A client that reads or sets it
+  on the pipeline must do so with a bot token.
 - A PUT cannot clear `appConfig` or `appPrivateConfig` by leaving it out. Apps update their
-  pipeline through the repository, not through REST, so this does not limit them.
+  pipeline through the repository, not through REST, so neither rule limits them.
+- A test or script that creates an application pipeline with an app configuration through REST
+  uses a bot token.
+- An app may store values of its configuration Fernet-encrypted in its pipeline and still run on
+  `K8sPipelineClient`.
 - A run's status (`pipelineStatus.config`) is written by the runner; this record does not cover it.

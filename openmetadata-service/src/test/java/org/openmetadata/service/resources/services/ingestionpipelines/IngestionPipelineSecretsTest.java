@@ -16,6 +16,7 @@ package org.openmetadata.service.resources.services.ingestionpipelines;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
@@ -23,6 +24,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.List;
@@ -260,5 +262,79 @@ class IngestionPipelineSecretsTest {
     assertEquals(Map.of("p", "stored"), config(omitted).getAppPrivateConfig());
     assertEquals(Map.of("a", "new"), config(replaced).getAppConfig());
     assertEquals(Map.of("p", "stored"), config(replaced).getAppPrivateConfig());
+  }
+
+  @Test
+  void aPersonCannotAddChangeOrRemoveTheApplicationConfig() {
+    Authorizer authorizer = mock(Authorizer.class);
+    SecurityContext person = mock(SecurityContext.class);
+    when(authorizer.shouldMaskPasswords(person)).thenReturn(true);
+    IngestionPipeline stored =
+        applicationPipeline(Map.of("host", "a", "key", "k"), Map.of("p", "stored"));
+    List<IngestionPipeline> refusedUpdates =
+        List.of(
+            applicationPipeline(Map.of("host", "b", "key", "k"), Map.of("p", "stored")),
+            applicationPipeline(Map.of("host", "a", "key", "k"), null),
+            applicationPipeline(Map.of("host", "a", "key", "k"), Map.of()),
+            storedPipeline()
+                .withSourceConfig(
+                    new SourceConfig()
+                        .withConfig(
+                            Map.of(
+                                "appConfig", Map.of("host", "a", "key", "k"),
+                                "appPrivateConfig", Map.of("p", "stored")))));
+
+    for (IngestionPipeline update : refusedUpdates) {
+      assertRefused(authorizer, person, update, stored);
+    }
+    assertRefused(authorizer, person, applicationPipeline(Map.of("type", "Exporter"), null), null);
+  }
+
+  @Test
+  void aPersonCanWriteAnApplicationPipelineThatKeepsItsConfig() {
+    Authorizer authorizer = mock(Authorizer.class);
+    SecurityContext person = mock(SecurityContext.class);
+    when(authorizer.shouldMaskPasswords(person)).thenReturn(true);
+    IngestionPipeline stored =
+        applicationPipeline(Map.of("host", "a", "key", "k"), Map.of("p", "stored"));
+    IngestionPipeline reordered =
+        applicationPipeline(Map.of("key", "k", "host", "a"), Map.of("p", "stored"));
+    IngestionPipeline omitted = applicationPipeline(null, null);
+    IngestionPipelineSecrets.keepStoredApplicationConfig(omitted, stored);
+
+    for (IngestionPipeline update : List.of(reordered, omitted)) {
+      IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
+          authorizer, person, update, stored);
+    }
+    IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
+        authorizer, person, applicationPipeline(Map.of(), null), null);
+    IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
+        authorizer, person, storedPipeline(), storedPipeline());
+  }
+
+  @Test
+  void aBotCanSetTheApplicationConfig() {
+    Authorizer authorizer = mock(Authorizer.class);
+    SecurityContext bot = mock(SecurityContext.class);
+    IngestionPipeline stored = applicationPipeline(Map.of("host", "a"), Map.of("p", "stored"));
+
+    IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
+        authorizer, bot, applicationPipeline(Map.of("host", "b"), null), stored);
+    IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
+        authorizer, bot, applicationPipeline(Map.of("host", "b"), Map.of("p", "new")), null);
+  }
+
+  private static void assertRefused(
+      Authorizer authorizer,
+      SecurityContext securityContext,
+      IngestionPipeline update,
+      IngestionPipeline stored) {
+    BadRequestException refused =
+        assertThrows(
+            BadRequestException.class,
+            () ->
+                IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
+                    authorizer, securityContext, update, stored));
+    assertEquals(IngestionPipelineSecrets.APPLICATION_CONFIG_WRITE_REFUSED, refused.getMessage());
   }
 }
