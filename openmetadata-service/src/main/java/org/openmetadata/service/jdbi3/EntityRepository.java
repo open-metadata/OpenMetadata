@@ -4706,7 +4706,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   protected <R> R executeMutationWrite(
       MutationRead<T> read, T updated, boolean importMode, Supplier<R> work) {
-    return work.get();
+    return importMode ? work.get() : executeEntityWrite(List.of(read.entity()), work);
   }
 
   protected final boolean movesOwnDomains(T original, List<EntityReference> written) {
