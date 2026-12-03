@@ -15,15 +15,13 @@ Connection secrets utils
 
 from functools import wraps
 
-from metadata.ingestion.models.custom_pydantic import SECRET, CustomSecretStr
+from metadata.ingestion.models.custom_pydantic import SECRET, _CustomSecretStr
 
 
-# Annotated CustomSecretStr does not like the get_secret_value()
-# pylint: disable=no-member
 def resolve_option(value: str) -> str:
     """Connection options and arguments are not secrets by schema: only a `secret:` reference is
     resolved, and so masked in the logs. A plain value such as `sslmode=require` is kept as is."""
-    return CustomSecretStr(value).get_secret_value() if value.startswith(SECRET) else value
+    return _CustomSecretStr(value).get_secret_value() if value.startswith(SECRET) else value
 
 
 def update_connection_opts_args(connection):
