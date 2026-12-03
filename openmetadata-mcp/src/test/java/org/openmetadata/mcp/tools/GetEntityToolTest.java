@@ -952,6 +952,19 @@ class GetEntityToolTest {
   }
 
   @Test
+  void sourceLifeCycleIsReturned() {
+    Map<String, Object> entity = new HashMap<>();
+    entity.put("lifeCycle", Map.of("updated", Map.of("timestamp", 1763489941262L)));
+
+    Map<String, Object> cleaned = GetEntityTool.cleanEntityResponse(entity);
+
+    assertThat(cleaned.get("lifeCycle"))
+        .isEqualTo(
+            Map.of(
+                "updated", Map.of("timestamp", 1763489941262L, "utc", "2025-11-18T18:19:01.262Z")));
+  }
+
+  @Test
   void entityDescriptionIsNeverTruncated() {
     Map<String, Object> entity = new HashMap<>();
     String longDescription = "d".repeat(5_000);
