@@ -99,6 +99,8 @@ public class TestCaseResolutionStatusResource
   public static final String COLLECTION_PATH = "/v1/dataQuality/testCases/testCaseIncidentStatus";
   private static final int MAX_BULK_CREATE_SIZE = 100;
   private static final String MAX_BULK_CREATE_SIZE_TEXT = "100";
+  // Matches no domain, so a domain-only caller with no domain keeps only domainless test cases.
+  private static final String NO_DOMAIN_ID = "00000000-0000-0000-0000-000000000000";
   private final TestCaseResolutionStatusMapper mapper = new TestCaseResolutionStatusMapper();
   private final TestCaseRowAuthorization incidentRows;
 
@@ -454,8 +456,29 @@ public class TestCaseResolutionStatusResource
       filter.addQueryParam("incidentEndTs", String.valueOf(endTs));
     }
     filter.addQueryParam("incidentGroupKey", group);
+    filter.addQueryParam(
+        ListFilter.INCIDENT_ACCESS_DOMAIN_ID,
+        domainOnlyScopeIds(getSubjectContext(securityContext)));
     return repository.listIncidentGroups(
         groupByDimension, filter, sortField, sortType, limit, cursorForPage(page, limit, offset));
+  }
+
+  /**
+   * The domain and sub-domain ids a domain-only caller may read incidents of, or null for anyone
+   * else. A caller with no domain gets an id no domain has, which leaves only domainless test cases.
+   */
+  private static String domainOnlyScopeIds(SubjectContext subjectContext) {
+    String ids = null;
+    if (!subjectContext.isAdmin()
+        && !subjectContext.isBot()
+        && subjectContext.hasDomainOnlyAccessRole()) {
+      String scope =
+          listOrEmpty(subjectContext.getUserDomains()).stream()
+              .map(EntityUtil::domainAndSubDomainIds)
+              .collect(Collectors.joining(","));
+      ids = nullOrEmpty(scope) ? NO_DOMAIN_ID : scope;
+    }
+    return ids;
   }
 
   @GET

@@ -35,6 +35,9 @@ import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 public class ListFilter extends Filter<ListFilter> {
+  /** The caller's domain-only scope for the incident groups, as domain and sub-domain ids. */
+  public static final String INCIDENT_ACCESS_DOMAIN_ID = "incidentAccessDomainId";
+
   /** The severity filter value for incidents with no severity. */
   public static final String NO_INCIDENT_SEVERITY = "none";
 
@@ -138,6 +141,7 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getIncidentSeverityCondition());
     conditions.add(getIncidentListSeverityCondition());
     conditions.add(getIncidentDomainCondition());
+    conditions.add(getIncidentAccessDomainCondition());
     conditions.add(getIncidentListDomainCondition());
     conditions.add(getIncidentDateRangeCondition());
     conditions.add(getDirectoryCondition(tableName));
@@ -998,6 +1002,24 @@ public class ListFilter extends Filter<ListFilter> {
     return nullOrEmpty(queryParams.get("incidentDomainId"))
         ? ""
         : testCaseInDomainCondition("tc", "incidentDomainId");
+  }
+
+  // The domain-only role's scope for the incident groups, which count rows no per-row check can
+  // drop: test cases in the caller's domains or their sub-domains, or with no domain at any level,
+  // as hasDomain() allows on the item endpoint.
+  private String getIncidentAccessDomainCondition() {
+    String condition = "";
+    if (!nullOrEmpty(queryParams.get(INCIDENT_ACCESS_DOMAIN_ID))) {
+      String anyDomain =
+          testCaseDomainLevels("tc").stream()
+              .map(level -> level.apply(""))
+              .collect(Collectors.joining(" OR ", "(", ")"));
+      condition =
+          String.format(
+              "(%s OR NOT %s)",
+              testCaseInDomainCondition("tc", INCIDENT_ACCESS_DOMAIN_ID), anyDomain);
+    }
+    return condition;
   }
 
   // The flat listing's take on getIncidentDomainCondition, so a drill-down from a group in a

@@ -216,6 +216,42 @@ public class DataQualityTimeSeriesDomainScopeIT {
     }
   }
 
+  /** The grouped view counts incidents, so no per-row check can drop another domain's group. */
+  @Test
+  void incidentGroupsLeaveOutGroupsOfAnotherDomain(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      Fixture fixture = createFixture(admin, ns.shortPrefix(), cleanup);
+      String ownTable = fixture.own().table().getFullyQualifiedName();
+      String foreignTable = fixture.foreign().table().getFullyQualifiedName();
+      Set<String> adminGroups = incidentTableGroups(admin, fixture);
+      assertTrue(
+          adminGroups.containsAll(Set.of(ownTable, foreignTable)),
+          "admin sees both domains' groups. Saw: " + adminGroups);
+      Set<String> memberGroups = incidentTableGroups(fixture.member(), fixture);
+      assertTrue(memberGroups.contains(ownTable), "own-domain group. Saw: " + memberGroups);
+      assertFalse(
+          memberGroups.contains(foreignTable),
+          "the other domain's group is left out. Saw: " + memberGroups);
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  private Set<String> incidentTableGroups(OpenMetadataClient client, Fixture fixture) {
+    Map<String, String> params =
+        Map.of(
+            "groupBy", "table",
+            "startTs", String.valueOf(fixture.createdFrom() - WINDOW_SLACK_MS),
+            "endTs", String.valueOf(fixture.createdTo() + WINDOW_SLACK_MS));
+    Set<String> tables = new HashSet<>();
+    listPage(client, INCIDENT_LIST_PATH + "/incidentGroups", params)
+        .path("data")
+        .forEach(group -> tables.add(group.path("fullyQualifiedName").asText()));
+    return tables;
+  }
+
   private Fixture createFixture(OpenMetadataClient admin, String prefix, Deque<Runnable> cleanup) {
     long createdFrom = System.currentTimeMillis();
     DatabaseSchema schema = createShortNamedSchema(admin, prefix, cleanup);
