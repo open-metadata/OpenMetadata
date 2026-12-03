@@ -44,6 +44,8 @@ class ViewRows(Base):
     __tablename__ = "view_rows"
     __table_args__ = {"schema": "test_schema"}  # noqa: RUF012
     id = Column(Integer, primary_key=True)
+    dimension = Column(Integer)
+    fact = Column(Integer)
 
 
 @pytest.fixture
@@ -55,7 +57,13 @@ def interface():
         tableType=TableType.SemanticView,
         columns=[EntityColumn(name=name, dataType=DataType.INT) for name in ("id", "dimension", "fact")],
     )
-    sampler = SimpleNamespace(raw_dataset=ViewRows, _sample_config=None, sample_query=None)
+    sampler = SimpleNamespace(
+        raw_dataset=ViewRows,
+        _sample_config=None,
+        sample_query=None,
+        partition_details=None,
+        get_dataset=MagicMock(return_value=ViewRows),
+    )
     native = SnowflakeProfilerInterface(
         SnowflakeConnection(username="fixture", account="fixture", warehouse="fixture"),
         None,
@@ -72,27 +80,31 @@ def interface():
 @pytest.fixture
 def session():
     boundary = MagicMock()
+    boundary.__enter__.return_value = boundary
     boundary.get_bind.return_value.dialect.name = "snowflake"
     boundary.get_bind.return_value.url.database = "test_db"
     boundary.execute.return_value.first.return_value = None
     return boundary
 
 
-def compute(interface, session, metrics, profile_query=None):
-    runner = QueryRunner(session=session, dataset=ViewRows, raw_dataset=ViewRows, profile_sample_query=profile_query)
+def compute(interface, session, metrics):
+    runner = QueryRunner(session=session, dataset=ViewRows, raw_dataset=ViewRows)
     return interface._get_metric_fn[MetricTypes.Table.value](metrics, runner, session)
 
 
 @pytest.mark.parametrize("profile_query", [None, "SELECT id FROM view_rows WHERE id = 1"])
-def test_semantic_view_publishes_ingested_column_count(interface, session, caplog, profile_query):
-    with caplog.at_level(logging.INFO):
-        result = compute(interface, session, [RowCount, ColumnCount], profile_query)
-
-    assert result == {COLUMN_COUNT: 3}
-    session.execute.assert_not_called()
+def test_semantic_view_publishes_ingested_column_count(interface, session, caplog, profile_query, monkeypatch):
+    monkeypatch.setattr(interface, "session_factory", MagicMock(return_value=session))
+    interface.sampler.sample_query = profile_query
     profiler = Profiler(RowCount, ColumnCount, profiler_interface=interface, exclude_columns=["dimension", "fact"])
-    profiler._table_results = result
-    payload = profiler.get_profile().tableProfile.model_dump(exclude_none=True)
+    assert [column.name for column in profiler.columns] == ["id"]
+
+    with caplog.at_level(logging.INFO):
+        payload = profiler.process().profile.tableProfile.model_dump(exclude_none=True)
+
+    queries = [str(call.args[0]).upper() for call in session.execute.call_args_list]
+    assert not any("INFORMATION_SCHEMA.TABLES" in query or "COUNT(" in query for query in queries)
+    session.query.assert_not_called()
     assert payload[COLUMN_COUNT] == 3
     assert ROW_COUNT not in payload
     diagnostics = [record for record in caplog.records if "rowCount" in record.message]
@@ -132,9 +144,9 @@ def test_regular_view_retains_null_catalog_count_fallback(interface, session):
     session.execute.return_value.first.return_value = namedtuple("CatalogRow", [ROW_COUNT])(None)
     session.query.return_value.select_from.return_value.first.return_value = namedtuple(
         "TableRow", [ROW_COUNT, COLUMN_COUNT]
-    )(3, 1)
+    )(3, 3)
     metrics = [RowCount, add_props(table=ViewRows)(ColumnCount)]
-    assert compute(interface, session, metrics) == {ROW_COUNT: 3, COLUMN_COUNT: 1}
+    assert compute(interface, session, metrics) == {ROW_COUNT: 3, COLUMN_COUNT: 3}
     assert "TABLES" in str(session.execute.call_args.args[0])
 
 
