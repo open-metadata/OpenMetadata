@@ -27,7 +27,14 @@ _CALLERS = {
     "legacy": ("ci-nightly.yml", "python-cli-e2e", "plan"),
     "v2": ("py-cli-e2e-tests-v2.yml", "py-cli-e2e-tests-v2", "prepare-classification-models"),
 }
-_TEST_STEP_IDS = ("tests", "e2e-v2-test", "e2e-v2-bigquery-test", "e2e-v2-snowflake-test", "e2e-v2-tableau-test")
+_TEST_STEP_IDS = (
+    "tests",
+    "e2e-v2-test",
+    "e2e-v2-bigquery-test",
+    "e2e-v2-snowflake-test",
+    "e2e-v2-redshift-test",
+    "e2e-v2-tableau-test",
+)
 _SECRET_REFERENCE = re.compile(r"secrets\.([A-Za-z0-9_]+)")
 
 
@@ -128,6 +135,7 @@ def _run_workflow(tmp_path, connector, command_exit=0, caller="v2", workload="")
         ("v2", "mysql", 1, "v2", False),
         ("v2", "bigquery", 0, "v2", False),
         ("v2", "snowflake", 0, "v2", False),
+        ("v2", "redshift", 0, "v2", False),
         ("v2", "metabase", 0, "v2", False),
         ("v2", "tableau", 0, "v2", False),
     ],
@@ -191,6 +199,11 @@ def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
             "E2E_SNOWFLAKE_WAREHOUSE": "TEST_SNOWFLAKE_WAREHOUSE",
             "E2E_SNOWFLAKE_DATABASE": "TEST_SNOWFLAKE_DATABASE_E2E",
         },
+        "e2e-v2-redshift-test": {
+            "E2E_REDSHIFT_HOST_PORT": "E2E_REDSHIFT_HOST_PORT",
+            "E2E_REDSHIFT_USERNAME": "E2E_REDSHIFT_USERNAME",
+            "E2E_REDSHIFT_PASSWORD": "E2E_REDSHIFT_PASSWORD",
+        },
         "e2e-v2-tableau-test": {
             "E2E_TABLEAU_PAT_NAME": "E2E_TABLEAU_PAT_NAME",
             "E2E_TABLEAU_PAT_SECRET": "E2E_TABLEAU_PAT_SECRET",
@@ -205,11 +218,15 @@ def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
         for key, secret in secrets.items():
             assert key not in job["env"]
             assert steps[owner]["env"][key] == f"${{{{ secrets.{secret} }}}}"
-    assert steps["e2e-v2-tableau-test"]["env"]["E2E_REDSHIFT_DB"] == "dev"
+    assert "E2E_REDSHIFT_DB" not in job["env"]
+    for step_id in ("e2e-v2-redshift-test", "e2e-v2-tableau-test"):
+        assert steps[step_id]["env"]["E2E_REDSHIFT_DB"] == "dev"
+    # Tableau lineage reads Redshift tables, so its step holds the Redshift secrets too.
     owners = {
-        "TEST_BQ_": "e2e-v2-bigquery-test",
-        "TEST_SNOWFLAKE_": "e2e-v2-snowflake-test",
-        "E2E_TABLEAU_": "e2e-v2-tableau-test",
+        "TEST_BQ_": {"e2e-v2-bigquery-test"},
+        "TEST_SNOWFLAKE_": {"e2e-v2-snowflake-test"},
+        "E2E_TABLEAU_": {"e2e-v2-tableau-test"},
+        "E2E_REDSHIFT_": {"e2e-v2-redshift-test", "e2e-v2-tableau-test"},
     }
     scopes = [("the job", {key: value for key, value in job.items() if key != "steps"})]
     scopes += [
@@ -217,8 +234,8 @@ def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
     ]
     for scope_name, scope in scopes:
         for secret in _SECRET_REFERENCE.findall(yaml.safe_dump(scope)):
-            owner = next((step_id for prefix, step_id in owners.items() if secret.startswith(prefix)), scope_name)
-            assert owner == scope_name, f"secrets.{secret} reaches {scope_name}"
+            allowed = next((step_ids for prefix, step_ids in owners.items() if secret.startswith(prefix)), {scope_name})
+            assert scope_name in allowed, f"secrets.{secret} reaches {scope_name}"
 
 
 def test_ci_rejects_an_unknown_connector_before_running_nox(tmp_path):

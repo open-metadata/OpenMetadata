@@ -492,3 +492,23 @@ class TestTerminalStatusRetryBudget:
                 rest_delay.assert_not_called()
                 expected_delays = [(5.0,), (10.0,)] if sequence == "review_sequence" else [(5.0,), (0.5,)]
                 assert [call.args for call in outer_delay.call_args_list] == expected_delays
+
+
+@pytest.mark.parametrize("update_type", [ProgressUpdateType.PROCESSING, ProgressUpdateType.PIPELINE_COMPLETE])
+def test_incomplete_table_inventory_omits_total_and_eta_from_progress(update_type):
+    registry = ProgressRegistry()
+    registry.seed_scope_total("Table", "db1", 5)
+    registry.track("Table", 2)
+    registry.record_asset(2)
+    registry.mark_inventory_incomplete("Table")
+    registry.reconcile_scope_total("Table", "db1", 2)
+    registry.seed_scope_total("Table", "db2", 2)
+    registry.track("Table", 2)
+    registry.record_asset(2)
+    registry.reconcile_scope_total("Table", "db2", 2)
+    metadata = MagicMock()
+    _Harness(registry, metadata).send_progress_update(update_type)
+    payload = _sent_update(metadata).model_dump(mode="json", exclude_none=True)
+    assert payload["globalCounters"] == [{"entityType": "Table", "done": 4}]
+    assert payload["totalAssetsIngested"] == 4
+    assert "estimatedSecondsRemaining" not in payload

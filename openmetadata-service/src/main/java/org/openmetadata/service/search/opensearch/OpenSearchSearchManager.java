@@ -1388,9 +1388,17 @@ public class OpenSearchSearchManager implements SearchManagementClient {
         + ":"
         + sortedIds(subjectContext.user().getRoles())
         + ":"
-        + sortedIds(subjectContext.user().getDomains())
+        // FQNs too: hasDomain() matches sub-domains by FQN prefix, so a rename must miss the cache.
+        + sortedIdsAndFqns(subjectContext.user().getDomains())
         + ":"
         + sortedIds(subjectContext.user().getTeams());
+  }
+
+  private static String sortedIdsAndFqns(List<EntityReference> references) {
+    return listOrEmpty(references).stream()
+        .map(reference -> reference.getId() + "=" + reference.getFullyQualifiedName())
+        .sorted()
+        .collect(Collectors.joining(","));
   }
 
   private static String sortedIds(List<EntityReference> references) {
