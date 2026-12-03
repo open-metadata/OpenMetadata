@@ -1485,7 +1485,7 @@ class PowerbiSource(DashboardServiceSource):
             connection_database = self._get_native_query_database(source_expression, resolve_parameter)
 
             # Substitute PowerBI parameter concatenation (e.g. `" & P_DB & "`) with the parameter's value;
-            # an unresolved one becomes a placeholder database, replaced below by the query step's database.
+            # an unresolved one becomes a placeholder that stays unresolved.
             def _substitute_parameter(param: re.Match) -> str:
                 value = resolve_parameter(param.group(1))
                 return f"{value}{param.group(2)}" if value else "%."
@@ -1571,7 +1571,6 @@ class PowerbiSource(DashboardServiceSource):
                                     else str(source_table.schema.parent)
                                 )
 
-                    # Filter out placeholder values (case insensitive)
                     database = self._get_query_table_database(database, connection_database)
 
                     table = source_table.raw_name
