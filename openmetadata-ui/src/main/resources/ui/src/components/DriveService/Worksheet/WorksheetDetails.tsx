@@ -410,7 +410,7 @@ function WorksheetDetails({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateWorksheetDetailsState}
+            afterEntityUpdateAction={updateWorksheetDetailsState}
             dataAsset={worksheetDetails}
             entityType={EntityType.WORKSHEET}
             openTaskCount={feedCount.openTaskCount}
