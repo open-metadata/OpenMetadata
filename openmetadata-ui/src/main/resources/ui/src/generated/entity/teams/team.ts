@@ -106,7 +106,10 @@ export interface Team {
      */
     inheritedRoles?: EntityReference[];
     /**
-     * Can any user join this team during sign up? Value of true indicates yes, and false no.
+     * Can users join or leave this team themselves? true lets any user join it, including
+     * during sign up, and leave it; false means only an admin adds a user to it or removes one.
+     * Members inherit the team's default roles and policies, so give a restriction that must
+     * stay in place through a team that is not joinable.
      */
     isJoinable?: boolean;
     /**
