@@ -1673,6 +1673,7 @@ class PowerbiSource(DashboardServiceSource):
 
             # DirectLake entity partitions expose the source table as a bare name, without its
             # lakehouse, so the same schema.table can exist in several lakehouses
+            # (ADR:2026-12-03-powerbi-directlake-lineage-links-only-a-unique-source-table)
             schema_name = table.source[0].schemaName
             entity_name = source_expression.strip() if isinstance(source_expression, str) else ""
             if schema_name and re.fullmatch(r"[\w-]+", entity_name):
