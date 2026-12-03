@@ -962,11 +962,10 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
     TestCase test = mapper.createToEntity(create, securityContext.getUserPrincipal().getName());
     // Only the FQN before authorizing: prepare creates the table's test suite if it is missing.
     repository.setFullyQualifiedName(test);
-    boolean testCaseExists =
-        repository.findByNameOrNull(test.getFullyQualifiedName(), Include.ALL) != null;
+    TestCase stored = repository.findByNameOrNull(test.getFullyQualifiedName(), Include.ALL);
     authorizer.authorizeRequests(
-        securityContext, createOrUpdateRequests(test, testCaseExists), AuthorizationLogic.ANY);
-    repository.prepareInternal(test, testCaseExists);
+        securityContext, createOrUpdateRequests(test, stored != null), AuthorizationLogic.ANY);
+    repository.prepareInternal(test, stored);
     PutResponse<TestCase> response =
         repository.createOrUpdate(uriInfo, test, securityContext.getUserPrincipal().getName());
     addHref(uriInfo, response.getEntity());

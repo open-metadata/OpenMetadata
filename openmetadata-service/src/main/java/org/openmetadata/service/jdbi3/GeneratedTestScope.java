@@ -69,7 +69,17 @@ public final class GeneratedTestScope {
     if (!Objects.equals(original.getGeneratedBy(), updated.getGeneratedBy())) {
       throw BadRequestException.of(SET_BY_SERVER);
     }
-    if (original.getGeneratedBy() != null && frozenFieldsChanged(original, updated)) {
+    requireFrozenFieldsUnchanged(original, updated);
+  }
+
+  /**
+   * Refuses a change to what the stored test's {@code generatedBy} freezes. A PUT body cannot carry
+   * {@code generatedBy}, so the stored test says whether the test comes from a shape.
+   */
+  static void requireFrozenFieldsUnchanged(final TestCase original, final TestCase updated) {
+    if (!isActive()
+        && original.getGeneratedBy() != null
+        && frozenFieldsChanged(original, updated)) {
       throw BadRequestException.of(FROM_A_SHAPE);
     }
   }
@@ -83,8 +93,15 @@ public final class GeneratedTestScope {
   private static boolean sameDefinition(final TestCase original, final TestCase updated) {
     return original.getTestDefinition() == null
         ? updated.getTestDefinition() == null
-        : updated.getTestDefinition() != null
-            && Objects.equals(
-                original.getTestDefinition().getId(), updated.getTestDefinition().getId());
+        : updated.getTestDefinition() != null && sameReference(original, updated);
+  }
+
+  /** A PUT names its definition by name until the write resolves it, so it has no id yet. */
+  private static boolean sameReference(final TestCase original, final TestCase updated) {
+    final var stored = original.getTestDefinition();
+    final var incoming = updated.getTestDefinition();
+    return incoming.getId() == null
+        ? Objects.equals(stored.getFullyQualifiedName(), incoming.getFullyQualifiedName())
+        : Objects.equals(stored.getId(), incoming.getId());
   }
 }

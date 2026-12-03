@@ -561,6 +561,7 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
                         org.openmetadata.schema.tests.TestCase.class));
         assertShapeRefusal(() -> replaceDefinition(who, path));
         assertShapeRefusal(() -> put(who, testId, "threshold", "5"));
+        assertShapeRefusal(() -> putDefinition(who, testId, "tableRowCountToEqual"));
         final String words = "looked at by " + caller.getKey();
         assertEquals(words, put(who, testId, null, words).getDescription());
         assertEquals(words, getTest(testId).getDescription());
@@ -640,6 +641,21 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
    */
   private static org.openmetadata.schema.tests.TestCase put(
       final OpenMetadataClient who, final String id, final String changed, final String value) {
+    return put(who, id, changed, value, null);
+  }
+
+  /** A PUT that names another test definition and sends the stored parameters. */
+  private static org.openmetadata.schema.tests.TestCase putDefinition(
+      final OpenMetadataClient who, final String id, final String definition) {
+    return put(who, id, null, "same words", definition);
+  }
+
+  private static org.openmetadata.schema.tests.TestCase put(
+      final OpenMetadataClient who,
+      final String id,
+      final String changed,
+      final String value,
+      final String definition) {
     final org.openmetadata.schema.tests.TestCase stored = getTest(id);
     final List<java.util.Map<String, String>> parameters = new ArrayList<>();
     for (final var parameter : stored.getParameterValues()) {
@@ -653,7 +669,9 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
     final java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
     body.put("name", stored.getName());
     body.put("entityLink", stored.getEntityLink());
-    body.put("testDefinition", stored.getTestDefinition().getFullyQualifiedName());
+    body.put(
+        "testDefinition",
+        definition == null ? stored.getTestDefinition().getFullyQualifiedName() : definition);
     body.put("parameterValues", parameters);
     body.put("description", changed == null ? value : stored.getDescription());
     return who.getHttpClient()

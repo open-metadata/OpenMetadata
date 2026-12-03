@@ -892,6 +892,24 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
   }
 
   /**
+   * Prepares a PUT, given the test the PUT finds by name, or null when it creates one. A stored
+   * test that comes from a shape is checked before the parameters, so a change to what the shape
+   * freezes says where the test comes from.
+   */
+  public void prepareInternal(TestCase test, TestCase stored) {
+    if (stored != null && stored.getGeneratedBy() != null) {
+      GeneratedTestScope.requireFrozenFieldsUnchanged(
+          new TestCase()
+              .withGeneratedBy(stored.getGeneratedBy())
+              .withEntityLink(stored.getEntityLink())
+              .withParameterValues(stored.getParameterValues())
+              .withTestDefinition(getTestDefinition(stored)),
+          test);
+    }
+    prepareInternal(test, stored != null);
+  }
+
+  /**
    * Runs the checks {@link #prepareInternal} runs for a test case, minus the basic test suite, so a
    * CSV dry run reports the rows the real import would and creates nothing.
    */
@@ -2676,7 +2694,8 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
                   parsedLink.getFullyQualifiedFieldValue(), EntityInterfaceUtil.quoteName(name));
           testCase.setFullyQualifiedName(testCaseFqn);
           testCase.setEntityFQN(parsedLink.getFullyQualifiedFieldValue());
-          boolean isUpdate = repository.findByNameOrNull(testCaseFqn, Include.ALL) != null;
+          TestCase stored = repository.findByNameOrNull(testCaseFqn, Include.ALL);
+          boolean isUpdate = stored != null;
 
           // A row can name any table, so it is checked as the matching REST write, before anything
           // is created for it (e.g. the table's test suite)
@@ -2698,7 +2717,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
             repository.checkForImport(testCase, isUpdate);
             importSuccess(printer, csvRecord, isUpdate ? ENTITY_UPDATED : ENTITY_CREATED);
           } else {
-            repository.prepareInternal(testCase, isUpdate);
+            repository.prepareInternal(testCase, stored);
             importedTestSuiteIds.putIfAbsent(
                 testCase.getTestSuite().getFullyQualifiedName(), testCase.getTestSuite().getId());
             if (testCase.getId() == null) {
