@@ -186,8 +186,9 @@ import {
   getTaskTypeMessageKey,
   isRevisionRequest,
 } from '../MetadataCompletionTask/MetadataCompletionTask.utils';
+import ContextNewTabLink from '../../../common/ContextNewTabLink/ContextNewTabLink';
 import MembershipApprovalPrompt from '../MembershipApprovalPrompt';
-import TaskPersonLink from '../TaskPersonLink';
+import TaskPersonLink, { getTaskPersonPath } from '../TaskPersonLink';
 import TaskReviewVotes from '../TaskReviewVotes/TaskReviewVotes';
 import TaskTabIncidentManagerHeaderNewFromTask from '../TaskTabIncidentManagerHeader/TasktabIncidentManagerHeaderNewFromTask';
 import './task-tab-new.less';
@@ -258,6 +259,31 @@ const DAR_FIELD_FORMATTERS: Record<string, (value: unknown) => string> = {
   expirationDate: (value) =>
     value == null || value === '' ? '--' : formatDate(Number(value)) || '--',
 };
+
+const TaskCreatorLink = ({
+  children,
+  className,
+  openInNewTab,
+  reference,
+  to,
+}: {
+  children: React.ReactNode;
+  className: string;
+  openInNewTab: boolean;
+  reference?: EntityReference;
+  to: string;
+}) =>
+  openInNewTab ? (
+    <ContextNewTabLink
+      className={className}
+      to={getTaskPersonPath(reference) ?? ''}>
+      {children}
+    </ContextNewTabLink>
+  ) : (
+    <Link className={className} to={to}>
+      {children}
+    </Link>
+  );
 
 const ASSIGNEES_COLLAPSED_COUNT = 5;
 
@@ -1650,8 +1676,10 @@ export const TaskTabNew = ({
               </Typography>
             </Grid.Item>
             <Grid.Item span={15}>
-              <Link
+              <TaskCreatorLink
                 className="no-underline flex items-center gap-2"
+                openInNewTab={Boolean(membershipApproval)}
+                reference={task.createdBy}
                 to={createdByLink}>
                 <UserPopOverCard userName={task.createdBy?.name ?? ''}>
                   <div className="d-flex items-center">
@@ -1663,7 +1691,7 @@ export const TaskTabNew = ({
                 </UserPopOverCard>
 
                 <Typography>{getEntityName(task.createdBy)}</Typography>
-              </Link>
+              </TaskCreatorLink>
             </Grid.Item>
 
             {isEditAssignee ? (
@@ -1698,7 +1726,10 @@ export const TaskTabNew = ({
                         </div>
                       </UserPopOverCard>
                       <Typography className="text-grey-body">
-                        <TaskPersonLink reference={task.assignees[0]} />
+                        <TaskPersonLink
+                          openInNewTab={Boolean(membershipApproval)}
+                          reference={task.assignees[0]}
+                        />
                       </Typography>
                       {editAssigneeButton}
                     </div>

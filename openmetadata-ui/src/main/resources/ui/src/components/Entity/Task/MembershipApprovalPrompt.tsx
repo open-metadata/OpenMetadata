@@ -13,7 +13,6 @@
 import { useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { Trans } from 'react-i18next';
-import { Link } from 'react-router-dom';
 import {
   dataProductQueryFn,
   dataProductQueryKey,
@@ -23,15 +22,33 @@ import {
   MembershipApprovalChange,
 } from '../../../utils/MembershipApprovalCopy';
 import { getDataProductDetailsPath } from '../../../utils/RouterUtils';
+import ContextNewTabLink from '../../common/ContextNewTabLink/ContextNewTabLink';
 
 const ContextLink = ({ to, children }: { to?: string; children?: ReactNode }) =>
   to ? (
-    <Link className="tw:font-medium tw:text-brand-secondary" to={to}>
+    <ContextNewTabLink
+      className="tw:font-medium tw:text-brand-secondary"
+      to={to}>
       {children}
-    </Link>
+    </ContextNewTabLink>
   ) : (
     <span>{children}</span>
   );
+
+export const useMembershipApprovalProduct = (productFqn?: string) => {
+  const { data: product } = useQuery({
+    queryKey: dataProductQueryKey(productFqn ?? '', []),
+    queryFn: dataProductQueryFn(productFqn ?? '', []),
+    enabled: Boolean(productFqn),
+    retry: false,
+  });
+  const path =
+    productFqn && product && !product.deleted
+      ? getDataProductDetailsPath(productFqn)
+      : undefined;
+
+  return { name: product?.displayName || productFqn, path };
+};
 
 const MembershipApprovalPrompt = ({
   assetPath,
@@ -40,27 +57,19 @@ const MembershipApprovalPrompt = ({
   assetPath?: string;
   change: MembershipApprovalChange;
 }) => {
-  const { data: product } = useQuery({
-    queryKey: dataProductQueryKey(change.product, []),
-    queryFn: dataProductQueryFn(change.product, []),
-    retry: false,
-  });
-  const productPath =
-    product && !product.deleted
-      ? getDataProductDetailsPath(change.product)
-      : undefined;
+  const { name, path } = useMembershipApprovalProduct(change.product);
 
   // Keep the exact task target if the product is gone or the viewer cannot read it.
   return (
     <Trans
       components={{
         asset: <ContextLink to={assetPath} />,
-        product: <ContextLink to={productPath} />,
+        product: <ContextLink to={path} />,
       }}
       i18nKey={getMembershipApprovalQuestionKey(change)}
       values={{
         asset: change.asset,
-        product: product?.displayName || change.product,
+        product: name ?? change.product,
       }}
     />
   );

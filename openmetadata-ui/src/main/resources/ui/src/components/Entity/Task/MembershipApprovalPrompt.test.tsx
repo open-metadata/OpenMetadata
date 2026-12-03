@@ -59,15 +59,22 @@ it('links the asset and readable product without submitting a decision', async (
 
   expect(asset).toHaveAttribute('href', assetPath);
   expect(product).toHaveAttribute('href', '/dataProduct/finance_orders');
+
+  for (const link of [asset, product]) {
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(link.getAttribute('aria-description')).toMatch(
+      /open in new tab|label\.open-in-new-tab/i
+    );
+  }
+
   expect(screen.getByTestId('approval-form')).toHaveTextContent(
     'Approve adding Orders to the data product Finance orders?'
   );
 
   fireEvent.click(product);
 
-  expect(screen.getByTestId('location')).toHaveTextContent(
-    '/dataProduct/finance_orders'
-  );
+  expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/);
   expect(onSubmit).not.toHaveBeenCalled();
 });
 

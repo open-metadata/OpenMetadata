@@ -110,6 +110,9 @@ import TaskActionCommentModal from './TaskActionCommentModal';
 import TaskActivityTimeline from './TaskActivityTimeline';
 import TaskAssetCard from './TaskAssetCard';
 import TaskDetailHeader from './TaskDetailHeader';
+import TaskDetailMembership, {
+  isDefaultMembershipContext,
+} from './TaskDetailMembership';
 import TaskDetailSkeleton from './TaskDetailSkeleton';
 import TaskDetailSummary from './TaskDetailSummary';
 import TaskTitle from './TaskTitle';
@@ -286,7 +289,9 @@ const renderMembershipTaskByline = (task: Task, hasAgent: boolean) => {
 
   return !hasAgent && isTaskOpen(task) && hasLinkedCreator ? (
     <Trans
-      components={{ person: <TaskPersonLink reference={task.createdBy} /> }}
+      components={{
+        person: <TaskPersonLink openInNewTab reference={task.createdBy} />,
+      }}
       i18nKey="message.membership-approval-opened-by"
       values={{
         user: getEntityName(task.createdBy),
@@ -957,6 +962,47 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     </TaskTitle>
   ) : null;
   const LegacyPanel = contribution?.component;
+  const getDetailSummary = () => {
+    const membership = getMembershipApprovalChange(task);
+    const assetPath = getMembershipApprovalAssetPath(
+      task,
+      Boolean(about?.entity)
+    );
+    const showMembershipDetails = membership && assetPath && !contribution;
+    const usesDefaultContext = isDefaultMembershipContext(
+      descriptor.callout?.text,
+      task.about?.name
+    );
+    const isAssignedToDecide =
+      (task.assignees ?? []).some(({ id }) => currentUserIds.has(id)) &&
+      actions.some(({ kind }) => kind === 'approve' || kind === 'reject');
+
+    return (
+      <TaskDetailSummary
+        callout={
+          showMembershipDetails && usesDefaultContext
+            ? undefined
+            : descriptor.callout
+        }
+        change={withExistingValues(descriptor.change, task, about?.entity)}
+        membershipDetails={
+          showMembershipDetails ? (
+            <TaskDetailMembership
+              assetPath={assetPath}
+              change={membership}
+              isAssignedToDecide={isAssignedToDecide}
+              showContext={usesDefaultContext}
+            />
+          ) : undefined
+        }
+        openPersonLinksInNewTab={Boolean(membership)}
+        proposedChanges={
+          showMembershipDetails ? undefined : descriptor.proposedChanges
+        }
+        rows={descriptor.rows}
+      />
+    );
+  };
   const renderDetails = () => {
     if (isOntologyReviewTask(task) && ReviewPanel) {
       return <ReviewPanel task={task} onReadyChange={handleReviewReady} />;
@@ -973,12 +1019,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
         {LegacyPanel ? (
           <LegacyPanel id={task.id} task={task} />
         ) : (
-          <TaskDetailSummary
-            callout={descriptor.callout}
-            change={withExistingValues(descriptor.change, task, about?.entity)}
-            proposedChanges={descriptor.proposedChanges}
-            rows={descriptor.rows}
-          />
+          getDetailSummary()
         )}
         <TaskReviewVotes currentUserId={currentUserId} task={task} />
       </>

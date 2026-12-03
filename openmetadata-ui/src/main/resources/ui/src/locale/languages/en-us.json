@@ -4355,6 +4355,12 @@
     "zoom-out": "Zoom Out"
   },
   "message": {
+    "membership-approval-proposed-change": "Proposed membership change",
+    "membership-approval-add-to-product": "Add to data product",
+    "membership-approval-remove-from-product": "Remove from data product",
+    "membership-approval-add-context": "A request was made to add <asset>{{asset}}</asset> to the data product <product>{{product}}</product>.",
+    "membership-approval-remove-context": "A request was made to remove <asset>{{asset}}</asset> from the data product <product>{{product}}</product>.",
+    "membership-approval-assigned-to-you": "You’re assigned to approve or reject this request.",
     "membership-approval-opened-by": "Opened by <person>{{user}}</person> {{time}}",
     "membership-approval-add-title": "Add {{asset}} to {{product}}",
     "membership-approval-remove-title": "Remove {{asset}} from {{product}}",

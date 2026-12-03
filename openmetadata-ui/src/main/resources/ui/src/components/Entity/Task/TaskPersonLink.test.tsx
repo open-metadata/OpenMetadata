@@ -12,6 +12,11 @@
  */
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import {
+  AI_APP_MODE,
+  DEFAULT_APP_MODE,
+} from '../../../constants/appMode.constants';
+import { useAppModeStore } from '../../../hooks/useAppMode';
 import TaskPersonLink from './TaskPersonLink';
 
 it('links a person and a team to their canonical profile routes', () => {
@@ -45,6 +50,41 @@ it('links a person and a team to their canonical profile routes', () => {
     'href',
     '/settings/members/teams/governance'
   );
+  expect(screen.getByRole('link', { name: 'Governor' })).not.toHaveAttribute(
+    'target'
+  );
+  expect(screen.getByRole('link', { name: 'Governance' })).not.toHaveAttribute(
+    'target'
+  );
+});
+
+it('opens opted-in profile links in a new tab without copying the AI review route', () => {
+  useAppModeStore.getState().setMode(AI_APP_MODE);
+
+  try {
+    render(
+      <MemoryRouter initialEntries={['/tasks/task-one?fullscreen=true']}>
+        <TaskPersonLink
+          openInNewTab
+          reference={{
+            id: 'one',
+            type: 'user',
+            name: 'governor+review',
+            displayName: 'Governor',
+          }}
+        />
+      </MemoryRouter>
+    );
+
+    const link = screen.getByRole('link', { name: 'Governor' });
+
+    expect(link).toHaveAttribute('href', '/#members/user/governor%2Breview');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(link).toHaveAttribute('aria-description');
+  } finally {
+    useAppModeStore.getState().setMode(DEFAULT_APP_MODE);
+  }
 });
 
 it('does not link deleted references or references without an address', () => {

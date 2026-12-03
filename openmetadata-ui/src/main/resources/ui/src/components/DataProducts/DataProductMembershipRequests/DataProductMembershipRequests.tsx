@@ -26,6 +26,7 @@ import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getNameFromFQN } from '../../../utils/FqnUtils';
 import { getUserPath } from '../../../utils/RouterPaths';
 import { getSettingsLink } from '../../../utils/SettingsModalLinkUtils';
+import ContextNewTabLink from '../../common/ContextNewTabLink/ContextNewTabLink';
 
 const STATUS_LABELS = {
   [ChangeRequestStatus.Pending]: 'label.pending',
@@ -183,9 +184,11 @@ export const DataProductMembershipRequests = ({
                       className="tw:wrap-anywhere tw:text-sm tw:font-semibold tw:text-primary"
                       id={assetNameId}>
                       {assetPath ? (
-                        <Link className={CONTEXT_LINK_CLASS} to={assetPath}>
+                        <ContextNewTabLink
+                          className={CONTEXT_LINK_CLASS}
+                          to={assetPath}>
                           {assetName}
-                        </Link>
+                        </ContextNewTabLink>
                       ) : (
                         assetName
                       )}
@@ -219,9 +222,11 @@ export const DataProductMembershipRequests = ({
                     <p>
                       {t('label.requested-by')}:{' '}
                       {requesterPath ? (
-                        <Link className={CONTEXT_LINK_CLASS} to={requesterPath}>
+                        <ContextNewTabLink
+                          className={CONTEXT_LINK_CLASS}
+                          to={requesterPath}>
                           {request.requestedBy}
-                        </Link>
+                        </ContextNewTabLink>
                       ) : (
                         request.requestedBy
                       )}

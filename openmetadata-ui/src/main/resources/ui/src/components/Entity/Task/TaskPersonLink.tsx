@@ -16,6 +16,7 @@ import { EntityReference } from '../../../generated/type/entityReference';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getTeamsWithFqnPath, getUserPath } from '../../../utils/RouterUtils';
 import { getSettingsLink } from '../../../utils/SettingsModalLinkUtils';
+import ContextNewTabLink from '../../common/ContextNewTabLink/ContextNewTabLink';
 
 export const getTaskPersonPath = (reference?: EntityReference) => {
   if (!reference || reference.deleted) {
@@ -36,18 +37,21 @@ export const getTaskPersonPath = (reference?: EntityReference) => {
 
 const TaskPersonLink = ({
   children,
+  openInNewTab = false,
   reference,
 }: {
   children?: ReactNode;
+  openInNewTab?: boolean;
   reference?: EntityReference;
 }) => {
   const label = children ?? getEntityName(reference);
   const to = getTaskPersonPath(reference);
+  const PersonLink = openInNewTab ? ContextNewTabLink : Link;
 
   return to ? (
-    <Link className="tw:font-medium tw:text-brand-secondary" to={to}>
+    <PersonLink className="tw:font-medium tw:text-brand-secondary" to={to}>
       {label}
-    </Link>
+    </PersonLink>
   ) : (
     <>{label}</>
   );

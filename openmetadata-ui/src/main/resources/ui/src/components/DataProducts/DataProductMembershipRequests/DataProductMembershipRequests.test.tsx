@@ -107,9 +107,19 @@ describe('DataProductMembershipRequests', () => {
     );
     expect(assetFqn).toBeVisible();
     expect(assetFqn.closest('a')).toBeNull();
-    expect(
-      within(panel).getByRole('link', { name: 'steward+review' })
-    ).toHaveAttribute('href', '/users/steward%2Breview');
+
+    const requesterLink = within(panel).getByRole('link', {
+      name: 'steward+review',
+    });
+
+    expect(requesterLink).toHaveAttribute('href', '/users/steward%2Breview');
+
+    for (const link of [assetLink, requesterLink]) {
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      expect(link).toHaveAttribute('aria-description');
+    }
+
     expect(
       within(panel).getByText(/add-to-product|Add to product/)
     ).toBeVisible();
@@ -126,11 +136,13 @@ describe('DataProductMembershipRequests', () => {
       within(panel).getByText(/remove-from-product|Remove from product/)
     ).toBeVisible();
     expect(within(panel).getByText('Not for this product')).toBeVisible();
-    expect(
-      within(panel).getByRole('link', {
-        name: /view-membership-request|View request/,
-      })
-    ).toHaveAttribute('href', '/tasks/review-task');
+
+    const reviewLink = within(panel).getByRole('link', {
+      name: /view-membership-request|View request/,
+    });
+
+    expect(reviewLink).toHaveAttribute('href', '/tasks/review-task');
+    expect(reviewLink).not.toHaveAttribute('target');
     expect(mockRequests).toHaveBeenCalledWith('product-a');
     expect(mockSearch).toHaveBeenCalledTimes(1);
   });
