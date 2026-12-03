@@ -16,6 +16,8 @@ import { AuthProvider } from '../../../generated/settings/settings';
 export const FIELD_MAPPINGS: Record<string, string> = {
   clientType: 'clientType',
   clientId: 'clientId',
+  // OIDC Client ID. Without an exact entry, SSODocPanel's partial match resolves it to Client ID.
+  id: 'id',
   callbackUrl: 'callbackUrl',
   redirectUrl: 'callbackUrl',
   publicKeyUrls: 'publicKey',

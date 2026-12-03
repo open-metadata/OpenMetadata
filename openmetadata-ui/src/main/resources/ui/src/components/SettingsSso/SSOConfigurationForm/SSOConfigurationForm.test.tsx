@@ -441,6 +441,34 @@ describe('SSOConfigurationForm', () => {
         ).toBeInTheDocument();
       });
     });
+
+    it('shows the saved client type without letting it change', async () => {
+      renderComponent({ forceEditMode: true });
+
+      const confidential = await screen.findByRole('radio', {
+        name: /^confidential$/i,
+      });
+
+      expect(confidential).toBeChecked();
+      expect(confidential).toBeDisabled();
+      expect(screen.getByRole('radio', { name: /^public$/i })).toBeDisabled();
+      expect(
+        screen.getByText('message.sso-client-type-locked')
+      ).toBeInTheDocument();
+    });
+
+    it('labels list fields with the titles the docs panel uses', async () => {
+      renderComponent({ forceEditMode: true });
+
+      expect(
+        await screen.findByText('OIDC Request Scopes')
+      ).toBeInTheDocument();
+      expect(screen.getByText('JWT Principal Claims')).toBeInTheDocument();
+      expect(screen.queryByText('Scope')).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('Jwt Principal Claims')
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe('Save Configuration - New Configuration', () => {

@@ -97,12 +97,50 @@ describe('SsoConfigurationFormArrayFieldTemplate', () => {
     expect(mockGetRoles).not.toHaveBeenCalled();
   });
 
-  it('renders the field label using startCase of the field name', async () => {
+  it('falls back to startCase of the field name when no title is set', async () => {
     render(<SsoConfigurationFormArrayFieldTemplate {...baseFieldProps} />);
 
     await waitFor(() => {
       expect(screen.getByText('Admin Principals')).toBeInTheDocument();
     });
+  });
+
+  it('labels the field with its ui:title, the name the docs panel uses', async () => {
+    render(
+      <SsoConfigurationFormArrayFieldTemplate
+        {...baseFieldProps}
+        idSchema={{
+          $id: 'root/authenticationConfiguration/oidcConfiguration/scope',
+        }}
+        name="scope"
+        schema={{ type: 'string', title: 'Scope' }}
+        uiSchema={{ 'ui:title': 'OIDC Request Scopes' }}
+      />
+    );
+
+    expect(await screen.findByText('OIDC Request Scopes')).toBeInTheDocument();
+    expect(screen.queryByText('Scope')).not.toBeInTheDocument();
+  });
+
+  it('labels the field with its schema title when the ui schema has none', async () => {
+    render(
+      <SsoConfigurationFormArrayFieldTemplate
+        {...baseFieldProps}
+        idSchema={{
+          $id: 'root/authenticationConfiguration/additionalTrustedRedirectUris',
+        }}
+        name="additionalTrustedRedirectUris"
+        schema={{
+          type: 'array',
+          items: { type: 'string' },
+          title: 'Additional Trusted Redirect URIs',
+        }}
+      />
+    );
+
+    expect(
+      await screen.findByText('Additional Trusted Redirect URIs')
+    ).toBeInTheDocument();
   });
 
   it('renders error state when rawErrors are present', async () => {

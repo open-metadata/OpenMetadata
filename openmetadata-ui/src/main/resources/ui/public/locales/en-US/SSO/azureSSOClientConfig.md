@@ -23,16 +23,7 @@ $$section
   - Choose **Public** for SPAs and mobile apps
   - Choose **Confidential** for backend services and web applications
   - Azure typically uses **Confidential** client type
-$$
-
-$$section
-### Enable Self Signup $(id="selfSignup")
-
-- **Definition:** Allows users to automatically create accounts on first login.
-- **Options:** Enabled | Disabled
-- **Example:** Enabled
-- **Why it matters:** Controls whether new users can join automatically or need manual approval.
-- **Note:** Disable for stricter control over user access.
+  - It cannot be changed after the configuration is saved, so the edit form shows it read-only
 $$
 
 $$section
@@ -63,6 +54,18 @@ $$section
 $$
 
 $$section
+### Enable Self Signup $(id="selfSignup")
+
+- **Definition:** Allows users to automatically create accounts on first login.
+- **Options:** Enabled | Disabled
+- **Example:** Enabled
+- **Why it matters:** Controls whether new users can join automatically or need manual approval.
+- **Note:**
+  - Disable for stricter control over user access.
+  - After the configuration is saved, change it with the **Enable Self Signup** switch on the **Overview** tab.
+$$
+
+$$section
 ### Authority $(id="authority")
 
 - **Definition:** Azure AD endpoint that issues tokens for your tenant.
@@ -83,91 +86,9 @@ $$section
 - **Multi-tenant MCP sign-in:** Use the `jwks_uri` from your authority’s v2.0 discovery document, for example `https://login.microsoftonline.com/common/discovery/v2.0/keys`. MCP checks the issuer on each signing key. With a tenant-independent authority, the legacy `/common/discovery/keys` endpoint supplies keys without an issuer and MCP rejects them. A fixed-tenant authority can still use those legacy keys. [Microsoft signing-key guidance](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens#validate-the-signing-key-issuer)
 $$
 
-$$section
-### Email Claim $(id="emailClaim")
-
-- **Definition:** Name of the JWT claim containing the user's email address.
-- **Default:** "email"
-- **Example:** email
-- **Why it matters:** Enables the simplified email-first identity flow. When configured, replaces the complex `jwtPrincipalClaims` resolution with a straightforward email-based lookup.
-- **Note:**
-  - When set, users are identified by email instead of username-based claim resolution
-  - Usernames are auto-generated from the email prefix (e.g., `john.doe@company.com` -> `john.doe`)
-  - If two users share the same email prefix across domains, a random suffix is appended (e.g., `john.doe_x7k2`)
-  - Falls back to legacy `jwtPrincipalClaims` flow if this claim is not found in the token
-$$
-
-$$section
-### Display Name Claim $(id="displayNameClaim")
-
-- **Definition:** Name of the JWT claim containing the user's display name.
-- **Default:** "name"
-- **Example:** name, given_name, displayName
-- **Why it matters:** Used to populate the user's display name in OpenMetadata when using the email-first flow.
-- **Note:** Only used when Email Claim is configured. Falls back to the email prefix if not found.
-$$
-
-$$section
-### JWT Principal Claims $(id="principals")
-
-> ⚠️ **CRITICAL WARNING**: Incorrect claims will **lock out ALL users including admins**!
-> - These claims MUST exist in JWT tokens from Azure AD
-> - Order matters: first matching claim is used for user identification
-> - **Default values (preferred_username, email, upn, sub) work for most Azure AD configurations**
-> - Only change if you have custom claim requirements
-
-- **Definition:** JWT claims used to identify the user principal.
-- **Default:** ["preferred_username", "email", "upn", "sub"] (recommended)
-- **Example:** ["preferred_username", "email", "sub"]
-- **Why it matters:** Determines which claim from the JWT token identifies the user.
-- **Note:** Common Azure AD claims: email, preferred_username, upn, sub
-  - Order matters; first matching claim is used
-$$
-
-$$section
-### JWT Principal Claims Mapping $(id="jwtPrincipalClaimsMapping")
-
-- **Definition:** Maps JWT claims to OpenMetadata user attributes. (Overrides JWT Principal Claims if set)
-- **Example:** ["email:email", "username:preferred_username"]
-- **Why it matters:** Controls how user information from Azure AD maps to OpenMetadata user profiles.
-- **Note:** Format: "openmetadata_field:jwt_claim"
-- **Validation Requirements:**
-  - Both `username` and `email` mappings must be present when this field is used
-  - Only `username` and `email` keys are allowed; no other keys are permitted
-  - If validation fails, errors will be displayed on this specific field
-- **Important:** JWT Principal Claims Mapping is **rarely needed** for most Azure AD configurations. The default JWT Principal Claims (`preferred_username`, `email`, `upn`, `sub`) handle user identification correctly. Only configure this if you have specific custom claim requirements.
-$$
-
-$$section
-### JWT Team Claim Mapping $(id="jwtTeamClaimMapping")
-
-- **Definition:** Azure AD claim or attribute containing team/department information for automatic team assignment.
-- **Example:** "department" or "jobTitle" or "companyName" or "groups"
-- **Why it matters:** Automatically assigns users to existing OpenMetadata teams based on their Azure AD attributes during login.
-- **How it works:**
-  - Extracts the value(s) from the specified Azure AD claim (e.g., if set to "department", reads user's department from Azure AD)
-  - For array claims (like "groups"), processes all values in the array
-  - Matches the extracted value(s) against existing team names in OpenMetadata
-  - Assigns the user to all matching teams that are of type "Group"
-  - If a team doesn't exist or is not of type "Group", a warning is logged but authentication continues
-- **Azure AD Configuration:**
-  - Common attributes: "department", "jobTitle", "companyName", "officeLocation"
-  - To use custom attributes, ensure they're included in the token:
-    1. Go to Azure AD → App registrations → Your app → Token configuration
-    2. Add optional claims → Select ID token → Add the desired attribute (e.g., "department")
-    3. Check "Turn on the Microsoft Graph profile permission"
-  - For group-based teams, use "groups" claim (requires group membership configuration)
-- **Note:**
-  - The team must already exist in OpenMetadata for assignment to work
-  - Only teams of type "Group" can be auto-assigned (not "Organization" or "BusinessUnit" teams)
-  - Team names are case-sensitive and must match exactly
-  - Azure AD's "department" attribute is the most common use case (e.g., "Engineering", "Sales", "Marketing")
-  - Multiple team assignments are supported for array claims (e.g., "groups")
-
 ## OIDC Configuration (Confidential Client Only)
 
-These fields are only shown when Client Type is set to **Confidential**.
-$$
+These fields are only shown when Client Type is set to **Confidential**. OIDC Use Nonce, OIDC Disable PKCE, OIDC Max Clock Skew and OIDC Max Age are under **Advanced Config** in this card.
 
 $$section
 ### OIDC Client ID $(id="id")
@@ -210,6 +131,48 @@ $$section
 $$
 
 $$section
+### OIDC Custom Parameters $(id="customParams")
+
+- **Definition:** Additional parameters to send in OIDC requests.
+- **Example:** {"prompt": "select_account", "domain_hint": "company.com"}
+- **Why it matters:** Allows customization of Azure AD authentication behavior.
+- **Note:** Common parameters include `prompt`, `domain_hint`, `login_hint`
+$$
+
+$$section
+### OIDC Tenant $(id="tenant")
+
+- **Definition:** Azure AD tenant identifier for multi-tenant applications.
+- **Example:** your-tenant-id or company.onmicrosoft.com
+- **Why it matters:** Specifies which Azure AD tenant to authenticate against.
+- **Note:** Can be tenant ID, domain name, or "common" for multi-tenant
+$$
+
+$$section
+### OIDC Prompt $(id="prompt")
+
+- **Definition:** Controls Azure AD's authentication prompts.
+- **Options:** none | login | consent | select_account
+- **Example:** select_account
+- **Why it matters:** Affects user experience during authentication.
+- **Note:**
+  - Leave empty (recommended): OpenMetadata sends `none` by itself when it re-authenticates a user in the background, so a value set here only changes interactive sign-ins.
+  - `login`: Always prompt for credentials
+  - `consent`: Prompt for permissions
+  - `select_account`: Show account picker
+$$
+
+$$section
+### OIDC Session Expiry $(id="sessionExpiry")
+
+- **Definition:** How long (in seconds) user sessions remain valid.
+- **Default:** 604800 (7 days)
+- **Example:** 604800
+- **Why it matters:** Controls how often users need to re-authenticate.
+- **Note:** Only applies to confidential clients
+$$
+
+$$section
 ### OIDC Use Nonce $(id="useNonce")
 
 - **Definition:** Security feature to prevent replay attacks in OIDC flows.
@@ -239,44 +202,6 @@ $$section
 $$
 
 $$section
-### OIDC Client Authentication Method $(id="clientAuthenticationMethod")
-
-- **Definition:** Method used to authenticate the client with Azure AD.
-- **Default:** client_secret_post (automatically configured)
-- **Why it matters:** OpenMetadata uses `client_secret_post` which is supported by Azure AD.
-- **Note:** This field is hidden and automatically configured. Azure AD supports both `client_secret_post` and `client_secret_basic`.
-$$
-
-$$section
-### OpenMetadata Access Token Validity $(id="tokenValidity")
-
-- **Definition:** How long (in seconds) the OpenMetadata access JWT remains valid.
-- **Default:** 3600 (1 hour)
-- **Minimum:** 1 second
-- **Example:** 3600 (1 hour)
-- **Why it matters:** Controls the lifetime of the token used for OpenMetadata API requests.
-- **Note:** This value is not inherited from the Azure token lifetime, but while **End Session With Identity Provider** is on it is an upper bound: OpenMetadata tokens never outlive Azure's access token, so each refresh can renew the Azure tokens in time.
-$$
-
-$$section
-### OIDC Custom Parameters $(id="customParams")
-
-- **Definition:** Additional parameters to send in OIDC requests.
-- **Example:** {"prompt": "select_account", "domain_hint": "company.com"}
-- **Why it matters:** Allows customization of Azure AD authentication behavior.
-- **Note:** Common parameters include `prompt`, `domain_hint`, `login_hint`
-$$
-
-$$section
-### OIDC Tenant $(id="tenant")
-
-- **Definition:** Azure AD tenant identifier for multi-tenant applications.
-- **Example:** your-tenant-id or company.onmicrosoft.com
-- **Why it matters:** Specifies which Azure AD tenant to authenticate against.
-- **Note:** Can be tenant ID, domain name, or "common" for multi-tenant
-$$
-
-$$section
 ### OIDC Max Age $(id="maxAge")
 
 - **Definition:** Maximum authentication age (in seconds) before re-authentication is required.
@@ -287,43 +212,117 @@ $$section
   - `0` is treated as empty: it would make Azure AD ask for credentials on every sign-in, including the silent re-authentication OpenMetadata performs when its own session ends. To force a fresh login every time, set **OIDC Prompt** to `login` instead.
 $$
 
-$$section
-### OIDC Prompt $(id="prompt")
+## Identity Configuration
 
-- **Definition:** Controls Azure AD's authentication prompts.
-- **Options:** none | login | consent | select_account
-- **Example:** select_account
-- **Why it matters:** Affects user experience during authentication.
-- **Note:**
-  - Leave empty (recommended): OpenMetadata sends `none` by itself when it re-authenticates a user in the background, so a value set here only changes interactive sign-ins.
-  - `login`: Always prompt for credentials
-  - `consent`: Prompt for permissions
-  - `select_account`: Show account picker
+$$section
+### JWT Principal Claims $(id="principals")
+
+> ⚠️ **CRITICAL WARNING**: Incorrect claims will **lock out ALL users including admins**!
+> - These claims MUST exist in JWT tokens from Azure AD
+> - Order matters: first matching claim is used for user identification
+> - **Default values (preferred_username, email, upn, sub) work for most Azure AD configurations**
+> - Only change if you have custom claim requirements
+
+- **Definition:** JWT claims used to identify the user principal.
+- **Default:** ["preferred_username", "email", "upn", "sub"] (recommended)
+- **Example:** ["preferred_username", "email", "sub"]
+- **Why it matters:** Determines which claim from the JWT token identifies the user.
+- **Note:** Common Azure AD claims: email, preferred_username, upn, sub
+  - Order matters; first matching claim is used
 $$
 
 $$section
-### OIDC Session Expiry $(id="sessionExpiry")
+### JWT Principal Claims Mapping $(id="jwtPrincipalClaimsMapping")
 
-- **Definition:** How long (in seconds) user sessions remain valid.
-- **Default:** 604800 (7 days)
-- **Example:** 604800
-- **Why it matters:** Controls how often users need to re-authenticate.
-- **Note:** Only applies to confidential clients
+- **Definition:** Maps JWT claims to OpenMetadata user attributes. (Overrides JWT Principal Claims if set)
+- **Example:** ["email:email", "username:preferred_username"]
+- **Why it matters:** Controls how user information from Azure AD maps to OpenMetadata user profiles.
+- **Note:** Format: "openmetadata_field:jwt_claim"
+- **Validation Requirements:**
+  - Both `username` and `email` mappings must be present when this field is used
+  - Only `username` and `email` keys are allowed; no other keys are permitted
+  - If validation fails, errors will be displayed on this specific field
+- **Important:** JWT Principal Claims Mapping is **rarely needed** for most Azure AD configurations. The default JWT Principal Claims (`preferred_username`, `email`, `upn`, `sub`) handle user identification correctly. Only configure this if you have specific custom claim requirements.
 $$
 
 $$section
-### End Session With Identity Provider $(id="endSessionWithProvider")
+### Email Claim $(id="emailClaim")
 
-- **Definition:** Ends the OpenMetadata session when Azure AD stops renewing the user's tokens.
-- **Default:** Off
-- **Why it matters:** When on, OpenMetadata renews the Azure AD tokens on Azure AD's schedule while the user is active, and signs the user out once Azure AD rejects its refresh token, for example after the token expires or is revoked, or the user is disabled. When off, a session lasts the configured session expiry whatever happens at Azure AD.
+- **Definition:** Name of the JWT claim containing the user's email address.
+- **Default:** "email"
+- **Example:** email
+- **Why it matters:** Enables the simplified email-first identity flow. When configured, replaces the complex `jwtPrincipalClaims` resolution with a straightforward email-based lookup.
 - **Note:**
-  - Only applies to confidential clients
-  - Signing out of Azure AD does not revoke its refresh tokens, so it does not end the OpenMetadata session; revoking the user's sessions in Azure AD does.
-  - While on, OpenMetadata access tokens never outlive Azure AD's access tokens, so browsers refresh them more often.
+  - When set, users are identified by email instead of username-based claim resolution
+  - Usernames are auto-generated from the email prefix (e.g., `john.doe@company.com` -> `john.doe`)
+  - If two users share the same email prefix across domains, a random suffix is appended (e.g., `john.doe_x7k2`)
+  - Falls back to legacy `jwtPrincipalClaims` flow if this claim is not found in the token
+$$
+
+$$section
+### Display Name Claim $(id="displayNameClaim")
+
+- **Definition:** Name of the JWT claim containing the user's display name.
+- **Default:** "name"
+- **Example:** name, given_name, displayName
+- **Why it matters:** Used to populate the user's display name in OpenMetadata when using the email-first flow.
+- **Note:** Only used when Email Claim is configured. Falls back to the email prefix if not found.
+$$
+
+$$section
+### JWT Team Claim Mapping $(id="jwtTeamClaimMapping")
+
+- **Definition:** Azure AD claim or attribute containing team/department information for automatic team assignment.
+- **Example:** "department" or "jobTitle" or "companyName" or "groups"
+- **Why it matters:** Automatically assigns users to existing OpenMetadata teams based on their Azure AD attributes during login.
+- **How it works:**
+  - Extracts the value(s) from the specified Azure AD claim (e.g., if set to "department", reads user's department from Azure AD)
+  - For array claims (like "groups"), processes all values in the array
+  - Matches the extracted value(s) against existing team names in OpenMetadata
+  - Assigns the user to all matching teams that are of type "Group"
+  - If a team doesn't exist or is not of type "Group", a warning is logged but authentication continues
+- **Azure AD Configuration:**
+  - Common attributes: "department", "jobTitle", "companyName", "officeLocation"
+  - To use custom attributes, ensure they're included in the token:
+    1. Go to Azure AD → App registrations → Your app → Token configuration
+    2. Add optional claims → Select ID token → Add the desired attribute (e.g., "department")
+    3. Check "Turn on the Microsoft Graph profile permission"
+  - For group-based teams, use "groups" claim (requires group membership configuration)
+- **Note:**
+  - The team must already exist in OpenMetadata for assignment to work
+  - Only teams of type "Group" can be auto-assigned (not "Organization" or "BusinessUnit" teams)
+  - Team names are case-sensitive and must match exactly
+  - Azure AD's "department" attribute is the most common use case (e.g., "Engineering", "Sales", "Marketing")
+  - Multiple team assignments are supported for array claims (e.g., "groups")
+$$
+
+## Sign-in and Session Settings
+
+$$section
+### Additional Trusted Redirect URIs $(id="additionalTrustedRedirectUris")
+
+- **Definition:** Extra redirect URIs the sign-in may return to, beyond the callback URL and OpenMetadata's own callbacks.
+- **Example:** ["https://<extension-id>.chromiumapp.org/callback"]
+- **Why it matters:** Lets other clients, such as a browser extension, complete the sign-in.
+- **Note:** Each entry must match the requested redirect URI exactly (scheme, host, port, path and query).
+$$
+
+$$section
+### Max Active Sessions Per User $(id="maxActiveSessionsPerUser")
+
+- **Definition:** Maximum number of active sessions a user can have.
+- **Default:** 5
+- **Why it matters:** When a user goes over the limit, OpenMetadata revokes their least recently used sessions.
+$$
+
+$$section
+### Enable Auto Redirect $(id="enableAutoRedirect")
+
+- **Definition:** Sends users from the OpenMetadata sign-in page straight to the identity provider.
+- **Default:** false
+$$
 
 ## Authorizer Configuration
-$$
 
 $$section
 ### Admin Emails $(id="adminEmails")
@@ -361,12 +360,37 @@ $$section
 $$
 
 $$section
+### Enable Secure Socket Connection $(id="enableSecureSocketConnection")
+
+- **Deprecated — has no effect.** Socket handshakes are always authenticated under every configuration; this setting is retained only for backward compatibility.
+- **Default:** false
+$$
+
+$$section
+### Use Roles From Provider $(id="useRolesFromProvider")
+
+- **Definition:** Takes each user's OpenMetadata roles from the `roles` claim of the identity provider's token at sign-in.
+- **Default:** false
+- **Why it matters:** Lets the identity provider manage roles in one place.
+- **Note:**
+  - The roles in the claim replace the user's roles, and a token without the claim removes them
+  - A provider role named `Admin` makes the user an admin; users listed in Admin Emails or Admin Principals stay admins without it
+$$
+
+## Legacy Configuration (Deprecated)
+
+These settings are marked **Deprecated** in the form. Prefer the settings above.
+
+$$section
 ### Admin Principals $(id="adminPrincipals")
 
-- **Definition:** List of user principals who will have admin access.
-- **Example:** ["admin", "superuser"]
+- **Definition:** List of usernames that get admin access. Prefer **Admin Emails**, which takes full email addresses.
+- **Example:** ["jane.doe", "john.smith"]
 - **Why it matters:** These users will have full administrative privileges in OpenMetadata.
-- **Note:** Use usernames (NOT email addresses) - these are derived from the email prefix (part before @)
+- **Note:**
+  - Enter usernames, not email addresses. A username is usually the part of the email before the @ (`jane.doe@company.com` signs in as `jane.doe`).
+  - Add each username as its own entry. Entries must match a username exactly, so an entry such as `jane.doe@company.com, john.smith@company.com` gives no one admin access.
+  - To check a username, run **Test Login**: its result shows the username under **User**.
 $$
 
 $$section
@@ -376,15 +400,6 @@ $$section
 - **Example:** company.com
 - **Why it matters:** Used to construct full user principals when only username is provided.
 - **Note:** Typically your organization's primary domain
-$$
-
-$$section
-### Enforce Principal Domain $(id="enforcePrincipalDomain")
-
-- **Definition:** Whether to enforce that all users belong to the principal domain.
-- **Default:** false
-- **Example:** true
-- **Why it matters:** Adds an extra layer of security by restricting access to users from specific domains.
 $$
 
 $$section
@@ -401,8 +416,19 @@ $$section
 $$
 
 $$section
-### Enable Secure Socket Connection $(id="enableSecureSocketConnection")
+### Enforce Principal Domain $(id="enforcePrincipalDomain")
 
-- **Deprecated — has no effect.** Socket handshakes are always authenticated under every configuration; this setting is retained only for backward compatibility.
+- **Definition:** Whether to enforce that all users belong to the principal domain.
 - **Default:** false
+- **Example:** true
+- **Why it matters:** Adds an extra layer of security by restricting access to users from specific domains.
+$$
+
+## Default Role for New Users
+
+$$section
+### Default OAuth Role $(id="defaultOAuthRole")
+
+- **Definition:** Role given to users who create their account through self signup.
+- **Why it matters:** Without it, those users start with no roles.
 $$

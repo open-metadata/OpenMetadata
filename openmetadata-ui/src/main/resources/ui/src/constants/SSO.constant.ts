@@ -680,6 +680,7 @@ export const COMMON_FIELD_TITLES = {
     'ui:placeholder':
       'Enter mappings (e.g. username:preferred_username, email:email). Both username and email are required.',
   },
+  jwtTeamClaimMapping: { 'ui:title': 'JWT Team Claim Mapping' },
   enableSelfSignup: getEnableSelfSignupField(),
   enableAutoRedirect: { 'ui:title': 'Enable Auto Redirect' },
   emailClaim: {
@@ -713,8 +714,10 @@ export const AUTHORIZER_FIELD_TITLES = {
   containerRequestFilter: { 'ui:widget': 'hidden', 'ui:hideError': true },
   adminPrincipals: {
     'ui:title': 'Admin Principals',
-    'ui:placeholder':
-      'Enter value (e.g. admin@example.com, security@example.com) and press ENTER',
+    'ui:placeholder': 'Enter a username (e.g. jane.doe) and press ENTER',
+    'ui:help':
+      'Usernames, not email addresses: usually the part of the email before the @. ' +
+      'Each entry must match a username exactly. To grant admin access by email, use Admin Emails.',
   },
   botPrincipals: {
     'ui:title': 'Bot Principals',
