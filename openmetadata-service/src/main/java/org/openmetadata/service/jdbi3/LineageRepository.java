@@ -112,6 +112,7 @@ import org.openmetadata.service.util.ChildFieldResolver;
 import org.openmetadata.service.util.FreshReadScope;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.LineageDomainCoordinator;
+import org.openmetadata.service.util.LineageDomainRollups;
 import org.openmetadata.service.util.LineageDomainRollups.DomainPair;
 import org.openmetadata.service.util.LineageUtil;
 import org.openmetadata.service.util.RestUtil;
@@ -2484,26 +2485,8 @@ public class LineageRepository {
       DependencyType latestChildType,
       int totalAssetEdges,
       int indirectAssetEdges) {
-    DependencyType resolved;
-    if (rollupSource != LineageDetails.Source.CHILD_ASSETS) {
-      if (latestChildType == null) {
-        resolved = existingType;
-      } else if (existingType == DependencyType.INDIRECT
-          && latestChildType == DependencyType.INDIRECT) {
-        resolved = DependencyType.INDIRECT;
-      } else {
-        resolved = DependencyType.DIRECT;
-      }
-    } else if (totalAssetEdges <= 0) {
-      resolved = existingType;
-    } else if (indirectAssetEdges >= totalAssetEdges) {
-      resolved = DependencyType.INDIRECT;
-    } else if (indirectAssetEdges > 0 || existingType != null || latestChildType != null) {
-      resolved = DependencyType.DIRECT;
-    } else {
-      resolved = null;
-    }
-    return resolved;
+    return LineageDomainRollups.resolveContainerDependencyType(
+        rollupSource, existingType, latestChildType, totalAssetEdges, indirectAssetEdges);
   }
 
   private static boolean hasDirectColumnLineage(LineageDetails details) {

@@ -26,6 +26,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.type.DependencyType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.Relationship;
@@ -112,7 +113,8 @@ public final class DomainLineageRebuild {
             targets.add(
                 held.getOrDefault(UUID.fromString(row.getFromId()), List.of()),
                 held.getOrDefault(UUID.fromString(row.getToId()), List.of()),
-                1));
+                1,
+                LineageDomainRollups.isIndirect(row.getJson()) ? 1 : 0));
   }
 
   private static Map<Change, Long> reconcile(
@@ -125,7 +127,11 @@ public final class DomainLineageRebuild {
         .map(
             pair ->
                 reconcilePair(
-                    relationships, pair, stored.get(pair), targets.counts().getOrDefault(pair, 0)))
+                    relationships,
+                    pair,
+                    stored.get(pair),
+                    targets.counts().getOrDefault(pair, 0),
+                    targets.indirectCount(pair)))
         .collect(groupingBy(change -> change, () -> new EnumMap<>(Change.class), counting()));
   }
 
@@ -133,17 +139,21 @@ public final class DomainLineageRebuild {
       final EntityRelationshipDAO relationships,
       final DomainPair pair,
       final EntityRelationshipObject row,
-      final int target) {
+      final int target,
+      final int targetIndirect) {
     return row == null
-        ? insertWhenCounted(relationships, pair, target)
-        : reconcileStored(relationships, pair, row, target);
+        ? insertWhenCounted(relationships, pair, target, targetIndirect)
+        : reconcileStored(relationships, pair, row, target, targetIndirect);
   }
 
   private static Change insertWhenCounted(
-      final EntityRelationshipDAO relationships, final DomainPair pair, final int target) {
+      final EntityRelationshipDAO relationships,
+      final DomainPair pair,
+      final int target,
+      final int targetIndirect) {
     final boolean counted = target > 0;
     if (counted) {
-      store(relationships, pair, LineageDomainRollups.newRollupDetails(target));
+      store(relationships, pair, LineageDomainRollups.newRollupDetails(target, targetIndirect));
     }
     return counted ? Change.INSERTED : Change.NONE;
   }
@@ -154,24 +164,51 @@ public final class DomainLineageRebuild {
       final EntityRelationshipDAO relationships,
       final DomainPair pair,
       final EntityRelationshipObject row,
-      final int target) {
+      final int target,
+      final int targetIndirect) {
     final LineageDetails details = LineageDomainRollups.detailsOf(row.getJson());
     final boolean ownRollup = details.getSource() == LineageDetails.Source.CHILD_ASSETS;
+    final int clampedIndirect = target > 0 ? Math.max(0, Math.min(targetIndirect, target)) : 0;
+    final Integer nextIndirect =
+        target > 0 && (clampedIndirect > 0 || details.getIndirectAssetEdges() != null)
+            ? clampedIndirect
+            : null;
+    final DependencyType nextType =
+        ownRollup
+            ? LineageDomainRollups.resolveContainerDependencyType(
+                details.getSource(), details.getDependencyType(), null, target, clampedIndirect)
+            : details.getDependencyType();
     Change change = Change.NONE;
     if (ownRollup && target == 0) {
       relationships.delete(pair.fromId(), Entity.DOMAIN, pair.toId(), Entity.DOMAIN, UPSTREAM);
       change = Change.DELETED;
-    } else if (isMiscounted(details, ownRollup, target)) {
-      store(relationships, pair, details.withAssetEdges(target));
+    } else if (isMiscounted(details, ownRollup, target, nextIndirect, nextType)) {
+      store(
+          relationships,
+          pair,
+          details
+              .withAssetEdges(target)
+              .withIndirectAssetEdges(nextIndirect)
+              .withDependencyType(nextType));
       change = Change.RECOUNTED;
     }
     return change;
   }
 
   private static boolean isMiscounted(
-      final LineageDetails details, final boolean ownRollup, final int target) {
+      final LineageDetails details,
+      final boolean ownRollup,
+      final int target,
+      final Integer nextIndirect,
+      final DependencyType nextType) {
     final Integer assetEdges = details.getAssetEdges();
-    return (ownRollup || assetEdges != null) && !Objects.equals(assetEdges, target);
+    final boolean countDrifted =
+        (ownRollup || assetEdges != null) && !Objects.equals(assetEdges, target);
+    final boolean indirectDrifted =
+        ownRollup
+            && (!Objects.equals(details.getIndirectAssetEdges(), nextIndirect)
+                || !Objects.equals(details.getDependencyType(), nextType));
+    return countDrifted || indirectDrifted;
   }
 
   private static void store(

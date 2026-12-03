@@ -32,6 +32,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Stream;
+import org.openmetadata.schema.type.DependencyType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.LineageDetails;
@@ -73,29 +74,50 @@ public final class LineageDomainRollups {
   /** Asset edges per domain pair: an edge counts once for every pair of distinct domains. */
   public static final class DomainPairTally {
     private final Map<DomainPair, Integer> counts = new HashMap<>();
+    private final Map<DomainPair, Integer> indirectCounts = new HashMap<>();
     private final Map<UUID, EntityReference> domains = new HashMap<>();
 
     public void add(
         final List<EntityReference> fromDomains,
         final List<EntityReference> toDomains,
         final int edges) {
+      add(fromDomains, toDomains, edges, 0);
+    }
+
+    public void add(
+        final List<EntityReference> fromDomains,
+        final List<EntityReference> toDomains,
+        final int edges,
+        final int indirectEdges) {
       for (EntityReference from : listOrEmpty(fromDomains)) {
         for (EntityReference to : listOrEmpty(toDomains)) {
-          addPair(from, to, edges);
+          addPair(from, to, edges, indirectEdges);
         }
       }
     }
 
-    private void addPair(final EntityReference from, final EntityReference to, final int edges) {
+    private void addPair(
+        final EntityReference from,
+        final EntityReference to,
+        final int edges,
+        final int indirectEdges) {
       if (!from.getId().equals(to.getId())) {
+        final DomainPair pair = new DomainPair(from.getId(), to.getId());
         domains.putIfAbsent(from.getId(), from);
         domains.putIfAbsent(to.getId(), to);
-        counts.merge(new DomainPair(from.getId(), to.getId()), edges, Integer::sum);
+        counts.merge(pair, edges, Integer::sum);
+        if (indirectEdges != 0) {
+          indirectCounts.merge(pair, indirectEdges, Integer::sum);
+        }
       }
     }
 
     public Map<DomainPair, Integer> counts() {
       return Collections.unmodifiableMap(counts);
+    }
+
+    public int indirectCount(final DomainPair pair) {
+      return indirectCounts.getOrDefault(pair, 0);
     }
 
     public EntityReference domain(final UUID id) {
@@ -131,6 +153,10 @@ public final class LineageDomainRollups {
 
   public static boolean isRollup(final String lineageJson) {
     return detailsOf(lineageJson).getSource() == LineageDetails.Source.CHILD_ASSETS;
+  }
+
+  public static boolean isIndirect(final String lineageJson) {
+    return detailsOf(lineageJson).getDependencyType() == DependencyType.INDIRECT;
   }
 
   /** A row's lineage details; a row whose json holds none reads as empty details, not as null. */
@@ -179,6 +205,47 @@ public final class LineageDomainRollups {
         .withAssetEdges(assetEdges);
   }
 
+  public static LineageDetails newRollupDetails(
+      final int assetEdges, final int indirectAssetEdges) {
+    final int clampedIndirect =
+        assetEdges > 0 ? Math.max(0, Math.min(indirectAssetEdges, assetEdges)) : 0;
+    final Integer storedIndirect = clampedIndirect > 0 ? clampedIndirect : null;
+    final DependencyType dependencyType =
+        resolveContainerDependencyType(
+            LineageDetails.Source.CHILD_ASSETS, null, null, assetEdges, clampedIndirect);
+    return newRollupDetails(assetEdges)
+        .withIndirectAssetEdges(storedIndirect)
+        .withDependencyType(dependencyType);
+  }
+
+  public static DependencyType resolveContainerDependencyType(
+      final LineageDetails.Source rollupSource,
+      final DependencyType existingType,
+      final DependencyType latestChildType,
+      final int totalAssetEdges,
+      final int indirectAssetEdges) {
+    final DependencyType resolved;
+    if (rollupSource != LineageDetails.Source.CHILD_ASSETS) {
+      if (latestChildType == null) {
+        resolved = existingType;
+      } else if (existingType == DependencyType.INDIRECT
+          && latestChildType == DependencyType.INDIRECT) {
+        resolved = DependencyType.INDIRECT;
+      } else {
+        resolved = DependencyType.DIRECT;
+      }
+    } else if (totalAssetEdges <= 0) {
+      resolved = existingType;
+    } else if (indirectAssetEdges >= totalAssetEdges) {
+      resolved = DependencyType.INDIRECT;
+    } else if (indirectAssetEdges > 0 || existingType != null || latestChildType != null) {
+      resolved = DependencyType.DIRECT;
+    } else {
+      resolved = null;
+    }
+    return resolved;
+  }
+
   private static void tallyEdgesOf(
       final List<UUID> chunk, final Map<UUID, DomainMove> moved, final DomainPairTally tally) {
     final List<EntityRelationshipObject> edges = edgesRollingUp(chunk, moved);
@@ -186,14 +253,17 @@ public final class LineageDomainRollups {
         domainsHeldBy(
             endsOf(edges).stream().filter(end -> !moved.containsKey(end.getId())).toList());
     for (EntityRelationshipObject edge : edges) {
+      final int indirect = isIndirect(edge.getJson()) ? 1 : 0;
       tally.add(
           domainsAt(edge.getFromId(), moved, unmoved, DomainMove::before),
           domainsAt(edge.getToId(), moved, unmoved, DomainMove::before),
-          -1);
+          -1,
+          -indirect);
       tally.add(
           domainsAt(edge.getFromId(), moved, unmoved, DomainMove::after),
           domainsAt(edge.getToId(), moved, unmoved, DomainMove::after),
-          1);
+          1,
+          indirect);
     }
   }
 
@@ -228,29 +298,50 @@ public final class LineageDomainRollups {
         .counts()
         .forEach(
             (pair, delta) -> {
-              if (delta != 0) {
-                adjustAssetEdges(tally.domain(pair.fromId()), tally.domain(pair.toId()), delta);
+              final int indirectDelta = tally.indirectCount(pair);
+              if (delta != 0 || indirectDelta != 0) {
+                adjustAssetEdges(
+                    tally.domain(pair.fromId()), tally.domain(pair.toId()), delta, indirectDelta);
               }
             });
   }
 
   // At 0 a ChildAssets rollup is released, as LineageRepository releases it when its last edge is
   // deleted. Another writer's row (a manual edge, or a rollup re-sent by hand) stays: only the
-  // count
-  // it carried is cleared, the same rule DomainLineageRebuild applies.
+  // count it carried is cleared, the same rule DomainLineageRebuild applies.
   private static void adjustAssetEdges(
-      final EntityReference from, final EntityReference to, final int delta) {
+      final EntityReference from,
+      final EntityReference to,
+      final int delta,
+      final int indirectDelta) {
     final EntityRelationshipObject stored =
         relationships().getRecord(from.getId(), to.getId(), UPSTREAM);
     final LineageDetails details =
         stored == null ? newRollupDetails(0) : detailsOf(stored.getJson());
     final int assetEdges = nullOrDefault(details.getAssetEdges(), 0) + delta;
     if (assetEdges > 0) {
-      storeRollup(from, to, details.withAssetEdges(assetEdges));
+      final int indirect =
+          Math.max(
+              0,
+              Math.min(
+                  nullOrDefault(details.getIndirectAssetEdges(), 0) + indirectDelta, assetEdges));
+      final Integer storedIndirect =
+          indirect == 0 && details.getIndirectAssetEdges() == null ? null : indirect;
+      final DependencyType dependencyType =
+          resolveContainerDependencyType(
+              details.getSource(), details.getDependencyType(), null, assetEdges, indirect);
+      storeRollup(
+          from,
+          to,
+          details
+              .withAssetEdges(assetEdges)
+              .withIndirectAssetEdges(storedIndirect)
+              .withDependencyType(dependencyType));
     } else if (stored != null && details.getSource() == LineageDetails.Source.CHILD_ASSETS) {
       deleteRollup(from, to);
-    } else if (stored != null && details.getAssetEdges() != null) {
-      storeRollup(from, to, details.withAssetEdges(null));
+    } else if (stored != null
+        && (details.getAssetEdges() != null || details.getIndirectAssetEdges() != null)) {
+      storeRollup(from, to, details.withAssetEdges(null).withIndirectAssetEdges(null));
     }
   }
 

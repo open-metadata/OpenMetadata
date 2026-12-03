@@ -4,9 +4,9 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrDefault;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.jdbi3.LineageRepository.buildEntityLineageData;
 import static org.openmetadata.service.jdbi3.LineageRepository.getDocumentUniqueId;
-import static org.openmetadata.service.jdbi3.LineageRepository.resolveContainerDependencyType;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchClient.REMOVE_LINEAGE_SCRIPT;
+import static org.openmetadata.service.util.LineageDomainRollups.resolveContainerDependencyType;
 
 import java.io.IOException;
 import java.util.ArrayList;
