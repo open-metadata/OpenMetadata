@@ -196,17 +196,17 @@ const addNodeSpecificConfig = (
 // Most automated tasks require input: ["relatedEntity", "updatedBy"]
 // Exception: checkEntityAttributesTask, checkChangeDescriptionTask and
 // dataCompletenessTask only need ["relatedEntity"]
-const AUTOMATED_TASK_SINGLE_INPUT_SUBTYPES: string[] = [
+const AUTOMATED_TASK_SINGLE_INPUT_SUBTYPES: Set<string> = new Set([
   NodeSubType.CheckEntityAttributesTask,
   NodeSubType.CheckChangeDescriptionTask,
   NodeSubType.DataCompletenessTask,
   NodeSubType.CollectMetadataTask,
-];
+]);
 
 // Nodes whose schema declares no output variables, so the request may not carry one.
-const AUTOMATED_TASK_WITHOUT_OUTPUT_SUBTYPES: string[] = [
+const AUTOMATED_TASK_WITHOUT_OUTPUT_SUBTYPES: Set<string> = new Set([
   NodeSubType.CollectMetadataTask,
-];
+]);
 
 const AUTOMATED_TASK_OUTPUT_MAP: Record<
   string,
@@ -248,12 +248,12 @@ const configureAutomatedTaskIO = (
   subType: string,
   nodeData: NodeDataWithMetadata
 ): void => {
-  config.input = AUTOMATED_TASK_SINGLE_INPUT_SUBTYPES.includes(subType)
+  config.input = AUTOMATED_TASK_SINGLE_INPUT_SUBTYPES.has(subType)
     ? ['relatedEntity']
     : ['relatedEntity', 'updatedBy'];
 
   const outputConfig = AUTOMATED_TASK_OUTPUT_MAP[subType];
-  if (!AUTOMATED_TASK_WITHOUT_OUTPUT_SUBTYPES.includes(subType)) {
+  if (!AUTOMATED_TASK_WITHOUT_OUTPUT_SUBTYPES.has(subType)) {
     config.output = outputConfig?.output ?? [];
   }
   if (outputConfig?.branches) {

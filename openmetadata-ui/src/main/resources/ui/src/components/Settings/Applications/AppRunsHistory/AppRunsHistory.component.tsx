@@ -85,13 +85,13 @@ import {
 const RUN_CONFIG_FORM_CONTEXT = { flatPropertyLayout: true };
 
 // Statuses in which an app run has already finished, so it can no longer be stopped.
-const TERMINAL_APP_RUN_STATUSES: Status[] = [
+const TERMINAL_APP_RUN_STATUSES: Set<Status> = new Set([
   Status.Success,
   Status.Failed,
   Status.Stopped,
   Status.Completed,
   Status.StopInProgress,
-];
+]);
 
 // No inner scroll: the stats grow with their rows and the page scrolls as a whole.
 const renderAppLogsRow = (record: AppRunRecordWithId) => (
@@ -232,7 +232,7 @@ const AppRunsHistory = forwardRef(
       (record: AppRunRecordWithId) => {
         const canStopAppRun =
           !record.isSynthetic &&
-          !TERMINAL_APP_RUN_STATUSES.includes(record.status as Status) &&
+          !TERMINAL_APP_RUN_STATUSES.has(record.status as Status) &&
           Boolean(appData?.supportsInterrupt);
 
         return (

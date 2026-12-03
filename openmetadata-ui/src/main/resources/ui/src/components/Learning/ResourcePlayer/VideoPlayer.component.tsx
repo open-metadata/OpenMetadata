@@ -23,14 +23,18 @@ interface VideoPlayerProps {
   resource: LearningResource;
 }
 
-const YOUTUBE_HOSTNAMES = [
+const YOUTUBE_HOSTNAMES = new Set([
   'youtube.com',
   'www.youtube.com',
   'm.youtube.com',
   'youtu.be',
-];
+]);
 
-const VIMEO_HOSTNAMES = ['vimeo.com', 'www.vimeo.com', 'player.vimeo.com'];
+const VIMEO_HOSTNAMES = new Set([
+  'vimeo.com',
+  'www.vimeo.com',
+  'player.vimeo.com',
+]);
 
 const buildYouTubeEmbedUrl = (videoId: string) =>
   `https://www.youtube.com/embed/${videoId}?enablejsapi=1&origin=${window.location.origin}`;
@@ -75,12 +79,12 @@ const getEmbedUrl = (url: string): string => {
   const parsedUrl = new URL(url);
   const hostname = parsedUrl.hostname.toLowerCase();
 
-  if (YOUTUBE_HOSTNAMES.includes(hostname)) {
+  if (YOUTUBE_HOSTNAMES.has(hostname)) {
     // Handle different YouTube URL formats
     return getYouTubeEmbedUrl(parsedUrl, url);
   }
 
-  if (VIMEO_HOSTNAMES.includes(hostname)) {
+  if (VIMEO_HOSTNAMES.has(hostname)) {
     return getVimeoEmbedUrl(parsedUrl, url);
   }
 

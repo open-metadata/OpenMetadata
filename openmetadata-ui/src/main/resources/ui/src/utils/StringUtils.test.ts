@@ -90,15 +90,15 @@ describe('StringUtils', () => {
     it('should return a hexadecimal string between 0 and f when character is x', () => {
       const result = replaceCallback('x');
 
-      expect(parseInt(result, 16)).toBeGreaterThanOrEqual(0);
-      expect(parseInt(result, 16)).toBeLessThanOrEqual(15);
+      expect(Number.parseInt(result, 16)).toBeGreaterThanOrEqual(0);
+      expect(Number.parseInt(result, 16)).toBeLessThanOrEqual(15);
     });
 
     it('should return a hexadecimal string between 8 and b when character is not x', () => {
       const result = replaceCallback('y');
 
-      expect(parseInt(result, 16)).toBeGreaterThanOrEqual(8);
-      expect(parseInt(result, 16)).toBeLessThanOrEqual(11);
+      expect(Number.parseInt(result, 16)).toBeGreaterThanOrEqual(8);
+      expect(Number.parseInt(result, 16)).toBeLessThanOrEqual(11);
     });
   });
 

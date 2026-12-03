@@ -139,9 +139,6 @@ module.exports = {
   // Test Environment
   testEnvironment: 'jsdom',
 
-  // Sonar Cloud Configuration
-  testResultsProcessor: 'jest-sonar-reporter',
-
   // use fake timers
   fakeTimers: {
     enableGlobally: true,
