@@ -415,7 +415,9 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     public static final CsvDocumentation DOCUMENTATION =
         getCsvDocumentation(Entity.GLOSSARY, false);
     public static final List<CsvHeader> HEADERS = DOCUMENTATION.getHeaders();
-    private static final int PROPERTIES_COLUMN = 15;
+    private static final String PROPERTIES_HEADER = "properties";
+    private static final int PROPERTIES_COLUMN =
+        HEADERS.stream().map(CsvHeader::getName).toList().indexOf(PROPERTIES_HEADER);
     private final Glossary glossary;
     private final Set<String> validRelationTypeNames;
     private Map<UUID, String> propertyCells = Map.of();

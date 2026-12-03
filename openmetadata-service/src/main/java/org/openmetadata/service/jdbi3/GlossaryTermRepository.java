@@ -1361,9 +1361,13 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   /** The {@code properties} cell of each term to export, by term id; see the exporter's view. */
   public Map<UUID, String> propertyCellsForExport(
       final List<GlossaryTerm> terms, final String user) {
-    return new GlossaryTermPropertyExport(
-            propertyGuard.references(), new ViewPermissionFilter(Entity.getAuthorizer()))
-        .cells(terms, propertyGuard.referencePropertyNames(terms), user);
+    final List<GlossaryTerm> withValues =
+        terms.stream().filter(term -> !nullOrEmpty(term.getPropertyValues())).toList();
+    return nullOrEmpty(withValues)
+        ? Map.of()
+        : new GlossaryTermPropertyExport(
+                propertyGuard.references(), new ViewPermissionFilter(Entity.getAuthorizer()))
+            .cells(withValues, propertyGuard.referencePropertyNames(withValues), user);
   }
 
   private GlossaryTerm storedTermForImport(GlossaryTerm row) {
