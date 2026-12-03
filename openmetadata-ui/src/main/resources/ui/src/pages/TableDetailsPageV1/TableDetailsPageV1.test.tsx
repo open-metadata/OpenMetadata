@@ -1170,6 +1170,64 @@ describe('TableDetailsPageV1 data quality indicator', () => {
     expect(useTestCaseStore.getState().dqLineageData).toEqual(lineage);
   });
 
+  // The page is not remounted between tables, so the next table's header renders while its
+  // own counts are still in flight.
+  it("does not show the previous table's indicator on the next table", async () => {
+    (getTableDetailsByFQN as jest.Mock).mockImplementation((fqn: string) =>
+      Promise.resolve({
+        name: fqn,
+        id: fqn,
+        columns: [],
+        fullyQualifiedName: fqn,
+      })
+    );
+    (getListTestCaseBySearch as jest.Mock)
+      .mockResolvedValueOnce({
+        data: [{ id: 'failing-1' }],
+        paging: { total: 1 },
+      })
+      .mockReturnValueOnce(new Promise(() => undefined));
+
+    try {
+      const { rerender } = renderWithQueryClient(
+        <MemoryRouter>
+          <TableDetailsPageV1 />
+        </MemoryRouter>
+      );
+
+      expect(await screen.findByTestId('dq-indicator')).toHaveAttribute(
+        'data-level',
+        'failing'
+      );
+
+      (useParams as jest.Mock).mockImplementation(() => ({
+        fqn: 'orders',
+        tab: 'schema',
+      }));
+      rerender(
+        <MemoryRouter>
+          <TableDetailsPageV1 />
+        </MemoryRouter>
+      );
+
+      await waitFor(() =>
+        expect(getListTestCaseBySearch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            entityLink: expect.stringContaining('orders'),
+          })
+        )
+      );
+
+      expect(screen.getByText('testDataAssetsHeader')).toBeInTheDocument();
+      expect(screen.queryByTestId('dq-indicator')).not.toBeInTheDocument();
+    } finally {
+      (useParams as jest.Mock).mockImplementation(() => ({
+        fqn: 'fqn',
+        tab: 'schema',
+      }));
+    }
+  });
+
   it('renders no indicator and skips the requests when alerts are disabled', async () => {
     alertGate.mockReturnValue(false);
     (getListTestCaseBySearch as jest.Mock).mockClear();
