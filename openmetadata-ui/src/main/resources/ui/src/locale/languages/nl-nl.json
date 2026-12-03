@@ -3220,6 +3220,7 @@
     "reset": "Herstellen",
     "reset-default-layout": "Standaardindeling herstellen",
     "reset-entity": "{{entity}} herstellen",
+    "reset-header-to-default": "Standaardwaarden herstellen",
     "reset-position": "Resetten naar midden",
     "reset-to-default": "Reset to default",
     "reset-view": "Weergave herstellen",

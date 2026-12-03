@@ -3220,6 +3220,7 @@
     "reset": "Restablecer",
     "reset-default-layout": "Restablecer deseño predeterminado",
     "reset-entity": "Restablecer {{entity}}",
+    "reset-header-to-default": "Restablecer o predeterminado",
     "reset-position": "Restablecer ao centro",
     "reset-to-default": "Reset to default",
     "reset-view": "Restablecer vista",

@@ -3220,6 +3220,7 @@
     "reset": "بازنشانی",
     "reset-default-layout": "بازنشانی طرح‌بندی پیش‌فرض",
     "reset-entity": "بازنشانی {{entity}}",
+    "reset-header-to-default": "بازنشانی به پیش‌فرض",
     "reset-position": "بازنشانی به مرکز",
     "reset-to-default": "بازنشانی به پیش‌فرض",
     "reset-view": "بازنشانی نما",

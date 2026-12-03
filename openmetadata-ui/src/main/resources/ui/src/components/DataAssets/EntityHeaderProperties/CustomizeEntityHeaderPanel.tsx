@@ -645,7 +645,7 @@ const CustomizeEntityHeaderPanel = ({
           color="tertiary"
           data-testid="reset-header-properties"
           onPress={() => setDraft(getDefaultEntityHeader(properties))}>
-          {t('label.reset-to-default')}
+          {t('label.reset-header-to-default')}
         </Button>
         <Button color="secondary" onPress={onClose}>
           {t('label.cancel')}

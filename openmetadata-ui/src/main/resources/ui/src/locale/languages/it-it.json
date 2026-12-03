@@ -3220,6 +3220,7 @@
     "reset": "Reimposta",
     "reset-default-layout": "Ripristina Layout Predefinito",
     "reset-entity": "Reimposta {{entity}}",
+    "reset-header-to-default": "Ripristina predefinito",
     "reset-position": "Riporta al Centro",
     "reset-to-default": "Ripristina predefinito",
     "reset-view": "Reimposta vista",

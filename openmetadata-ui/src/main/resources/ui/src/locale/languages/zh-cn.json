@@ -3220,6 +3220,7 @@
     "reset": "重置",
     "reset-default-layout": "重置默认布局",
     "reset-entity": "重置{{entity}}",
+    "reset-header-to-default": "重置为默认",
     "reset-position": "重置到中心",
     "reset-to-default": "Reset to default",
     "reset-view": "重置视图",

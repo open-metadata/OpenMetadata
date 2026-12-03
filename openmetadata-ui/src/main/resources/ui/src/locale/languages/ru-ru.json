@@ -3220,6 +3220,7 @@
     "reset": "Сбросить",
     "reset-default-layout": "Сбросить стандартный макет",
     "reset-entity": "Сбросить {{entity}}",
+    "reset-header-to-default": "Сбросить к умолчанию",
     "reset-position": "Сбросить в центр",
     "reset-to-default": "Сбросить к умолчанию",
     "reset-view": "Сбросить представление",

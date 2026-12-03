@@ -3220,6 +3220,7 @@
     "reset": "초기화",
     "reset-default-layout": "기본 레이아웃 초기화",
     "reset-entity": "{{entity}} 초기화",
+    "reset-header-to-default": "기본값으로 재설정",
     "reset-position": "중앙으로 재설정",
     "reset-to-default": "Reset to default",
     "reset-view": "보기 초기화",

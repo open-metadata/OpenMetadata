@@ -3220,6 +3220,7 @@
     "reset": "Repor",
     "reset-default-layout": "Redefinir Layout Padrão",
     "reset-entity": "Redefinir {{entity}}",
+    "reset-header-to-default": "Repor predefinição",
     "reset-position": "Redefinir para o centro",
     "reset-to-default": "Reset to default",
     "reset-view": "Redefinir vista",
