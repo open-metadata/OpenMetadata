@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { expect, test } from '../../support/fixtures/base';
 import { TeamClass } from '../../support/team/TeamClass';
@@ -33,6 +34,8 @@ test.use({ storageState: 'playwright/.auth/admin.json' });
 
 test.describe.configure({ mode: 'serial' });
 
+const TEAM_DETAILS_TEST = 'src/test/browser/teams/TeamDetails.browser.test.tsx';
+
 const businessTeamName = `business-${uuid()}`;
 const divisionTeamName = `division-${uuid()}`;
 const departmentTeamName = `department-${uuid()}`;
@@ -53,22 +56,31 @@ test.describe(
       await visitTeamsPage(page);
     });
 
-    test('Add teams in hierarchy', async ({ page }) => {
-      for (const [index, teamName] of teamNames.entries()) {
-        const getOrganizationResponse = page.waitForResponse(
-          '/api/v1/teams/name/*'
-        );
-        await addTeamHierarchy(page, getNewTeamDetails(teamName), index, true);
-        await getOrganizationResponse;
+    test(
+      'Add teams in hierarchy',
+      migratedTo.browser(TEAM_DETAILS_TEST),
+      async ({ page }) => {
+        for (const [index, teamName] of teamNames.entries()) {
+          const getOrganizationResponse = page.waitForResponse(
+            '/api/v1/teams/name/*'
+          );
+          await addTeamHierarchy(
+            page,
+            getNewTeamDetails(teamName),
+            index,
+            true
+          );
+          await getOrganizationResponse;
 
-        // Asserting the added values
-        const permissionResponse = page.waitForResponse(
-          '/api/v1/permissions/team/name/*'
-        );
-        await page.getByRole('link', { name: teamName }).click();
-        await permissionResponse;
+          // Asserting the added values
+          const permissionResponse = page.waitForResponse(
+            '/api/v1/permissions/team/name/*'
+          );
+          await page.getByRole('link', { name: teamName }).click();
+          await permissionResponse;
+        }
       }
-    });
+    );
 
     test('Check hierarchy in Add User page', async ({ page }) => {
       // Clicking on users
@@ -268,25 +280,34 @@ test.describe(
       }
     });
 
-    test('Delete Parent Team', async ({ page }) => {
-      await page.getByRole('link', { name: businessTeamName }).click();
+    test(
+      'Delete Parent Team',
+      migratedTo.split(
+        TEAM_DETAILS_TEST,
+        'TeamResourceIT#test_deleteTeamRecursive'
+      ),
+      async ({ page }) => {
+        await page.getByRole('link', { name: businessTeamName }).click();
 
-      await page.click('[data-testid="manage-button"]');
+        await page.click('[data-testid="manage-button"]');
 
-      await page.click('[data-testid="delete-button-title"]');
+        await page.click('[data-testid="delete-button-title"]');
 
-      await page.click(`[data-testid="hard-delete"]`);
+        await page.click(`[data-testid="hard-delete"]`);
 
-      const deleteResponse = page.waitForResponse(
-        `/api/v1/teams/*?hardDelete=true&recursive=true`
-      );
+        const deleteResponse = page.waitForResponse(
+          `/api/v1/teams/*?hardDelete=true&recursive=true`
+        );
 
-      await page.click('[data-testid="confirm-button"]');
-      await deleteResponse;
+        await page.click('[data-testid="confirm-button"]');
+        await deleteResponse;
 
-      await test.step('Deleted team is no longer searchable', async () => {
-        await searchTeam(page, businessTeamName, { expectEmptyResults: true });
-      });
-    });
+        await test.step('Deleted team is no longer searchable', async () => {
+          await searchTeam(page, businessTeamName, {
+            expectEmptyResults: true,
+          });
+        });
+      }
+    );
   }
 );
