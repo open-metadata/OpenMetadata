@@ -179,8 +179,9 @@ A term without definitions, values or properties in scope now reads with no `eff
 instead of an empty list.
 
 Known limits, not fixed in v4.
-- Change events, the activity feed and webhooks carry the full values. They go to the event
-  pipeline, not to the caller, so the view filter does not apply.
+- Change events are built from the response body of the write, so the event, the activity feed
+  entry, alerts and the audit log carry the view of the user who acted. A reference that user may
+  not view is absent from the event, though it stays stored on the term.
 - Reference validation tells a caller whether an id names an entity: a write with an id that does
   not exist gets 400, and one with an id that exists succeeds, whether or not the caller may view
   that entity.
