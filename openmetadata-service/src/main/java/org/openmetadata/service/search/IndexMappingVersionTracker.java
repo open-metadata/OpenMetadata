@@ -267,7 +267,9 @@ public class IndexMappingVersionTracker {
           if (stream != null) {
             String mappingContent = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
             String hardened =
-                SearchIndexSettings.harden(mappingContent, SearchFieldLimits.active());
+                SearchIndexSettings.harden(
+                    LifeCycleIndexMapping.withDateTimestamps(mappingContent),
+                    SearchFieldLimits.active());
             allLanguageMappings.put(lang, MAPPER.readTree(hardened));
           }
         }

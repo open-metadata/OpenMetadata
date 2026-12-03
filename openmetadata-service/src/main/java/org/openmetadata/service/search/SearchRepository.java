@@ -1206,7 +1206,9 @@ public class SearchRepository {
                     indexMapping.getIndexMappingFile(), language.toLowerCase(Locale.ROOT)))) {
       if (in != null) {
         result =
-            SearchIndexSettings.harden(new String(in.readAllBytes()), SearchFieldLimits.active());
+            SearchIndexSettings.harden(
+                LifeCycleIndexMapping.withDateTimestamps(new String(in.readAllBytes())),
+                SearchFieldLimits.active());
       }
     } catch (Exception e) {
       LOG.error("Failed to read index Mapping file due to ", e);
