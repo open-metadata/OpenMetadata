@@ -235,6 +235,9 @@ export const useTestCaseDetailPage = ({
   // (TestCaseResultTab, IncidentTab, page header) — which read directly from
   // {@code useTestCaseStore} — continue to receive updates without having to
   // be migrated to React Query themselves.
+  // isVersionPage is a dependency because the details and version routes share
+  // one mounted instance: leaving the version page must replace the historical
+  // snapshot it wrote to the store with the current test case.
   useEffect(() => {
     if (testCaseData) {
       testCaseClassBase.setShowSqlQueryTab(
@@ -242,7 +245,7 @@ export const useTestCaseDetailPage = ({
       );
       setTestCase(testCaseData);
     }
-  }, [testCaseData, setTestCase]);
+  }, [testCaseData, setTestCase, isVersionPage]);
 
   useEffect(() => {
     setIsLoading(testCaseLoading);
@@ -442,15 +445,6 @@ export const useTestCaseDetailPage = ({
     },
     [testCaseFQN, urlTab, location.state]
   );
-  const fetchCurrentVersion = async (id: string) => {
-    try {
-      const response = await getTestCaseVersionDetails(id, version);
-      setTestCase(response);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    }
-  };
-
   const displayName = useMemo(() => {
     return isVersionPage
       ? getEntityVersionByField(
@@ -473,10 +467,24 @@ export const useTestCaseDetailPage = ({
   }, [testCaseFQN, hasViewPermission]);
 
   useEffect(() => {
+    // A response that lands after the user left this version (or the version
+    // page) would overwrite the store with a snapshot nobody is viewing.
+    let isActive = true;
+
     if (testCase?.id && isVersionPage) {
-      fetchCurrentVersion(testCase.id);
+      getTestCaseVersionDetails(testCase.id, version)
+        .then((response) => {
+          if (isActive) {
+            setTestCase(response);
+          }
+        })
+        .catch((error) => showErrorToast(error as AxiosError));
     }
-  }, [version, testCase?.id, isVersionPage]);
+
+    return () => {
+      isActive = false;
+    };
+  }, [version, testCase?.id, isVersionPage, setTestCase]);
 
   const extraDropdownContent = useMemo(() => {
     const isColumn = testCase?.entityLink.includes('::columns::');

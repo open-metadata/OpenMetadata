@@ -33,7 +33,10 @@ import {
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { TestCasePageTabs } from '../IncidentManager.interface';
-import { UseTestCaseStoreInterface } from './useTestCase.store';
+import {
+  useTestCaseStore,
+  UseTestCaseStoreInterface,
+} from './useTestCase.store';
 import { useTestCaseDetailPage } from './useTestCaseDetailPage';
 
 const mockTestCaseFqn =
@@ -609,5 +612,104 @@ describe('useTestCaseDetailPage', () => {
       mockTestCaseFqn,
       expect.any(Function)
     );
+  });
+
+  describe('switching between the details and version routes', () => {
+    // Both routes render one mounted TestCaseDetail, so these tests drive a
+    // single hook instance through the route change against the real store.
+    const actualStore = jest.requireActual('./useTestCase.store');
+    const currentTestCase = {
+      ...MOCK_TEST_CASE_DATA,
+      displayName: 'Current name',
+      version: 0.3,
+    };
+    const historicalTestCase = {
+      ...MOCK_TEST_CASE_DATA,
+      displayName: 'Old name',
+      version: 0.1,
+    };
+
+    const renderRouteSwitchingHook = () =>
+      renderHook(
+        ({ isVersionPage, version }) => {
+          mockParams = { ...mockParams, version };
+
+          return useTestCaseDetailPage({ isVersionPage });
+        },
+        {
+          initialProps: { isVersionPage: false } as {
+            isVersionPage: boolean;
+            version?: string;
+          },
+          wrapper: Wrapper,
+        }
+      );
+
+    beforeEach(() => {
+      (useTestCaseStore as unknown as jest.Mock).mockImplementation(
+        actualStore.useTestCaseStore
+      );
+      (getTestCaseByFqn as jest.Mock).mockResolvedValue(currentTestCase);
+    });
+
+    afterEach(() => {
+      actualStore.useTestCaseStore.getState().reset();
+      (useTestCaseStore as unknown as jest.Mock).mockImplementation(
+        () => mockUseTestCase
+      );
+      (getTestCaseByFqn as jest.Mock).mockResolvedValue(MOCK_TEST_CASE_DATA);
+      (getTestCaseVersionDetails as jest.Mock).mockResolvedValue(
+        MOCK_TEST_CASE_DATA
+      );
+    });
+
+    it('should show the current test case again after viewing an older version', async () => {
+      (getTestCaseVersionDetails as jest.Mock).mockResolvedValue(
+        historicalTestCase
+      );
+      const { result, rerender } = renderRouteSwitchingHook();
+
+      await waitFor(() =>
+        expect(result.current.testCase?.displayName).toBe('Current name')
+      );
+
+      rerender({ isVersionPage: true, version: '0.1' });
+
+      await waitFor(() =>
+        expect(result.current.testCase?.displayName).toBe('Old name')
+      );
+
+      rerender({ isVersionPage: false });
+
+      await waitFor(() =>
+        expect(result.current.testCase).toEqual(currentTestCase)
+      );
+    });
+
+    it('should ignore an older version that arrives after leaving the version page', async () => {
+      let resolveVersion!: (testCase: typeof historicalTestCase) => void;
+      (getTestCaseVersionDetails as jest.Mock).mockReturnValue(
+        new Promise((resolve) => {
+          resolveVersion = resolve;
+        })
+      );
+      const { result, rerender } = renderRouteSwitchingHook();
+
+      await waitFor(() =>
+        expect(result.current.testCase?.displayName).toBe('Current name')
+      );
+
+      rerender({ isVersionPage: true, version: '0.1' });
+
+      await waitFor(() => expect(getTestCaseVersionDetails).toHaveBeenCalled());
+
+      rerender({ isVersionPage: false });
+
+      await act(async () => {
+        resolveVersion(historicalTestCase);
+      });
+
+      expect(result.current.testCase).toEqual(currentTestCase);
+    });
   });
 });
