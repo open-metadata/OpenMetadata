@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Toggle, Typography } from '@openmetadata/ui-core-components';
+import { Toggle } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 
@@ -30,24 +30,14 @@ export default function DataProductMembershipApprovalSetting({
   const isAdmin = useApplicationStore((state) => state.currentUser?.isAdmin);
 
   return (
-    <section
-      aria-labelledby="membership-approval-heading"
-      className="tw:mb-5 tw:flex tw:flex-col tw:gap-3">
-      <Typography
-        id="membership-approval-heading"
-        size="text-md"
-        weight="semibold">
-        {t('label.data-product-membership')}
-      </Typography>
-      <Toggle
-        hint={t('message.require-data-product-membership-approval')}
-        isDisabled={!isAdmin || isSaving || enabled === undefined}
-        isSelected={enabled === true}
-        label={t('label.require-data-product-membership-approval')}
-        onChange={(value) => {
-          onChange(value).catch(() => undefined);
-        }}
-      />
-    </section>
+    <Toggle
+      aria-label={t('label.require-data-product-membership-approval')}
+      isDisabled={!isAdmin || isSaving || enabled === undefined}
+      isSelected={enabled === true}
+      size="sm"
+      onChange={(value) => {
+        onChange(value).catch(() => undefined);
+      }}
+    />
   );
 }

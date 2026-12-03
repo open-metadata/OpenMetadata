@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import {
   getSettingsConfigFromConfigType,
   patchEntityRule,
@@ -70,6 +70,18 @@ describe('DataAssetRulesPage', () => {
               enabled: true,
               rule: '{"==":[1,1]}',
             },
+            {
+              name: 'Multiple Data Products are not allowed',
+              description: 'One product per asset.',
+              enabled: false,
+              rule: '{"==":[1,1]}',
+            },
+            {
+              name: 'A later rule',
+              description: 'Existing order must remain unchanged.',
+              enabled: false,
+              rule: '{"==":[1,1]}',
+            },
           ],
         },
       },
@@ -81,8 +93,9 @@ describe('DataAssetRulesPage', () => {
   it('toggling a rule patches only that rule, never the whole list', async () => {
     render(<DataAssetRulesPage />);
 
-    await screen.findByText('Single Domain');
-    const [, toggle] = screen.getAllByRole('switch');
+    const cell = await screen.findByText('Single Domain');
+    const row = cell.closest('tr, [role="row"]') as HTMLElement;
+    const toggle = within(row).getByRole('switch');
     await act(async () => {
       fireEvent.click(toggle);
     });
@@ -96,8 +109,16 @@ describe('DataAssetRulesPage', () => {
   it('defaults the membership rule off and patches only its setting', async () => {
     render(<DataAssetRulesPage />);
 
-    await screen.findByText('Single Domain');
-    const [toggle] = screen.getAllByRole('switch');
+    const related = await screen.findByText(
+      'Multiple Data Products are not allowed'
+    );
+    const row = related.closest('tr, [role="row"]')
+      ?.nextElementSibling as HTMLElement;
+    const toggle = within(row).getByRole('switch', {
+      name: /require.*approval/,
+    });
+
+    expect(row.nextElementSibling).toHaveTextContent('A later rule');
 
     expect(toggle).not.toBeChecked();
 
