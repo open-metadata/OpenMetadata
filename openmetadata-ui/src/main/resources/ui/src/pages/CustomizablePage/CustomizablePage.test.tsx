@@ -80,17 +80,19 @@ jest.mock('react-router-dom', () => ({
 }));
 
 const mockReset = jest.fn();
+const mockSetDocument = jest.fn();
+const mockSetCurrentPageType = jest.fn();
 let mockStoreDocument: typeof mockDocumentData | null = mockDocumentData;
 
 jest.mock('./CustomizeStore', () => ({
   useCustomizeStore: jest.fn().mockImplementation(() => ({
     document: mockStoreDocument,
     reset: mockReset,
-    setDocument: jest.fn(),
+    setDocument: mockSetDocument,
     getNavigation: jest.fn(),
     currentPage: {} as Page,
     getPage: jest.fn(),
-    setCurrentPageType: jest.fn(),
+    setCurrentPageType: mockSetCurrentPageType,
   })),
 }));
 
@@ -296,8 +298,6 @@ describe('CustomizablePage component', () => {
 
     expect(mockReset).toHaveBeenCalledTimes(2);
     expect(getPersonaByName).toHaveBeenLastCalledWith('other-persona');
-    expect(getDocumentByFQN).toHaveBeenLastCalledWith(
-      'persona.other-persona'
-    );
+    expect(getDocumentByFQN).toHaveBeenLastCalledWith('persona.other-persona');
   });
 });
