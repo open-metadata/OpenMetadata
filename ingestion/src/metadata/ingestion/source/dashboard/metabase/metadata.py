@@ -102,7 +102,7 @@ class MetabaseSource(DashboardServiceSource):
         logger.debug(f"Total chart IDs fetched: {list(self.charts_dict.keys())}")
         return super().prepare()
 
-    def get_dashboards_list(self) -> Iterable[MetabaseDashboard]:
+    def get_dashboards_list(self) -> Iterable[MetabaseDashboard]:  # pyright: ignore[reportIncompatibleMethodOverride]
         """
         Get List of all dashboards, then the default dashboard if some charts are on none of them
         """
