@@ -4,13 +4,11 @@ import static org.openmetadata.service.exception.CatalogExceptionMessage.NOT_IMP
 
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
-import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
@@ -18,11 +16,14 @@ import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearch
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.exception.CustomExceptionMessage;
+import org.openmetadata.service.search.lineage.LineageSearch;
+import org.openmetadata.service.search.lineage.ResolvedLineageRoot;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 public interface SearchClient
-    extends IndexManagementClient,
+    extends LineageSearch,
+        IndexManagementClient,
         EntityManagementClient,
         GenericClient,
         AggregationManagementClient,
@@ -1004,18 +1005,7 @@ public interface SearchClient
     return asyncExecutor;
   }
 
-  SearchLineageResult searchLineage(SearchLineageRequest lineageRequest) throws IOException;
-
-  SearchLineageResult searchLineageWithDirection(SearchLineageRequest lineageRequest)
-      throws IOException;
-
-  /**
-   * The entity search lineage roots a graph on for {@code fqn}: the indexed document with that FQN,
-   * found the way {@link #searchLineage} finds it. Empty when nothing is indexed under the FQN.
-   */
-  Optional<EntityReference> getLineageRoot(String fqn) throws IOException;
-
-  EntityReference getLineageRoot(SearchLineageRequest request) throws IOException;
+  ResolvedLineageRoot resolveLineageRoot(SearchLineageRequest request) throws IOException;
 
   default LineagePaginationInfo getLineagePaginationInfo(
       String fqn,
@@ -1028,20 +1018,6 @@ public interface SearchClient
     return getLineagePaginationInfo(
         fqn, upstreamDepth, downstreamDepth, queryFilter, includeDeleted, entityType, null, null);
   }
-
-  LineagePaginationInfo getLineagePaginationInfo(
-      String fqn,
-      int upstreamDepth,
-      int downstreamDepth,
-      String queryFilter,
-      boolean includeDeleted,
-      String entityType,
-      Long startTime,
-      Long endTime)
-      throws IOException;
-
-  SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
-      throws IOException;
 
   SearchLineageResult searchPlatformLineage(String index, String queryFilter, boolean deleted)
       throws IOException;

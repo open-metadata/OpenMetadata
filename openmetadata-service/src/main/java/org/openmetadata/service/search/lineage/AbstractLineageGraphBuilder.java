@@ -51,7 +51,52 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   protected final LineageStrategySelector strategySelector;
   protected final LineageGraphCache cache;
 
+  protected final Map<String, Object> rootDocument;
+  private final EntityReference root;
+
+  public EntityReference entity() {
+    return root;
+  }
+
+  protected final void verifyRoot(String fqn, String entityType) {
+    if (!root.getFullyQualifiedName().equals(fqn)
+        || (!nullOrEmpty(entityType) && !root.getType().equals(entityType))) {
+      throw new IllegalArgumentException("Lineage request does not match the resolved root");
+    }
+  }
+
+  protected final SearchLineageRequest forResolvedRoot(SearchLineageRequest request) {
+    verifyRoot(request.getFqn(), request.getEntityType());
+    return nullOrEmpty(request.getEntityType())
+        ? JsonUtils.deepCopy(request, SearchLineageRequest.class).withEntityType(root.getType())
+        : request;
+  }
+
+  protected final EntityCountLineageRequest forResolvedRoot(EntityCountLineageRequest request) {
+    verifyRoot(request.getFqn(), request.getEntityType());
+    return nullOrEmpty(request.getEntityType())
+        ? JsonUtils.deepCopy(request, EntityCountLineageRequest.class)
+            .withEntityType(root.getType())
+        : request;
+  }
+
+  protected final Map<String, Set<String>> rootAwareDirections(
+      final Map<String, Set<String>> directions) {
+    return withRootId(directions, root.getFullyQualifiedName(), root.getId().toString());
+  }
+
+  protected AbstractLineageGraphBuilder(
+      final AbstractLineageGraphBuilder parent, final Map<String, Object> rootDocument) {
+    this.rootDocument = rootDocument;
+    this.root = rootReference(rootDocument);
+    this.config = parent.config;
+    this.cache = parent.cache;
+    this.strategySelector = new LineageStrategySelector(this);
+  }
+
   protected AbstractLineageGraphBuilder() {
+    this.rootDocument = null;
+    this.root = null;
     this.config = LineageGraphConfiguration.fromSettings();
     this.strategySelector = new LineageStrategySelector(this);
     this.cache = new GuavaLineageGraphCache(config);
@@ -79,11 +124,12 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
         candidates.stream()
             .filter(doc -> request.getFqn().equals(doc.get(FQN_FIELD)))
             .filter(doc -> matchesRootType(doc, request.getFqn(), request.getEntityType()))
-            .filter(
-                doc ->
-                    Boolean.TRUE.equals(request.getIncludeDeleted())
-                        || !Boolean.TRUE.equals(doc.get("deleted")))
             .toList();
+    final var live =
+        roots.stream().filter(doc -> !Boolean.TRUE.equals(doc.get("deleted"))).toList();
+    if (!live.isEmpty()) {
+      roots = live;
+    }
     if (roots.isEmpty()) {
       throw new MissingLineageEntityException(request.getFqn());
     }
@@ -257,7 +303,8 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
       return java.util.Optional.empty();
     }
 
-    LineageCacheKey cacheKey = LineageCacheKey.fromRequest(request);
+    LineageCacheKey cacheKey =
+        LineageCacheKey.fromRequest(request, root == null ? null : root.getId());
     return cache.get(cacheKey);
   }
 
@@ -279,7 +326,8 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
 
     // Only cache small/medium graphs
     if (config.shouldCacheGraph(nodeCount)) {
-      LineageCacheKey cacheKey = LineageCacheKey.fromRequest(request);
+      LineageCacheKey cacheKey =
+          LineageCacheKey.fromRequest(request, root == null ? null : root.getId());
       cache.put(cacheKey, result);
       LOG.debug("Cached lineage result: fqn={}, nodes={}", request.getFqn(), nodeCount);
     } else {

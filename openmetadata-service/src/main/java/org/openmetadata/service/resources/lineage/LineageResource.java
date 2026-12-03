@@ -79,6 +79,7 @@ import org.openmetadata.service.lineage.LineageHydrator;
 import org.openmetadata.service.lineage.LineagePermissionFilter;
 import org.openmetadata.service.lineage.LineageSceneResolver;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.search.lineage.ResolvedLineageRoot;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
@@ -196,24 +197,24 @@ public class LineageResource {
     return Entity.getEntityReferenceByName(entityType, entityFQN, include);
   }
 
-  private String resolveAndAuthorizeLineageRoot(
+  private ResolvedLineageRoot resolveAndAuthorizeLineageRoot(
       SecurityContext securityContext, String entityType, String fqn, boolean includeDeleted)
       throws IOException {
     boolean admin = getSubjectContext(securityContext).isAdmin();
-    if (nullOrEmpty(fqn) || (admin && !nullOrEmpty(entityType))) {
-      return entityType;
+    if (nullOrEmpty(fqn)) {
+      throw new IllegalArgumentException("Lineage root FQN is required");
     }
-    EntityReference root =
+    final ResolvedLineageRoot root =
         Entity.getSearchRepository()
-            .getLineageRoot(
+            .resolveLineageRoot(
                 new SearchLineageRequest()
                     .withFqn(fqn)
                     .withEntityType(entityType)
                     .withIncludeDeleted(includeDeleted));
     if (!admin) {
-      authorizeLineageRootView(securityContext, root);
+      authorizeLineageRootView(securityContext, root.entity());
     }
-    return root.getType();
+    return root;
   }
 
   private void authorizeLineageRootView(SecurityContext securityContext, EntityReference root) {
@@ -475,29 +476,28 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    String rootEntityType =
+    final ResolvedLineageRoot root =
         resolveAndAuthorizeLineageRoot(securityContext, entityType, fqn, deleted);
     validateTemporalBounds(startTime, endTime);
     SubjectContext subjectContext = getSubjectContext(securityContext);
     SearchLineageResult lineage =
-        Entity.getSearchRepository()
-            .searchLineage(
-                new SearchLineageRequest()
-                    .withFqn(fqn)
-                    .withEntityType(rootEntityType)
-                    .withUpstreamDepth(upstreamDepth)
-                    .withDownstreamDepth(downstreamDepth)
-                    .withQueryFilter(queryFilter)
-                    .withIncludeDeleted(deleted)
-                    .withIsConnectedVia(isConnectedVia(rootEntityType))
-                    .withLayerFrom(from)
-                    .withLayerSize(size)
-                    .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
-                    .withColumnFilter(columnFilter)
-                    .withPreservePaths(preservePaths)
-                    .withStartTime(startTime)
-                    .withEndTime(endTime),
-                subjectContext);
+        root.searchLineage(
+            new SearchLineageRequest()
+                .withFqn(fqn)
+                .withEntityType(root.entity().getType())
+                .withUpstreamDepth(upstreamDepth)
+                .withDownstreamDepth(downstreamDepth)
+                .withQueryFilter(queryFilter)
+                .withIncludeDeleted(deleted)
+                .withIsConnectedVia(isConnectedVia(root.entity().getType()))
+                .withLayerFrom(from)
+                .withLayerSize(size)
+                .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
+                .withColumnFilter(columnFilter)
+                .withPreservePaths(preservePaths)
+                .withStartTime(startTime)
+                .withEndTime(endTime),
+            subjectContext);
     return searchLineagePermissionFilter.filter(securityContext, subjectContext, lineage, fqn);
   }
 
@@ -606,30 +606,29 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    String rootEntityType =
+    final ResolvedLineageRoot root =
         resolveAndAuthorizeLineageRoot(securityContext, entityType, fqn, deleted);
     validateTemporalBounds(startTime, endTime);
     SubjectContext subjectContext = getSubjectContext(securityContext);
     SearchLineageResult lineage =
-        Entity.getSearchRepository()
-            .searchLineageWithDirection(
-                new SearchLineageRequest()
-                    .withFqn(fqn)
-                    .withEntityType(rootEntityType)
-                    .withUpstreamDepth(upstreamDepth)
-                    .withDownstreamDepth(downstreamDepth)
-                    .withQueryFilter(queryFilter)
-                    .withIncludeDeleted(deleted)
-                    .withIsConnectedVia(isConnectedVia(rootEntityType))
-                    .withDirection(direction)
-                    .withLayerFrom(from)
-                    .withLayerSize(size)
-                    .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
-                    .withColumnFilter(columnFilter)
-                    .withPreservePaths(preservePaths)
-                    .withStartTime(startTime)
-                    .withEndTime(endTime),
-                subjectContext);
+        root.searchLineageWithDirection(
+            new SearchLineageRequest()
+                .withFqn(fqn)
+                .withEntityType(root.entity().getType())
+                .withUpstreamDepth(upstreamDepth)
+                .withDownstreamDepth(downstreamDepth)
+                .withQueryFilter(queryFilter)
+                .withIncludeDeleted(deleted)
+                .withIsConnectedVia(isConnectedVia(root.entity().getType()))
+                .withDirection(direction)
+                .withLayerFrom(from)
+                .withLayerSize(size)
+                .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
+                .withColumnFilter(columnFilter)
+                .withPreservePaths(preservePaths)
+                .withStartTime(startTime)
+                .withEndTime(endTime),
+            subjectContext);
     return searchLineagePermissionFilter.filter(securityContext, subjectContext, lineage, fqn);
   }
 
@@ -704,15 +703,16 @@ public class LineageResource {
           boolean deleted,
       @Parameter(description = "entity type") @QueryParam("type") String entityType)
       throws IOException {
-    String rootEntityType =
+    final ResolvedLineageRoot root =
         resolveAndAuthorizeLineageRoot(securityContext, entityType, fqn, deleted);
     return dao.exportCsv(
+        root,
         fqn,
         upstreamDepth,
         downstreamDepth,
         queryFilter,
         deleted,
-        rootEntityType,
+        root.entity().getType(),
         getSubjectContext(securityContext));
   }
 
@@ -758,14 +758,14 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    String rootEntityType =
+    final ResolvedLineageRoot root =
         resolveAndAuthorizeLineageRoot(securityContext, entityType, fqn, deleted);
     validateTemporalBounds(startTime, endTime);
     CsvAsyncJobArgs.LineageExportArgs args =
         new CsvAsyncJobArgs.LineageExportArgs()
             .setByEntityCount(false)
             .setFqn(fqn)
-            .setEntityType(rootEntityType)
+            .setEntityType(root.entity().getType())
             .setQueryFilter(queryFilter)
             .setDeleted(deleted)
             .setStartTime(startTime)
@@ -836,19 +836,18 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    String rootEntityType =
+    final ResolvedLineageRoot root =
         resolveAndAuthorizeLineageRoot(securityContext, entityType, fqn, deleted);
     validateTemporalBounds(startTime, endTime);
-    return Entity.getSearchRepository()
-        .getLineagePaginationInfo(
-            fqn,
-            upstreamDepth,
-            downstreamDepth,
-            queryFilter,
-            deleted,
-            rootEntityType,
-            startTime,
-            endTime);
+    return root.getLineagePaginationInfo(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        deleted,
+        root.entity().getType(),
+        startTime,
+        endTime);
   }
 
   @GET
@@ -923,14 +922,14 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    String rootEntityType =
+    final ResolvedLineageRoot root =
         resolveAndAuthorizeLineageRoot(securityContext, entityType, fqn, deleted);
     validateTemporalBounds(startTime, endTime);
     CsvAsyncJobArgs.LineageExportArgs args =
         new CsvAsyncJobArgs.LineageExportArgs()
             .setByEntityCount(true)
             .setFqn(fqn)
-            .setEntityType(rootEntityType)
+            .setEntityType(root.entity().getType())
             .setQueryFilter(queryFilter)
             .setDeleted(deleted)
             .setStartTime(startTime)
@@ -1036,7 +1035,7 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    String rootEntityType =
+    final ResolvedLineageRoot root =
         resolveAndAuthorizeLineageRoot(securityContext, entityType, fqn, deleted);
     validateTemporalBounds(startTime, endTime);
     if (nullOrEmpty(direction)) {
@@ -1046,7 +1045,7 @@ public class LineageResource {
     EntityCountLineageRequest request =
         new EntityCountLineageRequest()
             .withFqn(fqn)
-            .withEntityType(rootEntityType)
+            .withEntityType(root.entity().getType())
             .withDirection(direction)
             .withFrom(from)
             .withSize(size)
@@ -1056,16 +1055,16 @@ public class LineageResource {
             .withDownstreamDepth(downstreamDepth)
             .withQueryFilter(queryFilter)
             .withIncludeDeleted(deleted)
-            .withIsConnectedVia(isConnectedVia(rootEntityType))
+            .withIsConnectedVia(isConnectedVia(root.entity().getType()))
             .withIncludeSourceFields(getRequiredLineageFields(includeSourceFields))
             .withColumnFilter(columnFilter)
             .withPreservePaths(preservePaths)
             .withIncludePaginationInfo(includePaginationInfo)
             .withStartTime(startTime)
             .withEndTime(endTime);
-    SearchLineageResult page =
-        Entity.getSearchRepository().searchLineageByEntityCount(request, subjectContext);
-    return searchLineagePermissionFilter.filterPage(securityContext, subjectContext, page, request);
+    SearchLineageResult page = root.searchLineageByEntityCount(request, subjectContext);
+    return searchLineagePermissionFilter.filterPage(
+        securityContext, subjectContext, page, request, root);
   }
 
   @PUT

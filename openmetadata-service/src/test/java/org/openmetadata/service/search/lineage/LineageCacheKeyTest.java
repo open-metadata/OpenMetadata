@@ -16,11 +16,20 @@ package org.openmetadata.service.search.lineage;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 
 public class LineageCacheKeyTest {
+
+  @Test
+  void recreatedRootWithTheSameNameAndTypeHasItsOwnCacheKey() {
+    var request = new SearchLineageRequest().withFqn("Metabase.375").withEntityType("chart");
+    assertNotEquals(
+        LineageCacheKey.fromRequest(request, UUID.randomUUID()),
+        LineageCacheKey.fromRequest(request, UUID.randomUUID()));
+  }
 
   @Test
   void anUnspecifiedDeletedFilterHasItsOwnCacheKey() {
@@ -192,6 +201,7 @@ public class LineageCacheKeyTest {
             null,
             null,
             "",
+            null,
             0,
             0,
             null,
@@ -215,6 +225,7 @@ public class LineageCacheKeyTest {
             null,
             null,
             "",
+            null,
             0,
             0,
             null,
@@ -244,6 +255,7 @@ public class LineageCacheKeyTest {
             null,
             null,
             "",
+            null,
             0,
             0,
             null,
@@ -267,6 +279,7 @@ public class LineageCacheKeyTest {
             null,
             null,
             "",
+            null,
             0,
             0,
             null,
@@ -296,6 +309,7 @@ public class LineageCacheKeyTest {
             null,
             null,
             "",
+            null,
             0,
             0,
             null,
@@ -319,6 +333,7 @@ public class LineageCacheKeyTest {
             null,
             null,
             "",
+            null,
             0,
             0,
             null,
@@ -349,6 +364,7 @@ public class LineageCacheKeyTest {
             null,
             null,
             "",
+            null,
             0,
             0,
             null,
@@ -372,6 +388,7 @@ public class LineageCacheKeyTest {
             null,
             null,
             "",
+            null,
             0,
             0,
             null,

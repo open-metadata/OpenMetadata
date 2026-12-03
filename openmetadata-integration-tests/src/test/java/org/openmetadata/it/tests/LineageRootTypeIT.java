@@ -20,12 +20,14 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateChart;
 import org.openmetadata.schema.api.data.CreateDashboard;
+import org.openmetadata.schema.api.data.CreatePipeline;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
@@ -34,6 +36,7 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -46,6 +49,98 @@ import org.openmetadata.service.Entity;
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.CONCURRENT)
 public class LineageRootTypeIT {
+
+  @Test
+  void deletedChartRemainsTheRootWhenDeletedNeighboursAreExcluded(final TestNamespace ns) {
+    final var admin = SdkClients.adminClient();
+    final var service = DashboardServiceTestFactory.createMetabase(ns);
+    final var chart =
+        admin
+            .charts()
+            .create(
+                new CreateChart().withName("deleted").withService(service.getFullyQualifiedName()));
+    admin.charts().delete(chart.getId().toString());
+    final var options =
+        RequestOptions.builder()
+            .queryParams(
+                Map.of(
+                    "fqn",
+                    chart.getFullyQualifiedName(),
+                    "includeDeleted",
+                    "false",
+                    "type",
+                    Entity.CHART))
+            .build();
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(30))
+        .untilAsserted(
+            () -> {
+              final JsonNode doc =
+                  graphRoot(chart.getEntityReference(), "getLineage", options).path("entity");
+              assertEquals(chart.getId().toString(), doc.path("id").asText());
+              assertTrue(doc.path("deleted").asBoolean());
+            });
+  }
+
+  @Test
+  void pipelineDownstreamCountCountsEachDestinationOnce(final TestNamespace ns) {
+    final var admin = SdkClients.adminClient();
+    final var service = PipelineServiceTestFactory.createAirflow(ns);
+    final var pipeline =
+        admin
+            .pipelines()
+            .create(
+                new CreatePipeline()
+                    .withName(ns.prefix("pipeline"))
+                    .withService(service.getFullyQualifiedName()))
+            .getEntityReference();
+    final String schema = DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName();
+    final var source = TableTestFactory.createWithName(ns, schema, "source").getEntityReference();
+    final var target = TableTestFactory.createWithName(ns, schema, "both").getEntityReference();
+    final var viaOnly =
+        TableTestFactory.createWithName(ns, schema, "via_only").getEntityReference();
+    putEdge(pipeline, target);
+    for (final var destination : List.of(target, viaOnly)) {
+      admin
+          .lineage()
+          .addLineage(
+              new AddLineage()
+                  .withEdge(
+                      new EntitiesEdge()
+                          .withFromEntity(source)
+                          .withToEntity(destination)
+                          .withLineageDetails(new LineageDetails().withPipeline(pipeline))));
+    }
+    final var options =
+        RequestOptions.builder()
+            .queryParams(
+                Map.of(
+                    "fqn",
+                    pipeline.getFullyQualifiedName(),
+                    "type",
+                    Entity.PIPELINE,
+                    "downstreamDepth",
+                    "1"))
+            .build();
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(30))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    2,
+                    graphRoot(pipeline, "getLineage/Downstream", options)
+                        .at("/paging/entityDownstreamCount")
+                        .asInt(-1)));
+  }
+
+  private static JsonNode graphRoot(
+      final EntityReference root, final String endpoint, final RequestOptions options) {
+    final String body =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, "/v1/lineage/" + endpoint, null, options);
+    return JsonUtils.readTree(body).path("nodes").path(root.getFullyQualifiedName());
+  }
 
   @ParameterizedTest
   @CsvSource({

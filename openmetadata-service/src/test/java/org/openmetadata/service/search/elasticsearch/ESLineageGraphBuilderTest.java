@@ -13,7 +13,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
@@ -511,7 +510,10 @@ class ESLineageGraphBuilderTest {
       assertFalse(result.getNodes().containsKey(DOWNSTREAM_FQN));
       assertTrue(result.getUpstreamEdges().containsKey(UPSTREAM_FQN + "->" + ROOT_FQN));
       assertTrue(result.getDownstreamEdges().isEmpty());
-      verify(esClient, times(3)).search(any(SearchRequest.class), eq(JsonData.class));
+      verify(esClient)
+          .search(
+              argThat((SearchRequest r) -> Integer.valueOf(2).equals(r.size())),
+              eq(JsonData.class));
     }
   }
 
@@ -527,14 +529,14 @@ class ESLineageGraphBuilderTest {
 
   /**
    * A slim walk document as returned by the depth-walk search — only {@code
-   * LINEAGE_WALK_FIELDS} (fqn + upstreamLineage edge refs), no {@code id} or {@code
-   * entityType}. getEntitiesAtSpecificDepthWithPagination overwrites the root's entry in
+   * LINEAGE_WALK_FIELDS} (fqn, entityType and upstreamLineage edge refs), no {@code id}. getEntitiesAtSpecificDepthWithPagination overwrites the root's entry in
    * allEntitiesUpToDepth with one of these for UPSTREAM, so the root-edge fix must read the
    * full document from result.getNodes() instead.
    */
   private Map<String, Object> walkDoc(String fqn, List<EsLineageData> upstreamLineage) {
     Map<String, Object> walkDoc = new HashMap<>();
     walkDoc.put("fullyQualifiedName", fqn);
+    walkDoc.put("entityType", "table");
     walkDoc.put("upstreamLineage", upstreamLineage);
 
     return walkDoc;
@@ -1147,7 +1149,7 @@ class ESLineageGraphBuilderTest {
           entityDoc(ROOT_FQN, List.of(lineageEdge(up1, ROOT_FQN), lineageEdge(up2, ROOT_FQN))));
 
       Map<JsonData, Map<String, Object>> docs = new HashMap<>();
-      // The depth-0 walk returns a slim LINEAGE_WALK_FIELDS document (no id/entityType) —
+      // The depth-0 walk returns a slim LINEAGE_WALK_FIELDS document (no id) —
       // the production shape. The root-edge fix reads the full document from result.getNodes()
       // (loaded by addRootEntityWithPagingCounts), not this walk document.
       Map<String, Object> rootWalkDoc =
