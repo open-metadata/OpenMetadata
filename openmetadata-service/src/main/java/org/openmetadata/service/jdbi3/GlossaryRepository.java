@@ -513,10 +513,14 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       }
     }
 
-    // A term this import creates earlier is looked up by name before it is stored.
+    // A term this import creates earlier is looked up by name before it is stored. In a real run it
+    // may still sit in the pending batch, and the write check of the reference needs it stored.
     private EntityReference findPropertyReference(String type, String fqn) {
       EntityInterface<?> created =
           GLOSSARY_TERM.equals(type) ? dryRunCreatedEntities.get(fqn) : null;
+      if (created != null && pendingEntityFQNs.contains(fqn)) {
+        flushPendingEntityOperations();
+      }
       return created != null
           ? created.getEntityReference()
           : Entity.getEntityReferenceByName(type, fqn, Include.ALL);
