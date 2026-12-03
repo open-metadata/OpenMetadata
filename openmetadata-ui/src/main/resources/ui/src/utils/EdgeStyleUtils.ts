@@ -239,3 +239,32 @@ export function invalidateEdgeStyles(affectedEdgeIds: string[]): void {
     keysToDelete.forEach((key) => edgeStyleCache.delete(key));
   });
 }
+
+/**
+ * A layer-order warning is drawn wider as well as in its own colour, so it
+ * does not depend on colour alone. Dashes already mean an edge has a pipeline.
+ */
+export const LAYER_ORDER_WARNING_STROKE_WIDTH = 4;
+
+/**
+ * Restyles an edge that goes against the architecture layer order. A failing
+ * data quality highlight outranks it.
+ * See ADR:2026-12-02-lineage-architecture-layers-are-ordered-fqn-pattern-groups.
+ */
+export const withLayerOrderWarning = (
+  style: EdgeStyle,
+  edgeId: string,
+  dqHighlightedEdges: Set<string>,
+  colors: LineageEdgeColors,
+  layerOrderIssueEdges?: Set<string>
+): EdgeStyle =>
+  layerOrderIssueEdges?.has(edgeId) && !dqHighlightedEdges.has(edgeId)
+    ? {
+        stroke: colors.layerOrderWarning ?? style.stroke,
+        opacity: 1,
+        strokeWidth: Math.max(
+          style.strokeWidth,
+          LAYER_ORDER_WARNING_STROKE_WIDTH
+        ),
+      }
+    : style;

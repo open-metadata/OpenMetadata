@@ -94,18 +94,19 @@ export const getArchitectureEdgeIssue = (
   return undefined;
 };
 
-/** Colours for layers that set none, picked by layer position. */
+/**
+ * Colours for layers that set none, picked by layer position. Oranges and
+ * browns are left out: they read like the layer-order warning on edges.
+ */
 export const ARCHITECTURE_LAYER_DEFAULT_COLORS = [
-  '#b54708',
-  '#667085',
-  '#ca8504',
   '#1570ef',
   '#7a5af8',
   '#099250',
   '#dd2590',
   '#0e9384',
-  '#e04f16',
   '#4e5ba6',
+  '#667085',
+  '#6938ef',
 ];
 
 export const getArchitectureLayerColor = ({

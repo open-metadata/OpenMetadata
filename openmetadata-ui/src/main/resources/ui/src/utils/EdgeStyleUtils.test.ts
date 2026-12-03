@@ -16,7 +16,9 @@ import {
   computeEdgeStyle,
   computeEdgeVisualState,
   invalidateEdgeStyles,
+  LAYER_ORDER_WARNING_STROKE_WIDTH,
   LineageEdgeColors,
+  withLayerOrderWarning,
 } from './EdgeStyleUtils';
 
 const createMockColors = (): LineageEdgeColors => ({
@@ -735,6 +737,50 @@ describe('EdgeStyleUtils', () => {
           'dimmed'
         );
       });
+    });
+  });
+
+  describe('withLayerOrderWarning', () => {
+    const style = { stroke: '#d0d5dd', opacity: 0.5, strokeWidth: 2 };
+    const warningColors = {
+      ...createMockColors(),
+      layerOrderWarning: '#dc6803',
+    };
+
+    it('draws a layer-order issue in the warning colour and wider', () => {
+      expect(
+        withLayerOrderWarning(
+          style,
+          'edge-1',
+          new Set(),
+          warningColors,
+          new Set(['edge-1'])
+        )
+      ).toEqual({
+        stroke: '#dc6803',
+        opacity: 1,
+        strokeWidth: LAYER_ORDER_WARNING_STROKE_WIDTH,
+      });
+    });
+
+    it('keeps the style of other edges and of failing data quality edges', () => {
+      const issues = new Set(['edge-1']);
+
+      expect(
+        withLayerOrderWarning(style, 'edge-2', new Set(), warningColors, issues)
+      ).toBe(style);
+      expect(
+        withLayerOrderWarning(
+          style,
+          'edge-1',
+          new Set(['edge-1']),
+          warningColors,
+          issues
+        )
+      ).toBe(style);
+      expect(
+        withLayerOrderWarning(style, 'edge-1', new Set(), warningColors)
+      ).toBe(style);
     });
   });
 });

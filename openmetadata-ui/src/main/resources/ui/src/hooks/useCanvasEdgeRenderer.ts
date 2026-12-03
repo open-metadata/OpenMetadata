@@ -41,8 +41,8 @@ import { isEdgeOnDraggedNode } from '../utils/EdgeMidpointUtils';
 import {
   computeEdgeStyle,
   computeEdgeVisualState,
-  EdgeStyle,
   LineageEdgeColors,
+  withLayerOrderWarning,
 } from '../utils/EdgeStyleUtils';
 import { getEdgePathData } from '../utils/EntityLineageEdgeUtils';
 import { getEntityName } from '../utils/EntityNameUtils';
@@ -261,22 +261,6 @@ const getCanvasButtonHit = (
 
   return { button, edge };
 };
-
-// A failing data quality highlight outranks a layer-order warning.
-const withLayerOrderWarning = (
-  style: EdgeStyle,
-  edgeId: string,
-  dqHighlightedEdges: Set<string>,
-  colors: LineageEdgeColors,
-  layerOrderIssueEdges?: Set<string>
-): EdgeStyle =>
-  layerOrderIssueEdges?.has(edgeId) && !dqHighlightedEdges.has(edgeId)
-    ? {
-        ...style,
-        stroke: colors.layerOrderWarning ?? style.stroke,
-        opacity: 1,
-      }
-    : style;
 
 export function useCanvasEdgeRenderer({
   canvasRef,
