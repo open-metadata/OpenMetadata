@@ -25,11 +25,12 @@ or from admins and Data Stewards.
 - Ingestion pipelines live in a service but are OpenMetadata's own setup, so they are not named.
   Governance types (glossaries, domains, test cases and the like) are not named either: admins and
   Data Stewards assign their owners.
-- An upgrade applies the list through one statement in the `2.0.11` and `2.1.2` post data
-  migrations, with the same text in both. It changes only that rule's `resources` and
-  `description`, and only in the policy named exactly `OrganizationPolicy` whose single rule of
-  that name is still the shipped one: `allow`, `EditOwners`, `noOwner()`, on `all` in any case.
-  Any other rule is left as stored, and a second run matches nothing.
+- An upgrade applies the list through one statement in the post data migration of each line's
+  next patch release (`2.1.2`, and `2.0.11` on the 2.0 line), with the same text on every line.
+  It changes only that rule's `resources` and `description`, and only in the policy named exactly
+  `OrganizationPolicy` whose single rule of that name is still the shipped one: `allow`,
+  `EditOwners`, `noOwner()`, on `all` in any case. Any other rule is left as stored, and a second
+  run matches nothing.
 
 ## Consequences
 - Users with the default roles claim the listed types as before. Admins and Data Stewards set the
