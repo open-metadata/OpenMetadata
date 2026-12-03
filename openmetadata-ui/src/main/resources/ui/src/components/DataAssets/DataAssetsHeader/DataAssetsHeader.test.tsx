@@ -21,6 +21,7 @@ import {
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AUTO_PILOT_APP_NAME } from '../../../constants/Applications.constant';
+import { HeaderPropertyId } from '../../../constants/EntityHeaderProperties.constants';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import {
@@ -42,7 +43,10 @@ import { getActiveAnnouncements } from '../../../rest/announcementsAPI';
 import { triggerOnDemandApp } from '../../../rest/applicationAPI';
 import { getDataQualityLineage } from '../../../rest/lineageAPI';
 import { getContainerAncestors } from '../../../rest/storageAPI';
-import { ExtraInfoLink } from '../../../utils/DataAssetsHeader.utils';
+import {
+  ExtraInfoLink,
+  getDataAssetsHeaderInfo,
+} from '../../../utils/DataAssetsHeader.utils';
 import { getDataContractStatusIcon } from '../../../utils/DataContract/DataContractUtils';
 import {
   DATE_TIME_12_HOUR_FORMAT,
@@ -336,6 +340,10 @@ jest.mock('../../../hooks/useCustomPages', () => ({
   useCustomPages: jest.fn().mockReturnValue({ customizedPage: null }),
 }));
 
+jest.mock('../EntityHeaderProperties/useHeaderCustomProperties', () => ({
+  useHeaderCustomProperties: jest.fn().mockReturnValue([]),
+}));
+
 jest.mock('../../Modals/IconColorModal/IconColorModal', () =>
   jest.fn().mockImplementation(({ onSubmit }: IconColorModalProps) => (
     <div data-testid="icon-color-modal">
@@ -478,7 +486,44 @@ describe('DataAssetsHeader component', () => {
     );
   });
 
-  it('hides the source update time when the source never reported one', () => {
+  it.each([
+    [false, false, false],
+    [true, false, true],
+    [false, true, true],
+  ])(
+    'with ViewUsage %s on the customize page %s, shows an empty Usage cell: %s',
+    (canViewUsage, isCustomizedView, isShown) => {
+      (getDataAssetsHeaderInfo as jest.Mock).mockReturnValueOnce({
+        breadcrumbs: [],
+        extraInfo: [
+          {
+            id: HeaderPropertyId.Usage,
+            label: 'label.usage',
+            isEmpty: true,
+            isReadOnly: true,
+            content: null,
+          },
+        ],
+      });
+
+      render(
+        <DataAssetsHeader
+          {...mockProps}
+          isCustomizedView={isCustomizedView}
+          permissions={{
+            ...DEFAULT_ENTITY_PERMISSION,
+            ViewUsage: canViewUsage,
+          }}
+        />
+      );
+
+      expect(screen.queryByTestId('header-property-usage') !== null).toBe(
+        isShown
+      );
+    }
+  );
+
+  it('shows a dash for the source update time when the source never reported one', () => {
     render(
       <DataAssetsHeader
         {...mockProps}
@@ -490,8 +535,8 @@ describe('DataAssetsHeader component', () => {
     );
 
     expect(
-      screen.queryByText('label.updated-at-source')
-    ).not.toBeInTheDocument();
+      screen.getByTestId('header-property-sourceUpdatedAt')
+    ).toHaveTextContent('label.updated-at-source--');
     expect(screen.queryByTestId('source-updated-at')).not.toBeInTheDocument();
   });
 
@@ -677,6 +722,63 @@ describe('DataAssetsHeader component', () => {
   });
 
   describe('header properties', () => {
+    const headerPropertyIds = () =>
+      within(screen.getByTestId('data-asset-header-metadata'))
+        .getAllByTestId(/^header-property-/)
+        .map((element) => element.dataset.testid);
+
+    afterEach(() => {
+      (useCustomPages as jest.Mock).mockReturnValue({ customizedPage: null });
+    });
+
+    it('draws the properties the persona pins, in its order', () => {
+      (useCustomPages as jest.Mock).mockReturnValue({
+        customizedPage: { entityHeader: { properties: ['tier', 'owners'] } },
+      });
+
+      render(<DataAssetsHeader {...mockProps} />);
+
+      expect(headerPropertyIds()).toEqual([
+        'header-property-tier',
+        'header-property-owners',
+      ]);
+    });
+
+    it('draws an empty header, not a crash, for a saved header without properties', () => {
+      (useCustomPages as jest.Mock).mockReturnValue({
+        customizedPage: { entityHeader: {} },
+      });
+
+      render(<DataAssetsHeader {...mockProps} />);
+
+      expect(
+        screen.getByTestId('data-asset-header-metadata')
+      ).toBeInTheDocument();
+      expect(
+        within(
+          screen.getByTestId('data-asset-header-metadata')
+        ).queryAllByTestId(/^header-property-/)
+      ).toHaveLength(0);
+    });
+
+    it('edits the draft header, not the saved one, on the customize page', () => {
+      (useCustomPages as jest.Mock).mockReturnValue({
+        customizedPage: { entityHeader: { properties: ['tier'] } },
+      });
+
+      render(
+        <DataAssetsHeader
+          {...mockProps}
+          isCustomizedView
+          entityHeader={{ properties: ['owners'] }}
+          onEntityHeaderChange={jest.fn()}
+        />
+      );
+
+      expect(headerPropertyIds()).toEqual(['header-property-owners']);
+      expect(screen.getByTestId('customize-header-button')).toBeInTheDocument();
+    });
+
     describe('for a user who can edit the asset', () => {
       const editPermissions = {
         ...DEFAULT_ENTITY_PERMISSION,
