@@ -803,6 +803,44 @@
           }
         }
       },
+      "columns": {
+        "properties": {
+          "name": {
+            "type": "text",
+            "analyzer": "nori",
+            "fields": {
+              "keyword": {
+                "type": "keyword",
+                "ignore_above": 256,
+                "normalizer": "lowercase_normalizer"
+              },
+              "ngram": {
+                "type": "text",
+                "analyzer": "om_ngram"
+              }
+            }
+          },
+          "displayName": {
+            "type": "text",
+            "analyzer": "nori"
+          },
+          "fullyQualifiedName": {
+            "type": "keyword",
+            "normalizer": "lowercase_normalizer"
+          },
+          "dataType": {
+            "type": "text"
+          },
+          "description": {
+            "type": "text",
+            "analyzer": "nori"
+          },
+          "children": {
+            "type": "object",
+            "enabled": false
+          }
+        }
+      },
       "fingerprint": {
         "type": "keyword"
       },
@@ -832,6 +870,13 @@
       "lineageSqlQueries": {
         "type": "object",
         "enabled": false
+      },
+      "columnNames": {
+        "type": "keyword"
+      },
+      "columnNamesFuzzy": {
+        "type": "text",
+        "analyzer": "om_analyzer"
       }
     }
   }

@@ -1,7 +1,7 @@
 # OpenLineage records each input column's transformations in the lineage function
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-25 (initial) · v2 2026-11-27 (add structured dependencyType, indirectColumns, transformationType, transformationSubtype, and showIndirectEdges default)
+- **Revisions:** v1 2026-11-25 (initial) · v2 2026-12-01 (the lineage UI parses the function format) · v3 2026-12-02 (add structured dependencyType, indirectColumns, transformationType, transformationSubtype, and showIndirectEdges default)
 - **Deciders:** iamkiayun
 - **Guard:** `OpenLineageMapperTest`, `LineageRepositoryTest`, `LineageSceneResolverTest`, `OpenLineageLineageResolutionIT`, `test_column_transformations_are_kept_with_their_input_columns`
 - **Related:** #38485, #35862
@@ -20,7 +20,11 @@ For each input, render transformations in producer order. Each label starts with
 
 Producers using either event shape can write the same lineage API. Consumers may see multiple mappings for one destination column. The function is display text. A consumer that needs structured transformation attributes would need a typed lineage field.
 
-## Amendment (v2 — 2026-11-27)
+## Amendment — 2026-12-01: the lineage UI parses the function format
+
+The lineage UI reads `function` back to tell a producer's labelled mapping from user text, so that its edits keep each mapping's inputs intact (`columnTransformation.utils.ts`, ADR:2026-11-28-lineage-ui-edits-keep-openlineage-column-mappings-intact). The format is now a contract between the REST mapper, the ingestion connector and that parser: a change to it must update all three. A value the parser cannot read falls back to user text, so a drifted format fails silently.
+
+## Amendment — 2026-12-02: structured dependencyType, indirectColumns, and transformation fields
 
 To support structured filtering, indirect-edge rendering, and OpenLineage 1-2-0 dataset-level indirect dependencies (#35862) without breaking display consumers of `ColumnLineage.function`:
 

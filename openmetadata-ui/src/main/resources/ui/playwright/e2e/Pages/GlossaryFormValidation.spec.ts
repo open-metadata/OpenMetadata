@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import test, { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { Glossary } from '../../support/glossary/Glossary';
 import { getApiContext, redirectToHomePage } from '../../utils/common';
@@ -33,111 +34,142 @@ test.describe('Glossary Form Validation', () => {
     await redirectToHomePage(page);
   });
 
-  test('should show error when glossary name is empty', async ({ page }) => {
-    await sidebarClick(page, SidebarItem.GLOSSARY);
-
-    const form = await openAddGlossaryForm(page);
-
-    await fillGlossaryForm(page, form, { description: 'Test description' });
-
-    await saveGlossaryFormExpectingError(page, 'glossary', 'Name is required');
-  });
-
-  test('should show error when glossary description is empty', async ({
-    page,
-  }) => {
-    await sidebarClick(page, SidebarItem.GLOSSARY);
-
-    const form = await openAddGlossaryForm(page);
-
-    await fillGlossaryForm(page, form, { name: 'TestGlossary' });
-
-    await saveGlossaryFormExpectingError(page, 'glossary');
-
-    await expect(form.getByTestId('description')).toContainText(
-      'Description is required'
-    );
-  });
-
-  test('should show error when creating glossary with duplicate name', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-
-    try {
-      await glossary.create(apiContext);
-
+  test(
+    'should show error when glossary name is empty',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryFormValidation.browser.test.tsx'
+    ),
+    async ({ page }) => {
       await sidebarClick(page, SidebarItem.GLOSSARY);
 
       const form = await openAddGlossaryForm(page);
 
-      await fillGlossaryForm(page, form, {
-        name: glossary.data.name,
-        description: 'Test description',
-      });
-
-      await saveGlossaryFormExpectingError(page, 'glossary');
-
-      // A duplicate name is surfaced inline on the name field
-      await expect(form.getByText(/already exists/i)).toBeVisible({
-        timeout: 10000,
-      });
-    } finally {
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('should show error when term name is empty', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-
-    try {
-      await glossary.create(apiContext);
-
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      const form = await openAddGlossaryTermForm(page);
-
-      await fillGlossaryTermForm(page, form, {
-        description: 'Test term description',
-      });
+      await fillGlossaryForm(page, form, { description: 'Test description' });
 
       await saveGlossaryFormExpectingError(
         page,
-        'glossaryTerm',
+        'glossary',
         'Name is required'
       );
-    } finally {
-      await glossary.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
 
-  test('should show error when term description is empty', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-
-    try {
-      await glossary.create(apiContext);
-
+  test(
+    'should show error when glossary description is empty',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryFormValidation.browser.test.tsx'
+    ),
+    async ({ page }) => {
       await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
 
-      const form = await openAddGlossaryTermForm(page);
+      const form = await openAddGlossaryForm(page);
 
-      await fillGlossaryTermForm(page, form, { name: 'TestTerm' });
+      await fillGlossaryForm(page, form, { name: 'TestGlossary' });
 
-      await saveGlossaryFormExpectingError(page, 'glossaryTerm');
+      await saveGlossaryFormExpectingError(page, 'glossary');
 
       await expect(form.getByTestId('description')).toContainText(
         'Description is required'
       );
-    } finally {
-      await glossary.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
+
+  test(
+    'should show error when creating glossary with duplicate name',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryFormValidation.browser.test.tsx',
+      'GlossaryResourceIT#post_entityAlreadyExists_409_conflict'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const glossary = new Glossary();
+
+      try {
+        await glossary.create(apiContext);
+
+        await sidebarClick(page, SidebarItem.GLOSSARY);
+
+        const form = await openAddGlossaryForm(page);
+
+        await fillGlossaryForm(page, form, {
+          name: glossary.data.name,
+          description: 'Test description',
+        });
+
+        await saveGlossaryFormExpectingError(page, 'glossary');
+
+        // A duplicate name is surfaced inline on the name field
+        await expect(form.getByText(/already exists/i)).toBeVisible({
+          timeout: 10000,
+        });
+      } finally {
+        await glossary.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'should show error when term name is empty',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryFormValidation.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const glossary = new Glossary();
+
+      try {
+        await glossary.create(apiContext);
+
+        await sidebarClick(page, SidebarItem.GLOSSARY);
+        await selectActiveGlossary(page, glossary.data.displayName);
+
+        const form = await openAddGlossaryTermForm(page);
+
+        await fillGlossaryTermForm(page, form, {
+          description: 'Test term description',
+        });
+
+        await saveGlossaryFormExpectingError(
+          page,
+          'glossaryTerm',
+          'Name is required'
+        );
+      } finally {
+        await glossary.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'should show error when term description is empty',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryFormValidation.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const glossary = new Glossary();
+
+      try {
+        await glossary.create(apiContext);
+
+        await sidebarClick(page, SidebarItem.GLOSSARY);
+        await selectActiveGlossary(page, glossary.data.displayName);
+
+        const form = await openAddGlossaryTermForm(page);
+
+        await fillGlossaryTermForm(page, form, { name: 'TestTerm' });
+
+        await saveGlossaryFormExpectingError(page, 'glossaryTerm');
+
+        await expect(form.getByTestId('description')).toContainText(
+          'Description is required'
+        );
+      } finally {
+        await glossary.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
 });

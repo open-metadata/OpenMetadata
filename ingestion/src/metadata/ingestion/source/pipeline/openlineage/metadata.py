@@ -901,6 +901,7 @@ class OpenlineageSource(PipelineServiceSource):
 
     @classmethod
     def _column_transformation(cls, input_field: dict, field_spec: dict) -> tuple[str | None, str | None, str | None]:
+        # The lineage UI parses this format back (columnTransformation.utils.ts); keep them in step.
         transformations = input_field.get("transformations")
         usable: list[dict] = []
         functions: list[str] = []

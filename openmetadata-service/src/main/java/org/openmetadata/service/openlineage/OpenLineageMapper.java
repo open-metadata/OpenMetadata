@@ -574,6 +574,7 @@ public class OpenLineageMapper {
     return function;
   }
 
+  // The lineage UI parses this format back (columnTransformation.utils.ts); keep them in step.
   private static String describeTransformation(InputFieldTransformation transformation) {
     StringBuilder function = new StringBuilder(transformation.getType().strip());
     if (StringUtils.isNotBlank(transformation.getSubtype())) {
