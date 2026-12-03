@@ -183,6 +183,15 @@ export const serveDimensions = (initial: DataQualityDimension[]) => {
         const ops = (await request.json()) as Operation[];
         store.patches.push(ops);
         const index = store.dimensions.findIndex(({ id }) => id === params.id);
+        if (index === -1) {
+          return HttpResponse.json(
+            {
+              code: 404,
+              message: `dataQualityDimension instance for ${params.id} not found`,
+            },
+            { status: 404 }
+          );
+        }
         store.dimensions[index] = applyPatch(
           structuredClone(store.dimensions[index]),
           ops
@@ -258,6 +267,17 @@ export const serveLearningResources = () => {
       const body = (await request.json()) as LearningResource;
       store.updates.push(body);
       const index = store.resources.findIndex(({ name }) => name === body.name);
+      // createOrUpdate: an unknown name is created, as the server does.
+      if (index === -1) {
+        const created = {
+          ...body,
+          id: `resource-${store.resources.length + 1}`,
+          fullyQualifiedName: body.name,
+        };
+        store.resources.push(created);
+
+        return HttpResponse.json(created, { status: 201 });
+      }
       store.resources[index] = { ...store.resources[index], ...body };
 
       return HttpResponse.json(store.resources[index]);

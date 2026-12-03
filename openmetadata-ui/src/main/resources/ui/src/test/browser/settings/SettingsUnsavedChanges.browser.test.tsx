@@ -44,8 +44,8 @@ const DATA_INSIGHTS = {
   appSchedule: { scheduleTimeline: 'Custom', cronExpression: '0 3 * * *' },
 } as App;
 
-const ALERT_NAME = 'pw-unsaved-alert';
-// The subscription as the server returns it after the Playwright test's create.
+const ALERT_NAME = 'unsaved-changes-alert';
+// A notification alert to Admins as the server returns it once created.
 const ALERT = {
   id: 'alert-unsaved',
   name: ALERT_NAME,
@@ -83,6 +83,16 @@ const leavesWithoutAsking = async (landmark: string) => {
   await expect.element(page.getByTestId(landmark)).not.toBeInTheDocument();
   await expect.element(prompt()).not.toBeInTheDocument();
 };
+
+const serveNoIntakeForm = () =>
+  worker.use(
+    http.get('/api/v1/metadata/types/name/domain/customProperties', () =>
+      HttpResponse.json([])
+    ),
+    http.get('/api/v1/governance/intakeForms', () =>
+      HttpResponse.json(EMPTY_LIST)
+    )
+  );
 
 describe(
   'Settings forms: unsaved-changes baselines',
@@ -141,16 +151,22 @@ describe(
       await leavesWithoutAsking('save-btn');
     });
 
+    test('an intake form edit asks before leaving', async () => {
+      serveNoIntakeForm();
+      await renderSettings('governance/intake-forms/add/domain');
+      await userEvent.click(page.getByTestId('require-displayName'), {
+        timeout: scaled(30_000),
+      });
+      await userEvent.click(page.getByTestId('intake-form-cancel'));
+
+      await expect.element(prompt()).toBeVisible();
+      await expect
+        .element(page.getByTestId('intake-form-cancel'))
+        .toBeInTheDocument();
+    });
+
     test('an intake form edit that is undone leaves without asking', async () => {
-      worker.use(
-        http.get('/api/v1/metadata/types/name/domain/customProperties', () =>
-          HttpResponse.json([])
-        ),
-        // No intake form saved yet.
-        http.get('/api/v1/governance/intakeForms', () =>
-          HttpResponse.json(EMPTY_LIST)
-        )
-      );
+      serveNoIntakeForm();
       await renderSettings('governance/intake-forms/add/domain');
       // A field row toggled and toggled back compares equal to how it started.
       const required = page.getByTestId('require-displayName');

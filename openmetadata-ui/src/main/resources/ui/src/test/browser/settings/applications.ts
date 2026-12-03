@@ -122,6 +122,9 @@ export const serveApps = (initial: App[] = [dataRetentionApp()]) => {
       const ops = (await request.json()) as Operation[];
       server.patches.push(ops);
       const index = server.apps.findIndex(({ id }) => id === params.id);
+      if (index === -1) {
+        return notFound(params.id);
+      }
       server.apps[index] = applyPatch(
         structuredClone(server.apps[index]),
         ops
@@ -153,6 +156,9 @@ export const serveApps = (initial: App[] = [dataRetentionApp()]) => {
     http.put('/api/v1/apps/restore', async ({ request }) => {
       const { id } = (await request.json()) as { id: string };
       server.restores.push(id);
+      if (!server.apps.some((app) => app.id === id)) {
+        return notFound(id);
+      }
       server.apps = server.apps.map((app) =>
         app.id === id ? { ...app, deleted: false } : app
       );

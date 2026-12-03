@@ -38,6 +38,12 @@ const openAppDetail = async () => {
   await expect.element(page.getByTestId('app-detail')).toBeVisible();
 };
 
+const confirmAppAction = async () => {
+  await expect.element(page.getByTestId('app-action-confirm')).toBeVisible();
+
+  await userEvent.click(page.getByTestId('app-action-confirm-confirm'));
+};
+
 describe('Profile › Applications', suiteTimeout(180_000), () => {
   beforeEach(() => {
     serveNoSettingsSource();
@@ -134,9 +140,15 @@ describe('Profile › Applications', suiteTimeout(180_000), () => {
     expect(server.configures[0]).toMatchObject({
       changeEventRetentionPeriod: 8,
     });
-    expect(server.apps[0].appConfiguration).toMatchObject({
-      changeEventRetentionPeriod: 8,
-    });
+    expect(server.patches).toEqual([
+      [
+        {
+          op: 'replace',
+          path: '/appConfiguration/changeEventRetentionPeriod',
+          value: 8,
+        },
+      ],
+    ]);
 
     await toast('Configuration saved successfully');
 
@@ -150,7 +162,7 @@ describe('Profile › Applications', suiteTimeout(180_000), () => {
 
     await userEvent.click(page.getByTestId('manage-button'));
     await userEvent.click(page.getByTestId('disable-button'));
-    await userEvent.click(page.getByTestId('app-action-confirm-confirm'));
+    await confirmAppAction();
 
     await toast('Application disabled successfully');
 
@@ -174,7 +186,7 @@ describe('Profile › Applications', suiteTimeout(180_000), () => {
 
     await userEvent.click(page.getByTestId('manage-button'));
     await userEvent.click(page.getByTestId('restore-button'));
-    await userEvent.click(page.getByTestId('app-action-confirm-confirm'));
+    await confirmAppAction();
 
     await toast('Application enabled successfully');
 
@@ -188,7 +200,7 @@ describe('Profile › Applications', suiteTimeout(180_000), () => {
 
     await userEvent.click(page.getByTestId('manage-button'));
     await userEvent.click(page.getByTestId('uninstall-button'));
-    await userEvent.click(page.getByTestId('app-action-confirm-confirm'));
+    await confirmAppAction();
 
     await toast('Application uninstalled successfully');
 

@@ -10,18 +10,21 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
+import { ToastProvider } from '@openmetadata/ui-core-components';
 import { applyPatch, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
-import { afterEach, describe, expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
+import AuthenticatedAppRouter from '../../../components/AppRouter/AuthenticatedAppRouter';
+import AppSidebar from '../../../components/AppSidebar/AppSidebar.component';
 import { Document } from '../../../generated/entity/docStore/document';
 import { NavigationItem } from '../../../generated/system/ui/uiCustomization';
 // Registers the `getByCSS` locator.
 import '../entity-matrix/entityMatrix';
 import { worker } from '../msw';
 import { renderApp } from '../renderWithApp';
+import { closeToastsAfterEach } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 
 const PERSONA = {
@@ -97,12 +100,17 @@ const findItem = (
     undefined
   );
 
-afterEach(() => {
-  toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
-});
+closeToastsAfterEach();
 
 const openNavigation = async () => {
   await renderApp(NAVIGATION_URL, undefined, {
+    // The app's left sidebar, as AppContainer mounts it beside the routes.
+    router: (
+      <>
+        <AppSidebar />
+        <AuthenticatedAppRouter />
+      </>
+    ),
     wrap: (app) => (
       <>
         <ToastProvider />
@@ -137,9 +145,8 @@ describe('Settings › Persona navigation', suiteTimeout(150_000), () => {
 
     await expect.element(saveButton()).toBeEnabled();
 
-    // Any in-app link away from the editor is held, like the sidebar's.
     await userEvent.click(
-      page.getByRole('link', { name: PERSONA.displayName })
+      page.getByTestId('left-sidebar').getByTestId('app-bar-item-settings')
     );
 
     await expect
@@ -154,7 +161,7 @@ describe('Settings › Persona navigation', suiteTimeout(150_000), () => {
 
     await userEvent.click(page.getByTestId('unsaved-changes-modal-discard'));
 
-    await expect.poll(() => globalThis.location.pathname).toMatch(/settings/);
+    await expect.poll(() => globalThis.location.pathname).toBe('/settings');
     expect(store.creates).toHaveLength(0);
     expect(store.patches).toHaveLength(0);
   });

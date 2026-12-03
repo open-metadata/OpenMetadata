@@ -10,44 +10,25 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
+import { ToastProvider } from '@openmetadata/ui-core-components';
 import { applyPatch, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
-import { useCallback } from 'react';
 import { afterEach, expect } from 'vitest';
 import { page } from 'vitest/browser';
 import PersonalSpaceModal from '../../../components/discovery/personal-space/PersonalSpaceModal/PersonalSpaceModal';
 import { User } from '../../../generated/entity/teams/user';
 import { usePersonalSpaceStore } from '../../../hooks/usePersonalSpaceStore';
-import { useSettingsHashSync } from '../../../hooks/useSettingsHash';
+import { useSettingsModalHost } from '../../../hooks/useSettingsModalHost';
 import { queryClient } from '../../../queryClient';
 import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
 import { renderApp } from '../renderWithApp';
+import { closeToasts } from '../session';
 import { scaled } from '../timeouts';
 
-/**
- * The settings modal as the AI shell mounts it (AppShell): the hash opens the
- * personal-space modal on Profile, and closing it clears the hash.
- */
+/** The settings modal as the AI shell (AppShell) hosts it. */
 const SettingsModalHost = () => {
-  const isOpen = usePersonalSpaceStore((state) => state.activePanel !== null);
-  const open = usePersonalSpaceStore((state) => state.open);
-  const close = usePersonalSpaceStore((state) => state.close);
-  const suppressHashClear = usePersonalSpaceStore(
-    (state) => state.suppressHashClear
-  );
-  const clearSuppressHashClear = usePersonalSpaceStore(
-    (state) => state.clearSuppressHashClear
-  );
-  const openProfile = useCallback(() => open('profile'), [open]);
-  useSettingsHashSync(
-    openProfile,
-    isOpen,
-    suppressHashClear,
-    clearSuppressHashClear,
-    close
-  );
+  useSettingsModalHost();
 
   return <PersonalSpaceModal />;
 };
@@ -90,7 +71,7 @@ export const resetSettingsModalAfterEach = () =>
   afterEach(() => {
     // The toast queue, the modal store and the app's query client (cached
     // permissions) are module state that outlives the unmount.
-    toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
+    closeToasts();
     usePersonalSpaceStore.setState({
       activePanel: null,
       exitGuard: null,

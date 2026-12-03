@@ -10,13 +10,14 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
+import { ToastProvider } from '@openmetadata/ui-core-components';
 import { http, HttpResponse } from 'msw';
-import { afterEach, describe, expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import { worker } from '../msw';
 import { renderApp } from '../renderWithApp';
+import { closeToastsAfterEach } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 import { serveNoSettingsSource, serveSettingsSource } from './platformSettings';
 import { serveSetting } from './settingsModal';
@@ -49,9 +50,7 @@ const DEPLOYMENT_EMAIL_FIELDS = [
 ];
 const EMAIL_SETTINGS_URL = '/settings/preferences/email';
 
-afterEach(() => {
-  toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
-});
+closeToastsAfterEach();
 
 const mount = async (
   url: string,

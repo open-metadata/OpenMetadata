@@ -10,12 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
-import { afterEach, describe, expect, test } from 'vitest';
+import { ToastProvider } from '@openmetadata/ui-core-components';
+import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { AuthProvider } from '../../../generated/settings/settings';
-import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { renderApp } from '../renderWithApp';
+import { closeToastsAfterEach, signInWithPassword } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 import { serveNoSettingsSource } from './platformSettings';
 import { serveSetting } from './settingsModal';
@@ -27,19 +26,11 @@ const LOGIN_CONFIG = {
   jwtTokenExpiryTime: 3600,
 };
 
-afterEach(() => {
-  toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
-});
+closeToastsAfterEach();
 
 const openLoginConfiguration = async (initial: typeof LOGIN_CONFIG) => {
   // The page exists only for providers that sign in with a password.
-  useApplicationStore.setState({
-    authConfig: {
-      provider: AuthProvider.Basic,
-      providerName: 'basic',
-      scope: '',
-    } as never,
-  });
+  signInWithPassword();
   serveNoSettingsSource();
   const settings = serveSetting('loginConfiguration', initial, {
     getUrl: '/api/v1/system/config/loginConfig',

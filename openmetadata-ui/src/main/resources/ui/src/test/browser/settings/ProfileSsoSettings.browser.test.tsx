@@ -56,6 +56,45 @@ const BASIC_CONFIG = {
   },
 };
 
+// The server masks a stored secret this way on every read.
+const MASKED_SECRET = '*********';
+
+/**
+ * An LDAP deployment as the server returns it. Saving an existing (non-basic)
+ * configuration patches it in place; a new one signs everybody out
+ * (`location.replace('/signin')`), which would end the shared test page.
+ */
+const EXISTING_LDAP_CONFIG = {
+  ...EXISTING_OKTA_CONFIG,
+  authenticationConfiguration: {
+    provider: 'ldap',
+    providerName: 'LDAP',
+    clientType: 'public',
+    authority: 'http://localhost:8585/api/v1/auth/login',
+    callbackUrl: 'http://localhost:8585/callback',
+    publicKeyUrls: ['http://localhost:8585/api/v1/system/config/jwks'],
+    jwtPrincipalClaims: ['email', 'preferred_username', 'sub'],
+    enableSelfSignup: false,
+    ldapConfiguration: {
+      host: 'ldap.example.com',
+      port: 389,
+      maxPoolSize: 3,
+      isFullDn: false,
+      dnAdminPrincipal: 'cn=admin,dc=example,dc=com',
+      dnAdminPassword: MASKED_SECRET,
+      sslEnabled: false,
+      userBaseDN: 'ou=people,dc=example,dc=com',
+      mailAttributeName: 'mail',
+      recursiveGroupMembership: false,
+    },
+  },
+};
+
+interface SecurityConfig {
+  authenticationConfiguration: Record<string, unknown>;
+  authorizerConfiguration: typeof EXISTING_OKTA_CONFIG.authorizerConfiguration;
+}
+
 const SAML_ENTITY_ID =
   'https://sts.example.com/00000000-0000-0000-0000-000000000000/';
 const SAML_METADATA = `<?xml version="1.0" encoding="utf-8"?><EntityDescriptor entityID="${SAML_ENTITY_ID}" xmlns="urn:oasis:names:tc:SAML:2.0:metadata"><IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><KeyDescriptor use="signing"><KeyInfo xmlns="http://www.w3.org/2000/09/xmldsig#"><X509Data><X509Certificate>MIICsDCCAhmgAwIBAgIJAKqMqMqMqMqMMA0GCSqGSIb3DQEBCwUA</X509Certificate></X509Data></KeyInfo></KeyDescriptor><SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://sso.example.com/00000000-0000-0000-0000-000000000000/saml2" /></IDPSSODescriptor></EntityDescriptor>`;
@@ -78,23 +117,30 @@ const ROLES: Role[] = [
 ];
 
 interface SecurityWrites {
-  puts: (typeof BASIC_CONFIG)[];
+  puts: SecurityConfig[];
   patches: PatchOp[][];
+  roleSearches: string[];
+  current: () => SecurityConfig;
 }
 
 /**
  * The security configuration as the server keeps it: PUT stores and returns
  * it, a JSON Patch applies to it (204); validation passes.
  */
-const serveSecurityConfig = (initial: typeof BASIC_CONFIG): SecurityWrites => {
-  const writes: SecurityWrites = { puts: [], patches: [] };
+const serveSecurityConfig = (initial: SecurityConfig): SecurityWrites => {
   let current = structuredClone(initial);
+  const writes: SecurityWrites = {
+    puts: [],
+    patches: [],
+    roleSearches: [],
+    current: () => current,
+  };
   worker.use(
     http.get('/api/v1/system/security/config', () =>
       HttpResponse.json(current)
     ),
     http.put('/api/v1/system/security/config', async ({ request }) => {
-      current = (await request.json()) as typeof BASIC_CONFIG;
+      current = (await request.json()) as SecurityConfig;
       writes.puts.push(current);
 
       return HttpResponse.json(current);
@@ -116,6 +162,9 @@ const serveSecurityConfig = (initial: typeof BASIC_CONFIG): SecurityWrites => {
     ),
     http.get('/api/v1/roles/search', ({ request }) => {
       const q = new URL(request.url).searchParams.get('q')?.toLowerCase();
+      if (q) {
+        writes.roleSearches.push(q);
+      }
       const data = ROLES.filter(
         ({ name }) => !q || name.toLowerCase().includes(q)
       );
@@ -144,11 +193,17 @@ const configureProvider = async (provider: string) => {
 };
 
 const pickRole = async (
+  writes: SecurityWrites,
   input: ReturnType<typeof page.getByRole>,
   roleName: string,
   displayName: string
 ) => {
   await userEvent.fill(input, roleName);
+
+  await expect
+    .poll(() => writes.roleSearches)
+    .toContain(roleName.toLowerCase());
+
   await userEvent.click(
     page.getByRole('option', { name: displayName, exact: true })
   );
@@ -164,9 +219,11 @@ describe('Profile › Single Sign-On', suiteTimeout(180_000), () => {
   });
 
   test('LDAP role mappings and reassigned roles are saved with the configuration', async () => {
-    const writes = serveSecurityConfig(BASIC_CONFIG);
+    const writes = serveSecurityConfig(EXISTING_LDAP_CONFIG);
     await openSso();
-    await configureProvider('ldap');
+    await userEvent.click(page.getByTestId('sso-tab-configure'));
+
+    await expect.element(page.getByTestId('sso-configure-form')).toBeVisible();
 
     await userEvent.click(page.getByTestId('add-mapping-btn'));
     await userEvent.fill(
@@ -174,6 +231,7 @@ describe('Profile › Single Sign-On', suiteTimeout(180_000), () => {
       'cn=admins,ou=groups,dc=example,dc=com'
     );
     await pickRole(
+      writes,
       page
         .getByCSS('[data-testid^="mapping-card-"]')
         .getByRole('combobox', { name: /Roles$/ }),
@@ -181,6 +239,7 @@ describe('Profile › Single Sign-On', suiteTimeout(180_000), () => {
       'Data Consumer'
     );
     await pickRole(
+      writes,
       page
         .getByTestId(
           'sso-configuration-form-array-field-template-authReassignRoles'
@@ -191,9 +250,14 @@ describe('Profile › Single Sign-On', suiteTimeout(180_000), () => {
     );
     await userEvent.click(page.getByTestId('save-anyway-sso-configuration'));
 
-    await expect.poll(() => writes.puts.length).toBe(1);
+    await expect.poll(() => writes.patches.length).toBe(1);
+    await expect
+      .element(page.getByText('Configuration saved successfully').first())
+      .toBeVisible();
 
-    const { ldapConfiguration } = writes.puts[0]
+    expect(writes.puts).toHaveLength(0);
+
+    const { ldapConfiguration } = writes.current()
       .authenticationConfiguration as unknown as {
       ldapConfiguration: {
         authRolesMapping: string;

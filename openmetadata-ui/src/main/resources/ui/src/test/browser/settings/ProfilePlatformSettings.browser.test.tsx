@@ -14,14 +14,13 @@ import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
-import { AuthProvider } from '../../../generated/settings/settings';
 import {
   DataQualityDimension,
   ProviderType,
 } from '../../../generated/tests/dataQualityDimension';
-import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
+import { signInWithPassword } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
   card,
@@ -116,13 +115,7 @@ const edit = () => userEvent.click(header().getByTestId('edit-button'));
 describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
   beforeEach(() => {
     // The login page is listed only for providers that sign in with a password.
-    useApplicationStore.setState({
-      authConfig: {
-        provider: AuthProvider.Basic,
-        providerName: 'basic',
-        scope: '',
-      } as never,
-    });
+    signInWithPassword();
     serveNoSettingsSource();
   });
 
@@ -594,6 +587,11 @@ describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
       .toHaveTextContent('Enter a full URL starting with https://');
     await expect.element(saveButton()).toBeDisabled();
 
+    // A disabled button ignores the click, so nothing reaches the server.
+    await userEvent.click(saveButton(), { force: true });
+
+    expect(settings.puts).toHaveLength(0);
+
     await fillField('customFaviconUrlPath', FAVICON_URL);
     await userEvent.click(page.getByTestId('customLogoDarkUrlPath-add'));
     await fillField('customLogoDarkUrlPath', DARK_LOGO_URL);
@@ -742,7 +740,8 @@ describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
       name,
       displayName: 'PW Dimension',
     });
-    expect(store.dimensions[1].style?.color).toBeTruthy();
+    // The third swatch (green) of the palette.
+    expect(store.dimensions[1].style?.color).toBe('#067647');
 
     await userEvent.click(page.getByTestId(`edit-${name}`));
 
@@ -869,6 +868,7 @@ describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
       description: 'Created by a browser test.',
       resourceType: 'Video',
       categories: ['Discovery'],
+      contexts: [{ pageId: 'glossary' }],
       source: { url: 'https://www.youtube.com/watch?v=pw-test' },
     });
 
