@@ -43,7 +43,11 @@ import { getDataQualityLineage } from '../../../rest/lineageAPI';
 import { getContainerAncestors } from '../../../rest/storageAPI';
 import { ExtraInfoLink } from '../../../utils/DataAssetsHeader.utils';
 import { getDataContractStatusIcon } from '../../../utils/DataContract/DataContractUtils';
-import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
+import {
+  DATE_TIME_12_HOUR_FORMAT,
+  formatDateTime,
+  formatDateTimeLong,
+} from '../../../utils/date-time/DateTimeUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
@@ -442,7 +446,9 @@ describe('DataAssetsHeader component', () => {
     expect(
       metadataRow.getByText('label.updated-at-source')
     ).toBeInTheDocument();
-    expect(sourceUpdated).toHaveTextContent('2 hours ago');
+    expect(sourceUpdated).toHaveTextContent(
+      formatDateTimeLong(twoHoursAgo, DATE_TIME_12_HOUR_FORMAT)
+    );
 
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     // react-aria opens hover tooltips only after it has seen a pointer move.
