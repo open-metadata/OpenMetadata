@@ -18,29 +18,40 @@ import type { ExportData } from '../components/Entity/EntityExportModalProvider/
 import { ExportTypes } from '../constants/Export.constants';
 import type { OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
 import { EntityType } from '../enums/entity.enum';
-import { exportDatabaseServiceDetailsInCSV } from '../rest/serviceAPI';
+import { exportServiceDetailsInCSV } from '../rest/serviceAPI';
 import { getEntityImportPath } from './EntityPureUtils';
 import { t } from './i18next/LocalUtil';
+import { getDerivedPermissionFlags } from './PermissionDerivation';
 
-export const ExtraDatabaseServiceDropdownOptions = (
+// What the CSV of a service lists: a database service's databases, every other service's assets.
+const getServiceCsvSubject = (serviceEntityType: EntityType) =>
+  serviceEntityType === EntityType.DATABASE_SERVICE
+    ? t('label.entity-service', { entity: t('label.database') })
+    : t('label.asset-plural');
+
+/** Import and export menu items for any service with a CSV (SERVICE_ENTITY_TYPES_WITH_CSV). */
+export const ExtraServiceDropdownOptions = (
+  serviceEntityType: EntityType,
   fqn: string,
   permission: OperationPermission,
   deleted: boolean,
   navigate: NavigateFunction,
   showModal: (data: ExportData) => void
 ) => {
-  const { ViewAll, EditAll } = permission;
+  const { canEditAll, canViewAll } = getDerivedPermissionFlags(
+    permission,
+    deleted
+  );
+  const subject = getServiceCsvSubject(serviceEntityType);
 
   return [
-    ...(EditAll && !deleted
+    ...(canEditAll
       ? [
           {
             label: (
               <ManageButtonItemLabel
                 description={t('message.import-entity-help', {
-                  entity: t('label.entity-service', {
-                    entity: t('label.database'),
-                  }),
+                  entity: subject,
                 })}
                 icon={Upload01}
                 id="import-button"
@@ -49,19 +60,17 @@ export const ExtraDatabaseServiceDropdownOptions = (
             ),
             key: 'import-button',
             onClick: () =>
-              navigate(getEntityImportPath(EntityType.DATABASE_SERVICE, fqn)),
+              navigate(getEntityImportPath(serviceEntityType, fqn)),
           },
         ]
       : []),
-    ...(ViewAll && !deleted
+    ...(canViewAll && !deleted
       ? [
           {
             label: (
               <ManageButtonItemLabel
                 description={t('message.export-entity-help', {
-                  entity: t('label.entity-service', {
-                    entity: t('label.database'),
-                  }),
+                  entity: subject,
                 })}
                 icon={Download01}
                 id="export-button"
@@ -72,7 +81,8 @@ export const ExtraDatabaseServiceDropdownOptions = (
             onClick: () =>
               showModal({
                 name: fqn,
-                onExport: exportDatabaseServiceDetailsInCSV,
+                onExport: (name: string, params?: { recursive?: boolean }) =>
+                  exportServiceDetailsInCSV(serviceEntityType, name, params),
                 exportTypes: [ExportTypes.CSV],
               }),
           },
@@ -80,3 +90,19 @@ export const ExtraDatabaseServiceDropdownOptions = (
       : []),
   ];
 };
+
+export const ExtraDatabaseServiceDropdownOptions = (
+  fqn: string,
+  permission: OperationPermission,
+  deleted: boolean,
+  navigate: NavigateFunction,
+  showModal: (data: ExportData) => void
+) =>
+  ExtraServiceDropdownOptions(
+    EntityType.DATABASE_SERVICE,
+    fqn,
+    permission,
+    deleted,
+    navigate,
+    showModal
+  );

@@ -1,0 +1,176 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.service.csv;
+
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
+import java.io.IOException;
+import java.io.StringReader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.util.Iterator;
+import java.util.List;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVRecord;
+import org.openmetadata.csv.CsvImportPlan;
+import org.openmetadata.csv.CsvImportPlanner;
+import org.openmetadata.csv.CsvImportProgressCallback;
+import org.openmetadata.csv.DuckDbCsv;
+import org.openmetadata.schema.type.csv.CsvImportResult;
+import org.openmetadata.service.jdbi3.EntityRepository;
+
+/**
+ * Runs one CSV import. DuckDB reads the upload in whatever dialect it arrived in, maps its headers
+ * onto the importer's, and compares it with the target's current export; the {@link
+ * org.openmetadata.csv.EntityCsv} pipeline then handles only the rows that change something, and
+ * the rest come back in the result as unchanged.
+ *
+ * <p>The importer's own export is the header template: an importer validates the layout its export
+ * writes, which is not always the layout its documentation type suggests (a table import is
+ * "recursive" in the UI but takes the non-recursive table layout). With no export to compare
+ * against, the upload is only re-delimited, never re-mapped.
+ */
+@Slf4j
+public final class CsvImportRunner {
+  private final EntityRepository<?> repository;
+  private final Request request;
+
+  /**
+   * @param skipUnchanged whether rows equal to the catalog skip the pipeline. A skipped row is never
+   *     authorized, so callers allow it only for an admin, whom no row check can refuse; for anyone
+   *     else an unchanged row they may not edit must still be refused, and "unchanged" against
+   *     "refused" would tell them which of their guesses match the catalog.
+   */
+  public record Request(
+      String targetFqn,
+      String user,
+      boolean dryRun,
+      boolean recursive,
+      String versioningEntityType,
+      boolean skipUnchanged) {}
+
+  public record Outcome(CsvImportResult result, int unchangedRows) {}
+
+  /** The uploaded CSV, which may be too large to hold as a string twice. */
+  public interface Upload {
+    void copyTo(Path file) throws IOException;
+
+    String read() throws IOException;
+
+    static Upload of(String csv) {
+      return new Upload() {
+        @Override
+        public void copyTo(Path file) throws IOException {
+          Files.writeString(file, csv == null ? "" : csv);
+        }
+
+        @Override
+        public String read() {
+          return csv;
+        }
+      };
+    }
+  }
+
+  public CsvImportRunner(EntityRepository<?> repository, Request request) {
+    this.repository = repository;
+    this.request = request;
+  }
+
+  public Outcome run(Upload upload, CsvImportProgressCallback callback) throws IOException {
+    Outcome outcome;
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      outcome = runPlanned(duckDb, upload, callback);
+    } catch (DuckDbCsv.UnavailableException e) {
+      LOG.warn("DuckDB is unavailable; importing the CSV as uploaded", e);
+      outcome = new Outcome(importRows(upload.read(), callback), 0);
+    } catch (SQLException e) {
+      throw new IOException("Failed to read the uploaded CSV: " + e.getMessage(), e);
+    }
+    return outcome;
+  }
+
+  private Outcome runPlanned(DuckDbCsv duckDb, Upload upload, CsvImportProgressCallback callback)
+      throws IOException, SQLException {
+    Path file = duckDb.newFile("upload");
+    upload.copyTo(file);
+    report(callback, 0, 0, "Comparing the file with the catalog.");
+    String export = currentExport();
+    CsvImportPlan plan =
+        CsvImportPlanner.plan(
+            duckDb,
+            new CsvImportPlanner.Request(
+                file,
+                export == null ? List.of() : headerOf(export),
+                export == null ? null : () -> export,
+                request.skipUnchanged(),
+                repository.getCsvUpdatableHeadersByRowType()));
+    int unchanged = plan.unchangedRows();
+    report(callback, 0, plan.totalRows() - unchanged, planMessage(plan, unchanged));
+    CsvImportResult result = importRows(plan.csvToImport(), callback);
+    return new Outcome(plan.mergeResults(result), unchanged);
+  }
+
+  // Without the export the import still runs, only without skipping or filling columns.
+  private String currentExport() {
+    String export = null;
+    try {
+      export = repository.exportToCsv(request.targetFqn(), request.user(), request.recursive());
+    } catch (IOException | RuntimeException e) {
+      LOG.info(
+          "No export of {} to compare a CSV import with: {}", request.targetFqn(), e.getMessage());
+    }
+    return export;
+  }
+
+  private static List<String> headerOf(String export) throws IOException {
+    Iterator<CSVRecord> records = CSVFormat.DEFAULT.parse(new StringReader(export)).iterator();
+    return records.hasNext() ? records.next().toList() : List.of();
+  }
+
+  private static String planMessage(CsvImportPlan plan, int unchanged) throws SQLException {
+    return String.format(
+        "%d of %d rows already match the catalog and are skipped; importing %d.",
+        unchanged, plan.totalRows(), plan.totalRows() - unchanged);
+  }
+
+  private CsvImportResult importRows(String csv, CsvImportProgressCallback callback)
+      throws IOException {
+    return nullOrEmpty(request.versioningEntityType())
+        ? repository.importFromCsv(
+            request.targetFqn(),
+            csv,
+            request.dryRun(),
+            request.user(),
+            request.recursive(),
+            callback)
+        : repository.importFromCsv(
+            request.targetFqn(),
+            csv,
+            request.dryRun(),
+            request.user(),
+            request.recursive(),
+            request.versioningEntityType(),
+            callback);
+  }
+
+  private static void report(
+      CsvImportProgressCallback callback, int processed, int total, String message) {
+    if (callback != null) {
+      callback.onProgress(processed, total, 0, message);
+    }
+  }
+}

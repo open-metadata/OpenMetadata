@@ -97,6 +97,7 @@ import org.openmetadata.service.cache.CacheProvider;
 import org.openmetadata.service.csv.BulkImportVersioning;
 import org.openmetadata.service.csv.CsvAsyncJob;
 import org.openmetadata.service.csv.CsvAsyncJobManager;
+import org.openmetadata.service.csv.CsvImportRunner;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -115,6 +116,7 @@ import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.PagePermissionsResolver;
 import org.openmetadata.service.security.PatchRequester;
@@ -1949,29 +1951,26 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       CsvImportProgressCallback progressCallback)
       throws IOException {
     authorizeCsv(securityContext, name, MetadataOperation.EDIT_ALL);
-    CsvImportResult result =
-        nullOrEmpty(versioningEntityType)
-            ? repository.importFromCsv(
-                name,
-                csv,
-                dryRun,
-                securityContext.getUserPrincipal().getName(),
-                recursive,
-                progressCallback)
-            : repository.importFromCsv(
-                name,
-                csv,
-                dryRun,
-                securityContext.getUserPrincipal().getName(),
-                recursive,
-                versioningEntityType,
-                progressCallback);
+    CsvAsyncJobManager.validateImportPayload(csv);
+    CsvImportRunner.Outcome outcome =
+        new CsvImportRunner(
+                repository,
+                new CsvImportRunner.Request(
+                    name,
+                    securityContext.getUserPrincipal().getName(),
+                    dryRun,
+                    recursive,
+                    versioningEntityType,
+                    CsvAsyncJobManager.maySkipUnchangedRows(
+                        DefaultAuthorizer.getSubjectContext(securityContext).isAdmin())))
+            .run(CsvImportRunner.Upload.of(csv), progressCallback);
+    CsvImportResult result = outcome.result();
 
     // Create version history for bulk import (same logic as async import)
     String effectiveVersioningEntityType =
         nullOrEmpty(versioningEntityType) ? entityType : versioningEntityType;
     if (result.getStatus() != ApiStatus.ABORTED
-        && result.getNumberOfRowsProcessed() > 1
+        && result.getNumberOfRowsProcessed() - outcome.unchangedRows() > 1
         && !dryRun) {
       EntityRepository<EntityInterface<?>> versioningRepo =
           (EntityRepository<EntityInterface<?>>)

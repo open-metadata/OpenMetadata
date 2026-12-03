@@ -1,0 +1,230 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { TextDecoder as NodeTextDecoder } from 'util';
+import {
+  decodeCsvBytes,
+  repairMojibake,
+  detectCsvDelimiter,
+  findHeaderRow,
+  getCsvUploadIssueText,
+  getCsvUploadNoteText,
+  normalizeCsvUpload,
+  toCsv,
+} from './CsvUpload.utils';
+
+const EXPECTATIONS = {
+  expectedHeaders: [
+    'name*',
+    'displayName',
+    'description',
+    'owner',
+    'entityType*',
+    'fullyQualifiedName',
+    'column.dataType',
+  ],
+  requiredHeaders: ['name', 'entityType'],
+  targetFqn: 'infor_win',
+};
+
+// As a German Excel saves it: a generated header row, renamed headers, trailing separators.
+const SPREADSHEET_ROWS = [
+  ['Column1', 'Column2', 'Column3', 'Column4', 'Column5', ''],
+  ['Entity Type', 'FQN', 'Name', 'Display Name', 'Service Name', ''],
+  ['column', 'infor_win.db.s.t.A_BEZ', 'A_BEZ', 'Bezugsquelle', 'x', ''],
+  ['', '', '', '', '', ''],
+  ['column', 'other_service.db.s.t.B', 'B', '', 'x', ''],
+  ['column', 'infor_win.db.s.t.A_BEZ', '', 'Doppelt', 'x', ''],
+];
+
+describe('CsvUpload utils', () => {
+  beforeAll(() => {
+    // jsdom has no TextDecoder; Node's implements the same WHATWG API.
+    global.TextDecoder ??= NodeTextDecoder as unknown as typeof TextDecoder;
+  });
+
+  it('finds the header below a generated Column1..N row', () => {
+    const { index, columns } = findHeaderRow(
+      SPREADSHEET_ROWS,
+      EXPECTATIONS.expectedHeaders
+    );
+
+    expect(index).toBe(1);
+    expect(columns).toEqual([2, 3, -1, -1, 0, 1, -1]);
+  });
+
+  it('renames recognisable headers, drops blank rows and keeps unknown columns in place', () => {
+    const upload = normalizeCsvUpload(SPREADSHEET_ROWS, EXPECTATIONS, {
+      delimiter: ';',
+      encoding: 'windows-1252',
+    });
+
+    expect(upload.csv.split('\n')[0]).toBe(
+      'entityType*,fullyQualifiedName,name*,displayName,Service Name'
+    );
+    expect(upload.rowCount).toBe(3);
+    expect(upload.notes.map((note) => note.kind)).toEqual([
+      'encoding',
+      'delimiter',
+      'skipped-header-rows',
+      'renamed-headers',
+      'columns-kept',
+      'blank-rows',
+    ]);
+    expect(upload.notes).toContainEqual({
+      kind: 'columns-kept',
+      headers: ['description', 'owner', 'column.dataType'],
+    });
+  });
+
+  it('reports rows that will fail without blocking the others', () => {
+    const upload = normalizeCsvUpload(SPREADSHEET_ROWS, EXPECTATIONS, {
+      delimiter: ';',
+      encoding: 'utf-8',
+    });
+
+    expect(upload.issueRowCount).toBe(2);
+    expect(upload.issues).toEqual([
+      {
+        kind: 'outside-target',
+        row: 2,
+        fqn: 'other_service.db.s.t.B',
+        target: 'infor_win',
+      },
+      { kind: 'required', row: 3, column: 'name*' },
+      { kind: 'duplicate', row: 3, fqn: 'infor_win.db.s.t.A_BEZ' },
+    ]);
+  });
+
+  it('keeps a row whose extra cells hold values, so the server can report it', () => {
+    const upload = normalizeCsvUpload(
+      [
+        ['name*', 'entityType*'],
+        ['a', 'table', 'stray'],
+      ],
+      { expectedHeaders: ['name*', 'entityType*'], requiredHeaders: [] },
+      { delimiter: ',', encoding: 'utf-8' }
+    );
+
+    expect(upload.csv).toBe('name*,entityType*\na,table,stray\n');
+  });
+
+  it('flags required columns missing from the file', () => {
+    const upload = normalizeCsvUpload(
+      [
+        ['Name', 'Description'],
+        ['a', 'b'],
+      ],
+      EXPECTATIONS,
+      { delimiter: ',', encoding: 'utf-8' }
+    );
+
+    expect(upload.notes).toContainEqual({
+      kind: 'missing-required-columns',
+      headers: ['entityType*'],
+    });
+  });
+
+  it('detects the delimiter of a narrow semicolon file, as the server does', () => {
+    expect(
+      detectCsvDelimiter(
+        'Description;FQN\nNeue Beschreibung;a.b\n"multi\nline, comma";a.c\n'
+      )
+    ).toBe(';');
+    expect(detectCsvDelimiter('name*,description\r\nt,"a; b"\r\n')).toBe(',');
+    expect(detectCsvDelimiter('name\tdescription\na\tb\n')).toBe('\t');
+    expect(detectCsvDelimiter('fullyQualifiedName\na.b\n')).toBe(',');
+  });
+
+  it('does not ask for required columns when rows are matched on their fully qualified name', () => {
+    const upload = normalizeCsvUpload(
+      [
+        ['Description', 'FQN'],
+        ['Neu', 'infor_win.db.s.t.A'],
+      ],
+      EXPECTATIONS,
+      { delimiter: ';', encoding: 'utf-8' }
+    );
+
+    expect(upload.notes.map((note) => note.kind)).not.toContain(
+      'missing-required-columns'
+    );
+    expect(upload.notes).toContainEqual({
+      kind: 'columns-kept',
+      headers: [
+        'name*',
+        'displayName',
+        'owner',
+        'entityType*',
+        'column.dataType',
+      ],
+    });
+    expect(upload.issueRowCount).toBe(0);
+  });
+
+  it('repairs UTF-8 that a spreadsheet read as Windows-1252, and nothing else', () => {
+    expect(repairMojibake('profil_report_prÃ¤ferenzkalkulation')).toBe(
+      'profil_report_präferenzkalkulation'
+    );
+    expect(repairMojibake('GrÃ¶ÃŸe')).toBe('Größe');
+    expect(repairMojibake('itâ€™s')).toBe('it’s');
+    expect(repairMojibake('Größe and Ãx')).toBe('Größe and Ãx');
+    expect(repairMojibake('plain text')).toBe('plain text');
+  });
+
+  it('reports repaired cells as a note', () => {
+    const upload = normalizeCsvUpload(
+      [
+        ['FQN', 'Description'],
+        ['infor_win.db.s.prÃ¤ferenz.a', 'Wird soweit ich weiß nicht genutzt'],
+      ],
+      EXPECTATIONS,
+      { delimiter: ';', encoding: 'windows-1252' }
+    );
+
+    expect(upload.csv).toContain('infor_win.db.s.präferenz.a');
+    expect(upload.csv).toContain('weiß');
+    expect(upload.notes).toContainEqual({ kind: 'repaired-text', count: 1 });
+  });
+
+  it('decodes Windows-1252 when the bytes are not valid UTF-8', () => {
+    const latin = new Uint8Array([0x53, 0x74, 0x72, 0x61, 0xdf, 0x65]).buffer; // "Straße"
+    const utf8 = new Uint8Array([0x53, 0x74, 0x72, 0x61, 0xc3, 0x9f, 0x65])
+      .buffer;
+
+    expect(decodeCsvBytes(latin)).toEqual({
+      text: 'Straße',
+      encoding: 'windows-1252',
+    });
+    expect(decodeCsvBytes(utf8)).toEqual({ text: 'Straße', encoding: 'utf-8' });
+  });
+
+  it('quotes cells that need it', () => {
+    expect(toCsv([['a,b', 'say "hi"', ' x', 'plain']])).toBe(
+      '"a,b","say ""hi"""," x",plain\n'
+    );
+  });
+
+  it('describes notes and issues through translation keys', () => {
+    const t = jest.fn(
+      (key: string, options?: Record<string, unknown>) =>
+        `${key}:${JSON.stringify(options)}`
+    );
+
+    expect(
+      getCsvUploadNoteText({ kind: 'delimiter', delimiter: '\t' }, t)
+    ).toBe('message.csv-upload-converted-delimiter:{"delimiter":"TAB"}');
+    expect(
+      getCsvUploadIssueText({ kind: 'required', row: 4, column: 'name*' }, t)
+    ).toBe('message.csv-upload-issue-required:{"row":4,"column":"name*"}');
+  });
+});

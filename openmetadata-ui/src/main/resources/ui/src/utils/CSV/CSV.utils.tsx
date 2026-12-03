@@ -51,6 +51,10 @@ export interface EditorProps {
 // update without re-implementing matching on the client.
 export const IMPORT_ENTITY_UPDATED_DETAIL = 'Entity updated';
 
+// `details` of a row whose values already match the catalog (EntityCsv.ENTITY_UNCHANGED); the
+// server skips it instead of re-applying it.
+export const IMPORT_ENTITY_UNCHANGED_DETAIL = 'Entity unchanged';
+
 // Per-row `status` the server writes when a row is skipped (EntityCsv.IMPORT_SKIPPED).
 export const IMPORT_SKIPPED_STATUS = 'skipped';
 
@@ -59,10 +63,8 @@ export const CSV_CELL_STYLE_METADATA_KEY = '__csvCellStyleMetadata';
 
 export type CsvCellStyleMetadata = Record<string, Record<string, string>>;
 
-// The Import preview never has "no change" rows — every applied row is a create
-// or update, and invalid rows are skipped.
-export const IMPORT_OPERATIONS: BulkActionOperation[] =
-  BULK_ACTION_OPERATIONS.filter((operation) => operation !== 'NO_CHANGE');
+// Rows the server found unchanged are reported as "no change"; invalid rows are skipped.
+export const IMPORT_OPERATIONS: BulkActionOperation[] = BULK_ACTION_OPERATIONS;
 
 const CSV_SEPARATOR = ',';
 const CSV_FIELD_SEPARATOR = ';';
@@ -706,10 +708,13 @@ export const getImportOperation = (
   const status = String(row.status ?? '').toLowerCase();
   let operation: BulkActionOperation = 'CREATE';
 
+  const details = String(row.details ?? '');
   if (status === Status.Failure || status === IMPORT_SKIPPED_STATUS) {
     operation = 'SKIP';
-  } else if (String(row.details ?? '') === IMPORT_ENTITY_UPDATED_DETAIL) {
+  } else if (details === IMPORT_ENTITY_UPDATED_DETAIL) {
     operation = 'UPDATE';
+  } else if (details === IMPORT_ENTITY_UNCHANGED_DETAIL) {
+    operation = 'NO_CHANGE';
   }
 
   return operation;

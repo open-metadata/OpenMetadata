@@ -1,0 +1,406 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.csv;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.io.StringReader;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVRecord;
+import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.type.ApiStatus;
+import org.openmetadata.schema.type.csv.CsvImportResult;
+
+/** Runs the planner against a real embedded DuckDB. */
+class CsvImportPlannerTest {
+  private static final List<String> HEADERS =
+      List.of(
+          "name*",
+          "displayName",
+          "description",
+          "owner",
+          "entityType*",
+          "fullyQualifiedName",
+          "column.dataType");
+
+  private static final List<String> DATABASE_SERVICE_HEADERS =
+      List.of(
+          "name*",
+          "displayName",
+          "description",
+          "owner",
+          "tags",
+          "glossaryTerms",
+          "tiers",
+          "certification",
+          "retentionPeriod",
+          "sourceUrl",
+          "domains",
+          "extension",
+          "entityType*",
+          "fullyQualifiedName",
+          "column.dataTypeDisplay",
+          "column.dataType",
+          "column.arrayDataType",
+          "column.dataLength",
+          "storedProcedure.code",
+          "storedProcedure.language");
+
+  private static final String CURRENT_EXPORT =
+      String.join(
+          "\r\n",
+          String.join(",", HEADERS),
+          "t,,,,table,svc.db.sch.t,",
+          "A_BEZ,,,,column,svc.db.sch.t.A_BEZ,VARCHAR",
+          "B,,\"multi\nline \"\"quoted\"\"\",user:alice,column,svc.db.sch.t.B,INT",
+          "C,'=SUM(A1),,,column,svc.db.sch.t.C,INT",
+          "");
+
+  // Saved by a German Excel: semicolons, a generated header row, renamed headers, and no
+  // owner or column.dataType columns.
+  private static final String SPREADSHEET_UPLOAD =
+      String.join(
+          "\n",
+          "﻿Column1;Column2;Column3;Column4;Column5",
+          "Entity Type;FQN;Name;Display Name;Description",
+          "column;svc.db.sch.t.A_BEZ;A_BEZ;Bezugsquelle;",
+          "column;svc.db.sch.t.B;B;;\"multi\nline \"\"quoted\"\"\"",
+          "column;svc.db.sch.t.C;C;'=SUM(A1);",
+          "column;svc.db.sch.t.NEW;NEW;Neu;",
+          ";;;;",
+          "");
+
+  @Test
+  void spreadsheetUploadIsCanonicalizedAndOnlyChangedRowsAreImported() throws Exception {
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan = plan(duckDb, SPREADSHEET_UPLOAD, () -> CURRENT_EXPORT, true);
+
+      List<CSVRecord> imported = parse(plan.csvToImport());
+
+      assertEquals(HEADERS, imported.getFirst().toList());
+      assertEquals(3, imported.size(), "header + A_BEZ + NEW; B and C are unchanged");
+      assertEquals(
+          List.of("A_BEZ", "Bezugsquelle", "", "", "column", "svc.db.sch.t.A_BEZ", "VARCHAR"),
+          imported.get(1).toList(),
+          "absent owner and column.dataType keep the stored values");
+      assertEquals(
+          List.of("NEW", "Neu", "", "", "column", "svc.db.sch.t.NEW", ""),
+          imported.get(2).toList());
+      assertEquals(2, plan.unchangedRows());
+      assertEquals(4, plan.totalRows(), "the blank ';;;;' row is dropped");
+    }
+  }
+
+  @Test
+  void mergedResultsKeepFileOrderAndCountUnchangedRowsAsPassed() throws Exception {
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan = plan(duckDb, SPREADSHEET_UPLOAD, () -> CURRENT_EXPORT, true);
+      List<CSVRecord> imported = parse(plan.csvToImport());
+      String pipelineCsv =
+          String.join(
+              "\r\n",
+              "status,details," + String.join(",", HEADERS),
+              "failure,Column dataType is mandatory," + String.join(",", imported.get(2).toList()),
+              "success,Entity updated," + String.join(",", imported.get(1).toList()),
+              "");
+      CsvImportResult pipeline =
+          new CsvImportResult()
+              .withStatus(ApiStatus.PARTIAL_SUCCESS)
+              .withNumberOfRowsProcessed(2)
+              .withNumberOfRowsPassed(1)
+              .withNumberOfRowsFailed(1)
+              .withImportResultsCsv(pipelineCsv);
+
+      CsvImportResult merged = plan.mergeResults(pipeline);
+      List<CSVRecord> rows = parse(merged.getImportResultsCsv());
+
+      assertEquals(
+          List.of("status", "details", "svc.db.sch.t.A_BEZ", "svc.db.sch.t.B", "svc.db.sch.t.C"),
+          List.of(
+              rows.get(0).get(0),
+              rows.get(0).get(1),
+              rows.get(1).get(7),
+              rows.get(2).get(7),
+              rows.get(3).get(7)));
+      assertEquals(List.of("success", "Entity updated"), rows.get(1).toList().subList(0, 2));
+      assertEquals(List.of("success", "Entity unchanged"), rows.get(2).toList().subList(0, 2));
+      assertEquals("multi\nline \"quoted\"", rows.get(2).get(4));
+      assertEquals("=SUM(A1)", rows.get(3).get(3), "unchanged rows echo restored values");
+      assertEquals("failure", rows.get(4).get(0));
+      assertEquals(4, merged.getNumberOfRowsProcessed());
+      assertEquals(3, merged.getNumberOfRowsPassed());
+      assertEquals(1, merged.getNumberOfRowsFailed());
+      assertEquals(ApiStatus.PARTIAL_SUCCESS, merged.getStatus());
+    }
+  }
+
+  @Test
+  void withoutCurrentStateEveryRowIsImportedWithItsOwnColumnsOnly() throws Exception {
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan = plan(duckDb, SPREADSHEET_UPLOAD, null, true);
+
+      List<CSVRecord> imported = parse(plan.csvToImport());
+
+      assertEquals(
+          List.of("name*", "displayName", "description", "entityType*", "fullyQualifiedName"),
+          imported.getFirst().toList(),
+          "absent columns stay absent, so the header check reports them");
+      assertEquals(5, imported.size());
+      assertEquals(0, plan.unchangedRows());
+      assertFalse(plan.hasCurrentState());
+    }
+  }
+
+  @Test
+  void anExportWithADifferentLayoutIsNotUsedForDiffing() throws Exception {
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan = plan(duckDb, CURRENT_EXPORT, () -> "name*,description\r\nx,y\r\n", true);
+
+      assertFalse(plan.hasCurrentState());
+      assertEquals(5, parse(plan.csvToImport()).size());
+    }
+  }
+
+  @Test
+  void reimportingTheExportUnchangedImportsNothing() throws Exception {
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan = plan(duckDb, CURRENT_EXPORT, () -> CURRENT_EXPORT, true);
+
+      assertEquals(
+          List.of(HEADERS), parse(plan.csvToImport()).stream().map(r -> r.toList()).toList());
+      assertEquals(4, plan.unchangedRows());
+    }
+  }
+
+  @Test
+  void skipUnchangedOffStillFillsAbsentColumnsButImportsEveryRow() throws Exception {
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan = plan(duckDb, SPREADSHEET_UPLOAD, () -> CURRENT_EXPORT, false);
+
+      List<CSVRecord> imported = parse(plan.csvToImport());
+
+      assertEquals(5, imported.size());
+      assertEquals("INT", imported.get(2).get(6));
+      assertEquals(0, plan.unchangedRows());
+      assertTrue(plan.hasCurrentState());
+    }
+  }
+
+  @Test
+  void anUnrecognisedHeaderPassesThroughAsCommaSeparatedRows() throws Exception {
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan = plan(duckDb, "Spalte A;Spalte B\nx;y\n", () -> CURRENT_EXPORT, true);
+
+      assertFalse(plan.isPlanned());
+      assertEquals("Spalte A,Spalte B\r\nx,y\r\n", plan.csvToImport());
+    }
+  }
+
+  @Test
+  void theFullTwentyColumnServiceLayoutIsDiffed() throws Exception {
+    List<String> headers = DATABASE_SERVICE_HEADERS;
+    String export =
+        String.join(",", headers)
+            + "\r\nA,,,,,,Tier.Tier3,,,,,,column,s.d.sc.t.A,varchar(20),VARCHAR,,20,,"
+            + "\r\nB,,,,,,,,,,,,column,s.d.sc.t.B,int,INT,,,,\r\n";
+    String upload =
+        "Entity Type;FQN;Name;Display Name\ncolumn;s.d.sc.t.A;A;Anzeige\ncolumn;s.d.sc.t.B;B;\n";
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      Path file = duckDb.newFile("upload");
+      duckDb.writeFile(file, upload);
+      CsvImportPlan plan =
+          CsvImportPlanner.plan(
+              duckDb, new CsvImportPlanner.Request(file, headers, () -> export, true));
+
+      List<CSVRecord> imported = parse(plan.csvToImport());
+
+      assertTrue(plan.hasCurrentState());
+      assertEquals(1, plan.unchangedRows());
+      assertEquals(
+          List.of(
+              "A",
+              "Anzeige",
+              "",
+              "",
+              "",
+              "",
+              "Tier.Tier3",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "column",
+              "s.d.sc.t.A",
+              "varchar(20)",
+              "VARCHAR",
+              "",
+              "20",
+              "",
+              ""),
+          imported.get(1).toList());
+    }
+  }
+
+  @Test
+  void aFileWithOnlyTheNameAndOneEditedColumnUpdatesJustThatColumn() throws Exception {
+    // Columns in any order; no entityType, name, owner or dataType.
+    String upload =
+        String.join(
+            "\n",
+            "Description;FQN",
+            "Neue Beschreibung;svc.db.sch.t.A_BEZ",
+            "\"multi\nline \"\"quoted\"\"\";svc.db.sch.t.B",
+            "");
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan = plan(duckDb, upload, () -> CURRENT_EXPORT, true);
+
+      List<CSVRecord> imported = parse(plan.csvToImport());
+
+      assertEquals(HEADERS, imported.getFirst().toList());
+      assertEquals(2, imported.size(), "only A_BEZ changed; B's description is as stored");
+      assertEquals(
+          List.of("A_BEZ", "", "Neue Beschreibung", "", "column", "svc.db.sch.t.A_BEZ", "VARCHAR"),
+          imported.get(1).toList());
+      assertEquals(1, plan.unchangedRows());
+    }
+  }
+
+  @Test
+  void aNameTheCatalogHoldsTwiceIsNotMergedWithEitherRow() throws Exception {
+    String export = CURRENT_EXPORT + "t2,,,,storedProcedure,svc.db.sch.t.A_BEZ,\r\n";
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan =
+          plan(duckDb, "FQN,Description\nsvc.db.sch.t.A_BEZ,x\n", () -> export, true);
+
+      List<CSVRecord> imported = parse(plan.csvToImport());
+
+      assertEquals(
+          List.of("", "", "x", "", "", "svc.db.sch.t.A_BEZ", ""),
+          imported.get(1).toList(),
+          "nothing is filled in, so the pipeline reports the row instead of guessing");
+    }
+  }
+
+  @Test
+  void anExploreExportWithTableColumnRowsImportsAsColumns() throws Exception {
+    // Headers and entity types as Explore writes them, saved by Excel with semicolons.
+    String upload =
+        "Entity Type;Service Name;FQN;Name;Display Name;Description;Owners;Tier\r\n"
+            + "tableColumn;svc;svc.db.sch.t.A_BEZ;A_BEZ;Bezugsquelle;;;\r\n"
+            + "tableColumn;svc;svc.db.sch.t.C;C;'=SUM(A1);;;\r\n";
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan = plan(duckDb, upload, () -> CURRENT_EXPORT, true);
+
+      List<CSVRecord> imported = parse(plan.csvToImport());
+
+      assertEquals(2, imported.size(), "C is unchanged once tableColumn reads as column");
+      assertEquals(
+          List.of("A_BEZ", "Bezugsquelle", "", "", "column", "svc.db.sch.t.A_BEZ", "VARCHAR"),
+          imported.get(1).toList());
+    }
+  }
+
+  @Test
+  void aColumnRowIsComparedOnlyOnTheCellsAColumnImportWrites() throws Exception {
+    String export =
+        String.join(",", DATABASE_SERVICE_HEADERS)
+            + "\r\nt,,,user:alice,,,Tier.Tier1,,,,,,table,s.d.sc.t,,,,,,"
+            + "\r\nA,,,,,,,,,,,,column,s.d.sc.t.A,varchar(20),VARCHAR,,20,,"
+            + "\r\nB,,Kept,,,,,,,,,,column,s.d.sc.t.B,int,INT,,,,\r\n";
+    // As Explore writes it: the table's owner and tier repeated on its column rows, and a
+    // column name in another case. Only the table's owner and B's description are edits.
+    String upload =
+        "Entity Type;FQN;Name;Description;Owners;Tier\n"
+            + "table;s.d.sc.t;t;;user:bob;Tier.Tier1\n"
+            + "tableColumn;s.d.sc.t.A;a;;user:alice;Tier.Tier1\n"
+            + "tableColumn;s.d.sc.t.B;B;Changed;user:alice;Tier.Tier1\n";
+    try (DuckDbCsv duckDb = DuckDbCsv.open();
+        DuckDbCsv everyCellDuckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan =
+          planDatabaseService(duckDb, upload, export, EntityCsv.COLUMN_ROW_UPDATABLE_HEADERS);
+      CsvImportPlan comparingEveryCell =
+          planDatabaseService(everyCellDuckDb, upload, export, Map.of());
+
+      List<String> importedFqns =
+          parse(plan.csvToImport()).stream().skip(1).map(row -> row.get(13)).toList();
+
+      assertEquals(List.of("s.d.sc.t", "s.d.sc.t.B"), importedFqns);
+      assertEquals(1, plan.unchangedRows(), "A differs only in cells a column import ignores");
+      assertEquals(0, comparingEveryCell.unchangedRows());
+    }
+  }
+
+  private static CsvImportPlan planDatabaseService(
+      DuckDbCsv duckDb, String upload, String export, Map<String, Set<String>> updatable)
+      throws IOException, SQLException {
+    Path file = duckDb.newFile("upload");
+    duckDb.writeFile(file, upload);
+    return CsvImportPlanner.plan(
+        duckDb,
+        new CsvImportPlanner.Request(
+            file, DATABASE_SERVICE_HEADERS, () -> export, true, updatable));
+  }
+
+  @Test
+  void aFlatFileWithoutItsParentColumnStillMatchesOnName() throws Exception {
+    List<String> glossaryHeaders = List.of("parent", "name*", "description", "owner");
+    String export =
+        "parent,name*,description,owner\r\n"
+            + "Finance,revenue,Money in,user:alice\r\n"
+            + "Finance,margin,Kept,\r\n"
+            + "Sales,margin,Also kept,\r\n";
+    String upload = "Description;Name\nMoney earned;revenue\nAmbiguous;margin\nNew;fresh\n";
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      Path file = duckDb.newFile("upload");
+      duckDb.writeFile(file, upload);
+      CsvImportPlan plan =
+          CsvImportPlanner.plan(
+              duckDb, new CsvImportPlanner.Request(file, glossaryHeaders, () -> export, true));
+
+      List<CSVRecord> imported = parse(plan.csvToImport());
+
+      assertEquals(
+          List.of("Finance", "revenue", "Money earned", "user:alice"),
+          imported.get(1).toList(),
+          "a unique name picks up its parent and owner");
+      assertEquals(
+          List.of("", "margin", "Ambiguous", ""),
+          imported.get(2).toList(),
+          "a name held twice is not merged with either term");
+      assertEquals(List.of("", "fresh", "New", ""), imported.get(3).toList());
+    }
+  }
+
+  private static CsvImportPlan plan(
+      DuckDbCsv duckDb, String upload, CsvImportPlanner.CurrentState current, boolean skipUnchanged)
+      throws IOException, SQLException {
+    Path file = duckDb.newFile("upload");
+    duckDb.writeFile(file, upload);
+    return CsvImportPlanner.plan(
+        duckDb, new CsvImportPlanner.Request(file, HEADERS, current, skipUnchanged));
+  }
+
+  private static List<CSVRecord> parse(String csv) throws IOException {
+    return CSVFormat.DEFAULT.parse(new StringReader(csv)).getRecords();
+  }
+}

@@ -1987,6 +1987,12 @@ describe('CSVUtils', () => {
       ).toBe('CREATE');
     });
 
+    it('should classify a row the server skipped as unchanged as NO_CHANGE', () => {
+      expect(
+        getImportOperation({ status: 'success', details: 'Entity unchanged' })
+      ).toBe('NO_CHANGE');
+    });
+
     it('should default an unknown successful row to CREATE', () => {
       expect(getImportOperation({ status: 'success' })).toBe('CREATE');
     });
@@ -2008,14 +2014,20 @@ describe('CSVUtils', () => {
         { status: 'success', details: 'Entity created' },
         { status: 'success', details: 'Entity created' },
         { status: 'success', details: 'Entity updated' },
+        { status: 'success', details: 'Entity unchanged' },
         { status: 'failure', details: 'bad' },
       ]);
 
-      expect(summary).toEqual({ CREATE: 2, UPDATE: 1, NO_CHANGE: 0, SKIP: 1 });
+      expect(summary).toEqual({ CREATE: 2, UPDATE: 1, NO_CHANGE: 1, SKIP: 1 });
     });
 
-    it('should expose import operations without NO_CHANGE', () => {
-      expect(IMPORT_OPERATIONS).toEqual(['CREATE', 'UPDATE', 'SKIP']);
+    it('should expose every import operation, including NO_CHANGE', () => {
+      expect(IMPORT_OPERATIONS).toEqual([
+        'CREATE',
+        'UPDATE',
+        'NO_CHANGE',
+        'SKIP',
+      ]);
     });
   });
 

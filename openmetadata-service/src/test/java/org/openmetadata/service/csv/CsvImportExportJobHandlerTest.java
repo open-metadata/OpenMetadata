@@ -7,11 +7,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -50,6 +53,15 @@ class CsvImportExportJobHandlerTest {
   void importReplacesWorkerAttributionAndClearsItOnEveryExit(String bot, boolean fails)
       throws IOException {
     CsvAsyncJobManager jobs = mock(CsvAsyncJobManager.class);
+    // The upload reaches the runner as a file, as the real manager writes it from the payload
+    // store.
+    doAnswer(
+            invocation -> {
+              Files.writeString(invocation.getArgument(1, Path.class), "name*\nmetric\n");
+              return null;
+            })
+        .when(jobs)
+        .copyImportCsvTo(any(), any());
     CollectionDAO dao = mock(CollectionDAO.class, RETURNS_DEEP_STUBS);
     when(dao.userDAO().findEntityByName(anyString()))
         .thenThrow(new EntityNotFoundException("No websocket recipient"));
@@ -81,7 +93,7 @@ class CsvImportExportJobHandlerTest {
       entities.when(Entity::getCollectionDAO).thenReturn(dao);
       entities.when(() -> Entity.getEntityRepository(Entity.METRIC)).thenReturn(repository);
       ImpersonationContext.setImpersonatedBy("previous-job");
-      CsvImportExportJobHandler handler = new CsvImportExportJobHandler(jobs);
+      CsvImportExportJobHandler handler = new CsvImportExportJobHandler(jobs, user -> false);
       if (fails) {
         assertThrows(BackgroundJobException.class, () -> handler.runJob(job));
       } else {

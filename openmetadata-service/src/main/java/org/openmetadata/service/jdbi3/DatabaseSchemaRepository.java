@@ -664,6 +664,11 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
   }
 
   @Override
+  public Map<String, Set<String>> getCsvUpdatableHeadersByRowType() {
+    return EntityCsv.COLUMN_ROW_UPDATABLE_HEADERS;
+  }
+
+  @Override
   public String exportToCsv(String name, String user, boolean recursive) throws IOException {
     return exportToCsv(name, user, recursive, null);
   }

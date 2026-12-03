@@ -13,9 +13,35 @@
 import { EntityType } from '../enums/entity.enum';
 import { ResourceEntity } from '../enums/permissions.enum';
 
+// Services whose assets can be exported and updated through CSV, each at
+// /services/{entityType}s/name/{fqn}/import|export.
+export const SERVICE_ENTITY_TYPES_WITH_CSV = [
+  EntityType.DATABASE_SERVICE,
+  EntityType.DASHBOARD_SERVICE,
+  EntityType.PIPELINE_SERVICE,
+  EntityType.MESSAGING_SERVICE,
+  EntityType.MLMODEL_SERVICE,
+  EntityType.STORAGE_SERVICE,
+  EntityType.SEARCH_SERVICE,
+  EntityType.API_SERVICE,
+  EntityType.LLM_SERVICE,
+  EntityType.MCP_SERVICE,
+  EntityType.DRIVE_SERVICE,
+];
+
 export const SUPPORTED_BULK_IMPORT_EDIT_ENTITY = [
   ResourceEntity.TABLE,
   ResourceEntity.DATABASE_SERVICE,
+  ResourceEntity.DASHBOARD_SERVICE,
+  ResourceEntity.PIPELINE_SERVICE,
+  ResourceEntity.MESSAGING_SERVICE,
+  ResourceEntity.ML_MODEL_SERVICE,
+  ResourceEntity.STORAGE_SERVICE,
+  ResourceEntity.SEARCH_SERVICE,
+  ResourceEntity.API_SERVICE,
+  ResourceEntity.LLM_SERVICE,
+  ResourceEntity.MCP_SERVICE,
+  ResourceEntity.DRIVE_SERVICE,
   ResourceEntity.DATABASE,
   ResourceEntity.DATABASE_SCHEMA,
   ResourceEntity.GLOSSARY_TERM,
@@ -24,6 +50,9 @@ export const SUPPORTED_BULK_IMPORT_EDIT_ENTITY = [
   ResourceEntity.TEST_CASE,
   ResourceEntity.CLASSIFICATION,
 ];
+
+// Problems found in the browser are listed up to this many; the rest are counted.
+export const CSV_UPLOAD_VISIBLE_ISSUES = 5;
 
 export enum VALIDATION_STEP {
   UPLOAD = 0,

@@ -29,7 +29,10 @@ public class CsvAsyncJobArgs {
   private String targetFqn;
   private Boolean dryRun;
   private Boolean recursive;
+  // Inline CSV of jobs queued before uploads moved to background_job_payload.
   private String csv;
+  // The upload, stored by CsvJobPayloadStore.
+  private String csvPayloadId;
   private String versioningEntityType;
   private String impersonatedBy;
   // Present when the job exports search results instead of a single entity

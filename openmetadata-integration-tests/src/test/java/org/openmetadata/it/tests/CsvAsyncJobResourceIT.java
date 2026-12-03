@@ -159,17 +159,14 @@ public class CsvAsyncJobResourceIT {
     assertEquals(400, result.statusCode(), "Export jobs have no import result: " + result.body());
   }
 
+  // An entity import is limited by size only (ADR:2026-12-03-csv-import-runs-through-duckdb); the
+  // column-search import keeps its row cap.
   @Test
-  void test_importPayloadOverRowCapIsRejected(TestNamespace ns) throws Exception {
-    Metric metric = createMetric(ns, "capped");
+  void test_columnImportPayloadOverRowCapIsRejected() throws Exception {
     String oversized = "name\n" + "row\n".repeat(100_001);
 
     HttpResponse<String> response =
-        request(
-            "PUT",
-            "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/importAsync?dryRun=true",
-            oversized,
-            adminToken());
+        request("POST", "/v1/columns/import-async", oversized, adminToken());
 
     assertEquals(400, response.statusCode());
     assertTrue(

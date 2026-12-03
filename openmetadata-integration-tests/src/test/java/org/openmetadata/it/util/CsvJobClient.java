@@ -123,10 +123,10 @@ public final class CsvJobClient {
         HttpRequest.newBuilder()
             .uri(URI.create(baseUrl + path))
             .header("Authorization", "Bearer " + token);
-    if ("PUT".equals(method)) {
+    if ("PUT".equals(method) || "POST".equals(method)) {
       builder
           .header("Content-Type", "text/plain")
-          .PUT(HttpRequest.BodyPublishers.ofString(body == null ? "" : body));
+          .method(method, HttpRequest.BodyPublishers.ofString(body == null ? "" : body));
     } else {
       builder.GET();
     }

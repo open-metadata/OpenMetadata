@@ -32,6 +32,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVFormat;
@@ -74,6 +76,11 @@ public class DatabaseServiceRepository
         "",
         ServiceType.DATABASE);
     supportsSearch = true;
+  }
+
+  @Override
+  public Map<String, Set<String>> getCsvUpdatableHeadersByRowType() {
+    return EntityCsv.COLUMN_ROW_UPDATABLE_HEADERS;
   }
 
   @Override

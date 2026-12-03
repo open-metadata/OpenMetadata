@@ -2321,7 +2321,7 @@ public class EntityCsvTest {
         .getEntityWithDependencyResolution(
             Entity.TABLE,
             tableFqn,
-            "owners,tags,domains,extension,tableConstraints,tablePartition",
+            "owners,tags,domains,extension,tableConstraints,tablePartition,columns",
             org.openmetadata.schema.type.Include.NON_DELETED);
 
     try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
@@ -2983,6 +2983,67 @@ public class EntityCsvTest {
       assertNotNull(extension);
       assertTrue(testCsv.isProcessRecord());
     }
+  }
+
+  @Test
+  void test_aRowThatThrowsFailsAloneAndTheImportContinues() throws IOException {
+    String csv =
+        createCsv(
+            CSV_HEADERS,
+            new ArrayList<>(
+                List.of("value1,value2,value3", "boom,value5,value6", "value7,value8,value9")));
+    TestCsv testCsv =
+        new TestCsv() {
+          @Override
+          protected void createEntity(CSVPrinter resultsPrinter, List<CSVRecord> records)
+              throws IOException {
+            if ("boom".equals(records.get(recordIndex).get(0))) {
+              recordIndex++;
+              throw new IllegalArgumentException("Unparseable value in row boom");
+            }
+            super.createEntity(resultsPrinter, records);
+          }
+        };
+
+    CsvImportResult importResult = testCsv.importCsv(csv, true);
+
+    assertSummary(importResult, ApiStatus.PARTIAL_SUCCESS, 3, 2, 1);
+    assertTrue(
+        importResult.getImportResultsCsv().contains("Unparseable value in row boom"),
+        importResult.getImportResultsCsv());
+  }
+
+  @Test
+  void test_existingColumnWithEmptyDataTypeKeepsItsStoredType() throws Exception {
+    Column stored =
+        new Column()
+            .withName("customer_id")
+            .withFullyQualifiedName("service.db.schema.orders.customer_id")
+            .withDataType(ColumnDataType.INT);
+    Table table =
+        new Table()
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(new ArrayList<>(List.of(stored)));
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    testCsv.setDryRun(true);
+
+    testCsv.updateColumns(
+        table,
+        columnRecord(
+            testCsv,
+            "customer_id",
+            "Kunden-ID",
+            "Kundennummer",
+            "service.db.schema.orders.customer_id",
+            "",
+            "",
+            "",
+            ""));
+
+    assertTrue(testCsv.isProcessRecord());
+    assertEquals(ColumnDataType.INT, table.getColumns().getFirst().getDataType());
+    assertEquals("Kundennummer", table.getColumns().getFirst().getDescription());
   }
 
   private static class TestCsv extends EntityCsv<EntityInterface<?>> {

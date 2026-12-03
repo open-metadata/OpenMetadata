@@ -11380,6 +11380,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
+   * For each CSV row type this entity's import updates only in part, the headers it writes to an
+   * existing entity. A CSV import compares a matched row of such a type with the catalog on these
+   * cells alone. Empty when every row type writes every cell of its layout.
+   */
+  public Map<String, Set<String>> getCsvUpdatableHeadersByRowType() {
+    return Map.of();
+  }
+
+  /**
    * Override this method to support downloading CSV functionality
    */
   public String exportToCsv(String name, String user, boolean recursive) throws IOException {
