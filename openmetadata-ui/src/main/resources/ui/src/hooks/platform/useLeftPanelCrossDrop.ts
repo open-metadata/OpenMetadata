@@ -99,8 +99,6 @@ export const useLeftPanelCrossDrop = ({
     return drop;
   }, []);
 
-  // Only widgets in the side column beside the panel are column-locked; the
-  // rest move freely so they can sit side by side.
   const isInSideColumn = useCallback(
     (x: number) =>
       Boolean(leftPanelWidget) &&
@@ -108,16 +106,25 @@ export const useLeftPanelCrossDrop = ({
     [leftPanelWidget]
   );
 
+  // Only widgets in the side column, in the panel's rows, are column-locked;
+  // everything else moves freely so widgets can sit side by side.
+  const isColumnLocked = useCallback(
+    ({ x, y }: Layout) =>
+      isInSideColumn(x) &&
+      y < (leftPanelWidget?.y ?? 0) + (leftPanelWidget?.h ?? 0),
+    [isInSideColumn, leftPanelWidget]
+  );
+
   const handleTabDrag = useCallback<ItemCallback>(
     (...args) => {
-      if (isInSideColumn(args[1].x)) {
+      if (isColumnLocked(args[1])) {
         COLUMN_LOCKED_DRAG_HANDLERS.onDrag(...args);
       }
       const panel = panelRef.current?.getBoundingClientRect();
       const isOverPanel = panel && getPointerTarget(args[4], panel) === 'panel';
       setDropTarget(isOverPanel ? 'panel' : null);
     },
-    [isInSideColumn]
+    [isColumnLocked]
   );
 
   // A side widget dropped over the panel moves into it at the drop point.
@@ -129,7 +136,7 @@ export const useLeftPanelCrossDrop = ({
       const isDropIntoPanel =
         panel && widget && getPointerTarget(event, panel) === 'panel';
       if (!isDropIntoPanel || !leftPanelWidget) {
-        isInSideColumn(oldItem.x) &&
+        isColumnLocked(oldItem) &&
           COLUMN_LOCKED_DRAG_HANDLERS.onDragStop(
             layout,
             oldItem,
@@ -155,7 +162,7 @@ export const useLeftPanelCrossDrop = ({
         w: isFromSideColumn ? HALF_PANEL_WIDTH : FULL_PANEL_WIDTH,
       };
     },
-    [leftPanelWidget, tabLayout, isInSideColumn]
+    [leftPanelWidget, tabLayout, isInSideColumn, isColumnLocked]
   );
 
   const handlePanelDrag = useCallback<ItemCallback>((...args) => {

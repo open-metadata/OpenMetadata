@@ -191,6 +191,35 @@ describe('useLeftPanelCrossDrop', () => {
     expect(result.current.takeDrop()).toBeNull();
   });
 
+  it('does not lock a side-column widget below the panel to its column', () => {
+    const below: WidgetConfig = { i: 'below', x: 6, y: 4, w: 2, h: 2 };
+    const { result } = renderHook(() =>
+      useLeftPanelCrossDrop({
+        leftPanelWidget,
+        tabLayout: [leftPanelWidget, domain, below],
+        onLastPanelWidgetKept: jest.fn(),
+      })
+    );
+    const layout: Layout[] = [
+      ...tabGridLayout(),
+      { i: 'below', x: 0, y: 4, w: 2, h: 2 },
+    ];
+    const dragged = layout[2];
+
+    act(() =>
+      result.current.handleTabDragStop(
+        layout,
+        below,
+        dragged,
+        dragged,
+        pointerAt(100, 600),
+        {} as HTMLElement
+      )
+    );
+
+    expect(layout.find(({ i }) => i === 'below')).toMatchObject({ x: 0 });
+  });
+
   it('moves a panel widget dropped right of the panel beside it, at its row', () => {
     const owner: WidgetConfig = { i: 'owner', x: 0, y: 2, w: 0.5, h: 2 };
     const { result } = renderCrossDrop({
