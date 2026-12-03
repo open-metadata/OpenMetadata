@@ -79,6 +79,9 @@ class ManualProgress(TotalsDeclarer):
     def reconcile_scope_total(self, entity_type: Optional[str], scope: str, observed: int) -> None:  # noqa: UP045
         self._registry.reconcile_scope_total(entity_type, scope, observed)
 
+    def mark_inventory_incomplete(self, entity_type: str) -> None:
+        self._registry.mark_inventory_incomplete(entity_type)
+
     def declare_groups(self, label: str, total: Optional[int]) -> None:  # noqa: UP045
         """Declare the grouping axis (e.g. workspaces) as a global counter and
         remember its label so ``close_group`` can count completions on it."""
