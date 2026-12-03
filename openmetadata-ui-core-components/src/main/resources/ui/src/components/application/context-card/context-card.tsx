@@ -177,7 +177,9 @@ const ContextCardRoot = ({
           // tooltip or navigate), except the card's own controls, which carry
           // `data-card-control`. The surface itself keeps the pointer, so the
           // hover card stays open while the pointer is over it.
-          'tw:[&_*:not([data-card-control])]:pointer-events-none',
+          // pointer-events is inherited, so a control must turn it back on, or
+          // it takes `none` from its parent.
+          'tw:[&_*:not([data-card-control])]:pointer-events-none tw:[&_[data-card-control]]:pointer-events-auto',
           COLOR_STYLES[color].wash,
           className
         )}>

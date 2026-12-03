@@ -601,8 +601,15 @@ describe('ContextCard is static', () => {
 
     // Real pointer behaviour is checked in a browser (the app's
     // EntityPopOverCard browser test); here, the rule and its exemptions.
-    expect(screen.getByTestId('context-card').className).toContain(
+    const { className } = screen.getByTestId('context-card');
+
+    expect(className).toContain(
       'tw:[&_*:not([data-card-control])]:pointer-events-none'
+    );
+    // pointer-events is inherited: without this the controls take `none` from
+    // their parent and cannot be clicked.
+    expect(className).toContain(
+      'tw:[&_[data-card-control]]:pointer-events-auto'
     );
     expect(
       Array.from(document.querySelectorAll('[data-card-control]')).map(
