@@ -21,11 +21,12 @@ import {
   Rule,
 } from '../../../generated/entity/policies/policy';
 import { Role } from '../../../generated/entity/teams/role';
-import { Team, TeamType } from '../../../generated/entity/teams/team';
+import { Team } from '../../../generated/entity/teams/team';
 import { User } from '../../../generated/entity/teams/user';
 import { EntityReference } from '../../../generated/type/entityReference';
 import { worker } from '../msw';
 import { cursorPage } from './paging';
+import { ORGANIZATION } from './teams';
 
 const id = (kind: string, n: number) =>
   `0a8f0c1e-0000-4000-8${kind}-${String(n).padStart(12, '0')}`;
@@ -51,20 +52,107 @@ export const policy = (
   ...overrides,
 });
 
-/** Seeded policies (openmetadata-service/src/main/resources/json/data/policy). */
+const rule = (
+  name: string,
+  resources: string[],
+  operations: Operation[],
+  extra: Partial<Rule> = {}
+): Rule => ({ name, resources, operations, effect: Effect.Allow, ...extra });
+
+/**
+ * Seeded policies with their seeded rules, descriptions left out
+ * (openmetadata-service/src/main/resources/json/data/policy).
+ */
 export const DATA_CONSUMER_POLICY = policy('DataConsumerPolicy', 1, {
   displayName: 'Data Consumer Policy',
+  rules: [
+    rule(
+      'DataConsumerPolicy-EditRule',
+      ['all'],
+      [
+        Operation.ViewAll,
+        Operation.EditDescription,
+        Operation.EditTags,
+        Operation.EditGlossaryTerms,
+        Operation.EditTier,
+        Operation.EditCertification,
+      ]
+    ),
+    rule('DataConsumerPolicy-CreateTask-Rule', ['task'], [Operation.Create]),
+    rule(
+      'DataConsumerPolicy-CreateConversation-Rule',
+      ['conversation'],
+      [Operation.Create]
+    ),
+    rule(
+      'DataConsumerPolicy-TaskRule',
+      ['all'],
+      [Operation.CreateTask, Operation.EditTask]
+    ),
+    rule(
+      'DataConsumerPolicy-ExecuteSparqlQuery-Rule',
+      ['all'],
+      [Operation.ExecuteSparqlQuery]
+    ),
+    rule(
+      'DataConsumerPolicy-CreateContextMemory-Rule',
+      ['contextMemory'],
+      [Operation.Create]
+    ),
+  ],
 });
 export const DATA_STEWARD_POLICY = policy('DataStewardPolicy', 2, {
   displayName: 'Data Steward Policy',
+  rules: [
+    rule(
+      'DataStewardPolicy-EditRule',
+      ['all'],
+      [
+        Operation.ViewAll,
+        Operation.EditDescription,
+        Operation.EditDisplayName,
+        Operation.EditLineage,
+        Operation.EditOwners,
+        Operation.EditTags,
+        Operation.EditTier,
+        Operation.EditGlossaryTerms,
+        Operation.EditCertification,
+      ]
+    ),
+    rule('DataStewardPolicy-TriggerRule', ['all'], [Operation.Trigger]),
+  ],
 });
 export const ORGANIZATION_POLICY = policy('OrganizationPolicy', 3, {
   displayName: 'Organization Policy',
+  rules: [
+    rule('OrganizationPolicy-Owner-Rule', ['all'], [Operation.All], {
+      condition: 'isOwner()',
+    }),
+    rule('OrganizationPolicy-NoOwner-Rule', ['all'], [Operation.EditOwners], {
+      condition: 'noOwner()',
+    }),
+    rule('OrganizationPolicy-ViewAll-Rule', ['all'], [Operation.ViewAll]),
+  ],
 });
 export const AUTO_CLASSIFICATION_BOT_POLICY = policy(
   'AutoClassificationBotPolicy',
   4,
-  { displayName: 'AutoClassification Bot Policy' }
+  {
+    displayName: 'AutoClassification Bot Policy',
+    rules: [
+      ...['Table', 'Container', 'Topic'].map((resource) =>
+        rule(
+          `AutoClassificationBotRule-Allow-${resource}`,
+          [resource],
+          [Operation.EditAll, Operation.ViewAll]
+        )
+      ),
+      rule('AutoClassificationBotRule-ViewAll', ['All'], [Operation.ViewAll]),
+      rule('DisplayName-Deny', ['All'], [Operation.EditDisplayName], {
+        effect: Effect.Deny,
+      }),
+    ],
+  }
 );
 export const SEEDED_POLICIES = [
   DATA_CONSUMER_POLICY,
@@ -108,15 +196,7 @@ export const member = (n: number, roles: Role[] = []): User => ({
   roles: roles.map((r) => ref(r, 'role')),
 });
 
-export const ORGANIZATION: Team = {
-  id: id('004', 1),
-  name: 'Organization',
-  fullyQualifiedName: 'Organization',
-  displayName: 'Organization',
-  teamType: TeamType.Organization,
-  policies: [],
-  defaultRoles: [],
-};
+export { ORGANIZATION };
 
 type Store<T> = Map<string, T>;
 
@@ -127,6 +207,30 @@ const byFqn = <T extends { fullyQualifiedName?: string; name: string }>(
   [...store.values()].find(
     (e) => (e.fullyQualifiedName ?? e.name).toLowerCase() === fqn.toLowerCase()
   );
+
+/**
+ * EntityRepository.setFields: a relation comes back only when `fields` names
+ * it, so a page that stops asking for one sees it empty, as against a server.
+ */
+const withFields = <T extends object>(
+  entity: T,
+  relations: (keyof T & string)[],
+  url: URL
+): T => {
+  const asked = new Set(
+    (url.searchParams.get('fields') ?? '').split(',').map((f) => f.trim())
+  );
+  const answer = { ...entity };
+  relations
+    .filter((relation) => !asked.has(relation))
+    .forEach((relation) => delete answer[relation]);
+
+  return answer;
+};
+const ROLE_RELATIONS: (keyof Role & string)[] = ['policies', 'teams', 'users'];
+const POLICY_RELATIONS: (keyof Policy & string)[] = ['teams', 'roles'];
+const EMPTY_POLICIES_IN_ROLE = 'At least one policy is required in a role';
+const EMPTY_RULES_IN_POLICY = 'At least one rule is required in a policy';
 
 const notFound = () => HttpResponse.json({ code: 404 }, { status: 404 });
 const badRequest = (message: string) =>
@@ -151,14 +255,16 @@ export interface AccessControlServer {
  * by FQN, PATCH applies the JSON patch, DELETE removes the entity. The
  * relationship fields are derived as the server derives them: a role's
  * `users` from the users holding it, its `teams` from teams that default to
- * it, and a policy's `roles` and `teams` from who references it. A role left
- * without policies is rejected (RoleRepository, EMPTY_POLICIES_IN_ROLE).
+ * it, and a policy's `roles` and `teams` from who references it; a GET
+ * returns them only when `fields` asks. A role without policies and a policy
+ * without rules are rejected, on create and on PATCH (RoleRepository and
+ * PolicyRepository `prepare`).
  */
 export const serveAccessControl = ({
   roles = [],
   policies = SEEDED_POLICIES,
   users = [],
-  teams = [ORGANIZATION],
+  teams = [{ ...ORGANIZATION, policies: [], defaultRoles: [] }],
 }: {
   roles?: Role[];
   policies?: Policy[];
@@ -252,24 +358,38 @@ export const serveAccessControl = ({
     http.get('/api/v1/roles', ({ request }) =>
       HttpResponse.json(
         cursorPage(
-          [...roleStore.values()].map(withRoleRelations),
+          [...roleStore.values()].map((r) =>
+            withFields(
+              withRoleRelations(r),
+              ROLE_RELATIONS,
+              new URL(request.url)
+            )
+          ),
           new URL(request.url)
         )
       )
     ),
-    http.get('/api/v1/roles/name/:fqn', ({ params }) => {
+    http.get('/api/v1/roles/name/:fqn', ({ params, request }) => {
       const found = byFqn(roleStore, String(params.fqn));
 
-      return found ? HttpResponse.json(withRoleRelations(found)) : notFound();
+      return found
+        ? HttpResponse.json(
+            withFields(
+              withRoleRelations(found),
+              ROLE_RELATIONS,
+              new URL(request.url)
+            )
+          )
+        : notFound();
     }),
     http.post('/api/v1/roles', async ({ request }) => {
       const body = (await request.json()) as CreateRole;
       server.roleCreates.push(body);
       if (!body.policies?.length) {
-        return badRequest('At least one policy is required to create a role');
+        return badRequest(EMPTY_POLICIES_IN_ROLE);
       }
       const next = role(body.name, ++created, [], {
-        displayName: body.displayName ?? body.name,
+        displayName: body.displayName,
         description: body.description,
         policies: resolvePolicies(body.policies),
       });
@@ -286,7 +406,7 @@ export const serveAccessControl = ({
       server.patches.push({ target: `roles:${current.name}`, ops });
       const patched = applyPatch(deepClone(current), ops).newDocument;
       if (!patched.policies?.length) {
-        return badRequest('At least one policy is required in a role');
+        return badRequest(EMPTY_POLICIES_IN_ROLE);
       }
       const next = {
         ...patched,
@@ -302,21 +422,38 @@ export const serveAccessControl = ({
     http.get('/api/v1/policies', ({ request }) =>
       HttpResponse.json(
         cursorPage(
-          [...policyStore.values()].map(withPolicyRelations),
+          [...policyStore.values()].map((p) =>
+            withFields(
+              withPolicyRelations(p),
+              POLICY_RELATIONS,
+              new URL(request.url)
+            )
+          ),
           new URL(request.url)
         )
       )
     ),
-    http.get('/api/v1/policies/name/:fqn', ({ params }) => {
+    http.get('/api/v1/policies/name/:fqn', ({ params, request }) => {
       const found = byFqn(policyStore, String(params.fqn));
 
-      return found ? HttpResponse.json(withPolicyRelations(found)) : notFound();
+      return found
+        ? HttpResponse.json(
+            withFields(
+              withPolicyRelations(found),
+              POLICY_RELATIONS,
+              new URL(request.url)
+            )
+          )
+        : notFound();
     }),
     http.post('/api/v1/policies', async ({ request }) => {
       const body = (await request.json()) as CreatePolicy;
       server.policyCreates.push(body);
+      if (!body.rules?.length) {
+        return badRequest(EMPTY_RULES_IN_POLICY);
+      }
       const next = policy(body.name, ++created, {
-        displayName: body.displayName ?? body.name,
+        displayName: body.displayName,
         description: body.description,
         rules: body.rules,
       });
@@ -332,6 +469,9 @@ export const serveAccessControl = ({
       const ops = (await request.json()) as JsonPatch[];
       server.patches.push({ target: `policies:${current.name}`, ops });
       const next = applyPatch(deepClone(current), ops).newDocument;
+      if (!next.rules?.length) {
+        return badRequest(EMPTY_RULES_IN_POLICY);
+      }
       policyStore.set(next.id, next);
 
       return HttpResponse.json(withPolicyRelations(next));

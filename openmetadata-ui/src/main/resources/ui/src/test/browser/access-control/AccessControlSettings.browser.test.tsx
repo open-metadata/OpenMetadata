@@ -12,6 +12,7 @@
  */
 import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
 import { http, HttpResponse } from 'msw';
+import { ReactNode, useEffect, useState } from 'react';
 import { afterEach, describe, expect, test } from 'vitest';
 import { Locator, page, userEvent } from 'vitest/browser';
 import ProfilePage from '../../../components/discovery/personal-space/Profile/ProfilePage';
@@ -21,6 +22,8 @@ import {
   Policy,
 } from '../../../generated/entity/policies/policy';
 import { Role } from '../../../generated/entity/teams/role';
+import { User } from '../../../generated/entity/teams/user';
+import { useSettingsHash } from '../../../hooks/useSettingsHash';
 import { openPicker } from '../entity-matrix/entityMatrix';
 import {
   AUTO_CLASSIFICATION_BOT_POLICY,
@@ -40,32 +43,45 @@ import { worker } from '../msw';
 import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 
+// The toast queue is module state: a toast left by one test would cover the
+// next one's targets.
 afterEach(() => {
-  // The toast queue is module state: a toast left by one test would cover the
-  // next one's targets.
   toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
-  // useSettingsHash keeps the last hash in module state too, and the next
-  // mount renders it once before adopting its own URL. Leave it on the
-  // landing, which fetches nothing, while this page can still hear popstate.
-  globalThis.history.replaceState(null, '', '/my-data#access-control');
-  globalThis.dispatchEvent(new PopStateEvent('popstate'));
 });
 
 /**
- * Opens the Access Control section of the signed-in admin's settings (the
- * personal-space profile) at `#access-control[/<subPath>]` and waits for
+ * useSettingsHash keeps the last hash in module state and adopts the URL's
+ * hash in its mount effect, so a page mounted straight away would render the
+ * previous test's panel once (and fetch for it). This mounts the hook first
+ * and renders the page only after it has adopted this test's URL.
+ */
+const HashSynced = ({ children }: { children: ReactNode }) => {
+  useSettingsHash();
+  const [synced, setSynced] = useState(false);
+  useEffect(() => setSynced(true), []);
+
+  return synced ? children : null;
+};
+
+/**
+ * Opens the signed-in admin's settings (the personal-space profile) at
+ * `#access-control[/<subPath>]`, or at `hash` when given, and waits for
  * `ready`.
  */
-const mount = async (subPath: string, ready: Locator) => {
+const mount = async (subPath: string, ready: Locator, hash?: string) => {
   worker.use(
     http.get('/api/v1/users/loggedInUser', () => HttpResponse.json(ADMIN_USER)),
     http.get('/api/v1/users/name/:name', () => HttpResponse.json(ADMIN_USER))
   );
   await renderApp(
-    `/my-data#access-control${subPath ? `/${subPath}` : ''}`,
+    `/my-data#${hash ?? `access-control${subPath ? `/${subPath}` : ''}`}`,
     ADMIN_USER,
     {
-      router: <ProfilePage />,
+      router: (
+        <HashSynced>
+          <ProfilePage />
+        </HashSynced>
+      ),
       wrap: (app) => (
         <>
           <ToastProvider />
@@ -144,7 +160,13 @@ describe('Access Control › landing', suiteTimeout(150_000), () => {
         return HttpResponse.json({ data: [], paging: { total: 0 } });
       })
     );
-    await mount('', page.getByTestId('access-control-card-roles'));
+    const nav = page.getByTestId('profile-nav-access-control');
+    await mount('', nav, 'profile');
+    await userEvent.click(nav);
+
+    await expect
+      .element(page.getByTestId('access-control-card-roles'))
+      .toBeVisible();
 
     for (const card of ['policies', 'permission-debugger', 'audit-logs']) {
       await expect
@@ -404,7 +426,10 @@ describe('Access Control › roles', suiteTimeout(150_000), () => {
   });
 
   test('deletes a role from its detail header and returns to the list', async () => {
-    const server = serveAccessControl({ roles: [ROLE] });
+    const kept = role('AaPW%Roles-3', 3, [DATA_CONSUMER_POLICY], {
+      displayName: 'AaPW Roles 3',
+    });
+    const server = serveAccessControl({ roles: [ROLE, kept] });
     await mount('roles', rolesList().getByTestId(`role-${ROLE.displayName}`));
     await userEvent.click(
       rolesList()
@@ -417,7 +442,13 @@ describe('Access Control › roles', suiteTimeout(150_000), () => {
 
     await userEvent.click(page.getByTestId('delete-role-popover-confirm'));
 
-    await expect.element(rolesList()).toBeVisible();
+    // The kept row marks the list as loaded.
+    await expect
+      .element(rolesList().getByTestId(`role-${kept.displayName}`))
+      .toBeVisible();
+    await expect
+      .element(rolesList().getByTestId(`role-${ROLE.displayName}`))
+      .not.toBeInTheDocument();
 
     expect(server.deletes).toEqual([
       `roles:${ROLE.name}?hardDelete=true&recursive=false`,
@@ -711,7 +742,9 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
   });
 
   test('deletes a policy from its detail header and returns to the list', async () => {
-    const server = serveAccessControl({ policies: [POLICY] });
+    const server = serveAccessControl({
+      policies: [POLICY, DATA_CONSUMER_POLICY],
+    });
     await mount(
       'policies',
       policiesList().getByTestId(`policy-${POLICY.displayName}`)
@@ -729,7 +762,15 @@ describe('Access Control › policies', suiteTimeout(150_000), () => {
 
     await userEvent.click(page.getByTestId('delete-policy-popover-confirm'));
 
-    await expect.element(policiesList()).toBeVisible();
+    // The kept row marks the list as loaded.
+    await expect
+      .element(
+        policiesList().getByTestId(`policy-${DATA_CONSUMER_POLICY.displayName}`)
+      )
+      .toBeVisible();
+    await expect
+      .element(policiesList().getByTestId(`policy-${POLICY.displayName}`))
+      .not.toBeInTheDocument();
 
     expect(server.deletes).toEqual([
       `policies:${POLICY.name}?hardDelete=true&recursive=false`,
@@ -744,11 +785,11 @@ describe('Access Control › permission debugger', suiteTimeout(150_000), () => 
     teamPermissions: [],
     inheritedPermissions: [],
     summary: {
-      totalRoles: 0,
+      totalRoles: 5,
       totalPolicies: 0,
       totalRules: 0,
-      directRoles: 0,
-      inheritedRoles: 0,
+      directRoles: 2,
+      inheritedRoles: 3,
       teamCount: 0,
       maxHierarchyDepth: 0,
       effectiveOperations: [],
@@ -797,14 +838,20 @@ describe('Access Control › permission debugger', suiteTimeout(150_000), () => 
 
   test('loads a user, evaluates an operation and shows the result', async () => {
     serveAccessControl();
-    const searches = serveSearch('user', [
-      { name: 'admin', displayName: 'admin' },
-    ]);
+    // A user_search_index hit carries the user document and its entityType.
+    const adminHit: User & { entityType: string } = {
+      ...ADMIN_USER,
+      entityType: 'user',
+    };
+    const searches = serveSearch('user', [adminHit]);
     const evaluations: URL[] = [];
+    const debugLookups: string[] = [];
     worker.use(
-      http.get('/api/v1/permissions/debug/user/:name', ({ params }) =>
-        HttpResponse.json(debugInfo(String(params.name)))
-      ),
+      http.get('/api/v1/permissions/debug/user/:name', ({ params }) => {
+        debugLookups.push(String(params.name));
+
+        return HttpResponse.json(debugInfo(String(params.name)));
+      }),
       http.get('/api/v1/permissions/debug/evaluate', ({ request }) => {
         const url = new URL(request.url);
         evaluations.push(url);
@@ -825,7 +872,12 @@ describe('Access Control › permission debugger', suiteTimeout(150_000), () => 
     await expect
       .element(page.getByTestId('evaluate-permission-button'))
       .toBeVisible();
-    await expect.element(debuggerPanel).toHaveTextContent(/admin/);
+    // The user's own permissions, from the debug lookup's summary.
+    await expect
+      .element(debuggerPanel)
+      .toHaveTextContent('2 direct, 3 inherited');
+
+    expect(debugLookups).toEqual(['admin']);
 
     expect(searches.at(-1)?.searchParams.get('q')).toContain('admin');
 
@@ -937,6 +989,7 @@ describe('Access Control › audit logs', suiteTimeout(150_000), () => {
         .getByTestId('export-date-range-picker')
         .getByRole('button', { name: 'Calendar Date range picker' })
     );
+    const today = new Date().toDateString();
     await userEvent.click(
       page.getByRole('button', { name: 'Today', exact: true })
     );
@@ -950,7 +1003,6 @@ describe('Access Control › audit logs', suiteTimeout(150_000), () => {
 
     const startTs = Number(exports[0].searchParams.get('startTs'));
     const endTs = Number(exports[0].searchParams.get('endTs'));
-    const today = new Date().toDateString();
 
     expect(new Date(startTs).toDateString()).toBe(today);
     expect(new Date(endTs).toDateString()).toBe(today);

@@ -34,6 +34,7 @@ afterEach(() => {
 
 const ROLES_URL = '/settings/access/roles';
 const ROLE = role('Role-test', 1, [DATA_CONSUMER_POLICY, DATA_STEWARD_POLICY], {
+  displayName: 'PW Role test',
   description: 'This is Role-test description',
 });
 const roleUrl = (r: Role) => `${ROLES_URL}/${r.fullyQualifiedName}`;
@@ -144,11 +145,15 @@ describe('Settings › Roles', suiteTimeout(150_000), () => {
       .element(policyLink(DATA_STEWARD_POLICY.displayName ?? ''))
       .toBeVisible();
 
-    for (const tab of [/^Teams/, /^Users/]) {
-      await userEvent.click(page.getByRole('tab', { name: tab }));
+    for (const name of [/^Teams/, /^Users/]) {
+      const tab = page.getByRole('tab', { name });
+      await userEvent.click(tab);
 
+      await expect.element(tab).toHaveAttribute('aria-selected', 'true');
       await expect
-        .element(page.getByRole('row', { name: 'No data' }))
+        .element(
+          page.getByRole('tabpanel').getByRole('row', { name: 'No data' })
+        )
         .toBeVisible();
     }
 
@@ -254,13 +259,19 @@ describe('Settings › Roles', suiteTimeout(150_000), () => {
       roleUrl(ROLE),
       policyLink(DATA_STEWARD_POLICY.displayName ?? '')
     );
-    await removePolicy(DATA_STEWARD_POLICY.displayName ?? '', ROLE.name);
+    await removePolicy(
+      DATA_STEWARD_POLICY.displayName ?? '',
+      ROLE.displayName ?? ''
+    );
 
     await expect
       .element(policyLink(DATA_STEWARD_POLICY.displayName ?? ''))
       .not.toBeInTheDocument();
 
-    await removePolicy(DATA_CONSUMER_POLICY.displayName ?? '', ROLE.name);
+    await removePolicy(
+      DATA_CONSUMER_POLICY.displayName ?? '',
+      ROLE.displayName ?? ''
+    );
 
     await expect
       .element(page.getByText('At least one policy is required in a role'))
