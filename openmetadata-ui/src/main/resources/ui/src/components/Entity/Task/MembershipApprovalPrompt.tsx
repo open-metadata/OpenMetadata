@@ -53,11 +53,16 @@ export const useMembershipApprovalProduct = (productFqn?: string) => {
 const MembershipApprovalPrompt = ({
   assetPath,
   change,
+  showQuestion = true,
 }: {
   assetPath?: string;
   change: MembershipApprovalChange;
+  showQuestion?: boolean;
 }) => {
   const { name, path } = useMembershipApprovalProduct(change.product);
+  const contextKey = change.isAddition
+    ? 'message.membership-approval-add-context'
+    : 'message.membership-approval-remove-context';
 
   // Keep the exact task target if the product is gone or the viewer cannot read it.
   return (
@@ -66,7 +71,9 @@ const MembershipApprovalPrompt = ({
         asset: <ContextLink to={assetPath} />,
         product: <ContextLink to={path} />,
       }}
-      i18nKey={getMembershipApprovalQuestionKey(change)}
+      i18nKey={
+        showQuestion ? getMembershipApprovalQuestionKey(change) : contextKey
+      }
       values={{
         asset: change.asset,
         product: name ?? change.product,

@@ -118,24 +118,6 @@ import TaskDetailSummary from './TaskDetailSummary';
 import TaskTitle from './TaskTitle';
 import TaskTransitionFormModal from './TaskTransitionFormModal';
 
-const renderMembershipDecisionPrompt = (
-  task: Task,
-  actions: TaskResolveAction[],
-  canViewAsset: boolean
-) => {
-  const approval = getMembershipApprovalChange(task);
-
-  return approval &&
-    actions.some(({ kind }) => kind === 'approve' || kind === 'reject') ? (
-    <Typography className="tw:mb-2" size="text-sm" weight="medium">
-      <MembershipApprovalPrompt
-        assetPath={getMembershipApprovalAssetPath(task, canViewAsset)}
-        change={approval}
-      />
-    </Typography>
-  ) : null;
-};
-
 const TASK_FIELDS =
   'about,createdBy,reviewers,assignees,resolution,approvedBy,approvedAt,availableTransitions,payload,comments';
 
@@ -952,22 +934,40 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     task,
     t
   );
+  const membership = getMembershipApprovalChange(task);
+  const assetPath = getMembershipApprovalAssetPath(
+    task,
+    Boolean(about?.entity)
+  );
+  const canDecideMembership = actions.some(
+    ({ kind }) => kind === 'approve' || kind === 'reject'
+  );
   // Two lines, the full title in a tooltip when clamped; see ClampedText for
   // why Typography's own `ellipsis` cannot hold the inline asset link.
-  const title = titleText ? (
+  const defaultTitle = titleText ? (
     <TaskTitle entityType={titleEntityType} size="text-md" text={titleText}>
       <Typography size="text-md" weight="medium">
         {resolveTaskAboutTitle(task, titleText)}
       </Typography>
     </TaskTitle>
   ) : null;
+  const title = membership ? (
+    <Typography
+      as="h2"
+      className="tw:break-words"
+      size="text-md"
+      weight="medium">
+      <MembershipApprovalPrompt
+        assetPath={assetPath}
+        change={membership}
+        showQuestion={canDecideMembership}
+      />
+    </Typography>
+  ) : (
+    defaultTitle
+  );
   const LegacyPanel = contribution?.component;
   const getDetailSummary = () => {
-    const membership = getMembershipApprovalChange(task);
-    const assetPath = getMembershipApprovalAssetPath(
-      task,
-      Boolean(about?.entity)
-    );
     const showMembershipDetails = membership && assetPath && !contribution;
     const usesDefaultContext = isDefaultMembershipContext(
       descriptor.callout?.text,
@@ -975,7 +975,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     );
     const isAssignedToDecide =
       (task.assignees ?? []).some(({ id }) => currentUserIds.has(id)) &&
-      actions.some(({ kind }) => kind === 'approve' || kind === 'reject');
+      canDecideMembership;
 
     return (
       <TaskDetailSummary
@@ -991,7 +991,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
               assetPath={assetPath}
               change={membership}
               isAssignedToDecide={isAssignedToDecide}
-              showContext={usesDefaultContext}
+              showContext={usesDefaultContext && canDecideMembership}
             />
           ) : undefined
         }
@@ -1063,7 +1063,6 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
           isBodyScrolled && 'tw:shadow-sm'
         )}
         direction="col">
-        {renderMembershipDecisionPrompt(task, actions, Boolean(about?.entity))}
         <TaskDetailHeader
           actions={actions}
           loadingTransitionId={loadingTransitionId}

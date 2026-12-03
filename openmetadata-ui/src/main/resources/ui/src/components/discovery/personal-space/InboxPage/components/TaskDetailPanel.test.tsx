@@ -12,14 +12,21 @@
  */
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import i18next from 'i18next';
 import { ComponentProps, ComponentType, ReactNode } from 'react';
+import { I18nextProvider } from 'react-i18next';
+import english from '../../../../../locale/languages/en-us.json';
 import APIClient from '../../../../../rest/axiosClient';
+import { getDataProductByName } from '../../../../../rest/dataProductAPI';
 import {
   renderWithQueryClient,
   runQueryNotificationsSynchronously,
 } from '../../../../../test/unit/test-utils';
 
 jest.mock('../../../../../rest/axiosClient', () => ({ get: jest.fn() }));
+jest.mock('../../../../../rest/dataProductAPI', () => ({
+  getDataProductByName: jest.fn(),
+}));
 runQueryNotificationsSynchronously();
 
 jest.mock('@tanstack/react-query', () => ({
@@ -468,12 +475,14 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     </button>
   ),
   Typography: ({
+    as: Element = 'span',
     children,
     'data-testid': testId,
   }: {
+    as?: 'span' | 'h2';
     children?: ReactNode;
     'data-testid'?: string;
-  }) => <span data-testid={testId}>{children}</span>,
+  }) => <Element data-testid={testId}>{children}</Element>,
   EmptyPlaceholder: ({
     title,
     description,
@@ -522,6 +531,7 @@ jest.mock(
 const mockT = jest.fn((key: string) => key);
 
 jest.mock('react-i18next', () => ({
+  ...jest.requireActual('react-i18next'),
   useTranslation: () => ({ t: mockT }),
 }));
 
@@ -622,6 +632,67 @@ describe('TaskDetailPanel', () => {
     expect(screen.getByText('Access to Sales Table')).toBeInTheDocument();
     expect(screen.getByText('42')).toBeInTheDocument();
   });
+
+  it.each([
+    [
+      'Open',
+      'Approve adding Customer Preferences to the data product Customer Insights?',
+    ],
+    [
+      'Rejected',
+      'A request was made to add Customer Preferences to the data product Customer Insights.',
+    ],
+  ])(
+    'uses one linked membership heading for a %s task',
+    async (status, headingText) => {
+      const translation = i18next.createInstance();
+      await translation.init({
+        lng: 'en',
+        resources: { en: { translation: english } },
+      });
+      jest.mocked(getDataProductByName).mockResolvedValue({
+        displayName: 'Customer Insights',
+      } as Awaited<ReturnType<typeof getDataProductByName>>);
+      mockGetTaskById.mockResolvedValue({
+        data: {
+          ...TASK,
+          displayName: 'Add Customer Preferences to customer_insights',
+          type: 'RequestApproval',
+          status,
+          about: { type: 'table', name: 'Customer Preferences' },
+          payload: {
+            changeRequestId: 'request-1',
+            proposedChanges: {
+              dataProducts: { added: ['customer_insights'], removed: [] },
+            },
+          },
+        },
+      });
+
+      await act(async () => {
+        renderWithQueryClient(
+          <I18nextProvider i18n={translation}>
+            <TaskDetailPanel taskId="task-1" />
+          </I18nextProvider>
+        );
+      });
+      await screen.findByRole('link', { name: 'Customer Insights' });
+
+      const heading = screen.getByRole('heading', { level: 2 });
+
+      expect(heading).toHaveTextContent(headingText);
+      expect(screen.getAllByRole('heading')).toEqual([heading]);
+      expect(
+        within(heading).getByRole('link', { name: 'Customer Insights' })
+      ).toHaveAttribute('href', '/dataProduct/customer_insights');
+      expect(
+        within(heading).queryByRole('link', { name: 'Customer Preferences' })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('Add Customer Preferences to customer_insights')
+      ).not.toBeInTheDocument();
+    }
+  );
 
   // A closed task reads as its outcome, led by whoever decided it.
   it('leads a closed task with its outcome', async () => {
