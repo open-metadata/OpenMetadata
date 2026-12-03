@@ -26,7 +26,7 @@ export const LazyDataQualityDashboard = (
 ) => (
   <Suspense
     fallback={
-      <div className="tw:flex tw:h-full tw:items-center tw:justify-center tw:rounded-xl tw:bg-primary tw:p-4">
+      <div className="tw:flex tw:h-full tw:items-center tw:justify-center tw:rounded-xl tw:bg-surface tw:p-4">
         <Loader />
       </div>
     }>

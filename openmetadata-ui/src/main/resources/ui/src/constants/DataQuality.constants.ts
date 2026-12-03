@@ -105,7 +105,6 @@ export const DQ_FILTER_KEYS = {
  */
 export const COMPACT_RICH_TEXT_EDITOR_CLASS = [
   'tw:[&_.om-block-editor]:max-h-30!',
-  'tw:[&_.om-block-editor]:bg-primary!',
   'tw:[&_.om-block-editor]:p-3!',
   'tw:[&_.om-block-editor_p:last-child]:pb-18.75!',
   'tw:[&_.bar-menu-wrapper]:p-1!',

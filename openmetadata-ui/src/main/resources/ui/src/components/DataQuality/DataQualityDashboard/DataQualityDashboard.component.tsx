@@ -206,7 +206,7 @@ const DataQualityDashboard = ({
     return (
       <div
         className={classNames(
-          'data-quality-governance-layout tw:flex tw:h-full tw:flex-col tw:overflow-hidden tw:rounded-xl tw:bg-primary tw:p-4',
+          'data-quality-governance-layout tw:flex tw:h-full tw:flex-col tw:overflow-hidden tw:rounded-xl tw:bg-surface tw:p-4',
           className
         )}
         data-testid="dq-dashboard-container">
