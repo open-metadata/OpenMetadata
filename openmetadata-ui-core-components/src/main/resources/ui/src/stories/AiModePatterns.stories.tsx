@@ -237,7 +237,7 @@ const RUNS = [
 
 const RunsTable = () => {
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(15);
 
   return (
     <TableCard.Root size="compact" variant="muted">
@@ -266,7 +266,7 @@ const RunsTable = () => {
               </Table.Cell>
               <Table.Cell>{run.assets}</Table.Cell>
               <Table.Cell>
-                <ButtonUtility icon={DotsVertical} size="xs" tooltip="More" />
+                <ButtonUtility icon={DotsVertical} size="lg" tooltip="More" />
               </Table.Cell>
             </Table.Row>
           )}
@@ -275,7 +275,6 @@ const RunsTable = () => {
       <PaginationCardWithControls
         page={page}
         pageSize={pageSize}
-        pageSizeOptions={[10, 25, 50]}
         total={1}
         onPageChange={setPage}
         onPageSizeChange={setPageSize}

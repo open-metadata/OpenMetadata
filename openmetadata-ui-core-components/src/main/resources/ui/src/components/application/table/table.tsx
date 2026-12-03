@@ -662,7 +662,7 @@ const TableCard = {
  * **In AI mode:** `TableCard.Root variant="muted" size="compact"` > `Table
  * size="compact"` (or `sm`), column titles through `Table.Head label`, then
  * `PaginationCardWithControls`. The first cell is an icon + name (14/500) + meta (12/400
- * tertiary); status is `BadgeWithDot sm`; row actions are `ButtonUtility xs`.
+ * tertiary); status is `BadgeWithDot sm`; row actions are `ButtonUtility lg`.
  *
  * **Typography:** column header 12/600 (pass `label`, don't hand-write the header text), cell
  * 14/400.

@@ -131,7 +131,7 @@ const getBoxItems = (
  * put colours or borders on a Box when a `Card` is what you mean.
  *
  * **In AI mode:** `direction="col"` and `align="center"` on
- * most; `gap={2}` (8px) is the default spacing, `gap={1}` for title + meta pairs,
+ * most; `gap={2}` (8px) is the usual spacing, `gap={1}` for title + meta pairs,
  * `gap={3}`/`gap={4}` between groups and cards; `justify="between"` for a title row with actions
  * on the right.
  */

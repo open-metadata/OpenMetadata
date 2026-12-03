@@ -15,29 +15,29 @@ AI Automations, AI Analytics, chat — and AI Governance). Neither uses Ant Desi
 
 ## Components AI mode is built from
 
-Files that import each component, OpenMetadata + Collate. Icons come from
+Most used first, across OpenMetadata and Collate. Icons come from
 `@openmetadata/ui-core-components/icons`.
 
-| Component                                                         | Files       | How it is used                                                                                     |
-| ----------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------- |
-| `Box`                                                             | 316         | Every flex row and column. `direction="col"`, `align="center"`, `gap` 1–4 (2 is the most common)   |
-| `Typography`                                                      | 345         | All text. 14px (`text-sm`) for anything read, 12px (`text-xs`) for metadata — together 85% of text |
-| `Button`                                                          | 245         | `sm` everywhere; `md` only for a page-header create button next to an `md` search                  |
-| `Card`                                                            | 124         | Every panel, tile and clickable item; `size="sm"`, `variant="muted"` when nested                   |
-| `Badge`, `BadgeWithDot`                                           | 150         | `size="sm"` always. `BadgeWithDot` for status, `Badge` for counts and labels                       |
-| `ButtonUtility`                                                   | 113         | Icon-only actions (edit, close, delete, ⋯), always with `tooltip`                                  |
-| `Skeleton`                                                        | 68          | Loading placeholders, `variant="rounded"`                                                          |
-| `Input`                                                           | 67          | `icon={Search}` for search; `sm` in toolbars, `md` in page headers                                 |
-| `Tabs`                                                            | 48          | `type="underline" size="sm"` for page tabs, `type="button-border" size="sm"` for in-page filters   |
-| `Dropdown`                                                        | 48          | Action and ⋯ menus                                                                                 |
-| `Dialog` + `Modal` + `ModalOverlay`                               | 38          | Every modal                                                                                        |
-| `FeaturedIcon`                                                    | 39          | The icon tile on cards, KPI tiles, page headers and dialogs                                        |
-| `PageLayout` (+ `.PageHeader`)                                    | 35          | Every page                                                                                         |
-| `Tooltip`                                                         | 50          | Hover hints                                                                                        |
-| `Toggle`, `Select`, `TextArea`                                    | 39, 35, 12+ | Forms and settings                                                                                 |
-| `Table` + `TableCard`                                             | 30          | Lists that need columns                                                                            |
-| `Alert`                                                           | 32          | Inline warnings: limits reached, feature unavailable                                               |
-| `Divider`, `ConfirmPopover`, `PaginationCardWithControls`, `Grid` | 13–30       |                                                                                                    |
+| Component                                                         | How it is used                                                                                     |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `Box`                                                             | Every flex row and column. `direction="col"`, `align="center"`, `gap` 1–4 (2 is the most common)   |
+| `Typography`                                                      | All text. 14px (`text-sm`) for anything read, 12px (`text-xs`) for metadata                        |
+| `Button`                                                          | `sm` everywhere; `md` only for a page-header create button next to an `md` search                  |
+| `Card`                                                            | Every panel, tile and clickable item; `size="sm"`, `variant="muted"` when nested                   |
+| `Badge`, `BadgeWithDot`                                           | `size="sm"` always. `BadgeWithDot` for status, `Badge` for counts and labels                       |
+| `ButtonUtility`                                                   | Icon-only actions (edit, close, delete, ⋯), always with `tooltip`; `lg` in headers, rows and cards |
+| `Skeleton`                                                        | Loading placeholders, `variant="rounded"`                                                          |
+| `Input`                                                           | `icon={Search}` for search; `sm` in toolbars, `md` in page headers                                 |
+| `Tabs`                                                            | `type="underline" size="sm"` for page tabs, `type="button-border" size="sm"` for in-page filters   |
+| `Dropdown`                                                        | Action and ⋯ menus                                                                                 |
+| `Dialog` + `Modal` + `ModalOverlay`                               | Every modal                                                                                        |
+| `FeaturedIcon`                                                    | The icon tile on cards, KPI tiles, page headers and dialogs                                        |
+| `PageLayout` (+ `.PageHeader`)                                    | Every page                                                                                         |
+| `Tooltip`                                                         | Hover hints                                                                                        |
+| `Toggle`, `Select`, `TextArea`                                    | Forms and settings                                                                                 |
+| `Table` + `TableCard`                                             | Lists that need columns                                                                            |
+| `Alert`                                                           | Inline warnings: limits reached, feature unavailable                                               |
+| `Divider`, `ConfirmPopover`, `PaginationCardWithControls`, `Grid` | Separators, inline confirms, list paging (15/25/50), card grids                                    |
 
 ## The shell
 
@@ -112,7 +112,7 @@ PageLayout scroll="page"
 | **List row / first table cell** | icon or `Avatar` + `Box direction="col"` [name `text-sm` medium, meta `text-xs` `color="secondary"`]                                                                                                                |
 | **Section header with count**   | `Typography text-sm semibold` + `Badge color="gray" size="sm"`                                                                                                                                                      |
 | **"See all" link**              | `Button color="link-color" size="sm" iconTrailing={ArrowRight}`                                                                                                                                                     |
-| **Row actions**                 | `ButtonUtility` with `tooltip`, or `Dropdown` with a `DotsVertical` trigger; destructive ones behind `ConfirmPopover`                                                                                               |
+| **Row actions**                 | `ButtonUtility size="lg"` with `tooltip`, or `Dropdown` with a `DotsVertical` trigger; destructive ones behind `ConfirmPopover`                                                                                     |
 | **Status**                      | `BadgeWithDot size="sm" type="pill-color"`: success = enabled/succeeded, gray = paused, error = failed, warning = needs attention                                                                                   |
 | **Empty state**                 | `EmptyPlaceholder` (in OpenMetadata, its `NoDataPlaceholder` / `FeaturesPlaceholder` wrappers)                                                                                                                      |
 | **Icon tile**                   | `FeaturedIcon shape="square"` — never a hand-made rounded `div` around an icon                                                                                                                                      |
@@ -145,20 +145,20 @@ PageLayout scroll="page"
 These exist in the code today and break the [Typography rules](?path=/docs/foundations-typography-rules--docs)
 or duplicate a core component.
 
-| Seen in code                                                               | Do instead                                                         |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Modal and drawer titles at 18px, or 16px bold                              | 16/600 — the `Dialog` `title` already renders it                   |
-| Bold 700 (13 places per repo), mostly KPI values and detail titles         | Semibold 600                                                       |
-| KPI values at 20px, 36px or 24px with three different weights              | `display-xs` (24) semibold                                         |
-| `text-[13px]`, `text-[15px]`, `text-[10px]`, `text-[11px]` (60+ sites)     | 12px or 14px                                                       |
-| Uppercase "eyebrow" labels (`text-xs uppercase tracking-wide`, 40+ places) | Not part of the rules; don't add new ones                          |
-| Hand-made icon tiles (`div` + `rounded-xl` around an icon)                 | `FeaturedIcon shape="square"`                                      |
-| Raw `div` cards (`rounded-xl border p-4`, 41 in Collate)                   | `Card`                                                             |
-| Hand-rolled slide-over panels                                              | `SlideoutMenu`                                                     |
-| Raw `<button>` segmented filters                                           | `ButtonGroup` or `Tabs type="button-border"`                       |
-| Hand-rolled count bubbles and pills                                        | `Badge`                                                            |
-| Forced sizes on controls (`tw:h-11!`, `tw:text-[15px]!` on a search)       | `Input size="md"`, `Button size="md"`                              |
-| Gradient page backgrounds with hex stops                                   | the gradient `PageHeader`; ask design before adding a new gradient |
+| Seen in code                                                         | Do instead                                                         |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Modal and drawer titles at 18px, or 16px bold                        | 16/600 — the `Dialog` `title` already renders it                   |
+| Bold 700, mostly KPI values and detail titles                        | Semibold 600                                                       |
+| KPI values at 20px, 36px or 24px with three different weights        | `display-xs` (24) semibold                                         |
+| `text-[13px]`, `text-[15px]`, `text-[10px]`, `text-[11px]`           | 12px or 14px                                                       |
+| Uppercase "eyebrow" labels (`text-xs uppercase tracking-wide`)       | Not part of the rules; don't add new ones                          |
+| Hand-made icon tiles (`div` + `rounded-xl` around an icon)           | `FeaturedIcon shape="square"`                                      |
+| Raw `div` cards (`rounded-xl border p-4`)                            | `Card`                                                             |
+| Hand-rolled slide-over panels                                        | `SlideoutMenu`                                                     |
+| Raw `<button>` segmented filters                                     | `ButtonGroup` or `Tabs type="button-border"`                       |
+| Hand-rolled count bubbles and pills                                  | `Badge`                                                            |
+| Forced sizes on controls (`tw:h-11!`, `tw:text-[15px]!` on a search) | `Input size="md"`, `Button size="md"`                              |
+| Gradient page backgrounds with hex stops                             | the gradient `PageHeader`; ask design before adding a new gradient |
 
 ## Gaps in the library
 

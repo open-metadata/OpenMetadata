@@ -122,8 +122,11 @@ export type Props = ButtonProps | LinkProps;
  * **Use for** compact repeated actions: edit, close, delete, copy, expand, ⋯ menus, thumbs up/down.
  * **Don't use** for a primary action, or without `tooltip` — the tooltip is the label.
  *
- * **In AI mode:** `size="lg"` in headers and drawers, `size="xs"` in table rows;
- * default `tertiary` colour; `tertiary-destructive` for delete. Icons: `XClose`, `Edit01`,
+ * **Size** (ADR:2026-10-14-icon-only-actions-are-tertiary-button-utility-with-one-edit-icon): `lg`
+ * for headers, drawers, and table-row, card and list-row actions; `xs` only for expanders, chip
+ * remove, input clear and in-cell hover edits.
+ *
+ * **In AI mode:** * default `tertiary` colour; `tertiary-destructive` for delete. Icons: `XClose`, `Edit01`,
  * `DotsVertical`, `Trash01`.
  */
 export const ButtonUtility = forwardRef<
