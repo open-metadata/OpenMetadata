@@ -1686,6 +1686,56 @@ class EntityUtilTest {
     assertEquals(unicodeFqn, encodeEntityFqnSafe(unicodeFqn));
   }
 
+  @Test
+  void domainsAndSubDomainIds_resolvesEveryDomainInOneQueryPerRequest() {
+    EntityReference sales =
+        new EntityReference().withId(UUID.randomUUID()).withFullyQualifiedName("Sales");
+    EntityReference salesEmea =
+        new EntityReference().withId(UUID.randomUUID()).withFullyQualifiedName("Sales.EMEA");
+    EntityReference finance =
+        new EntityReference().withId(UUID.randomUUID()).withFullyQualifiedName("Finance");
+    String financeChild = UUID.randomUUID().toString();
+    List<EntityReference> domains = List.of(sales, salesEmea, finance);
+
+    try (MockedStatic<Entity> entity =
+        org.mockito.Mockito.mockStatic(Entity.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+      CollectionDAO collectionDAO = mock(CollectionDAO.class);
+      GovernanceDAOs.DomainDAO domainDAO = mock(GovernanceDAOs.DomainDAO.class);
+      when(collectionDAO.domainDAO()).thenReturn(domainDAO);
+      when(domainDAO.listSubtreesIds(
+              org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyMap()))
+          .thenReturn(List.of(financeChild));
+      entity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+
+      String first = EntityUtil.domainsAndSubDomainIds(domains);
+      String again = EntityUtil.domainsAndSubDomainIds(domains);
+
+      @SuppressWarnings("unchecked")
+      org.mockito.ArgumentCaptor<Map<String, String>> bindings =
+          org.mockito.ArgumentCaptor.forClass(Map.class);
+      org.mockito.Mockito.verify(domainDAO, org.mockito.Mockito.times(1))
+          .listSubtreesIds(org.mockito.ArgumentMatchers.anyString(), bindings.capture());
+      // Sales.EMEA is inside Sales' subtree, so only Sales and Finance are looked up.
+      assertEquals(
+          Set.of(FullyQualifiedName.buildHash("Sales"), FullyQualifiedName.buildHash("Finance")),
+          bindings.getValue().entrySet().stream()
+              .filter(e -> e.getKey().startsWith("h"))
+              .map(Map.Entry::getValue)
+              .collect(java.util.stream.Collectors.toSet()));
+      for (String id :
+          List.of(
+              sales.getId().toString(),
+              salesEmea.getId().toString(),
+              finance.getId().toString(),
+              financeChild)) {
+        assertTrue(first.contains(id), first);
+      }
+      assertEquals(first, again);
+    } finally {
+      EntityUtil.clearRequestDomainSubtrees();
+    }
+  }
+
   // Stands in for the sub-domain lookup; an empty result leaves just the selected domain.
   private static void stubSubDomainIds(MockedStatic<Entity> entity, List<String> ids) {
     CollectionDAO collectionDAO = mock(CollectionDAO.class);
@@ -1693,6 +1743,9 @@ class EntityUtilTest {
     when(collectionDAO.domainDAO()).thenReturn(domainDAO);
     when(domainDAO.listSubtreeIds(
             org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+        .thenReturn(ids);
+    when(domainDAO.listSubtreesIds(
+            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyMap()))
         .thenReturn(ids);
     entity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
   }
