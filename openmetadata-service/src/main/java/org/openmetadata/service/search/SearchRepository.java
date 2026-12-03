@@ -523,9 +523,16 @@ public class SearchRepository {
   /** The reference lists in which other documents copy a user, team, domain or data product. */
   private static final Map<String, List<String>> REFERENCE_COPY_FIELDS =
       Map.of(
-          Entity.USER, List.of(FIELD_OWNERS, FIELD_REVIEWERS, FIELD_EXPERTS),
+          Entity.USER,
+              List.of(
+                  FIELD_OWNERS,
+                  FIELD_REVIEWERS,
+                  FIELD_EXPERTS,
+                  "editors",
+                  "lastModifiedBy",
+                  "users"),
           Entity.TEAM, List.of(FIELD_OWNERS, FIELD_REVIEWERS, "teams", "parents"),
-          Entity.DOMAIN, List.of(FIELD_DOMAINS),
+          Entity.DOMAIN, List.of(FIELD_DOMAINS, "parent"),
           Entity.DATA_PRODUCT, List.of(FIELD_DATA_PRODUCTS));
 
   private final List<String> propagateFields = List.of(Entity.FIELD_TAGS);
@@ -1364,7 +1371,9 @@ public class SearchRepository {
                     indexMapping.getIndexMappingFile(), language.toLowerCase(Locale.ROOT)))) {
       if (in != null) {
         result =
-            SearchIndexSettings.harden(new String(in.readAllBytes()), SearchFieldLimits.active());
+            SearchIndexSettings.harden(
+                LifeCycleIndexMapping.withDateTimestamps(new String(in.readAllBytes())),
+                SearchFieldLimits.active());
       }
     } catch (Exception e) {
       LOG.error("Failed to read index Mapping file due to ", e);
@@ -1420,11 +1429,11 @@ public class SearchRepository {
           entity.getFullyQualifiedName(),
           entityType,
           SearchIndexRetryQueue.failureReason("createEntityIndex", ie));
-      LOG.error(
+      logQueuedWriteFailure(
+          ie,
           "Issue creating new search document for entity [{}] and entityType [{}]",
           entityId,
-          entityType,
-          ie);
+          entityType);
     } finally {
       RequestLatencyContext.endSearchOperation(searchSample);
     }
@@ -2566,6 +2575,10 @@ public class SearchRepository {
    * in {@link #deferIfFlushScopeActive} so the re-reads see committed rows.
    */
   public void updateEntitiesByReference(List<EntityReference> references) {
+    updateEntitiesByReference(references, Include.NON_DELETED);
+  }
+
+  public void updateEntitiesByReference(List<EntityReference> references, Include include) {
     if (nullOrEmpty(references)) {
       return;
     }
@@ -2594,7 +2607,7 @@ public class SearchRepository {
             List.copyOf(
                 ids.subList(start, Math.min(start + REFERENCE_REINDEX_BATCH_SIZE, ids.size())));
         final List<? extends EntityInterface<?>> entities =
-            entityRepository.get(null, chunk, fields, Include.NON_DELETED);
+            entityRepository.get(null, chunk, fields, include);
         entities.forEach(SearchRepository::clearChangeDescriptions);
         if (!entities.isEmpty()) {
           updateEntitiesIndex(entities);
@@ -4541,13 +4554,25 @@ public class SearchRepository {
           entityId,
           entity.getFullyQualifiedName(),
           SearchIndexRetryQueue.failureReason("softDeleteOrRestoreEntityIndex", ie));
-      LOG.error(
+      logQueuedWriteFailure(
+          ie,
           "Issue soft deleting the search document for entityID [{}] and entityType [{}]",
           entityId,
-          entityType,
-          ie);
+          entityType);
     } finally {
       RequestLatencyContext.endSearchOperation(searchSample);
+    }
+  }
+
+  // The failed write is already queued and the retry rebuilds the document, so a version conflict
+  // is a warning
+  // (ADR:2026-11-19-a-single-document-version-conflict-is-queued-and-logged-as-a-warning).
+  private static void logQueuedWriteFailure(
+      Exception failure, String message, String entityId, String entityType) {
+    if (SearchUtils.isVersionConflict(failure)) {
+      LOG.warn(message + ": a concurrent write held it; queued for retry", entityId, entityType);
+    } else {
+      LOG.error(message, entityId, entityType, failure);
     }
   }
 

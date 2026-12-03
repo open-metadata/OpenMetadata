@@ -139,6 +139,7 @@ from metadata.ingestion.source.pipeline.pipeline_service import (
 from metadata.pii.types import ClassifiableEntityType
 from metadata.profiler.api.models import ProfilerResponse
 from metadata.sampler.models import SamplerResponse, limit_stored_rows
+from metadata.utils.auto_classification_logging import AutoClassificationStage, stage
 from metadata.utils.fqn import get_query_checksum
 from metadata.utils.logger import get_log_name, ingestion_logger
 
@@ -1103,9 +1104,10 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
 
         if record.sample_data and record.sample_data.store:
             try:
-                success = self._ingest_entity_sample_data(
-                    entity, sample_data=limit_stored_rows(record.sample_data.data)
-                )
+                with stage(AutoClassificationStage.CATALOG_SAMPLE_WRITE):
+                    success = self._ingest_entity_sample_data(
+                        entity, sample_data=limit_stored_rows(record.sample_data.data)
+                    )
                 if not success:
                     self.status.failed(
                         StackTraceError(
@@ -1122,7 +1124,8 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
                 )
 
         if record.column_tags:
-            patched = self.metadata.patch_column_tags(entity=entity, column_tags=record.column_tags)
+            with stage(AutoClassificationStage.CATALOG_TAG_WRITE):
+                patched = self.metadata.patch_column_tags(entity=entity, column_tags=record.column_tags)
             entity_fqn = entity.fullyQualifiedName.root if entity.fullyQualifiedName else type(entity).__name__
             if patched:
                 logger.debug("Successfully patched tags for %s", entity_fqn)
