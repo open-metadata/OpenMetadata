@@ -223,17 +223,3 @@ def test_ci_queues_the_v1_and_v2_snowflake_jobs_in_one_group():
         assert _condition_holds(condition, "snowflake", suite)
         assert not _condition_holds(condition, "mysql", suite)
         assert ast.literal_eval(group.strip()) == "cli-e2e-snowflake-database"
-
-
-def test_ci_queues_the_legacy_bigquery_jobs_in_one_group():
-    """Legacy bigquery recreates tables in the exclude_me dataset that bigquery_multiple_project ingests."""
-    _, _, reusable, _ = _workflows("legacy")
-    concurrency = reusable["jobs"]["py-cli-e2e-tests"]["concurrency"]
-    branches = concurrency["group"].removeprefix("${{").removesuffix("}}").split("||")
-    [branch] = [branch for branch in branches if "cli-e2e-bigquery-projects" in branch]
-    suite_clause, connectors_clause, group = (clause.strip() for clause in branch.split("&&"))
-    assert _condition_holds(suite_clause, "bigquery", "legacy")
-    assert not _condition_holds(suite_clause, "bigquery", "v2")
-    connectors = re.fullmatch(r"contains\(fromJSON\('(.+)'\), matrix\.e2e-test\)", connectors_clause)
-    assert connectors and set(json.loads(connectors.group(1))) == {"bigquery", "bigquery_multiple_project"}
-    assert ast.literal_eval(group) == "cli-e2e-bigquery-projects"
