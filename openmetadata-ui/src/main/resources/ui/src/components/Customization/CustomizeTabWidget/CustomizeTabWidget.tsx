@@ -194,6 +194,16 @@ export const CustomizeTabWidget = () => {
     );
   }, [tabLayouts]);
 
+  // Beside a left panel, a full-width Custom Properties widget spans the
+  // panel's columns, so the side column stays next to it.
+  const getCustomPropertiesWidth = useCallback(
+    (width: number) =>
+      width === TAB_GRID_MAX_COLUMNS && leftPanelWidget
+        ? leftPanelWidget.w
+        : width,
+    [leftPanelWidget]
+  );
+
   const handleLastPanelWidgetKept = useCallback(
     () => showInfoToast(t('message.at-least-one-widget-in-panel')),
     [t]
@@ -371,7 +381,13 @@ export const CustomizeTabWidget = () => {
                 ...item,
                 layout: persistedTabLayouts.map((widget) =>
                   widget.i === widgetKey
-                    ? { ...widget, config, w: width ?? widget.w }
+                    ? {
+                        ...widget,
+                        config,
+                        w: isNil(width)
+                          ? widget.w
+                          : getCustomPropertiesWidth(width),
+                      }
                     : widget
                 ),
               }
@@ -379,7 +395,14 @@ export const CustomizeTabWidget = () => {
         ),
       } as Page);
     },
-    [currentPage, items, activeKey, persistedTabLayouts, updateCurrentPage]
+    [
+      currentPage,
+      items,
+      activeKey,
+      persistedTabLayouts,
+      updateCurrentPage,
+      getCustomPropertiesWidth,
+    ]
   );
 
   const customPropertiesTabLayout = useMemo(
@@ -566,10 +589,15 @@ export const CustomizeTabWidget = () => {
       widgetSize: number,
       extraConfig?: WidgetConfig['config']
     ) => {
+      const isCustomProperties = Boolean(
+        resolveWidgetKey(newWidgetData.fullyQualifiedName, [
+          DetailPageWidgetKeys.CUSTOM_PROPERTIES,
+        ])
+      );
       const newLayout = getAddWidgetHandler(
         newWidgetData,
         placeholderWidgetKey,
-        widgetSize,
+        isCustomProperties ? getCustomPropertiesWidth(widgetSize) : widgetSize,
         currentPageType as PageType,
         extraConfig
       )(tabLayouts);
@@ -590,6 +618,7 @@ export const CustomizeTabWidget = () => {
       items,
       activeKey,
       updateCurrentPage,
+      getCustomPropertiesWidth,
     ]
   );
 

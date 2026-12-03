@@ -150,6 +150,47 @@ describe('useLeftPanelCrossDrop', () => {
     expect(result.current.takeDrop()).toBeNull();
   });
 
+  it('lets a widget below the panel move sideways', () => {
+    const below: WidgetConfig = { i: 'below', x: 0, y: 4, w: 2, h: 2 };
+    const { result } = renderHook(() =>
+      useLeftPanelCrossDrop({
+        leftPanelWidget,
+        tabLayout: [leftPanelWidget, domain, below],
+        onLastPanelWidgetKept: jest.fn(),
+      })
+    );
+    (result.current.panelRef as MutableRefObject<HTMLDivElement>).current = {
+      getBoundingClientRect: () => PANEL_BOX,
+    } as HTMLDivElement;
+    const layout: Layout[] = [
+      ...tabGridLayout(),
+      { i: 'below', x: 2, y: 4, w: 2, h: 2 },
+    ];
+    const dragged = layout[2];
+
+    act(() => {
+      result.current.handleTabDrag(
+        layout,
+        below,
+        dragged,
+        dragged,
+        pointerAt(300, 600),
+        {} as HTMLElement
+      );
+      result.current.handleTabDragStop(
+        layout,
+        below,
+        dragged,
+        dragged,
+        pointerAt(300, 600),
+        {} as HTMLElement
+      );
+    });
+
+    expect(layout.find(({ i }) => i === 'below')).toMatchObject({ x: 2 });
+    expect(result.current.takeDrop()).toBeNull();
+  });
+
   it('moves a panel widget dropped right of the panel beside it, at its row', () => {
     const owner: WidgetConfig = { i: 'owner', x: 0, y: 2, w: 0.5, h: 2 };
     const { result } = renderCrossDrop({

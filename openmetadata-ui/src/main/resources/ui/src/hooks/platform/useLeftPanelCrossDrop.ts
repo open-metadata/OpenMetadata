@@ -99,18 +99,25 @@ export const useLeftPanelCrossDrop = ({
     return drop;
   }, []);
 
-  // Without a left panel there is no side column to protect, so widgets move
-  // freely and can sit side by side.
+  // Only widgets in the side column beside the panel are column-locked; the
+  // rest move freely so they can sit side by side.
+  const isInSideColumn = useCallback(
+    (x: number) =>
+      Boolean(leftPanelWidget) &&
+      x >= (leftPanelWidget?.x ?? 0) + (leftPanelWidget?.w ?? 0),
+    [leftPanelWidget]
+  );
+
   const handleTabDrag = useCallback<ItemCallback>(
     (...args) => {
-      if (leftPanelWidget) {
+      if (isInSideColumn(args[1].x)) {
         COLUMN_LOCKED_DRAG_HANDLERS.onDrag(...args);
       }
       const panel = panelRef.current?.getBoundingClientRect();
       const isOverPanel = panel && getPointerTarget(args[4], panel) === 'panel';
       setDropTarget(isOverPanel ? 'panel' : null);
     },
-    [leftPanelWidget]
+    [isInSideColumn]
   );
 
   // A side widget dropped over the panel moves into it at the drop point.
@@ -122,7 +129,7 @@ export const useLeftPanelCrossDrop = ({
       const isDropIntoPanel =
         panel && widget && getPointerTarget(event, panel) === 'panel';
       if (!isDropIntoPanel || !leftPanelWidget) {
-        leftPanelWidget &&
+        isInSideColumn(oldItem.x) &&
           COLUMN_LOCKED_DRAG_HANDLERS.onDragStop(
             layout,
             oldItem,
@@ -135,8 +142,7 @@ export const useLeftPanelCrossDrop = ({
         return;
       }
 
-      const isFromSideColumn =
-        widget.x >= leftPanelWidget.x + leftPanelWidget.w;
+      const isFromSideColumn = isInSideColumn(widget.x);
       removeLayoutItemInPlace(layout, newItem.i);
       dropRef.current = {
         kind: 'in',
@@ -149,7 +155,7 @@ export const useLeftPanelCrossDrop = ({
         w: isFromSideColumn ? HALF_PANEL_WIDTH : FULL_PANEL_WIDTH,
       };
     },
-    [leftPanelWidget, tabLayout]
+    [leftPanelWidget, tabLayout, isInSideColumn]
   );
 
   const handlePanelDrag = useCallback<ItemCallback>((...args) => {
