@@ -14,6 +14,7 @@ Handle workflow execution
 """
 
 import json
+import logging
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -40,11 +41,13 @@ def log_workflow_config(config: BaseModel) -> None:
     """Log the parsed config. A typed secret field shows the mask whatever its length. A free-form
     map, a dict-typed field or the extra keys of a model, cannot be classified by the schema and
     holds credentials in practice (`ssl_key_password`, a proxy URL, a Kafka setting), so its values
-    show the mask too, with their keys kept."""
-    dumped = json.loads(config.model_dump_json(context={"mask_secrets": True}))
-    for path, whole_map in _free_form_paths(config):
-        _hide(dumped, path, whole_map)
-    cli_logger().debug("Using workflow config:\n%s", json.dumps(dumped))
+    show the mask too, with their keys kept. Built only when the line is logged, with `--debug`."""
+    logger = cli_logger()
+    if logger.isEnabledFor(logging.DEBUG):
+        dumped = json.loads(config.model_dump_json(context={"mask_secrets": True}))
+        for path, whole_map in _free_form_paths(config):
+            _hide(dumped, path, whole_map)
+        logger.debug("Using workflow config:\n%s", json.dumps(dumped))
 
 
 def _free_form_paths(node: Any, path: tuple = ()) -> Iterator[tuple[tuple, bool]]:
