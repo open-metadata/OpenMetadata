@@ -177,12 +177,7 @@ public final class PipelineServices {
   public static List<PipelineService> createBatch(CreatePipelineService... requests) {
     List<PipelineService> results = new ArrayList<>();
     for (CreatePipelineService request : requests) {
-      try {
-        results.add(create(request));
-      } catch (Exception e) {
-        // TODO: Better error handling with BatchResult
-        throw new RuntimeException("Batch creation failed", e);
-      }
+      results.add(create(request));
     }
     return results;
   }
