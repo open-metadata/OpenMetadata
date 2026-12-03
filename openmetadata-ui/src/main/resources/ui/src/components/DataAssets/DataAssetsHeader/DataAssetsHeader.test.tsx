@@ -744,6 +744,23 @@ describe('DataAssetsHeader component', () => {
       ]);
     });
 
+    it('draws an empty header, not a crash, for a saved header without properties', () => {
+      (useCustomPages as jest.Mock).mockReturnValue({
+        customizedPage: { entityHeader: {} },
+      });
+
+      render(<DataAssetsHeader {...mockProps} />);
+
+      expect(
+        screen.getByTestId('data-asset-header-metadata')
+      ).toBeInTheDocument();
+      expect(
+        within(
+          screen.getByTestId('data-asset-header-metadata')
+        ).queryAllByTestId(/^header-property-/)
+      ).toHaveLength(0);
+    });
+
     it('edits the draft header, not the saved one, on the customize page', () => {
       (useCustomPages as jest.Mock).mockReturnValue({
         customizedPage: { entityHeader: { properties: ['tier'] } },

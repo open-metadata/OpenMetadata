@@ -43,6 +43,15 @@ export const getDefaultEntityHeader = (
   showEmptyProperties: true,
 });
 
+/** A stored header the server never validated may lack `properties`. */
+export const normalizeEntityHeader = (
+  entityHeader?: EntityHeader
+): EntityHeader | undefined =>
+  entityHeader && {
+    ...entityHeader,
+    properties: entityHeader.properties ?? [],
+  };
+
 export const isMultiSelectCustomProperty = ({
   customPropertyConfig,
 }: CustomProperty) =>

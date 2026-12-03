@@ -86,6 +86,7 @@ import {
   getSourceUpdatedAtProperty,
 } from '../../../utils/DataAssetsHeader.utils';
 import { saveDomainViaApi } from '../../../utils/DomainSyncUtils';
+import { normalizeEntityHeader } from '../../../utils/EntityHeaderProperties.utils';
 import EntityLink from '../../../utils/EntityLink';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
@@ -141,7 +142,7 @@ const resolveEntityHeader = (
   isCustomizedView: boolean,
   draftHeader?: EntityHeader,
   savedHeader?: EntityHeader
-) => (isCustomizedView ? draftHeader : savedHeader);
+) => normalizeEntityHeader(isCustomizedView ? draftHeader : savedHeader);
 
 const computeCanShowFollowStat = (
   excludeEntityService: boolean,

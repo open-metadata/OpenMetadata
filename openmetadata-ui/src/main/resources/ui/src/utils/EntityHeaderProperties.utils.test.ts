@@ -12,6 +12,7 @@
  */
 import { HeaderProperty } from '../components/DataAssets/EntityHeaderProperties/EntityHeaderProperties.types';
 import { HeaderPropertyFilter } from '../constants/EntityHeaderProperties.constants';
+import { EntityHeader } from '../generated/system/ui/page';
 import { CustomProperty } from '../generated/type/customProperty';
 import {
   getCustomPropertyHeaderId,
@@ -21,6 +22,7 @@ import {
   isHeaderSupportedCustomProperty,
   matchesHeaderPropertyFilter,
   moveHeaderProperties,
+  normalizeEntityHeader,
   toggleHeaderProperty,
 } from './EntityHeaderProperties.utils';
 
@@ -52,6 +54,18 @@ const properties = [owners, tier, usage, steward];
 const ids = (list: HeaderProperty[]) => list.map(({ id }) => id);
 
 describe('EntityHeaderProperties utils', () => {
+  it.each([
+    [undefined, undefined],
+    [{} as EntityHeader, { properties: [] }],
+    [
+      { showEmptyProperties: false } as EntityHeader,
+      { showEmptyProperties: false, properties: [] },
+    ],
+    [{ properties: ['tier'] }, { properties: ['tier'] }],
+  ])('normalizes a stored header %j', (stored, expected) => {
+    expect(normalizeEntityHeader(stored)).toEqual(expected);
+  });
+
   it('prefixes a custom property id so it cannot clash with a standard one', () => {
     expect(getCustomPropertyHeaderId('owners')).toBe('extension.owners');
   });
