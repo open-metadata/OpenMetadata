@@ -62,7 +62,11 @@ public final class CsvImportRunner {
       String versioningEntityType,
       boolean skipUnchanged) {}
 
-  public record Outcome(CsvImportResult result, int unchangedRows) {}
+  /**
+   * @param skippedRows rows the plan kept out of the pipeline, unchanged or ambiguous: counted in
+   *     the result as processed, though they wrote nothing
+   */
+  public record Outcome(CsvImportResult result, int skippedRows) {}
 
   /** The uploaded CSV, which may be too large to hold as a string twice. */
   public interface Upload {
@@ -118,10 +122,10 @@ public final class CsvImportRunner {
                 export == null ? null : () -> export,
                 request.skipUnchanged(),
                 repository.getCsvUpdatableHeadersByRowType()));
-    int unchanged = plan.unchangedRows();
-    report(callback, 0, plan.totalRows() - unchanged, planMessage(plan, unchanged));
+    int skipped = plan.skippedRows();
+    report(callback, 0, plan.totalRows() - skipped, planMessage(plan));
     CsvImportResult result = importRows(plan.csvToImport(), callback);
-    return new Outcome(plan.mergeResults(result), unchanged);
+    return new Outcome(plan.mergeResults(result), skipped);
   }
 
   // Without the export the import still runs, only without skipping or filling columns.
@@ -141,10 +145,18 @@ public final class CsvImportRunner {
     return records.hasNext() ? records.next().toList() : List.of();
   }
 
-  private static String planMessage(CsvImportPlan plan, int unchanged) throws SQLException {
+  private static String planMessage(CsvImportPlan plan) throws SQLException {
+    int ambiguous = plan.ambiguousRows();
+    String ambiguousNote =
+        ambiguous > 0
+            ? String.format(" %d match more than one catalog entry and fail.", ambiguous)
+            : "";
     return String.format(
-        "%d of %d rows already match the catalog and are skipped; importing %d.",
-        unchanged, plan.totalRows(), plan.totalRows() - unchanged);
+        "%d of %d rows already match the catalog and are skipped; importing %d.%s",
+        plan.unchangedRows(),
+        plan.totalRows(),
+        plan.totalRows() - plan.skippedRows(),
+        ambiguousNote);
   }
 
   private CsvImportResult importRows(String csv, CsvImportProgressCallback callback)

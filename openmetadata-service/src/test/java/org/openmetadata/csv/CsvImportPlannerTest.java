@@ -19,12 +19,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.io.StringWriter;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.type.ApiStatus;
@@ -286,18 +289,39 @@ class CsvImportPlannerTest {
   }
 
   @Test
-  void aNameTheCatalogHoldsTwiceIsNotMergedWithEitherRow() throws Exception {
+  void aKeyTheCatalogHoldsTwiceFailsAndNamesTheColumnThatWouldChoose() throws Exception {
     String export = CURRENT_EXPORT + "t2,,,,storedProcedure,svc.db.sch.t.A_BEZ,\r\n";
     try (DuckDbCsv duckDb = DuckDbCsv.open()) {
       CsvImportPlan plan =
-          plan(duckDb, "FQN,Description\nsvc.db.sch.t.A_BEZ,x\n", () -> export, true);
-
+          plan(
+              duckDb,
+              "FQN,Description\nsvc.db.sch.t.A_BEZ,x\nsvc.db.sch.t.C,y\n",
+              () -> export,
+              true);
       List<CSVRecord> imported = parse(plan.csvToImport());
 
       assertEquals(
-          List.of("", "", "x", "", "", "svc.db.sch.t.A_BEZ", ""),
-          imported.get(1).toList(),
-          "nothing is filled in, so the pipeline reports the row instead of guessing");
+          List.of("svc.db.sch.t.C"),
+          imported.stream().skip(1).map(row -> row.get(5)).toList(),
+          "neither entry is guessed, so neither is changed or has its absent columns cleared");
+      assertEquals(1, plan.ambiguousRows());
+      assertEquals(1, plan.skippedRows());
+
+      CsvImportResult merged = plan.mergeResults(passed(HEADERS, imported));
+      List<CSVRecord> rows = parse(merged.getImportResultsCsv());
+
+      assertEquals("failure", rows.get(1).get(0));
+      assertTrue(
+          rows.get(1)
+              .get(1)
+              .contains(
+                  "2 entries in the catalog match this row; add the entityType column to choose one"),
+          rows.get(1).get(1));
+      assertEquals("svc.db.sch.t.A_BEZ", rows.get(1).get(7));
+      assertEquals("success", rows.get(2).get(0));
+      assertEquals(ApiStatus.PARTIAL_SUCCESS, merged.getStatus());
+      assertEquals(2, merged.getNumberOfRowsProcessed());
+      assertEquals(1, merged.getNumberOfRowsFailed());
     }
   }
 
@@ -362,7 +386,7 @@ class CsvImportPlannerTest {
   }
 
   @Test
-  void aFlatFileWithoutItsParentColumnStillMatchesOnName() throws Exception {
+  void aFlatFileWithoutItsParentColumnMatchesUniqueNamesAndFailsAmbiguousOnes() throws Exception {
     List<String> glossaryHeaders = List.of("parent", "name*", "description", "owner");
     String export =
         "parent,name*,description,owner\r\n"
@@ -383,12 +407,40 @@ class CsvImportPlannerTest {
           List.of("Finance", "revenue", "Money earned", "user:alice"),
           imported.get(1).toList(),
           "a unique name picks up its parent and owner");
+      assertEquals(List.of("", "fresh", "New", ""), imported.get(2).toList());
+      assertEquals(3, imported.size(), "a name held twice reaches neither term");
+
+      CsvImportResult merged = plan.mergeResults(passed(glossaryHeaders, imported));
+      List<CSVRecord> rows = parse(merged.getImportResultsCsv());
+
       assertEquals(
-          List.of("", "margin", "Ambiguous", ""),
-          imported.get(2).toList(),
-          "a name held twice is not merged with either term");
-      assertEquals(List.of("", "fresh", "New", ""), imported.get(3).toList());
+          List.of("revenue", "margin", "fresh"),
+          rows.stream().skip(1).map(row -> row.get(3)).toList(),
+          "the failed row is back in file order");
+      assertEquals("failure", rows.get(2).get(0));
+      assertTrue(rows.get(2).get(1).contains("add the parent column"), rows.get(2).get(1));
+      assertEquals(List.of("", "margin", "Ambiguous", ""), rows.get(2).toList().subList(2, 6));
     }
+  }
+
+  // The pipeline's result when every row it was given passed.
+  private static CsvImportResult passed(List<String> headers, List<CSVRecord> imported)
+      throws IOException {
+    StringWriter csv = new StringWriter();
+    try (CSVPrinter printer = new CSVPrinter(csv, CSVFormat.DEFAULT)) {
+      printer.printRecord(Stream.concat(Stream.of("status", "details"), headers.stream()).toList());
+      for (CSVRecord row : imported.subList(1, imported.size())) {
+        printer.printRecord(
+            Stream.concat(Stream.of("success", "Entity updated"), row.toList().stream()).toList());
+      }
+    }
+    int rows = imported.size() - 1;
+    return new CsvImportResult()
+        .withStatus(ApiStatus.SUCCESS)
+        .withNumberOfRowsProcessed(rows)
+        .withNumberOfRowsPassed(rows)
+        .withNumberOfRowsFailed(0)
+        .withImportResultsCsv(csv.toString());
   }
 
   private static CsvImportPlan plan(

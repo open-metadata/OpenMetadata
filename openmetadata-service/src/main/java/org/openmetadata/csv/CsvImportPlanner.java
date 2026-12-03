@@ -44,6 +44,8 @@ public final class CsvImportPlanner {
   static final String PLAN = "plan";
   static final String ROW = "__row";
   static final String UNCHANGED = "__unchanged";
+  static final String AMBIGUOUS = "__ambiguous";
+  private static final String AMBIGUOUS_KEYS = "ambiguous_keys";
   private static final String MATCHED = "__matched";
   private static final String TABLE_COLUMN_SEARCH_TYPE = "tablecolumn";
   private static final String COLUMN_ROW_TYPE = "column";
@@ -101,7 +103,8 @@ public final class CsvImportPlanner {
       throws IOException, SQLException {
     List<String> headers = request.expectedHeaders();
     duckDb.execute(createUploadSql(match, headers));
-    List<Integer> keys = uploadedKeys(keyColumns(headers), headers, match);
+    List<Integer> allKeys = keyColumns(headers);
+    List<Integer> keys = uploadedKeys(allKeys, headers, match);
     boolean hasCurrent =
         needsCurrentState(request, match)
             && keysPresent(match, keys)
@@ -109,7 +112,22 @@ public final class CsvImportPlanner {
     duckDb.execute(createPlanSql(request, match, keys, hasCurrent));
     List<String> outputHeaders = outputHeaders(headers, match, hasCurrent);
     return CsvImportPlan.planned(
-        duckDb, outputHeaders, request.skipUnchanged() && hasCurrent, hasCurrent);
+        duckDb,
+        outputHeaders,
+        new CsvImportPlan.Settings(
+            request.skipUnchanged() && hasCurrent, hasCurrent, ambiguity(headers, allKeys, keys)));
+  }
+
+  /** How a row whose key the catalog holds more than once is reported, and how to fix it. */
+  private static CsvImportPlan.Ambiguity ambiguity(
+      List<String> headers, List<Integer> allKeys, List<Integer> uploadedKeys) {
+    List<String> missing =
+        allKeys.stream()
+            .filter(key -> !uploadedKeys.contains(key))
+            .map(key -> headers.get(key).replace("*", ""))
+            .toList();
+    int identifier = uploadedKeys.isEmpty() ? 0 : uploadedKeys.getLast();
+    return new CsvImportPlan.Ambiguity(identifier + 1, missing);
   }
 
   private static boolean needsCurrentState(Request request, CsvHeaderMatcher.Match match) {
@@ -203,6 +221,7 @@ public final class CsvImportPlanner {
               && header.getFirst().equals(request.expectedHeaders());
       if (sameLayout) {
         duckDb.execute(createCurrentSql(width, keys));
+        duckDb.execute(createAmbiguousKeysSql(keys));
         loaded = true;
       } else {
         LOG.info("CSV export layout differs from the import headers; not diffing this import");
@@ -220,12 +239,25 @@ public final class CsvImportPlanner {
             .collect(Collectors.joining(", "));
     String partition =
         keys.stream().map(i -> "COALESCE(column" + i + ", '')").collect(Collectors.joining(", "));
-    // A key the catalog holds twice is ambiguous: such rows match nothing and go through the
-    // pipeline as written, rather than being merged with a guessed one.
+    // A key the catalog holds twice is ambiguous: such rows match nothing here, and the plan fails
+    // them (createAmbiguousKeysSql) rather than guessing which entry, or clearing the absent
+    // columns.
     return String.format(
         "CREATE TABLE %s AS SELECT 1 AS %s, %s FROM %s WHERE rowid > 0 "
             + "QUALIFY count(*) OVER (PARTITION BY %s) = 1",
         CURRENT, MATCHED, columns, CURRENT_RAW, partition);
+  }
+
+  // The keys the catalog holds more than once, with how many entries each matches.
+  private static String createAmbiguousKeysSql(List<Integer> keys) {
+    String columns =
+        keys.stream()
+            .map(i -> "COALESCE(column" + i + ", '') AS c" + i)
+            .collect(Collectors.joining(", "));
+    return String.format(
+        "CREATE TABLE %s AS SELECT %s, count(*) AS n FROM %s WHERE rowid > 0 "
+            + "GROUP BY ALL HAVING count(*) > 1",
+        AMBIGUOUS_KEYS, columns, CURRENT_RAW);
   }
 
   private static String createPlanSql(
@@ -246,16 +278,31 @@ public final class CsvImportPlanner {
             : "false";
     String join =
         hasCurrent
-            ? " LEFT JOIN "
-                + CURRENT
-                + " cur ON "
-                + keys.stream()
-                    .map(i -> "u.c" + i + " = cur.c" + i)
-                    .collect(Collectors.joining(" AND "))
+            ? joinOnKeys(CURRENT, "cur", keys) + joinOnKeys(AMBIGUOUS_KEYS, "amb", keys)
             : "";
+    String ambiguous = hasCurrent ? "COALESCE(amb.n, 0)" : "0";
     return String.format(
-        "CREATE TABLE %s AS SELECT u.%s AS %s, %s AS %s, %s FROM %s u%s",
-        PLAN, ROW, ROW, unchanged, UNCHANGED, String.join(", ", columns), UPLOAD, join);
+        "CREATE TABLE %s AS SELECT u.%s AS %s, %s AS %s, %s AS %s, %s FROM %s u%s",
+        PLAN,
+        ROW,
+        ROW,
+        unchanged,
+        UNCHANGED,
+        ambiguous,
+        AMBIGUOUS,
+        String.join(", ", columns),
+        UPLOAD,
+        join);
+  }
+
+  private static String joinOnKeys(String table, String alias, List<Integer> keys) {
+    return String.format(
+        " LEFT JOIN %s %s ON %s",
+        table,
+        alias,
+        keys.stream()
+            .map(i -> "u.c" + i + " = " + alias + ".c" + i)
+            .collect(Collectors.joining(" AND ")));
   }
 
   /**

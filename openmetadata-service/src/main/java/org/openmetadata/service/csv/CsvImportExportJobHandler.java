@@ -127,7 +127,7 @@ public class CsvImportExportJobHandler implements JobHandler {
       jobManager.deleteImportPayload(args);
     }
     CsvImportResult result = outcome.result();
-    createBulkImportVersion(args, result, outcome.unchangedRows(), job.getCreatedBy());
+    createBulkImportVersion(args, result, outcome.skippedRows(), job.getCreatedBy());
     jobManager.completeImportJob(jobId, result, "Import completed.");
     // Result is persisted on the job row above; the completion frame stays thin (id + status) so a
     // large import result is fetched once over REST, not relayed through the websocket table.
@@ -416,14 +416,14 @@ public class CsvImportExportJobHandler implements JobHandler {
 
   // Unchanged rows wrote nothing, so they do not count towards a version.
   private void createBulkImportVersion(
-      CsvAsyncJobArgs args, CsvImportResult result, int unchangedRows, String updatedBy) {
+      CsvAsyncJobArgs args, CsvImportResult result, int skippedRows, String updatedBy) {
     String effectiveVersioningEntityType =
         nullOrEmpty(args.getVersioningEntityType())
             ? args.getEntityType()
             : args.getVersioningEntityType();
     if (result.getStatus() == ApiStatus.ABORTED
         || result.getNumberOfRowsProcessed() == null
-        || result.getNumberOfRowsProcessed() - unchangedRows <= 1
+        || result.getNumberOfRowsProcessed() - skippedRows <= 1
         || Boolean.TRUE.equals(args.getDryRun())) {
       return;
     }

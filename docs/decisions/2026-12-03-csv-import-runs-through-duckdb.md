@@ -33,9 +33,11 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    importer validates the layout its export writes (a table import is "recursive" in the UI but
    takes the table layout). With no export, the upload is only re-delimited, never re-mapped.
 3. **Rows join the export on their key** — entityType + fullyQualifiedName, or fullyQualifiedName
-   alone when the file has no entityType, else parent + name, else name. A key the export holds
-   twice matches nothing. A column absent from the file keeps the stored value; a present, empty
-   cell still clears it. A row equal to the stored one is skipped and reported as
+   alone when the file has no entityType, else parent + name, else name. A row whose key the
+   export holds more than once fails, naming the key column that would choose between the entries
+   ("add the parent column"): it is neither merged with a guessed entry nor sent on with its absent
+   columns empty. A column absent from the file keeps the stored value; a present, empty cell still
+   clears it. A row equal to the stored one is skipped and reported as
    `Entity unchanged`; the pipeline sees only changed and new rows, and the merged result keeps
    one row per uploaded row, in file order. A row type that writes only part of its layout
    declares those headers (`EntityRepository.getCsvUpdatableHeadersByRowType`): a column row of

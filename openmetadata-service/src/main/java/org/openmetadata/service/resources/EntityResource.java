@@ -1970,7 +1970,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     String effectiveVersioningEntityType =
         nullOrEmpty(versioningEntityType) ? entityType : versioningEntityType;
     if (result.getStatus() != ApiStatus.ABORTED
-        && result.getNumberOfRowsProcessed() - outcome.unchangedRows() > 1
+        && result.getNumberOfRowsProcessed() - outcome.skippedRows() > 1
         && !dryRun) {
       EntityRepository<EntityInterface<?>> versioningRepo =
           (EntityRepository<EntityInterface<?>>)
