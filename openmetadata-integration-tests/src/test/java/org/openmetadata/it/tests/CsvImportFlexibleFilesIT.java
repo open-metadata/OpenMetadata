@@ -176,6 +176,40 @@ public class CsvImportFlexibleFilesIT {
   }
 
   @Test
+  void aChartAndADashboardWithTheSameNameAreEditedApart(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DashboardService service = dashboardService(ns);
+    // Metabase names charts and dashboards by their numeric ids, so the two share a name.
+    String name = ns.shortPrefix("42");
+    Chart chart =
+        admin
+            .charts()
+            .create(new CreateChart().withName(name).withService(service.getFullyQualifiedName()));
+    Dashboard dashboard =
+        admin
+            .dashboards()
+            .create(
+                new CreateDashboard().withName(name).withService(service.getFullyQualifiedName()));
+    assertEquals(chart.getFullyQualifiedName(), dashboard.getFullyQualifiedName());
+
+    String upload =
+        String.join(
+            "\n",
+            "fullyQualifiedName;description;entityType",
+            chart.getFullyQualifiedName() + ";Revenue chart;chart",
+            dashboard.getFullyQualifiedName() + ";Revenue dashboard;dashboard",
+            "");
+    CsvImportResult result = importCsv(admin.dashboardServices(), service, upload, false);
+
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+    assertEquals(
+        "Revenue chart", admin.charts().getByName(chart.getFullyQualifiedName()).getDescription());
+    assertEquals(
+        "Revenue dashboard",
+        admin.dashboards().getByName(dashboard.getFullyQualifiedName()).getDescription());
+  }
+
+  @Test
   void dashboardServiceAssetsAndDataModelColumnsRoundTrip(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     DashboardService service = dashboardService(ns);

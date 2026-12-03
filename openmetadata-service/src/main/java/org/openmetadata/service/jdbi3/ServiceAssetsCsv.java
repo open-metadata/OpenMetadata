@@ -134,7 +134,11 @@ public final class ServiceAssetsCsv extends EntityCsv<EntityInterface<?>> {
   private final String serviceType;
   private final ServiceEntityInterface service;
   private final List<String> assetTypes;
-  private final Map<String, PendingAsset> pendingAssets = new LinkedHashMap<>();
+  private final Map<AssetKey, PendingAsset> pendingAssets = new LinkedHashMap<>();
+
+  // Assets of different types can share a name, and so a fully qualified name: a Metabase chart and
+  // dashboard are both named by their numeric id.
+  private record AssetKey(String type, String fqn) {}
 
   /** An asset the current batch edits: as stored, as edited so far, and the rows editing it. */
   private record PendingAsset(
@@ -338,7 +342,8 @@ public final class ServiceAssetsCsv extends EntityCsv<EntityInterface<?>> {
   }
 
   private PendingAsset pendingAsset(String assetType, String fqn) {
-    PendingAsset asset = pendingAssets.get(fqn);
+    AssetKey key = new AssetKey(assetType, fqn);
+    PendingAsset asset = pendingAssets.get(key);
     if (asset == null) {
       EntityInterface<?> original = loadAsset(assetType, fqn);
       if (original != null) {
@@ -348,7 +353,7 @@ public final class ServiceAssetsCsv extends EntityCsv<EntityInterface<?>> {
                 original,
                 (ObjectNode) JsonUtils.valueToTree(original),
                 new ArrayList<>());
-        pendingAssets.put(fqn, asset);
+        pendingAssets.put(key, asset);
       }
     }
     return asset;
