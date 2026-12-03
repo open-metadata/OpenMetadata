@@ -311,7 +311,7 @@
   width: @ask-sidebar-width;
   height: 100%;
   padding: 12px 16px;
-  gap: 20px;
+  gap: calc(var(--tw-spacing) * 2.5);
   background: @ask-bg-page;
   border-radius: 12px;
   overflow: hidden;
@@ -925,7 +925,7 @@
   height: 100%;
   // Figma 3405:13442.
   padding: 12px 0;
-  gap: 20px;
+  gap: calc(var(--tw-spacing) * 2.5);
   // Rail width differs between sub-expanded (55px) and main-collapsed
   // (65px) — transition keeps it in lockstep with the shell's width.
   transition: flex-basis @ask-transition-duration @ask-transition-ease,
@@ -1043,6 +1043,10 @@
           stroke: @ask-text-tertiary;
         }
       }
+    }
+
+    &--more {
+      height: calc(var(--tw-spacing) * 6);
     }
 
     // Recent Chats renders as a small bordered card instead of a flat icon,
