@@ -736,6 +736,17 @@ class TestGenerateStructuredContainersByDepth:
 
         assert results == []
 
+    def test_failed_bucket_list_marks_listing_incomplete(self):
+        source = _make_s3_source()
+        source._listing_incomplete = False
+        source.service_connection.bucketNames = None
+        source.s3_client.list_buckets.side_effect = ClientError(
+            {"Error": {"Code": "AccessDenied", "Message": "AccessDenied"}}, "ListBuckets"
+        )
+
+        assert source.fetch_buckets() == []
+        assert source._listing_incomplete is True
+
     def test_listing_complete_runs_container_deletion(self):
         """When no listing failed, containers missing from the run are deleted."""
         source = _make_s3_source()
@@ -855,18 +866,29 @@ class TestLoadMetadataFile:
         source.s3_reader = Mock()
         source.status = Mock()
         source.status.warning = Mock()
+        source._listing_incomplete = False
         source._load_metadata_file = S3Source._load_metadata_file.__get__(source)
         return source
 
     def test_returns_none_when_file_missing(self):
-        from metadata.readers.file.base import ReadException
+        from metadata.readers.file.base import FileMissingException
 
         source = self._bind()
-        source.s3_reader.read.side_effect = ReadException("not found")
+        source.s3_reader.read.side_effect = FileMissingException("not found")
 
         assert source._load_metadata_file(bucket_name="b") is None
         # Missing file is expected — must not be surfaced as a warning.
         source.status.warning.assert_not_called()
+        assert source._listing_incomplete is False
+
+    def test_unreadable_manifest_marks_listing_incomplete(self):
+        from metadata.readers.file.base import ReadException
+
+        source = self._bind()
+        source.s3_reader.read.side_effect = ReadException("AccessDenied")
+
+        assert source._load_metadata_file(bucket_name="b") is None
+        assert source._listing_incomplete is True
 
     def test_logs_and_warns_on_invalid_json(self):
         source = self._bind()
@@ -880,6 +902,7 @@ class TestLoadMetadataFile:
         call_args = source.status.warning.call_args[0]
         assert call_args[0] == "bucket-bad-json"
         assert "not valid JSON" in call_args[1]
+        assert source._listing_incomplete is True
 
     def test_logs_and_warns_on_schema_violation(self):
         import json as _json
@@ -897,6 +920,7 @@ class TestLoadMetadataFile:
         assert "schema" in call_args[1].lower()
         # Pydantic field paths surface in the message.
         assert "dataPath" in call_args[1]
+        assert source._listing_incomplete is True
 
     def test_returns_parsed_config_on_happy_path(self):
         import json as _json

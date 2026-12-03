@@ -51,7 +51,7 @@ from metadata.ingestion.source.storage.s3.metadata import (
 from metadata.ingestion.source.storage.storage_service import (
     OPENMETADATA_TEMPLATE_FILE_NAME,
 )
-from metadata.readers.file.base import ReadException
+from metadata.readers.file.base import FileMissingException, ReadException
 from metadata.readers.file.config_source_factory import get_reader
 
 MOCK_OBJECT_STORE_CONFIG = {
@@ -254,8 +254,20 @@ class StorageUnitTest(TestCase):
             )
 
         self.assertIn(f"Error fetching file [{OPENMETADATA_TEMPLATE_FILE_NAME}] from S3", str(raised.exception))
+        self.assertIsInstance(raised.exception, FileMissingException)
         self.assertIn("NoSuchKey", str(raised.exception))
         get_object.assert_called_once_with(Bucket="test", Key=OPENMETADATA_TEMPLATE_FILE_NAME)
+
+    def test_denied_read_is_not_a_missing_file(self):
+        denied = ClientError({"Error": {"Code": "AccessDenied", "Message": "denied"}}, "GetObject")
+
+        with (
+            patch.object(self.s3_reader.client, "get_object", side_effect=denied),
+            self.assertRaises(ReadException) as raised,
+        ):
+            self.s3_reader.read(path=OPENMETADATA_TEMPLATE_FILE_NAME, bucket_name="test", verbose=False)
+
+        self.assertNotIsInstance(raised.exception, FileMissingException)
 
     def test_generate_unstructured_container(self):
         bucket_response = S3BucketResponse(Name="test_bucket", CreationDate=datetime.datetime(2000, 1, 1))

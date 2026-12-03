@@ -21,7 +21,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 import pandas as pd
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import Forbidden, NotFound
 
 from metadata.generated.schema.entity.data.container import (
     ContainerDataModel,
@@ -50,7 +50,7 @@ from metadata.ingestion.source.storage.gcs.metadata import (
 from metadata.ingestion.source.storage.storage_service import (
     OPENMETADATA_TEMPLATE_FILE_NAME,
 )
-from metadata.readers.file.base import ReadException
+from metadata.readers.file.base import FileMissingException, ReadException
 from metadata.readers.file.config_source_factory import get_reader
 
 MockBucketResponse = namedtuple("MockBucketResponse", ["name", "time_created"])
@@ -251,6 +251,7 @@ class StorageUnitTest(TestCase):
                 verbose=False,
             )
 
+        self.assertIsInstance(raised.exception, FileMissingException)
         self.assertEqual(
             f"Error fetching file [{OPENMETADATA_TEMPLATE_FILE_NAME}] from GCS: 404 metadata file not found",
             str(raised.exception),
@@ -258,6 +259,25 @@ class StorageUnitTest(TestCase):
         get_bucket.assert_called_once_with("test")
         bucket.get_blob.assert_called_once_with(OPENMETADATA_TEMPLATE_FILE_NAME)
         blob.download_as_string.assert_called_once_with()
+
+    def test_absent_blob_is_a_missing_file(self):
+        bucket = Mock()
+        bucket.get_blob.return_value = None
+
+        with (
+            patch.object(self.gcs_reader.client, "get_bucket", return_value=bucket),
+            self.assertRaises(FileMissingException),
+        ):
+            self.gcs_reader.read(path=OPENMETADATA_TEMPLATE_FILE_NAME, bucket_name="test", verbose=False)
+
+    def test_forbidden_read_is_not_a_missing_file(self):
+        with (
+            patch.object(self.gcs_reader.client, "get_bucket", side_effect=Forbidden("no access")),
+            self.assertRaises(ReadException) as raised,
+        ):
+            self.gcs_reader.read(path=OPENMETADATA_TEMPLATE_FILE_NAME, bucket_name="test", verbose=False)
+
+        self.assertNotIsInstance(raised.exception, FileMissingException)
 
     def test_generate_unstructured_container(self):
         bucket_response = GCSBucketResponse(
@@ -519,7 +539,7 @@ class StorageUnitTest(TestCase):
             ]
         )
 
-    def _ingest_bucket(self, blob_names, default_manifest=None, bucket_manifest=None):
+    def _ingest_bucket(self, blob_names, default_manifest=None, bucket_manifest=None, read_error=None):
         """Run get_containers for one bucket whose only boundaries are mocked:
         the GCS client, the bucket manifest file read, metrics and the OM API.
         The fixture's containerFilterPattern (includes ``^test_*``) stays set: on GCS it
@@ -536,7 +556,7 @@ class StorageUnitTest(TestCase):
         read = (
             Mock(return_value=json.dumps(bucket_manifest))
             if bucket_manifest
-            else Mock(side_effect=ReadException("no manifest"))
+            else Mock(side_effect=read_error or FileMissingException("no manifest"))
         )
 
         with (
@@ -611,6 +631,41 @@ class StorageUnitTest(TestCase):
 
     def test_get_containers_without_any_manifest_yields_only_the_bucket(self):
         self.assertListEqual(list(self._ingest_bucket(["dim_branch/2026/d.json.gz"])), ["lake"])
+        self.assertFalse(self.object_store_source._listing_incomplete)
+
+    def test_unreadable_bucket_manifest_marks_listing_incomplete(self):
+        containers = self._ingest_bucket(["dim_branch/2026/d.json.gz"], read_error=ReadException("403 Forbidden"))
+
+        self.assertListEqual(list(containers), ["lake"])
+        self.assertTrue(self.object_store_source._listing_incomplete)
+
+    def test_invalid_bucket_manifest_marks_listing_incomplete(self):
+        containers = self._ingest_bucket(
+            ["dim_branch/2026/d.json.gz"], bucket_manifest={"entries": [{"structureFormat": "json"}]}
+        )
+
+        self.assertListEqual(list(containers), ["lake"])
+        self.assertTrue(self.object_store_source._listing_incomplete)
+
+    def test_failed_bucket_list_marks_listing_incomplete(self):
+        client = self.object_store_source.gcs_clients.storage_client.clients["my-gcp-project"]
+        self.object_store_source.service_connection.bucketNames = None
+
+        with patch.object(client, "list_buckets", side_effect=Forbidden("no access")):
+            buckets = self.object_store_source.fetch_buckets()
+
+        self.assertListEqual(buckets, [])
+        self.assertTrue(self.object_store_source._listing_incomplete)
+
+    def test_deletion_off_does_not_warn_about_incomplete_listing(self):
+        source = self.object_store_source
+        source.source_config.markDeletedContainers = False
+        source._listing_incomplete = True
+
+        with patch("metadata.ingestion.source.storage.storage_service.logger") as logger:
+            self.assertListEqual(list(source.mark_containers_as_deleted()), [])
+
+        logger.warning.assert_not_called()
 
     def test_failed_sample_listing_marks_listing_incomplete(self):
         client = self.object_store_source.gcs_clients.storage_client.clients["my-gcp-project"]
