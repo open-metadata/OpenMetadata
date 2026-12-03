@@ -14,10 +14,11 @@ import {
   Badge,
   Button,
   SlideoutMenu,
+  Tabs,
   Typography,
 } from '@openmetadata/ui-core-components';
 import { useQuery } from '@tanstack/react-query';
-import { ReactNode, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { SearchIndex } from '../../../enums/search.enum';
@@ -94,7 +95,6 @@ const fetchAssetNames = async (ids: string[]) => {
   return names;
 };
 
-const PREVIEW_SIZE = 5;
 const PAGE_SIZE = 10;
 
 const MembershipRequestList = ({ requests }: { requests: ChangeRequest[] }) => {
@@ -109,13 +109,12 @@ const MembershipRequestList = ({ requests }: { requests: ChangeRequest[] }) => {
   });
 
   return (
-    <ul className="tw:@container tw:divide-y tw:divide-secondary">
+    <ul className="tw:divide-y tw:divide-secondary">
       {requests.map((request) => {
         const assetName =
           assetNames?.get(request.entityId) ||
           getNameFromFQN(request.entityFullyQualifiedName) ||
           request.entityFullyQualifiedName;
-
         const assetNameId = `${listId}-${request.id}`;
         const assetPath = getAssetPath(
           request.entityType,
@@ -125,7 +124,7 @@ const MembershipRequestList = ({ requests }: { requests: ChangeRequest[] }) => {
 
         return (
           <li
-            className="tw:flex tw:flex-col tw:gap-2 tw:px-4 tw:py-3 tw:@lg:flex-row tw:@lg:items-start tw:@lg:gap-4"
+            className="tw:flex tw:flex-wrap tw:items-start tw:justify-between tw:gap-3 tw:py-3"
             key={request.id}>
             <div className="tw:min-w-0 tw:flex-1">
               <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1">
@@ -149,24 +148,14 @@ const MembershipRequestList = ({ requests }: { requests: ChangeRequest[] }) => {
                     )}
                   </span>
                 )}
-                <Badge color={STATUS_COLORS[request.status]} size="sm">
-                  {t(STATUS_LABELS[request.status])}
-                </Badge>
+                {request.status !== ChangeRequestStatus.Pending && (
+                  <Badge color={STATUS_COLORS[request.status]} size="sm">
+                    {t(STATUS_LABELS[request.status])}
+                  </Badge>
+                )}
               </div>
-              {request.entityFullyQualifiedName !== assetName && (
-                <p className="tw:wrap-anywhere tw:text-xs tw:text-tertiary">
-                  {request.entityFullyQualifiedName}
-                </p>
-              )}
-              {request.statusReason && (
-                <p className="tw:mt-1 tw:wrap-anywhere tw:text-sm tw:text-secondary">
-                  {request.statusReason}
-                </p>
-              )}
-            </div>
-            <div className="tw:flex tw:flex-wrap tw:items-start tw:gap-x-4 tw:gap-y-1">
-              <div className="tw:wrap-anywhere tw:text-xs tw:text-tertiary">
-                <p>
+              <div className="tw:mt-1 tw:flex tw:flex-wrap tw:gap-x-2 tw:gap-y-1 tw:wrap-anywhere tw:text-xs tw:text-tertiary">
+                <span>
                   {t('label.requested-by')}:{' '}
                   {requesterPath ? (
                     <ContextNewTabLink
@@ -177,20 +166,25 @@ const MembershipRequestList = ({ requests }: { requests: ChangeRequest[] }) => {
                   ) : (
                     request.requestedBy
                   )}
-                </p>
+                </span>
                 <time dateTime={new Date(request.createdAt).toISOString()}>
                   {formatDateTime(request.createdAt)}
                 </time>
               </div>
-              {request.taskId && (
-                <Link
-                  aria-describedby={assetNameId}
-                  className="tw:rounded-xs tw:text-sm tw:font-semibold tw:text-brand-secondary tw:hover:underline tw:focus-visible:outline-2 tw:focus-visible:outline-focus-ring"
-                  to={`/tasks/${encodeURIComponent(request.taskId)}`}>
-                  {t('label.view-membership-request')}
-                </Link>
+              {request.statusReason && (
+                <p className="tw:mt-1 tw:wrap-anywhere tw:text-sm tw:text-secondary">
+                  {request.statusReason}
+                </p>
               )}
             </div>
+            {request.taskId && (
+              <Link
+                aria-describedby={assetNameId}
+                className="tw:rounded-xs tw:text-sm tw:font-semibold tw:text-brand-secondary tw:hover:underline tw:focus-visible:outline-2 tw:focus-visible:outline-focus-ring"
+                to={`/tasks/${encodeURIComponent(request.taskId)}`}>
+                {t('label.view-membership-request')}
+              </Link>
+            )}
           </li>
         );
       })}
@@ -198,73 +192,82 @@ const MembershipRequestList = ({ requests }: { requests: ChangeRequest[] }) => {
   );
 };
 
-type RequestView = 'pending' | 'history';
-
-const MembershipRequestsDrawer = ({
-  children,
+const RequestPagination = ({
   hasNext,
   pageIndex,
-  title,
-  onClose,
   onNext,
   onPrevious,
 }: {
-  children: ReactNode;
   hasNext: boolean;
   pageIndex: number;
-  title: string;
-  onClose: () => void;
   onNext: () => void;
   onPrevious: () => void;
 }) => {
   const { t } = useTranslation();
 
+  if (!hasNext && pageIndex === 0) {
+    return null;
+  }
+
   return (
-    <SlideoutMenu
-      isDismissable
-      isOpen
-      aria-label={title}
-      width={640}
-      onOpenChange={(open) => !open && onClose()}>
-      <SlideoutMenu.Header onClose={onClose}>
-        <Typography as="h2" size="text-md" weight="semibold">
-          {title}
-        </Typography>
-      </SlideoutMenu.Header>
-      <SlideoutMenu.Content role="region">{children}</SlideoutMenu.Content>
-      {(hasNext || pageIndex > 0) && (
-        <SlideoutMenu.Footer>
-          <div className="tw:flex tw:w-full tw:items-center tw:justify-between tw:gap-2">
-            <Button
-              color="secondary"
-              isDisabled={pageIndex === 0}
-              size="sm"
-              onPress={onPrevious}>
-              {t('label.previous')}
-            </Button>
-            <Typography aria-live="polite" size="text-sm">
-              {t('label.page')} {pageIndex + 1}
-            </Typography>
-            <Button
-              color="secondary"
-              isDisabled={!hasNext}
-              size="sm"
-              onPress={onNext}>
-              {t('label.next')}
-            </Button>
-          </div>
-        </SlideoutMenu.Footer>
-      )}
-    </SlideoutMenu>
+    <div className="tw:flex tw:w-full tw:items-center tw:justify-between tw:gap-2 tw:border-t tw:border-secondary tw:pt-3">
+      <Button
+        color="secondary"
+        isDisabled={pageIndex === 0}
+        size="sm"
+        onPress={onPrevious}>
+        {t('label.previous')}
+      </Button>
+      <Typography aria-live="polite" size="text-sm">
+        {t('label.page')} {pageIndex + 1}
+      </Typography>
+      <Button
+        color="secondary"
+        isDisabled={!hasNext}
+        size="sm"
+        onPress={onNext}>
+        {t('label.next')}
+      </Button>
+    </div>
   );
 };
 
-const PendingRequestsDrawer = ({
-  requests,
-  onClose,
+const RequestsFeedback = ({
+  isError,
+  isLoading,
+  onRetry,
 }: {
+  isError: boolean;
+  isLoading: boolean;
+  onRetry: () => void;
+}) => {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      {isLoading && <Typography role="status">{t('label.loading')}</Typography>}
+      {isError && (
+        <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+          <Typography role="alert">{t('label.error')}</Typography>
+          <Button color="secondary" size="sm" onPress={onRetry}>
+            {t('label.refresh')}
+          </Button>
+        </div>
+      )}
+    </>
+  );
+};
+
+const PendingRequests = ({
+  isError,
+  isLoading,
+  requests,
+  onRetry,
+}: {
+  isError: boolean;
+  isLoading: boolean;
   requests: ChangeRequest[];
-  onClose: () => void;
+  onRetry: () => void;
 }) => {
   const { t } = useTranslation();
   const [page, setPage] = useState(0);
@@ -274,33 +277,39 @@ const PendingRequestsDrawer = ({
     pageIndex * PAGE_SIZE,
     (pageIndex + 1) * PAGE_SIZE
   );
+  const hasPendingAdditions = requests.some(
+    (request) => request.membershipOperation === MembershipOperation.Add
+  );
 
   return (
-    <MembershipRequestsDrawer
-      hasNext={pageIndex < lastPage}
-      pageIndex={pageIndex}
-      title={t('label.pending-membership-requests')}
-      onClose={onClose}
-      onNext={() => setPage(pageIndex + 1)}
-      onPrevious={() => setPage(pageIndex - 1)}>
-      {rows.length ? (
-        <MembershipRequestList requests={rows} />
-      ) : (
+    <>
+      <RequestsFeedback
+        isError={isError}
+        isLoading={isLoading}
+        onRetry={onRetry}
+      />
+      {hasPendingAdditions && (
+        <Typography color="tertiary" size="text-sm">
+          {t('message.membership-pending-additions-note')}
+        </Typography>
+      )}
+      {!isLoading && !isError && rows.length === 0 && (
         <Typography size="text-sm">
           {t('message.no-pending-membership-requests')}
         </Typography>
       )}
-    </MembershipRequestsDrawer>
+      {rows.length > 0 && <MembershipRequestList requests={rows} />}
+      <RequestPagination
+        hasNext={pageIndex < lastPage}
+        pageIndex={pageIndex}
+        onNext={() => setPage(pageIndex + 1)}
+        onPrevious={() => setPage(pageIndex - 1)}
+      />
+    </>
   );
 };
 
-const MembershipHistoryDrawer = ({
-  productId,
-  onClose,
-}: {
-  productId: string;
-  onClose: () => void;
-}) => {
+const MembershipHistory = ({ productId }: { productId: string }) => {
   const { t } = useTranslation();
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
   const after = cursors[cursors.length - 1];
@@ -317,103 +326,25 @@ const MembershipHistoryDrawer = ({
   const rows = history.data?.data ?? [];
 
   return (
-    <MembershipRequestsDrawer
-      hasNext={Boolean(nextCursor)}
-      pageIndex={cursors.length - 1}
-      title={t('label.membership-request-history')}
-      onClose={onClose}
-      onNext={() => setCursors((pages) => [...pages, nextCursor])}
-      onPrevious={() => setCursors((pages) => pages.slice(0, -1))}>
-      {history.isPending && (
-        <Typography role="status">{t('label.loading')}</Typography>
-      )}
-      {history.isError && (
-        <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-          <Typography role="alert">{t('label.error')}</Typography>
-          <Button
-            color="secondary"
-            size="sm"
-            onPress={() => void history.refetch()}>
-            {t('label.refresh')}
-          </Button>
-        </div>
-      )}
+    <>
+      <RequestsFeedback
+        isError={history.isError}
+        isLoading={history.isPending}
+        onRetry={() => void history.refetch()}
+      />
       {history.isSuccess && rows.length === 0 && (
         <Typography size="text-sm">
           {t('message.no-data-product-membership-requests')}
         </Typography>
       )}
       {rows.length > 0 && <MembershipRequestList requests={rows} />}
-    </MembershipRequestsDrawer>
-  );
-};
-
-const MembershipPreviewHeader = ({
-  count,
-  hasPendingAdditions,
-  isEmpty,
-  isFetching,
-  showRefresh,
-  onRefresh,
-  onView,
-}: {
-  count: number;
-  hasPendingAdditions: boolean;
-  isEmpty: boolean;
-  isFetching: boolean;
-  showRefresh: boolean;
-  onRefresh: () => void;
-  onView: (view: RequestView) => void;
-}) => {
-  const { t } = useTranslation();
-
-  return (
-    <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:px-4 tw:py-3">
-      <div>
-        <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-          <Typography as="h2" size="text-md" weight="semibold">
-            {t('label.membership-requests')}
-          </Typography>
-          {count > 0 && (
-            <Badge color="warning" size="sm">
-              {t('label.membership-request-pending-count', { count })}
-            </Badge>
-          )}
-          {isEmpty && (
-            <Typography color="tertiary" size="text-sm">
-              {t('message.no-pending-membership-requests')}
-            </Typography>
-          )}
-        </div>
-        {hasPendingAdditions && (
-          <p className="tw:mt-1 tw:text-sm tw:text-tertiary">
-            {t('message.membership-pending-additions-note')}
-          </p>
-        )}
-      </div>
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        {count > PREVIEW_SIZE && (
-          <Button
-            color="link-color"
-            size="sm"
-            onPress={() => onView('pending')}>
-            {t('label.view-all-pending-membership-requests')}
-          </Button>
-        )}
-        <Button color="link-color" size="sm" onPress={() => onView('history')}>
-          {t('label.membership-request-history')}
-        </Button>
-        {showRefresh && (
-          <Button
-            color="secondary"
-            isDisabled={isFetching}
-            size="sm"
-            onPress={onRefresh}>
-            {t('label.refresh')}
-          </Button>
-        )}
-      </div>
-    </div>
+      <RequestPagination
+        hasNext={Boolean(nextCursor)}
+        pageIndex={cursors.length - 1}
+        onNext={() => setCursors((pages) => [...pages, nextCursor])}
+        onPrevious={() => setCursors((pages) => pages.slice(0, -1))}
+      />
+    </>
   );
 };
 
@@ -423,54 +354,69 @@ export const DataProductMembershipRequests = ({
   productId: string;
 }) => {
   const { t } = useTranslation();
-  const [view, setView] = useState<RequestView>();
-  const { data, isSuccess, isError, isFetching, refetch } = useQuery({
+  const [isOpen, setIsOpen] = useState(false);
+  const { data, isPending, isError, refetch } = useQuery({
     queryKey: [...membershipRequestsQueryKey(productId), 'open'],
     queryFn: () =>
       getDataProductMembershipRequests(productId, { statusGroup: 'open' }),
   });
-  const openRequests = data?.data ?? [];
-  const count = openRequests.length;
-  const hasPendingAdditions = openRequests.some(
-    (request) => request.membershipOperation === MembershipOperation.Add
-  );
-  const closeDrawer = () => {
-    setView(undefined);
-    void refetch();
-  };
+  const requests = data?.data ?? [];
+  const count = requests.length;
+  const title = t('label.membership-requests');
 
   return (
-    <section
-      aria-label={t('label.membership-requests')}
-      className="tw:rounded-lg tw:border tw:border-secondary"
-      data-testid="data-product-membership-requests">
-      <MembershipPreviewHeader
-        count={count}
-        hasPendingAdditions={hasPendingAdditions}
-        isEmpty={isSuccess && count === 0}
-        isFetching={isFetching}
-        showRefresh={count > 0 || isError}
-        onRefresh={() => void refetch()}
-        onView={setView}
-      />
-      {isError && (
-        <p className="tw:px-4 tw:pb-3" role="alert">
-          {t('label.error')}
-        </p>
+    <>
+      <Button
+        aria-haspopup="dialog"
+        color="secondary"
+        data-testid="data-product-membership-requests"
+        size="sm"
+        onPress={() => {
+          setIsOpen(true);
+          void refetch();
+        }}>
+        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+          {title}
+          {count > 0 && (
+            <Badge color="warning" size="sm">
+              {t('label.membership-request-pending-count', { count })}
+            </Badge>
+          )}
+        </span>
+      </Button>
+      {isOpen && (
+        <SlideoutMenu
+          isDismissable
+          isOpen
+          aria-label={title}
+          width={640}
+          onOpenChange={setIsOpen}>
+          <SlideoutMenu.Header onClose={() => setIsOpen(false)}>
+            <Typography as="h2" size="text-md" weight="semibold">
+              {title}
+            </Typography>
+          </SlideoutMenu.Header>
+          <SlideoutMenu.Content role="group">
+            <Tabs defaultSelectedKey="pending">
+              <Tabs.List aria-label={title} size="sm" type="underline">
+                <Tabs.Item id="pending" label={t('label.pending')} />
+                <Tabs.Item id="history" label={t('label.history')} />
+              </Tabs.List>
+              <Tabs.Panel className="tw:pt-3" id="pending">
+                <PendingRequests
+                  isError={isError}
+                  isLoading={isPending}
+                  requests={requests}
+                  onRetry={() => void refetch()}
+                />
+              </Tabs.Panel>
+              <Tabs.Panel className="tw:pt-3" id="history">
+                <MembershipHistory productId={productId} />
+              </Tabs.Panel>
+            </Tabs>
+          </SlideoutMenu.Content>
+        </SlideoutMenu>
       )}
-      {count > 0 && (
-        <div className="tw:border-t tw:border-secondary">
-          <MembershipRequestList
-            requests={openRequests.slice(0, PREVIEW_SIZE)}
-          />
-        </div>
-      )}
-      {view === 'pending' && (
-        <PendingRequestsDrawer requests={openRequests} onClose={closeDrawer} />
-      )}
-      {view === 'history' && (
-        <MembershipHistoryDrawer productId={productId} onClose={closeDrawer} />
-      )}
-    </section>
+    </>
   );
 };

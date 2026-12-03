@@ -97,29 +97,49 @@ beforeEach(() => {
   );
 });
 
+const openDrawer = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(screen.getByTestId('data-product-membership-requests'));
+
+  return screen.findByRole('dialog');
+};
+
 describe('DataProductMembershipRequests', () => {
-  it('keeps rejected requests in history and retains local review and context links', async () => {
+  it('keeps the count visible while moving requests and history into one drawer', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     mockRequests.mockImplementation(async (_id, { statusGroup }) => ({
       data: statusGroup === 'open' ? [pendingRequest] : [rejectedRequest],
     }));
     renderPanel();
-    const panel = await screen.findByTestId('data-product-membership-requests');
-    const assetLink = await within(panel).findByRole('link', {
+
+    const trigger = screen.getByTestId('data-product-membership-requests');
+
+    expect(
+      await within(trigger).findByText(/pending-count|1 pending/)
+    ).toBeVisible();
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+    expect(mockSearch).not.toHaveBeenCalled();
+
+    const drawer = await openDrawer(user);
+    const pending = within(drawer).getByRole('tab', {
+      name: /^(label\.)?pending$/i,
+    });
+    const assetLink = await within(drawer).findByRole('link', {
       name: 'Approval sample table',
     });
-    const assetFqn = within(panel).getByText(
-      'service.db.schema."pending/asset"'
-    );
 
+    expect(pending).toHaveAttribute('aria-selected', 'true');
     expect(assetLink).toHaveAttribute(
       'href',
       '/table/service.db.schema.%22pending%2Fasset%22'
     );
-    expect(assetFqn).toBeVisible();
-    expect(assetFqn.closest('a')).toBeNull();
+    expect(
+      within(drawer).queryByText('service.db.schema."pending/asset"')
+    ).not.toBeInTheDocument();
+    expect(
+      within(drawer).queryByText(/^(label\.)?pending$/i, { selector: 'li *' })
+    ).not.toBeInTheDocument();
 
-    const requesterLink = within(panel).getByRole('link', {
+    const requesterLink = within(drawer).getByRole('link', {
       name: 'steward+review',
     });
 
@@ -132,43 +152,36 @@ describe('DataProductMembershipRequests', () => {
     }
 
     expect(
-      within(panel).getByText(/add-to-product|Add to product/)
+      within(drawer).getByText(/add-to-product|Add to product/)
     ).toBeVisible();
-    expect(
-      within(panel).getByText(/pending-additions-note|Pending additions appear/)
-    ).toBeVisible();
-    expect(within(panel).getByText(/pending-count|1 pending/)).toBeVisible();
-    expect(
-      within(panel).queryByText('service.db.schema.rejected')
-    ).not.toBeInTheDocument();
 
-    const reviewLink = within(panel).getByRole('link', {
+    const reviewLink = within(drawer).getByRole('link', {
       name: /view-membership-request|View request/,
     });
 
     expect(reviewLink).toHaveAttribute('href', '/tasks/review-task');
     expect(reviewLink).not.toHaveAttribute('target');
-    expect(mockRequests).toHaveBeenCalledWith('product-a', {
-      statusGroup: 'open',
-    });
-    expect(mockSearch).toHaveBeenCalledTimes(1);
+    expect(
+      mockRequests.mock.calls.every(
+        ([, options]) => options.statusGroup === 'open'
+      )
+    ).toBe(true);
+    expect(
+      within(drawer).queryByText('Not for this product')
+    ).not.toBeInTheDocument();
 
     await user.click(
-      within(panel).getByRole('button', {
-        name: /membership-request-history|Request history/,
-      })
+      within(drawer).getByRole('tab', { name: /^(label\.)?history$/i })
     );
-
-    const drawer = await screen.findByRole('dialog');
 
     expect(
       await within(drawer).findByText('Not for this product')
     ).toBeVisible();
     expect(
-      within(drawer).getByText('service.db.schema.rejected')
+      within(drawer).getByText(/remove-from-product|Remove from product/)
     ).toBeVisible();
     expect(
-      within(drawer).getByText(/remove-from-product|Remove from product/)
+      within(drawer).getByText(/^(label\.)?rejected$/i, { selector: 'li span' })
     ).toBeVisible();
     expect(
       within(drawer).queryByRole('link', { name: 'rejected' })
@@ -178,7 +191,7 @@ describe('DataProductMembershipRequests', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('caps the Assets preview at five and pages through thirty open requests', async () => {
+  it('keeps the page clear and pages through thirty pending requests in the drawer', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     mockRequests.mockResolvedValue({
       data: Array.from({ length: 30 }, (_, index) => ({
@@ -190,19 +203,14 @@ describe('DataProductMembershipRequests', () => {
       })),
     });
     renderPanel();
+    const trigger = screen.getByTestId('data-product-membership-requests');
 
-    const panel = await screen.findByTestId('data-product-membership-requests');
-    const viewAll = await within(panel).findByRole('button', {
-      name: /view-all-pending|View all pending/,
-    });
+    expect(
+      await within(trigger).findByText(/pending-count|30 pending/)
+    ).toBeVisible();
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
 
-    expect(within(panel).getAllByRole('listitem')).toHaveLength(5);
-    expect(within(panel).getByText(/pending-count|30 pending/)).toBeVisible();
-    expect(within(panel).queryByText('asset_5')).not.toBeInTheDocument();
-    expect(mockSearch.mock.calls[0][0].pageSize).toBe(5);
-
-    await user.click(viewAll);
-    const drawer = await screen.findByRole('dialog');
+    const drawer = await openDrawer(user);
 
     expect(within(drawer).getAllByRole('listitem')).toHaveLength(10);
 
@@ -222,7 +230,7 @@ describe('DataProductMembershipRequests', () => {
     ).toBeDisabled();
   });
 
-  it('shows a compact zero state and fetches each history page only when opened', async () => {
+  it('keeps history accessible with no pending requests and fetches each history page on demand', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     mockRequests.mockImplementation(async (_id, { statusGroup, after }) => {
       if (statusGroup === 'open') {
@@ -243,23 +251,22 @@ describe('DataProductMembershipRequests', () => {
         : { data: [rejectedRequest], after: 'next-page' };
     });
     renderPanel();
-
-    const panel = await screen.findByTestId('data-product-membership-requests');
+    const drawer = await openDrawer(user);
 
     expect(
-      await within(panel).findByText(
+      await within(drawer).findByText(
         /no-pending-membership-requests|No pending requests/
       )
     ).toBeVisible();
-    expect(within(panel).queryByRole('list')).not.toBeInTheDocument();
-    expect(mockRequests).toHaveBeenCalledTimes(1);
+    expect(
+      mockRequests.mock.calls.every(
+        ([, options]) => options.statusGroup === 'open'
+      )
+    ).toBe(true);
 
     await user.click(
-      within(panel).getByRole('button', {
-        name: /membership-request-history|Request history/,
-      })
+      within(drawer).getByRole('tab', { name: /^(label\.)?history$/i })
     );
-    const drawer = await screen.findByRole('dialog');
 
     expect(
       await within(drawer).findByText('Not for this product')

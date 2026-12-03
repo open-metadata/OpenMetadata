@@ -312,26 +312,22 @@ const getDataProductNonVersionTabs = ({
           className: 'domain-resizable-panel-container',
           wrapInCard: false,
           children: (
-            <div className="tw:@container">
-              <div className="tw:flex tw:flex-col tw:items-start tw:gap-4 tw:@5xl:flex-row-reverse">
-                <div className="tw:w-full tw:@5xl:w-80 tw:@5xl:shrink-0">
-                  <DataProductMembershipRequests productId={dataProduct.id} />
-                </div>
-                <div className="tw:w-full tw:min-w-0 tw:@5xl:flex-1">
-                  <AssetsTabs
-                    assetCount={assetCount}
-                    entityFqn={dataProduct.fullyQualifiedName}
-                    isSummaryPanelOpen={Boolean(previewAsset)}
-                    permissions={dataProductPermission}
-                    ref={assetTabRef}
-                    type={AssetsOfEntity.DATA_PRODUCT}
-                    onAddAsset={() => setAssetModalVisible(true)}
-                    onAssetClick={handleAssetClick}
-                    onRemoveAsset={handleAssetSave}
-                  />
-                </div>
+            <>
+              <div className="tw:mb-3 tw:flex tw:justify-end">
+                <DataProductMembershipRequests productId={dataProduct.id} />
               </div>
-            </div>
+              <AssetsTabs
+                assetCount={assetCount}
+                entityFqn={dataProduct.fullyQualifiedName}
+                isSummaryPanelOpen={Boolean(previewAsset)}
+                permissions={dataProductPermission}
+                ref={assetTabRef}
+                type={AssetsOfEntity.DATA_PRODUCT}
+                onAddAsset={() => setAssetModalVisible(true)}
+                onAssetClick={handleAssetClick}
+                onRemoveAsset={handleAssetSave}
+              />
+            </>
           ),
           minWidth: 800,
           flex: 0.67,
