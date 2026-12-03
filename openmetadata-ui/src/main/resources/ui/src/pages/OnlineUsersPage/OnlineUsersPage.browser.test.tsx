@@ -157,6 +157,8 @@ describe('Settings › Members › Online Users', suiteTimeout(150_000), () => {
 
   test('last activity reads from the stored activity time', async () => {
     // The column is relative to now, so the clock stands still for the test.
+    // Without vi.useFakeTimers() this mocks only Date, on purpose: timers and
+    // promises keep running, so the page and the retrying assertions still work.
     const now = Date.now();
     vi.setSystemTime(now);
     const users = [

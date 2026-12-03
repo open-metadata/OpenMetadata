@@ -148,7 +148,7 @@ test.describe('Online Users Feature', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
   test(
     'Should not show bots in online users list',
     migratedTo.javaIT(
-      'UserResourceIT#test_listOnlineUsers_allTimeWindow_includesUserWithNoActivity'
+      'UserResourceIT#test_listOnlineUsers_lastDay_excludesActiveBot'
     ),
     async ({ page }) => {
       await navigateToOnlineUsersPage(page);

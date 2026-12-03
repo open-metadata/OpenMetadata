@@ -212,6 +212,35 @@ public class DomainResourceIT extends BaseEntityIT<Domain, CreateDomain> {
   }
 
   @Test
+  void test_createDomain_acceptsTheMarketplaceDrawerPayload(TestNamespace ns) {
+    // The exact body the marketplace's add-domain drawer posts, empty collections included.
+    String name = ns.prefix("marketplace_domain");
+    Map<String, Object> drawerPayload =
+        Map.of(
+            "name", name,
+            "displayName", name,
+            "description", "<p>Marketplace domain</p>",
+            "extension", Map.of(),
+            "domainType", "Aggregate",
+            "experts", List.of(),
+            "owners", List.of(),
+            "style", Map.of(),
+            "tags", List.of());
+
+    Domain created =
+        JsonUtils.readValue(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.POST, "/v1/domains", JsonUtils.pojoToJson(drawerPayload)),
+            Domain.class);
+
+    assertEquals(name, created.getFullyQualifiedName());
+    assertEquals(DomainType.AGGREGATE, created.getDomainType());
+    assertEquals("<p>Marketplace domain</p>", created.getDescription());
+  }
+
+  @Test
   void test_createSubDomain(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 

@@ -60,7 +60,7 @@ const service = (
     id: `0a8f0c1e-0000-4000-8000-${String(index).padStart(12, '0')}`,
     name,
     displayName: name,
-    fullyQualifiedName: name,
+    fullyQualifiedName: name.includes('.') ? `"${name}"` : name,
     entityType,
     serviceType: entityType === 'databaseService' ? 'Mysql' : 'Kafka',
     health,
@@ -190,54 +190,58 @@ const mountWidget = async (
   return screen;
 };
 
-const now = Date.now();
-const failing = Array.from({ length: 4 }, (_, index) =>
-  service(
-    index + 1,
-    `0-failing-${index}`,
-    ServiceHealth.Failed,
+/**
+ * The estate, with run times taken from the clock when a test seeds it, so a
+ * long suite never compares a late test against an early timestamp.
+ */
+const seedEstate = () => {
+  const now = Date.now();
+  const failing = Array.from({ length: 4 }, (_, index) =>
+    service(
+      index + 1,
+      // The newest failure's name needs quoting and encoding in its link.
+      index === 3 ? '0-failing.prod 3' : `0-failing-${index}`,
+      ServiceHealth.Failed,
+      'databaseService',
+      {
+        state: PipelineState.Failed,
+        // A minute apart, the last one newest.
+        timestamp: now - (4 - index) * MINUTE,
+        error: `Seeded failure ${index}`,
+      }
+    )
+  );
+  const partial = service(
+    5,
+    '1-partial',
+    ServiceHealth.PartialSuccess,
+    'messagingService',
+    { state: PipelineState.PartialSuccess, timestamp: now }
+  );
+  const healthy = service(
+    6,
+    '2-healthy',
+    ServiceHealth.Success,
     'databaseService',
-    {
-      state: PipelineState.Failed,
-      // A minute apart, the last one newest.
-      timestamp: now - (4 - index) * MINUTE,
-      error: `Seeded failure ${index}`,
-    }
-  )
-);
-const target = failing[3];
-const partial = service(
-  5,
-  '1-partial',
-  ServiceHealth.PartialSuccess,
-  'messagingService',
-  {
-    state: PipelineState.PartialSuccess,
-    timestamp: now,
-  }
-);
-const healthy = service(
-  6,
-  '2-healthy',
-  ServiceHealth.Success,
-  'databaseService',
-  {
-    state: PipelineState.Success,
-    timestamp: now,
-  }
-);
-const healthyTopic = service(
-  7,
-  '2-healthy-topic',
-  ServiceHealth.Success,
-  'messagingService',
-  {
-    state: PipelineState.Success,
-    timestamp: now,
-  }
-);
-const notRun = service(8, '3-not-run', ServiceHealth.NotRun);
-const ESTATE = [...failing, partial, healthy, healthyTopic, notRun];
+    { state: PipelineState.Success, timestamp: now }
+  );
+  const healthyTopic = service(
+    7,
+    '2-healthy-topic',
+    ServiceHealth.Success,
+    'messagingService',
+    { state: PipelineState.Success, timestamp: now }
+  );
+  const notRun = service(8, '3-not-run', ServiceHealth.NotRun);
+
+  return {
+    failing,
+    target: failing[3],
+    healthy,
+    notRun,
+    all: [...failing, partial, healthy, healthyTopic, notRun],
+  };
+};
 
 describe('Landing page › Platform health', suiteTimeout(150_000), () => {
   afterEach(() => {
@@ -246,7 +250,7 @@ describe('Landing page › Platform health', suiteTimeout(150_000), () => {
   });
 
   test('summarises every health bucket from the overview tally', async () => {
-    const calls = serveEstate(ESTATE);
+    const calls = serveEstate(seedEstate().all);
     await mountWidget();
     const card = page.getByTestId(`topic-card-${TOPIC}`);
 
@@ -276,6 +280,7 @@ describe('Landing page › Platform health', suiteTimeout(150_000), () => {
   });
 
   test('an empty bucket cannot be picked', async () => {
+    const { failing, healthy } = seedEstate();
     serveEstate([...failing, healthy]);
     await mountWidget();
     const card = page.getByTestId(`topic-card-${TOPIC}`);
@@ -288,7 +293,8 @@ describe('Landing page › Platform health', suiteTimeout(150_000), () => {
   });
 
   test('lists the newest failure with its own error and offers the rest', async () => {
-    serveEstate(ESTATE);
+    const { all, failing, target } = seedEstate();
+    serveEstate(all);
     await mountWidget();
     const rows = page.getByTestId('platform-health-rows');
     const targetRow = rows.getByTestId(`failing-service-${target.summary.id}`);
@@ -306,7 +312,8 @@ describe('Landing page › Platform health', suiteTimeout(150_000), () => {
   });
 
   test("a failing row opens that service's Agents tab", async () => {
-    serveEstate(ESTATE);
+    const { all, target } = seedEstate();
+    serveEstate(all);
     // Only the URL the row opens is asserted, not the service page itself.
     await mountWidget(ADMIN, null);
 
@@ -316,7 +323,7 @@ describe('Landing page › Platform health', suiteTimeout(150_000), () => {
 
     await expect
       .poll(currentUrl)
-      .toBe(`/service/databaseServices/${target.summary.name}/agents`);
+      .toBe('/service/databaseServices/%220-failing.prod%203%22/agents');
   });
 
   for (const link of [
@@ -324,7 +331,7 @@ describe('Landing page › Platform health', suiteTimeout(150_000), () => {
     { name: 'the footer', testId: `topic-action-${TOPIC}` },
   ]) {
     test(`${link.name} opens the unfiltered services list`, async () => {
-      serveEstate(ESTATE);
+      serveEstate(seedEstate().all);
       await mountWidget();
 
       await userEvent.click(page.getByTestId(link.testId));
@@ -340,11 +347,14 @@ describe('Landing page › Platform health', suiteTimeout(150_000), () => {
   }
 
   for (const chip of [
-    { id: 'healthy', seeded: healthy },
-    { id: 'not-run', seeded: notRun },
-  ]) {
+    { id: 'healthy', bucket: 'healthy' },
+    { id: 'not-run', bucket: 'notRun' },
+  ] as const) {
     test(`the ${chip.id} chip lists its services in the card`, async () => {
-      const calls = serveEstate(ESTATE);
+      const estate = seedEstate();
+      const { target } = estate;
+      const seeded = estate[chip.bucket];
+      const calls = serveEstate(estate.all);
       await mountWidget();
       const card = page.getByTestId(`topic-card-${TOPIC}`);
       const chipButton = card.getByTestId(`topic-stat-${chip.id}`);
@@ -358,12 +368,12 @@ describe('Landing page › Platform health', suiteTimeout(150_000), () => {
 
       await expect.element(chipButton).toHaveAttribute('aria-pressed', 'true');
       await expect
-        .element(card.getByTestId(`bucket-service-${chip.seeded.summary.id}`))
+        .element(card.getByTestId(`bucket-service-${seeded.summary.id}`))
         .toBeVisible();
       await expect.element(targetRow).not.toBeInTheDocument();
       expect(currentUrl()).toBe(LANDING);
       expect(calls.at(-1)?.searchParams.getAll('health')).toEqual([
-        chip.seeded.summary.health,
+        seeded.summary.health,
       ]);
 
       await userEvent.click(card.getByTestId('topic-stat-failing'));
@@ -373,7 +383,7 @@ describe('Landing page › Platform health', suiteTimeout(150_000), () => {
   }
 
   test('a viewer denied ingestion pipelines sees no health data and sends no health request', async () => {
-    const calls = serveEstate(ESTATE);
+    const calls = serveEstate(seedEstate().all);
     // The admin's card shows the chips and the footer, so their absence below
     // is the permission at work.
     const admin = await mountWidget();

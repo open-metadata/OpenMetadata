@@ -84,7 +84,33 @@ const serveHealth = () => {
 
 const mountTable = async (make: () => Table) => {
   const reads = serveHealth();
-  await mountEntityPage({ ...entityConfig('Table'), make }, ADMIN);
+  const config = entityConfig('Table');
+  await mountEntityPage(
+    {
+      ...config,
+      make,
+      serveExtras: (server) => {
+        const child = config.serveExtras(server);
+        // Like the server, return the test suite only when `fields` asks for
+        // it, so the widget's status depends on the page requesting it.
+        worker.use(
+          http.get('/api/v1/tables/name/:fqn', ({ request }) => {
+            const fields = (
+              new URL(request.url).searchParams.get('fields') ?? ''
+            ).split(',');
+            const { testSuite, ...table } = server.current() as Table;
+
+            return HttpResponse.json(
+              fields.includes('testSuite') ? { ...table, testSuite } : table
+            );
+          })
+        );
+
+        return child;
+      },
+    },
+    ADMIN
+  );
 
   await expect.element(page.getByTestId('asset-health-widget')).toBeVisible();
 

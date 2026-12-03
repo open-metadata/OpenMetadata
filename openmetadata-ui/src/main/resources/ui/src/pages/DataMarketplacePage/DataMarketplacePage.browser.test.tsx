@@ -236,13 +236,20 @@ describe('Data Marketplace', suiteTimeout(150_000), () => {
     await expect
       .element(page.getByTestId('add-domain-form'))
       .not.toBeInTheDocument();
+    // DataProductResourceIT#post_dataProductWithTheMarketplaceDrawerPayload_201
+    // posts this exact body to the real server.
     expect(created.dataProducts).toEqual([
-      expect.objectContaining({
+      {
         name,
         displayName: name,
-        description: expect.stringContaining('Marketplace data product'),
+        description: '<p>Marketplace data product</p>',
+        extension: {},
+        experts: [],
+        owners: [],
+        style: {},
+        tags: [],
         domains: [DOMAINS[0].fullyQualifiedName],
-      }),
+      },
     ]);
     await expect
       .poll(
@@ -277,13 +284,20 @@ describe('Data Marketplace', suiteTimeout(150_000), () => {
     await expect
       .element(page.getByTestId('add-domain-form'))
       .not.toBeInTheDocument();
+    // DomainResourceIT#test_createDomain_acceptsTheMarketplaceDrawerPayload
+    // posts this exact body to the real server.
     expect(created.domains).toEqual([
-      expect.objectContaining({
+      {
         name,
         displayName: name,
+        description: '<p>Marketplace domain</p>',
+        extension: {},
         domainType: 'Aggregate',
-        description: expect.stringContaining('Marketplace domain'),
-      }),
+        experts: [],
+        owners: [],
+        style: {},
+        tags: [],
+      },
     ]);
     await expect
       .element(page.getByTestId('marketplace-domains-widget').getByText(name))

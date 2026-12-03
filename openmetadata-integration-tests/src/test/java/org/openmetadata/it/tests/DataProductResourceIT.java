@@ -136,6 +136,43 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
   }
 
   @Test
+  void post_dataProductWithTheMarketplaceDrawerPayload_201(TestNamespace ns) {
+    // The exact body the marketplace's add-data-product drawer posts, empty collections included.
+    Domain domain = getOrCreateDomain(ns);
+    String name = ns.prefix("marketplace_dp");
+    Map<String, Object> drawerPayload =
+        Map.of(
+            "name", name,
+            "displayName", name,
+            "description", "<p>Marketplace data product</p>",
+            "extension", Map.of(),
+            "experts", List.of(),
+            "owners", List.of(),
+            "style", Map.of(),
+            "tags", List.of(),
+            "domains", List.of(domain.getFullyQualifiedName()));
+
+    DataProduct created =
+        JsonUtils.readValue(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.POST, "/v1/dataProducts", JsonUtils.pojoToJson(drawerPayload)),
+            DataProduct.class);
+
+    assertEquals(name, created.getName());
+    assertEquals(
+        List.of(domain.getId()),
+        SdkClients.adminClient()
+            .dataProducts()
+            .get(created.getId().toString(), "domains")
+            .getDomains()
+            .stream()
+            .map(EntityReference::getId)
+            .toList());
+  }
+
+  @Test
   void patch_approvingADataProductClosesItsOpenApprovalTask(TestNamespace ns) {
     Domain domain = getOrCreateDomain(ns);
     DataProduct dataProduct =

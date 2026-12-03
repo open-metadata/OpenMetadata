@@ -59,22 +59,12 @@ const createImpersonatingBot = async (
   return { id: bot.id, displayName, token: JWTToken };
 };
 
-// The page in a browser test; the version authors the server records, for a
-// table and for an impersonated regular user, in two Java ITs.
-const MIGRATED = (() => {
-  const ui = migratedTo.browser(
-    'src/components/Entity/EntityVersionTimeLine/ImpersonatedVersionAuthor.browser.test.tsx'
-  );
-  const apis = [
-    'BotImpersonationIT#test_directLifecycleEdit_keepsTheBotOfTheCurrentVersion',
-    'BotImpersonationIT#test_impersonatedEdit_isVersionedApartFromTheTargetsOwnEdits',
-  ].map(migratedTo.javaIT);
-
-  return {
-    tag: [ui.tag, apis[0].tag],
-    annotation: [ui.annotation, ...apis.map((api) => api.annotation)],
-  };
-})();
+// The page in a browser test; the version authors the server records for a
+// bot's table edit on behalf of a regular user in a Java IT.
+const MIGRATED = migratedTo.split(
+  'src/components/Entity/EntityVersionTimeLine/ImpersonatedVersionAuthor.browser.test.tsx',
+  'BotImpersonationIT#test_impersonatedTableEdit_isCreditedToTheTargetAndNamesTheBot'
+);
 
 const versionEntryTestId = (version?: number) =>
   `version-entry-v${Number(version).toFixed(1)}`;

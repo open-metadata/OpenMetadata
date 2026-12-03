@@ -144,7 +144,10 @@ test.describe(
 
     test(
       'Admin can create a data product via marketplace drawer',
-      BROWSER_TEST,
+      migratedTo.split(
+        'src/pages/DataMarketplacePage/DataMarketplacePage.browser.test.tsx',
+        'DataProductResourceIT#post_dataProductWithTheMarketplaceDrawerPayload_201'
+      ),
       async ({ page }) => {
         test.slow();
 
@@ -205,7 +208,10 @@ test.describe(
 
     test(
       'Admin can create a domain via marketplace drawer',
-      BROWSER_TEST,
+      migratedTo.split(
+        'src/pages/DataMarketplacePage/DataMarketplacePage.browser.test.tsx',
+        'DomainResourceIT#test_createDomain_acceptsTheMarketplaceDrawerPayload'
+      ),
       async ({ page }) => {
         test.slow();
 
