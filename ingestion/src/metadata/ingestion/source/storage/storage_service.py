@@ -533,13 +533,13 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
             scanned += 1
             if scanned > MAX_KEYS_PER_GLOB:
                 self._listing_incomplete = True
-                msg = (
-                    f"Glob '{pattern}' scanned {MAX_KEYS_PER_GLOB:,} keys in "
-                    f"bucket '{bucket_name}' without completing. Stopping to "
-                    f"avoid excessive API usage, and skipping container deletion "
-                    f"for this run — narrow the pattern."
+                logger.warning(
+                    "Glob '%s' scanned %s keys in bucket '%s' without completing. Stopping to avoid "
+                    "excessive API usage, and skipping container deletion for this run — narrow the pattern.",
+                    pattern,
+                    f"{MAX_KEYS_PER_GLOB:,}",
+                    bucket_name,
                 )
-                self._report_warning(bucket_name, msg)
                 break
             if set(key.split(KEY_SEPARATOR)) & exclude_paths:
                 continue
@@ -646,13 +646,10 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
                     f"{type(exc).__name__}: {exc}. "
                     f"Other entries will still be processed."
                 )
-                self._report_warning(bucket_name, msg)
+                logger.warning(msg)
+                if hasattr(self, "status") and hasattr(self.status, "warning"):
+                    self.status.warning(bucket_name, msg)
         return result
-
-    def _report_warning(self, name: str, msg: str) -> None:
-        logger.warning(msg)
-        if hasattr(self, "status") and hasattr(self.status, "warning"):
-            self.status.warning(name, msg)
 
     def filter_manifest_entries(self, bucket_name: str, entries: List[MetadataEntry]) -> List[MetadataEntry]:  # noqa: UP006
         """Drop manifest entries whose ``dataPath`` should not become a
