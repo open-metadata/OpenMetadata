@@ -1,10 +1,10 @@
 # The German UI calls a data asset "Daten-Asset" and an asset "Asset"
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance") · v9 2026-11-30 (an @mention is "erwähnen") · v10 2026-11-30 (alert, topic, edge, conversation, health, insight and application) · v11 2026-12-01 (clear, assignee, stage and words that keep their product meaning)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance") · v9 2026-11-30 (an @mention is "erwähnen") · v10 2026-11-30 (alert, topic, edge, conversation, health, insight and application) · v11 2026-12-01 (clear, assignee, stage and words that keep their product meaning) · v12 2026-12-02 (formal address, capitalization in `-lowercase` keys, quotation marks, final punctuation)
 - **Deciders:** Sascha Halm (proposal), the reviewers of the linked PR
 - **Guard:** reviewer
-- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281, open-metadata/OpenMetadata#39301, open-metadata/OpenMetadata#39383, open-metadata/OpenMetadata#39484
+- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281, open-metadata/OpenMetadata#39301, open-metadata/OpenMetadata#39383, open-metadata/OpenMetadata#39484, open-metadata/OpenMetadata#39551
 
 ## Context
 `de-de.json` rendered the English "data asset" with seven different words: "Daten-Asset",
@@ -190,3 +190,31 @@ meaning of the English word instead of its meaning in the product.
   "Schicht" and "Zurück".
 - SKOS "broader" and "narrower" are "Oberbegriff" and "Unterbegriff", the terms of German thesaurus
   practice (DIN 1463).
+
+## Amendment — 2026-12-02: address, capitalization, quotation marks and final punctuation
+
+Follow-up to #38630, tracked in #39551. These rules are about style, not terms; each one was
+applied inconsistently in `de-de.json`.
+
+- The UI addresses the user formally: "Sie", "Ihr", imperatives such as "Wählen Sie …". Not "du",
+  "dein" or the informal imperative ("Wähle …", "Sieh dir … an"). Exception: example text that the
+  user writes to the AI assistant (`message.persona-context-prompt-placeholder`) keeps "du", as
+  German prompts usually do.
+- `*-lowercase` keys exist because English inserts them mid-sentence. German capitalizes nouns
+  everywhere, so a noun in such a key starts with a capital letter ("Tabelle", "Domäne",
+  "Erinnerung"). Only words that German writes in lower case stay lower case: verbs, adjectives,
+  participles, prepositions and conjunctions ("entfernen", "dauerhaft", "gelöscht", "von").
+  A verb that the code inserts into "Fehler beim {{operation}} …" is used as a noun and is
+  capitalized ("Erstellen", "Bereitstellen").
+- Quotations in running text use German quotation marks: „…“, also around placeholders
+  („{{name}}“). Code, field names and values the user types keep ASCII quotes ('tag:TagName',
+  "entries", 'PnYnMnDTnHnMnS'). A quoted button or field name uses the label exactly as the UI
+  shows it.
+- Final punctuation follows what the text is, not the English source. Descriptions (subtitles,
+  help texts, field descriptions, hints) end with a period, also without a verb, so that a family
+  of subtitles looks the same. Toasts, error and validation messages end with a period when they
+  are full sentences. Titles and headings, timeline entries ("{{user}} hat diese Aufgabe
+  genehmigt"), counters and status lines ("{{count}} Prüfungen bestanden"), options and buttons
+  take none. Placeholders in input fields, texts the UI continues ("Aufgabe für …") and values
+  that end in a space are left as they are.
+- Not decided here: "..." versus "…". `de-de` follows `en-us`, which mixes both.
