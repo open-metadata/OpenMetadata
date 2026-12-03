@@ -4,7 +4,8 @@
 - **Revisions:** v1 2026-12-02 (initial)
 - **Deciders:** ulixius9
 - **Guard:** the `*_marks_listing_incomplete` and `test_failed_glob_listing_skips_container_deletion`
-  tests in `ingestion/tests/unit/topology/storage/test_gcs_storage.py` and
+  tests in `ingestion/tests/unit/topology/storage/test_gcs_storage.py`,
+  `ingestion/tests/unit/topology/storage/test_s3_methods.py` and
   `ingestion/tests/unit/topology/storage/test_manifest_wildcards.py`
 - **Related:** #39505, ADR:2026-12-02-gcs-container-filter-selects-buckets-only
 
@@ -15,9 +16,10 @@ deletion step would remove them. GCS now follows `defaultManifest` and glob `dat
 listing paths that can fail per bucket.
 
 ## Decision
-`StorageServiceSource._listing_incomplete` is set when, on S3 or GCS, a bucket's processing aborts,
-a glob listing fails, a glob scan reaches `MAX_KEYS_PER_GLOB`, a by-depth listing fails, or a
-sample-file listing fails. While it is set, `mark_containers_as_deleted` deletes nothing for the
+`StorageServiceSource._listing_incomplete` is set when, on S3 or GCS, the bucket list fails, a
+bucket's processing aborts, a glob listing fails, a glob scan reaches `MAX_KEYS_PER_GLOB`, a by-depth
+listing fails, a sample-file listing fails, or a bucket's `openmetadata.json` exists but cannot be
+read, parsed or validated. A manifest that is absent (`FileMissingException`) is not a failure. While it is set, `mark_containers_as_deleted` deletes nothing for the
 whole run. Any new listing path must set the flag when it fails or truncates.
 
 ## Consequences

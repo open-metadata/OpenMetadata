@@ -69,7 +69,7 @@ from metadata.readers.archive import (
     open_archive_reader,
 )
 from metadata.readers.dataframe.reader_factory import SupportedTypes
-from metadata.readers.file.base import ReadException
+from metadata.readers.file.base import FileMissingException, ReadException
 from metadata.readers.file.config_source_factory import get_reader
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_container
@@ -677,8 +677,9 @@ class S3Source(StorageServiceSource):
                 else:
                     results.append(S3BucketResponse.model_validate(bucket))
         except Exception as err:
+            self._listing_incomplete = True
             logger.debug(traceback.format_exc())
-            logger.error(f"Failed to fetch buckets list - {err}")
+            logger.error("Failed to fetch buckets list - %s", err)
         return results
 
     def _fetch_metric(self, bucket_name: str, metric: S3Metric) -> float:
@@ -893,10 +894,17 @@ class S3Source(StorageServiceSource):
                 bucket_name=bucket_name,
                 verbose=False,
             )
-        except ReadException:
+        except FileMissingException:
             logger.info(
                 f"No manifest file found at {manifest_uri} — falling back to "
                 f"defaultManifest / global manifest if configured."
+            )
+            return None
+        except ReadException as exc:
+            # The manifest may exist and list containers earlier runs ingested; deleting them now would be wrong
+            self._listing_incomplete = True
+            logger.warning(
+                "Could not read bucket manifest %s, skipping container deletion for this run - %s", manifest_uri, exc
             )
             return None
 
@@ -909,6 +917,7 @@ class S3Source(StorageServiceSource):
                 f"This bucket will use the defaultManifest fallback if one is "
                 f"configured; otherwise no nested containers will be ingested."
             )
+            self._listing_incomplete = True
             logger.warning(msg)
             self.status.warning(bucket_name, msg)
             return None
@@ -922,12 +931,14 @@ class S3Source(StorageServiceSource):
                 f"fallback if one is configured; otherwise no nested "
                 f"containers will be ingested."
             )
+            self._listing_incomplete = True
             logger.warning(msg)
             self.status.warning(bucket_name, msg)
             return None
         except Exception as exc:  # pragma: no cover — defensive
             logger.debug(traceback.format_exc())
             msg = f"Unexpected error loading manifest {manifest_uri}: {exc}"
+            self._listing_incomplete = True
             logger.warning(msg)
             self.status.warning(bucket_name, msg)
             return None

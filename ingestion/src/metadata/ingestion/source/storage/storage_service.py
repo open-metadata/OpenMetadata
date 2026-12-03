@@ -443,7 +443,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
 
     def mark_containers_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
         """Mark containers missing from this run as deleted, unless a listing was incomplete"""
-        if self._listing_incomplete:
+        if self.source_config.markDeletedContainers and self._listing_incomplete:
             logger.warning(
                 "Skipping container deletion because a bucket listing failed; the container source state is incomplete."
             )
