@@ -441,10 +441,18 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
   public DataQualityReport getDataQualityReport(
       String q, String aggQuery, String index, String domain, SubjectContext subjectContext)
       throws IOException {
-    String queryWithDomain = addDomainFilter(q, domain, index);
+    String domainField = domainFieldOf(index);
+    String queryWithDomain = addDomainFilter(q, domain, domainField);
+    // Search RBAC only runs with "Enable Roles & Policies in Search" on, so the domain-only role's
+    // scope is applied here too; otherwise the counts include domains the user cannot list.
+    String scope = EntityUtil.domainAccessScopeFilter(subjectContext, domainField);
+    String scopedQuery =
+        scope == null
+            ? queryWithDomain
+            : withFilter(innerQuery(queryWithDomain), parse(scope)).toString();
     SearchAggregation searchAggregation = SearchIndexUtils.buildAggregationTree(aggQuery);
     return searchRepository.genericAggregation(
-        queryWithDomain, index, searchAggregation, subjectContext);
+        scopedQuery, index, searchAggregation, subjectContext);
   }
 
   public DataQualityReportBatchResponse getDataQualityReportBatch(
@@ -487,13 +495,22 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
 
   // The domain param narrows the report (access is enforced by the subject context in
   // genericAggregation); it applies to every q shape, including plain text and unwrapped JSON.
-  private String addDomainFilter(String query, String domain, String index) {
+  // Test case results and incidents carry their test case's domains.
+  private static String domainFieldOf(String index) {
+    return Entity.TEST_CASE_RESOLUTION_STATUS.equals(index) || Entity.TEST_CASE_RESULT.equals(index)
+        ? "testCase.domains.fullyQualifiedName"
+        : "domains.fullyQualifiedName";
+  }
+
+  private static JsonObject parse(String json) {
+    try (JsonReader reader = Json.createReader(new java.io.StringReader(json))) {
+      return reader.readObject();
+    }
+  }
+
+  private String addDomainFilter(String query, String domain, String domainField) {
     String result = query;
     if (!nullOrEmpty(domain)) {
-      String domainField =
-          Entity.TEST_CASE_RESOLUTION_STATUS.equals(index)
-              ? "testCase.domains.fullyQualifiedName"
-              : "domains.fullyQualifiedName";
       // A domain covers its sub-domains, as the test case list's navbar domain filter does.
       JsonObject domainFilter =
           Json.createObjectBuilder()

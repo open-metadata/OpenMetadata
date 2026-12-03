@@ -50,8 +50,12 @@ public class SearchListFilter extends Filter<SearchListFilter> {
   private static final String FIELD_DELETED = "deleted";
   private static final String FIELD_OWNERS_ID = "owners.id";
   private static final String FIELD_CREATED_BY = "createdBy";
-  private static final String FIELD_DOMAINS_FQN = "domains.fullyQualifiedName";
+  public static final String FIELD_DOMAINS_FQN = "domains.fullyQualifiedName";
   public static final String NAV_DOMAIN_PARAM = "navDomain";
+
+  /** A ready-made filter for the domain-only role's scope, from EntityUtil.addDomainAccessScope. */
+  public static final String DOMAIN_ACCESS_SCOPE_PARAM = "domainAccessScope";
+
   public static final String NAV_DOMAIN_KEEPS_UNASSIGNED_PARAM = "navDomainKeepsUnassigned";
   private static final String FIELD_DATA_PRODUCTS_FQN = "dataProducts.fullyQualifiedName";
   private static final String FIELD_SERVICE_NAME = "service.name";
@@ -90,6 +94,7 @@ public class SearchListFilter extends Filter<SearchListFilter> {
     ArrayList<String> conditions = new ArrayList<>();
     conditions.add(getIncludeCondition(entityType));
     conditions.add(getDomainCondition());
+    conditions.add(getQueryParam(DOMAIN_ACCESS_SCOPE_PARAM));
     conditions.add(getOwnerCondition());
     conditions.add(getCreatedByCondition());
 

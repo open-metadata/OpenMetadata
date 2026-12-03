@@ -1146,6 +1146,83 @@ public class DomainIsolationIT {
     }
   }
 
+  /**
+   * The domain-only role's scope holds for Data Quality search reads whatever the "Enable Roles &
+   * Policies in Search" setting (off by default): the summary with no domain picked ("All
+   * Domains") and the test case list's paging.total count only the user's domain tree.
+   */
+  @Test
+  void test_domainOnlyUser_dataQualitySummaryAndListTotalStayInScope(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain parent = createDomain(admin, p + "_parent", cleanup);
+      Domain child = createSubDomain(admin, p + "_child", parent, cleanup);
+      Domain foreign = createDomain(admin, p + "_foreign", cleanup);
+      DatabaseSchema schema = createShortNamedSchema(admin, p, cleanup);
+      Table parentTable = createTable(admin, p + "_tp", schema, parent, cleanup);
+      Table childTable = createTable(admin, p + "_tc", schema, child, cleanup);
+      Table foreignTable = createTable(admin, p + "_tf", schema, foreign, cleanup);
+      Map<String, String> tableByTableFqn = new HashMap<>();
+      Map<String, String> tableByTestCaseFqn = new HashMap<>();
+      for (Table table : List.of(parentTable, childTable, foreignTable)) {
+        String testCaseFqn =
+            createIncident(admin, table, table.getName() + "_dq", "columnValuesToBeNotNull");
+        tableByTableFqn.put(table.getFullyQualifiedName(), table.getFullyQualifiedName());
+        tableByTestCaseFqn.put(testCaseFqn, table.getFullyQualifiedName());
+      }
+      OpenMetadataClient parentUser = createRestrictedUserClient(admin, p, parent, cleanup);
+
+      Set<String> parentAndChild =
+          Set.of(parentTable.getFullyQualifiedName(), childTable.getFullyQualifiedName());
+      String serviceName = schema.getService().getName();
+      Awaitility.await("Data Quality counts stay inside the domain-only user's domains")
+          .atMost(Duration.ofSeconds(90))
+          .pollInterval(Duration.ofSeconds(2))
+          .untilAsserted(
+              () -> {
+                assertEquals(
+                    Set.of(
+                        parentTable.getFullyQualifiedName(),
+                        childTable.getFullyQualifiedName(),
+                        foreignTable.getFullyQualifiedName()),
+                    reportedTableFqns(admin, TEST_CASE_REPORT, tableByTableFqn, null),
+                    "admin sees every domain");
+                assertEquals(
+                    parentAndChild,
+                    reportedTableFqns(parentUser, TEST_CASE_REPORT, tableByTableFqn, null),
+                    "test case summary, All Domains");
+                assertEquals(
+                    parentAndChild,
+                    reportedTableFqns(parentUser, INCIDENT_REPORT, tableByTestCaseFqn, null),
+                    "incident summary, All Domains");
+                JsonNode page = testCaseSearchPage(parentUser, serviceName);
+                assertEquals(2, page.path("data").size(), "listed test cases");
+                assertEquals(
+                    2, page.path("paging").path("total").asInt(), "paging.total matches the rows");
+              });
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  private JsonNode testCaseSearchPage(OpenMetadataClient client, String serviceName)
+      throws Exception {
+    return MAPPER.readTree(
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/dataQuality/testCases/search/list",
+                null,
+                RequestOptions.builder()
+                    .queryParam("serviceName", serviceName)
+                    .queryParam("limit", "50")
+                    .build()));
+  }
+
   private Domain createDomain(OpenMetadataClient admin, String name, Deque<Runnable> cleanup) {
     CreateDomain create =
         new CreateDomain()

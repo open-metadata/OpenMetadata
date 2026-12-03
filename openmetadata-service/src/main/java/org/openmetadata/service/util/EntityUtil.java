@@ -1112,6 +1112,52 @@ public final class EntityUtil {
         securityContext, filter, entityType, () -> listParent(filter, entityType));
   }
 
+  /**
+   * Whether the domain-only role confines {@code subjectContext} to its assigned domains. Admins and
+   * bots are exempt.
+   */
+  public static boolean isDomainRestricted(SubjectContext subjectContext) {
+    return !subjectContext.isAdmin()
+        && !subjectContext.isBot()
+        && subjectContext.hasAnyRole(DOMAIN_ONLY_ACCESS_ROLE);
+  }
+
+  /**
+   * The domain-only role's scope as a search filter on {@code domainField}: the user's domains, their
+   * sub-domains, and items with no domain, as entity-level {@code hasDomain()} allows. Null when the
+   * caller is not domain-restricted. Search reads apply it whatever the "Enable Roles & Policies in
+   * Search" setting, so counts and totals match the rows the per-row check returns.
+   */
+  public static String domainAccessScopeFilter(SubjectContext subjectContext, String domainField) {
+    String filter = null;
+    if (subjectContext != null && isDomainRestricted(subjectContext)) {
+      List<Object> should = new ArrayList<>();
+      for (EntityReference domain : listOrEmpty(subjectContext.getUserDomains())) {
+        String fqn = domain.getFullyQualifiedName();
+        if (!nullOrEmpty(fqn)) {
+          should.add(Map.of("term", Map.of(domainField, fqn)));
+          should.add(Map.of("prefix", Map.of(domainField, fqn + Entity.SEPARATOR)));
+        }
+      }
+      should.add(
+          Map.of("bool", Map.of("must_not", Map.of("exists", Map.of("field", domainField)))));
+      filter =
+          JsonUtils.pojoToJson(Map.of("bool", Map.of("should", should, "minimum_should_match", 1)));
+    }
+    return filter;
+  }
+
+  /** The domain-only role's scope for a search-backed list, as addDomainQueryParam is for lists. */
+  public static void addDomainAccessScope(
+      SecurityContext securityContext, SearchListFilter filter) {
+    String scope =
+        domainAccessScopeFilter(
+            getSubjectContext(securityContext), SearchListFilter.FIELD_DOMAINS_FQN);
+    if (scope != null) {
+      filter.addQueryParam(SearchListFilter.DOMAIN_ACCESS_SCOPE_PARAM, scope);
+    }
+  }
+
   // The parent is only resolved when a navbar selection is actually applied.
   private static void applyDomainQueryParam(
       SecurityContext securityContext,
@@ -1122,9 +1168,7 @@ public final class EntityUtil {
     if (subjectContext.isBot()) {
       return;
     }
-    // Domain-only role: admins are exempt; everyone else is restricted to their assigned domains.
-    boolean domainRestricted =
-        !subjectContext.isAdmin() && subjectContext.hasAnyRole(DOMAIN_ONLY_ACCESS_ROLE);
+    boolean domainRestricted = isDomainRestricted(subjectContext);
     if (domainRestricted) {
       List<EntityReference> allowed = subjectContext.getUserDomains();
       if (!nullOrEmpty(allowed)) {

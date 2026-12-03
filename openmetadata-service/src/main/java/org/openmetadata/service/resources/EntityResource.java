@@ -883,6 +883,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       throws IOException {
     authorizer.authorizeRequests(securityContext, authRequests, AuthorizationLogic.ANY);
     EntityUtil.addNavbarDomainFilter(securityContext, searchListFilter, entityType);
+    // Narrows the search itself, not just the page, so paging.total counts only readable rows.
+    EntityUtil.addDomainAccessScope(securityContext, searchListFilter);
     ResultList<T> resultList =
         repository.listFromSearchWithOffset(
             uriInfo,
