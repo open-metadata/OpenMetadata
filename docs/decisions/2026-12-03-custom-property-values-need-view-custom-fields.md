@@ -23,7 +23,8 @@ read the entity. The values also travel in the change entries named `extension` 
   read its owners). Rows of a listing are decided in one batch, as the listing decides its rows.
 - A write response (PUT, PATCH) is the written entity, so it is trimmed the same way.
 - Writing a value needs ViewCustomFields as well as the edit permission: a PATCH whose `path` or
-  `from` is at or under `/extension` asks for both, and so does a PUT carrying `extension`. A
+  `from` is at or under `/extension` asks for both, and so does a PUT carrying `extension`,
+  single or bulk (`/bulk`, where a refused row fails on its own). A
   value the caller may not view is not theirs to overwrite, and a `copy`, `move` or `test` from
   `/extension` would read it back. A write of any other field is unaffected, and its response
   leaves the values out. No new permission: ViewCustomFields already names this boundary.

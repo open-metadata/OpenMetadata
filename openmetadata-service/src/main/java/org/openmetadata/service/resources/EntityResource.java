@@ -507,7 +507,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    */
   private void authorizeCustomPropertyWrite(
       SecurityContext securityContext, T entity, ResourceContextInterface resourceContext) {
-    if (entity.getExtension() != null && allowedFields.contains(Entity.FIELD_EXTENSION)) {
+    if (entity.getExtension() != null && needsCustomPropertyCheck(securityContext)) {
       authorizer.authorize(
           securityContext,
           new OperationContext(entityType, MetadataOperation.VIEW_CUSTOM_FIELDS),
@@ -2423,6 +2423,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
               new ResourceContext<>(entityType, existingEntity, repository, bulkFieldHydrator);
           authorizer.authorize(securityContext, operationContext, resourceContext);
           authorizeCreateOrUpdate(securityContext, entity, existingEntity);
+          authorizeCustomPropertyWrite(securityContext, entity, resourceContext);
         }
 
         validEntities.add(entity);
