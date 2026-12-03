@@ -33,7 +33,7 @@ JAVA_SETUPS = (
     "it-postgres-opensearch",
     "it-postgres-elasticsearch-redis",
 )
-JAVA = {"integration-test-build", *JAVA_SETUPS, "maven-sonarcloud-ci"}
+JAVA = {"integration-test-build", *JAVA_SETUPS}
 INGESTION_ON_DUTY = "<!subteam^S0AH093PEQL>"
 PLATFORM_ON_DUTY = "<!subteam^S0AH9J9UQ2V>"
 
@@ -130,7 +130,7 @@ def test_every_team_has_a_slack_step():
         ("all", PYTHON | JAVA, "refs/heads/main"),
         ("python", PYTHON, "refs/heads/main"),
         ("java", JAVA, "refs/heads/main"),
-        ("java", JAVA - {"maven-sonarcloud-ci"}, "refs/heads/example"),
+        ("java", JAVA, "refs/heads/example"),
         ("connectors", CONNECTORS, "refs/heads/main"),
     ],
 )
@@ -201,13 +201,11 @@ def test_backend_failure_alerts_platform_for_the_python_jobs_it_skipped(report):
     assert PLATFORM_ON_DUTY in json.dumps(payloads["platform"])
 
 
-def test_java_sonar_failure_is_reported_without_a_mention(report):
-    status, summary, payloads = report("java", JAVA, {"maven-sonarcloud-ci": "failure"})
-    assert status == "true"
-    assert set(payloads) == {"platform"}
-    assert "Java Sonar analysis" in payloads["platform"]["text"]
-    assert "subteam" not in json.dumps(payloads["platform"])
-    assert "Python workload selection" not in summary
+def test_java_sonar_no_longer_runs_in_ci():
+    # ADR:2026-12-02-java-sonar-analysis-no-longer-runs-in-ci
+    assert "maven-sonarcloud-ci" not in workflow_jobs()
+    assert "maven-sonarcloud-ci" not in load_summary().JOBS
+    assert not (ROOT / ".github/actions/java-sonar").exists()
 
 
 def test_failures_in_both_teams_alert_each_team(report):
