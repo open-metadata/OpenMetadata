@@ -200,6 +200,11 @@ public class AbstractNativeApplication implements NativeApplication {
     return appConfig;
   }
 
+  /**
+   * The configuration as stored, with each secret Fernet-encrypted. People read those values masked
+   * ({@link AppConfigurationSecrets}), which calls this on an instance that is constructed but not
+   * initialized, so it must not depend on {@link #init}.
+   */
   protected Map<String, Object> encryptConfiguration(Map<String, Object> appConfig) {
     return appConfig;
   }

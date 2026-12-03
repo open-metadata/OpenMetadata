@@ -29,6 +29,7 @@ import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.entity.ai.Env;
 import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
+import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.automations.TestServiceConnectionRequest;
 import org.openmetadata.schema.entity.automations.Workflow;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -234,6 +235,24 @@ class McpResponseUtilsTest {
     assertTrue(
         masked.at("/sourceConfig/config/appPrivateConfig").isMissingNode(), masked.toString());
     assertTrue(JsonUtils.pojoToJson(pipeline).contains(STORED_SECRET), MUST_NOT_MUTATE);
+  }
+
+  @Test
+  void readsMaskApplicationConfigurationSecrets() {
+    App app =
+        new App()
+            .withName("exporter")
+            .withClassName("org.example.ExporterApp")
+            .withAppConfiguration(
+                Map.of("connectionConfig", Map.of("account", "acme", "password", STORED_SECRET)));
+
+    JsonNode masked = JsonUtils.valueToTree(McpResponseUtils.maskSecrets(app));
+
+    assertEquals("acme", masked.at("/appConfiguration/connectionConfig/account").asText());
+    assertEquals(
+        PasswordEntityMasker.PASSWORD_MASK,
+        masked.at("/appConfiguration/connectionConfig/password").asText());
+    assertTrue(JsonUtils.pojoToJson(app).contains(STORED_SECRET), MUST_NOT_MUTATE);
   }
 
   @Test

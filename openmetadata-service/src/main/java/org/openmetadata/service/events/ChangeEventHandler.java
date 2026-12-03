@@ -22,12 +22,14 @@ import java.util.Optional;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
+import org.openmetadata.service.apps.AppConfigurationSecrets;
 import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineSecrets;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.SecurityUtil;
@@ -114,9 +116,12 @@ public class ChangeEventHandler implements EventHandler {
   }
 
   private static Object recordedEntity(Object entity) {
-    return entity instanceof IngestionPipeline pipeline
-        ? IngestionPipelineSecrets.withoutApplicationConfig(pipeline)
-        : entity;
+    return switch (entity) {
+      case IngestionPipeline pipeline -> IngestionPipelineSecrets.withoutApplicationConfig(
+          pipeline);
+      case App app -> AppConfigurationSecrets.masked(JsonUtils.deepCopy(app, App.class));
+      default -> entity;
+    };
   }
 
   public static ChangeEvent copyChangeEvent(ChangeEvent changeEvent) {

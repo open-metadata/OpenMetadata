@@ -13,6 +13,7 @@ import java.util.function.Consumer;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.entity.ai.McpServer;
+import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.automations.Workflow;
 import org.openmetadata.schema.entity.data.MetricGroup;
 import org.openmetadata.schema.entity.events.EventSubscription;
@@ -28,6 +29,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.alerting.channel.DestinationSecrets;
 import org.openmetadata.service.alerting.channel.ProfileWebhookSecrets;
+import org.openmetadata.service.apps.AppConfigurationSecrets;
 import org.openmetadata.service.jdbi3.ServiceEntityRepository;
 import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineSecrets;
 import org.openmetadata.service.secrets.masker.EntityMasker;
@@ -100,11 +102,12 @@ public final class McpResponseUtils {
    * response or change event does not carry them: a workflow definition's sink credentials, a
    * service's connection config, an ingestion pipeline's source config (an application pipeline's
    * {@code appConfig} and {@code appPrivateConfig} are left out), an automations workflow's
-   * request, an alert's webhook credentials, and a user's authentication mechanism. That last one
-   * is dropped rather than masked: the masker does not type every authentication mechanism, and no
-   * agent task needs any user's credentials. A metric group's member list is dropped too, as REST
-   * drops it: members are listed only through {@code /v1/metricGroups/{id}/metrics}, which leaves
-   * out the metrics the caller cannot view. Every other entity type is returned as is.
+   * request, an alert's webhook credentials, an app's configuration secrets, and a user's
+   * authentication mechanism. That last one is dropped rather than masked: the masker does not type
+   * every authentication mechanism, and no agent task needs any user's credentials. A metric
+   * group's member list is dropped too, as REST drops it: members are listed only through {@code
+   * /v1/metricGroups/{id}/metrics}, which leaves out the metrics the caller cannot view. Every other
+   * entity type is returned as is.
    *
    * <p>The mask applies to every caller, bots included: REST hands a bot the decrypted value, and no
    * agent task needs it. REST decrypts before masking; masking the stored value gives the same
@@ -118,6 +121,7 @@ public final class McpResponseUtils {
     EntityMasker masker = EntityMaskerFactory.getEntityMasker();
     return switch (entity) {
       case McpServer server -> maskedCopy(server, McpServerMasker::mask);
+      case App app -> AppConfigurationSecrets.masked(JsonUtils.deepCopy(app, App.class));
       case WorkflowDefinition definition -> WorkflowDefinitionMasker.mask(definition);
       case IngestionPipeline pipeline -> maskedCopy(
           pipeline,
