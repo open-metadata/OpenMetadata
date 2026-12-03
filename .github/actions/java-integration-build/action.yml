@@ -4,10 +4,10 @@ description: >
   so the lanes run offline. This is the only integration-test job that reaches a Maven repository
   (ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle).
 inputs:
-  lanes:
+  profiles:
     description: >
-      JSON list of {"profile", "lane"} pairs, exactly the profile and lane matrix the caller runs
-      through reusable-java-integration-lanes.yml. Every pair is checked offline against the bundle.
+      JSON list of the Maven database profiles the caller's integration-test jobs run (their
+      maven_profile values). Each one is resolved and checked offline against the bundle.
     required: true
 runs:
   using: composite
@@ -26,19 +26,19 @@ runs:
     # failing. Both resolver spellings are given because the runner image decides the Maven version.
     - name: Configure Maven for the integration-test runtime
       env:
-        LANES_JSON: ${{ inputs.lanes }}
+        PROFILES_JSON: ${{ inputs.profiles }}
         SETTINGS: ${{ github.workspace }}/.github/maven/ci-settings.xml
       shell: bash
       run: |
-        lanes="$(jq -r '.[] | "\(.profile) \(.lane)"' <<< "$LANES_JSON")"
-        if [[ -z "$lanes" ]]; then
-          echo "No integration-test lanes were given."
+        profiles="$(jq -r '.[]' <<< "$PROFILES_JSON")"
+        if [[ -z "$profiles" ]]; then
+          echo "No integration-test profiles were given."
           exit 1
         fi
         {
           echo "MAVEN_ARGS=-s $SETTINGS --strict-checksums -Daether.connector.http.retryHandler.count=6 -Daether.connector.http.retryHandler.serviceUnavailable=429,500,502,503,504 -Daether.transport.http.retryHandler.count=6 -Daether.transport.http.retryHandler.serviceUnavailable=429,500,502,503,504"
-          echo "IT_LANES<<EOF"
-          echo "$lanes"
+          echo "IT_PROFILES<<EOF"
+          echo "$profiles"
           echo "EOF"
           echo "IT_BUNDLE=$RUNNER_TEMP/java-it-build"
         } >> "$GITHUB_ENV"
@@ -71,20 +71,20 @@ runs:
           exit 1
         fi
 
-    # Run each lane's lifecycle with no test selected. Failsafe then resolves the JUnit provider it
-    # otherwise fetches only when it launches tests, which a -DskipITs build never does. The run
-    # stops at integration-test because the pom makes failsafe:verify fail when no test ran; that
-    # goal is the only one left in the lanes' lifecycle and comes from the same plugin, so it needs
-    # nothing more. The lane profiles change only properties, so one pass per database profile
-    # fetches everything; the offline check below proves it for every lane.
+    # Run each database profile's lane lifecycle with no test selected. Failsafe then resolves the
+    # JUnit provider it otherwise fetches only when it launches tests, which a -DskipITs build never
+    # does. The run stops at integration-test because the pom makes failsafe:verify fail when no
+    # test ran; that goal is the only one left and comes from the same plugin. One lane per profile
+    # is enough: the lane profiles (integrationTests.lane) change only which test classes run and a
+    # few properties, never a plugin or a dependency, so every lane needs the same artifacts.
     - name: Resolve what the lanes need
       shell: bash
       run: |
-        while read -r profile lane; do
+        while read -r profile; do
           mvn -B integration-test -pl :openmetadata-integration-tests "-P$profile" \
-            "-DintegrationTests.lane=$lane" '-Dit.test=TableResourceIT#__resolve_only' \
+            -DintegrationTests.lane=parallel '-Dit.test=TableResourceIT#__resolve_only' \
             -Dfailsafe.failIfNoSpecifiedTests=false -Dskip.embedded.bootstrap=true
-        done < <(sort -u -k1,1 <<< "$IT_LANES")
+        done <<< "$IT_PROFILES"
 
     - name: Bundle the Maven repository
       env:
@@ -107,25 +107,25 @@ runs:
 
     # The lanes run offline from this bundle alone, so prove that here, where a gap is one clear
     # failure instead of fourteen.
-    - name: Check every lane runs offline from the bundle
+    - name: Check each profile runs offline from the bundle
       shell: bash
       run: |
         offline_repository="$RUNNER_TEMP/java-it-offline-check"
         rm -rf "$offline_repository"
         mkdir -p "$offline_repository"
         tar -C "$offline_repository" -xzf "$IT_BUNDLE/maven-repository.tar.gz"
-        while read -r profile lane; do
-          log="$RUNNER_TEMP/offline-check-$profile-$lane.log"
+        while read -r profile; do
+          log="$RUNNER_TEMP/offline-check-$profile.log"
           if ! mvn -B --offline integration-test -pl :openmetadata-integration-tests "-P$profile" \
-            "-DintegrationTests.lane=$lane" '-Dit.test=TableResourceIT#__resolve_only' \
+            -DintegrationTests.lane=parallel '-Dit.test=TableResourceIT#__resolve_only' \
             -Dfailsafe.failIfNoSpecifiedTests=false -Dskip.embedded.bootstrap=true \
             "-Dmaven.repo.local=$offline_repository" > "$log" 2>&1; then
-            echo "::error title=Integration test bundle incomplete::The $profile/$lane lane cannot run offline from the bundle."
+            echo "::error title=Integration test bundle incomplete::The $profile lanes cannot run offline from the bundle."
             grep -E '^\[ERROR\]' "$log" | head -40
             exit 1
           fi
-          echo "$profile/$lane runs offline"
-        done <<< "$IT_LANES"
+          echo "$profile runs offline"
+        done <<< "$IT_PROFILES"
         rm -rf "$offline_repository"
 
     - name: Upload Integration Test Runtime

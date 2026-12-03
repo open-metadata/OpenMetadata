@@ -635,22 +635,22 @@ def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests
 
 
 @pytest.mark.parametrize("workflow", ["ci-merge-queue.yml", "ci-nightly.yml"])
-def test_it_build_checks_offline_every_lane_the_workflow_runs(workflow: str) -> None:
-    """A lane the build job did not check offline could fail on a missing artifact."""
+def test_it_build_checks_offline_every_profile_the_workflow_runs(workflow: str) -> None:
+    """A database profile the build job did not resolve and check offline could miss artifacts."""
     jobs = load(WORKFLOWS / workflow)["jobs"]
     [build] = [
         step
         for step in jobs["integration-test-build"]["steps"]
         if step.get("uses") == "./.github/actions/java-integration-build"
     ]
-    checked = {(pair["profile"], pair["lane"]) for pair in json.loads(build["with"]["lanes"])}
+    checked = json.loads(build["with"]["profiles"])
     run = {
-        (job["with"]["maven_profile"], lane)
+        job["with"]["maven_profile"]
         for job in jobs.values()
         if job.get("uses") == "./.github/workflows/reusable-java-integration-lanes.yml"
-        for lane in json.loads(job["with"]["lanes_json"])
     }
-    assert checked == run
+    assert len(checked) == len(set(checked))
+    assert set(checked) == run
 
 
 # ---------------------------------------------------------------------------
