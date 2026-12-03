@@ -77,7 +77,6 @@ import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
-import org.openmetadata.service.security.policyevaluator.DomainAccessFilter;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -100,19 +99,10 @@ public class TestCaseResolutionStatusResource
   public static final String COLLECTION_PATH = "/v1/dataQuality/testCases/testCaseIncidentStatus";
   private static final int MAX_BULK_CREATE_SIZE = 100;
   private static final String MAX_BULK_CREATE_SIZE_TEXT = "100";
-  // Matches no domain, so a domain-only caller with no domain keeps only domainless test cases.
-  private static final String NO_DOMAIN_ID = "00000000-0000-0000-0000-000000000000";
   private final TestCaseResolutionStatusMapper mapper = new TestCaseResolutionStatusMapper();
-  private final TestCaseRowAuthorization incidentRows;
 
   public TestCaseResolutionStatusResource(Authorizer authorizer) {
     super(Entity.TEST_CASE_RESOLUTION_STATUS, authorizer);
-    ResourceContextInterface noResource = TestCaseResourceContext.builder().build();
-    this.incidentRows =
-        new TestCaseRowAuthorization(
-            authorizer,
-            buildViewAuthRequests(noResource, noResource),
-            TestCaseResolutionStatusResource::incidentViewRequests);
   }
 
   public static class TestCaseResolutionStatusResultList
@@ -277,24 +267,12 @@ public class TestCaseResolutionStatusResource
       filter.addQueryParam("testDefinitionId", testDefinitionId.toString());
     }
     repository.addTestCaseOwnerFilter(filter, owner, unowned);
-    ResultList<TestCaseResolutionStatus> incidents =
-        repository.listIncidentRecords(
-            cursorForPage(page, limitParam, offset),
-            limitParam,
-            filter,
-            latest,
-            new IncidentListRange(dateField, startTs, endTs));
-    return withReadableIncidents(securityContext, incidents);
-  }
-
-  private ResultList<TestCaseResolutionStatus> withReadableIncidents(
-      SecurityContext securityContext, ResultList<TestCaseResolutionStatus> incidents) {
-    incidents.setData(
-        incidentRows.readable(
-            securityContext,
-            incidents.getData(),
-            incident -> incident.getTestCaseReference().getFullyQualifiedName()));
-    return incidents;
+    return repository.listIncidentRecords(
+        cursorForPage(page, limitParam, offset),
+        limitParam,
+        filter,
+        latest,
+        new IncidentListRange(dateField, startTs, endTs));
   }
 
   @GET
@@ -457,28 +435,8 @@ public class TestCaseResolutionStatusResource
       filter.addQueryParam("incidentEndTs", String.valueOf(endTs));
     }
     filter.addQueryParam("incidentGroupKey", group);
-    filter.addQueryParam(
-        ListFilter.INCIDENT_ACCESS_DOMAIN_ID,
-        domainOnlyScopeIds(getSubjectContext(securityContext)));
     return repository.listIncidentGroups(
         groupByDimension, filter, sortField, sortType, limit, cursorForPage(page, limit, offset));
-  }
-
-  /**
-   * The domain and sub-domain ids a domain-only caller (bots included) may read incidents of, or
-   * null for anyone else. A caller with no domain gets an id no domain has, which leaves only
-   * domainless test cases.
-   */
-  private static String domainOnlyScopeIds(SubjectContext subjectContext) {
-    String ids = null;
-    if (DomainAccessFilter.shouldApply(subjectContext)) {
-      String scope =
-          listOrEmpty(subjectContext.getUserDomains()).stream()
-              .map(EntityUtil::domainAndSubDomainIds)
-              .collect(Collectors.joining(","));
-      ids = nullOrEmpty(scope) ? NO_DOMAIN_ID : scope;
-    }
-    return ids;
   }
 
   @GET
@@ -514,9 +472,7 @@ public class TestCaseResolutionStatusResource
         buildViewAuthRequests(testCaseResourceContext, entityResourceContext);
     authorizer.authorizeRequests(securityContext, requests, AuthorizationLogic.ANY);
 
-    return withReadableIncidents(
-        securityContext,
-        repository.listTestCaseResolutionStatusesForStateId(stateId, limit, after));
+    return repository.listTestCaseResolutionStatusesForStateId(stateId, limit, after);
   }
 
   @GET
@@ -544,19 +500,24 @@ public class TestCaseResolutionStatusResource
           UUID testCaseResolutionStatusId) {
     TestCaseResolutionStatus testCaseResolutionStatus =
         repository.getByIdOrNotFound(testCaseResolutionStatusId);
-    authorizer.authorizeRequests(
-        securityContext,
-        incidentViewRequests(
-            testCaseResolutionStatus.getTestCaseReference().getFullyQualifiedName()),
-        AuthorizationLogic.ANY);
-    return testCaseResolutionStatus;
-  }
+    TestCase testCase =
+        Entity.getEntityByName(
+            Entity.TEST_CASE,
+            testCaseResolutionStatus.getTestCaseReference().getFullyQualifiedName(),
+            "",
+            Include.ALL);
 
-  /** The requests an incident is read with: a view grant on its test case or the tested entity. */
-  private static List<AuthRequest> incidentViewRequests(String testCaseFQN) {
-    TestCaseRowAuthorization.TestCaseContexts contexts =
-        TestCaseRowAuthorization.TestCaseContexts.of(testCaseFQN);
-    return buildViewAuthRequests(contexts.testCase(), contexts.testedEntity());
+    MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(testCase.getEntityLink());
+
+    ResourceContextInterface testCaseResourceContext =
+        TestCaseResourceContext.builder().name(testCase.getFullyQualifiedName()).build();
+    ResourceContextInterface entityResourceContext =
+        TestCaseResourceContext.builder().entityLink(entityLink).build();
+    List<AuthRequest> requests =
+        buildViewAuthRequests(testCaseResourceContext, entityResourceContext);
+    authorizer.authorizeRequests(securityContext, requests, AuthorizationLogic.ANY);
+
+    return testCaseResolutionStatus;
   }
 
   @POST
