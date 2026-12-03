@@ -172,6 +172,43 @@ describe('GlossaryTermRelationSettingsPage', () => {
     ).toBeInTheDocument();
   });
 
+  it('clears a search the saved relationship type does not match', async () => {
+    const created = createRelationshipTypeMock({
+      id: 'created-id',
+      name: 'supersedes',
+      systemDefined: false,
+    });
+    const other = createRelationshipTypeMock({
+      id: 'other-id',
+      name: 'synonymOf',
+      systemDefined: false,
+    });
+    mockListRelationshipTypes.mockResolvedValue({
+      data: [EXISTING_TYPE, other],
+      paging: { total: 2 },
+    });
+    mockCreateRelationshipType.mockResolvedValue(created);
+    render(<GlossaryTermRelationSettingsPage />);
+
+    await screen.findByTestId('mock-edit-synonymOf');
+    fireEvent.change(screen.getByTestId('relation-type-search'), {
+      target: { value: 'governed' },
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('mock-edit-synonymOf')
+      ).not.toBeInTheDocument()
+    );
+    fireEvent.click(screen.getByTestId('add-relation-type-btn'));
+    fireEvent.click(screen.getByTestId('fill-valid-form'));
+    fireEvent.click(screen.getByTestId('save-btn'));
+
+    expect(
+      await screen.findByTestId(`mock-edit-${created.name}`)
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('relation-type-search')).toHaveValue('');
+  });
+
   it('updates an existing first-class relationship type', async () => {
     const updated = createRelationshipTypeMock({
       ...EXISTING_TYPE,
@@ -234,6 +271,67 @@ describe('GlossaryTermRelationSettingsPage', () => {
     ).toBeInTheDocument();
     expect(
       screen.queryByText(relationshipTypes[0].name)
+    ).not.toBeInTheDocument();
+  });
+
+  it('filters relationship types by name or display name', async () => {
+    const relationshipTypes = [
+      createRelationshipTypeMock({
+        id: 'governed-id',
+        name: 'governedBy',
+        displayName: 'Governed By',
+      }),
+      createRelationshipTypeMock({
+        id: 'synonym-id',
+        name: 'synonymOf',
+        displayName: 'Synonym Of',
+      }),
+    ];
+    mockListRelationshipTypes.mockResolvedValue({
+      data: relationshipTypes,
+      paging: { total: relationshipTypes.length },
+    });
+
+    render(<GlossaryTermRelationSettingsPage />);
+
+    await screen.findByTestId('mock-edit-synonymOf');
+    fireEvent.change(screen.getByTestId('relation-type-search'), {
+      target: { value: 'GOVERNED' },
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('mock-edit-synonymOf')
+      ).not.toBeInTheDocument()
+    );
+
+    expect(screen.getByTestId('mock-edit-governedBy')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('relation-type-search'), {
+      target: { value: 'synonym of' },
+    });
+
+    expect(
+      await screen.findByTestId('mock-edit-synonymOf')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('mock-edit-governedBy')
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the no-results placeholder when nothing matches the search', async () => {
+    render(<GlossaryTermRelationSettingsPage />);
+
+    await screen.findByTestId('mock-edit-governedBy');
+    fireEvent.change(screen.getByTestId('relation-type-search'), {
+      target: { value: 'does-not-exist' },
+    });
+
+    expect(
+      await screen.findByText('label.no-matching-result-plural')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('relationship-type-table')
     ).not.toBeInTheDocument();
   });
 });

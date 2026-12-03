@@ -12,18 +12,27 @@
  */
 
 import { ComponentType, FC, ReactElement, ReactNode } from 'react';
+import type { PagingHandlerParams } from '../components/common/NextPrevious/NextPrevious.interface';
 import {
   TaskDetailDescriptor,
   TaskStatTilesProps,
 } from '../components/discovery/personal-space/InboxPage/taskDetail.types';
 import type { ProfileHeaderOverride } from '../components/discovery/personal-space/Profile/profileNavConfig';
+import type {
+  Agent,
+  AgentRun,
+} from '../components/ServiceAgents/AgentsPage.interface';
 import { PluginRouteProps } from '../components/Settings/Applications/plugins/AppPlugin';
 import { OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
 import { ServiceCategory } from '../enums/service.enum';
+import type { IngestionPipeline } from '../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { Task } from '../generated/entity/tasks/task';
 import { User } from '../generated/entity/teams/user';
 import { EntityReference } from '../generated/entity/type';
+import type { UsePagingInterface } from '../hooks/paging/usePaging';
+import type { AuthenticationConfigurationWithScope } from '../interface/auth.interface';
 import { ServicesType } from '../interface/service.interface';
+import type { CollateAgentAutomation } from '../rest/applicationAPI';
 
 /**
  * Extension Point Type Definitions
@@ -286,6 +295,46 @@ export interface MembersSectionContribution {
   descriptionKey?: string;
 }
 
+/** What a contributed SECURITY row knows about the profile it renders on. */
+export interface ProfileSecurityRowProps {
+  /** The user whose profile is shown. */
+  user: User;
+  /** True on your own profile. */
+  isSelf: boolean;
+  /** Authentication setup of the instance. */
+  authConfig?: AuthenticationConfigurationWithScope;
+}
+
+/**
+ * Profile SECURITY row contribution
+ *
+ * A downstream build contributes a row that renders in the profile's SECURITY
+ * section under the built-in Change Password row. The section shows whenever a
+ * row applies, even when the password cannot be changed.
+ *
+ * @example
+ * ```typescript
+ * registry.contribute<ProfileSecurityRowContribution>({
+ *   extensionPointId: EXTENSION_POINTS.PROFILE_SECURITY_ROWS,
+ *   data: {
+ *     key: 'active-sessions',
+ *     component: ActiveSessionsRow,
+ *     condition: ({ isSelf }) => isSelf,
+ *   },
+ * });
+ * ```
+ */
+export interface ProfileSecurityRowContribution {
+  /** Unique key for the row. */
+  key: string;
+
+  /** The row, rendered inside the SECURITY card. */
+  component: ComponentType<ProfileSecurityRowProps>;
+
+  /** Whether the row applies to this profile; shown everywhere when absent. */
+  condition?: (props: ProfileSecurityRowProps) => boolean;
+}
+
 /**
  * Generic action button contribution
  *
@@ -361,6 +410,59 @@ export interface TestConnectionActionProps {
 export interface TestConnectionActionContribution {
   key: string;
   component: ComponentType<TestConnectionActionProps>;
+}
+
+/** The AutoPilot trigger with the live state that disables it while a run is in flight. */
+export interface AutoPilotAction {
+  onTrigger: () => Promise<void>;
+  isLoading: boolean;
+  isDisabled: boolean;
+  disabledMessage?: string;
+}
+
+/**
+ * Props for a `SERVICE_DETAILS_AI_AGENTS_WIDGET` contribution. The page owns the AI automations
+ * list (and its refresh) so the Agents tab badge and the Insights tab read the same one.
+ */
+export interface AiAgentsWidgetProps {
+  serviceCategory: ServiceCategory;
+  serviceDetails: ServicesType;
+  collateAgentsList: CollateAgentAutomation[];
+  collateAgentPagingInfo: UsePagingInterface;
+  isCollateAgentLoading: boolean;
+  autoPilotAction: AutoPilotAction;
+  onCollateAgentPageChange: (params: PagingHandlerParams) => void;
+  onRefresh: () => void;
+}
+
+export interface AiAgentsWidgetContribution {
+  key: string;
+  component: ComponentType<AiAgentsWidgetProps>;
+}
+
+/** Props for a `SERVICE_DETAILS_ADD_AGENT_ACTION` contribution. */
+export interface AddAgentActionProps {
+  serviceCategory: ServiceCategory;
+  serviceDetails: ServicesType;
+  serviceName: string;
+  ingestionList: IngestionPipeline[];
+}
+
+export interface AddAgentActionContribution {
+  key: string;
+  component: ComponentType<AddAgentActionProps>;
+}
+
+/** Props for a `SERVICE_DETAILS_AGENT_RUN_ACTIONS` contribution: a failed or partial run. */
+export interface AgentRunActionProps {
+  agent: Agent;
+  run: AgentRun;
+  onClose: () => void;
+}
+
+export interface AgentRunActionContribution {
+  key: string;
+  component: ComponentType<AgentRunActionProps>;
 }
 
 /**

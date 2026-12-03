@@ -39,6 +39,7 @@ import {
   TaskEntityType,
   TaskPayload,
 } from '../rest/tasksAPI';
+import { isDescriptionContentEmpty } from './BlockEditorPureUtils';
 import { isRecognizerFeedbackTask } from './TaskActionUtils';
 import { getDefaultTaskFormSchema } from './TaskFormSchemaRegistry';
 import { getNormalizedTaskPayload } from './TaskPayloadUtils';
@@ -282,6 +283,36 @@ const getTransitionRequiresComment = (
   Boolean(
     transition?.requiresComment ||
       (transitionConfig as Record<string, unknown> | undefined)?.requiresComment
+  );
+
+/** Whether a transition needs a comment: the transition or its form says so. */
+export const isTransitionCommentRequired = (
+  taskFormSchema?: TaskFormSchema,
+  transition?: Pick<
+    TaskAvailableTransition,
+    'id' | 'formRef' | 'requiresComment'
+  >
+) =>
+  getTransitionRequiresComment(
+    getTransitionFormConfig(taskFormSchema, transition),
+    transition
+  );
+
+/**
+ * Whether a transition that needs a comment is about to be submitted without
+ * one. The comment field only shows the box: it is not in the form's
+ * `required`, and an emptied rich-text editor still holds markup.
+ */
+export const isTransitionCommentMissing = (
+  taskFormSchema: TaskFormSchema | undefined,
+  transition:
+    | Pick<TaskAvailableTransition, 'id' | 'formRef' | 'requiresComment'>
+    | undefined,
+  payload?: TaskPayload
+) =>
+  isTransitionCommentRequired(taskFormSchema, transition) &&
+  isDescriptionContentEmpty(
+    typeof payload?.comment === 'string' ? payload.comment : ''
   );
 
 export const getTaskTransitionFormSchema = (

@@ -11,6 +11,9 @@
 
 name: py-cli-e2e-tests-v2
 on:
+  # Nightly beside v1 (ci-nightly, 01:00) so graduation has a run history; offset to spread shared-source load.
+  schedule:
+    - cron: 0 2 * * *
   workflow_dispatch:
     inputs:
       connectors:
