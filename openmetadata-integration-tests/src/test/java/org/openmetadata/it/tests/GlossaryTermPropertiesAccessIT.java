@@ -49,6 +49,7 @@ import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -64,10 +65,12 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.CONCURRENT)
 class GlossaryTermPropertiesAccessIT {
+  // Phone holds CCPA, so this changes its value: a patch that changes none asks for no operation.
   private static final String SCOPE_VALUE_PATCH =
-      op("add", "/propertyValues/regulatoryScope", "[\"CCPA\"]");
+      op("add", "/propertyValues/regulatoryScope", "[\"GDPR\"]");
   private static final String NEW_DEFINITION_PATCH =
       op("add", "/propertyDefinitions/-", "{\"name\":\"tier\",\"datatype\":\"string\"}");
+  private static final String REGION_IS_EU = op("test", "/propertyValues/region/0", "\"EU\"");
 
   private final OpenMetadataClient admin = SdkClients.adminClient();
 
@@ -237,7 +240,7 @@ class GlossaryTermPropertiesAccessIT {
     GlossaryTerm withValue = patch(owner, fixture.phone(), SCOPE_VALUE_PATCH);
     GlossaryTerm withDefinition = patch(owner, fixture.customer(), NEW_DEFINITION_PATCH);
 
-    assertEquals(List.of("CCPA"), withStored(withValue).getPropertyValues().get("regulatoryScope"));
+    assertEquals(List.of("GDPR"), withStored(withValue).getPropertyValues().get("regulatoryScope"));
     assertEquals(4, withStored(withDefinition).getPropertyDefinitions().size());
   }
 
@@ -275,7 +278,7 @@ class GlossaryTermPropertiesAccessIT {
         op("replace", "/propertyDefinitions/0/displayName", "\"Scope\""));
 
     assertEquals(
-        List.of("CCPA"), withStored(fixture.phone()).getPropertyValues().get("regulatoryScope"));
+        List.of("GDPR"), withStored(fixture.phone()).getPropertyValues().get("regulatoryScope"));
     assertEquals(4, withStored(fixture.customer()).getPropertyDefinitions().size());
     assertThrows(
         ForbiddenException.class,
@@ -298,12 +301,151 @@ class GlossaryTermPropertiesAccessIT {
                 MetadataOperation.EDIT_PROPERTY_VALUES,
                 MetadataOperation.CREATE_PROPERTY));
 
-    patch(editor, fixture.phone(), SCOPE_VALUE_PATCH);
-    patch(denied, fixture.customer(), op("replace", "/description", "\"still editable\""));
-
     assertThrows(ForbiddenException.class, () -> patch(denied, fixture.phone(), SCOPE_VALUE_PATCH));
     assertThrows(
         ForbiddenException.class, () -> patch(denied, fixture.customer(), NEW_DEFINITION_PATCH));
+
+    patch(editor, fixture.phone(), SCOPE_VALUE_PATCH);
+    patch(denied, fixture.customer(), op("replace", "/description", "\"still editable\""));
+  }
+
+  @Test
+  void aDefinitionDeleteBesideATestOfAValueIsStillRefusedByADenyOfDeleteProperty(TestNamespace ns) {
+    Fixture fixture = fixture(ns, glossary(ns, "guarddel", null));
+    OpenMetadataClient denied =
+        clientWithRules(
+            ns,
+            "nodelete",
+            rule("all", Rule.Effect.ALLOW, MetadataOperation.EDIT_ALL),
+            rule("nodelete", Rule.Effect.DENY, MetadataOperation.DELETE_PROPERTY));
+
+    assertThrows(
+        ForbiddenException.class,
+        () -> patch(denied, fixture.customer(), REGION_IS_EU, removeOp("/propertyDefinitions/1")));
+
+    assertEquals(3, withStored(fixture.customer()).getPropertyDefinitions().size());
+  }
+
+  @Test
+  void aDefinitionEditBesideATestOfAValueNeedsEditProperty(TestNamespace ns) {
+    Fixture fixture = fixture(ns, glossary(ns, "guardedit", null));
+    OpenMetadataClient describer =
+        clientWithRules(
+            ns,
+            "describer",
+            rule(
+                "describe",
+                Rule.Effect.ALLOW,
+                MetadataOperation.EDIT_DESCRIPTION,
+                MetadataOperation.EDIT_PROPERTY_VALUES));
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            patch(
+                describer,
+                fixture.customer(),
+                REGION_IS_EU,
+                op("add", "/propertyDefinitions/1/description", "\"Where it applies\"")));
+
+    assertNull(withStored(fixture.customer()).getPropertyDefinitions().get(1).getDescription());
+  }
+
+  @Test
+  void addingAPropertyWithItsValueNeedsCreatePropertyAndEditPropertyValues(TestNamespace ns) {
+    Fixture fixture = fixture(ns, glossary(ns, "addvalue", null));
+    OpenMetadataClient adder =
+        clientWithRules(
+            ns,
+            "adder",
+            rule(
+                "add",
+                Rule.Effect.ALLOW,
+                MetadataOperation.CREATE_PROPERTY,
+                MetadataOperation.EDIT_PROPERTY_VALUES));
+    OpenMetadataClient creator =
+        clientWithRules(
+            ns, "creator", rule("create", Rule.Effect.ALLOW, MetadataOperation.CREATE_PROPERTY));
+    String tierValue = op("add", "/propertyValues/tier", "[\"Gold\"]");
+
+    assertThrows(
+        ForbiddenException.class,
+        () -> patch(creator, fixture.customer(), NEW_DEFINITION_PATCH, tierValue));
+    patch(adder, fixture.customer(), NEW_DEFINITION_PATCH, tierValue);
+
+    GlossaryTerm customer = withStored(fixture.customer());
+    assertEquals(4, customer.getPropertyDefinitions().size());
+    assertEquals(List.of("Gold"), customer.getPropertyValues().get("tier"));
+  }
+
+  @Test
+  void editingAPropertyWithItsValueNeedsEditPropertyAndEditPropertyValues(TestNamespace ns) {
+    Fixture fixture = fixture(ns, glossary(ns, "editvalue", null));
+    OpenMetadataClient editor =
+        clientWithRules(
+            ns,
+            "propeditor",
+            rule(
+                "edit",
+                Rule.Effect.ALLOW,
+                MetadataOperation.EDIT_PROPERTY,
+                MetadataOperation.EDIT_PROPERTY_VALUES));
+
+    patch(
+        editor,
+        fixture.customer(),
+        op("test", "/propertyDefinitions/1/name", "\"region\""),
+        op("add", "/propertyDefinitions/1/description", "\"Where it applies\""),
+        op("add", "/propertyValues/region", "[\"US\"]"));
+
+    GlossaryTerm customer = withStored(fixture.customer());
+    assertEquals("Where it applies", customer.getPropertyDefinitions().get(1).getDescription());
+    assertEquals(List.of("US"), customer.getPropertyValues().get("region"));
+  }
+
+  @Test
+  void aValueEditBesideAnotherFieldIsStillRefusedByADenyOfEditPropertyValues(TestNamespace ns) {
+    Fixture fixture = fixture(ns, glossary(ns, "bundled", null));
+    OpenMetadataClient denied =
+        clientWithRules(
+            ns,
+            "novalues",
+            rule("all", Rule.Effect.ALLOW, MetadataOperation.EDIT_ALL),
+            rule("novalues", Rule.Effect.DENY, MetadataOperation.EDIT_PROPERTY_VALUES));
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            patch(
+                denied,
+                fixture.phone(),
+                op("add", "/synonyms", "[\"handset\"]"),
+                SCOPE_VALUE_PATCH));
+    patch(denied, fixture.phone(), op("add", "/synonyms", "[\"handset\"]"));
+
+    GlossaryTerm phone =
+        admin.glossaryTerms().get(fixture.phone().getId().toString(), "propertyValues");
+    assertEquals(List.of("CCPA"), phone.getPropertyValues().get("regulatoryScope"));
+    assertEquals(List.of("handset"), phone.getSynonyms());
+  }
+
+  @Test
+  void deletingAPropertyRecordsTheValueItsOwnerLoses(TestNamespace ns) {
+    Fixture fixture = fixture(ns, glossary(ns, "recorded", null));
+
+    GlossaryTerm patched =
+        patch(
+            admin,
+            fixture.customer(),
+            op("test", "/propertyDefinitions/1/name", "\"region\""),
+            removeOp("/propertyDefinitions/1"));
+
+    List<String> deleted =
+        patched.getChangeDescription().getFieldsDeleted().stream()
+            .map(FieldChange::getName)
+            .toList();
+    assertTrue(deleted.contains("propertyValues.region"), deleted.toString());
+    assertNull(withStored(fixture.customer()).getPropertyValues().get("region"));
   }
 
   @Test

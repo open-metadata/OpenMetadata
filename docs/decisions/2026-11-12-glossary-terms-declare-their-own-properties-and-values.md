@@ -1,7 +1,7 @@
 # Glossaries and glossary terms declare properties, and each term holds its own values
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-30 (glossaries declare properties, values are not inherited, generic property operations, `markdown` and `entityReference` datatypes, required properties)
+- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-30 (glossaries declare properties, values are not inherited, generic property operations, `markdown` and `entityReference` datatypes, required properties) · v3 2026-12-03 (a PATCH is authorized by the change it makes and applied to the term as its author was shown it, in the repository; change descriptions and versions name only viewable references)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `reviewer`
 - **Related:** `docs/plans/2026-11-12-glossary-term-properties.md`, #37819,
@@ -62,9 +62,15 @@ generic shape.
   The marker keeps them apart from custom-property rows, which use an empty `columnKey`. A hard
   delete of a target removes its rows. Resolution drops ids that have no row, and the term's next
   write removes them. `effectiveProperties` carries the resolved references. Both fields name only
-  targets the caller may view, and a write adds back the stored ids the caller was not shown, except that a value the caller sets
-  for a single-valued property replaces a hidden one, because hiding protects reading the target,
-  not the slot.
+  targets the caller may view, and so do the changes of values in a term's change descriptions and
+  in its stored versions. A write adds back the stored ids the caller was not shown, each where it
+  is stored, except that a value the caller sets for a single-valued property replaces a hidden
+  one, because hiding protects reading the target, not the slot.
+- A PATCH is applied to the term as its author was shown it: without the ids the author may not
+  view, the change descriptions and `effectiveProperties`. An index, a `test`, a `copy` and the
+  error of a patch that cannot be applied then mean what the author saw. The repository stores the
+  difference between the stored term and the result, so the write names only what changed. An
+  admin, and any author shown every value the term names, has the patch applied as sent.
 - A create or update of a term whose effective properties include a required property with no value
   returns 400 naming the missing properties. Deleting, restoring, following and voting are exempt,
   because they do not edit the term's content.
@@ -84,6 +90,13 @@ generic shape.
   also returns true for `CreateProperty` and `DeleteProperty`. An explicit deny beats `EditAll`. No
   default role gains a definition operation. v1's `EditGlossaryTermProperties` never shipped and is
   removed.
+- A PATCH needs these operations for the difference between the stored entity and the patched
+  one, not for the locations it names. A location in `propertyDefinitions` or `propertyValues`
+  carries no operation (`ResourceRegistry.authorizeFieldByChange`), and every other location keeps
+  its own, so a patch that also edits another field needs both. The repository makes the check
+  before the patch is stored or held for approval, so REST, MCP and bulk edits share it. A patch
+  that leaves the properties as stored needs none of the four, and one that cannot be applied
+  fails with its own error, a 400 on REST, and writes nothing.
 - A PUT follows the rule of `extension`. An omitted field keeps the stored value, a sent value
   replaces it, and a bot's PUT never removes stored definitions or values.
 - The UI edits a definition by its index and guards it with a JSON Patch `test` on the name. On a
@@ -101,8 +114,14 @@ generic shape.
   relationship type or DDL is added.
 - A reader always sees which term a value belongs to. A team that wants one value on a whole subtree
   sets it on each term.
-- Deleting a property is immediate and final. The declaring entity's version records it, and the
-  terms that lose a value keep their version numbers.
+- Deleting a property is immediate and final. The declaring entity's version records it, with the
+  value a declaring term loses, and the other terms that lose a value keep their version numbers.
+- A caller who is not an admin sees an id a term no longer holds, in a change description or a
+  stored version, only while a definition of its key says what it names, in that version or in
+  effect now, and the caller may view the entity. Otherwise the id is left out, and a change whose
+  two sides then read the same is not listed.
+- The repository checks skip a system write. REST and MCP record every write by the account named
+  `admin` as one, so they still check that account when it exists and is not an admin.
 - A required property is enforced strictly. Adding one, or making one required, blocks every later
   write to every term in scope that lacks a value, until someone fills it. That covers bot and
   ingestion PUTs, CSV imports, moves, renames, approvals of draft terms and every PATCH. CSV has no
@@ -129,3 +148,11 @@ values are no longer inherited, four generic operations replace `EditGlossaryTer
 endpoint serves glossaries and counts missing values. v1 resolved a term's value from the nearest
 entry up to the declaring term, treated an empty list as an absence the terms below inherited, and
 named the source in `valuesFrom`. The body above states the v2 rules.
+
+v3, 2026-12-03. A PATCH was authorized by the locations it names, with the definition difference
+added by each resource, and a caller's patch was rewritten operation by operation to keep the ids
+the caller was not shown. Both now follow the change: the repository applies the patch to the
+term as its author was shown it, stores the difference from the stored term, and requires the
+property operations of that difference, for REST, MCP and bulk edits alike. Change descriptions
+and stored versions now name only the references the caller may view, and a term that deletes its
+own property records the value it loses.

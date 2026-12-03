@@ -129,16 +129,21 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.ResourceRegistry;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryPropertyPatchOperations;
 import org.openmetadata.service.glossary.GlossaryTermPropertyGuard;
 import org.openmetadata.service.glossary.GlossaryTermPropertyGuard.PropertyWrite;
+import org.openmetadata.service.glossary.GlossaryTermPropertyHistory;
 import org.openmetadata.service.glossary.GlossaryTermPropertyImpacts;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPass;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
 import org.openmetadata.service.glossary.GlossaryTermPropertyRules;
+import org.openmetadata.service.glossary.GlossaryTermPropertyViews;
 import org.openmetadata.service.governance.approval.ApprovalGate;
+import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.OntologyRelationshipRow;
 import org.openmetadata.service.jdbi3.OntologyDAO.OntologyLineageRow;
@@ -185,6 +190,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   private static final String ES_MISSING_DATA =
       "Entity Details is unavailable in Elastic Search. Please reindex to get more Information.";
   private static final String PROPERTY_FIELDS = "propertyDefinitions,propertyValues";
+  private static final String PROPERTY_VALUE_CHANGE_PREFIX =
+      GlossaryPropertyPatchOperations.VALUES_FIELD + Entity.SEPARATOR;
   private static final String UPDATE_FIELDS =
       "conceptMappings,references,relatedTerms,synonyms,style," + PROPERTY_FIELDS;
   private static final String PATCH_FIELDS =
@@ -222,6 +229,10 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         new RelationshipTypeResolver(Entity.getCollectionDAO().relationshipTypeDAO());
     propertyGuard = new GlossaryTermPropertyGuard(Entity.getCollectionDAO());
     propertyImpacts = new GlossaryTermPropertyImpacts(Entity.getCollectionDAO());
+    ResourceRegistry.authorizeFieldByChange(
+        GLOSSARY_TERM, GlossaryPropertyPatchOperations.DEFINITIONS_FIELD);
+    ResourceRegistry.authorizeFieldByChange(
+        GLOSSARY_TERM, GlossaryPropertyPatchOperations.VALUES_FIELD);
     supportsSearch = true;
     renameAllowed = true;
     approvalTaskReviewsEntityStatus = true;
@@ -1204,6 +1215,67 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     propertyGuard.checkEdit(original, JsonUtils.deepCopy(updated, GlossaryTerm.class));
   }
 
+  /**
+   * A term's reads leave out the reference values its caller may not view, in its values and in
+   * the changes its change descriptions record, so the patch of such a caller runs on the term
+   * without them (ADR:2026-11-12-glossary-terms-declare-their-own-properties-and-values).
+   */
+  @Override
+  protected JsonPatch patchAsShownTo(
+      final GlossaryTerm original, final JsonPatch patch, final ChangeActor actor) {
+    JsonPatch shown = patch;
+    if (!GlossaryTermPropertyHistory.namedIds(original).isEmpty() && mayBeShownLess(actor)) {
+      final Set<UUID> hidden = referencesHiddenFrom(actor, original.getId());
+      shown =
+          GlossaryTermPropertyViews.patchOfShown(
+              original,
+              patch,
+              hidden,
+              hidden.isEmpty() ? Set.of() : getSingleValuedPropertyNames(original.getId()));
+    }
+    return shown;
+  }
+
+  // A read shows an admin every value, so the patch of one runs on the term as stored.
+  private static boolean mayBeShownLess(final ChangeActor actor) {
+    return answersForWrite(actor) && !ViewPermissionFilter.isAdmin(actor);
+  }
+
+  private Set<UUID> referencesHiddenFrom(final ChangeActor actor, final UUID termId) {
+    final List<EntityReference> held = getHeldReferences(termId);
+    return held.isEmpty()
+        ? Set.of()
+        : new ViewPermissionFilter(Entity.getAuthorizer()).hiddenIds(actor, held);
+  }
+
+  /**
+   * The property operations of the change the patch makes, on top of the operations the request
+   * was authorized for by the locations it names.
+   */
+  @Override
+  protected void authorizePatch(
+      final GlossaryTerm original, final JsonPatch patch, final ChangeActor actor) {
+    if (answersForWrite(actor)) {
+      GlossaryRepository.authorizePropertyChange(
+          actor,
+          GLOSSARY_TERM,
+          original.getId(),
+          GlossaryPropertyPatchOperations.of(original, patch));
+    }
+  }
+
+  @Override
+  protected void authorizeWrite(
+      final GlossaryTerm original,
+      final GlossaryTerm updated,
+      final ChangeActor actor,
+      final Edit edit) {
+    if (original == null) {
+      GlossaryRepository.authorizeNewDefinitions(
+          actor, GLOSSARY_TERM, updated, updated.getPropertyDefinitions());
+    }
+  }
+
   /** The stored row has no computed field and no empty property container. */
   @Override
   protected ObjectNode storageJsonNode(GlossaryTerm entity) {
@@ -1285,13 +1357,28 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
   /** The names of the properties the term may hold one value of, those it declares or inherits. */
   public Set<String> getSingleValuedPropertyNames(UUID termId) {
-    GlossaryTerm term =
-        get(null, termId, getFields(PROPERTY_FIELDS + ",effectiveProperties"), Include.ALL, false);
-    return listOrEmpty(term.getEffectiveProperties()).stream()
-        .map(EffectiveGlossaryTermProperty::getProperty)
+    return getEffectiveDefinitions(List.of(termId)).getOrDefault(termId, List.of()).stream()
         .filter(property -> !Boolean.TRUE.equals(property.getMultiValued()))
         .map(GlossaryTermProperty::getName)
         .collect(Collectors.toSet());
+  }
+
+  /** The properties each term has now, those it declares and those it inherits, by term id. */
+  public Map<UUID, List<GlossaryTermProperty>> getEffectiveDefinitions(Collection<UUID> termIds) {
+    final Map<UUID, List<GlossaryTermProperty>> byTerm = new HashMap<>();
+    get(
+            null,
+            List.copyOf(termIds),
+            getFields(PROPERTY_FIELDS + ",effectiveProperties"),
+            Include.ALL)
+        .forEach(
+            term ->
+                byTerm.put(
+                    term.getId(),
+                    listOrEmpty(term.getEffectiveProperties()).stream()
+                        .map(EffectiveGlossaryTermProperty::getProperty)
+                        .toList()));
+    return byTerm;
   }
 
   public GlossaryTermPropertyImpact getPropertyImpact(UUID termId, String propertyName) {
@@ -3044,13 +3131,23 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
           Objects::equals);
     }
 
+    // A definition that is deleted takes the value its term holds with it, so the values are
+    // compared in a write that names only the definitions.
+    @Override
+    protected boolean shouldCompare(final String fieldName) {
+      return super.shouldCompare(fieldName)
+          || (fieldName != null
+              && fieldName.startsWith(PROPERTY_VALUE_CHANGE_PREFIX)
+              && super.shouldCompare(GlossaryPropertyPatchOperations.DEFINITIONS_FIELD));
+    }
+
     private void recordPropertyValueChanges() {
       Map<String, List<String>> before = valuesOrEmpty(original);
       Map<String, List<String>> after = valuesOrEmpty(updated);
       Set<String> keys = new TreeSet<>(before.keySet());
       keys.addAll(after.keySet());
       for (String key : keys) {
-        recordChange("propertyValues." + key, before.get(key), after.get(key), true);
+        recordChange(PROPERTY_VALUE_CHANGE_PREFIX + key, before.get(key), after.get(key), true);
       }
     }
 
