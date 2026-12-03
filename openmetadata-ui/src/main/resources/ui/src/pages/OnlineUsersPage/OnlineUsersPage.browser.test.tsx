@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { http, HttpResponse } from 'msw';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { User } from '../../generated/entity/teams/user';
 import { queryClient } from '../../queryClient';
@@ -30,9 +30,9 @@ const MINUTE = 60_000;
 const ONLINE_USERS_URL = '/settings/members/online-users';
 
 /**
- * Serves `GET /v1/users/online` the way UserResource does: users whose last
- * activity falls inside `timeWindow` minutes (0 = all time), bots excluded,
- * cursor-paged. Records every request.
+ * Serves `GET /v1/users/online` the way UserResource does: bots excluded, and
+ * for a `timeWindow` other than 0 (default 5 minutes) only users whose last
+ * activity or last login falls inside it; cursor-paged. Records every request.
  */
 const serveOnlineUsers = (users: User[]) => {
   const calls: URL[] = [];
@@ -40,19 +40,19 @@ const serveOnlineUsers = (users: User[]) => {
     http.get('/api/v1/users/online', ({ request }) => {
       const url = new URL(request.url);
       calls.push(url);
-      const window = Number(url.searchParams.get('timeWindow') ?? 1440);
+      const window = Number(url.searchParams.get('timeWindow') ?? 5);
       const since = Date.now() - window * MINUTE;
 
       return HttpResponse.json(
         cursorPage(
-          users.filter((user) => {
-            const active = user.lastActivityTime ?? user.lastLoginTime;
-
-            return (
+          users.filter(
+            (user) =>
               !user.isBot &&
-              (window === 0 || (active !== undefined && active >= since))
-            );
-          }),
+              (window === 0 ||
+                [user.lastActivityTime, user.lastLoginTime].some(
+                  (time) => time !== undefined && time > since
+                ))
+          ),
           url
         )
       );
@@ -83,6 +83,7 @@ const userRow = (user: User) =>
 
 describe('Settings › Members › Online Users', suiteTimeout(150_000), () => {
   afterEach(() => {
+    vi.useRealTimers();
     // Permissions are cached in the shared query client across mounts.
     queryClient.clear();
   });
@@ -155,41 +156,18 @@ describe('Settings › Members › Online Users', suiteTimeout(150_000), () => {
   });
 
   test('last activity reads from the stored activity time', async () => {
-    // Offsets sit well inside their unit, so a slow render cannot tip them
-    // into the next minute, hour or day (or across a DST change).
-    const capturedAt = Date.now();
+    // The column is relative to now, so the clock stands still for the test.
+    const now = Date.now();
+    vi.setSystemTime(now);
     const users = [
-      person(1, { lastActivityTime: capturedAt - 2 * MINUTE }),
-      person(2, { lastActivityTime: capturedAt - (30 * MINUTE + 10_000) }),
-      person(3, { lastActivityTime: capturedAt - (3 * 60 + 10) * MINUTE }),
+      person(1, { lastActivityTime: now - 2 * MINUTE }),
+      person(2, { lastActivityTime: now - 30 * MINUTE }),
+      person(3, { lastActivityTime: now - 3 * 60 * MINUTE }),
       person(4, {
         // No activity recorded: the column falls back to the last login.
-        lastLoginTime: capturedAt - (2 * 24 * 60 + 120) * MINUTE,
+        lastLoginTime: now - (2 * 24 * 60 + 120) * MINUTE,
       }),
     ];
-    const expected = users.map((user) => {
-      const minutes = Math.floor(
-        (capturedAt - (user.lastActivityTime ?? user.lastLoginTime ?? 0)) /
-          MINUTE
-      );
-      if (minutes < 5) {
-        return 'Online now';
-      }
-      if (minutes < 60) {
-        return `${minutes} minutes ago`;
-      }
-
-      return minutes < 24 * 60
-        ? `${Math.floor(minutes / 60)} hours ago`
-        : `${Math.floor(minutes / (24 * 60))} days ago`;
-    });
-
-    expect(expected).toEqual([
-      'Online now',
-      '30 minutes ago',
-      '3 hours ago',
-      '2 days ago',
-    ]);
 
     serveUsers(users);
     serveOnlineUsers(users);
@@ -199,16 +177,17 @@ describe('Settings › Members › Online Users', suiteTimeout(150_000), () => {
     // shows under "All time".
     await expect
       .element(userRow(users[0]), { timeout: scaled(60_000) })
-      .toHaveTextContent(expected[0]);
-    await expect.element(userRow(users[1])).toHaveTextContent(expected[1]);
-    await expect.element(userRow(users[2])).toHaveTextContent(expected[2]);
+      .toHaveTextContent('Online now');
+    await expect.element(userRow(users[1])).toHaveTextContent('30 minutes ago');
+    await expect.element(userRow(users[2])).toHaveTextContent('3 hours ago');
+    await expect.element(userRow(users[3])).not.toBeInTheDocument();
 
     await userEvent.click(
       page.getByTestId('time-window-select').getByRole('button')
     );
     await userEvent.click(page.getByRole('option', { name: 'All time' }));
 
-    await expect.element(userRow(users[3])).toHaveTextContent(expected[3]);
+    await expect.element(userRow(users[3])).toHaveTextContent('2 days ago');
   });
 
   test('a non-admin is not offered Online Users under Members', async () => {
