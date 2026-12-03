@@ -158,7 +158,12 @@ const TableDetailsPageV1: React.FC = () => {
     DEFAULT_ENTITY_PERMISSION
   );
   const [permissionsLoading, setPermissionsLoading] = useState(!isTourOpen);
-  const [dqFailureCount, setDqFailureCount] = useState(0);
+  // Tagged with the table it was fetched for: the page is not remounted between tables,
+  // so the header of the next table renders before its own count arrives.
+  const [dqFailure, setDqFailure] = useState<{
+    tableFqn: string;
+    count: number;
+  }>();
   const { customizedPage } = useCustomPages(PageType.Table);
   const [isTabExpanded, setIsTabExpanded] = useState(false);
 
@@ -174,6 +179,9 @@ const TableDetailsPageV1: React.FC = () => {
   );
 
   const alertBadge = useMemo(() => {
+    const dqFailureCount =
+      dqFailure?.tableFqn === tableFqn ? dqFailure.count : 0;
+
     return tableClassBase.getAlertEnableStatus() && dqFailureCount > 0 ? (
       <Tooltip
         placement="right"
@@ -188,7 +196,7 @@ const TableDetailsPageV1: React.FC = () => {
         </Link>
       </Tooltip>
     ) : undefined;
-  }, [dqFailureCount, tableFqn]);
+  }, [dqFailure, tableFqn]);
 
   const { viewUsagePermission, viewTestCasePermission } = useMemo(
     () => ({
@@ -346,7 +354,7 @@ const TableDetailsPageV1: React.FC = () => {
 
   const fetchDQUpstreamFailureCount = async () => {
     if (!tableClassBase.getAlertEnableStatus()) {
-      setDqFailureCount(0);
+      setDqFailure(undefined);
     }
 
     // Todo: Remove this once we have support for count in API
@@ -358,16 +366,16 @@ const TableDetailsPageV1: React.FC = () => {
       const updatedNodes =
         data.nodes?.filter((node) => node?.fullyQualifiedName !== tableFqn) ??
         [];
-      setDqFailureCount(updatedNodes.length);
+      setDqFailure({ tableFqn, count: updatedNodes.length });
     } catch {
-      setDqFailureCount(0);
+      setDqFailure({ tableFqn, count: 0 });
     }
   };
 
   const getTestCaseFailureCount = async () => {
     try {
       if (!tableClassBase.getAlertEnableStatus()) {
-        setDqFailureCount(0);
+        setDqFailure(undefined);
 
         return;
       }
@@ -392,10 +400,10 @@ const TableDetailsPageV1: React.FC = () => {
       if (failureCount === 0) {
         await fetchDQUpstreamFailureCount();
       } else {
-        setDqFailureCount(failureCount);
+        setDqFailure({ tableFqn, count: failureCount });
       }
     } catch {
-      setDqFailureCount(0);
+      setDqFailure({ tableFqn, count: 0 });
     }
   };
 
