@@ -941,10 +941,11 @@ class DbtSource(DbtServiceSource):
             # A source identifier can contain search metacharacters; choosing the first
             # wildcard match would attach its metadata and lineage to an arbitrary table.
             table_name = table_name.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?")
+        # Tags need to be fetched to include the certification
         entities = get_table_binding_resolution(self.metadata, parts[0]).resolve(
             TableReference(parts[1], parts[2], table_name),
             service_name=parts[0],
-            fields=("sourceHash",),
+            fields=("sourceHash,certification",),
             lookup=TableLookup.FIRST_MATCH,
         )
         if len(entities) > 1:
