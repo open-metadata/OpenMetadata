@@ -1,5 +1,6 @@
 package org.openmetadata.mcp.util;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +61,9 @@ public final class McpResponseTrim {
   public static final String NEXT_CURSOR_KEY = "nextCursor";
   public static final String TOTAL_KEY = "total";
   public static final String MESSAGE_KEY = "message";
+  private static final String TIMESTAMP_KEY = "timestamp";
+  private static final String UTC_KEY = "utc";
+  private static final String ACCESSED_BY_KEY = "accessedBy";
 
   /**
    * Set by the lineage tools when the per-node permission filter removed nodes. Centralized here
@@ -215,6 +219,36 @@ public final class McpResponseTrim {
       expiry = tag.get("expiryDate");
     }
     return expiry;
+  }
+
+  /**
+   * Each lifecycle stage keeps its epoch-millis timestamp, which a range filter compares against,
+   * and gains the same instant as UTC text so a caller does not convert it by hand. {@code
+   * accessedBy} becomes its FQN like every other reference.
+   * ADR:2026-12-01-mcp-returns-and-filters-source-lifecycle-times
+   */
+  public static Object slimLifeCycle(Object value) {
+    Object result = value;
+    if (value instanceof Map<?, ?> lifeCycle) {
+      Map<String, Object> slim = new LinkedHashMap<>();
+      lifeCycle.forEach((stage, details) -> slim.put(String.valueOf(stage), slimStage(details)));
+      result = slim;
+    }
+    return result;
+  }
+
+  private static Object slimStage(Object value) {
+    Object result = value;
+    if (value instanceof Map<?, ?> stage) {
+      Map<String, Object> slim = new LinkedHashMap<>();
+      stage.forEach((key, field) -> slim.put(String.valueOf(key), field));
+      if (stage.get(TIMESTAMP_KEY) instanceof Number millis) {
+        slim.put(UTC_KEY, Instant.ofEpochMilli(millis.longValue()).toString());
+      }
+      slim.computeIfPresent(ACCESSED_BY_KEY, (key, reference) -> slimRef(reference));
+      result = slim;
+    }
+    return result;
   }
 
   /** Cuts {@code value} to {@code maxLength} characters plus an ellipsis when it is longer. */
