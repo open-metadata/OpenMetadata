@@ -161,6 +161,31 @@ class GeneratedTestScopeTest {
             List.of(new TestCaseParameterValue().withName("sqlExpression").withValue(statement)));
   }
 
+  @Test
+  void aPutNamesTheDefinitionByNameAndTheStoredTestSaysWhereItComesFrom() {
+    UUID definition = UUID.randomUUID();
+    TestCase stored = generated(definition, "a = 1");
+    stored.getTestDefinition().setFullyQualifiedName("tableCustomSQLQuery");
+    TestCase sameName = plain(definition, "a = 1");
+    sameName.setTestDefinition(
+        new EntityReference()
+            .withType("testDefinition")
+            .withFullyQualifiedName("tableCustomSQLQuery"));
+    TestCase otherName = plain(definition, "a = 1");
+    otherName.setTestDefinition(
+        new EntityReference()
+            .withType("testDefinition")
+            .withFullyQualifiedName("tableRowCountToEqual"));
+
+    assertDoesNotThrow(() -> GeneratedTestScope.requireFrozenFieldsUnchanged(stored, sameName));
+    assertEquals(
+        GeneratedTestScope.FROM_A_SHAPE,
+        assertThrows(
+                BadRequestException.class,
+                () -> GeneratedTestScope.requireFrozenFieldsUnchanged(stored, otherName))
+            .getMessage());
+  }
+
   private static TestCase generated(final UUID definition, final String statement) {
     return plain(definition, statement)
         .withGeneratedBy(new TestCaseGeneratedBy().withIdentity("a".repeat(64)));
