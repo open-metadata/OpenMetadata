@@ -37,6 +37,7 @@ import { useApplicationStore } from '../../../../../hooks/useApplicationStore';
 import { convertMarkdownFormatToHtmlString } from '../../../../../utils/BlockEditorPureUtils';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
 import { getFrontEndFormat } from '../../../../../utils/FeedUtilsPure';
+import TaskPersonLink from '../../../../Entity/Task/TaskPersonLink';
 import { ActivityChange, formatInboxDate } from '../inbox.utils';
 import {
   TaskDetailCallout,
@@ -97,9 +98,11 @@ const UsersValue: React.FC<{
         width="20"
       />
       <Typography size="text-sm">
-        {getEntityName(value.refs[0])}
-        {/* The viewer is named as themselves, e.g. "harsh.soni (You)". */}
-        {value.refs[0]?.id === currentUser?.id && ` (${t('label.you')})`}
+        <TaskPersonLink reference={value.refs[0]}>
+          {getEntityName(value.refs[0])}
+          {/* The viewer is named as themselves, e.g. "harsh.soni (You)". */}
+          {value.refs[0]?.id === currentUser?.id && ` (${t('label.you')})`}
+        </TaskPersonLink>
       </Typography>
     </Box>
   );

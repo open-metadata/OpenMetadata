@@ -11,37 +11,58 @@
  *  limitations under the License.
  */
 import { useQuery } from '@tanstack/react-query';
-import { useTranslation } from 'react-i18next';
+import type { ReactNode } from 'react';
+import { Trans } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import {
   dataProductQueryFn,
   dataProductQueryKey,
 } from '../../../rest/queries/dataProductQuery';
 import {
-  getMembershipApprovalQuestion,
+  getMembershipApprovalQuestionKey,
   MembershipApprovalChange,
 } from '../../../utils/MembershipApprovalCopy';
+import { getDataProductDetailsPath } from '../../../utils/RouterUtils';
+
+const ContextLink = ({ to, children }: { to?: string; children?: ReactNode }) =>
+  to ? (
+    <Link className="tw:font-medium tw:text-brand-secondary" to={to}>
+      {children}
+    </Link>
+  ) : (
+    <span>{children}</span>
+  );
 
 const MembershipApprovalPrompt = ({
+  assetPath,
   change,
 }: {
+  assetPath?: string;
   change: MembershipApprovalChange;
 }) => {
-  const { t } = useTranslation();
   const { data: product } = useQuery({
     queryKey: dataProductQueryKey(change.product, []),
     queryFn: dataProductQueryFn(change.product, []),
     retry: false,
   });
+  const productPath =
+    product && !product.deleted
+      ? getDataProductDetailsPath(change.product)
+      : undefined;
 
   // Keep the exact task target if the product is gone or the viewer cannot read it.
   return (
-    <>
-      {getMembershipApprovalQuestion(
-        change,
-        t,
-        product?.displayName || change.product
-      )}
-    </>
+    <Trans
+      components={{
+        asset: <ContextLink to={assetPath} />,
+        product: <ContextLink to={productPath} />,
+      }}
+      i18nKey={getMembershipApprovalQuestionKey(change)}
+      values={{
+        asset: change.asset,
+        product: product?.displayName || change.product,
+      }}
+    />
   );
 };
 

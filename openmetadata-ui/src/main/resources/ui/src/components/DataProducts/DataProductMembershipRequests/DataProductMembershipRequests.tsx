@@ -22,7 +22,10 @@ import {
 import { getDataProductMembershipRequests } from '../../../rest/changeRequestsAPI';
 import { searchQuery } from '../../../rest/searchAPI';
 import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
+import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getNameFromFQN } from '../../../utils/FqnUtils';
+import { getUserPath } from '../../../utils/RouterPaths';
+import { getSettingsLink } from '../../../utils/SettingsModalLinkUtils';
 
 const STATUS_LABELS = {
   [ChangeRequestStatus.Pending]: 'label.pending',
@@ -50,6 +53,17 @@ const MEMBERSHIP_OPERATION_LABELS = {
   [MembershipOperation.Add]: 'label.membership-add-to-product',
   [MembershipOperation.Remove]: 'label.membership-remove-from-product',
 } as const;
+
+const CONTEXT_LINK_CLASS =
+  'tw:rounded-xs tw:text-brand-secondary tw:hover:underline tw:focus-visible:outline-2 tw:focus-visible:outline-focus-ring';
+
+const getAssetPath = (entityType: string, fqn: string) =>
+  fqn.trim() && entityUtilClassBase.hasEntityLink(entityType)
+    ? entityUtilClassBase.getEntityLink(entityType, fqn)
+    : undefined;
+
+const getRequesterPath = (username: string) =>
+  username.trim() ? getSettingsLink(getUserPath(username)) : undefined;
 
 const fetchAssetNames = async (ids: string[]) => {
   const response = await searchQuery({
@@ -153,6 +167,11 @@ export const DataProductMembershipRequests = ({
               request.entityFullyQualifiedName;
 
             const assetNameId = `membership-request-asset-${request.id}`;
+            const assetPath = getAssetPath(
+              request.entityType,
+              request.entityFullyQualifiedName
+            );
+            const requesterPath = getRequesterPath(request.requestedBy);
 
             return (
               <li
@@ -163,7 +182,13 @@ export const DataProductMembershipRequests = ({
                     <p
                       className="tw:wrap-anywhere tw:text-sm tw:font-semibold tw:text-primary"
                       id={assetNameId}>
-                      {assetName}
+                      {assetPath ? (
+                        <Link className={CONTEXT_LINK_CLASS} to={assetPath}>
+                          {assetName}
+                        </Link>
+                      ) : (
+                        assetName
+                      )}
                     </p>
                     {request.membershipOperation && (
                       <span className="tw:text-sm tw:text-secondary">
@@ -192,7 +217,14 @@ export const DataProductMembershipRequests = ({
                 <div className="tw:flex tw:flex-wrap tw:items-start tw:gap-x-4 tw:gap-y-1">
                   <div className="tw:wrap-anywhere tw:text-xs tw:text-tertiary">
                     <p>
-                      {t('label.requested-by')}: {request.requestedBy}
+                      {t('label.requested-by')}:{' '}
+                      {requesterPath ? (
+                        <Link className={CONTEXT_LINK_CLASS} to={requesterPath}>
+                          {request.requestedBy}
+                        </Link>
+                      ) : (
+                        request.requestedBy
+                      )}
                     </p>
                     <time dateTime={new Date(request.createdAt).toISOString()}>
                       {formatDateTime(request.createdAt)}

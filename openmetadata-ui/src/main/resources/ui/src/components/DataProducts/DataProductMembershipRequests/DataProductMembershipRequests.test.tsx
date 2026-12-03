@@ -40,10 +40,10 @@ describe('DataProductMembershipRequests', () => {
         id: 'pending-request',
         entityId: 'pending-asset',
         entityType: 'table',
-        entityFullyQualifiedName: 'service.db.schema.pending',
+        entityFullyQualifiedName: 'service.db.schema."pending/asset"',
         dataProductId: 'product-a',
         membershipOperation: MembershipOperation.Add,
-        requestedBy: 'steward',
+        requestedBy: 'steward+review',
         status: ChangeRequestStatus.Pending,
         taskId: 'review-task',
         createdAt: 0,
@@ -56,7 +56,7 @@ describe('DataProductMembershipRequests', () => {
       {
         id: 'rejected-request',
         entityId: 'rejected-asset',
-        entityType: 'table',
+        entityType: 'unsupportedAsset',
         entityFullyQualifiedName: 'service.db.schema.rejected',
         dataProductId: 'product-a',
         membershipOperation: MembershipOperation.Remove,
@@ -94,10 +94,22 @@ describe('DataProductMembershipRequests', () => {
     );
 
     const panel = await screen.findByTestId('data-product-membership-requests');
-    const pending = await within(panel).findByText('Approval sample table');
+    const assetLink = await within(panel).findByRole('link', {
+      name: 'Approval sample table',
+    });
+    const assetFqn = within(panel).getByText(
+      'service.db.schema."pending/asset"'
+    );
 
-    expect(pending).toBeVisible();
-    expect(within(panel).getByText('service.db.schema.pending')).toBeVisible();
+    expect(assetLink).toHaveAttribute(
+      'href',
+      '/table/service.db.schema.%22pending%2Fasset%22'
+    );
+    expect(assetFqn).toBeVisible();
+    expect(assetFqn.closest('a')).toBeNull();
+    expect(
+      within(panel).getByRole('link', { name: 'steward+review' })
+    ).toHaveAttribute('href', '/users/steward%2Breview');
     expect(
       within(panel).getByText(/add-to-product|Add to product/)
     ).toBeVisible();
@@ -106,6 +118,10 @@ describe('DataProductMembershipRequests', () => {
     ).toBeVisible();
     expect(within(panel).getByText(/pending-count|1 pending/)).toBeVisible();
     expect(within(panel).getByText('service.db.schema.rejected')).toBeVisible();
+    expect(within(panel).getByText('rejected', { exact: true })).toBeVisible();
+    expect(
+      within(panel).queryByRole('link', { name: 'rejected' })
+    ).not.toBeInTheDocument();
     expect(
       within(panel).getByText(/remove-from-product|Remove from product/)
     ).toBeVisible();

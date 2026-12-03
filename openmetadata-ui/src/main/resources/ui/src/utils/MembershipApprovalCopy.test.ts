@@ -19,8 +19,9 @@ import {
 } from '../generated/entity/tasks/task';
 import english from '../locale/languages/en-us.json';
 import {
+  getMembershipApprovalAssetPath,
   getMembershipApprovalChange,
-  getMembershipApprovalQuestion,
+  getMembershipApprovalQuestionKey,
   getMembershipApprovalTitle,
 } from './MembershipApprovalCopy';
 
@@ -44,6 +45,7 @@ const makeTask = (added: unknown[], removed: unknown[]): Task => ({
     id: 'asset-id',
     type: 'table',
     name: 'approval_sample',
+    fullyQualifiedName: 'service.db.schema.approval_sample',
     displayName: 'Approval sample table',
   },
   payload: {
@@ -57,19 +59,17 @@ it.each([
     added: ['test'],
     removed: [],
     title: 'Add Approval sample table to test',
-    question:
-      'Approve adding Approval sample table to the data product Test product?',
+    questionKey: 'message.membership-approval-add-question',
   },
   {
     added: [],
     removed: ['test'],
     title: 'Remove Approval sample table from test',
-    question:
-      'Approve removing Approval sample table from the data product Test product?',
+    questionKey: 'message.membership-approval-remove-question',
   },
 ])(
   'names the asset, product and direction: $title',
-  ({ added, removed, title, question }) => {
+  ({ added, removed, title, questionKey }) => {
     const task = makeTask(added, removed);
 
     expect(getMembershipApprovalTitle(task, translation.t)).toBe(title);
@@ -77,10 +77,9 @@ it.each([
     const change = getMembershipApprovalChange(task);
 
     expect(change).toBeDefined();
-    expect(
-      change &&
-        getMembershipApprovalQuestion(change, translation.t, 'Test product')
-    ).toBe(question);
+    expect(change && getMembershipApprovalQuestionKey(change)).toBe(
+      questionKey
+    );
   }
 );
 
@@ -119,5 +118,28 @@ it('does not reword mixed changes, task previews without a request, or unrelated
       ...task,
       type: TaskType.TagUpdate,
     })
+  ).toBeUndefined();
+});
+
+it('builds the canonical asset path only for an available, readable entity', () => {
+  const task = makeTask(['test'], []);
+
+  expect(getMembershipApprovalAssetPath(task, true)).toBe(
+    '/table/service.db.schema.approval_sample'
+  );
+  expect(getMembershipApprovalAssetPath(task, false)).toBeUndefined();
+  expect(
+    getMembershipApprovalAssetPath(
+      {
+        ...task,
+        about: {
+          id: 'asset-id',
+          type: 'table',
+          fullyQualifiedName: 'service.db.schema.approval_sample',
+          deleted: true,
+        },
+      },
+      true
+    )
   ).toBeUndefined();
 });

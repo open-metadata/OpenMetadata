@@ -10,7 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import i18next from 'i18next';
+import { I18nextProvider } from 'react-i18next';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import english from '../../../locale/languages/en-us.json';
 import { getDataProductByName } from '../../../rest/dataProductAPI';
 import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import MembershipApprovalPrompt from './MembershipApprovalPrompt';
@@ -19,42 +23,76 @@ jest.mock('../../../rest/dataProductAPI', () => ({
   getDataProductByName: jest.fn(),
 }));
 
-jest.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (_key: string, values: { asset: string; product: string }) =>
-      `Approve adding ${values.asset} to the data product ${values.product}?`,
-  }),
-}));
-
+const translation = i18next.createInstance();
 const change = { asset: 'Orders', product: 'finance_orders', isAddition: true };
+const assetPath = '/table/service.db.schema.orders';
+const LocationProbe = () => (
+  <span data-testid="location">{useLocation().pathname}</span>
+);
 
-it('shows the product display name when the viewer can read it', async () => {
+beforeAll(async () => {
+  await translation.init({
+    lng: 'en',
+    resources: { en: { translation: english } },
+  });
+});
+
+it('links the asset and readable product without submitting a decision', async () => {
+  const onSubmit = jest.fn();
   jest.mocked(getDataProductByName).mockResolvedValueOnce({
     displayName: 'Finance orders',
   } as Awaited<ReturnType<typeof getDataProductByName>>);
-  renderWithQueryClient(<MembershipApprovalPrompt change={change} />);
+  renderWithQueryClient(
+    <I18nextProvider i18n={translation}>
+      <MemoryRouter>
+        <form data-testid="approval-form" onSubmit={onSubmit}>
+          <MembershipApprovalPrompt assetPath={assetPath} change={change} />
+          <button type="submit">Approve</button>
+        </form>
+        <LocationProbe />
+      </MemoryRouter>
+    </I18nextProvider>
+  );
 
-  expect(
-    await screen.findByText(
-      'Approve adding Orders to the data product Finance orders?'
-    )
-  ).toBeInTheDocument();
+  const product = await screen.findByRole('link', { name: 'Finance orders' });
+  const asset = screen.getByRole('link', { name: 'Orders' });
+
+  expect(asset).toHaveAttribute('href', assetPath);
+  expect(product).toHaveAttribute('href', '/dataProduct/finance_orders');
+  expect(screen.getByTestId('approval-form')).toHaveTextContent(
+    'Approve adding Orders to the data product Finance orders?'
+  );
+
+  fireEvent.click(product);
+
+  expect(screen.getByTestId('location')).toHaveTextContent(
+    '/dataProduct/finance_orders'
+  );
+  expect(onSubmit).not.toHaveBeenCalled();
 });
 
-it('keeps the task target when the product cannot be read', async () => {
+it('renders unavailable targets as plain text in the removal question', async () => {
   jest
     .mocked(getDataProductByName)
     .mockRejectedValueOnce({ response: { status: 403 } });
-  renderWithQueryClient(<MembershipApprovalPrompt change={change} />);
+  renderWithQueryClient(
+    <I18nextProvider i18n={translation}>
+      <MemoryRouter>
+        <div data-testid="approval-question">
+          <MembershipApprovalPrompt change={{ ...change, isAddition: false }} />
+        </div>
+      </MemoryRouter>
+    </I18nextProvider>
+  );
+
   await waitFor(() => {
     expect(getDataProductByName).toHaveBeenLastCalledWith('finance_orders', {
       fields: [],
     });
   });
 
-  expect(
-    screen.getByText(
-      'Approve adding Orders to the data product finance_orders?'
-    )
-  ).toBeInTheDocument();
+  expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  expect(screen.getByTestId('approval-question')).toHaveTextContent(
+    'Approve removing Orders from the data product finance_orders?'
+  );
 });

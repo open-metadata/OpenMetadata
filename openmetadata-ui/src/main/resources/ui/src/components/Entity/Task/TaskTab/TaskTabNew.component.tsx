@@ -104,6 +104,7 @@ import { getTextDiffElements } from '../../../../utils/EntityDiffUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getNameFromFQN } from '../../../../utils/FqnUtils';
 import {
+  getMembershipApprovalAssetPath,
   getMembershipApprovalChange,
   getMembershipApprovalTitle,
 } from '../../../../utils/MembershipApprovalCopy';
@@ -186,6 +187,7 @@ import {
   isRevisionRequest,
 } from '../MetadataCompletionTask/MetadataCompletionTask.utils';
 import MembershipApprovalPrompt from '../MembershipApprovalPrompt';
+import TaskPersonLink from '../TaskPersonLink';
 import TaskReviewVotes from '../TaskReviewVotes/TaskReviewVotes';
 import TaskTabIncidentManagerHeaderNewFromTask from '../TaskTabIncidentManagerHeader/TasktabIncidentManagerHeaderNewFromTask';
 import './task-tab-new.less';
@@ -281,7 +283,9 @@ const ClampedAssignees = ({ assignees }: { assignees: EntityReference[] }) => {
             <UserPopOverCard userName={assignee.name ?? ''}>
               <ProfilePicture name={assignee.name ?? ''} width="24" />
             </UserPopOverCard>
-            <Typography>{getEntityName(assignee)}</Typography>
+            <Typography>
+              <TaskPersonLink reference={assignee} />
+            </Typography>
           </div>
         ))}
       </div>
@@ -1694,7 +1698,7 @@ export const TaskTabNew = ({
                         </div>
                       </UserPopOverCard>
                       <Typography className="text-grey-body">
-                        {getEntityName(task?.assignees[0])}
+                        <TaskPersonLink reference={task.assignees[0]} />
                       </Typography>
                       {editAssigneeButton}
                     </div>
@@ -1740,7 +1744,10 @@ export const TaskTabNew = ({
         <div>
           <Typography className="action-required-text">
             {membershipApproval ? (
-              <MembershipApprovalPrompt change={membershipApproval} />
+              <MembershipApprovalPrompt
+                assetPath={getMembershipApprovalAssetPath(task, true)}
+                change={membershipApproval}
+              />
             ) : (
               t('label.action-required')
             )}

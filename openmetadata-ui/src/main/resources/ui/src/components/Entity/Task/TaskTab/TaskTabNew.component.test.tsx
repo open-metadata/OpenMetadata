@@ -401,6 +401,9 @@ jest.mock('../../../../utils/EntityReferenceUtils', () => ({
 }));
 
 jest.mock('../../../../utils/RouterUtils', () => ({
+  getTeamsWithFqnPath: jest.fn(
+    (fqn: string) => `/settings/members/teams/${fqn}`
+  ),
   getUserPath: jest.fn().mockReturnValue('/users/admin'),
 }));
 

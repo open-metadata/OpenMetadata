@@ -23,7 +23,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import PermissionPlaceholder from '../../../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import SomethingWentWrongPlaceholder from '../../../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
@@ -55,7 +55,10 @@ import {
   EXTENSION_POINTS,
   InboxTaskPanelContribution,
 } from '../../../../../utils/ExtensionPointTypes';
-import { getMembershipApprovalChange } from '../../../../../utils/MembershipApprovalCopy';
+import {
+  getMembershipApprovalAssetPath,
+  getMembershipApprovalChange,
+} from '../../../../../utils/MembershipApprovalCopy';
 import ontologyExplorerClassBase from '../../../../../utils/OntologyExplorerClassBase';
 import { getPermissionErrorText } from '../../../../../utils/StringUtils';
 import {
@@ -71,6 +74,9 @@ import { showErrorToast } from '../../../../../utils/ToastUtils';
 import CommentComposer from '../../../../common/CommentComposer/CommentComposer';
 import NoDataPlaceholder from '../../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import MembershipApprovalPrompt from '../../../../Entity/Task/MembershipApprovalPrompt';
+import TaskPersonLink, {
+  getTaskPersonPath,
+} from '../../../../Entity/Task/TaskPersonLink';
 import TaskReviewVotes from '../../../../Entity/Task/TaskReviewVotes/TaskReviewVotes';
 import { useApplicationsProvider } from '../../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
 import { formatInboxDate, isTaskOpen } from '../inbox.utils';
@@ -111,14 +117,18 @@ import TaskTransitionFormModal from './TaskTransitionFormModal';
 
 const renderMembershipDecisionPrompt = (
   task: Task,
-  actions: TaskResolveAction[]
+  actions: TaskResolveAction[],
+  canViewAsset: boolean
 ) => {
   const approval = getMembershipApprovalChange(task);
 
   return approval &&
     actions.some(({ kind }) => kind === 'approve' || kind === 'reject') ? (
     <Typography className="tw:mb-2" size="text-sm" weight="medium">
-      <MembershipApprovalPrompt change={approval} />
+      <MembershipApprovalPrompt
+        assetPath={getMembershipApprovalAssetPath(task, canViewAsset)}
+        change={approval}
+      />
     </Typography>
   ) : null;
 };
@@ -270,6 +280,33 @@ const resolveTaskAboutTitle = (task: Task, titleText: string): ReactNode => {
   return titleText;
 };
 
+const renderMembershipTaskByline = (task: Task, hasAgent: boolean) => {
+  const hasLinkedCreator =
+    getMembershipApprovalChange(task) && getTaskPersonPath(task.createdBy);
+
+  return !hasAgent && isTaskOpen(task) && hasLinkedCreator ? (
+    <Trans
+      components={{ person: <TaskPersonLink reference={task.createdBy} /> }}
+      i18nKey="message.membership-approval-opened-by"
+      values={{
+        user: getEntityName(task.createdBy),
+        time: getRelativeTime(task.createdAt),
+      }}
+    />
+  ) : undefined;
+};
+
+const renderTaskBylineAvatar = (person?: Task['createdBy'], agent?: string) =>
+  (agent || person) && (
+    <ProfilePicture
+      matchRingToFill
+      displayName={agent ?? getEntityName(person)}
+      isAgent={Boolean(agent)}
+      name={person?.name ?? ''}
+      width="20"
+    />
+  );
+
 /** Who raised the task and when, led by their avatar. */
 const TaskByline: React.FC<{ task: Task; subtitleKey: string }> = ({
   task,
@@ -294,17 +331,9 @@ const TaskByline: React.FC<{ task: Task; subtitleKey: string }> = ({
 
   return (
     <Box align="center" data-testid="task-byline" gap={2}>
-      {(agent || person) && (
-        <ProfilePicture
-          matchRingToFill
-          displayName={agent ?? getEntityName(person)}
-          isAgent={Boolean(agent)}
-          name={person?.name ?? ''}
-          width="20"
-        />
-      )}
+      {renderTaskBylineAvatar(person, agent)}
       <Typography className="tw:text-tertiary" size="text-sm">
-        {text}
+        {renderMembershipTaskByline(task, Boolean(agent)) ?? text}
       </Typography>
     </Box>
   );
@@ -993,7 +1022,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
           isBodyScrolled && 'tw:shadow-sm'
         )}
         direction="col">
-        {renderMembershipDecisionPrompt(task, actions)}
+        {renderMembershipDecisionPrompt(task, actions, Boolean(about?.entity))}
         <TaskDetailHeader
           actions={actions}
           loadingTransitionId={loadingTransitionId}

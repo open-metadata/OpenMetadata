@@ -11,9 +11,11 @@
  *  limitations under the License.
  */
 import { TFunction } from 'i18next';
+import { EntityType } from '../enums/entity.enum';
 import { Task, TaskType } from '../generated/entity/tasks/task';
 import { getEntityName } from './EntityNameUtils';
 import { isPlainRecord } from './ProposedChangesUtils';
+import { getEntityDetailsPath } from './RouterUtils';
 
 export interface MembershipApprovalChange {
   isAddition: boolean;
@@ -87,14 +89,24 @@ export const getMembershipApprovalTitle = (
   );
 };
 
-export const getMembershipApprovalQuestion = (
-  change: MembershipApprovalChange,
-  t: TFunction,
-  product = change.product
-): string =>
-  t(
-    change.isAddition
-      ? 'message.membership-approval-add-question'
-      : 'message.membership-approval-remove-question',
-    { asset: change.asset, product }
+export const getMembershipApprovalQuestionKey = (
+  change: MembershipApprovalChange
+) =>
+  change.isAddition
+    ? 'message.membership-approval-add-question'
+    : 'message.membership-approval-remove-question';
+
+export const getMembershipApprovalAssetPath = (
+  task: Task,
+  canViewAsset: boolean
+): string | undefined => {
+  const about = task.about;
+  if (!canViewAsset || !about?.fullyQualifiedName || about.deleted) {
+    return undefined;
+  }
+
+  return getEntityDetailsPath(
+    about.type as EntityType,
+    about.fullyQualifiedName
   );
+};

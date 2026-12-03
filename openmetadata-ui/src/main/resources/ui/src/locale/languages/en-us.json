@@ -4355,10 +4355,11 @@
     "zoom-out": "Zoom Out"
   },
   "message": {
+    "membership-approval-opened-by": "Opened by <person>{{user}}</person> {{time}}",
     "membership-approval-add-title": "Add {{asset}} to {{product}}",
     "membership-approval-remove-title": "Remove {{asset}} from {{product}}",
-    "membership-approval-add-question": "Approve adding {{asset}} to the data product {{product}}?",
-    "membership-approval-remove-question": "Approve removing {{asset}} from the data product {{product}}?",
+    "membership-approval-add-question": "Approve adding <asset>{{asset}}</asset> to the data product <product>{{product}}</product>?",
+    "membership-approval-remove-question": "Approve removing <asset>{{asset}}</asset> from the data product <product>{{product}}</product>?",
     "membership-pending-additions-note": "Pending additions appear in Assets after approval.",
     "require-data-product-membership-approval": "New additions wait for an asset owner to approve. Existing memberships and removals are not affected.",
     "accepts-file-up-to-size": "Accepts {{fileType}} up to {{size}}",
