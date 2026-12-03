@@ -38,14 +38,9 @@ import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { LEARNING_PAGE_IDS } from '../../../constants/Learning.constants';
 import { AssetsOfEntity } from '../../../enums/Assets.enum';
-import {
-  EntityTabs,
-  EntityType,
-  TabSpecificField,
-} from '../../../enums/entity.enum';
+import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { SearchIndex } from '../../../enums/search.enum';
-import { DataContract } from '../../../generated/entity/data/dataContract';
 import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
 import {
   ChangeDescription,
@@ -54,6 +49,7 @@ import {
 import { PageType } from '../../../generated/system/ui/page';
 import { ContractExecutionStatus } from '../../../generated/type/contractExecutionStatus';
 import { Style } from '../../../generated/type/tagLabel';
+import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
@@ -69,7 +65,6 @@ import {
   AnnouncementEntity,
   getActiveAnnouncements,
 } from '../../../rest/announcementsAPI';
-import { getContractByEntityId } from '../../../rest/contractAPI';
 import {
   exportDataProductToODPSYaml,
   getDataProductPortsView,
@@ -531,7 +526,10 @@ const DataProductsDetailsPage = ({
   const [activeAnnouncements, setActiveAnnouncements] = useState<
     AnnouncementEntity[]
   >([]);
-  const [dataContract, setDataContract] = useState<DataContract>();
+  const { data: dataContract } = useEntityDataContract(
+    dataProduct.id,
+    EntityType.DATA_PRODUCT
+  );
   const [inputPortsCount, setInputPortsCount] = useState(0);
   const [outputPortsCount, setOutputPortsCount] = useState(0);
   const handleFeedCount = useCallback((data: FeedCounts) => {
@@ -579,19 +577,6 @@ const DataProductsDetailsPage = ({
       setActiveAnnouncements(announcements.data ?? []);
     } catch (error) {
       showErrorToast(error as AxiosError);
-    }
-  };
-
-  const fetchDataProductContract = async () => {
-    try {
-      const contract = await getContractByEntityId(
-        dataProduct.id,
-        EntityType.DATA_PRODUCT,
-        [TabSpecificField.OWNERS]
-      );
-      setDataContract(contract);
-    } catch {
-      setDataContract(undefined);
     }
   };
 
@@ -929,7 +914,6 @@ const DataProductsDetailsPage = ({
     fetchTaskCounts();
     fetchActivityCount();
     fetchActiveAnnouncement();
-    fetchDataProductContract();
     fetchPortCounts();
   }, [dataProductFqn, fetchPortCounts]);
 

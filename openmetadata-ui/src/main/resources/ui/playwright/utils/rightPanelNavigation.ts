@@ -16,7 +16,6 @@ import { DataProduct } from '../support/domain/DataProduct';
 import { Domain } from '../support/domain/Domain';
 import { GlossaryTerm } from '../support/glossary/GlossaryTerm';
 import { TagClass } from '../support/tag/TagClass';
-import { TeamClass } from '../support/team/TeamClass';
 import { UserClass } from '../support/user/UserClass';
 import { redirectToHomePage } from './common';
 import { waitForAllLoadersToDisappear } from './entity';
@@ -123,32 +122,6 @@ export async function navigateToDomainDataProductsAndOpenPanel(
   await card.waitFor({ state: 'visible' });
   await card.dispatchEvent('click');
 
-  await page.locator(PANEL_SELECTOR).waitFor({ state: 'visible' });
-}
-
-/**
- * Navigate to a team's Assets tab, click the entity row to open the right panel.
- */
-export async function navigateToTeamAssetsAndOpenPanel(
-  page: Page,
-  team: TeamClass,
-  entityFqn: string
-): Promise<void> {
-  await redirectToHomePage(page);
-  await team.visitTeamPage(page);
-  const assetsRes = waitForResponseWithStatus(
-    page,
-    (response) =>
-      response.request().method() === 'GET' &&
-      response.url().includes('/api/v1/search/query'),
-    200
-  );
-  await page.getByTestId('assets').click();
-  await assetsRes;
-  await waitForAllLoadersToDisappear(page);
-  const teamCard = page.getByTestId(`table-data-card_${entityFqn}`);
-  await teamCard.waitFor({ state: 'visible' });
-  await teamCard.dispatchEvent('click');
   await page.locator(PANEL_SELECTOR).waitFor({ state: 'visible' });
 }
 

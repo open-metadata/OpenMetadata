@@ -47,6 +47,9 @@ export const TEAM_FIELDS = [
   TabSpecificField.OWNERS,
   // The subscription widget reads and saves the team's webhook from it.
   TabSpecificField.PROFILE,
+  // Without it the first custom-property save diffs against no extension and
+  // sends a whole-map `/extension` patch that wipes every other stored value.
+  TabSpecificField.EXTENSION,
   // Resolved recursively on read (excludes the team itself); needed to scope the
   // users search to the whole subtree, mirroring the legacy UserTab search.
   TabSpecificField.DESCENDANT_TEAMS,

@@ -20,7 +20,7 @@ import pytest
 from metadata.generated.schema.entity.data.topic import Topic
 from metadata.generated.schema.metadataIngestion.workflow import OpenMetadataWorkflowConfig
 from metadata.profiler.api.models import ProfilerProcessorConfig
-from metadata.profiler.source.model import ProfilerSourceAndEntity
+from metadata.profiler.source.metadata import ProfilerSourceAndEntity
 from metadata.profiler.source.profiler_source_interface import ProfilerSourceInterface
 from metadata.sampler.messaging.kafka import sampler as kafka_module
 from metadata.sampler.messaging.kafka.sampler import KafkaSampler

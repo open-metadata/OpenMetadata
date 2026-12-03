@@ -34,7 +34,6 @@ class Job:
     team: str
     workloads: frozenset[str]
     after: frozenset[str] = frozenset()
-    mentions: bool = True
 
 
 TEAMS = {
@@ -122,10 +121,6 @@ JOBS = {
         JAVA_RUNS,
         frozenset({"integration-test-build"}),
     ),
-    # Sonar results are reported to the team but do not need someone the same morning.
-    "maven-sonarcloud-ci": Job(
-        "Java Sonar analysis", "platform", JAVA_RUNS, mentions=False
-    ),
 }
 
 
@@ -143,8 +138,6 @@ def expected_jobs(workload: str, ref: str, results: dict[str, str]) -> set[str]:
         )
     ):
         expected.remove("sonar-cloud-coverage-upload")
-    if ref != "refs/heads/main":
-        expected.discard("maven-sonarcloud-ci")
     return expected
 
 
@@ -165,7 +158,7 @@ def route(issues: dict[str, str], results: dict[str, str]) -> dict[str, dict]:
 
     def alert(team: str) -> dict:
         return alerts.setdefault(
-            team, {"failed": [], "incomplete": [], "not_run": [], "mention": False}
+            team, {"failed": [], "incomplete": [], "not_run": []}
         )
 
     for name, result in issues.items():
@@ -182,7 +175,6 @@ def route(issues: dict[str, str], results: dict[str, str]) -> dict[str, dict]:
             own["failed"].append(job.label)
         else:
             own["incomplete"].append(f"{job.label} ({result})")
-        own["mention"] = own["mention"] or job.mentions
     return alerts
 
 
@@ -209,9 +201,7 @@ def slack_payload(
                     },
                 }
             )
-    link = f"<{run_url}|Open GitHub Actions run>"
-    if alert["mention"]:
-        link += f" · {team.mention}"
+    link = f"<{run_url}|Open GitHub Actions run> · {team.mention}"
     blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": link}})
     listed = alert["failed"] + alert["incomplete"] + alert["not_run"]
     return {
