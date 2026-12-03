@@ -292,7 +292,7 @@ class LookerSource(DashboardServiceSource):
         self._view_data_model: DashboardDataModel | None = None
 
         self._parsed_views: dict[str, str] | None = {}
-        self._unparsed_views: dict[str, str] | None = {}
+        self._unparsed_views: dict[str, str] = {}
         # The view and data model each unparsed view's lineage goes to, once its references are parsed
         self._unparsed_view_targets: dict[str, tuple[LookMlView, DashboardDataModel | None]] = {}
         self._derived_dependencies = nx.DiGraph()
