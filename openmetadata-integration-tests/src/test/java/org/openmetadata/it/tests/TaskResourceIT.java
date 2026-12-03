@@ -29,6 +29,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -1480,8 +1481,11 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   void testListGivesReviewersAndDomainsInTheOrderAGetDoes(TestNamespace ns) {
     SharedEntities shared = SharedEntities.get();
     String assignee = shared.USER1.getFullyQualifiedName();
-    Domain domainZ = createDomain(ns, "order-zz");
-    Domain domainA = createDomain(ns, "order-aa");
+    List<Domain> domains =
+        Stream.of("e", "d", "c", "b", "a")
+            .map(letter -> createDomain(ns, "order-" + letter))
+            .toList();
+    Domain firstDomain = domains.getFirst();
     String suffix = UUID.randomUUID().toString().substring(0, 8);
     String aboutName = "orderabout" + suffix;
     User about =
@@ -1491,17 +1495,17 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
                 new CreateUser()
                     .withName(aboutName)
                     .withEmail(aboutName + "@test.om.org")
-                    .withDomains(
-                        List.of(domainZ.getFullyQualifiedName(), domainA.getFullyQualifiedName())));
-    String reviewerZ = "orderrevz" + suffix;
-    String reviewerA = "orderreva" + suffix;
-    for (String name : List.of(reviewerZ, reviewerA)) {
+                    .withDomains(domains.stream().map(Domain::getFullyQualifiedName).toList()));
+    List<String> reviewersCreated =
+        Stream.of("d", "c", "b", "a").map(letter -> "orderrev" + letter + suffix).toList();
+    for (String name : reviewersCreated) {
       SdkClients.adminClient()
           .users()
           .create(new CreateUser().withName(name).withEmail(name + "@test.om.org"));
     }
     Table inDomainZ =
-        createTableWithDomainAndOwners(ns, domainZ.getEntityReference(), List.of(shared.USER1_REF));
+        createTableWithDomainAndOwners(
+            ns, firstDomain.getEntityReference(), List.of(shared.USER1_REF));
     Table withoutDomain = createTableWithDomainAndOwners(ns, null, List.of(shared.USER1_REF));
     Task aboutUser =
         SdkClients.adminClient()
@@ -1516,14 +1520,15 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
             .create(
                 createTaskRequestAboutTable(ns, "order-reviewers", inDomainZ)
                     .withAssignees(List.of(assignee))
-                    .withReviewers(List.of(reviewerZ, reviewerA)));
+                    .withReviewers(reviewersCreated));
     Task noDomain =
         SdkClients.adminClient()
             .tasks()
             .create(
                 createTaskRequestAboutTable(ns, "order-none", withoutDomain)
                     .withAssignees(List.of(assignee)));
-    String filter = domainZ.getFullyQualifiedName() + "," + domainA.getFullyQualifiedName();
+    String filter =
+        domains.stream().map(Domain::getFullyQualifiedName).collect(Collectors.joining(","));
 
     ListResponse<Task> assigned =
         SdkClients.user1Client()
@@ -1540,8 +1545,8 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     ListResponse<Task> owned =
         SdkClients.user1Client().tasks().listOwned(null, "open", filter, "reviewers,domains");
 
-    List<String> domainsOfUser = List.of(domainA.getName(), domainZ.getName());
-    List<String> reviewersInOrder = List.of(reviewerA, reviewerZ);
+    List<String> domainsOfUser = domains.reversed().stream().map(Domain::getName).toList();
+    List<String> reviewersInOrder = reviewersCreated.reversed();
     for (ListResponse<Task> listed : List.of(assigned, created)) {
       assertEquals(domainsOfUser, namesOf(taskIn(listed, aboutUser).getDomains()));
       assertEquals(reviewersInOrder, namesOf(taskIn(listed, twoReviewers).getReviewers()));

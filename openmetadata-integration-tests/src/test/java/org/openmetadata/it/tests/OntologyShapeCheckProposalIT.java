@@ -553,7 +553,7 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
       final String path = "/v1/dataQuality/testCases/" + testId;
 
       assertRepositoryRefusesAPutOfAChangedThreshold(testId);
-      assertCsvImportRefusesAChangedThreshold(
+      assertCsvImportRefusesWhatTheShapeFreezes(
           fixture.table("accounts").getFullyQualifiedName(), testId);
 
       final java.util.Map<String, OpenMetadataClient> callers = new java.util.LinkedHashMap<>();
@@ -595,22 +595,27 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
   }
 
   /** A CSV dry run refuses the row that the real import refuses, and neither changes the test. */
-  private static void assertCsvImportRefusesAChangedThreshold(
+  private static void assertCsvImportRefusesWhatTheShapeFreezes(
       final String tableFqn, final String testId) {
     final String exported = admin().testCases().exportCsv(tableFqn);
-    final String changed = exported.replaceFirst("(name\\W+threshold\\W+value\\W+)0", "$15");
-    assertNotEquals(exported, changed);
-    for (final boolean dryRun : new boolean[] {true, false}) {
-      final JsonNode result =
-          JsonUtils.readTree(admin().testCases().importCsv(tableFqn, changed, dryRun, "table"));
-      assertEquals("failure", result.path("status").asText(), "dryRun=" + dryRun);
-      assertEquals(1, result.path("numberOfRowsProcessed").asInt(), "dryRun=" + dryRun);
-      assertEquals(0, result.path("numberOfRowsPassed").asInt(), "dryRun=" + dryRun);
-      assertEquals(1, result.path("numberOfRowsFailed").asInt(), "dryRun=" + dryRun);
-      assertTrue(
-          result.path("importResultsCsv").asText().contains(FROM_A_SHAPE),
-          result.path("importResultsCsv").asText());
-      assertEquals("0", parameter(getTest(testId), "threshold"));
+    final String threshold = exported.replaceFirst("(name\\W+threshold\\W+value\\W+)0", "$15");
+    final String definition = exported.replace(",tableCustomSQLQuery,", ",tableRowCountToEqual,");
+    assertNotEquals(exported, threshold);
+    assertNotEquals(exported, definition);
+    for (final String changed : List.of(threshold, definition)) {
+      for (final boolean dryRun : new boolean[] {true, false}) {
+        final JsonNode result =
+            JsonUtils.readTree(admin().testCases().importCsv(tableFqn, changed, dryRun, "table"));
+        assertEquals("failure", result.path("status").asText(), "dryRun=" + dryRun);
+        assertEquals(1, result.path("numberOfRowsProcessed").asInt(), "dryRun=" + dryRun);
+        assertEquals(0, result.path("numberOfRowsPassed").asInt(), "dryRun=" + dryRun);
+        assertEquals(1, result.path("numberOfRowsFailed").asInt(), "dryRun=" + dryRun);
+        assertTrue(
+            result.path("importResultsCsv").asText().contains(FROM_A_SHAPE),
+            result.path("importResultsCsv").asText());
+        assertEquals("0", parameter(getTest(testId), "threshold"));
+        assertEquals("tableCustomSQLQuery", getTest(testId).getTestDefinition().getName());
+      }
     }
   }
 
