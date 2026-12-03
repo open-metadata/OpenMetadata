@@ -50,6 +50,11 @@ export const EXTENSION_POINTS = {
   // render at `#platform-settings/<id>`.
   PLATFORM_SETTINGS_PAGES: 'platform-settings.pages',
 
+  // Profile SECURITY section — a downstream build contributes extra rows
+  // (e.g. active sessions) under the built-in Change Password row. OSS core
+  // shows only its own rows when nothing is contributed.
+  PROFILE_SECURITY_ROWS: 'profile.security-rows',
+
   // Team Details Page
   TEAM_DETAILS_TABS: 'team-details.tabs',
 
