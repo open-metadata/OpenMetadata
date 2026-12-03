@@ -14,11 +14,11 @@
 package org.openmetadata.service.clients.pipeline.k8s;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.kubernetes.client.openapi.models.V1ConfigMapKeySelector;
 import io.kubernetes.client.openapi.models.V1EnvVar;
 import io.kubernetes.client.openapi.models.V1EnvVarSource;
 import io.kubernetes.client.openapi.models.V1SecretKeySelector;
@@ -33,16 +33,16 @@ import org.junit.jupiter.api.Test;
 class CronOMJobSerializationTest {
 
   @Test
-  void testCronOMJobToMapWithConfigMapKeyRef() {
-    // Test that CronOMJob properly serializes environment variables with configMapKeyRef
+  void testCronOMJobToMapWithRunConfigSecretKeyRef() {
+    // Test that CronOMJob serializes the run config env var read from the pipeline's Secret
     V1EnvVar configEnvVar =
         new V1EnvVar()
-            .name("CONFIG")
+            .name("config")
             .valueFrom(
                 new V1EnvVarSource()
-                    .configMapKeyRef(
-                        new V1ConfigMapKeySelector()
-                            .name("om-config-test-pipeline")
+                    .secretKeyRef(
+                        new V1SecretKeySelector()
+                            .name("om-secret-test-pipeline")
                             .key("config")
                             .optional(false)));
 
@@ -113,18 +113,19 @@ class CronOMJobSerializationTest {
 
     // Verify environment variable structure
     Map<String, Object> envVar = envList.get(0);
-    assertEquals("CONFIG", envVar.get("name"));
+    assertEquals("config", envVar.get("name"));
 
     @SuppressWarnings("unchecked")
     Map<String, Object> valueFrom = (Map<String, Object>) envVar.get("valueFrom");
     assertNotNull(valueFrom);
 
     @SuppressWarnings("unchecked")
-    Map<String, Object> configMapKeyRef = (Map<String, Object>) valueFrom.get("configMapKeyRef");
-    assertNotNull(configMapKeyRef);
-    assertEquals("om-config-test-pipeline", configMapKeyRef.get("name"));
-    assertEquals("config", configMapKeyRef.get("key"));
-    assertEquals(false, configMapKeyRef.get("optional"));
+    Map<String, Object> secretKeyRef = (Map<String, Object>) valueFrom.get("secretKeyRef");
+    assertNotNull(secretKeyRef);
+    assertFalse(valueFrom.containsKey("configMapKeyRef"));
+    assertEquals("om-secret-test-pipeline", secretKeyRef.get("name"));
+    assertEquals("config", secretKeyRef.get("key"));
+    assertEquals(false, secretKeyRef.get("optional"));
   }
 
   @Test
@@ -196,13 +197,12 @@ class CronOMJobSerializationTest {
     // Test that CronOMJob handles multiple environment variable types correctly
     V1EnvVar directValue = new V1EnvVar().name("LOG_LEVEL").value("INFO");
 
-    V1EnvVar configMapRef =
+    V1EnvVar configRef =
         new V1EnvVar()
-            .name("CONFIG")
+            .name("config")
             .valueFrom(
                 new V1EnvVarSource()
-                    .configMapKeyRef(
-                        new V1ConfigMapKeySelector().name("om-config-test").key("config")));
+                    .secretKeyRef(new V1SecretKeySelector().name("om-secret-test").key("config")));
 
     V1EnvVar secretRef =
         new V1EnvVar()
@@ -211,7 +211,7 @@ class CronOMJobSerializationTest {
                 new V1EnvVarSource()
                     .secretKeyRef(new V1SecretKeySelector().name("api-secrets").key("key")));
 
-    List<V1EnvVar> envVars = List.of(directValue, configMapRef, secretRef);
+    List<V1EnvVar> envVars = List.of(directValue, configRef, secretRef);
 
     OMJob.OMJobPodSpec podSpec =
         OMJob.OMJobPodSpec.builder().image("openmetadata/ingestion:test").env(envVars).build();
@@ -259,13 +259,15 @@ class CronOMJobSerializationTest {
     // Should not have valueFrom when using direct value
     assertTrue(!directEnvVar.containsKey("valueFrom") || directEnvVar.get("valueFrom") == null);
 
-    // Verify configMapKeyRef environment variable
+    // Verify the run config secretKeyRef environment variable
     Map<String, Object> configEnvVar =
-        envList.stream().filter(env -> "CONFIG".equals(env.get("name"))).findFirst().orElseThrow();
+        envList.stream().filter(env -> "config".equals(env.get("name"))).findFirst().orElseThrow();
     @SuppressWarnings("unchecked")
     Map<String, Object> configValueFrom = (Map<String, Object>) configEnvVar.get("valueFrom");
     assertNotNull(configValueFrom);
-    assertTrue(configValueFrom.containsKey("configMapKeyRef"));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> configSecretRef = (Map<String, Object>) configValueFrom.get("secretKeyRef");
+    assertEquals("om-secret-test", configSecretRef.get("name"));
 
     // Verify secretKeyRef environment variable
     Map<String, Object> secretEnvVar =

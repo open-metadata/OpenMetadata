@@ -1537,14 +1537,16 @@ public class K8sPipelineClient extends PipelineServiceClient {
    */
   private <T> T createRunObject(K8sApiCall<T> create, K8sApiCall<T> readExisting)
       throws ApiException {
+    T runObject;
     try {
-      return executeWithRetry(create);
+      runObject = executeWithRetry(create);
     } catch (ApiException e) {
       if (e.getCode() != HTTP_CONFLICT) {
         throw e;
       }
-      return executeWithRetry(readExisting);
+      runObject = executeWithRetry(readExisting);
     }
+    return runObject;
   }
 
   private static String customObjectUid(Object customObject) {
