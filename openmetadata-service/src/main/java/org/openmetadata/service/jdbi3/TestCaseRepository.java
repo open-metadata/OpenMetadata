@@ -897,6 +897,15 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
    * freezes says where the test comes from.
    */
   public void prepareInternal(TestCase test, TestCase stored) {
+    requireGeneratedScope(test, stored);
+    prepareInternal(test, stored != null);
+  }
+
+  /**
+   * A stored test that comes from a shape keeps what the shape freezes. Both the real import and
+   * its dry run call this, so the dry run reports the rows the real import refuses.
+   */
+  private void requireGeneratedScope(TestCase test, TestCase stored) {
     if (stored != null && stored.getGeneratedBy() != null) {
       GeneratedTestScope.requireFrozenFieldsUnchanged(
           new TestCase()
@@ -906,14 +915,16 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
               .withTestDefinition(getTestDefinition(stored)),
           test);
     }
-    prepareInternal(test, stored != null);
   }
 
   /**
    * Runs the checks {@link #prepareInternal} runs for a test case, minus the basic test suite, so a
-   * CSV dry run reports the rows the real import would and creates nothing.
+   * CSV dry run reports the rows the real import would and creates nothing. It takes the stored
+   * test the row names, or null when the row creates one.
    */
-  void checkForImport(TestCase test, boolean isUpdate) {
+  void checkForImport(TestCase test, TestCase stored) {
+    final boolean isUpdate = stored != null;
+    requireGeneratedScope(test, stored);
     validateTags(test);
     validateForWrite(test, isUpdate);
     validateExtension(test, isUpdate);
@@ -2714,7 +2725,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
           }
 
           if (importResult.getDryRun()) {
-            repository.checkForImport(testCase, isUpdate);
+            repository.checkForImport(testCase, stored);
             importSuccess(printer, csvRecord, isUpdate ? ENTITY_UPDATED : ENTITY_CREATED);
           } else {
             repository.prepareInternal(testCase, stored);

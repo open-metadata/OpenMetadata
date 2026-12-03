@@ -186,6 +186,25 @@ class GeneratedTestScopeTest {
             .getMessage());
   }
 
+  @Test
+  void aReferenceThatCarriesAnIdIsComparedByIdAndNotByName() {
+    UUID definition = UUID.randomUUID();
+    TestCase stored = generated(definition, "a = 1");
+    stored.getTestDefinition().setFullyQualifiedName("tableCustomSQLQuery");
+    TestCase sameId = plain(definition, "a = 1");
+    sameId.getTestDefinition().setFullyQualifiedName("renamedDefinition");
+    TestCase otherId = plain(UUID.randomUUID(), "a = 1");
+    otherId.getTestDefinition().setFullyQualifiedName("tableCustomSQLQuery");
+
+    assertDoesNotThrow(() -> GeneratedTestScope.requireFrozenFieldsUnchanged(stored, sameId));
+    assertEquals(
+        GeneratedTestScope.FROM_A_SHAPE,
+        assertThrows(
+                BadRequestException.class,
+                () -> GeneratedTestScope.requireFrozenFieldsUnchanged(stored, otherId))
+            .getMessage());
+  }
+
   private static TestCase generated(final UUID definition, final String statement) {
     return plain(definition, statement)
         .withGeneratedBy(new TestCaseGeneratedBy().withIdentity("a".repeat(64)));

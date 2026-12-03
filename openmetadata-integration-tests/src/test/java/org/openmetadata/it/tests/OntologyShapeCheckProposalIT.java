@@ -464,6 +464,14 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
           test.path("parameterValues").get(0).path("value").asText());
       final OntologyShapeCheck replaced = checkOf(checks(account), "email");
       assertEquals(openTask, replaced.getProposal().getTask().getId().toString());
+      assertEquals(
+          "governance-bot",
+          JsonUtils.readTree(
+                  admin()
+                      .getHttpClient()
+                      .executeForString(HttpMethod.GET, "/v1/tasks/" + openTask, null))
+              .path("updatedBy")
+              .asText());
       final JsonNode value =
           JsonUtils.readTree(
               JsonUtils.readTree(
@@ -545,6 +553,8 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
       final String path = "/v1/dataQuality/testCases/" + testId;
 
       assertRepositoryRefusesAPutOfAChangedThreshold(testId);
+      assertCsvImportRefusesAChangedThreshold(
+          fixture.table("accounts").getFullyQualifiedName(), testId);
 
       final java.util.Map<String, OpenMetadataClient> callers = new java.util.LinkedHashMap<>();
       callers.put("admin", admin());
@@ -581,6 +591,26 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
                     org.openmetadata.schema.tests.TestCase.class)
                 .getDescription());
       }
+    }
+  }
+
+  /** A CSV dry run refuses the row that the real import refuses, and neither changes the test. */
+  private static void assertCsvImportRefusesAChangedThreshold(
+      final String tableFqn, final String testId) {
+    final String exported = admin().testCases().exportCsv(tableFqn);
+    final String changed = exported.replaceFirst("(name\\W+threshold\\W+value\\W+)0", "$15");
+    assertNotEquals(exported, changed);
+    for (final boolean dryRun : new boolean[] {true, false}) {
+      final JsonNode result =
+          JsonUtils.readTree(admin().testCases().importCsv(tableFqn, changed, dryRun, "table"));
+      assertEquals("failure", result.path("status").asText(), "dryRun=" + dryRun);
+      assertEquals(1, result.path("numberOfRowsProcessed").asInt(), "dryRun=" + dryRun);
+      assertEquals(0, result.path("numberOfRowsPassed").asInt(), "dryRun=" + dryRun);
+      assertEquals(1, result.path("numberOfRowsFailed").asInt(), "dryRun=" + dryRun);
+      assertTrue(
+          result.path("importResultsCsv").asText().contains(FROM_A_SHAPE),
+          result.path("importResultsCsv").asText());
+      assertEquals("0", parameter(getTest(testId), "threshold"));
     }
   }
 

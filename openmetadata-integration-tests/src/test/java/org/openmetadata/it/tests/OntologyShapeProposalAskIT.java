@@ -431,6 +431,13 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
       assertEquals("governance-bot", task.path("updatedBy").asText());
       assertEquals(List.of(ownerUser.getName()), assignees(task));
       assertEquals(0, generated(tableFqn, "all").size());
+      final String taskId = filed.path("id").asText();
+      assertFalse(
+          owner.tasks().listCreated(null, null, null, null, 1000).getData().stream()
+              .anyMatch(listed -> listed.getId().toString().equals(taskId)));
+      assertTrue(
+          owner.tasks().listAssigned(null, null, null, null, 1000).getData().stream()
+              .anyMatch(listed -> listed.getId().toString().equals(taskId)));
 
       owner
           .tasks()
@@ -439,6 +446,18 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
               new ResolveTask().withResolutionType(TaskResolutionType.Approved));
 
       assertEquals(1, generated(tableFqn, "all").size());
+
+      admin().users().delete(ownerUser.getId());
+      assertEquals(
+          "governance-bot",
+          JsonUtils.readTree(
+                  admin()
+                      .getHttpClient()
+                      .executeForString(
+                          HttpMethod.GET, "/v1/tasks/" + taskId + "?fields=createdBy", null))
+              .path("createdBy")
+              .path("name")
+              .asText());
     }
   }
 

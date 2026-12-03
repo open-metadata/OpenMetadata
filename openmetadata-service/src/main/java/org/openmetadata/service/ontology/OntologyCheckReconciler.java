@@ -608,7 +608,6 @@ public final class OntologyCheckReconciler {
             .getName();
     task.setPayload(suggestion(proposal(planned, name)));
     task.setDescription(describe(planned));
-    task.setUpdatedBy(user);
     task.setUpdatedAt(System.currentTimeMillis());
     tasks.createOrUpdate(null, task, user);
   }
