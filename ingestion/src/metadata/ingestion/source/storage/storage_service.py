@@ -156,6 +156,41 @@ class StorageServiceTopology(ServiceTopology):
     )
 
 
+def _resolve_partitioning(
+    entry: MetadataEntry, table_root: str, file_keys: list[str]
+) -> tuple[list[PartitionColumn] | None, bool]:
+    """Partition columns and isPartitioned for one glob-matched table root."""
+    partition_columns = None
+    is_partitioned = entry.isPartitioned
+    if entry.partitionColumns:
+        # Explicit partition columns are already lightweight
+        # PartitionColumn objects — pass through unchanged.
+        partition_columns = list(entry.partitionColumns)
+        is_partitioned = True
+    elif entry.autoPartitionDetection:
+        detected = detect_hive_partitions(file_keys, table_root) or []
+        # detect_hive_partitions returns full Column objects; the
+        # manifest stores the lightweight PartitionColumn shape.
+        partition_columns = [
+            PartitionColumn(
+                name=col.name.root,
+                dataType=col.dataType,
+                dataTypeDisplay=col.dataTypeDisplay,
+                description=col.description.root if col.description else None,
+            )
+            for col in detected
+        ] or None
+        has_subdirs = any(
+            KEY_SEPARATOR in k[len(table_root) :].lstrip(KEY_SEPARATOR).rsplit(KEY_SEPARATOR, 1)[0]
+            for k in file_keys
+            if k.startswith(table_root)
+        )
+        is_partitioned = bool(partition_columns) or has_subdirs
+    if entry.yearFolderPartitions and not is_partitioned:
+        is_partitioned = any(KEY_SEPARATOR in k[len(table_root) :].lstrip(KEY_SEPARATOR) for k in file_keys)
+    return partition_columns, is_partitioned
+
+
 class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
     """
     Base class for Object Store Services.
@@ -481,6 +516,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
                 unstructuredFormats=entry.unstructuredFormats,
                 unstructuredData=entry.unstructuredData,
                 autoPartitionDetection=entry.autoPartitionDetection,
+                yearFolderPartitions=entry.yearFolderPartitions,
                 excludePaths=entry.excludePaths,
                 excludePatterns=entry.excludePatterns,
             )
@@ -657,38 +693,13 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
                 )
             return
 
-        for table_root, files in group_files_by_table(matched, bool(entry.autoPartitionDetection)).items():
+        for table_root, files in group_files_by_table(matched, bool(entry.yearFolderPartitions)).items():
             container_name = table_root.strip(KEY_SEPARATOR)
             if not container_name:
                 continue
             file_keys = [k for k, _ in files]
 
-            partition_columns = None
-            is_partitioned = entry.isPartitioned
-            if entry.partitionColumns:
-                # Explicit partition columns are already lightweight
-                # PartitionColumn objects — pass through unchanged.
-                partition_columns = list(entry.partitionColumns)
-                is_partitioned = True
-            elif entry.autoPartitionDetection:
-                detected = detect_hive_partitions(file_keys, table_root) or []
-                # detect_hive_partitions returns full Column objects; the
-                # manifest stores the lightweight PartitionColumn shape.
-                partition_columns = [
-                    PartitionColumn(
-                        name=col.name.root,
-                        dataType=col.dataType,
-                        dataTypeDisplay=col.dataTypeDisplay,
-                        description=col.description.root if col.description else None,
-                    )
-                    for col in detected
-                ] or None
-                has_subdirs = any(
-                    KEY_SEPARATOR in k[len(table_root) :].lstrip(KEY_SEPARATOR)
-                    for k in file_keys
-                    if k.startswith(table_root)
-                )
-                is_partitioned = bool(partition_columns) or has_subdirs
+            partition_columns, is_partitioned = _resolve_partitioning(entry, table_root, file_keys)
 
             structure_format = entry.structureFormat or infer_structure_format(file_keys[0])
             if not structure_format:

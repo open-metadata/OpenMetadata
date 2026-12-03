@@ -27,8 +27,7 @@ export interface ContainerMetadataConfig {
 export interface MetadataEntry {
     /**
      * When true and dataPath is a glob, automatically detect Hive-style partition columns from
-     * matched paths (e.g. year=2024/month=01), and also group files under 19xx/20xx year
-     * folders (e.g. sales/2026/01/f.json) into one container. Ignored for literal paths.
+     * matched paths (e.g. year=2024/month=01). Ignored for literal paths.
      */
     autoPartitionDetection?: boolean;
     /**
@@ -80,6 +79,12 @@ export interface MetadataEntry {
      * configurations.
      */
     unstructuredFormats?: string[];
+    /**
+     * When true and dataPath is a glob, a 19xx/20xx folder starts the partition path, so files
+     * under year folders (e.g. sales/2026/01/f.json) group into one container named after the
+     * folder above them (sales). Ignored for literal paths.
+     */
+    yearFolderPartitions?: boolean;
     [property: string]: any;
 }
 

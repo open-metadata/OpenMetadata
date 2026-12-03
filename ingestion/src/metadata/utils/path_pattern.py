@@ -186,8 +186,8 @@ def extract_table_root(key: str, detect_year_folders: bool = False) -> str:
     This MUST produce the same name as manifest dataPath to ensure
     FQN compatibility during migration. That is why a bare year folder
     (``2024``) only starts the partition path on opt-in
-    (``autoPartitionDetection``): turning it on by default would rename
-    existing containers (ADR:2026-12-03-year-folders-start-glob-partitions-only-with-auto-partition-detection).
+    (``yearFolderPartitions``): turning it on for existing pipelines would
+    rename their containers (ADR:2026-12-03-year-folders-start-glob-partitions-only-on-opt-in).
 
     Examples:
         "data/events/year=2024/month=01/file.parquet"       -> "data/events"
