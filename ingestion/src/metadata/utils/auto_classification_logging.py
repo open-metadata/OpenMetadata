@@ -59,7 +59,6 @@ def stage(name: AutoClassificationStage) -> Iterator[None]:
     if not _enabled.get() or not logger.isEnabledFor(logging.DEBUG):
         yield
         return
-    started = None
     try:
         operation_id = uuid4().hex
         logger.debug(
@@ -71,18 +70,18 @@ def stage(name: AutoClassificationStage) -> Iterator[None]:
         started = monotonic_ns()
     except Exception:
         pass
-    if started is None:
-        yield
+    else:
+        try:
+            yield
+        finally:
+            with suppress(Exception):
+                elapsed_ms = (monotonic_ns() - started) // 1_000_000
+                logger.debug(
+                    "auto_classification.stage end timestamp=%s stage=%s operation_id=%s elapsed_ms=%d",
+                    datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                    name.value,
+                    operation_id,
+                    elapsed_ms,
+                )
         return
-    try:
-        yield
-    finally:
-        with suppress(Exception):
-            elapsed_ms = (monotonic_ns() - started) // 1_000_000
-            logger.debug(
-                "auto_classification.stage end timestamp=%s stage=%s operation_id=%s elapsed_ms=%d",
-                datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-                name.value,
-                operation_id,
-                elapsed_ms,
-            )
+    yield
