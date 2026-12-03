@@ -379,7 +379,7 @@ public class IngestionPipelineResourceIT
   }
 
   private OpenMetadataWorkflowConfig deployedWorkflow(IngestionPipeline pipeline) throws Exception {
-    final var secret =
+    final V1Secret secret =
         new CoreV1Api(k8sApiClient())
             .readNamespacedSecret("om-secret-" + pipeline.getName(), K8S_PIPELINE_NAMESPACE)
             .execute();

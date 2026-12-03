@@ -13,6 +13,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.List;
@@ -226,7 +227,7 @@ class McpResponseUtilsTest {
                             .withAppPrivateConfig(Map.of("token", STORED_SECRET))));
     EntityMaskerFactory.createEntityMasker();
 
-    var masked = JsonUtils.valueToTree(McpResponseUtils.maskSecrets(pipeline));
+    JsonNode masked = JsonUtils.valueToTree(McpResponseUtils.maskSecrets(pipeline));
 
     assertEquals("exporter.App", masked.at("/sourceConfig/config/sourcePythonClass").asText());
     assertTrue(masked.at("/sourceConfig/config/appConfig").isMissingNode(), masked.toString());
