@@ -21,16 +21,23 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.config.CacheConfiguration;
+import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipDAO;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipObject;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilder;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
 import org.openmetadata.service.search.queries.OMQueryBuilder;
@@ -245,6 +252,56 @@ class PolicyPushdownSoundnessTest {
     TeamPolicySnapshot.resetForTest(Ticker.systemTicker());
     PolicyPushdownCache.resetForTest(
         CacheConfiguration.DEFAULT_RBAC_CACHE_MAX_ENTRIES, Ticker.systemTicker());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1100, 2000, 2001})
+  void expandsTeamsAndMembersUpToTheInclusiveLimit(int size) {
+    UUID root = new UUID(0, 0);
+    List<UUID> teams = IntStream.range(0, size).mapToObj(i -> new UUID(0, i)).toList();
+    List<UUID> users = IntStream.range(0, size).mapToObj(i -> new UUID(1, i)).toList();
+    CollectionDAO database = mock(CollectionDAO.class);
+    EntityRelationshipDAO relationships = mock(EntityRelationshipDAO.class);
+    when(database.relationshipDAO()).thenReturn(relationships);
+    List<String> rootId = List.of(root.toString());
+    when(relationships.findToBatch(
+            rootId, Relationship.PARENT_OF.ordinal(), Entity.TEAM, Entity.TEAM))
+        .thenReturn(relationshipTargets(teams.subList(1, size)));
+    when(relationships.findToBatch(rootId, Relationship.HAS.ordinal(), Entity.TEAM, Entity.USER))
+        .thenReturn(relationshipTargets(users));
+
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class)) {
+      entities.when(Entity::getCollectionDAO).thenReturn(database);
+      entities
+          .when(
+              () ->
+                  Entity.getEntityReferenceByName(
+                      Entity.TEAM, Entity.ORGANIZATION_NAME, Include.NON_DELETED))
+          .thenReturn(new EntityReference().withId(ORG_TEAM_ID));
+      entities
+          .when(() -> Entity.getEntityReferencesByIds(anyString(), any(), eq(Include.ALL)))
+          .thenAnswer(
+              call ->
+                  call.<List<UUID>>getArgument(1).stream()
+                      .map(id -> new EntityReference().withId(id))
+                      .toList());
+
+      TeamPolicySnapshot.seedForTest(List.of());
+      TeamPolicySnapshot snapshot = TeamPolicySnapshot.current();
+      boolean complete = size <= 2000;
+      assertEquals(
+          complete ? new TeamSubtree(Set.copyOf(teams), true) : TeamSubtree.tooLarge(),
+          snapshot.subtreeOf(root));
+      assertEquals(
+          complete ? new TeamMembers(Set.copyOf(users), true) : TeamMembers.unexpanded(),
+          snapshot.membersOf(Set.of(root)));
+    }
+  }
+
+  private static List<EntityRelationshipObject> relationshipTargets(List<UUID> ids) {
+    return ids.stream()
+        .map(id -> EntityRelationshipObject.builder().toId(id.toString()).build())
+        .toList();
   }
 
   @Test
@@ -638,7 +695,7 @@ class PolicyPushdownSoundnessTest {
         List.of(new TeamDenies(ORG_TEAM_ID, Entity.ORGANIZATION_NAME, List.of(deny(null)))),
         tree,
         e -> e.teamOwnerIds().isEmpty());
-    // Truncated (>1000 subteams) owning-team deny: LOWER_BOUND denies all team-owned entities
+    // Truncated owning-team deny: LOWER_BOUND denies all team-owned entities
     // (fails closed without collapsing to match_none) while UPPER_BOUND keeps all entities
     verifyPolicy(
         "TruncatedOwningTeamDeny",

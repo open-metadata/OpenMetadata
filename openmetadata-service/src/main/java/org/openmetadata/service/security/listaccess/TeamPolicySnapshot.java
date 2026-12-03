@@ -40,8 +40,8 @@ final class TeamPolicySnapshot implements TeamTree {
   private static final int MAX_GENERATIONS = 4;
   private static final int MAX_SUBTREES = 256;
   // SQL can check live membership. Search can omit allowed hits when expansion is incomplete.
-  static final int MAX_SUBTREE_TEAMS = 1000;
-  static final int MAX_SUBTREE_USERS = 1000;
+  static final int MAX_SUBTREE_TEAMS = 2_000;
+  static final int MAX_SUBTREE_USERS = 2_000;
 
   private static final AtomicLong SNAPSHOT_REVISION = new AtomicLong();
   private static volatile Ticker ticker = Ticker.systemTicker();

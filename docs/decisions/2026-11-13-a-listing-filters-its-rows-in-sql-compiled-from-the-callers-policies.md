@@ -1,7 +1,7 @@
 # A listing filters its rows in SQL compiled from the caller's policies, and checks rows one at a time only where SQL cannot decide them
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-13 (initial)
+- **Revisions:** v1 2026-11-13 (initial); v2 2026-12-02 (team subtree limit)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `RowFilterDifferentialIT`, `ListRowPolicyConditionsIT`, `ListRowAuthorizationIT`,
   `RowFilterCompilerTest`, `SqlRowFilterRendererTest`, `ListFilterAccessScopeTest`,
@@ -29,7 +29,7 @@ conditional allow such as `ViewAll` with `isOwner()` answers 403 to the whole li
   owners, domains and reviewers come from: the row's own relationships, an inherited parent, or
   none. For a type it does not declare, owner, domain and reviewer conditions become an `Approx`
   with a lower and an upper bound. So do tag conditions, the functions `ConditionTranslator` does
-  not translate, and a team subtree larger than 1,000 teams or the Organization.
+  not translate, and a team subtree larger than 2,000 teams or the Organization.
 - An exact plan replaces the per-row check. The page fills to its limit, and `paging.total` counts
   only the rows the caller may read. An inexact plan renders the bound that selects a superset, and
   each row is checked after the query, with the refill budget and sealed cursors of the earlier
@@ -58,7 +58,7 @@ conditional allow such as `ViewAll` with `isOwner()` answers 403 to the whole li
 - `TeamPolicySnapshot` keeps the snapshots of the last 4 policy generations, each for
   `SubjectCache.POLICIES_TTL` (2 minutes). A team or policy change made on another server is then
   seen within the bound the compiled policies already have. A snapshot keeps at most 256 team
-  subtrees. The 1,000-team limit bounds the list of team ids the SQL renders.
+  subtrees. The 2,000-team limit bounds the list of team ids the SQL renders.
 
 ## Consequences
 - When its plan is exact, a listing under conditional rules costs one page query and one count
@@ -75,5 +75,5 @@ conditional allow such as `ViewAll` with `isOwner()` answers 403 to the whole li
   built outside `EntityResource` keep their current checks. A list filter can still be built
   without a scope. The later steps of `docs/plans/2026-11-09-list-access-scope-design.md` cover
   them.
-- Revisit the 1,000-team limit, the 4 generations and the 256 subtrees if a tenant's team graph or
+- Revisit the 2,000-team limit, the 4 generations and the 256 subtrees if a tenant's team graph or
   policy churn outgrows them.

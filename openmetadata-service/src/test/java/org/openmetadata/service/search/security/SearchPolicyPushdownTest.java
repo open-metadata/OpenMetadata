@@ -330,7 +330,7 @@ class SearchPolicyPushdownTest {
     assertTrue(orgJson.contains("owners.type"), orgJson);
     assertTrue(orgJson.contains("\"" + Entity.TEAM + "\""), orgJson);
 
-    // Truncated (>1000 subteams) owning-team deny: inexact negation of owners.type=team
+    // Truncated owning-team deny: inexact negation of owners.type=team
     RBACConditionEvaluator hugeEval =
         new RBACConditionEvaluator(
             new OpenSearchQueryBuilderFactory(),
