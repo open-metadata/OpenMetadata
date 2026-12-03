@@ -146,6 +146,10 @@ import org.openmetadata.service.util.ValidatorUtil;
 
 @Slf4j
 public class TableRepository extends EntityRepository<Table> {
+  private static final List<StoredParentReference<Table>> STORED_PARENT_REFERENCES =
+      List.of(
+          new StoredParentReference<>(Table::getDatabaseSchema, Table::setDatabaseSchema),
+          new StoredParentReference<>(Table::getDatabase, Table::setDatabase));
 
   // Table fields that can be patched in a PATCH request
   public static final String PATCH_FIELDS =
@@ -238,7 +242,9 @@ public class TableRepository extends EntityRepository<Table> {
   @Override
   public void setFieldsInBulk(Fields fields, List<Table> entities) {
     // Bulk fetch and set default fields for all tables
+    // The page's schemas are already loaded, so only the database copy still needs a query.
     fetchAndSetDefaultFields(entities);
+    refreshStoredReferences(entities, Table::getDatabase, Table::setDatabase);
 
     fetchAndSetFields(entities, fields);
     setInheritedFields(entities, fields);
@@ -517,7 +523,12 @@ public class TableRepository extends EntityRepository<Table> {
             serviceRef = servicesByDatabase.get(databaseRef.getId());
           }
 
-          table.withDatabaseSchema(schemaRef).withDatabase(databaseRef).withService(serviceRef);
+          // Every stored row reaches this path because service is stripped from storage
+          // (hasDefaultFields is false), which is what keeps the schema reference current on lists.
+          table
+              .withDatabaseSchema(schema.getEntityReference())
+              .withDatabase(databaseRef)
+              .withService(serviceRef);
           if (table.getServiceType() == null) {
             table.withServiceType(schema.getServiceType());
           }
@@ -1684,6 +1695,11 @@ public class TableRepository extends EntityRepository<Table> {
   @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
     return List.of("service");
+  }
+
+  @Override
+  protected List<StoredParentReference<Table>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 
   @Override
