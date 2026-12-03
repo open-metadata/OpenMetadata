@@ -180,6 +180,16 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   }
 
   /**
+   * The change event of an asynchronous or bulk write records an application pipeline without its
+   * {@code appConfig} and {@code appPrivateConfig}, as the request filter does for a synchronous
+   * one. ADR:2026-12-02-application-pipeline-configuration-is-returned-only-to-bots
+   */
+  @Override
+  protected IngestionPipeline forChangeEvent(IngestionPipeline entity) {
+    return IngestionPipelineSecrets.withoutApplicationConfig(entity);
+  }
+
+  /**
    * When the filter carries {@code sortField=displayName}, list forward ordered by the value the
    * UI's Name column renders ({@code displayName ?? name}) instead of the raw {@code name}, keeping
    * keyset pagination. Otherwise the default name-ordered listing applies.
@@ -188,12 +198,6 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * authorization, the domain filter and cursor validation shared with the normal list, so the two
    * orderings cannot drift (collate#3919).
    */
-  /** As a change event recorded from a response: ADR:2026-12-02-application-pipeline-configuration-is-returned-only-to-bots */
-  @Override
-  protected IngestionPipeline forChangeEvent(IngestionPipeline entity) {
-    return IngestionPipelineSecrets.withoutApplicationConfig(entity);
-  }
-
   @Override
   public ResultList<IngestionPipeline> listAfter(
       UriInfo uriInfo, Fields fields, ListFilter filter, int limitParam, String after) {
