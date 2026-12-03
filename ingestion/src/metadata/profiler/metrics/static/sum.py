@@ -81,7 +81,12 @@ class Sum(StaticMetric):
             try:
                 accumulator = computation.update_accumulator(accumulator, df)
             except Exception as err:
-                logger.debug("Error while computing sum for column %s: %s", self.col.name, err)
+                col = self.col
+                logger.debug(
+                    "Error while computing sum for column %s: %s",
+                    col.name if col is not None else "<unknown>",
+                    err,
+                )
                 return None
         return computation.aggregate_accumulator(accumulator)
 
