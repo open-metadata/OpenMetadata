@@ -113,6 +113,12 @@ class TestGlobExpansion:
         assert "data/us/events" in paths
         assert "data/eu/events" in paths
 
+    def test_files_at_bucket_root_are_skipped_with_a_warning(self, caplog):
+        stub = _Stub([("export_20240204.json.gz", 1), ("dim/export_20260206.json.gz", 1)])
+        entry = MetadataEntry(dataPath="**/*.json.gz", structureFormat="json")
+        assert _names(stub.expand_entry("bucket", entry)) == ["dim"]
+        assert "1 file(s) matched by glob '**/*.json.gz' sit at the root of bucket 'bucket'" in caplog.text
+
     def test_glob_no_matches_yields_nothing(self):
         stub = _Stub([("other/file.parquet", 1)])
         entry = MetadataEntry(dataPath="data/*/*.parquet", structureFormat="parquet")

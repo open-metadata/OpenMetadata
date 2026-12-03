@@ -200,7 +200,8 @@ def extract_table_root(key: str, detect_year_folders: bool = False) -> str:
     # Find the first partition-like segment (Hive or non-Hive)
     partition_start = None
     for i, part in enumerate(parts[:-1]):  # Exclude filename
-        if _is_partition_segment(part, detect_year_folders):
+        # A top-level year folder has no dataset folder above it to name the container
+        if _is_partition_segment(part, detect_year_folders and i > 0):
             partition_start = i
             break
 

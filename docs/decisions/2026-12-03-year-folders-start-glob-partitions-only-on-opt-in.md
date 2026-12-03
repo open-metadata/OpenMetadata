@@ -22,7 +22,8 @@ ones along with their descriptions, tags and owners. That rules out both a new d
 
 ## Decision
 A new manifest entry field, `yearFolderPartitions` (default `false`), gates it. When set, a folder
-matching `19xx`/`20xx` starts the partition path, and a grouped container whose files sit in
+matching `19xx`/`20xx` below the top level starts the partition path (a top-level year folder
+has no dataset folder above it to name the container, so it stays in the name), and a grouped container whose files sit in
 sub-folders is reported `isPartitioned`. Without it, `extract_table_root` and `isPartitioned`
 behave exactly as before, whatever `autoPartitionDetection` says.
 

@@ -177,6 +177,9 @@ class TestExtractTableRoot:
         )
         assert extract_table_root("fact/2026/01/15/f.json.gz", detect_year_folders=True) == "fact"
 
+    def test_top_level_year_folder_stays_in_root_when_detecting_year_folders(self):
+        assert extract_table_root("2026/01/15/f.json.gz", detect_year_folders=True) == "2026/01/15"
+
     def test_only_19xx_and_20xx_folders_start_partition_when_detecting_year_folders(self):
         assert extract_table_root("stores/1001/f.json", detect_year_folders=True) == "stores/1001"
         assert extract_table_root("stores/1899/f.json", detect_year_folders=True) == "stores/1899"

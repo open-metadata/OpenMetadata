@@ -696,6 +696,13 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         for table_root, files in group_files_by_table(matched, bool(entry.yearFolderPartitions)).items():
             container_name = table_root.strip(KEY_SEPARATOR)
             if not container_name:
+                logger.warning(
+                    "%s file(s) matched by glob '%s' sit at the root of bucket '%s' and are skipped: "
+                    "a glob container needs a folder to be named after.",
+                    len(files),
+                    pattern,
+                    bucket_name,
+                )
                 continue
             file_keys = [k for k, _ in files]
 
