@@ -2038,19 +2038,34 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     CreateTable createRequest = createRequest(ns.prefix("profile_table"), ns);
     Table table = createEntity(createRequest);
 
-    // Create table profile
+    long timestamp = System.currentTimeMillis();
+    String columnName = table.getColumns().getFirst().getName();
     TableProfile tableProfile =
-        new TableProfile()
-            .withTimestamp(System.currentTimeMillis())
-            .withRowCount(100.0)
-            .withColumnCount(3.0);
+        new TableProfile().withTimestamp(timestamp).withRowCount(100.0).withColumnCount(3.0);
+    ColumnProfile columnProfile =
+        new ColumnProfile()
+            .withName(columnName)
+            .withTimestamp(timestamp)
+            .withNullCount(3.0)
+            .withNullMissingCount(8.0);
+    CreateTableProfile profileRequest =
+        new CreateTableProfile()
+            .withTableProfile(tableProfile)
+            .withColumnProfile(List.of(columnProfile));
 
-    CreateTableProfile profileRequest = new CreateTableProfile().withTableProfile(tableProfile);
-
-    // Update profile
     Table updated = client.tables().updateTableProfile(table.getId(), profileRequest);
     assertNotNull(updated.getProfile());
     assertNotNull(updated.getProfile().getRowCount());
+
+    ColumnProfile storedProfile =
+        getLatestTableProfile(client, table.getFullyQualifiedName()).getColumns().stream()
+            .filter(column -> columnName.equals(column.getName()))
+            .findFirst()
+            .orElseThrow()
+            .getProfile();
+    assertNotNull(storedProfile);
+    assertEquals(3.0, storedProfile.getNullCount());
+    assertEquals(8.0, storedProfile.getNullMissingCount());
   }
 
   // ===================================================================
