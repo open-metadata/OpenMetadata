@@ -544,6 +544,8 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
           checkOf(checks(account), "email").getProposal().getTestCase().getId().toString();
       final String path = "/v1/dataQuality/testCases/" + testId;
 
+      assertRepositoryRefusesAPutOfAChangedThreshold(testId);
+
       final java.util.Map<String, OpenMetadataClient> callers = new java.util.LinkedHashMap<>();
       callers.put("admin", admin());
       callers.put("owner", owner);
@@ -580,6 +582,25 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
                 .getDescription());
       }
     }
+  }
+
+  /** A write that reaches the repository without the resource's checks is refused as well. */
+  private static void assertRepositoryRefusesAPutOfAChangedThreshold(final String testId) {
+    final org.openmetadata.schema.tests.TestCase body =
+        JsonUtils.deepCopy(getTest(testId), org.openmetadata.schema.tests.TestCase.class);
+    body.setGeneratedBy(null);
+    body.getParameterValues().stream()
+        .filter(value -> "threshold".equals(value.getName()))
+        .forEach(value -> value.setValue("5"));
+    final org.openmetadata.service.exception.BadRequestException refused =
+        assertThrows(
+            org.openmetadata.service.exception.BadRequestException.class,
+            () ->
+                ((org.openmetadata.service.jdbi3.TestCaseRepository)
+                        Entity.getEntityRepository(Entity.TEST_CASE))
+                    .createOrUpdate(null, body, "admin"));
+    assertEquals(FROM_A_SHAPE, refused.getMessage());
+    assertEquals("0", parameter(getTest(testId), "threshold"));
   }
 
   static final String FROM_A_SHAPE =
