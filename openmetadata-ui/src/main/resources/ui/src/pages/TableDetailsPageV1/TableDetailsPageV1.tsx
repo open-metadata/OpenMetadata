@@ -180,8 +180,12 @@ const TableDetailsPageV1: React.FC = () => {
     FEED_COUNT_INITIAL_DATA
   );
 
-  const [dqIndicatorCounts, setDqIndicatorCounts] =
-    useState<DataQualityIndicatorCounts>(EMPTY_DQ_INDICATOR_COUNTS);
+  // Tagged with the table they were fetched for: the page is not remounted between tables,
+  // so the header of the next table renders before its own counts arrive.
+  const [dqIndicator, setDqIndicator] = useState<{
+    tableFqn: string;
+    counts: DataQualityIndicatorCounts;
+  }>();
   const { customizedPage } = useCustomPages(PageType.Table);
   const [isTabExpanded, setIsTabExpanded] = useState(false);
 
@@ -373,7 +377,7 @@ const TableDetailsPageV1: React.FC = () => {
   const fetchDqIndicatorCounts = useCallback(
     async (isCurrent: () => boolean) => {
       if (!tableClassBase.getAlertEnableStatus()) {
-        setDqIndicatorCounts(EMPTY_DQ_INDICATOR_COUNTS);
+        setDqIndicator(undefined);
 
         return;
       }
@@ -408,24 +412,27 @@ const TableDetailsPageV1: React.FC = () => {
         setDqLineageData(lineageResult.value);
       }
 
-      setDqIndicatorCounts({
-        failingTests:
-          failingResult.status === 'fulfilled'
-            ? failingResult.value.paging?.total ?? failingTests.length
-            : 0,
-        unresolvedIncidents:
-          incidentResult.status === 'fulfilled'
-            ? countUnresolvedIncidents(
-                incidentResult.value.data,
-                failingTestCaseIds
-              )
-            : 0,
-        upstreamIssues:
-          lineageResult.status === 'fulfilled'
-            ? lineageResult.value.nodes?.filter(
-                (node) => node?.fullyQualifiedName !== tableFqn
-              ).length ?? 0
-            : 0,
+      setDqIndicator({
+        tableFqn,
+        counts: {
+          failingTests:
+            failingResult.status === 'fulfilled'
+              ? failingResult.value.paging?.total ?? failingTests.length
+              : 0,
+          unresolvedIncidents:
+            incidentResult.status === 'fulfilled'
+              ? countUnresolvedIncidents(
+                  incidentResult.value.data,
+                  failingTestCaseIds
+                )
+              : 0,
+          upstreamIssues:
+            lineageResult.status === 'fulfilled'
+              ? lineageResult.value.nodes?.filter(
+                  (node) => node?.fullyQualifiedName !== tableFqn
+                ).length ?? 0
+              : 0,
+        },
       });
     },
     [tableFqn, setDqLineageData, viewTestCasePermission]
@@ -930,6 +937,13 @@ const TableDetailsPageV1: React.FC = () => {
 
   const loadedTableFqn = tableDetails?.fullyQualifiedName;
 
+  // Reset on entity change so the previous table's DQ counts don't paint on the new
+  // table while its DQ fetches are in flight. Without this the alerts-enabled path
+  // keeps the stale badge visible until the new table's three DQ API calls resolve.
+  useEffect(() => {
+    setDqIndicatorCounts(EMPTY_DQ_INDICATOR_COUNTS);
+  }, [loadedTableFqn]);
+
   // P1.2: fetchDqIndicatorCounts drives the global DQ indicator in the page chrome,
   // so it must run as soon as tableDetails resolves — deferring would mean the user could
   // miss a critical "this dataset has failing tests" indicator on first paint.
@@ -944,6 +958,14 @@ const TableDetailsPageV1: React.FC = () => {
       isCurrent = false;
     };
   }, [loadedTableFqn, fetchDqIndicatorCounts]);
+
+  const dqIndicatorCounts = useMemo(
+    () =>
+      dqIndicator?.tableFqn === tableFqn
+        ? dqIndicator.counts
+        : EMPTY_DQ_INDICATOR_COUNTS,
+    [dqIndicator, tableFqn]
+  );
 
   useSub(
     'updateDetails',
