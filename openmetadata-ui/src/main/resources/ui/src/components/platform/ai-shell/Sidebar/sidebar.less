@@ -20,7 +20,8 @@
 @ask-sidebar-bottom-padding: 20px;
 // Gap between the sidebar's sections (header, search, nav, recent, footer) in
 // the main panel and the collapsed rail. Distributions set --ask-sidebar-gap
-// to tighten it (Collate fits a longer nav plus its recent chats at 10px).
+// to tighten it (Collate sets 10px).
+// ADR:2026-12-03-ai-sidebar-gap-is-read-from-ask-sidebar-gap
 @ask-sidebar-gap: var(--ask-sidebar-gap, calc(var(--tw-spacing) * 3.5));
 
 @ask-nav-item-height: 32px;
