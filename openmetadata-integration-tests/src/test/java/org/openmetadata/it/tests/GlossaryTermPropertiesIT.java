@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.STORED_FIELDS;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.glossary;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.op;
@@ -80,7 +81,7 @@ class GlossaryTermPropertiesIT {
   }
 
   private static EffectiveGlossaryTermProperty effective(GlossaryTerm term, String name) {
-    return term.getEffectiveProperties().stream()
+    return listOrEmpty(term.getEffectiveProperties()).stream()
         .filter(entry -> entry.getProperty().getName().equals(name))
         .findFirst()
         .orElse(null);
