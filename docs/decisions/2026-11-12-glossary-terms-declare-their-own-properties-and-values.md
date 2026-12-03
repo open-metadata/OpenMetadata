@@ -1,7 +1,7 @@
 # Glossaries and glossary terms declare properties, and each term holds its own values
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-30 (glossaries declare properties, values are not inherited, generic property operations, `markdown` and `entityReference` datatypes, required properties) · v3 2026-12-03 (a PATCH is authorized by the change it makes and applied to the term as its author was shown it, in the repository; change descriptions and versions name only viewable references)
+- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-30 (glossaries declare properties, values are not inherited, generic property operations, `markdown` and `entityReference` datatypes, required properties) · v3 2026-12-03 (a PATCH is authorized by the change it makes and applied to the term as its author was shown it, in the repository; change descriptions and versions name only viewable references) · v4 2026-12-03 (Data Steward grant, CSV `properties` column, vote and delete responses show only viewable references)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `reviewer`
 - **Related:** `docs/plans/2026-11-12-glossary-term-properties.md`, #37819,
@@ -105,8 +105,8 @@ generic shape.
 - The impact endpoint serves glossaries and terms. It counts the terms in scope that store a value
   and the live terms that store none, so the UI confirms a delete or `required: true` with the
   count.
-- In v1, search, RDF and CSV leave the fields out, and a GET returns them only when `fields` names
-  them.
+- In v1, search and RDF leave the fields out, and a GET returns them only when `fields` names
+  them. The glossary CSV has a `properties` column (v4).
 
 ## Consequences
 
@@ -124,13 +124,27 @@ generic shape.
   `admin` as one, so they still check that account when it exists and is not an admin.
 - A required property is enforced strictly. Adding one, or making one required, blocks every later
   write to every term in scope that lacks a value, until someone fills it. That covers bot and
-  ingestion PUTs, CSV imports, moves, renames, approvals of draft terms and every PATCH. CSV has no
-  property columns in v1, so a CSV import cannot create a term in that scope. A move under a
+  ingestion PUTs, CSV imports, moves, renames, approvals of draft terms and every PATCH. A move under a
   glossary or parent with required properties needs the values first. Hard-deleting the only target
   of a required reference leaves the term without a value. The impact count and the UI confirmation
   show the cost before `required: true` is saved.
-- A Data Steward sets values only after a policy grants `EditPropertyValues`. Granting it by
-  default needs a migration of the stored default policy, and that choice stays with the owner.
+- A CSV row is held to the same rule. A new term whose `properties` cell leaves out a required value
+  fails its row with the property name, in a dry run and in the import, and a cell that supplies
+  the value creates it.
+- The Data Steward policy allows `EditPropertyValues` on `glossaryTerm` by default, in the rule
+  `DataStewardPolicy-EditPropertyValuesRule`. Stewards set values and still cannot define, edit or
+  delete a property. The 2.2.0 migration appends the rule to a stored policy once. The Data Consumer
+  policy grants nothing new.
+- The glossary CSV has a `properties` column after `extension`. A cell holds `name:value` pairs
+  separated by `;`, values of one property separated by `|`, and references as `type:fqn`. A name or
+  value that holds a separator, a quote or a line break is quoted. Export writes the term's own
+  values and leaves out a reference whose entity is gone or that the exporter may not view. An empty
+  cell or a file without the column keeps the stored values, and a non-empty cell sets only the
+  properties it names, where `name:` with no value removes that property's value. Definitions stay
+  out of the CSV. A row is checked as a write is: datatype, enum, limits, an effective property of
+  that name, and a reference that exists and has a listed type. A row that changes the values of an
+  existing term needs `EditPropertyValues` on it, so a deny holds; a new term's values need only
+  `Create`. The ids the importer may not view stay on the term, as they do for a PUT.
 - A server from an earlier release cannot load a glossary or term that stores the fields, or a
   policy that names the new operations, so a rollback strips the fields, deletes the marker rows and
   removes the operations first.
@@ -156,3 +170,19 @@ term as its author was shown it, stores the difference from the stored term, and
 property operations of that difference, for REST, MCP and bulk edits alike. Change descriptions
 and stored versions now name only the references the caller may view, and a term that deletes its
 own property records the value it loses.
+
+v4, 2026-12-03. Stewards get `EditPropertyValues` by default, and the CSV gets a `properties`
+column, which lets an import create a term in the scope of a required property. Vote, follower,
+delete and restore responses carry the term, or a change event that carries it, and now show it as
+a read does: a reference the caller may not view is left out of the values and of their changes.
+A term without definitions, values or properties in scope now reads with no `effectiveProperties`
+instead of an empty list.
+
+Known limits, not fixed in v4.
+- Change events, the activity feed and webhooks carry the full values. They go to the event
+  pipeline, not to the caller, so the view filter does not apply.
+- Reference validation tells a caller whether an id names an entity: a write with an id that does
+  not exist gets 400, and one with an id that exists succeeds, whether or not the caller may view
+  that entity.
+- A CSV import writes the changed values without a change description, as it does for every other
+  field, so the term's version records no property change.
