@@ -1,5 +1,10 @@
 # OpenMetadata Playwright Testing Handbook
 
+> **Pick the layer first.** Page behaviour (paging, search, sort, URL state, forms, pickers,
+> permission-driven controls, empty/error states) goes in a Vitest browser test
+> (`*.browser.test.tsx`), not here: see `.claude/rules/frontend-browser-tests.md` and the
+> `writing-browser-tests` skill. Playwright is for journeys across features against a real server.
+
 ## Table of Contents
 
 - [Testing Philosophy](#testing-philosophy)

@@ -79,7 +79,7 @@ import {
   serveTiers,
 } from '../fixtures/tags';
 import { EMPTY_LIST, worker } from '../msw';
-import { renderApp } from '../renderWithApp';
+import { renderApp, RenderAppOptions } from '../renderWithApp';
 import { scaled } from '../timeouts';
 
 declare module 'vitest/browser' {
@@ -932,7 +932,8 @@ export const servePickers = (corpus: SearchCorpus = {}) => {
  */
 export const mountEntityPage = async (
   config: PageConfig,
-  persona: Persona
+  persona: Persona,
+  options?: RenderAppOptions
 ): Promise<EntityPage> => {
   servePickers();
   const server = serveEntity(config.endpoint, config.make(), {
@@ -942,7 +943,7 @@ export const mountEntityPage = async (
   servePersona(persona, () => server.current());
   const child = config.serveExtras(server);
   const open = async () => {
-    const screen = await renderApp(config.url, persona.user);
+    const screen = await renderApp(config.url, persona.user, options);
 
     // A worker's first mount also loads the page's lazy route chunks.
     await expect.element(header(), { timeout: scaled(60_000) }).toBeVisible();
@@ -1097,8 +1098,8 @@ export const domainWithDataProducts = async (
 
     await expect.poll(() => fqns(server.current().domains)).toEqual([]);
     await expect
-      .element(page.getByTestId('no-domain-text'))
-      .toHaveTextContent('--');
+      .element(page.getByTestId('add-domain'))
+      .toHaveTextContent('Add');
   }
 };
 
@@ -1403,8 +1404,11 @@ export const setReplaceClearCertification = async (
 
   await expect.poll(certified).toBeUndefined();
   await expect
-    .element(page.getByTestId('certification-label'))
-    .toHaveTextContent('--');
+    .element(page.getByTestId('edit-certification'))
+    .toHaveTextContent('Add');
+  await expect
+    .element(page.getByTestId('certification-value'))
+    .not.toBeInTheDocument();
   expect(server.patches).toHaveLength(3);
 };
 
@@ -1431,7 +1435,8 @@ export const setReplaceClearTier = async (
   );
 
   await expect.poll(() => tagFqns(server.current())).toEqual([]);
-  await expect.element(page.getByTestId('Tier')).toHaveTextContent('--');
+  await expect.element(page.getByTestId('edit-tier')).toHaveTextContent('Add');
+  await expect.element(page.getByTestId('Tier')).not.toBeInTheDocument();
   expect(server.patches).toHaveLength(3);
 };
 

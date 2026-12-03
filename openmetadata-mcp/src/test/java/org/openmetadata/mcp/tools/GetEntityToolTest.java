@@ -22,6 +22,8 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -52,6 +54,7 @@ import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.tests.TestCase;
@@ -60,13 +63,16 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.Permission.Access;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityMaskException;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.PageBodyTextContributor;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
 import org.openmetadata.service.search.vector.VectorIndexService;
+import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
@@ -946,6 +952,19 @@ class GetEntityToolTest {
   }
 
   @Test
+  void sourceLifeCycleIsReturned() {
+    Map<String, Object> entity = new HashMap<>();
+    entity.put("lifeCycle", Map.of("updated", Map.of("timestamp", 1763489941262L)));
+
+    Map<String, Object> cleaned = GetEntityTool.cleanEntityResponse(entity);
+
+    assertThat(cleaned.get("lifeCycle"))
+        .isEqualTo(
+            Map.of(
+                "updated", Map.of("timestamp", 1763489941262L, "utc", "2025-11-18T18:19:01.262Z")));
+  }
+
+  @Test
   void entityDescriptionIsNeverTruncated() {
     Map<String, Object> entity = new HashMap<>();
     String longDescription = "d".repeat(5_000);
@@ -1306,5 +1325,77 @@ class GetEntityToolTest {
     assertNull(GetEntityTool.parseReference("no-colon-at-all"), "a bare FQN has no entity type");
     assertNull(GetEntityTool.parseReference(":svc.db.tbl"), "an empty type is not resolvable");
     assertNull(GetEntityTool.parseReference("table:"), "an empty FQN is not resolvable");
+  }
+
+  /**
+   * A service's connection goes only to callers who can edit the service, the rule the REST
+   * resource applies; everyone else reads the service without it.
+   */
+  @Test
+  void serviceDetailsCarryTheConnectionOnlyForCallersWhoCanEditTheService() throws Exception {
+    Map<String, Object> viewer = readMysqlServiceAs(Access.NOT_ALLOW);
+    Map<String, Object> editor = readMysqlServiceAs(Access.ALLOW);
+
+    assertThat(viewer).doesNotContainKey("connection").containsEntry("name", "mysqlService");
+    JsonNode config = JsonUtils.valueToTree(editor).at("/connection/config");
+    assertEquals(PasswordEntityMasker.PASSWORD_MASK, config.at("/authType/password").asText());
+    assertEquals("localhost:3306", config.at("/hostPort").asText());
+  }
+
+  @Test
+  void viewerCanReadDetailsWhenALegacyConnectionCannotBeMasked() throws Exception {
+    final DatabaseService service = McpResponseUtilsTest.mysqlService();
+    service
+        .getConnection()
+        .setConfig(Map.of("hostPort", Map.of("legacy", "localhost:3306"), "username", "etl"));
+    EntityMaskerFactory.createEntityMasker();
+    Map<String, Object> result;
+    try (MockedStatic<Entity> entities =
+        McpResponseUtilsTest.mockServiceLookups(McpResponseUtilsTest.databaseServiceRepository())) {
+      entities
+          .when(
+              () ->
+                  Entity.getEntityByName(
+                      eq(Entity.DATABASE_SERVICE), eq("mysqlService"), anyString(), any()))
+          .thenReturn(service);
+      assertThrows(EntityMaskException.class, () -> McpResponseUtils.maskSecrets(service));
+      result =
+          new GetEntityTool()
+              .execute(
+                  McpResponseUtilsTest.authorizerWithEditAll(Access.NOT_ALLOW),
+                  securityContextFor("alice"),
+                  Map.of("entityType", Entity.DATABASE_SERVICE, "fqn", "mysqlService"));
+    }
+    assertThat(result).containsEntry("name", "mysqlService").doesNotContainKey("connection");
+    assertThat(service.getConnection()).isNotNull();
+  }
+
+  private static Map<String, Object> readMysqlServiceAs(Access editAll) throws Exception {
+    String fqn = "mysqlService";
+    DatabaseService service = McpResponseUtilsTest.mysqlService();
+    EntityMaskerFactory.createEntityMasker();
+    Map<String, Object> result;
+    final Authorizer authorizer = McpResponseUtilsTest.authorizerWithEditAll(editAll);
+
+    try (MockedStatic<Entity> entities =
+        McpResponseUtilsTest.mockServiceLookups(McpResponseUtilsTest.databaseServiceRepository())) {
+      entities
+          .when(
+              () ->
+                  Entity.getEntityByName(eq(Entity.DATABASE_SERVICE), eq(fqn), anyString(), any()))
+          .thenReturn(service);
+      result =
+          new GetEntityTool()
+              .execute(
+                  authorizer,
+                  securityContextFor("alice"),
+                  Map.of("entityType", Entity.DATABASE_SERVICE, "fqn", fqn));
+    }
+    final ArgumentCaptor<ResourceContextInterface> context =
+        ArgumentCaptor.forClass(ResourceContextInterface.class);
+    verify(authorizer).authorize(any(), any(), context.capture());
+    verify(authorizer).getPermission(any(), isNull(), same(context.getValue()));
+    assertThat(service.getConnection()).isNotNull();
+    return result;
   }
 }
