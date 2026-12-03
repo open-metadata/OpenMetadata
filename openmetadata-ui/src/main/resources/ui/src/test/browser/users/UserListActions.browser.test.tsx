@@ -170,9 +170,7 @@ describe(
 
       // The refetched second page is empty, so the page returns to the first.
       await expect.element(page.getByTestId(users[0].name)).toBeVisible();
-      await expect
-        .element(page.getByTestId(last.name))
-        .not.toBeInTheDocument();
+      await expect.element(page.getByTestId(last.name)).not.toBeInTheDocument();
       expect(server.listCalls.at(-1)?.searchParams.get('after')).toBeNull();
     });
   }
