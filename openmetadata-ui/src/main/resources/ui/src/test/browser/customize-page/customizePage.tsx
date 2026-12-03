@@ -79,18 +79,30 @@ export interface DocStore {
  * `p` by name, and its UI customization as DocStoreResource keeps it:
  * `persona.<fqn>` is a 404 until the page creates it; then GET returns it and
  * PATCH applies the JSON patch. Requests for another persona fall through, so
- * each persona can be served on its own.
+ * each persona can be served on its own. `saved` seeds a document the persona
+ * already has, as one saved before the test began.
  */
-export const serveDocStore = (p: Persona = PERSONA): DocStore => {
-  let stored: Document | undefined;
+export const serveDocStore = (
+  p: Persona = PERSONA,
+  saved?: Document['data']
+): DocStore => {
+  const fqn = `persona.${p.fullyQualifiedName}`;
+  const id = p.id.replace(/^9e450a00/, 'd0c50000');
+  let stored: Document | undefined = saved && {
+    id,
+    name: p.name,
+    fullyQualifiedName: fqn,
+    entityType: 'PAGE',
+    data: saved,
+    version: 0.1,
+    domains: [],
+  };
   const store: DocStore = {
     current: () => stored,
     creates: [],
     patches: [],
     reads: 0,
   };
-  const fqn = `persona.${p.fullyQualifiedName}`;
-  const id = p.id.replace(/^9e450a00/, 'd0c50000');
 
   worker.use(
     http.get('/api/v1/personas/name/:fqn', ({ params }) =>
