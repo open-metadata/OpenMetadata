@@ -20004,6 +20004,70 @@
                         "hostPort",
                         "authType"
                       ]
+                    },
+                    {
+                      "title": "LobsterConnection",
+                      "description": "Lobster Connection Config. Reads the profile exports (QuickReport and per-profile XML exports) that Lobster_data writes, from a local folder, an S3 bucket or an Azure Blob container.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.services.connections.pipeline.LobsterConnection",
+                      "definitions": {
+                        "LobsterType": {
+                          "description": "Service type.",
+                          "type": "string",
+                          "enum": [
+                            "Lobster"
+                          ],
+                          "default": "Lobster"
+                        },
+                        "localExportPath": {
+                          "title": "Local Export Path",
+                          "description": "Folder on the ingestion host that holds the Lobster XML exports. Subfolders are read too.",
+                          "type": "string"
+                        }
+                      },
+                      "properties": {
+                        "type": {
+                          "title": "Service Type",
+                          "description": "Service Type",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/5/properties/config/oneOf/28/definitions/LobsterType",
+                          "default": "Lobster"
+                        },
+                        "exportConnection": {
+                          "title": "Lobster Exports Location (Local Path, S3 Bucket or Azure Blob Container)",
+                          "description": "Where the Lobster QuickReport and ExportProfiles XML files are stored.",
+                          "oneOf": [
+                            {
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/7/properties/config/oneOf/0"
+                            },
+                            {
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/7/properties/config/oneOf/1"
+                            },
+                            {
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/5/properties/config/oneOf/28/definitions/localExportPath"
+                            }
+                          ]
+                        },
+                        "exportFileFilterPattern": {
+                          "title": "Export File Filter Pattern",
+                          "description": "Regex to include or exclude export files by their path relative to the location root. Only files ending in .xml are read.",
+                          "$ref": "#/definitions/workflowConfig/properties/openMetadataServerConfig/properties/tableFilterPattern"
+                        },
+                        "hostPort": {
+                          "expose": true,
+                          "title": "Lobster Web UI URL",
+                          "description": "Base URL of the Lobster_data web interface, used to link each pipeline to its profile. The exports only contain the server's local address, so no link is created without this value.",
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "supportsMetadataExtraction": {
+                          "title": "Supports Metadata Extraction",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "exportConnection"
+                      ]
                     }
                   ]
                 }

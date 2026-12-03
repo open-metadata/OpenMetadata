@@ -843,6 +843,7 @@ export enum PipelineServiceType {
     GluePipeline = "GluePipeline",
     KafkaConnect = "KafkaConnect",
     KinesisFirehose = "KinesisFirehose",
+    Lobster = "Lobster",
     Matillion = "Matillion",
     MicrosoftFabricPipeline = "MicrosoftFabricPipeline",
     Mulesoft = "Mulesoft",

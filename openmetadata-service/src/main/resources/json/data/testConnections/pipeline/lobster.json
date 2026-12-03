@@ -1,0 +1,21 @@
+{
+   "name": "Lobster",
+   "displayName": "Lobster Test Connection",
+   "description": "This Test Connection validates that the Lobster export location can be listed and that its XML exports can be read and parsed.",
+   "steps": [
+       {
+           "name": "CheckAccess",
+           "description": "List the export location (local folder, S3 bucket or Azure Blob container) and count the XML files that pass the export file filter",
+           "errorMessage": "Failed to list the Lobster export location. Check that the path, bucket or container exists and that the credentials can list it.",
+           "shortCircuit": true,
+           "mandatory": true,
+           "category": "ConnectionGate"
+       },
+       {
+           "name": "GetPipelines",
+           "description": "Read and parse every Lobster export file and count the profiles it contains",
+           "errorMessage": "Failed to read or parse a Lobster export file. Check that the files are QuickReport or ExportProfiles XML files and that the credentials can read them.",
+           "mandatory": true
+       }
+   ]
+}
