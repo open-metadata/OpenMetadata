@@ -441,7 +441,7 @@ const MlModelDetail: FC<MlModelDetailProp> = ({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateMlModelDetailsState}
+            afterEntityUpdateAction={updateMlModelDetailsState}
             dataAsset={mlModelDetail}
             entityType={EntityType.MLMODEL}
             openTaskCount={feedCount.openTaskCount}
