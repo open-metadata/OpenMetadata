@@ -423,6 +423,10 @@ public class IngestionPipelineResourceIT
             .getItems()
             .getFirst();
     final String jobName = job.getMetadata().getName();
+    assertEquals(
+        Boolean.FALSE,
+        job.getSpec().getSuspend(),
+        "created suspended, resumed once its Secret exists");
     final V1EnvVar config =
         job.getSpec().getTemplate().getSpec().getContainers().getFirst().getEnv().stream()
             .filter(envVar -> "config".equals(envVar.getName()))

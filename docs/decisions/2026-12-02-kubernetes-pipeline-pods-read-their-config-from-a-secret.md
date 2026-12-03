@@ -6,6 +6,10 @@
 - **Guard:** `K8sPipelineClientTest` (`testDeployedConfigLivesOnlyInThePipelineSecret`,
   `testRunPipelineReadsItsConfigFromASecretTheJobOwns`,
   `testAutomationAndApplicationJobsReadTheirConfigFromASecretTheJobOwns`,
+  `testRunPipelineStartsTheJobOnlyOnceItsSecretExists`,
+  `testRunPipelineDeletesTheJobWhenItCannotBeResumed`,
+  `testRunPipelineWithOMJobOperatorStartsTheOMJobOnlyOnceItsSecretExists`,
+  `testRunPipelineWithOMJobOperatorDeletesTheRunWhenItsSecretCannotBeOwned`,
   `testRunPipelineWithOMJobOperatorCreatesMainAndExitPods`,
   `testBuildCronOMJobReadsConfigFromThePipelineSecret`,
   `testDeployKeepsTheEarlierReleaseConfigMapWhileARunReadingItIsUnfinished`,
@@ -31,13 +35,22 @@ separately from the server.
 - Every pod the client creates reads `config` through `valueFrom.secretKeyRef`, key `config`.
   No ConfigMap, Job, CronJob, OMJob or CronOMJob holds the config.
 - Scheduled runs read the per-pipeline Secret `om-secret-<pipeline>`, rewritten on each deploy.
-- A one-off run gets its own Secret, named after its Job or OMJob and holding that run's config.
-  The client creates the run first, then the Secret with an `ownerReference` to the run (uid from
-  the create response), so Kubernetes deletes the Secret with the run: a Job after its
-  `ttlSecondsAfterFinished`, an OMJob when it is killed or its pipeline is deleted (the operator's
-  TTL removes only its pods). Pods that start before the
-  Secret exists wait for it. If the Secret cannot be created, the client deletes the run and the
-  trigger fails.
+- A one-off run gets its own Secret, named after its Job or OMJob and holding that run's config,
+  with an `ownerReference` to the run, so Kubernetes deletes the Secret with the run: a Job after
+  its `ttlSecondsAfterFinished`, an OMJob when it is killed or its pipeline is deleted (the
+  operator's TTL removes only its pods).
+- No pod of a one-off run is created before its Secret exists. A pod that starts without it fails
+  with `CreateContainerConfigError` and the kubelet retries it only on its next sync, so the run
+  would start seconds late.
+  - A Job is created with `spec.suspend: true`, then the Secret owned by it (uid from the create
+    response), then the Job is resumed with a JSON Patch setting `spec.suspend` to false. Job
+    suspension is GA since Kubernetes 1.24, the minimum the Helm chart declares.
+  - The OMJob CRD and the operator have no suspend field, so for an OMJob the client creates the
+    Secret first, without an owner and with the run's labels, then the OMJob, then patches the
+    Secret's `ownerReferences` to the OMJob's uid.
+  - If any step fails, the client deletes what it created (the run, which takes its owned Secret
+    with it, and an unowned Secret itself) and the trigger fails. A Secret left behind because a
+    delete also failed carries the pipeline's labels, so deleting the pipeline removes it.
 - The config itself is unchanged, so the ingestion image needs no change and any
   image version works with this server.
 - Killing a run orphans its Job, which also drops the Secret's owner reference, so the kill deletes
@@ -53,9 +66,12 @@ separately from the server.
 
 ## Consequences
 
-- The server's service account uses no new verb: it already created, updated, listed and deleted
-  Secrets, deleted ConfigMaps, and listed and deleted Jobs and OMJobs.
-- One extra API call per one-off run, and one Secret per Job or OMJob that exists. OMJobs, and
+- The server's service account now patches Jobs and Secrets. The Helm chart's Role already grants
+  `patch` on both (and on OMJobs); a hand-written Role without it fails every one-off run, which
+  the client then deletes. Every other verb was already in use: creating, updating, listing and
+  deleting Secrets, deleting ConfigMaps, and listing and deleting Jobs and OMJobs.
+- Two extra API calls per one-off run (the Secret and the patch), and one Secret per Job or OMJob
+  that exists. OMJobs, and
   with them their Secrets, stay until killed or until their pipeline is deleted, as their specs
   holding the config did before. Application runs carry no pipeline label, so their OMJobs and
   Secrets are not swept with a pipeline.

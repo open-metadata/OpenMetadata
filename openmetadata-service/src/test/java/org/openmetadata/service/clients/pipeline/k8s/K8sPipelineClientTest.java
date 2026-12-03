@@ -39,8 +39,10 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import io.dropwizard.configuration.SubstitutingSourceProvider;
+import io.kubernetes.client.custom.V1Patch;
 import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.ApiException;
+import io.kubernetes.client.openapi.ApiResponse;
 import io.kubernetes.client.openapi.apis.BatchV1Api;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
 import io.kubernetes.client.openapi.apis.CustomObjectsApi;
@@ -83,6 +85,7 @@ import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Protocol;
 import okhttp3.Request;
+import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import org.apache.commons.text.StringSubstitutor;
@@ -136,6 +139,7 @@ class K8sPipelineClientTest {
   @Mock private BatchV1Api.APIlistNamespacedJobRequest listJobRequest;
   @Mock private BatchV1Api.APIdeleteNamespacedJobRequest deleteJobRequest;
   @Mock private BatchV1Api.APIreadNamespacedJobRequest readJobRequest;
+  @Mock private BatchV1Api.APIpatchNamespacedJobRequest patchJobRequest;
   @Mock private BatchV1Api.APIreadNamespacedCronJobRequest readCronJobRequest;
   @Mock private BatchV1Api.APIreplaceNamespacedCronJobRequest replaceCronJobRequest;
   @Mock private BatchV1Api.APIcreateNamespacedCronJobRequest createCronJobRequest;
@@ -143,6 +147,7 @@ class K8sPipelineClientTest {
   @Mock private CoreV1Api.APIcreateNamespacedSecretRequest createSecretRequest;
   @Mock private CoreV1Api.APIreadNamespacedSecretRequest readSecretRequest;
   @Mock private CoreV1Api.APIreplaceNamespacedSecretRequest replaceSecretRequest;
+  @Mock private CoreV1Api.APIpatchNamespacedSecretRequest patchSecretRequest;
   @Mock private CoreV1Api.APIreadNamespaceRequest readNamespaceRequest;
   @Mock private CoreV1Api.APIreadNamespacedConfigMapRequest readConfigMapRequest;
   @Mock private CoreV1Api.APIdeleteNamespacedConfigMapRequest deleteConfigMapRequest;
@@ -166,6 +171,8 @@ class K8sPipelineClientTest {
   private static final String CONFIG_MARKER = "test-jwt-token";
   private static final String JOB_UID = "job-uid";
   private static final String OMJOB_UID = "omjob-uid";
+  private static final String RESUME_JOB_PATCH =
+      "[{\"op\":\"replace\",\"path\":\"/spec/suspend\",\"value\":false}]";
   private static final String SAMPLE_INGESTION_LOG_LINE =
       "2026-03-09 10:20:31,502 - metadata-ingestion - INFO - Workflow finished successfully";
 
@@ -453,38 +460,162 @@ class K8sPipelineClientTest {
         .deleteNamespacedJob(eq(jobCaptor.getValue().getMetadata().getName()), eq(NAMESPACE));
   }
 
+  /** An OMJob's Secret comes first, so an OMJob whose Secret cannot be written is never created. */
   @Test
-  void testRunPipelineWithOMJobOperatorDeletesTheOMJobWhenItsSecretCannotBeWritten()
+  void testRunPipelineWithOMJobOperatorCreatesNoOMJobWhenItsSecretCannotBeWritten()
       throws Exception {
     K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
-    when(customObjectsApi.createNamespacedCustomObject(
-            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
-        .thenReturn(createCustomObjectRequest);
-    when(createCustomObjectRequest.execute())
-        .thenReturn(Map.of("metadata", Map.of("uid", OMJOB_UID)));
     when(coreApi.createNamespacedSecret(eq(NAMESPACE), any())).thenReturn(createSecretRequest);
     when(createSecretRequest.execute()).thenThrow(new ApiException(403, "Forbidden"));
-    when(customObjectsApi.deleteNamespacedCustomObject(
-            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
-        .thenReturn(deleteCustomObjectRequest);
-    when(deleteCustomObjectRequest.propagationPolicy(eq("Background")))
-        .thenReturn(deleteCustomObjectRequest);
-    when(deleteCustomObjectRequest.execute()).thenReturn(Map.of("status", "deleted"));
 
     assertThrows(
         IngestionPipelineDeploymentException.class,
         () -> clientWithOMJob.runPipeline(pipeline, testService));
 
+    verify(customObjectsApi, never())
+        .createNamespacedCustomObject(any(), any(), any(), any(), any());
+    verify(coreApi, never()).deleteNamespacedSecret(any(), any());
+  }
+
+  /**
+   * An OMJob has no suspend field, so its Secret is written first, unowned, and the OMJob becomes
+   * its owner once it exists: the operator never sees an OMJob whose Secret is missing.
+   */
+  @Test
+  void testRunPipelineWithOMJobOperatorStartsTheOMJobOnlyOnceItsSecretExists() throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    stubRunOMJobCreation();
+
+    clientWithOMJob.runPipeline(pipeline, testService);
+
+    InOrder order = inOrder(coreApi, customObjectsApi);
     ArgumentCaptor<V1Secret> secretCaptor = ArgumentCaptor.forClass(V1Secret.class);
-    verify(coreApi).createNamespacedSecret(eq(NAMESPACE), secretCaptor.capture());
+    order.verify(coreApi).createNamespacedSecret(eq(NAMESPACE), secretCaptor.capture());
+    order
+        .verify(customObjectsApi)
+        .createNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any());
+    String omJobName = secretCaptor.getValue().getMetadata().getName();
+    order.verify(coreApi).patchNamespacedSecret(eq(omJobName), eq(NAMESPACE), any());
+    V1Secret secret = secretCaptor.getValue();
+    assertTrue(
+        secret.getMetadata().getOwnerReferences().isEmpty(), "no OMJob exists to own it yet");
+    assertEquals(
+        "test-pipeline",
+        secret.getMetadata().getLabels().get("app.kubernetes.io/pipeline"),
+        "deleting the pipeline sweeps a Secret left unowned");
+    assertSecretPatchedToBeOwnedByTheOMJob(omJobName);
+  }
+
+  @Test
+  void testRunPipelineWithOMJobOperatorDeletesTheSecretWhenTheOMJobCannotBeCreated()
+      throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    stubSecretCreation();
+    when(customObjectsApi.createNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
+        .thenReturn(createCustomObjectRequest);
+    when(createCustomObjectRequest.execute()).thenThrow(new ApiException(403, "Forbidden"));
+    stubSecretDeletion();
+
+    assertThrows(
+        IngestionPipelineDeploymentException.class,
+        () -> clientWithOMJob.runPipeline(pipeline, testService));
+
+    String runName = capturedSecret().getMetadata().getName();
+    verify(coreApi).deleteNamespacedSecret(eq(runName), eq(NAMESPACE));
+    verify(coreApi, never()).patchNamespacedSecret(any(), any(), any());
+  }
+
+  /** The OMJob runs only with a Secret it owns; if it cannot own it, both are deleted. */
+  @Test
+  void testRunPipelineWithOMJobOperatorDeletesTheRunWhenItsSecretCannotBeOwned() throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    stubSecretCreation();
+    when(customObjectsApi.createNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
+        .thenReturn(createCustomObjectRequest);
+    when(createCustomObjectRequest.execute())
+        .thenReturn(Map.of("metadata", Map.of("uid", OMJOB_UID)));
+    Call generated = generatedPatchCall();
+    when(coreApi.getApiClient()).thenReturn(apiClient);
+    when(coreApi.patchNamespacedSecret(any(), eq(NAMESPACE), any())).thenReturn(patchSecretRequest);
+    when(patchSecretRequest.buildCall(null)).thenReturn(generated);
+    Call sent = stubPatchTransport();
+    when(apiClient.<Object>execute(eq(sent), eq(Object.class)))
+        .thenThrow(new ApiException(403, "Forbidden"));
+    stubOMJobDeletion();
+    stubSecretDeletion();
+
+    IngestionPipelineDeploymentException failure =
+        assertThrows(
+            IngestionPipelineDeploymentException.class,
+            () -> clientWithOMJob.runPipeline(pipeline, testService));
+
+    assertEquals(400, failure.getResponse().getStatus());
+    String runName = capturedSecret().getMetadata().getName();
     verify(customObjectsApi)
         .deleteNamespacedCustomObject(
-            eq("pipelines.openmetadata.org"),
-            eq("v1"),
-            eq(NAMESPACE),
-            eq("omjobs"),
-            eq(secretCaptor.getValue().getMetadata().getName()));
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), eq(runName));
+    verify(coreApi).deleteNamespacedSecret(eq(runName), eq(NAMESPACE));
+  }
+
+  /**
+   * A Job is created suspended, given its Secret, then resumed, so the Job controller creates its
+   * pod only once the Secret exists. A pod started before would fail with
+   * CreateContainerConfigError and wait for the kubelet's next sync.
+   */
+  @Test
+  void testRunPipelineStartsTheJobOnlyOnceItsSecretExists() throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    stubRunJobCreation();
+
+    client.runPipeline(pipeline, testService);
+
+    InOrder order = inOrder(batchApi, coreApi);
+    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
+    order.verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
+    order.verify(coreApi).createNamespacedSecret(eq(NAMESPACE), any());
+    String jobName = jobCaptor.getValue().getMetadata().getName();
+    ArgumentCaptor<V1Patch> patchCaptor = ArgumentCaptor.forClass(V1Patch.class);
+    order.verify(batchApi).patchNamespacedJob(eq(jobName), eq(NAMESPACE), patchCaptor.capture());
+    assertTrue(jobCaptor.getValue().getSpec().getSuspend(), "no pod before the Secret exists");
+    assertEquals(RESUME_JOB_PATCH, sentPatch(patchCaptor));
+  }
+
+  /** A Job that cannot be resumed would never run, so it is deleted, its Secret with it. */
+  @Test
+  void testRunPipelineDeletesTheJobWhenItCannotBeResumed() throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute()).thenReturn(createdJob());
+    stubSecretCreation();
+    Call generated = generatedPatchCall();
+    when(batchApi.getApiClient()).thenReturn(apiClient);
+    when(batchApi.patchNamespacedJob(any(), eq(NAMESPACE), any())).thenReturn(patchJobRequest);
+    when(patchJobRequest.buildCall(null)).thenReturn(generated);
+    Call sent = stubPatchTransport();
+    when(apiClient.<Object>execute(eq(sent), eq(Object.class)))
+        .thenThrow(new ApiException(403, "Forbidden"));
+    when(batchApi.deleteNamespacedJob(any(), eq(NAMESPACE))).thenReturn(deleteJobRequest);
+    when(deleteJobRequest.propagationPolicy(eq("Background"))).thenReturn(deleteJobRequest);
+    when(deleteJobRequest.execute()).thenReturn(new V1Status());
+
+    IngestionPipelineDeploymentException failure =
+        assertThrows(
+            IngestionPipelineDeploymentException.class,
+            () -> client.runPipeline(pipeline, testService));
+
+    assertEquals(400, failure.getResponse().getStatus());
+    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
+    verify(batchApi)
+        .deleteNamespacedJob(eq(jobCaptor.getValue().getMetadata().getName()), eq(NAMESPACE));
+    verify(coreApi, never()).deleteNamespacedSecret(any(), any());
   }
 
   /**
@@ -502,6 +633,7 @@ class K8sPipelineClientTest {
         .thenThrow(new ApiException(409, "AlreadyExists"));
     when(coreApi.readNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(readSecretRequest);
     when(readSecretRequest.execute()).thenReturn(new V1Secret());
+    stubJobResume();
 
     PipelineServiceClientResponse response = client.runPipeline(pipeline, testService);
 
@@ -528,6 +660,7 @@ class K8sPipelineClientTest {
     when(batchApi.readNamespacedJob(any(), eq(NAMESPACE))).thenReturn(readJobRequest);
     when(readJobRequest.execute()).thenReturn(createdJob());
     stubSecretCreation();
+    stubJobResume();
 
     PipelineServiceClientResponse response = client.runPipeline(pipeline, testService);
 
@@ -555,16 +688,16 @@ class K8sPipelineClientTest {
         .thenReturn(getCustomObjectRequest);
     when(getCustomObjectRequest.execute()).thenReturn(Map.of("metadata", Map.of("uid", OMJOB_UID)));
     stubSecretCreation();
+    stubSecretOwnerPatch();
 
     PipelineServiceClientResponse response = clientWithOMJob.runPipeline(pipeline, testService);
 
     assertEquals(200, response.getCode());
-    V1Secret secret = capturedSecret();
-    String omJobName = secret.getMetadata().getName();
+    String omJobName = capturedSecret().getMetadata().getName();
     verify(customObjectsApi)
         .getNamespacedCustomObject(
             eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), eq(omJobName));
-    assertOwnedBy(secret, "pipelines.openmetadata.org/v1", "OMJob", omJobName, OMJOB_UID);
+    assertSecretPatchedToBeOwnedByTheOMJob(omJobName);
   }
 
   @Test
@@ -1315,6 +1448,7 @@ class K8sPipelineClientTest {
         .thenThrow(new ApiException(503, "Service Unavailable"))
         .thenReturn(createdJob());
     stubSecretCreation();
+    stubJobResume();
 
     PipelineServiceClientResponse response = client.runPipeline(pipeline, testService);
 
@@ -1907,6 +2041,7 @@ class K8sPipelineClientTest {
     reset(batchApi, createJobRequest);
     when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
     when(createJobRequest.execute()).thenReturn(createdJob());
+    stubJobResume();
 
     App application = createTestApplication("Query Runner");
     PipelineServiceClientResponse applicationResponse = client.runApplicationFlow(application);
@@ -1947,6 +2082,8 @@ class K8sPipelineClientTest {
       assertConfigReadFromSecret(
           job.getSpec().getTemplate().getSpec().getContainers().get(0).getEnv(), jobName);
       assertFalse(Yaml.dump(job).contains(CONFIG_MARKER), jobName + " must not carry the config");
+      assertTrue(job.getSpec().getSuspend(), jobName + " must not start before its Secret exists");
+      verify(batchApi).patchNamespacedJob(eq(jobName), eq(NAMESPACE), any());
       V1Secret secret = secretCaptor.getAllValues().get(run);
       assertEquals(jobName, secret.getMetadata().getName());
       assertOwnedBy(secret, "batch/v1", "Job", jobName, JOB_UID);
@@ -2182,7 +2319,7 @@ class K8sPipelineClientTest {
    */
   @SuppressWarnings("unchecked")
   private void assertOMJobReadsItsConfigFromASecretItOwns(
-      Map<String, Object> omJob, List<Map<String, Object>> podSpecsWithConfig) throws ApiException {
+      Map<String, Object> omJob, List<Map<String, Object>> podSpecsWithConfig) throws Exception {
     String omJobName = (String) ((Map<String, Object>) omJob.get("metadata")).get("name");
     for (Map<String, Object> podSpec : podSpecsWithConfig) {
       List<Map<String, Object>> env = (List<Map<String, Object>>) podSpec.get("env");
@@ -2198,7 +2335,7 @@ class K8sPipelineClientTest {
 
     V1Secret secret = capturedSecret();
     assertEquals(omJobName, secret.getMetadata().getName());
-    assertOwnedBy(secret, "pipelines.openmetadata.org/v1", "OMJob", omJobName, OMJOB_UID);
+    assertSecretPatchedToBeOwnedByTheOMJob(omJobName);
     assertTrue(secretConfig(secret).contains(CONFIG_MARKER), "the OMJob's pods need the config");
   }
 
@@ -2703,6 +2840,78 @@ class K8sPipelineClientTest {
     when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
     when(createJobRequest.execute()).thenReturn(createdJob());
     stubSecretCreation();
+    stubJobResume();
+  }
+
+  /** The Job resume goes out as the generated client builds it and PatchUtils sends it. */
+  private void stubJobResume() throws ApiException {
+    Call generated = generatedPatchCall();
+    when(batchApi.getApiClient()).thenReturn(apiClient);
+    when(batchApi.patchNamespacedJob(any(), eq(NAMESPACE), any())).thenReturn(patchJobRequest);
+    when(patchJobRequest.buildCall(null)).thenReturn(generated);
+    stubPatchSent();
+  }
+
+  private void stubSecretOwnerPatch() throws ApiException {
+    Call generated = generatedPatchCall();
+    when(coreApi.getApiClient()).thenReturn(apiClient);
+    when(coreApi.patchNamespacedSecret(any(), eq(NAMESPACE), any())).thenReturn(patchSecretRequest);
+    when(patchSecretRequest.buildCall(null)).thenReturn(generated);
+    stubPatchSent();
+  }
+
+  /** The call the generated client builds for a patch: a PATCH typed application/json. */
+  private static Call generatedPatchCall() {
+    Request request =
+        new Request.Builder()
+            .url(K8S_BASE_PATH + "/patched")
+            .patch(RequestBody.create("[]", MediaType.get("application/json")))
+            .build();
+    Call call = mock(Call.class);
+    when(call.request()).thenReturn(request);
+    return call;
+  }
+
+  private void stubPatchSent() throws ApiException {
+    when(apiClient.<Object>execute(eq(stubPatchTransport()), eq(Object.class)))
+        .thenReturn(new ApiResponse<>(200, Map.of(), Map.of()));
+  }
+
+  /** The call PatchUtils sends in place of the generated one. */
+  private Call stubPatchTransport() {
+    Call sent = mock(Call.class);
+    when(apiClient.getHttpClient()).thenReturn(httpClient);
+    when(httpClient.newCall(any(Request.class))).thenReturn(sent);
+    return sent;
+  }
+
+  private String sentPatch(ArgumentCaptor<V1Patch> patchCaptor) {
+    ArgumentCaptor<Request> requestCaptor = ArgumentCaptor.forClass(Request.class);
+    verify(httpClient).newCall(requestCaptor.capture());
+    assertTrue(
+        requestCaptor
+            .getValue()
+            .body()
+            .contentType()
+            .toString()
+            .startsWith("application/json-patch+json"),
+        "the API server rejects a PATCH typed application/json");
+    return patchCaptor.getValue().getValue();
+  }
+
+  /** The JSON Patch that makes the OMJob the owner of the Secret named after it. */
+  private void assertSecretPatchedToBeOwnedByTheOMJob(String omJobName) throws IOException {
+    ArgumentCaptor<V1Patch> patchCaptor = ArgumentCaptor.forClass(V1Patch.class);
+    verify(coreApi).patchNamespacedSecret(eq(omJobName), eq(NAMESPACE), patchCaptor.capture());
+    JsonNode operation = new ObjectMapper().readTree(sentPatch(patchCaptor)).get(0);
+    assertEquals("add", operation.get("op").asText());
+    assertEquals("/metadata/ownerReferences", operation.get("path").asText());
+    JsonNode owners = operation.get("value");
+    assertEquals(1, owners.size());
+    assertEquals("pipelines.openmetadata.org/v1", owners.get(0).get("apiVersion").asText());
+    assertEquals("OMJob", owners.get(0).get("kind").asText());
+    assertEquals(omJobName, owners.get(0).get("name").asText());
+    assertEquals(OMJOB_UID, owners.get(0).get("uid").asText());
   }
 
   private void stubRunOMJobCreation() throws ApiException {
@@ -2712,6 +2921,21 @@ class K8sPipelineClientTest {
     when(createCustomObjectRequest.execute())
         .thenReturn(Map.of("metadata", Map.of("uid", OMJOB_UID)));
     stubSecretCreation();
+    stubSecretOwnerPatch();
+  }
+
+  private void stubSecretDeletion() throws ApiException {
+    when(coreApi.deleteNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(deleteSecretRequest);
+    when(deleteSecretRequest.execute()).thenReturn(new V1Status());
+  }
+
+  private void stubOMJobDeletion() throws ApiException {
+    when(customObjectsApi.deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.propagationPolicy(eq("Background")))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.execute()).thenReturn(Map.of("status", "deleted"));
   }
 
   private void stubSecretCreation() throws ApiException {

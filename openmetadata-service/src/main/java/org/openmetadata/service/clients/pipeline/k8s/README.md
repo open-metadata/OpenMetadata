@@ -41,7 +41,10 @@ Secrets: role and usage
 - One-off runs (on-demand ingestion runs, automation workflows, applications): one Secret per run, named after its
   Job or OMJob, with key `config`, holding that run's config (with its overrides). The run owns it through an
   `ownerReference`, so Kubernetes deletes it with the run (a Job after its TTL; an OMJob when killed or when its
-  pipeline is deleted). A run whose Secret cannot be written is deleted again. Killing a Job orphans its dependents,
+  pipeline is deleted). No pod of the run is created before its Secret exists: a Job is created suspended, then its
+  Secret, then the Job is resumed; an OMJob, which has no suspend field, gets its Secret first, unowned, and the
+  Secret's owner is patched in once the OMJob exists. If a step fails, what was created is deleted and the trigger
+  fails. Killing a Job orphans its dependents,
   so the kill deletes the run's Secret itself unless a pod of the Job is still Pending; deleting the pipeline deletes
   every Secret labelled with it.
 - OMJob/CronOMJob: the operator copies the env var, `secretKeyRef` included, into the pod spec; the kubelet resolves it
@@ -61,12 +64,16 @@ On-Demand Execution Flow (runPipeline)
 --------------------------------------
 1. Generate a run ID and job name.
 2. If `useOMJobOperator = true`:
+   - Create the run's Secret holding `config`, with the run's labels and no owner.
    - Create an `OMJob` custom resource with:
      - Main pod spec: `python main.py` with env vars including `config`.
      - Exit handler pod spec: `python exit_handler.py` with minimal env.
+   - Patch the Secret's `ownerReferences` to the OMJob.
 3. If `useOMJobOperator = false`:
-   - Create a native Kubernetes `Job` with a single container running `python main.py`.
-4. Create the run's Secret holding `config`, owned by the Job or OMJob; both read `config` from it.
+   - Create a native Kubernetes `Job`, suspended, with a single container running `python main.py`.
+   - Create the run's Secret holding `config`, owned by the Job.
+   - Resume the Job (`spec.suspend: false`); only now does its pod get created.
+4. If a step fails, delete what was created and fail the trigger.
 5. Return the run ID and job name.
 
 Scheduled Execution Flow
