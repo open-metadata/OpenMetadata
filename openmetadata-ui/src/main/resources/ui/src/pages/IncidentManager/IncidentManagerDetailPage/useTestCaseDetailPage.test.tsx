@@ -679,6 +679,16 @@ describe('useTestCaseDetailPage', () => {
       expect(detailsPage.result.current.testCase).toEqual(currentTestCase);
     });
 
+    it('should report a version fetch that fails while viewing the version', async () => {
+      const error = new Error('version fetch failed');
+      (getTestCaseVersionDetails as jest.Mock).mockRejectedValue(error);
+      mockParams = { ...mockParams, version: '0.1' };
+
+      renderDetailPageHook(true);
+
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(error));
+    });
+
     it('should not report a version fetch that fails after leaving', async () => {
       let rejectVersion!: (error: Error) => void;
       (getTestCaseVersionDetails as jest.Mock).mockReturnValue(

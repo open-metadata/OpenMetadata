@@ -12,13 +12,9 @@
  */
 import { act, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import {
-  MemoryRouter,
-  NavigateFunction,
-  Route,
-  Routes,
-  useNavigate,
-} from 'react-router-dom';
+import { MemoryRouter, NavigateFunction, useNavigate } from 'react-router-dom';
+import { resolveAppModuleRoutes } from '../../platform/ai-shell/AppModeRoutes/AppModeRoutes.utils';
+import { KeepAliveRoutes } from '../../platform/ai-shell/KeepAliveRoutes/KeepAliveRoutes';
 import { TestCaseDetailProps } from '../TestCaseDetail/TestCaseDetail.types';
 import { observabilityModule } from './observability.module';
 
@@ -71,11 +67,9 @@ describe('observabilityModule test case routes', () => {
     render(
       <MemoryRouter initialEntries={[TEST_CASE_PATH]}>
         <NavigateCapture />
-        <Routes>
-          {observabilityModule.routes.map((route) => (
-            <Route element={route.element} key={route.path} path={route.path} />
-          ))}
-        </Routes>
+        <KeepAliveRoutes
+          routes={resolveAppModuleRoutes([observabilityModule])}
+        />
       </MemoryRouter>
     );
 
