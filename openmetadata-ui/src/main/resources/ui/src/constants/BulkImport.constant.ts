@@ -14,7 +14,8 @@ import { EntityType } from '../enums/entity.enum';
 import { ResourceEntity } from '../enums/permissions.enum';
 
 // Services whose assets can be exported and updated through CSV, each at
-// /services/{entityType}s/name/{fqn}/import|export.
+// /services/{entityType}s/name/{fqn}/importAsync|exportAsync. Drive services have only the
+// synchronous endpoints, so they are not offered here.
 export const SERVICE_ENTITY_TYPES_WITH_CSV = [
   EntityType.DATABASE_SERVICE,
   EntityType.DASHBOARD_SERVICE,
@@ -26,7 +27,6 @@ export const SERVICE_ENTITY_TYPES_WITH_CSV = [
   EntityType.API_SERVICE,
   EntityType.LLM_SERVICE,
   EntityType.MCP_SERVICE,
-  EntityType.DRIVE_SERVICE,
 ];
 
 export const SUPPORTED_BULK_IMPORT_EDIT_ENTITY = [
@@ -41,7 +41,6 @@ export const SUPPORTED_BULK_IMPORT_EDIT_ENTITY = [
   ResourceEntity.API_SERVICE,
   ResourceEntity.LLM_SERVICE,
   ResourceEntity.MCP_SERVICE,
-  ResourceEntity.DRIVE_SERVICE,
   ResourceEntity.DATABASE,
   ResourceEntity.DATABASE_SCHEMA,
   ResourceEntity.GLOSSARY_TERM,
