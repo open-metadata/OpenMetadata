@@ -165,6 +165,11 @@ public class ElasticQueryBuilder implements OMQueryBuilder {
     return this;
   }
 
+  public ElasticQueryBuilder prefixQuery(String field, String prefix) {
+    this.query = Query.of(q -> q.prefix(p -> p.field(field).value(prefix)));
+    return this;
+  }
+
   public ElasticQueryBuilder existsQuery(String field) {
     this.query = Query.of(q -> q.exists(e -> e.field(field)));
     return this;
