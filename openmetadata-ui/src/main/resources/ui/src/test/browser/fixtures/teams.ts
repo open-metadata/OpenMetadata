@@ -13,6 +13,7 @@
 import { applyPatch, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { Team, TeamType } from '../../../generated/entity/teams/team';
+import { TeamHierarchy } from '../../../generated/entity/teams/teamHierarchy';
 import { User } from '../../../generated/entity/teams/user';
 import { EntityReference } from '../../../generated/type/entityReference';
 import Fqn from '../../../utils/Fqn';
@@ -277,15 +278,9 @@ export const serveTeamTree = (
 };
 
 /** A node of `GET /teams/hierarchy`: a team and the teams under it. */
-export interface HierarchyNode {
-  id: string;
-  name: string;
-  fullyQualifiedName: string;
-  displayName: string;
-  teamType: TeamType;
-  isJoinable?: boolean;
+export type HierarchyNode = Omit<TeamHierarchy, 'children'> & {
   children: HierarchyNode[];
-}
+};
 
 /**
  * `GET /teams/hierarchy` the way TeamRepository.listHierarchy answers it:

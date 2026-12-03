@@ -563,6 +563,51 @@ test.describe('User with Data Consumer Roles', () => {
 
 test.describe('User with Data Steward Roles', () => {
   test(
+    'Update user details for Data Steward',
+    PROFILE,
+    async ({ dataStewardPage }) => {
+      await redirectToHomePage(dataStewardPage);
+
+      await updateUserDetails(
+        dataStewardPage,
+        updatedUserDetails.updatedDisplayName
+      );
+    }
+  );
+
+  test('Token generation & revocation for Data Steward', async ({
+    dataStewardPage,
+  }) => {
+    await redirectToHomePage(dataStewardPage);
+    await visitOwnProfilePage(dataStewardPage);
+
+    await dataStewardPage.getByTestId('access-token').click();
+    await generateToken(dataStewardPage);
+    await revokeToken(dataStewardPage);
+  });
+
+  test(
+    'Update token expiration for Data Steward',
+    PROFILE,
+    async ({ dataStewardPage }) => {
+      await redirectToHomePage(dataStewardPage);
+      await visitOwnProfilePage(dataStewardPage);
+
+      await dataStewardPage.getByTestId('access-token').click();
+
+      await expect(
+        dataStewardPage.locator('[data-testid="no-token"]')
+      ).toBeVisible();
+
+      await dataStewardPage.click('[data-testid="auth-mechanism"] > span');
+
+      for (const expiry of expirationTime) {
+        await updateExpiration(dataStewardPage, expiry);
+      }
+    }
+  );
+
+  test(
     'Operations for settings page for Data Steward',
     SETTINGS,
     async ({ dataStewardPage }) => {
@@ -581,6 +626,34 @@ test.describe('User with Data Steward Roles', () => {
     await waitForAllLoadersToDisappear(dataStewardPage);
 
     await checkStewardPermissions(dataStewardPage);
+  });
+
+  test('Reset Password for Data Steward', async ({ dataStewardPage }) => {
+    await redirectToHomePage(dataStewardPage);
+
+    await resetPassword(
+      dataStewardPage,
+      dataStewardUser.data.password,
+      updatedUserDetails.password,
+      updatedUserDetails.newPassword
+    );
+
+    await dataStewardUser.logout(dataStewardPage);
+
+    await dataStewardUser.signIn(
+      dataStewardPage,
+      dataStewardUser.data.email,
+      updatedUserDetails.newPassword
+    );
+
+    await dataStewardPage.goto(
+      `/users/${encodeURIComponent(dataStewardUser.responseData.name)}`,
+      { waitUntil: 'domcontentloaded' }
+    );
+
+    await expect(
+      dataStewardPage.getByTestId('user-profile-manage-btn')
+    ).toBeVisible();
   });
 });
 

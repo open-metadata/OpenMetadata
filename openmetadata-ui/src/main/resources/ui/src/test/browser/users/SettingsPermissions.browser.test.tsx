@@ -21,28 +21,19 @@ import {
   Persona,
   servePersona,
 } from '../fixtures/personas';
+import { childTeam, ORGANIZATION } from '../fixtures/teams';
 import { serveUsers } from '../fixtures/users';
 import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 
-const ORGANIZATION = {
-  id: '0a8f0c1e-0000-4000-8000-0000000003ff',
-  name: 'Organization',
-  fullyQualifiedName: 'Organization',
-  displayName: 'Organization',
-  teamType: TeamType.Organization,
-};
-
-const CHILD_TEAM = {
-  id: '0a8f0c1e-0000-4000-8000-000000000401',
-  name: 'pw_department',
-  fullyQualifiedName: 'pw_department',
-  displayName: 'PW Department',
-  teamType: TeamType.Department,
-  parents: [{ id: ORGANIZATION.id, type: 'team', name: 'Organization' }],
-};
+const CHILD_TEAM = childTeam(
+  'pw_department',
+  TeamType.Department,
+  ORGANIZATION,
+  1
+);
 
 const SERVICES = [
   ['databases', 'databaseServices'],
