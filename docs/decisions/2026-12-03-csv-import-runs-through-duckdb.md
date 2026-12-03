@@ -52,8 +52,12 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
 5. **Uploads and large import results live in `background_job_payload`**, gzip+base64 in 4 MB
    slices keyed by a payload id written before its job, so no statement nears MySQL's
    `max_allowed_packet` and any server can run the job. The size limit is
-   `csvImportExport.maxImportBytes`, default 1 GB; the entity import has no row cap (the column
-   search import keeps its own 100,000-row cap).
+   `csvImportExport.maxImportBytes`; the entity import has no row cap (the column search import
+   keeps its own 100,000-row cap). Only DuckDB's memory is capped, and it is native, outside the
+   heap. An import holds its file in the heap several times over (upload, export, filtered CSV,
+   parsed rows, results: about ten times, estimated from the code, not measured) and up to three
+   import jobs run at once, so unless set the limit is 1/32 of the heap, at most 1 GB: 32 MB at the
+   default 1 GB heap. An operator who raises it sizes the heap to match.
 6. **The browser does the same reading first** (`@duckdb/duckdb-wasm`, papaparse when WebAssembly is
    unavailable): it decodes Windows-1252 when the bytes are not UTF-8, re-delimits, drops the junk
    and blank rows, renames recognisable headers, and lists per-row problems before upload. It never

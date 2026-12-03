@@ -56,7 +56,9 @@ public final class CsvAsyncJobManager {
   // their size is bounded by configuration (csvImportExport.maxImportBytes) rather than by the
   // jobs table. Oversized imports are rejected up front with a 400 instead of failing mid-job.
   private static volatile long maxImportBytes =
-      CsvImportExportConfiguration.DEFAULT_MAX_IMPORT_BYTES;
+      CsvImportExportConfiguration.effectiveMaxImportBytes(
+          CsvImportExportConfiguration.HEAP_DERIVED_MAX_IMPORT_BYTES,
+          Runtime.getRuntime().maxMemory());
   private static volatile boolean skipUnchangedRows = true;
 
   // The column search import splits its CSV in memory and walks the catalog per row, so it keeps
@@ -94,7 +96,10 @@ public final class CsvAsyncJobManager {
   }
 
   public static void configure(CsvImportExportConfiguration config) {
-    maxImportBytes = config.getMaxImportBytes();
+    maxImportBytes =
+        CsvImportExportConfiguration.effectiveMaxImportBytes(
+            config.getMaxImportBytes(), Runtime.getRuntime().maxMemory());
+    LOG.info("CSV imports are limited to {} bytes per upload", maxImportBytes);
     skipUnchangedRows = config.isSkipUnchangedRows();
     DuckDbCsv.configure(
         new DuckDbCsv.Limits(config.getDuckdbMemoryLimit(), config.getDuckdbThreads()));
