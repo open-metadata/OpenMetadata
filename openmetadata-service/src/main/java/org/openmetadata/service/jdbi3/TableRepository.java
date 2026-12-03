@@ -523,6 +523,8 @@ public class TableRepository extends EntityRepository<Table> {
             serviceRef = servicesByDatabase.get(databaseRef.getId());
           }
 
+          // Every stored row reaches this path because service is stripped from storage
+          // (hasDefaultFields is false), which is what keeps the schema reference current on lists.
           table
               .withDatabaseSchema(schema.getEntityReference())
               .withDatabase(databaseRef)

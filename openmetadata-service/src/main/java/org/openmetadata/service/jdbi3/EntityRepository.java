@@ -7260,8 +7260,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         });
   }
 
+  // A reference whose type has no repository (a pseudo-type) keeps its stored copy instead of
+  // failing the whole read.
   private static boolean isResolvableReference(EntityReference reference) {
-    return reference != null && reference.getId() != null && reference.getType() != null;
+    return reference != null
+        && reference.getId() != null
+        && reference.getType() != null
+        && Entity.hasEntityRepository(reference.getType());
   }
 
   /**

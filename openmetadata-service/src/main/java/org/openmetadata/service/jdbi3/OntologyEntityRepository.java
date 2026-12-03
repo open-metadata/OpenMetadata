@@ -27,11 +27,6 @@ import org.openmetadata.service.util.FullyQualifiedName;
 /** Common persistence and lifecycle invariants for independent ontology definitions. */
 public abstract class OntologyEntityRepository<T extends OntologyDefinition>
     extends EntityRepository<T> {
-  private final List<StoredParentReference<T>> storedParentReferences =
-      List.of(
-          new StoredParentReference<>(
-              OntologyDefinition::getOntology, OntologyDefinition::setOntology));
-
   private static final ThreadLocal<Boolean> RECREATING = ThreadLocal.withInitial(() -> false);
   private final List<String> definitionFields;
   protected final OntologyWorkingState workingState;
@@ -285,6 +280,8 @@ public abstract class OntologyEntityRepository<T extends OntologyDefinition>
 
   @Override
   protected List<StoredParentReference<T>> getStoredParentReferences() {
-    return storedParentReferences;
+    return List.of(
+        new StoredParentReference<>(
+            OntologyDefinition::getOntology, OntologyDefinition::setOntology));
   }
 }

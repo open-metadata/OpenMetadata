@@ -15,14 +15,20 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.openmetadata.it.util.SearchDocs.awaitDocAsserted;
 
+import es.co.elastic.clients.transport.rest5_client.low_level.Request;
+import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import java.io.IOException;
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.DriveServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
@@ -40,7 +46,6 @@ import org.openmetadata.schema.api.data.CreateOntologyChangeSet;
 import org.openmetadata.schema.api.data.CreateOntologyConcept;
 import org.openmetadata.schema.api.data.CreateQuery;
 import org.openmetadata.schema.api.data.CreateTable;
-import org.openmetadata.schema.api.tests.CreateTestCase;
 import org.openmetadata.schema.entity.ai.AIFrameworkControl;
 import org.openmetadata.schema.entity.ai.AIGovernanceFramework;
 import org.openmetadata.schema.entity.data.DataContract;
@@ -55,8 +60,6 @@ import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.DriveService;
-import org.openmetadata.schema.tests.TestCase;
-import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityStatus;
@@ -80,10 +83,63 @@ import org.openmetadata.service.Entity;
 public class StoredParentReferenceIT {
   private static final String ONTOLOGY_NAMESPACE = "https://example.org/ontology/";
   private static final String PAGE_LIMIT = "1000";
+  private static final String TABLE_INDEX = "table_search_index";
   // NamespaceCleanup has no route for these types, so the tests delete them themselves.
   private static final String ONTOLOGIES = "/v1/ontologies";
   private static final String AI_FRAMEWORK_CONTROLS = "/v1/aiFrameworkControls";
   private static final String AI_GOVERNANCE_FRAMEWORKS = "/v1/aiGovernanceFrameworks";
+
+  @Test
+  void tableSearchDocShowsRenamedParentsAfterReindex(TestNamespace ns) throws IOException {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = createTable(ns);
+    String schemaDisplayName = ns.prefix("reindexedSchema");
+    String databaseDisplayName = ns.prefix("reindexedDatabase");
+    renameParents(client, table, schemaDisplayName, databaseDisplayName);
+
+    // Renames are propagated to the existing doc, so the doc is deleted first: what comes back is
+    // built from the table read by the reindex.
+    deleteSearchDoc(TABLE_INDEX, table.getId());
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.POST, "/v1/search/reindexEntities", List.of(table.getEntityReference()));
+
+    awaitDocAsserted(
+        TABLE_INDEX,
+        table.getId(),
+        doc -> {
+          assertEquals(databaseDisplayName, doc.path("database").path("displayName").asText());
+          assertEquals(schemaDisplayName, doc.path("databaseSchema").path("displayName").asText());
+        });
+  }
+
+  @Test
+  void tableUpdateWithoutChangesAfterParentRenameKeepsItsVersion(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = createTable(ns);
+    renameParents(client, table, ns.prefix("renamedSchema"), ns.prefix("renamedDatabase"));
+
+    Table fetched = client.tables().get(table.getId().toString());
+    Table updated = client.tables().update(table.getId(), fetched);
+
+    assertEquals(table.getVersion(), updated.getVersion());
+  }
+
+  @Test
+  void softDeletedParentIsReportedOnTheChildReference(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = createTable(ns);
+
+    client
+        .databaseSchemas()
+        .delete(
+            table.getDatabaseSchema().getId().toString(),
+            Map.of("recursive", "true", "hardDelete", "false"));
+
+    Table deleted = client.tables().get(table.getId().toString(), null, "deleted");
+    assertEquals(Boolean.TRUE, deleted.getDatabaseSchema().getDeleted());
+  }
 
   @Test
   void fileShowsRenamedDirectoryAndService(TestNamespace ns) {
@@ -159,9 +215,6 @@ public class StoredParentReferenceIT {
 
   @Test
   void dataContractShowsRenamedEntity(TestNamespace ns) {
-    // The contract's testSuite is declared too, but renaming a suite writes a string into the
-    // embedded testSuites change description of its test cases, which the shared data insights
-    // index maps as boolean (#38799), so the rename is left out of this shared-server test.
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = createTable(ns);
     String contractName = ns.prefix("contract");
@@ -183,29 +236,6 @@ public class StoredParentReferenceIT {
     assertEquals(
         tableDisplayName,
         searchedContract(contractName, contract.getId()).getEntity().getDisplayName());
-  }
-
-  @Test
-  void dataContractUpdateWithoutChangesKeepsItsVersion(TestNamespace ns) {
-    // Reads return the suite's current reference while prepare() rebuilds it from id, FQN and type,
-    // so an unchanged PUT must compare the suite by identity, not record it as changed.
-    OpenMetadataClient client = SdkClients.adminClient();
-    Table table = createTable(ns);
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("contract"))
-            .withEntity(table.getEntityReference())
-            .withEntityStatus(EntityStatus.APPROVED)
-            .withQualityExpectations(
-                List.of(createRowCountTestCase(ns, table).getEntityReference()));
-    DataContract created = client.dataContracts().createOrUpdate(request);
-    assertNotNull(created.getTestSuite(), "A contract with quality expectations owns a suite");
-
-    DataContract unchanged = client.dataContracts().createOrUpdate(request);
-
-    assertEquals(created.getVersion(), unchanged.getVersion());
-    assertEquals(
-        created.getVersion(), client.dataContracts().get(created.getId().toString()).getVersion());
   }
 
   @Test
@@ -395,18 +425,27 @@ public class StoredParentReferenceIT {
     return ontology;
   }
 
-  private static TestCase createRowCountTestCase(TestNamespace ns, Table table) {
-    return SdkClients.adminClient()
-        .testCases()
-        .create(
-            new CreateTestCase()
-                .withName(ns.prefix("rowCount"))
-                .withEntityLink("<#E::table::%s>".formatted(table.getFullyQualifiedName()))
-                .withTestDefinition("tableRowCountToBeBetween")
-                .withParameterValues(
-                    List.of(
-                        new TestCaseParameterValue().withName("minValue").withValue("0"),
-                        new TestCaseParameterValue().withName("maxValue").withValue("100"))));
+  private static void renameParents(
+      OpenMetadataClient client,
+      Table table,
+      String schemaDisplayName,
+      String databaseDisplayName) {
+    DatabaseSchema schema =
+        client.databaseSchemas().get(table.getDatabaseSchema().getId().toString());
+    client.databaseSchemas().update(schema.getId(), schema.withDisplayName(schemaDisplayName));
+    Database database = client.databases().get(table.getDatabase().getId().toString());
+    client.databases().update(database.getId(), database.withDisplayName(databaseDisplayName));
+  }
+
+  private static void deleteSearchDoc(String index, UUID id) throws IOException {
+    try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      Request request =
+          new Request(
+              "DELETE",
+              "/%s/_doc/%s".formatted(Entity.getSearchRepository().getIndexOrAliasName(index), id));
+      request.addParameter("refresh", "true");
+      searchClient.performRequest(request);
+    }
   }
 
   private static void hardDelete(String collectionPath, UUID id) {

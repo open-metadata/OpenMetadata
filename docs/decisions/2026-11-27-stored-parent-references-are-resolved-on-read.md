@@ -1,10 +1,11 @@
 # Parent references kept in a child's stored JSON are resolved on read
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-27 (initial) · v2 2026-12-02 (every entity declares its stored parent references) · v3 2026-12-03 (reference-row lookup for large parents; listed scope)
+- **Revisions:** v1 2026-11-27 (initial) · v2 2026-12-02 (every entity declares its stored parent references) · v3 2026-12-03 (reference-row lookup for large parents; listed scope; side effects)
 - **Deciders:** #38950 author and reviewers
 - **Guard:** `DatabaseHierarchyIT#childrenShowRenamedParentDisplayNames`, `StoredParentReferenceIT`,
-  `EntityRepositoryCurrentReferenceTest`, `StoredParentReferenceCoverageTest`
+  `EntityRepositoryCurrentReferenceTest`, `StoredParentReferenceCoverageTest`,
+  `StoredReferenceDeclarationTest`
 - **Related:** #38939, #38950
 
 ## Context
@@ -35,6 +36,14 @@ reference deserializes the whole parent. A declaration whose parent can be large
 overrides the bulk method keeps its references current on that path, and
 `StoredParentReferenceCoverageTest` lists each such repository with the test that covers it.
 
+Side effects: the refreshed reference uses `Include.ALL`, so a child under a soft-deleted parent
+returns `deleted: true` on that reference. An update stores the refreshed `original` in the entity
+history, so a previous version shows the parent's labels at update time. A parent that was
+hard-deleted keeps the stored copy, and each read of such an orphan looks the parent up again
+(the not-found cache only covers `NON_DELETED` lookups). Reads that bypass `setFieldsInternal` and
+`setFieldsInBulk` still return the stored copy: `/versions/{v}`, raw `dao.find*` reads, and
+search-backed lists until propagation or a reindex.
+
 ## Consequences
 
 A rename stays a single-row write, and rows that are already stale are correct on read without a
@@ -43,7 +52,10 @@ query per parent type. Declared today: Table (`databaseSchema`, `database`),
 DatabaseSchema (`database`), File (`directory`, `service`), Query (`service`), DataContract
 (`entity`), ontology definitions and OntologyChangeSet (`ontology`) and
 AIFrameworkControl (`framework`). A new entity that keeps a parent reference in stored JSON
-declares it instead of cascading on write. A contract's `testSuite` is not declared: the contract owns
+declares it instead of cascading on write; `StoredReferenceDeclarationTest` fails until every single
+`EntityReference` field left in stored JSON is either declared or listed there with its reason (a
+repository that re-reads it, an actor, a configuration link, a deprecated single `domain`, an owned
+or point-in-time reference, or a parent not declared yet). A contract's `testSuite` is not declared: the contract owns
 its suite rather than living under it. The rule covers the entities listed here; stored references
 not declared yet include `TestSuite.basicEntityReference`, `AuditReport.framework`,
 `PromptTemplate.parentTemplate` and `ContextFileContent.contextFile`. Revisit if the stored copies are removed from storage JSON
