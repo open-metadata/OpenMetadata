@@ -958,7 +958,7 @@ public class IngestionPipelineResource
     IngestionPipeline ingestionPipeline =
         getInternal(uriInfo, securityContext, id, FIELDS, Include.NON_DELETED);
     decryptOrNullify(securityContext, ingestionPipeline, true);
-    return repository.killIngestionPipeline(ingestionPipeline);
+    return repository.killIngestionPipeline(uriInfo, ingestionPipeline);
   }
 
   @GET

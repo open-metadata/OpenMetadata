@@ -2196,10 +2196,11 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   }
 
   /**
-   * A killed workflow dies before it can report its end, so the server records the kill itself or
-   * the run shows as running forever.
+   * A killed workflow usually dies before it can report its end, so the server records the kill
+   * itself or the run shows as running forever.
    */
-  public PipelineServiceClientResponse killIngestionPipeline(IngestionPipeline ingestionPipeline) {
+  public PipelineServiceClientResponse killIngestionPipeline(
+      UriInfo uriInfo, IngestionPipeline ingestionPipeline) {
     PipelineServiceClientResponse response;
     if (pipelineServiceClient == null) {
       response =
@@ -2208,7 +2209,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       assertOwnsRunnerName(ingestionPipeline);
       response = pipelineServiceClient.killIngestion(ingestionPipeline);
       if (isSuccessful(response)) {
-        failRunsInProgress(ingestionPipeline.getFullyQualifiedName());
+        failRunsInProgress(uriInfo, ingestionPipeline.getFullyQualifiedName());
       }
     }
     return response;
@@ -2218,13 +2219,14 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     return response != null && response.getCode() >= 200 && response.getCode() < 300;
   }
 
-  private void failRunsInProgress(String pipelineFqn) {
+  private void failRunsInProgress(UriInfo uriInfo, String pipelineFqn) {
     long killedAt = System.currentTimeMillis();
     getRecentPipelineStatuses(pipelineFqn).stream()
         .filter(run -> isRunGoing(run) && !nullOrEmpty(run.getRunId()))
         .forEach(
             run ->
-                updatePipelineStatusByRunId(
+                addPipelineStatus(
+                    uriInfo,
                     pipelineFqn,
                     run.withPipelineState(PipelineStatusType.FAILED).withEndDate(killedAt)));
   }

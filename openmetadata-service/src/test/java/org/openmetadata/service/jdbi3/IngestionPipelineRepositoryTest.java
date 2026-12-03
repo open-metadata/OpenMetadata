@@ -1301,7 +1301,7 @@ class IngestionPipelineRepositoryTest {
                     .withPipelineState(PipelineStatusType.SUCCESS)))
         .when(killRepository)
         .getRecentPipelineStatuses(KILLED_PIPELINE_FQN);
-    doNothing().when(killRepository).updatePipelineStatusByRunId(any(), any());
+    doReturn(null).when(killRepository).addPipelineStatus(any(), any(), any());
     return killRepository;
   }
 
@@ -1311,7 +1311,7 @@ class IngestionPipelineRepositoryTest {
     IngestionPipelineRepository killRepository = repositoryKillingWith(200);
 
     killRepository.killIngestionPipeline(
-        pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
+        null, pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
 
     ArgumentCaptor<PipelineStatus> written = ArgumentCaptor.forClass(PipelineStatus.class);
     verify(killRepository).updatePipelineStatusByRunId(eq(KILLED_PIPELINE_FQN), written.capture());
@@ -1325,9 +1325,9 @@ class IngestionPipelineRepositoryTest {
     IngestionPipelineRepository killRepository = repositoryKillingWith(500);
 
     killRepository.killIngestionPipeline(
-        pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
+        null, pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
 
-    verify(killRepository, never()).updatePipelineStatusByRunId(any(), any());
+    verify(killRepository, never()).addPipelineStatus(any(), any(), any());
   }
 
   private static IngestionPipeline pipelineWithConfig(Object config) {
