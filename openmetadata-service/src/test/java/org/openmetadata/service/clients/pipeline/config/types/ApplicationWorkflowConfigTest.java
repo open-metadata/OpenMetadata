@@ -15,10 +15,16 @@ package org.openmetadata.service.clients.pipeline.config.types;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.macasaet.fernet.Key;
+import com.macasaet.fernet.Token;
+import java.security.SecureRandom;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.metadataIngestion.ApplicationPipeline;
@@ -27,13 +33,24 @@ import org.openmetadata.schema.metadataIngestion.SourceConfig;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.fernet.Fernet;
 
+@Isolated("sets the process-wide Fernet keys")
 class ApplicationWorkflowConfigTest {
 
   private static final String TEST_FERNET_KEY = "GhtAEzEb5WD6bTLvwa24JA6ePHxfVLDjb8X4hMShmVY=";
+  private List<Key> originalKeys;
+
+  @BeforeEach
+  void saveKeys() {
+    originalKeys = Fernet.getInstance().getCachedKeys();
+  }
 
   @AfterEach
-  void clearKey() {
-    Fernet.getInstance().setFernetKey((String) null);
+  void restoreKeys() {
+    Fernet.getInstance()
+        .setFernetKey(
+            originalKeys == null
+                ? null
+                : originalKeys.stream().map(Key::serialise).collect(Collectors.joining(",")));
   }
 
   @Test
@@ -71,7 +88,11 @@ class ApplicationWorkflowConfigTest {
 
   @Test
   void withoutAKeyTheApplicationConfigIsHandedOnAsStored() {
-    String token = "fernet:not-decryptable-here";
+    Fernet.getInstance().setFernetKey((String) null);
+    String token =
+        Fernet.FERNET_PREFIX
+            + Token.generate(new SecureRandom(), Key.generateKey(), "exporter-password")
+                .serialise();
     IngestionPipeline pipeline =
         applicationPipeline(Map.of("password", token, "port", 443), Map.of("token", token));
 
