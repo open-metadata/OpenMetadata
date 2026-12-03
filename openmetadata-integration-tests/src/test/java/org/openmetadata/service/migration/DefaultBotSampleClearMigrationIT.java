@@ -29,6 +29,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.tests.migration.ScratchDatabasePerTest;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.v220.DefaultBotSampleClearMigration;
@@ -44,15 +45,7 @@ class DefaultBotSampleClearMigrationIT {
         ObjectNode before = frozen(name);
         insert(handle, dialect, before);
         DefaultBotSampleClearMigration.migrate(handle, connectionType(dialect));
-        ObjectNode expected = before.deepCopy();
-        ((ArrayNode) expected.path("rules"))
-            .add(
-                JsonUtils.readTree(
-                    """
-            {"name":"DeleteTestCaseFailedRowsSample-Allow",
-             "description":"Allow bots to clear failed rows samples for test cases",
-             "resources":["testCase"],"operations":["DeleteTestCaseFailedRowsSample"],"effect":"allow"}
-            """));
+        ObjectNode expected = upgraded(before);
         assertEquals(expected, stored(handle, name));
         DefaultBotSampleClearMigration.migrate(handle, connectionType(dialect));
         assertEquals(expected, stored(handle, name));
@@ -99,12 +92,76 @@ class DefaultBotSampleClearMigrationIT {
     }
   }
 
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.migration.ScratchDatabasePerTest#laneDialect")
+  void skipsOwnerAndDomainAttributesButAllowsRoleAndTeamAssignments(String dialect)
+      throws IOException {
+    try (Handle handle = ScratchDatabasePerTest.jdbi().open()) {
+      createTable(handle, dialect);
+      for (String name : List.of("IngestionBotPolicy", "QualityBotPolicy")) {
+        for (String fromEntity : List.of("user", "domain", "role", "team")) {
+          handle.execute("DELETE FROM entity_relationship");
+          handle.execute("DELETE FROM policy_entity");
+          ObjectNode before = frozen(name);
+          insert(handle, dialect, before);
+          Relationship relation = "user".equals(fromEntity) ? Relationship.OWNS : Relationship.HAS;
+          insertRelationship(handle, before.path("id").asText(), fromEntity, relation);
+          DefaultBotSampleClearMigration.migrate(handle, connectionType(dialect));
+          boolean customized = "user".equals(fromEntity) || "domain".equals(fromEntity);
+          assertEquals(customized ? before : upgraded(before), stored(handle, name), fromEntity);
+          assertEquals(
+              1,
+              handle
+                  .createQuery("SELECT COUNT(*) FROM entity_relationship")
+                  .mapTo(Integer.class)
+                  .one());
+        }
+      }
+    }
+  }
+
+  private static void insertRelationship(
+      Handle handle, String policyId, String fromEntity, Relationship relation) {
+    handle
+        .createUpdate(
+            """
+        INSERT INTO entity_relationship (fromId, toId, fromEntity, toEntity, relation)
+        VALUES (:fromId, :toId, :fromEntity, 'policy', :relation)
+        """)
+        .bind("fromId", UUID.randomUUID().toString())
+        .bind("toId", policyId)
+        .bind("fromEntity", fromEntity)
+        .bind("relation", relation.ordinal())
+        .execute();
+  }
+
+  private static ObjectNode upgraded(ObjectNode before) {
+    ObjectNode expected = before.deepCopy();
+    ((ArrayNode) expected.path("rules"))
+        .add(
+            JsonUtils.readTree(
+                """
+        {"name":"DeleteTestCaseFailedRowsSample-Allow",
+         "description":"Allow bots to clear failed rows samples for test cases",
+         "resources":["testCase"],"operations":["DeleteTestCaseFailedRowsSample"],"effect":"allow"}
+        """));
+    return expected;
+  }
+
   private static void createTable(Handle handle, String dialect) {
     String jsonType = "mysql".equals(dialect) ? "JSON" : "JSONB";
     handle.execute(
         "CREATE TABLE policy_entity (id VARCHAR(36) PRIMARY KEY, name VARCHAR(256) UNIQUE, json "
             + jsonType
             + " NOT NULL)");
+    handle.execute(
+        "CREATE TABLE entity_relationship (fromId VARCHAR(36) NOT NULL, toId VARCHAR(36) NOT NULL,"
+            + " fromEntity VARCHAR(256) NOT NULL, toEntity VARCHAR(256) NOT NULL, relation SMALLINT NOT NULL,"
+            + " relationType VARCHAR(64) NOT NULL DEFAULT '', jsonSchema VARCHAR(256), json "
+            + jsonType
+            + ", deleted BOOLEAN NOT NULL DEFAULT FALSE, PRIMARY KEY (fromId, toId, relation, relationType))");
+    handle.execute(
+        "CREATE INDEX idx_entity_relationship_to_type_relation ON entity_relationship (toId, toEntity, relation)");
   }
 
   private static void insert(Handle handle, String dialect, ObjectNode policy) {

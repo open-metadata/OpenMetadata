@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.jdbi.v3.core.Handle;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
@@ -148,9 +149,27 @@ public final class DefaultBotSampleClearMigration {
             .findOne();
     if (stored.isPresent()
         && JsonUtils.readTree(stored.get().json()) instanceof ObjectNode policy
+        && !hasCustomAttributes(handle, stored.get().id())
         && addSampleClearGrant(policy)) {
       writePolicy(handle, connectionType, stored.get().id(), policy);
     }
+  }
+
+  private static boolean hasCustomAttributes(final Handle handle, final String id) {
+    return handle
+        .createQuery(
+            """
+        SELECT 1 FROM entity_relationship
+        WHERE toId = :id AND toEntity = 'policy' AND deleted = FALSE
+          AND (relation = :owns OR (fromEntity = 'domain' AND relation = :has))
+        LIMIT 1
+        """)
+        .bind("id", id)
+        .bind("owns", Relationship.OWNS.ordinal())
+        .bind("has", Relationship.HAS.ordinal())
+        .mapTo(Integer.class)
+        .findOne()
+        .isPresent();
   }
 
   private static void writePolicy(
