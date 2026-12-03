@@ -16,6 +16,7 @@ package org.openmetadata.service.apps.bundles.searchIndex.distributed;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.apps.AppRunInterruption;
 import org.openmetadata.service.jdbi3.CollectionDAO;
@@ -63,16 +64,22 @@ public class JobRecoveryManager {
   private final CollectionDAO collectionDAO;
   private final DistributedSearchIndexCoordinator coordinator;
   private final String serverId;
+  private final LongSupplier clock;
 
   public JobRecoveryManager(CollectionDAO collectionDAO) {
     this(collectionDAO, 10000); // Default partition size
   }
 
   public JobRecoveryManager(CollectionDAO collectionDAO, int partitionSize) {
+    this(collectionDAO, partitionSize, System::currentTimeMillis);
+  }
+
+  public JobRecoveryManager(CollectionDAO collectionDAO, int partitionSize, LongSupplier clock) {
     this.collectionDAO = collectionDAO;
     PartitionCalculator calculator = new PartitionCalculator(partitionSize);
     this.coordinator = new DistributedSearchIndexCoordinator(collectionDAO, calculator);
     this.serverId = ServerIdentityResolver.getInstance().getServerId();
+    this.clock = clock;
   }
 
   /**
@@ -187,7 +194,7 @@ public class JobRecoveryManager {
   }
 
   private boolean forceCompleteStaleStoppingJob(SearchIndexJob job) {
-    long stoppingDuration = System.currentTimeMillis() - job.getUpdatedAt();
+    long stoppingDuration = clock.getAsLong() - job.getUpdatedAt();
     if (stoppingDuration > STOPPING_GRACE_PERIOD_MS) {
       LOG.warn(
           "Job {} has been in STOPPING state for {} ms (grace period: {} ms), force-completing",
@@ -214,7 +221,7 @@ public class JobRecoveryManager {
    */
   private int cleanupExpiredLocks() {
     SearchReindexLockDAO lockDAO = collectionDAO.searchReindexLockDAO();
-    long expirationThreshold = System.currentTimeMillis() - ABANDONED_LOCK_THRESHOLD_MS;
+    long expirationThreshold = clock.getAsLong() - ABANDONED_LOCK_THRESHOLD_MS;
 
     int cleaned = lockDAO.cleanupExpiredLocks(expirationThreshold);
     if (cleaned > 0) {
@@ -250,7 +257,7 @@ public class JobRecoveryManager {
    * @return true if the job is orphaned
    */
   private boolean isJobOrphaned(SearchIndexJob job) {
-    long now = System.currentTimeMillis();
+    long now = clock.getAsLong();
     boolean orphaned;
 
     // Primary check: is job.updatedAt recent? Partition workers touch this every 2 min
@@ -300,7 +307,7 @@ public class JobRecoveryManager {
   private void processOrphanedJob(SearchIndexJob job, RecoveryResult.Builder resultBuilder) {
     LOG.info("Processing orphaned job {} (status: {})", job.getId(), job.getStatus());
 
-    long now = System.currentTimeMillis();
+    long now = clock.getAsLong();
     long jobAge = now - (job.getStartedAt() != null ? job.getStartedAt() : job.getCreatedAt());
 
     if (shouldRecoverJob(job, jobAge)) {
@@ -453,9 +460,7 @@ public class JobRecoveryManager {
       // Touch job.updatedAt so OrphanJobMonitor doesn't immediately re-detect it as orphaned.
       // Without this, the 10-min staleness check in isJobOrphaned() triggers on the next cycle
       // because neither participants nor partition workers update job.updatedAt.
-      collectionDAO
-          .searchIndexJobDAO()
-          .touchJob(job.getId().toString(), System.currentTimeMillis());
+      collectionDAO.searchIndexJobDAO().touchJob(job.getId().toString(), clock.getAsLong());
 
       LOG.info(
           "Recovered job {}: reset {} processing partitions to pending, refreshed updatedAt",
@@ -486,7 +491,7 @@ public class JobRecoveryManager {
         null, // Clear claimed at
         null, // Clear started at
         null, // Clear completed at
-        System.currentTimeMillis(),
+        clock.getAsLong(),
         "Reset for recovery after server crash",
         partition.getRetryCount() + 1);
 
@@ -504,7 +509,7 @@ public class JobRecoveryManager {
    * @return true if the job was marked FAILED
    */
   private boolean failJob(SearchIndexJob job, String errorMessage) {
-    long now = System.currentTimeMillis();
+    long now = clock.getAsLong();
     boolean failed = markFailedIfUnchanged(job, errorMessage, now);
     if (failed) {
       collectionDAO.searchIndexPartitionDAO().cancelPendingPartitions(job.getId().toString());
