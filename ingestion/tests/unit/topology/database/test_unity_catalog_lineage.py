@@ -14,7 +14,9 @@ Test Unity Catalog lineage functionality
 """
 
 import json
+import re
 from collections import namedtuple
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
 
@@ -25,6 +27,7 @@ from metadata.generated.schema.entity.data.container import (
     Container,
     ContainerDataModel,
 )
+from metadata.generated.schema.entity.data.database import Database
 from metadata.generated.schema.entity.data.table import (
     Column,
     ColumnName,
@@ -39,12 +42,16 @@ from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.models.ometa_lineage import OMetaLineageRequest
 from metadata.ingestion.source.database.unitycatalog.lineage import (
     UnitycatalogLineageSource,
 )
 from metadata.ingestion.source.database.unitycatalog.queries import (
+    UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH,
+    native_lineage_target_in_catalog,
     unity_catalog_native_lineage_query,
 )
+from metadata.ingestion.source.models import TableView
 
 MOCK_CONFIG = {
     "source": {
@@ -145,15 +152,30 @@ def lineage_source():
         yield source
 
 
+def rows_of_read(sql, rows):
+    """The rows a native lineage read returns, narrowed to the catalog or paths it scopes"""
+    catalog = re.search(r"target_table_catalog = '([^']*)'", sql)
+    if catalog:
+        return [row for row in rows if (row.target_table_full_name or "").startswith(f"{catalog.group(1)}.")]
+    if UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH in sql:
+        return [row for row in rows if row.target_table_full_name is None]
+    return rows
+
+
 def stub_rows(lineage_source, rows=(), external_rows=(), probe_error=None):
     """
     Answer every query the connector runs: the query history probe, the external
-    location query and the native lineage query.
+    location query and the native lineage reads, one per catalog the rows end in.
 
     Returns the list executed statements are recorded into, so a test can assert what
     was actually asked of the warehouse.
     """
     executed = []
+    catalogs = sorted({row.target_table_full_name.split(".")[0] for row in rows if row.target_table_full_name})
+    if catalogs:
+        lineage_source.metadata.list_all_entities.return_value = [
+            SimpleNamespace(name=name, fullyQualifiedName=f"local_unitycatalog.{name}") for name in catalogs
+        ]
 
     def execute(statement, *_args, **_kwargs):
         sql = str(statement)
@@ -164,7 +186,9 @@ def stub_rows(lineage_source, rows=(), external_rows=(), probe_error=None):
             return []
         if "information_schema.tables" in sql:
             return external_rows
-        return rows
+        if "system.access.table_lineage" in sql:
+            return rows_of_read(sql, rows)
+        return []
 
     mock_conn = MagicMock()
     mock_conn.execute.side_effect = execute
@@ -192,6 +216,17 @@ def run(lineage_source, rows=(), tables=None, external_rows=(), probe_error=None
 
 def _entity_names(tables):
     return {str(table.id.root): name for name, table in tables.items()}
+
+
+def assert_no_table_listing(lineage_source):
+    """The invariant: no entity type is paged through except the service's catalogs.
+
+    Native lineage is read one catalog at a time, so it lists ``Database`` -- a handful
+    of rows in one request. Paging ``Table`` is the cost this guards: one request per
+    hundred tables in the service, nearly all of them for tables no edge mentions.
+    """
+    listed = [call.kwargs["entity"] for call in lineage_source.metadata.list_all_entities.call_args_list]
+    assert set(listed) <= {Database}
 
 
 def table_edges(results, tables):
@@ -1088,7 +1123,7 @@ class TestPathBasedLineage:
         assert edge.lineageDetails.columnsLineage[0].fromColumns[0].root == f"svc.{external_table}.id"
         assert edge.lineageDetails.columnsLineage[0].toColumn.root == f"svc.{managed_table}.id"
         assert edge.lineageDetails.sqlQuery.root.startswith("CREATE TABLE managed_table_ns")
-        lineage_source.metadata.list_all_entities.assert_not_called()
+        assert_no_table_listing(lineage_source)
 
 
 class TestLineageDrivenIteration:
@@ -1104,7 +1139,7 @@ class TestLineageDrivenIteration:
         results = run(lineage_source, [table_row("cat.schema.src", "cat.schema.tgt")], tables)
 
         assert len(results) == 1
-        lineage_source.metadata.list_all_entities.assert_not_called()
+        assert_no_table_listing(lineage_source)
 
     def test_an_upstream_named_by_two_targets_is_resolved_once(self, lineage_source):
         tables = {
@@ -1163,9 +1198,9 @@ class TestLineageDrivenIteration:
 
         assert table_edges(results, tables) == [("cat.schema.src", "cat.schema.tgt")]
         assert lineage_source.status.filtered == [
+            {"local_unitycatalog.excluded_cat": "Catalog Filtered Out"},
             {"local_unitycatalog.cat.excluded_schema.tgt": "Schema Filtered Out"},
             {"local_unitycatalog.cat.schema.excluded_table": "Table Filtered Out"},
-            {"local_unitycatalog.excluded_cat.schema.tgt": "Catalog Filtered Out"},
         ]
 
     def test_a_filtered_table_is_reported_once(self, lineage_source):
@@ -1200,3 +1235,200 @@ class TestLineageDrivenIteration:
         list(lineage_source._iter())
 
         assert calls == ["locations", "lineage"]
+
+
+def drop_read_of(lineage_source, catalog, after_rows, error):
+    """Make the warehouse drop one catalog's read after `after_rows` rows, as a result held open too long is"""
+    conn = lineage_source.engine.connect.return_value.__enter__.return_value
+    answer = conn.execute.side_effect
+
+    def dropped(rows):
+        yield from rows[:after_rows]
+        raise error
+
+    def execute(statement, *args, **kwargs):
+        rows = answer(statement, *args, **kwargs)
+        return dropped(list(rows)) if native_lineage_target_in_catalog(catalog) in str(statement) else rows
+
+    conn.execute.side_effect = execute
+
+
+def native_reads(executed):
+    return [sql for sql in executed if "system.access.table_lineage" in sql and "WHERE 1=0" not in sql]
+
+
+class TestNativeLineageIsReadPerCatalog:
+    """
+    One read over the whole metastore is held open while every target is looked up,
+    and Databricks drops a result held for hours: every catalog sorted after the drop
+    got no lineage, and the run still passed for complete.
+    """
+
+    def test_each_ingested_catalog_is_read_on_its_own(self, lineage_source):
+        executed = stub_rows(lineage_source, [table_row("b.s.src", "b.s.tgt"), table_row("a.s.src", "a.s.tgt")])
+        resolve_tables(lineage_source, {})
+
+        list(lineage_source._iter())
+
+        reads = native_reads(executed)
+        assert len(reads) == 2
+        assert native_lineage_target_in_catalog("a") in reads[0]
+        assert native_lineage_target_in_catalog("b") in reads[1]
+
+    def test_an_excluded_catalog_is_never_read(self, lineage_source):
+        lineage_source.source_config.databaseFilterPattern = FilterPattern(excludes=["a"])
+        executed = stub_rows(lineage_source, [table_row("a.s.src", "a.s.tgt"), table_row("b.s.src", "b.s.tgt")])
+        resolve_tables(lineage_source, {})
+
+        list(lineage_source._iter())
+
+        assert [native_lineage_target_in_catalog("b") in sql for sql in native_reads(executed)] == [True]
+
+    def test_a_dropped_read_costs_only_its_catalog_and_fails_the_run(self, lineage_source):
+        tables = {
+            name: a_table(name.split(".")[-1])
+            for name in ("a.s.src", "a.s.tgt1", "a.s.tgt2", "reporting.s.src", "reporting.s.mv")
+        }
+        rows = [
+            table_row("a.s.src", "a.s.tgt1"),
+            table_row("a.s.src", "a.s.tgt2"),
+            table_row("reporting.s.src", "reporting.s.mv"),
+        ]
+        stub_rows(lineage_source, rows)
+        resolve_tables(lineage_source, tables)
+        drop_read_of(
+            lineage_source, "a", after_rows=2, error=Exception("RESOURCE_DOES_NOT_EXIST: Command 01f1 does not exist.")
+        )
+
+        results = list(lineage_source._iter())
+
+        failures = [result.left for result in results if result.left]
+        assert len(failures) == 1
+        assert failures[0].name == "Native lineage of a"
+        assert "RESOURCE_DOES_NOT_EXIST" in failures[0].error
+        edges = table_edges([result for result in results if result.right], tables)
+        assert edges == [("a.s.src", "a.s.tgt1"), ("reporting.s.src", "reporting.s.mv")]
+
+    def test_catalogs_that_cannot_be_listed_fail_the_run_instead_of_reading_nothing(self, lineage_source):
+        executed = stub_rows(lineage_source, [table_row("cat.s.src", "cat.s.tgt")])
+        resolve_tables(lineage_source, {})
+        lineage_source.metadata.list_all_entities.side_effect = ConnectionError("OpenMetadata unreachable")
+
+        results = list(lineage_source._iter())
+
+        assert native_reads(executed) == []
+        assert [result.left.name for result in results if result.left] == ["Native lineage"]
+
+    def test_targets_named_by_path_are_read_when_an_external_table_can_take_them(self, lineage_source):
+        executed = stub_rows(
+            lineage_source,
+            [table_row("cat.s.src", "cat.s.tgt")],
+            external_rows=[ExternalRow("cat", "s", "ext", "s3://bucket/ext")],
+        )
+        resolve_tables(lineage_source, {})
+
+        list(lineage_source._iter())
+
+        assert UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH in native_reads(executed)[0]
+
+    def test_an_edge_named_by_path_and_by_table_keeps_the_column_mappings_of_the_named_rows(self, lineage_source):
+        """
+        `addLineage` keeps the details of the last request for a pair. The single read
+        ordered path-only targets first (NULL names sort first), so the named rows,
+        which carry the column mappings, landed last; split reads must keep that.
+        """
+        tables = {
+            "cat.s.src": a_table("src", columns=[a_column("col_a", "svc.src.col_a")]),
+            "cat.s.ext": a_table("ext", columns=[a_column("col_x", "svc.ext.col_x")]),
+        }
+
+        results = run(
+            lineage_source,
+            [
+                table_row("cat.s.src", "cat.s.ext", column_pairs=[("col_a", "col_x")]),
+                table_row("cat.s.src", target_path="s3://bucket/ext"),
+            ],
+            tables,
+            external_rows=[ExternalRow("cat", "s", "ext", "s3://bucket/ext")],
+        )
+
+        sent = [
+            result.right.edge for result in results if result.right and result.right.edge.fromEntity.type == "table"
+        ]
+        assert len(sent) == 2
+        assert sent[0].lineageDetails.columnsLineage in (None, [])
+        assert [(pair.fromColumns[0].root, pair.toColumn.root) for pair in sent[-1].lineageDetails.columnsLineage] == [
+            ("svc.src.col_a", "svc.ext.col_x")
+        ]
+
+    def test_an_excluded_catalog_is_reported(self, lineage_source):
+        lineage_source.source_config.databaseFilterPattern = FilterPattern(excludes=["a"])
+
+        run(lineage_source, [table_row("a.s.src", "a.s.tgt"), table_row("b.s.src", "b.s.tgt")])
+
+        assert lineage_source.status.filtered == [{"local_unitycatalog.a": "Catalog Filtered Out"}]
+
+    def test_a_catalog_name_is_escaped_inside_its_string_literal(self):
+        assert native_lineage_target_in_catalog("o'brien\\x") == "AND target_table_catalog = 'o\\'brien\\\\x'"
+
+    def test_targets_named_by_path_are_not_read_without_an_external_table(self, lineage_source):
+        executed = stub_rows(lineage_source, [table_row("cat.s.src", "cat.s.tgt")])
+        resolve_tables(lineage_source, {})
+
+        list(lineage_source._iter())
+
+        assert not any(UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH in sql for sql in native_reads(executed))
+
+
+MATERIALIZED_VIEW = TableView(
+    table_name="mv",
+    schema_name="s",
+    db_name="reporting",
+    view_definition="CREATE MATERIALIZED VIEW `reporting`.`s`.`mv` AS SELECT * FROM reporting.s.src",
+)
+
+
+class TestViewLineage:
+    """
+    Unity Catalog ran no view lineage since it left the metadata workflow: its lineage
+    source was not a `LineageSource`, so `processViewLineage` was never read and a
+    materialized view's upstreams hung on the system-table read alone.
+    """
+
+    def _parse_views(self, lineage_source, view_edge):
+        lineage_source.metadata.yield_es_view_def.return_value = [MATERIALIZED_VIEW]
+        return patch(
+            "metadata.ingestion.source.database.lineage_processors.get_view_lineage",
+            side_effect=lambda **_: [view_edge],
+        )
+
+    def test_views_get_lineage_before_the_system_tables_are_read(self, lineage_source):
+        tables = {"cat.s.src": a_table("src"), "cat.s.tgt": a_table("tgt")}
+        view_edge = Either(
+            right=AddLineageRequest.model_validate(
+                {
+                    "edge": {
+                        "fromEntity": {"id": str(uuid4()), "type": "table"},
+                        "toEntity": {"id": str(uuid4()), "type": "table"},
+                    }
+                }
+            )
+        )
+
+        with self._parse_views(lineage_source, view_edge) as parse:
+            results = run(lineage_source, [table_row("cat.s.src", "cat.s.tgt")], tables)
+
+        assert parse.call_args.kwargs["view"] == MATERIALIZED_VIEW
+        assert parse.call_args.kwargs["connection_type"] == "UnityCatalog"
+        assert isinstance(results[0].right, OMetaLineageRequest)
+        assert results[0].right.lineage_request == view_edge.right
+        assert table_edges(results[1:], tables) == [("cat.s.src", "cat.s.tgt")]
+
+    def test_view_lineage_can_be_turned_off(self, lineage_source):
+        lineage_source.source_config.processViewLineage = False
+
+        with self._parse_views(lineage_source, Either(right=None)) as parse:
+            run(lineage_source)
+
+        parse.assert_not_called()
+        lineage_source.metadata.yield_es_view_def.assert_not_called()

@@ -15,17 +15,24 @@ Databricks Unity Catalog Lineage Source Module
 import json
 import traceback
 from collections import defaultdict
-from collections.abc import Iterable
-from typing import TYPE_CHECKING, cast
+from collections.abc import Iterable, Iterator
+from typing import TYPE_CHECKING, Any, cast
 
 from cachetools import LRUCache
 from sqlalchemy import text
 
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
 from metadata.generated.schema.entity.data.container import ContainerDataModel
+from metadata.generated.schema.entity.data.database import Database
 from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.entity.services.connections.database.unityCatalogConnection import (
     UnityCatalogConnection,
+)
+from metadata.generated.schema.entity.services.ingestionPipelines.status import (
+    StackTraceError,
+)
+from metadata.generated.schema.metadataIngestion.databaseServiceQueryLineagePipeline import (
+    DatabaseServiceQueryLineagePipeline,
 )
 from metadata.generated.schema.metadataIngestion.workflow import (
     Source as WorkflowSource,
@@ -38,8 +45,9 @@ from metadata.generated.schema.type.entityLineage import (
 )
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.generated.schema.type.tableQuery import TableQuery
 from metadata.ingestion.api.models import Either
-from metadata.ingestion.api.steps import InvalidSourceException, Source
+from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
@@ -49,13 +57,18 @@ from metadata.ingestion.source.connections import (
     run_test_connection,
     test_connection_common,
 )
+from metadata.ingestion.source.database.lineage_source import (
+    LineageSource as DatabaseLineageSource,
+)
 from metadata.ingestion.source.database.unitycatalog.path_utils import (
     container_path_candidates,
     normalize_storage_path,
 )
 from metadata.ingestion.source.database.unitycatalog.queries import (
     UNITY_CATALOG_EXTERNAL_TABLES,
+    UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH,
     UNITY_CATALOG_QUERY_HISTORY_PROBE,
+    native_lineage_target_in_catalog,
     unity_catalog_native_lineage_query,
 )
 from metadata.utils import fqn
@@ -78,9 +91,13 @@ TABLE_CACHE_MAX_SIZE = 500
 LINEAGE_ROW_BUFFER_SIZE = 1000
 
 
-class UnitycatalogLineageSource(Source):
+class UnitycatalogLineageSource(DatabaseLineageSource):
     """
     Lineage Unity Catalog Source
+
+    View lineage, the per-step toggles and their order come from `LineageSource`; only
+    the query lineage step is Unity Catalog's own, read from the system tables instead
+    of parsed from a query log.
     """
 
     @retry_with_docker_host()
@@ -89,10 +106,7 @@ class UnitycatalogLineageSource(Source):
         config: WorkflowSource,
         metadata: OpenMetadata,
     ):
-        super().__init__()
-        self.config = config
-        self.metadata = metadata
-        self.service_connection = self.config.serviceConnection.root.config
+        super().__init__(config, metadata, get_engine=False)
         self.source_config = cast("DatabaseServiceQueryLineagePipeline", self.config.sourceConfig.config)
         self._connection = create_connection(self.service_connection)
         connection = cast("UnityCatalogConnectionHandler", self._connection)
@@ -109,14 +123,17 @@ class UnitycatalogLineageSource(Source):
         with close_on_failure(self._connection):
             self.test_connection()
 
+    def _list_databases(self) -> Iterable[Database]:
+        return self.metadata.list_all_entities(entity=Database, params={"service": model_str(self.config.serviceName)})
+
     def close(self):
+        super().close()
         if self._connection is not None:
             self._connection.close()
 
-    def prepare(self):
-        """
-        By default, there's nothing to prepare
-        """
+    def get_table_query(self) -> Iterator[TableQuery]:
+        """Native lineage is read whole from the system tables, there is no query log to parse."""
+        return iter(())
 
     @classmethod
     def create(cls, config_dict, metadata: OpenMetadata, pipeline_name: str | None = None):
@@ -199,7 +216,66 @@ class UnitycatalogLineageSource(Source):
 
     def _stream_native_lineage(self) -> Iterable[Either[AddLineageRequest]]:
         """
-        Emit native lineage one target at a time, as its rows arrive.
+        Emit native lineage one catalog at a time.
+
+        Each read is a result held open on the warehouse while every target in it is
+        looked up, and Databricks drops a result held open for hours
+        (`RESOURCE_DOES_NOT_EXIST: Command ... does not exist`). Read over the whole
+        metastore at once, every catalog sorted after the point it was dropped got no
+        lineage at all; read per catalog, a drop costs that catalog alone, and it is
+        reported as a failure instead of passing for a complete run.
+        """
+        query_log_duration = self.source_config.queryLogDuration or 1
+        include_query_history = self._probe_query_history()
+        logger.info(
+            "Reading native lineage from system tables (lookback: %s days, SQL text: %s)",
+            query_log_duration,
+            "yes" if include_query_history else "no",
+        )
+        try:
+            scopes = self._native_lineage_scopes()
+        except Exception as exc:
+            yield Either(
+                left=StackTraceError(
+                    name="Native lineage",
+                    error=f"Failed to list the catalogs to read native lineage for: {exc}",
+                    stackTrace=traceback.format_exc(),
+                ),
+                right=None,
+            )
+            return
+        for scope, target_filter in scopes:
+            query = unity_catalog_native_lineage_query(query_log_duration, include_query_history, target_filter)
+            yield from self._stream_native_lineage_scope(scope, query)
+
+    def _native_lineage_scopes(self) -> list[tuple[str, str]]:
+        """
+        The reads native lineage is split into, each with the filter that scopes it.
+
+        Only the catalogs ingested in this service and kept by the catalog filter are
+        read: a target is always one of this service's tables, so the targets of any
+        other catalog have nothing to draw an edge to.
+
+        Targets named by path alone are read first, as the single read ordered them
+        (NULL target names sort first): an edge reported both by path and by name is
+        sent twice, `addLineage` keeps the last request's details, and the named rows
+        are the ones that carry the column mappings. Without an external table to
+        resolve such a path to there is nothing to read them for.
+        """
+        scopes = []
+        if self.path_to_table_map:
+            scopes.append(("targets named by path", UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH))
+        for database in sorted(self._list_databases(), key=lambda database: model_str(database.name)):
+            catalog = model_str(database.name)
+            if filter_by_database(self.source_config.databaseFilterPattern, catalog):
+                self._report_filtered(model_str(database.fullyQualifiedName), "Catalog Filtered Out")
+            else:
+                scopes.append((catalog, native_lineage_target_in_catalog(catalog)))
+        return scopes
+
+    def _stream_native_lineage_scope(self, scope: str, query: str) -> Iterable[Either[AddLineageRequest]]:
+        """
+        Emit the native lineage of one read, one target at a time, as its rows arrive.
 
         The rows are ordered by target, so a target's edges are complete as soon as the
         next target appears and nothing needs to be held past the target in hand.
@@ -209,14 +285,6 @@ class UnitycatalogLineageSource(Source):
         edge's details instead of merging them: a second request for a pair already sent
         would drop the column mappings of the first.
         """
-        query_log_duration = self.source_config.queryLogDuration or 1
-        include_query_history = self._probe_query_history()
-        logger.info(
-            "Reading native lineage from system tables (lookback: %s days, SQL text: %s)",
-            query_log_duration,
-            "yes" if include_query_history else "no",
-        )
-
         target: tuple[str | None, str | None] | None = None
         upstream_columns: dict[str, dict[tuple[str, str], None]] = {}
         upstream_sql: dict[str, str] = {}
@@ -227,7 +295,7 @@ class UnitycatalogLineageSource(Source):
         try:
             with self.engine.connect() as conn:
                 rows = conn.execution_options(stream_results=True, max_row_buffer=LINEAGE_ROW_BUFFER_SIZE).execute(
-                    text(unity_catalog_native_lineage_query(query_log_duration, include_query_history))
+                    text(query)
                 )
 
                 for row in rows:
@@ -260,10 +328,16 @@ class UnitycatalogLineageSource(Source):
                         emitted += 1
                         yield either
 
-            logger.info("Native lineage: emitted %s edges over %s targets", emitted, targets)
+            logger.info("Native lineage of %s: emitted %s edges over %s targets", scope, emitted, targets)
         except Exception as exc:
-            logger.debug(traceback.format_exc())
-            logger.warning("Failed to read native lineage: %s", exc)
+            yield Either(
+                left=StackTraceError(
+                    name=f"Native lineage of {scope}",
+                    error=f"Failed to read native lineage of {scope}, its lineage is incomplete: {exc}",
+                    stackTrace=traceback.format_exc(),
+                ),
+                right=None,
+            )
 
     def _process_target_lineage(
         self,
@@ -638,7 +712,9 @@ class UnitycatalogLineageSource(Source):
             self._filter_reported.add(entity_fqn)
             self.status.filter(entity_fqn, reason)
 
-    def _iter(self, *_, **__) -> Iterable[Either[AddLineageRequest]]:
+    # `Either` is invariant, so the narrower edges these steps yield are typed as the
+    # base steps' records only through `Any`.
+    def yield_query_lineage(self) -> Iterable[Either[Any]]:
         """
         Fetch lineage from system tables for both table-to-table
         and external location lineage.
