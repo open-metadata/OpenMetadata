@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { expect, test } from '../../support/fixtures/base';
 import { redirectToHomePage } from '../../utils/common';
@@ -22,12 +23,16 @@ import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 // use the admin user to login
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
+const migrated = migratedTo.browser(
+  'src/test/browser/navbar/NavbarSearchScope.browser.test.tsx'
+);
+
 for (const searchItem of navbarSearchItems) {
   const { label, searchIndex } = searchItem;
 
   test(
     `Search Term - ${label}`,
-    PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
+    { ...migrated, tag: [PLAYWRIGHT_BASIC_TEST_TAG_OBJ.tag, migrated.tag] },
     async ({ page }) => {
       await redirectToHomePage(page);
       // Typing while Explore is still loading lets its first render close the
