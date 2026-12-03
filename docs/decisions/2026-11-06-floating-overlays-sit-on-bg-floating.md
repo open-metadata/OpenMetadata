@@ -1,9 +1,9 @@
 # Floating overlays sit on bg-floating with a visible overlay shadow; modals and drawers keep bg-overlay-surface
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-06 (initial)
+- **Revisions:** v1 2026-11-06 (initial) · v2 2026-12-03 (`ContextCard` draws its own surface on `bg-surface`; `HoverCard` gains `unstyled`)
 - **Deciders:** Harshit Shah, design review
-- **Guard:** `theme-contract.test.js`, `popover.test.tsx`, `dropdown.theme.test.tsx`, `field-doc-popover.test.tsx`; reviewer
+- **Guard:** `theme-contract.test.js`, `popover.test.tsx`, `dropdown.theme.test.tsx`, `field-doc-popover.test.tsx`, `hover-card.test.tsx`, `context-card.test.tsx`; reviewer
 - **Related:** open-metadata/openmetadata-collate#7322, ADR:2026-10-12-dark-mode-targets-ai-mode-core-surfaces-only, ADR:2026-11-05-nested-cards-sit-one-step-off-their-panel
 
 ## Context
@@ -45,3 +45,29 @@ Light overlay surfaces are unchanged (white); light overlays get a slightly deep
 buttons inside an overlay hover to `bg-raised` (gray-700), which stays distinct from `bg-floating`, so
 no overlay-specific hover rule is needed. The surface step in dark is small (~1.2:1 against
 gray-800); the shadow carries most of the lift. Revisit if the dark surface ladder changes.
+
+## Amendment — 2026-12-03: the entity hover card draws its own surface
+
+The entity hover card (`ContextCard`, opened by `ContextHoverCard`) is not a plain floating panel.
+Its design gives each entity family a colour wash at the top of the card, and the wash only reads
+against the card colour, not against `bg-floating`.
+
+- `ContextCard` sits on `bg-surface`, with `linear-gradient(180deg, utility-<colour>-50 0,
+  bg-surface 120px)` over it, `radius-3xl`, `shadow-lg`, and a 1px edge drawn as
+  `outline-1 -outline-offset-1 outline-secondary` (the design's inset box-shadow edge thins out and
+  can vanish in Safari, see the borders rule in `openmetadata-ui-core-components/CLAUDE.md`). The colour
+  is the family's (data assets `blue`, services `gray-blue`, governance `blue-light`, people
+  `purple`, quality `indigo`, AI `fuchsia`, apps and content `pink`); only quality cards pass a
+  status `tone` (`error`, `warning`, `success`) that replaces it.
+  The icon tile is `utility-<colour>-100` with the glyph in `-600`, one step darker than the wash
+  so it stays visible against it in light mode.
+- `HoverCard` takes `unstyled`, which drops its padding, `bg-floating`, outline, radius and
+  `shadow-raised` so the content can draw its own surface. `ContextHoverCard` is the only caller;
+  it renders no arrow, since an arrow filled with `bg-floating` would not match the wash.
+- Plain popovers, menus and the default `HoverCard` keep `bg-floating` + `shadow-raised` +
+  `outline-secondary_alt` as decided above.
+
+The gradient reads the `--tw-color-utility-*` and `--tw-background-color-surface` variables, the
+ones the colour utilities compile to. The raw `--color-*` theme variables resolve to nothing in
+light mode, which silently drops the gradient; `context-card.test.tsx` fails if a wash class uses
+them.

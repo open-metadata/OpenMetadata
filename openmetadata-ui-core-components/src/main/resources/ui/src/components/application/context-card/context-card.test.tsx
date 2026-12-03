@@ -1,0 +1,804 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import type { ReactNode } from 'react';
+import { useState } from 'react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Table } from '../../../icons';
+import { ContextCard } from './context-card';
+import type {
+  ContextCardFamily,
+  ContextCardRow,
+  ContextCardTone,
+} from './context-card.types';
+import { formatStatusTime } from './context-card.utils';
+
+const NOW = new Date('2026-12-03T12:00:00Z');
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+
+const people = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    id: `user-${index}`,
+    name: `user${index}`,
+    displayName: `User ${index}`,
+    type: 'user',
+  }));
+
+const chips = (names: string[]) =>
+  names.map((name) => ({ id: name, name, node: <span>{name}</span> }));
+
+const ownerRow = (count: number): ContextCardRow => ({
+  kind: 'people',
+  id: 'owner',
+  label: 'Owner',
+  people: people(count),
+  showWhenEmpty: true,
+});
+
+// jsdom does no layout, so a clamped description is modelled by giving every
+// element more scroll height than client height.
+const mockClamped = (isClamped: boolean) => {
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(
+    isClamped ? 60 : 40
+  );
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+};
+
+const pillValue = (label: string) =>
+  within(
+    screen
+      .getAllByTestId('context-card-pill')
+      .find((pill) => pill.textContent?.startsWith(`${label}:`)) as HTMLElement
+  ).getByTestId('context-card-pill-value');
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe('ContextCard surface', () => {
+  it('draws a 356 px soft card with an outline edge and no inner scroll', () => {
+    render(<ContextCard family="data" />);
+    const card = screen.getByTestId('context-card');
+
+    expect(card).toHaveClass(
+      'tw:w-89',
+      'tw:p-4.5',
+      'tw:rounded-3xl',
+      'tw:bg-surface',
+      'tw:outline-1',
+      'tw:-outline-offset-1',
+      'tw:outline-secondary'
+    );
+    expect(card.className).not.toMatch(/ring|overflow-(auto|scroll)|max-h/);
+    // The raw --color-* theme variables resolve to nothing in light mode,
+    // which silently drops the whole gradient.
+    expect(card.className).not.toContain('var(--color-');
+  });
+
+  it.each<[ContextCardFamily, string]>([
+    ['data', 'blue'],
+    ['service', 'gray-blue'],
+    ['governance', 'blue-light'],
+    ['people', 'purple'],
+    ['quality', 'indigo'],
+    ['ai', 'fuchsia'],
+    ['app', 'pink'],
+  ])('washes the %s family in utility-%s', (family, color) => {
+    render(
+      <ContextCard family={family}>
+        <ContextCard.Header icon={Table} title="orders" />
+      </ContextCard>
+    );
+
+    expect(screen.getByTestId('context-card').className).toContain(
+      `var(--tw-color-utility-${color}-50)_0,var(--tw-background-color-surface)_120px`
+    );
+    expect(screen.getByTestId('context-card-icon-tile')).toHaveClass(
+      `tw:bg-utility-${color}-100`,
+      `tw:text-utility-${color}-600`
+    );
+    // A -50 tile is the wash's own colour and disappears against it in light mode.
+    expect(screen.getByTestId('context-card-icon-tile')).not.toHaveClass(
+      `tw:bg-utility-${color}-50`
+    );
+  });
+
+  it.each<ContextCardTone>(['error', 'warning', 'success'])(
+    'lets the %s tone override the family colour',
+    (tone) => {
+      render(
+        <ContextCard family="quality" tone={tone}>
+          <ContextCard.Header icon={Table} title="zip_in_range" />
+        </ContextCard>
+      );
+
+      expect(screen.getByTestId('context-card').className).toContain(
+        `var(--tw-color-utility-${tone}-50)`
+      );
+      expect(screen.getByTestId('context-card').className).not.toContain(
+        'utility-indigo'
+      );
+      expect(screen.getByTestId('context-card-icon-tile')).toHaveClass(
+        `tw:bg-utility-${tone}-100`
+      );
+    }
+  );
+
+  it('renders on its own, without a trigger or overlay', () => {
+    render(
+      <ContextCard family="data">
+        <ContextCard.Header title="orders" />
+      </ContextCard>
+    );
+
+    expect(screen.getByText('orders')).toBeVisible();
+    expect(document.querySelector('[data-placement]')).toBeNull();
+  });
+});
+
+describe('ContextCard.Status', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+
+  it('shows the phrase and a relative time under 7 days', () => {
+    const time = new Date(NOW.getTime() - 40 * MINUTE);
+    render(
+      <ContextCard.Status label="2 tests failing" status="error" time={time} />
+    );
+
+    expect(screen.getByText('2 tests failing')).toBeInTheDocument();
+    expect(
+      screen.getByText(formatStatusTime(time)?.text as string)
+    ).toHaveAttribute('dateTime', time.toISOString());
+    expect(screen.getByTestId('context-card-status-dot')).toHaveAttribute(
+      'data-status',
+      'error'
+    );
+  });
+
+  it('shows a date from 7 days on', () => {
+    const time = new Date(NOW.getTime() - 9 * DAY);
+    render(
+      <ContextCard.Status label="Approved" status="success" time={time} />
+    );
+
+    expect(
+      screen.getByText(
+        new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(time)
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('leaves the time out when it is missing or not a date', () => {
+    render(<ContextCard.Status label="Running" status="brand" time="soon" />);
+
+    expect(screen.getByText('Running')).toBeInTheDocument();
+    expect(document.querySelector('time')).toBeNull();
+  });
+});
+
+describe('ContextCard.Header', () => {
+  it('shows the title on one line with the full name on hover', () => {
+    render(
+      <ContextCard.Header
+        icon={Table}
+        title="fact_customer_lifetime_value_by_region_and_channel_monthly_snapshot"
+      />
+    );
+    const title = screen.getByText(
+      'fact_customer_lifetime_value_by_region_and_channel_monthly_snapshot'
+    );
+
+    expect(title).toHaveClass('tw:truncate');
+    expect(title.closest('button')).not.toBeNull();
+  });
+
+  it('shows a path of up to three segments in full', () => {
+    render(
+      <ContextCard.Header
+        path={['sample_data', 'ecommerce_db', 'shopify']}
+        title="dim_address"
+      />
+    );
+    const path = screen.getByTestId('context-card-path');
+
+    expect(path).toHaveTextContent('sample_dataecommerce_dbshopify');
+    expect(screen.queryByTestId('context-card-path-collapsed')).toBeNull();
+  });
+
+  it('caps each path segment at 120 px', () => {
+    render(
+      <ContextCard.Header path={['a_very_long_service_name']} title="t" />
+    );
+
+    expect(screen.getByText('a_very_long_service_name')).toHaveClass(
+      'tw:max-w-30'
+    );
+  });
+
+  it('names the entity type on the icon tile', () => {
+    render(
+      <ContextCard.Header icon={Table} title="orders" typeLabel="Table" />
+    );
+
+    expect(screen.getByRole('img', { name: 'Table' })).toBeInTheDocument();
+  });
+
+  it('draws a node icon (an avatar) without the family tile', () => {
+    render(
+      <ContextCard.Header
+        icon={<span data-testid="avatar">AJ</span>}
+        title="Aaron"
+      />
+    );
+
+    expect(screen.getByTestId('avatar')).toBeInTheDocument();
+    expect(screen.queryByTestId('context-card-icon-tile')).toBeNull();
+  });
+});
+
+describe('ContextCard.Description', () => {
+  it('shows the visible text of markdown, two lines at most', () => {
+    render(<ContextCard.Description text="**Cleaned** address dimension." />);
+
+    expect(screen.getByTestId('context-card-description')).toHaveTextContent(
+      'Cleaned address dimension.'
+    );
+    expect(screen.getByTestId('context-card-description')).toHaveClass(
+      'tw:line-clamp-2'
+    );
+  });
+
+  it('offers View more to the details page only when the text is clamped', () => {
+    mockClamped(true);
+    render(
+      <ContextCard.Description text="Long text" viewMoreHref="/table/orders" />
+    );
+
+    expect(screen.getByTestId('context-card-view-more')).toHaveAttribute(
+      'href',
+      '/table/orders'
+    );
+    expect(screen.getByText('label.view-more')).toBeInTheDocument();
+  });
+
+  it('has no View more when the text fits', () => {
+    mockClamped(false);
+    render(
+      <ContextCard.Description text="Short" viewMoreHref="/table/orders" />
+    );
+
+    expect(screen.queryByTestId('context-card-view-more')).toBeNull();
+  });
+
+  it('calls onViewMore', () => {
+    mockClamped(true);
+    const onViewMore = vi.fn();
+    render(
+      <ContextCard.Description text="Long text" onViewMore={onViewMore} />
+    );
+    fireEvent.click(screen.getByTestId('context-card-view-more'));
+
+    expect(onViewMore).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ContextCard.Pills', () => {
+  it('shows "Label: value" pills, four at most', () => {
+    render(
+      <ContextCard.Pills
+        pills={[
+          { label: 'A', value: 'a' },
+          { label: 'B', value: 'b' },
+          { label: 'C', value: 'c' },
+          { label: 'D', value: 'd' },
+          { label: 'E', value: 'e' },
+        ]}
+      />
+    );
+
+    expect(
+      screen.getAllByTestId('context-card-pill').map((pill) => pill.textContent)
+    ).toEqual(['A:a', 'B:b', 'C:c', 'D:d']);
+  });
+
+  it('compacts numbers, keeping the exact value for hover', () => {
+    render(
+      <ContextCard.Pills
+        pills={[
+          { label: 'Rows', value: 1240 },
+          { label: 'Columns', value: 12 },
+        ]}
+      />
+    );
+    const rows = pillValue('Rows');
+
+    expect(rows).toHaveTextContent(
+      new Intl.NumberFormat(undefined, {
+        notation: 'compact',
+        maximumFractionDigits: 1,
+      }).format(1240)
+    );
+    expect(rows.closest('button')).not.toBeNull();
+    expect(pillValue('Columns').closest('button')).toBeNull();
+  });
+
+  it('caps a pill at 200 px and ellipsizes a long value', () => {
+    render(
+      <ContextCard.Pills
+        pills={[
+          {
+            label: 'Prefix',
+            value: 's3://company-lake-prod/raw/events/clickstream/2026/',
+          },
+        ]}
+      />
+    );
+
+    expect(screen.getByTestId('context-card-pill')).toHaveClass('tw:max-w-50');
+    expect(pillValue('Prefix')).toHaveClass('tw:truncate');
+  });
+
+  it('colours a value that needs attention', () => {
+    render(
+      <ContextCard.Pills
+        pills={[
+          { label: 'Health', value: '2 failed', tone: 'error' },
+          { label: 'Usage', value: 'Low' },
+        ]}
+      />
+    );
+
+    expect(pillValue('Health')).toHaveClass('tw:text-error-primary');
+    expect(pillValue('Usage')).toHaveClass('tw:text-primary');
+  });
+
+  it('renders nothing when every value is missing', () => {
+    render(<ContextCard.Pills pills={[{ label: 'Rows', value: undefined }]} />);
+
+    expect(screen.queryByTestId('context-card-pills')).toBeNull();
+  });
+});
+
+describe('ContextCard.Rows', () => {
+  it('shows two rows at most', () => {
+    render(
+      <ContextCard.Rows
+        rows={[
+          ownerRow(1),
+          { kind: 'chips', id: 'tags', label: 'Tags', chips: chips(['PII']) },
+          { kind: 'custom', id: 'domain', label: 'Domain', content: 'Sales' },
+        ]}
+      />
+    );
+
+    expect(
+      screen
+        .getAllByTestId('context-card-row-label')
+        .map((label) => label.textContent)
+    ).toEqual(['Owner', 'Tags']);
+  });
+
+  it('draws the dashed rule above the rows only when a row shows', () => {
+    const { container, rerender } = render(
+      <ContextCard.Rows rows={[ownerRow(1)]} />
+    );
+
+    expect(container.querySelector('.tw\\:border-dashed')).not.toBeNull();
+
+    rerender(
+      <ContextCard.Rows
+        rows={[{ kind: 'people', id: 'experts', label: 'Experts', people: [] }]}
+      />
+    );
+
+    expect(container.querySelector('.tw\\:border-dashed')).toBeNull();
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('shows one owner with avatar and name', () => {
+    render(<ContextCard.Rows rows={[ownerRow(1)]} />);
+
+    expect(screen.getByTestId('context-card-row-owner')).toHaveTextContent(
+      'User 0'
+    );
+  });
+
+  it('stacks up to three owner avatars and collapses the rest into +N', () => {
+    render(<ContextCard.Rows rows={[ownerRow(5)]} />);
+    const row = screen.getByTestId('context-card-row-owner');
+
+    expect(within(row).getAllByTestId('avatar-group-item')).toHaveLength(3);
+    expect(row).toHaveTextContent('+2');
+  });
+
+  it('shows two chips, then +N naming the rest', () => {
+    render(
+      <ContextCard.Rows
+        rows={[
+          {
+            kind: 'chips',
+            id: 'tags',
+            label: 'Tags',
+            chips: chips([
+              'PII.Sensitive',
+              'Tier.Tier1',
+              'Customer',
+              'Finance',
+              'Marketing',
+            ]),
+          },
+        ]}
+      />
+    );
+    const row = screen.getByTestId('context-card-row-tags');
+
+    expect(row).toHaveTextContent('PII.Sensitive');
+    expect(row).toHaveTextContent('Tier.Tier1');
+    expect(row).not.toHaveTextContent('Customer');
+    expect(screen.getByTestId('context-card-chips-more')).toHaveTextContent(
+      '+3'
+    );
+  });
+});
+
+describe('ContextCard.Visual', () => {
+  it('wraps badges in a row by default', () => {
+    render(
+      <ContextCard.Visual>
+        <span>VARCHAR(10)</span>
+      </ContextCard.Visual>
+    );
+
+    expect(screen.getByTestId('context-card-visual')).toHaveClass(
+      'tw:flex-wrap',
+      'tw:items-center'
+    );
+  });
+
+  it('stacks full-width visuals in a column', () => {
+    render(
+      <ContextCard.Visual direction="col">
+        <span>bar</span>
+      </ContextCard.Visual>
+    );
+
+    expect(screen.getByTestId('context-card-visual')).toHaveClass(
+      'tw:flex-col',
+      'tw:items-stretch'
+    );
+  });
+});
+
+describe('ContextCard.Pager', () => {
+  it('shows the position and dims the arrows at the ends', () => {
+    const { rerender } = render(
+      <ContextCard.Pager
+        label="2 failing tests"
+        page={1}
+        total={2}
+        onPageChange={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('context-card-pager-position')).toHaveTextContent(
+      '1 / 2'
+    );
+    expect(screen.getByTestId('context-card-pager-previous')).toBeDisabled();
+    expect(screen.getByTestId('context-card-pager-next')).toBeEnabled();
+
+    rerender(
+      <ContextCard.Pager
+        label="2 failing tests"
+        page={2}
+        total={2}
+        onPageChange={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('context-card-pager-previous')).toBeEnabled();
+    expect(screen.getByTestId('context-card-pager-next')).toBeDisabled();
+  });
+
+  it('moves one item at a time', () => {
+    const onPageChange = vi.fn();
+    render(
+      <ContextCard.Pager page={2} total={3} onPageChange={onPageChange} />
+    );
+    fireEvent.click(screen.getByTestId('context-card-pager-next'));
+    fireEvent.click(screen.getByTestId('context-card-pager-previous'));
+
+    expect(onPageChange.mock.calls).toEqual([[3], [1]]);
+  });
+});
+
+// One test per example on the design's edge-case board.
+describe('ContextCard edge cases', () => {
+  const tableCard = (children: ReactNode) =>
+    render(
+      <ContextCard family="data">
+        <ContextCard.Header
+          icon={Table}
+          path={['sample_data', 'ecommerce_db', 'shopify']}
+          title="dim_address_clean"
+        />
+        {children}
+      </ContextCard>
+    );
+
+  it('long description: clamped to 2 lines with View more', () => {
+    mockClamped(true);
+    tableCard(
+      <ContextCard.Description
+        text={'Cleaned address dimension with one row per customer shipping address. '.repeat(
+          4
+        )}
+        viewMoreHref="/table/dim_address_clean"
+      />
+    );
+
+    expect(screen.getByTestId('context-card-description')).toHaveClass(
+      'tw:line-clamp-2'
+    );
+    expect(screen.getByTestId('context-card-view-more')).toBeInTheDocument();
+  });
+
+  it('no description: the section is removed, no placeholder', () => {
+    tableCard(<ContextCard.Description text={'  \n<p></p>\n'} />);
+
+    expect(screen.queryByTestId('context-card-description')).toBeNull();
+    expect(screen.queryByTestId('context-card-view-more')).toBeNull();
+  });
+
+  it('long title: one line, ellipsis, full name on hover', () => {
+    render(
+      <ContextCard family="data">
+        <ContextCard.Header
+          icon={Table}
+          title={'fact_customer_lifetime_value_'.repeat(3)}
+        />
+      </ContextCard>
+    );
+
+    expect(screen.getByTestId('context-card-title')).toHaveClass('tw:truncate');
+  });
+
+  it('deep path: first and last two segments with … between', () => {
+    render(
+      <ContextCard family="data">
+        <ContextCard.Header
+          icon={Table}
+          path={[
+            'snowflake_prod',
+            'ecommerce_db',
+            'shopify',
+            'dim_address_clean',
+            'address',
+          ]}
+          title="postal_code"
+        />
+      </ContextCard>
+    );
+    const path = screen.getByTestId('context-card-path');
+
+    expect(path).toHaveTextContent('snowflake_prod…dim_address_cleanaddress');
+    expect(path).not.toHaveTextContent('shopify');
+    expect(
+      screen.getByTestId('context-card-path-collapsed').closest('button')
+    ).not.toBeNull();
+  });
+
+  it('no owner: the owner row stays with a dash', () => {
+    tableCard(<ContextCard.Rows rows={[ownerRow(0)]} />);
+
+    expect(screen.getByTestId('context-card-row-owner')).toHaveTextContent('—');
+  });
+
+  it('many owners: three avatars then +N', () => {
+    tableCard(<ContextCard.Rows rows={[ownerRow(6)]} />);
+
+    expect(screen.getByTestId('context-card-row-owner')).toHaveTextContent(
+      '+3'
+    );
+  });
+
+  it('many tags: two chips then +N', () => {
+    tableCard(
+      <ContextCard.Rows
+        rows={[
+          ownerRow(1),
+          {
+            kind: 'chips',
+            id: 'tags',
+            label: 'Tags',
+            chips: chips([
+              'PII.Sensitive',
+              'Tier.Tier1',
+              'Customer',
+              'Finance',
+              'Marketing',
+            ]),
+          },
+        ]}
+      />
+    );
+
+    expect(screen.getByTestId('context-card-chips-more')).toHaveTextContent(
+      '+3'
+    );
+  });
+
+  it('long pill value: capped at 200 px with an ellipsis', () => {
+    tableCard(
+      <ContextCard.Pills
+        pills={[
+          {
+            label: 'Prefix',
+            value: 's3://company-lake-prod/raw/events/clickstream/2026/',
+          },
+        ]}
+      />
+    );
+
+    expect(screen.getByTestId('context-card-pill')).toHaveClass('tw:max-w-50');
+    expect(pillValue('Prefix')).toHaveClass('tw:truncate');
+  });
+
+  it('loading: payload facts show at once, slower facts show a skeleton', () => {
+    tableCard(
+      <ContextCard.Pills
+        pills={[
+          { label: 'Rows', value: 14200 },
+          { label: 'Tests', isLoading: true },
+          { label: 'Last run', isLoading: true },
+        ]}
+      />
+    );
+
+    expect(screen.getAllByTestId('context-card-pill')).toHaveLength(1);
+    expect(screen.getAllByTestId('context-card-pill-skeleton')).toHaveLength(2);
+    expect(screen.getByTestId('context-card-pills')).toHaveAttribute(
+      'aria-busy',
+      'true'
+    );
+  });
+
+  it('unavailable: a failed fact shows --, never 0, with the reason on hover', () => {
+    tableCard(
+      <ContextCard.Pills
+        pills={[
+          {
+            label: 'Rows',
+            value: 0,
+            unavailableReason: 'Profiler request failed',
+          },
+          {
+            label: 'Last profiled',
+            unavailableReason: 'Profiler request failed',
+          },
+        ]}
+      />
+    );
+
+    expect(pillValue('Rows')).toHaveTextContent('--');
+    expect(pillValue('Rows')).not.toHaveTextContent('0');
+    expect(pillValue('Last profiled')).toHaveTextContent('--');
+    expect(pillValue('Rows').closest('button')).not.toBeNull();
+  });
+
+  it('no access: name, type and path, then the no-access message', () => {
+    render(
+      <ContextCard family="service">
+        <ContextCard.Header
+          icon={Table}
+          path={['hr_db']}
+          title="payroll_2026"
+          typeLabel="Table"
+        />
+        <ContextCard.NoAccess />
+      </ContextCard>
+    );
+
+    expect(screen.getByText('payroll_2026')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Table' })).toBeInTheDocument();
+    expect(screen.getByText('hr_db')).toBeInTheDocument();
+    expect(screen.getByTestId('context-card-no-access')).toHaveTextContent(
+      'message.no-access-to-asset'
+    );
+  });
+
+  it('deleted: red Deleted status with its time', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    const time = new Date(NOW.getTime() - 3 * DAY);
+    render(
+      <ContextCard family="data">
+        <ContextCard.Status status="deleted" time={time} />
+        <ContextCard.Header icon={Table} title="legacy_orders_sync" />
+      </ContextCard>
+    );
+
+    expect(screen.getByText('label.deleted')).toHaveClass(
+      'tw:text-error-primary'
+    );
+    expect(screen.getByTestId('context-card-status-dot')).toHaveAttribute(
+      'data-status',
+      'deleted'
+    );
+    expect(
+      screen.getByText(formatStatusTime(time)?.text as string)
+    ).toBeInTheDocument();
+  });
+
+  it('minimal entity: only name, type and path', () => {
+    render(
+      <ContextCard family="service">
+        <ContextCard.Status label={undefined} status="gray" />
+        <ContextCard.Header
+          icon={Table}
+          path={['sample_data', 'ecommerce_db']}
+          title="scratch"
+        />
+        <ContextCard.Description text="" />
+        <ContextCard.Pills pills={[{ label: 'Rows', value: null }]} />
+        <ContextCard.Visual />
+        <ContextCard.Rows
+          rows={[
+            { kind: 'people', id: 'experts', label: 'Experts', people: [] },
+          ]}
+        />
+      </ContextCard>
+    );
+
+    expect(screen.getByText('scratch')).toBeInTheDocument();
+    expect(screen.queryByTestId('context-card-description')).toBeNull();
+    expect(screen.queryByTestId('context-card-pills')).toBeNull();
+    expect(screen.queryByTestId('context-card-visual')).toBeNull();
+    expect(screen.queryByTestId('context-card-rows')).toBeNull();
+  });
+
+  it('several results: the pager takes the status line and switches the face', () => {
+    const faces = ['zip_in_range', 'zip_format_valid'];
+    const Several = () => {
+      const [page, setPage] = useState(1);
+
+      return (
+        <ContextCard family="quality" tone="error">
+          <ContextCard.Pager
+            label="2 failing tests"
+            page={page}
+            total={faces.length}
+            onPageChange={setPage}
+          />
+          <ContextCard.Header icon={Table} title={faces[page - 1]} />
+        </ContextCard>
+      );
+    };
+    render(<Several />);
+
+    expect(screen.queryByTestId('context-card-status')).toBeNull();
+    expect(screen.getByText('zip_in_range')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('context-card-pager-next'));
+
+    expect(screen.getByText('zip_format_valid')).toBeInTheDocument();
+    expect(screen.getByTestId('context-card-pager-position')).toHaveTextContent(
+      '2 / 2'
+    );
+    expect(screen.getByTestId('context-card-pager-next')).toBeDisabled();
+  });
+});
