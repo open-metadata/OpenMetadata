@@ -15,6 +15,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.assertNoOpenApprovalTask;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.awaitDescription;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.awaitOpenApprovalTask;
@@ -30,8 +31,15 @@ import static org.openmetadata.it.tests.ChangeRequestITSupport.suspendWorkflow;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
+import org.flowable.common.engine.api.FlowableException;
+import org.flowable.engine.ManagementService;
+import org.flowable.engine.repository.ProcessDefinition;
+import org.flowable.job.api.Job;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -53,6 +61,8 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
 
 /**
  * A workflow that is suspended or soft-deleted stops starting new runs, but the runs it already
@@ -176,6 +186,153 @@ public class WorkflowSuspendOpenTasksIT {
     patchDescription(glossary.getId(), "edited after restore");
     awaitOpenApprovalTask(glossary.getFullyQualifiedName());
   }
+
+  // The REST trigger endpoint refuses a suspended workflow on its stored flag; the handler refuses
+  // it too, for a periodic trigger's per entity type process as for any other.
+  @Test
+  void aManualStartOfASuspendedWorkflowIsRefused(TestNamespace ns) {
+    Glossary glossary = gatedGlossary(ns);
+    WorkflowDefinition workflow = deploy(ns, glossary, List.of("Review"));
+    suspendWorkflow(workflow);
+
+    assertThrows(
+        FlowableException.class,
+        () -> WorkflowHandler.getInstance().triggerWorkflow(workflow.getName()));
+    assertThrows(
+        FlowableException.class,
+        () ->
+            WorkflowHandler.getInstance()
+                .triggerByKey(
+                    TriggerFactory.getTriggerWorkflowId(workflow.getName()),
+                    UUID.randomUUID().toString(),
+                    Map.of()));
+  }
+
+  // While suspended, the active trigger still receives the entity's events but starts nothing, so
+  // no run of the workflow is recorded for them.
+  @Test
+  void aSuspendedWorkflowRecordsNoRunForTheEventsItIgnores(TestNamespace ns) {
+    Glossary glossary = gatedGlossary(ns);
+    WorkflowDefinition workflow = deploy(ns, glossary, List.of("Review"));
+    approveCycle(glossary, APPROVED_EDIT);
+    suspendWorkflow(workflow);
+    int runs = recordedRuns(workflow);
+
+    patchDescription(glossary.getId(), "first edit while suspended");
+    patchDescription(glossary.getId(), "second edit while suspended");
+
+    Awaitility.await("no run recorded while " + workflow.getName() + " is suspended")
+        .during(Duration.ofSeconds(10))
+        .atMost(Duration.ofSeconds(20))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> recordedRuns(workflow) == runs);
+    assertNoOpenApprovalTask(glossary.getFullyQualifiedName());
+  }
+
+  // A periodic trigger keeps its timer while its workflow is suspended; a tick fetches nothing, so
+  // the main workflow never starts.
+  @Test
+  void aSuspendedPeriodicWorkflowStartsNothingWhenItsTimerFires(TestNamespace ns) {
+    String name =
+        "Wf" + ns.shortPrefix("suspendtick" + UUID.randomUUID().toString().substring(0, 6));
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.POST,
+            WORKFLOWS_PATH,
+            JsonUtils.readValue(DAILY_WORKFLOW.formatted(name), CreateWorkflowDefinition.class));
+    Awaitility.await("deployment of " + name)
+        .atMost(TIMEOUT)
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> !triggerTimers(name).isEmpty());
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT, "%s/name/%s/suspend".formatted(WORKFLOWS_PATH, name), null);
+    long mainRunsBefore = mainRuns(name);
+
+    for (Job timer : triggerTimers(name)) {
+      ManagementService management = WorkflowHandler.getInstance().getManagementService();
+      management.executeJob(management.moveTimerToExecutableJob(timer.getId()).getId());
+    }
+
+    Awaitility.await("no main run of " + name)
+        .during(Duration.ofSeconds(5))
+        .atMost(Duration.ofSeconds(15))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> mainRuns(name) == mainRunsBefore);
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.DELETE,
+            "%s/name/%s?hardDelete=true&recursive=true".formatted(WORKFLOWS_PATH, name),
+            null);
+  }
+
+  private static int recordedRuns(WorkflowDefinition workflow) {
+    String body =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/governance/workflowInstances?workflowDefinitionName=%s&startTs=0&endTs=%d&limit=500"
+                    .formatted(workflow.getName(), Long.MAX_VALUE),
+                null);
+    return JsonUtils.readTree(body).path("data").size();
+  }
+
+  private static List<Job> triggerTimers(String workflowName) {
+    Set<String> triggerDefinitionIds =
+        WorkflowHandler.getInstance()
+            .getRepositoryService()
+            .createProcessDefinitionQuery()
+            .processDefinitionKeyLike(TriggerFactory.getTriggerWorkflowId(workflowName) + "%")
+            .latestVersion()
+            .list()
+            .stream()
+            .map(ProcessDefinition::getId)
+            .collect(Collectors.toSet());
+    return WorkflowHandler.getInstance()
+        .getManagementService()
+        .createTimerJobQuery()
+        .list()
+        .stream()
+        .filter(job -> triggerDefinitionIds.contains(job.getProcessDefinitionId()))
+        .toList();
+  }
+
+  private static long mainRuns(String workflowName) {
+    return WorkflowHandler.getInstance()
+        .getRuntimeService()
+        .createProcessInstanceQuery()
+        .processDefinitionKey(workflowName)
+        .count();
+  }
+
+  private static final String DAILY_WORKFLOW =
+      """
+      {
+        "name": "%s",
+        "displayName": "Daily Workflow",
+        "description": "A daily periodic batch",
+        "trigger": {
+          "type": "periodicBatchEntity",
+          "config": {
+            "entityTypes": ["tag"],
+            "schedule": {"scheduleTimeline": "Daily"},
+            "batchSize": 10,
+            "filters": "{}"
+          },
+          "output": ["relatedEntity", "updatedBy"]
+        },
+        "nodes": [
+          {"name": "start", "displayName": "Start", "type": "startEvent", "subType": "startEvent"},
+          {"name": "end", "displayName": "End", "type": "endEvent", "subType": "endEvent"}
+        ],
+        "edges": [{"from": "start", "to": "end"}],
+        "config": {"storeStageStatus": false}
+      }
+      """;
 
   private static Glossary createGlossary(TestNamespace ns, String name) {
     CreateGlossary create =

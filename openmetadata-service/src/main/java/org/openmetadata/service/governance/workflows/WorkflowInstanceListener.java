@@ -8,12 +8,14 @@ import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 
 @Slf4j
 public class WorkflowInstanceListener implements JavaDelegate {
 
   private static final String STATUS_VARIABLE_KEY = "status";
+  private static final String SUSPENDED_START_VARIABLE = "startedWhileSuspended";
 
   @Override
   public void execute(DelegateExecution execution) {
@@ -33,14 +35,20 @@ public class WorkflowInstanceListener implements JavaDelegate {
               "[WORKFLOW_INSTANCE_START] Workflow: {}, ProcessInstance: {} - Creating workflow instance record",
               workflowName,
               processInstanceId);
-          addWorkflowInstance(execution, workflowInstanceRepository);
+          if (startsNoRun(workflowName)) {
+            execution.setVariable(SUSPENDED_START_VARIABLE, true);
+          } else {
+            addWorkflowInstance(execution, workflowInstanceRepository);
+          }
         }
         case "end" -> {
           LOG.debug(
               "[WORKFLOW_INSTANCE_END] Workflow: {}, ProcessInstance: {} - Updating workflow instance status",
               workflowName,
               processInstanceId);
-          updateWorkflowInstance(execution, workflowInstanceRepository);
+          if (!Boolean.TRUE.equals(execution.getVariable(SUSPENDED_START_VARIABLE))) {
+            updateWorkflowInstance(execution, workflowInstanceRepository);
+          }
         }
         default -> LOG.debug(
             "[WORKFLOW_INSTANCE_EVENT] Workflow: {}, ProcessInstance: {} - Unsupported event: {}",
@@ -87,6 +95,15 @@ public class WorkflowInstanceListener implements JavaDelegate {
         }
       }
     }
+  }
+
+  // The trigger stays active while its workflow is suspended, so an event or a timer still starts a
+  // trigger run; the run starts nothing and is not recorded as a run of the workflow
+  // (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
+  private static boolean startsNoRun(String triggerProcessKey) {
+    String mainWorkflow =
+        TriggerFactory.getMainWorkflowDefinitionNameFromTriggerProcess(triggerProcessKey);
+    return !mainWorkflow.equals(triggerProcessKey) && WorkflowHandler.stopsNewRuns(mainWorkflow);
   }
 
   private void updateBusinessKey(String processInstanceId) {

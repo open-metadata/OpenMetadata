@@ -112,4 +112,13 @@ public class TriggerFactory {
       String triggerWorkflowDefinitionName) {
     return triggerWorkflowDefinitionName.replaceFirst("Trigger$", "");
   }
+
+  /**
+   * The main workflow of a deployed trigger process, including a periodic trigger's per entity type
+   * process ({@code wfTrigger-table}); the key itself when it is not a trigger process.
+   */
+  public static String getMainWorkflowDefinitionNameFromTriggerProcess(String processKey) {
+    return getMainWorkflowDefinitionNameFromTrigger(
+        processKey.replaceFirst("Trigger-[^-]+$", "Trigger"));
+  }
 }

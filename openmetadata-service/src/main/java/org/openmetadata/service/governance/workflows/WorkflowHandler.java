@@ -10,7 +10,7 @@ import static org.openmetadata.service.governance.workflows.Workflow.REJECT_COND
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_ID_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_INSTANCE_EXECUTION_ID_VARIABLE;
 import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
-import static org.openmetadata.service.governance.workflows.elements.TriggerFactory.getMainWorkflowDefinitionNameFromTrigger;
+import static org.openmetadata.service.governance.workflows.elements.TriggerFactory.getMainWorkflowDefinitionNameFromTriggerProcess;
 import static org.openmetadata.service.governance.workflows.elements.TriggerFactory.getTriggerWorkflowId;
 
 import com.zaxxer.hikari.HikariDataSource;
@@ -961,7 +961,7 @@ public class WorkflowHandler {
           processDefinitionKey);
       // The trigger stays active while its workflow is suspended, so a manual start is refused
       // here, as Flowable refused it when the trigger itself was suspended.
-      String mainWorkflow = getMainWorkflowDefinitionNameFromTrigger(processDefinitionKey);
+      String mainWorkflow = getMainWorkflowDefinitionNameFromTriggerProcess(processDefinitionKey);
       if (!mainWorkflow.equals(processDefinitionKey) && isMainWorkflowSuspended(mainWorkflow)) {
         throw new FlowableException(
             "Cannot start process instance. Workflow %s is suspended".formatted(mainWorkflow));
@@ -2323,6 +2323,12 @@ public class WorkflowHandler {
    * older deployment left for an entity type the trigger is now deployed without is started.
    */
   public boolean triggerWorkflow(String workflowName) {
+    // The trigger stays active while its workflow is suspended, so a manual start is refused here
+    // as triggerByKey refuses it.
+    if (isMainWorkflowSuspended(workflowName)) {
+      throw new FlowableException(
+          "Cannot start process instance. Workflow %s is suspended".formatted(workflowName));
+    }
     RuntimeService runtimeService = processEngine.getRuntimeService();
     String baseProcessKey = getTriggerWorkflowId(workflowName);
     WorkflowDefinition workflowDefinition = getStoredWorkflowDefinition(workflowName);

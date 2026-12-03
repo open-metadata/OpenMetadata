@@ -140,8 +140,7 @@ public class FetchEntitiesImpl implements JavaDelegate {
   }
 
   private static String mainWorkflowName(String processKey) {
-    String triggerKey = processKey.contains("-") ? processKey.split("-")[0] : processKey;
-    return TriggerFactory.getMainWorkflowDefinitionNameFromTrigger(triggerKey);
+    return TriggerFactory.getMainWorkflowDefinitionNameFromTriggerProcess(processKey);
   }
 
   private String extractEntityTypeFromProcessKey(String processKey) {

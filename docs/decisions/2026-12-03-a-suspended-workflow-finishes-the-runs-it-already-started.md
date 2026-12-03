@@ -1,7 +1,7 @@
 # A suspended workflow finishes the runs it already started
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial)
+- **Revisions:** v1 2026-12-03 (initial); v2 2026-12-03 (no run recorded for a suspended trigger start, manual start refused)
 - **Deciders:** yan-3005
 - **Guard:** `WorkflowSuspendOpenTasksIT`
 - **Related:** ADR:2026-10-29-a-workflow-redeploy-deploys-before-it-drains, `WorkflowHandler.suspendWorkflow`, `FilterEntityImpl`, `FetchEntitiesImpl`,
@@ -25,7 +25,9 @@ workflow in this state.
    activity whose parent run or parent definition is suspended. While the main definition is
    suspended, the trigger's filter (and a periodic trigger's fetch) starts no new run; a run already
    open keeps going, so its tasks can be approved or rejected and the run finishes as the workflow
-   defines. Suspending or resuming also reactivates trigger definitions and runs an earlier server
+   defines. A trigger run that starts while the workflow is suspended starts nothing and is not
+   recorded as a run of the workflow, and a manual start (`triggerWorkflow`, `triggerByKey`) is
+   refused. Suspending or resuming also reactivates trigger definitions and runs an earlier server
    suspended.
 2. A soft delete suspends the workflow the same way and keeps its deployment, so its open runs can
    finish. Only a hard delete removes the deployment and its runs.
