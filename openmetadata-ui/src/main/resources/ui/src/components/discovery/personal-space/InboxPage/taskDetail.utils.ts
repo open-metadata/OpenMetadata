@@ -40,6 +40,12 @@ import { TierUpdatePayload } from '../../../../generated/type/tierUpdatePayload'
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getFeedChangeFieldLabel } from '../../../../utils/FeedUtilsPure';
 import Fqn from '../../../../utils/Fqn';
+import {
+  extractProposedChanges,
+  getProposedChangeText,
+  isRichTextProposedValue,
+  ProposedChange,
+} from '../../../../utils/ProposedChangesUtils';
 import { isTagsTaskType } from '../../../../utils/TaskActionUtils';
 import { parseTaskFieldPath } from '../../../../utils/TaskFieldPathUtils';
 import { getNormalizedTaskPayload } from '../../../../utils/TaskPayloadUtils';
@@ -611,6 +617,43 @@ const describeDomainUpdate = (
   };
 };
 
+// A text card shows one value a side, so a field with several reads as chips, each as its text.
+const toProposedActivityChange = ([field, { added, removed }]: [
+  string,
+  ProposedChange
+]): ActivityChange => {
+  const isText =
+    removed.length <= 1 &&
+    added.length <= 1 &&
+    [...removed, ...added].some((value) =>
+      isRichTextProposedValue(field, value)
+    );
+  const toValues = (values: string[]) =>
+    isText
+      ? values
+      : values.map((value) => getProposedChangeText(field, value));
+
+  return {
+    labelKey: 'label.field',
+    label: getFieldPathLabel(field),
+    before: toValues(removed),
+    after: toValues(added),
+    isText,
+  };
+};
+
+// An approval lists the edits it gates, one change per field, under its context.
+const describeApprovalRequest = (
+  task: Task,
+  t: Translate
+): Partial<TaskDetailDescriptor> => ({
+  rows: getCommonRows(task, t),
+  callout: descriptionCallout(task, t('label.context')),
+  proposedChanges: Object.entries(
+    extractProposedChanges(task.payload) ?? {}
+  ).map(toProposedActivityChange),
+});
+
 // The fields still missing and whether the stage's conditions hold, which the server rewrites as
 // they change; the fixed instruction sits where other types put their requester's context.
 const describeMetadataCompletion = (
@@ -685,6 +728,7 @@ const DESCRIBERS: Record<string, Describer> = {
   [TaskType.TierUpdate]: describeTierUpdate,
   [TaskType.DomainUpdate]: describeDomainUpdate,
   [TaskType.MetadataCompletion]: describeMetadataCompletion,
+  [TaskType.RequestApproval]: describeApprovalRequest,
 };
 
 /**

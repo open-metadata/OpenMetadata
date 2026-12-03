@@ -230,7 +230,7 @@ const SERVICES: ServiceConfig[] = [
   },
 ];
 
-const serviceConfigOf = (label: ServiceLabel) =>
+export const serviceConfigOf = (label: ServiceLabel) =>
   SERVICES.find((s) => s.label === label) as ServiceConfig;
 
 /**

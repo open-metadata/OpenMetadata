@@ -12,6 +12,7 @@
  */
 import { EXTENDED_TEST_TIMEOUT } from '../../constant/common';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { RolesClass } from '../../support/access-control/RolesClass';
 import { expect, test } from '../../support/fixtures/base';
@@ -42,6 +43,15 @@ const errorMessageValidation = {
   lastPolicyCannotBeRemoved: 'At least one policy is required in a role',
 };
 
+const ROLES_BROWSER = migratedTo.browser(
+  'src/test/browser/access-control/RolesSettings.browser.test.tsx'
+);
+// The server side of "the last policy cannot be removed" is an API rule.
+const ROLES_SPLIT = migratedTo.split(
+  'src/test/browser/access-control/RolesSettings.browser.test.tsx',
+  'RoleResourceIT#patch_removeLastPolicy_rejected'
+);
+
 // use the admin user to login
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
@@ -56,7 +66,7 @@ test.describe('Roles page tests', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     await expect(page.locator('[data-testid="add-role"]')).toBeVisible();
   });
 
-  test('Roles page should work properly', async ({ page }) => {
+  test('Roles page should work properly', ROLES_SPLIT, async ({ page }) => {
     // 8 sequential test.step blocks that each renavigate to the roles list
     // and paginate via getElementWithPagination (50-page loop, 30s loader
     // wait each). Under CI load the whole thing has been hitting the
@@ -528,60 +538,64 @@ test.describe('Roles page tests', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     });
   });
 
-  test('Delete role action from manage button options', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
+  test(
+    'Delete role action from manage button options',
+    ROLES_BROWSER,
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
 
-    const role = new RolesClass();
-    const policies = ['ApplicationBotPolicy'];
-    const roleLocator = page
-      .getByTestId('role-name')
-      .filter({ hasText: role.data.displayName })
-      .first();
+      const role = new RolesClass();
+      const policies = ['ApplicationBotPolicy'];
+      const roleLocator = page
+        .getByTestId('role-name')
+        .filter({ hasText: role.data.displayName })
+        .first();
 
-    await role.create(apiContext, policies);
+      await role.create(apiContext, policies);
 
-    await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.reload({ waitUntil: 'domcontentloaded' });
 
-    await waitForAllLoadersToDisappear(page);
-    await expect(page.locator('[data-testid="add-role"]')).toBeVisible();
+      await waitForAllLoadersToDisappear(page);
+      await expect(page.locator('[data-testid="add-role"]')).toBeVisible();
 
-    await getElementWithPagination(page, roleLocator);
+      await getElementWithPagination(page, roleLocator);
 
-    const manageButton = page
-      .getByTestId('role-details-container')
-      .getByTestId('manage-button');
-    await expect(manageButton).toBeVisible();
-    await manageButton.click();
+      const manageButton = page
+        .getByTestId('role-details-container')
+        .getByTestId('manage-button');
+      await expect(manageButton).toBeVisible();
+      await manageButton.click();
 
-    const deleteButton = page
-      .locator(
-        '[data-testid="delete-button"], [data-testid="delete-button-title"]'
-      )
-      .first();
-    await expect(deleteButton).toBeVisible();
-    await deleteButton.click();
+      const deleteButton = page
+        .locator(
+          '[data-testid="delete-button"], [data-testid="delete-button-title"]'
+        )
+        .first();
+      await expect(deleteButton).toBeVisible();
+      await deleteButton.click();
 
-    const confirmButton = page.locator('[data-testid="confirm-button"]');
-    await expect(confirmButton).toBeVisible();
-    await expect(confirmButton).toBeEnabled();
+      const confirmButton = page.locator('[data-testid="confirm-button"]');
+      await expect(confirmButton).toBeVisible();
+      await expect(confirmButton).toBeEnabled();
 
-    await Promise.all([
-      // Wait for API call to complete
-      waitForResponseWithStatus(
-        page,
-        (response) =>
-          response.request().method() === 'DELETE' &&
-          response.url().includes('/api/v1/roles'),
-        200
-      ),
-      confirmButton.click(),
-    ]);
+      await Promise.all([
+        // Wait for API call to complete
+        waitForResponseWithStatus(
+          page,
+          (response) =>
+            response.request().method() === 'DELETE' &&
+            response.url().includes('/api/v1/roles'),
+          200
+        ),
+        confirmButton.click(),
+      ]);
 
-    // Wait for UI to update and verify role is deleted
-    await waitForAllLoadersToDisappear(page);
-    await expect(roleLocator).not.toBeVisible();
+      // Wait for UI to update and verify role is deleted
+      await waitForAllLoadersToDisappear(page);
+      await expect(roleLocator).not.toBeVisible();
 
-    await role.delete(apiContext);
-    await afterAction();
-  });
+      await role.delete(apiContext);
+      await afterAction();
+    }
+  );
 });

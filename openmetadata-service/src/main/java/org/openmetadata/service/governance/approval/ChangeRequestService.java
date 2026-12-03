@@ -81,6 +81,16 @@ public final class ChangeRequestService {
 
   private ChangeRequestService() {}
 
+  /**
+   * The stored status values the asset-page indicator treats as "open" (Pending or Approved). The
+   * open set is owned by the service so the indicator cannot drift from it; an intercepted request
+   * is unique per asset and requester, so the set is bounded by the number of people holding an
+   * edit, never by the asset's history.
+   */
+  static List<String> openStatusValues() {
+    return OPEN_STATUS_VALUES;
+  }
+
   public static ChangeRequest submit(StagedChange staged) {
     EntityRepository<?> repository = Entity.getEntityRepository(staged.entityType());
     try {
