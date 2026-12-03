@@ -1432,7 +1432,8 @@ Review on 2026-12-03 decided these points.
 4. A term with nothing in scope reads with no `effectiveProperties`, not an empty list.
 
 Known limits, not fixed.
-- Change events, the activity feed and webhooks carry the full values.
+- Change events, the activity feed, alerts and the audit log carry the acting user's view of the
+  values. A reference that user may not view is absent from the event, though it stays stored.
 - Reference validation tells a caller whether an id names an entity.
 - A CSV import records no property change in the term's version.
 
