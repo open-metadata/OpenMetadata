@@ -591,8 +591,7 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
 
     // Fetch with roles field to verify
     User fetched = Users.get(user.getId().toString(), "roles");
-    assertNotNull(fetched.getRoles());
-    assertTrue(fetched.getRoles().size() >= 1);
+    assertEquals(List.of(roleId), fetched.getRoles().stream().map(EntityReference::getId).toList());
   }
 
   @Test
@@ -1406,8 +1405,9 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
 
     // Verify teams updated
     User verifyFetch = Users.get(updated.getId().toString(), "teams");
-    assertNotNull(verifyFetch.getTeams());
-    assertTrue(verifyFetch.getTeams().size() >= 1);
+    assertEquals(
+        List.of(teamRef.getId()),
+        verifyFetch.getTeams().stream().map(EntityReference::getId).toList());
   }
 
   @Test
@@ -1445,10 +1445,14 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
             .withEmail(email1) // Same email as user1
             .withDescription("Second user with duplicate email");
 
-    assertThrows(
-        Exception.class,
-        () -> createEntity(createRequest2),
-        "Creating user with duplicate email should fail");
+    // The UI shows its "already exists" message only for this 409 body.
+    OpenMetadataException conflict =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> createEntity(createRequest2),
+            "Creating user with duplicate email should fail");
+    assertEquals(409, conflict.getStatusCode());
+    assertTrue(conflict.getMessage().contains("already exists"), conflict.getMessage());
   }
 
   @Test
@@ -1506,8 +1510,12 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     deleteEntity(userId);
 
     // Verify deleted
-    assertThrows(
-        Exception.class, () -> getEntity(userId), "Deleted user should not be retrievable");
+    OpenMetadataException notFound =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> getEntity(userId),
+            "Deleted user should not be retrievable");
+    assertEquals(404, notFound.getStatusCode());
 
     // Get with include=deleted
     User deleted = getEntityIncludeDeleted(userId);
@@ -1884,10 +1892,12 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     hardDeleteEntity(userId);
 
     // Verify completely gone (even with include=deleted)
-    assertThrows(
-        Exception.class,
-        () -> getEntityIncludeDeleted(userId),
-        "Hard deleted user should not be retrievable");
+    OpenMetadataException notFound =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> getEntityIncludeDeleted(userId),
+            "Hard deleted user should not be retrievable");
+    assertEquals(404, notFound.getStatusCode());
   }
 
   @Test
