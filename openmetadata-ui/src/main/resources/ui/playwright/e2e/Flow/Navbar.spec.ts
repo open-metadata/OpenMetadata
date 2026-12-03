@@ -23,8 +23,9 @@ import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 // use the admin user to login
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
-const migrated = migratedTo.browser(
-  'src/test/browser/navbar/NavbarSearchScope.browser.test.tsx'
+const migrated = migratedTo.split(
+  'src/test/browser/navbar/NavbarSearchScope.browser.test.tsx',
+  'SearchResourceIT#testGlobalSearchScopesAreKnownIndexes'
 );
 
 for (const searchItem of navbarSearchItems) {
@@ -32,7 +33,7 @@ for (const searchItem of navbarSearchItems) {
 
   test(
     `Search Term - ${label}`,
-    { ...migrated, tag: [PLAYWRIGHT_BASIC_TEST_TAG_OBJ.tag, migrated.tag] },
+    { ...migrated, tag: [PLAYWRIGHT_BASIC_TEST_TAG_OBJ.tag, ...migrated.tag] },
     async ({ page }) => {
       await redirectToHomePage(page);
       // Typing while Explore is still loading lets its first render close the

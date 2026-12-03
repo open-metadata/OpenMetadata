@@ -20,35 +20,20 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { GlobalSearchBar } from '../../../components/GlobalSearchBar/GlobalSearchBar';
+import { SearchIndex } from '../../../enums/search.enum';
+import searchClassBase from '../../../utils/SearchClassBase';
 import { serveSearch } from '../fixtures/search';
 import { worker } from '../msw';
 import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 
-const SCOPES: [label: string, index: string][] = [
-  ['All', 'dataAsset'],
-  ['Database', 'database'],
-  ['Database Schema', 'databaseSchema'],
-  ['Table', 'table'],
-  ['Topic', 'topic'],
-  ['Dashboard', 'dashboard'],
-  ['Pipeline', 'pipeline'],
-  ['ML Model', 'mlmodel'],
-  ['Container', 'container'],
-  ['Stored Procedure', 'storedProcedure'],
-  ['Data Model', 'dashboardDataModel'],
-  ['Glossary', 'glossaryTerm'],
-  ['Tag', 'tag'],
-  ['Search Index', 'searchIndex'],
-  ['Data Product', 'dataProduct'],
-  ['API Endpoint', 'apiEndpoint'],
-  ['API Collection', 'apiCollection'],
-  ['Metric', 'metric'],
-  ['Directory', 'directory'],
-  ['File', 'file'],
-  ['Spreadsheet', 'spreadsheet'],
-  ['Worksheet', 'worksheet'],
-];
+// Every scope the picker offers; "All" (no value) searches every data asset.
+const SCOPES = searchClassBase
+  .getGlobalSearchOptions()
+  .map(({ label, value }): [string, string] => [
+    label,
+    value || SearchIndex.DATA_ASSET,
+  ]);
 
 describe('The navbar search scope', suiteTimeout(90_000), () => {
   test.each(SCOPES)('%s searches the %s index', async (label, index) => {
@@ -73,10 +58,10 @@ describe('The navbar search scope', suiteTimeout(90_000), () => {
 
     await expect
       .poll(() =>
-        queries.some(
-          (params) => params.get('index') === index && params.get('q') === 'dim'
-        )
+        queries
+          .filter((params) => params.get('q') === 'dim')
+          .map((params) => params.get('index'))
       )
-      .toBe(true);
+      .toContain(index);
   });
 });

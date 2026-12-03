@@ -26,7 +26,7 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { Page, PageType, Tab } from '../../../generated/system/ui/page';
-import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { useApplicationConfig } from '../../../hooks/useApplicationConfig';
 import i18next from '../../../utils/i18next/LocalUtil';
 import localUtilClassBase from '../../../utils/i18next/LocalUtilClassBase';
 import {
@@ -42,7 +42,7 @@ import { serveEmptyLists } from '../fixtures/hierarchy';
 import { ADMIN } from '../fixtures/personas';
 import { glossaryOf, serveGlossaryPage } from '../glossary/glossaryPage';
 import { EMPTY_LIST, worker } from '../msw';
-import { renderApp } from '../renderWithApp';
+import { renderApp, RenderAppOptions } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
   closeToasts,
@@ -353,6 +353,13 @@ const byLabel = (label: string) =>
   [...DATA_ASSETS, ...GOVERNANCE].find((type) => type.label === label) ??
   DATA_ASSETS[0];
 
+/** What AppRoot runs on start: loads the theme and system config into the store. */
+const ApplicationConfig = () => {
+  useApplicationConfig();
+
+  return null;
+};
+
 const tabCard = () => page.getByTestId('customize-tab-card');
 const editorTab = (id: string) => tabCard().getByTestId(`tab-${id}`);
 
@@ -365,7 +372,10 @@ const tabIds = () =>
  * Serves the persona and its document, then walks Customize UI > category >
  * type to the editor, as the admin does.
  */
-const openEditor = async ({ category, label }: Customized) => {
+const openEditor = async (
+  { category, label }: Customized,
+  options?: RenderAppOptions
+) => {
   const store = serveDocStore();
   worker.use(
     // The editor previews each widget on placeholder data; column widgets
@@ -376,8 +386,8 @@ const openEditor = async ({ category, label }: Customized) => {
     ),
     http.get('/api/v1/glossaryTerms', () => HttpResponse.json(EMPTY_LIST))
   );
-  const options = await openCustomizeUI(category);
-  await userEvent.click(options.getByText(label, { exact: true }));
+  const picker = await openCustomizeUI(category, options);
+  await userEvent.click(picker.getByText(label, { exact: true }));
 
   await expect.element(tabCard(), { timeout: scaled(60_000) }).toBeVisible();
 
@@ -502,6 +512,16 @@ describe('A persona’s customized details page', suiteTimeout(150_000), () => {
 
       await switchToPersonaUser();
       await type.open();
+
+      // The page opens on its first tab as saved: its other widgets, without
+      // the Description widget the admin removed.
+      await expect
+        .element(page.getByTestId('KnowledgePanel.Tags'))
+        .toBeVisible();
+      await expect
+        .element(page.getByTestId('asset-description-container'))
+        .not.toBeInTheDocument();
+
       await expectCustomTabWithDescription();
 
       await expect
@@ -619,14 +639,35 @@ describe('A persona’s customized details page', suiteTimeout(150_000), () => {
     await expect.element(placeholder).toBeVisible();
   });
 
-  test('the Knowledge Graph tab appears when RDF turns out enabled after the editor mounted', async () => {
-    await openEditor(byLabel('Table'));
+  test('the Knowledge Graph tab appears when the RDF config answers after the editor mounted', async () => {
+    // Hold `/system/config/rdf` until the editor is up: the editor computes
+    // its tabs while RDF still reads as disabled.
+    let release = () => undefined as void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const rdfRequests: string[] = [];
+    worker.use(
+      http.get('/api/v1/system/config/rdf', async ({ request }) => {
+        rdfRequests.push(request.url);
+        await released;
 
+        return HttpResponse.json({ basePath: '/', rdfEnabled: true });
+      })
+    );
+    await openEditor(byLabel('Table'), {
+      wrap: (app) => (
+        <>
+          <ApplicationConfig />
+          {app}
+        </>
+      ),
+    });
+
+    expect(rdfRequests).toHaveLength(1);
     expect(tabIds()).not.toContain('knowledge_graph');
 
-    // AppRoot sets this once `/system/config/rdf` answers, which can land
-    // after the editor has computed its tabs.
-    useApplicationStore.getState().setRdfEnabled(true);
+    release();
 
     await expect.element(editorTab('knowledge_graph')).toBeVisible();
   });

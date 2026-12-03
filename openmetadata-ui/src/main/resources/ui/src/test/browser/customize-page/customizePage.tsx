@@ -29,28 +29,39 @@ import { worker } from '../msw';
 import { renderApp, RenderAppOptions } from '../renderWithApp';
 import { scaled } from '../timeouts';
 
-export const PERSONA: Persona = {
-  id: uid('9e450a00', 1),
-  name: 'pw_persona',
-  fullyQualifiedName: 'pw_persona',
-  displayName: 'PW Persona',
+const persona = (i: number, name: string, displayName: string): Persona => ({
+  id: uid('9e450a00', i),
+  name,
+  fullyQualifiedName: name,
+  displayName,
   description: '',
   users: [],
-};
+});
 
-const PERSONA_REF = {
-  id: PERSONA.id,
+export const PERSONA = persona(1, 'pw_persona', 'PW Persona');
+/** A second persona the user holds but does not default to. */
+export const NAVIGATION_PERSONA = persona(
+  2,
+  'pw_navigation_persona',
+  'PW Navigation Persona'
+);
+
+const ref = (p: Persona) => ({
+  id: p.id,
   type: 'persona',
-  name: PERSONA.name,
-  fullyQualifiedName: PERSONA.fullyQualifiedName,
-  displayName: PERSONA.displayName,
-};
+  name: p.name,
+  fullyQualifiedName: p.fullyQualifiedName,
+  displayName: p.displayName,
+});
 
-/** An admin whose default persona is `PERSONA`, as the spec's user is. */
+/**
+ * An admin on `PERSONA` (its default) and `NAVIGATION_PERSONA`, as the spec's
+ * user is.
+ */
 export const PERSONA_USER: User = {
   ...ADMIN_USER,
-  personas: [PERSONA_REF],
-  defaultPersona: PERSONA_REF,
+  personas: [ref(PERSONA), ref(NAVIGATION_PERSONA)],
+  defaultPersona: ref(PERSONA),
 };
 
 export interface DocStore {
@@ -60,52 +71,58 @@ export interface DocStore {
   creates: CreateDocument[];
   /** Each JSON-patch body the page sent to the stored document. */
   patches: Operation[][];
+  /** How many times a page asked for the document. */
+  reads: number;
 }
 
 /**
- * The persona by name, and its UI customization as DocStoreResource keeps
- * it: `persona.<fqn>` is a 404 until the page creates it; then GET returns
- * it and PATCH applies the JSON patch.
+ * `p` by name, and its UI customization as DocStoreResource keeps it:
+ * `persona.<fqn>` is a 404 until the page creates it; then GET returns it and
+ * PATCH applies the JSON patch. Requests for another persona fall through, so
+ * each persona can be served on its own.
  */
-export const serveDocStore = (): DocStore => {
+export const serveDocStore = (p: Persona = PERSONA): DocStore => {
   let stored: Document | undefined;
   const store: DocStore = {
     current: () => stored,
     creates: [],
     patches: [],
+    reads: 0,
   };
-  const fqn = `persona.${PERSONA.fullyQualifiedName}`;
+  const fqn = `persona.${p.fullyQualifiedName}`;
+  const id = p.id.replace(/^9e450a00/, 'd0c50000');
 
   worker.use(
     http.get('/api/v1/personas/name/:fqn', ({ params }) =>
-      params.fqn === PERSONA.fullyQualifiedName
-        ? HttpResponse.json(PERSONA)
-        : HttpResponse.json({ code: 404 }, { status: 404 })
+      params.fqn === p.fullyQualifiedName ? HttpResponse.json(p) : undefined
     ),
-    http.get('/api/v1/docStore/name/:fqn', ({ params }) =>
-      params.fqn === fqn && stored
+    http.get('/api/v1/docStore/name/:fqn', ({ params }) => {
+      if (params.fqn !== fqn) {
+        return undefined;
+      }
+      store.reads++;
+
+      return stored
         ? HttpResponse.json(stored)
         : HttpResponse.json(
-            {
-              code: 404,
-              message: `document instance for ${params.fqn} not found`,
-            },
+            { code: 404, message: `document instance for ${fqn} not found` },
             { status: 404 }
-          )
-    ),
+          );
+    }),
     http.post('/api/v1/docStore', async ({ request }) => {
-      const body = (await request.json()) as CreateDocument;
+      const body = (await request.clone().json()) as CreateDocument;
+      if (body.fullyQualifiedName !== fqn) {
+        return undefined;
+      }
       store.creates.push(body);
-      stored = {
-        ...body,
-        id: uid('d0c50000', 1),
-        version: 0.1,
-        domains: [],
-      } as Document;
+      stored = { ...body, id, version: 0.1, domains: [] } as Document;
 
       return HttpResponse.json(stored, { status: 201 });
     }),
-    http.patch('/api/v1/docStore/:id', async ({ request }) => {
+    http.patch('/api/v1/docStore/:id', async ({ params, request }) => {
+      if (params.id !== id) {
+        return undefined;
+      }
       const ops = (await request.json()) as Operation[];
       store.patches.push(ops);
       stored = applyPatch(deepClone(stored), ops).newDocument;
@@ -142,21 +159,29 @@ export const closeToasts = () =>
   toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
 
 /** Opens the persona's Customize UI tab at `category` (e.g. `Data Assets`). */
-export const openCustomizeUI = async (category?: string) => {
-  await renderWithToasts(`/settings/persona/${PERSONA.name}#customize-ui`);
-  const options = page.getByTestId('customize-ui-options');
+export const openCustomizeUI = async (
+  category?: string,
+  renderOptions?: RenderAppOptions,
+  p: Persona = PERSONA
+) => {
+  await renderWithToasts(
+    `/settings/persona/${p.name}#customize-ui`,
+    undefined,
+    renderOptions
+  );
+  const picker = page.getByTestId('customize-ui-options');
 
   await expect
-    .element(options.getByText('Navigation', { exact: true }), {
+    .element(picker.getByText('Navigation', { exact: true }), {
       timeout: scaled(60_000),
     })
     .toBeVisible();
 
   if (category) {
-    await userEvent.click(options.getByText(category, { exact: true }));
+    await userEvent.click(picker.getByText(category, { exact: true }));
   }
 
-  return options;
+  return picker;
 };
 
 /**

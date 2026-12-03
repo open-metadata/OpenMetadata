@@ -19,18 +19,24 @@
  * network is mocked, and the persona's document is kept in memory the way
  * DocStoreResource keeps it.
  */
+import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import AppSidebar from '../../../components/AppSidebar/AppSidebar.component';
+import NavBar from '../../../components/NavBar/NavBar';
+import { Persona } from '../../../generated/entity/teams/persona';
 import { NavigationItem } from '../../../generated/system/ui/uiCustomization';
+import { clearPersonaSession } from '../../../utils/PersonaSessionUtils';
 // Registers the `getByCSS` locator.
 import '../entity-matrix/entityMatrix';
+import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
   closeToasts,
   DocStore,
+  NAVIGATION_PERSONA,
   openCustomizeUI,
   PERSONA,
   PERSONA_USER,
@@ -77,8 +83,8 @@ const NAV_ITEMS = [
 const navRow = (name: string) =>
   page.getByTestId('page-layout-v1').getByRole('row', { name, exact: true });
 
-const openNavigationEditor = async () => {
-  await renderWithToasts(`/customize-page/${PERSONA.name}/navigation`);
+const openNavigationEditor = async (p: Persona = PERSONA) => {
+  await renderWithToasts(`/customize-page/${p.name}/navigation`);
 
   await expect
     .element(navRow('Explore'), { timeout: scaled(60_000) })
@@ -105,26 +111,65 @@ const hiddenIds = (store: DocStore) => {
   return walk(store.current()?.data.navigation);
 };
 
-/** The sidebar a user on the persona gets, once its document has loaded. */
-const openSidebarAsPersonaUser = async () => {
+const sidebarItem = (id: string) => page.getByTestId(`app-bar-item-${id}`);
+
+/**
+ * Signs in as the user, who lands on its default persona (no navigation saved,
+ * so every item shows), and switches to `NAVIGATION_PERSONA` from the profile
+ * menu, as the spec's second browser does. Waits until that persona's
+ * document has been read and the sidebar has settled on it.
+ */
+const switchPersonaFromProfileMenu = async (store: DocStore) => {
   await switchToPersonaUser();
-  await renderApp('/my-data', PERSONA_USER, { router: <AppSidebar /> });
+  worker.use(
+    // What the navbar reads on start: no natural-language search, the
+    // server version, the signed-in user with its personas, and no domains.
+    http.get('/api/v1/system/search/nlq', () => HttpResponse.json(false)),
+    http.get('/api/v1/system/version', () =>
+      HttpResponse.json({ version: '1.12.0' })
+    ),
+    http.get('/api/v1/users/name/:name', () => HttpResponse.json(PERSONA_USER)),
+    http.get('/api/v1/domains/hierarchy', () => HttpResponse.json(EMPTY_LIST))
+  );
+  await renderApp('/my-data', PERSONA_USER, {
+    router: (
+      <>
+        <NavBar />
+        <AppSidebar />
+      </>
+    ),
+  });
 
   await expect
-    .element(page.getByTestId('app-bar-item-my-data'), {
-      timeout: scaled(60_000),
-    })
+    .element(sidebarItem('my-data'), { timeout: scaled(60_000) })
     .toBeVisible();
 
-  // The persona's document lands after the first paint; hidden items leave
-  // the DOM only then.
+  await networkIdle();
+  const reads = store.reads;
+
+  for (const id of ['explore', 'metrics', 'glossary', 'incident-manager']) {
+    await expect.element(sidebarItem(id)).toBeInTheDocument();
+  }
+
+  await userEvent.click(page.getByTestId('dropdown-profile'));
+  await userEvent.click(
+    page.getByRole('menuitem', { name: NAVIGATION_PERSONA.displayName })
+  );
+
+  await expect
+    .element(page.getByTestId('default-persona'))
+    .toHaveTextContent(NAVIGATION_PERSONA.displayName ?? '');
+  await expect.poll(() => store.reads).toBeGreaterThan(reads);
+
   await networkIdle();
 };
 
-const sidebarItem = (id: string) => page.getByTestId(`app-bar-item-${id}`);
-
 describe('The persona Customize UI tab', suiteTimeout(150_000), () => {
-  afterEach(closeToasts);
+  afterEach(() => {
+    closeToasts();
+    // The profile menu keeps the picked persona for the browser session.
+    clearPersonaSession();
+  });
 
   test('offers navigation, the home page, governance and data assets', async () => {
     serveDocStore();
@@ -166,9 +211,10 @@ describe('The persona Customize UI tab', suiteTimeout(150_000), () => {
     }
   });
 
-  test('items hidden in the persona’s navigation leave its users’ sidebar', async () => {
-    const store = serveDocStore();
-    await openNavigationEditor();
+  test('a user who switches to a persona from the profile menu gets its navigation', async () => {
+    serveDocStore();
+    const store = serveDocStore(NAVIGATION_PERSONA);
+    await openNavigationEditor(NAVIGATION_PERSONA);
     await toggleNavItem('Explore', false);
     await toggleNavItem('Metrics', false);
     await saveLayout('created');
@@ -176,7 +222,7 @@ describe('The persona Customize UI tab', suiteTimeout(150_000), () => {
     expect(store.creates).toHaveLength(1);
     expect(hiddenIds(store)).toEqual(['/explore', '/metrics']);
 
-    await openSidebarAsPersonaUser();
+    await switchPersonaFromProfileMenu(store);
 
     await expect.element(sidebarItem('explore')).not.toBeInTheDocument();
     await expect.element(sidebarItem('metrics')).not.toBeInTheDocument();
@@ -186,7 +232,7 @@ describe('The persona Customize UI tab', suiteTimeout(150_000), () => {
 
     // Back in the editor, show both again and hide two others: an update.
     await switchToPersonaUser();
-    await openNavigationEditor();
+    await openNavigationEditor(NAVIGATION_PERSONA);
 
     await expect
       .element(navRow('Explore').getByRole('switch'))
@@ -201,7 +247,7 @@ describe('The persona Customize UI tab', suiteTimeout(150_000), () => {
     expect(store.patches).toHaveLength(1);
     expect(hiddenIds(store)).toEqual(['/incident-manager', '/glossary']);
 
-    await openSidebarAsPersonaUser();
+    await switchPersonaFromProfileMenu(store);
 
     await expect.element(sidebarItem('glossary')).not.toBeInTheDocument();
     await expect

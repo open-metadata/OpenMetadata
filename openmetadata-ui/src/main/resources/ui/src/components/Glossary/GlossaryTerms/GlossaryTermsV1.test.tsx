@@ -288,16 +288,18 @@ describe('Test Glossary-term component', () => {
 
   it('searches for the term’s assets only while its page is open', () => {
     jest.useFakeTimers();
-    (searchQuery as jest.Mock).mockClear();
-    // One page left before the asset search fires, one that stays.
-    render(<GlossaryTerms {...mockProps} />).unmount();
-    render(<GlossaryTerms {...mockProps} />);
+    try {
+      (searchQuery as jest.Mock).mockClear();
+      // One page left before the asset search fires, one that stays.
+      render(<GlossaryTerms {...mockProps} />).unmount();
+      render(<GlossaryTerms {...mockProps} />);
 
-    jest.advanceTimersByTime(500);
+      jest.advanceTimersByTime(500);
 
-    expect(searchQuery).toHaveBeenCalledTimes(1);
-
-    jest.useRealTimers();
+      expect(searchQuery).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 
