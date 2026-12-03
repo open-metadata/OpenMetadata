@@ -123,7 +123,9 @@ describe(
       );
     });
 
-    test('deleting a searched user keeps the search and removes the row', async () => {
+    // The Playwright helpers (permanentDeleteUser, softDeleteUser) wait on
+    // this list refetch after acting on a searched user.
+    test('deleting a searched user clears the search and refetches the list', async () => {
       const other = person(3, {
         name: 'other',
         fullyQualifiedName: 'other',
@@ -138,25 +140,19 @@ describe(
         .element(page.getByTestId(other.name))
         .not.toBeInTheDocument();
 
-      const searched = server.searchCalls.length;
+      const listed = server.listCalls.length;
       await deleteAlice('soft-delete');
 
-      await expect
-        .poll(() => server.searchCalls.length)
-        .toBeGreaterThan(searched);
+      await expect.poll(() => server.listCalls.length).toBeGreaterThan(listed);
+      await expect.element(page.getByTestId('searchbar')).toHaveValue('');
+      await expect.element(page.getByTestId(other.name)).toBeVisible();
       await expect
         .element(page.getByTestId(ALICE.name))
         .not.toBeInTheDocument();
-      await expect.element(page.getByTestId(BOB.name)).toBeVisible();
-      await expect
-        .element(page.getByTestId('searchbar'))
-        .toHaveValue('pw_user');
-      await expect
-        .element(page.getByTestId(other.name))
-        .not.toBeInTheDocument();
+      expect(server.listCalls.at(-1)?.searchParams.get('after')).toBeNull();
     });
 
-    test('deleting the only user on a later page goes back to the first page', async () => {
+    test('emptying a later page refetches it, then goes back to the first page', async () => {
       const users = Array.from({ length: 16 }, (_, i) => person(i + 1));
       const last = users[15];
       const server = await mountList(users);
@@ -164,14 +160,28 @@ describe(
 
       await expect.element(page.getByTestId(last.name)).toBeVisible();
 
+      const pageTwo = server.listCalls.at(-1)?.searchParams.get('after');
+      const listed = server.listCalls.length;
+
+      expect(pageTwo).toBeTruthy();
+
       await userEvent.click(page.getByTestId(`delete-user-btn-${last.name}`));
+
+      await expect.element(page.getByTestId('delete-modal')).toBeVisible();
+
       await userEvent.click(page.getByTestId('soft-delete'));
       await userEvent.click(page.getByTestId('confirm-button'));
 
-      // The refetched second page is empty, so the page returns to the first.
+      // The page on screen is refetched first (same cursor), comes back empty,
+      // and only then does the list go back to the first page.
       await expect.element(page.getByTestId(users[0].name)).toBeVisible();
-      await expect.element(page.getByTestId(last.name)).not.toBeInTheDocument();
-      expect(server.listCalls.at(-1)?.searchParams.get('after')).toBeNull();
+
+      expect(
+        server.listCalls
+          .slice(listed)
+          .map((url) => url.searchParams.get('after'))
+      ).toEqual([pageTwo, null]);
+      expect(page.getByTestId(last.name).query()).toBeNull();
     });
   }
 );
