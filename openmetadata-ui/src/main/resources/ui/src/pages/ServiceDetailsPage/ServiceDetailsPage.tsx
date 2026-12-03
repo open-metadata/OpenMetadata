@@ -56,6 +56,7 @@ import ServiceSectionCard from '../../components/Settings/Services/ServiceSectio
 import {
   INITIAL_PAGING_VALUE,
   INITIAL_TABLE_FILTERS,
+  LEGACY_INGESTIONS_TAB,
   pagingObject,
 } from '../../constants/constants';
 import { SERVICE_INSIGHTS_WORKFLOW_DEFINITION_NAME } from '../../constants/ServiceInsightsTab.constants';
@@ -252,6 +253,20 @@ const ServiceDetailsPage: FunctionComponent = () => {
       fetchHostIp();
     }
   }, [isAirflowAvailable]);
+
+  useEffect(() => {
+    if (tab === LEGACY_INGESTIONS_TAB) {
+      navigate(
+        getServiceDetailsPath(
+          decodedServiceFQN,
+          serviceCategory,
+          EntityTabs.AGENTS,
+          ServiceAgentSubTabs.METADATA
+        ),
+        { replace: true }
+      );
+    }
+  }, [tab, decodedServiceFQN, serviceCategory]);
 
   const USERId = currentUser?.id ?? '';
   const {
@@ -543,7 +558,11 @@ const ServiceDetailsPage: FunctionComponent = () => {
     ]
   );
 
+  const currentServiceFqnRef = useRef(serviceDetails.fullyQualifiedName);
+  currentServiceFqnRef.current = serviceDetails.fullyQualifiedName;
+
   const fetchWorkflowInstanceStates = useCallback(async () => {
+    const serviceFqn = serviceDetails.fullyQualifiedName;
     try {
       setIsWorkflowStatusLoading(true);
       const startTs = getDayAgoStartGMTinMillis(6);
@@ -553,11 +572,12 @@ const ServiceDetailsPage: FunctionComponent = () => {
         startTs,
         endTs,
         workflowDefinitionName: SERVICE_INSIGHTS_WORKFLOW_DEFINITION_NAME,
-        entityLink: getEntityFeedLink(
-          entityType,
-          serviceDetails.fullyQualifiedName
-        ),
+        entityLink: getEntityFeedLink(entityType, serviceFqn),
       });
+
+      if (currentServiceFqnRef.current !== serviceFqn) {
+        return;
+      }
 
       const workflowInstanceId = workflowInstances.data[0]?.id;
 
@@ -570,15 +590,25 @@ const ServiceDetailsPage: FunctionComponent = () => {
             endTs,
           }
         );
+        if (currentServiceFqnRef.current !== serviceFqn) {
+          return;
+        }
         setWorkflowStatesData({
           mainInstanceState: workflowInstances.data[0],
           subInstanceStates: workflowInstanceStates.data,
         });
+      } else {
+        setWorkflowStatesData(undefined);
       }
     } catch (error) {
-      showErrorToast(error as AxiosError);
+      if (currentServiceFqnRef.current === serviceFqn) {
+        setWorkflowStatesData(undefined);
+        showErrorToast(error as AxiosError);
+      }
     } finally {
-      setIsWorkflowStatusLoading(false);
+      if (currentServiceFqnRef.current === serviceFqn) {
+        setIsWorkflowStatusLoading(false);
+      }
     }
   }, [serviceDetails.fullyQualifiedName, serviceCategory]);
 
@@ -2168,7 +2198,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
             <DataAssetsHeader
               isRecursiveDelete
               afterDeleteAction={afterDeleteAction}
-              afterDomainUpdateAction={afterDomainUpdateAction}
+              afterEntityUpdateAction={afterDomainUpdateAction}
               afterTriggerAction={afterAutoPilotAppTrigger}
               dataAsset={serviceDetails}
               disableRunAgentsButton={disableRunAgentsButton}

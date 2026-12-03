@@ -17,7 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { EntityType } from '../../../../../enums/entity.enum';
 import { AssetType } from '../../../../../generated/attachments/asset';
 import { uploadAsset } from '../../../../../rest/assetAPI';
-import { getAcceptedFileTypes } from '../../../../../utils/BlockEditorUtils';
+import { getAcceptedFileTypes } from '../../../../../utils/BlockEditorFileUtils';
 import EntityLink from '../../../../../utils/EntityLink';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
 import { useEntityAttachment } from '../../../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
