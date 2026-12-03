@@ -1,7 +1,7 @@
 # A patch is authorized at every location it touches
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-03 (initial)
+- **Revisions:** v1 2026-11-03 (initial) · v2 2026-12-03 (a field its repository authorizes by change carries no operation here)
 - **Deciders:** Mohit Yadav
 - **Guard:** `JsonPatchUtilsTest`, `JsonUtilsTest.testTagLabelAppliedAtObjectOrArrayIsRefused`,
   `PatchAuthorizationIT`
@@ -36,8 +36,22 @@ counts only where the entity's type declares that field, and labels are compared
 - A caller who reads stored secrets masked cannot copy or move a value out of a service's
   `connection` or an ingestion pipeline's `sourceConfig` (400).
 - A date field accepts only a scalar value; an object or array is refused.
+- A field registered with `ResourceRegistry.authorizeFieldByChange` carries no operation here: one
+  location of it can need different operations, so its repository authorizes what the patch
+  changes in it (ADR:2026-11-12-glossary-terms-declare-their-own-properties-and-values). The other
+  location of a `copy` or `move` that reads or writes such a field keeps its operation. Labels are
+  compared without those fields, their edits and the change descriptions. A patch that touches
+  labels and also reads a value out of such a field into another location needs every label
+  operation, because that value could become any label.
 
 ## Consequences
 Clients that send `move` or `copy` keep working when the caller may write both locations. The
 server's own diffs (`JsonDiff`) emit only add, remove and replace. A configuration object that
 needs a narrower operation than EditAll below a map has to declare that field in its schema.
+
+## Amendment
+
+v2, 2026-12-03. A field can now be registered as authorized by change. Glossary and glossary term
+properties are: one location of `propertyDefinitions` adds, edits or deletes a definition, and
+each needs its own operation, which only the difference between the stored and the patched entity
+tells apart. v1 gave every location an operation.

@@ -13,7 +13,6 @@
 
 package org.openmetadata.service.resources.glossary;
 
-import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 import static org.openmetadata.service.Entity.GLOSSARY;
@@ -57,11 +56,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
-import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
 import org.openmetadata.schema.api.ValidateGlossaryTagsRequest;
@@ -89,7 +88,6 @@ import org.openmetadata.schema.type.RelationshipTypeUsage;
 import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.schema.type.csv.CsvImportResult;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
@@ -97,6 +95,7 @@ import org.openmetadata.service.ResourceRegistry;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
+import org.openmetadata.service.glossary.GlossaryTermPropertyVisibility;
 import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GlossaryRepository;
@@ -142,6 +141,7 @@ import org.openmetadata.service.util.WebsocketNotificationHandler;
 public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryTermRepository> {
   private final GlossaryTermMapper mapper = new GlossaryTermMapper();
   private final GlossaryMapper glossaryMapper = new GlossaryMapper();
+  private final GlossaryTermPropertyVisibility propertyVisibility;
   public static final String COLLECTION_PATH = "/v1/glossaryTerms/";
   static final String FIELDS =
       "children,relatedTerms,reviewers,owners,tags,usageCount,domains,extension,childrenCount,"
@@ -166,8 +166,9 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
 
   public GlossaryTermResource(Authorizer authorizer, Limits limits) {
     super(Entity.GLOSSARY_TERM, authorizer, limits);
-    // Without the mapping a patch of the values would fall back to EditAll. The definitions have no
-    // fixed operation: patchOperationContext reads them off the difference the patch makes.
+    propertyVisibility = new GlossaryTermPropertyVisibility(repository, authorizer);
+    // The operation of a task that edits the values. A patch does not read this mapping: the
+    // repository authorizes the properties by what the patch changes in them.
     ResourceRegistry.mapEntityFieldOperation(
         Entity.GLOSSARY_TERM, "propertyValues", MetadataOperation.EDIT_PROPERTY_VALUES);
   }
@@ -183,20 +184,6 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
         MetadataOperation.EDIT_PROPERTY,
         MetadataOperation.DELETE_PROPERTY,
         MetadataOperation.EDIT_PROPERTY_VALUES);
-  }
-
-  @Override
-  protected OperationContext patchOperationContext(
-      JsonPatch patch, ResourceContextInterface resourceContext) {
-    return GlossaryPropertyPatchOperations.contextFor(
-        entityType,
-        patch,
-        resourceContext,
-        GlossaryTerm.class,
-        id ->
-            repository.get(
-                null, id, repository.getFields("propertyDefinitions"), Include.NON_DELETED, false),
-        GlossaryTerm::getPropertyDefinitions);
   }
 
   /**
@@ -253,96 +240,29 @@ public class GlossaryTermResource extends EntityResource<GlossaryTerm, GlossaryT
     }
   }
 
+  // The change descriptions come with every read, whatever fields it asks for.
   @Override
   protected void retainViewableValues(
       SecurityContext securityContext, Fields fields, List<GlossaryTerm> terms) {
-    boolean values = fields.contains("propertyValues");
-    if (isAdmin(securityContext) || !(values || fields.contains("effectiveProperties"))) {
-      return;
-    }
-    Map<UUID, List<EntityReference>> held =
-        values
-            ? repository.getHeldReferences(
-                terms.stream()
-                    .filter(term -> !nullOrEmpty(term.getPropertyValues()))
-                    .map(GlossaryTerm::getId)
-                    .toList())
-            : Map.of();
-    List<EntityReference> references = new ArrayList<>();
-    for (GlossaryTerm term : terms) {
-      references.addAll(held.getOrDefault(term.getId(), List.of()));
-      references.addAll(effectiveReferencesOf(term));
-    }
-    Set<UUID> hidden = hiddenValueIds(securityContext, references);
-    terms.forEach(term -> GlossaryTermPropertyViews.removeHidden(term, hidden));
+    propertyVisibility.retainViewable(securityContext, terms);
   }
 
   @Override
   protected GlossaryTerm viewableValues(SecurityContext securityContext, GlossaryTerm term) {
-    if (isAdmin(securityContext)) {
-      return term;
-    }
-    List<EntityReference> references = new ArrayList<>(effectiveReferencesOf(term));
-    if (!nullOrEmpty(term.getPropertyValues())) {
-      references.addAll(repository.getHeldReferences(term.getId()));
-    }
-    Set<UUID> hidden = hiddenValueIds(securityContext, references);
-    if (hidden.isEmpty()) {
-      return term;
-    }
-    GlossaryTerm viewable = JsonUtils.deepCopy(term, GlossaryTerm.class);
-    GlossaryTermPropertyViews.removeHidden(viewable, hidden);
-    return viewable;
+    return propertyVisibility.viewableCopy(securityContext, term);
   }
 
   @Override
   protected void keepHiddenValues(
       SecurityContext securityContext, GlossaryTerm sent, GlossaryTerm stored) {
-    if (sent.getPropertyValues() == null || isAdmin(securityContext)) {
-      return;
-    }
-    GlossaryTerm current =
-        repository.get(
-            null, stored.getId(), repository.getFields("propertyValues"), Include.ALL, false);
-    Set<UUID> hidden =
-        hiddenValueIds(securityContext, repository.getHeldReferences(stored.getId()));
-    Map<String, List<String>> hiddenByKey = GlossaryTermPropertyViews.hiddenByKey(current, hidden);
-    if (!hiddenByKey.isEmpty()) {
-      GlossaryTermPropertyViews.addBackHidden(
-          sent, current, hiddenByKey, repository.getSingleValuedPropertyNames(stored.getId()));
-    }
+    propertyVisibility.keepHidden(securityContext, sent, stored.getId());
   }
 
+  /** A stored version holds the reference values and their changes as a read of the term does. */
   @Override
-  protected JsonPatch patchKeepingHiddenValues(
-      SecurityContext securityContext, JsonPatch patch, Supplier<GlossaryTerm> stored) {
-    if (!GlossaryTermPropertyViews.mayChangeValues(patch) || isAdmin(securityContext)) {
-      return patch;
-    }
-    GlossaryTerm term = stored.get();
-    Set<UUID> hidden = hiddenValueIds(securityContext, repository.getHeldReferences(term.getId()));
-    return hidden.isEmpty()
-        ? patch
-        : GlossaryTermPropertyViews.keepHidden(
-            term, patch, hidden, repository.getSingleValuedPropertyNames(term.getId()));
-  }
-
-  private static List<EntityReference> effectiveReferencesOf(GlossaryTerm term) {
-    List<EntityReference> references = new ArrayList<>();
-    listOrEmpty(term.getEffectiveProperties())
-        .forEach(effective -> references.addAll(listOrEmpty(effective.getReferences())));
-    return references;
-  }
-
-  private Set<UUID> hiddenValueIds(
-      SecurityContext securityContext, List<EntityReference> references) {
-    return references.isEmpty() || isAdmin(securityContext)
-        ? Set.of()
-        : hiddenIds(securityContext, references);
-  }
-
-  private static boolean isAdmin(SecurityContext securityContext) {
-    return DefaultAuthorizer.getSubjectContext(securityContext).isAdmin();
+  protected Optional<UnaryOperator<GlossaryTerm>> snapshotRedaction(
+      SecurityContext securityContext) {
+    return propertyVisibility.snapshotRedaction(securityContext);
   }
 
   public static class GlossaryTermList extends ResultList<GlossaryTerm> {

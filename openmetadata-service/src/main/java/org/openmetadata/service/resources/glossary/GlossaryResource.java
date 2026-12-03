@@ -87,7 +87,6 @@ import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
-import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.CSVExportResponse;
 
 @Path("/v1/glossaries")
@@ -123,20 +122,6 @@ public class GlossaryResource extends EntityResource<Glossary, GlossaryRepositor
         MetadataOperation.CREATE_PROPERTY,
         MetadataOperation.EDIT_PROPERTY,
         MetadataOperation.DELETE_PROPERTY);
-  }
-
-  @Override
-  protected OperationContext patchOperationContext(
-      JsonPatch patch, ResourceContextInterface resourceContext) {
-    return GlossaryPropertyPatchOperations.contextFor(
-        entityType,
-        patch,
-        resourceContext,
-        Glossary.class,
-        id ->
-            repository.get(
-                null, id, repository.getFields("propertyDefinitions"), Include.NON_DELETED, false),
-        Glossary::getPropertyDefinitions);
   }
 
   /**

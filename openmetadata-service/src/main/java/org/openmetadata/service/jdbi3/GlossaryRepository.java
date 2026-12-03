@@ -34,6 +34,7 @@ import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.json.JsonPatch;
 import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
@@ -65,7 +66,9 @@ import org.openmetadata.schema.entity.data.RelationshipType;
 import org.openmetadata.schema.entity.type.Style;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.GlossaryTermProperty;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.ProviderType;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TagLabel;
@@ -78,17 +81,24 @@ import org.openmetadata.schema.type.csv.CsvHeader;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.ResourceRegistry;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.glossary.GlossaryPropertyGuard;
+import org.openmetadata.service.glossary.GlossaryPropertyPatchOperations;
 import org.openmetadata.service.glossary.GlossaryTermPropertyImpacts;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPass;
 import org.openmetadata.service.glossary.GlossaryTermPropertyPermissions;
+import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.ontology.RelationshipTypeResolver;
 import org.openmetadata.service.resources.glossary.GlossaryResource;
+import org.openmetadata.service.security.ChangeActor;
+import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
+import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityFieldUtils;
 import org.openmetadata.service.util.EntityUtil;
@@ -115,9 +125,64 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
         UPDATE_FIELDS);
     propertyGuard = new GlossaryPropertyGuard(Entity.getCollectionDAO());
     propertyImpacts = new GlossaryTermPropertyImpacts(Entity.getCollectionDAO());
+    ResourceRegistry.authorizeFieldByChange(
+        Entity.GLOSSARY, GlossaryPropertyPatchOperations.DEFINITIONS_FIELD);
     quoteFqn = true;
     supportsSearch = true;
     renameAllowed = true;
+  }
+
+  /**
+   * The property operations of the change the patch makes, on top of the operations the request
+   * was authorized for by the locations it names
+   * (ADR:2026-11-12-glossary-terms-declare-their-own-properties-and-values).
+   */
+  @Override
+  protected void authorizePatch(
+      final Glossary original, final JsonPatch patch, final ChangeActor actor) {
+    if (answersForWrite(actor)) {
+      authorizePropertyChange(
+          actor,
+          Entity.GLOSSARY,
+          original.getId(),
+          GlossaryPropertyPatchOperations.of(original, patch));
+    }
+  }
+
+  @Override
+  protected void authorizeWrite(
+      final Glossary original, final Glossary updated, final ChangeActor actor, final Edit edit) {
+    if (original == null) {
+      authorizeNewDefinitions(actor, Entity.GLOSSARY, updated, updated.getPropertyDefinitions());
+    }
+  }
+
+  /** Authorizes the property operations a write of a glossary or of one of its terms needs. */
+  static void authorizePropertyChange(
+      final ChangeActor actor,
+      final String entityType,
+      final UUID id,
+      final Set<MetadataOperation> operations) {
+    if (!operations.isEmpty()) {
+      authorizeAuthor(
+          actor,
+          new OperationContext(entityType, operations.toArray(MetadataOperation[]::new)),
+          new ResourceContext<>(entityType, id, null, ResourceContextInterface.Operation.PATCH));
+    }
+  }
+
+  /** A new glossary or term that declares properties needs CreateProperty, as Create is checked. */
+  static <T extends EntityInterface<?>> void authorizeNewDefinitions(
+      final ChangeActor actor,
+      final String entityType,
+      final T created,
+      final List<GlossaryTermProperty> definitions) {
+    if (!nullOrEmpty(definitions)) {
+      authorizeAuthor(
+          actor,
+          new OperationContext(entityType, MetadataOperation.CREATE_PROPERTY),
+          new CreateResourceContext<>(entityType, created));
+    }
   }
 
   @Override
