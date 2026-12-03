@@ -37,7 +37,7 @@ import { SemanticsRule, SettingType } from '../../generated/settings/settings';
 import {
   getSettingsConfigFromConfigType,
   patchEntityRule,
-  updateSettingsConfig,
+  patchSettingsConfig,
 } from '../../rest/settingConfigAPI';
 import i18n, { t } from '../../utils/i18next/LocalUtil';
 import jsonLogicSearchClassBase from '../../utils/JSONLogicSearchClassBase';
@@ -48,7 +48,10 @@ import Table from '../common/Table/TableV2';
 import { SearchOutputType } from '../Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
 import './DataAssetRules.less';
 
+const MEMBERSHIP_APPROVAL_PATH = '/requireDataProductMembershipApproval';
+
 export const useSemanticsRulesState = () => {
+  const [membershipApproval, setMembershipApproval] = useState<boolean>();
   const [semanticsRules, setSemanticsRules] = useState<SemanticsRule[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isSaveLoading, setIsSaveLoading] = useState<boolean>(false);
@@ -62,6 +65,9 @@ export const useSemanticsRulesState = () => {
       );
 
       setSemanticsRules(data?.config_value?.entitySemantics || []);
+      setMembershipApproval(
+        data?.config_value?.requireDataProductMembershipApproval === true
+      );
     } catch (error) {
       showErrorToast(
         error as AxiosError,
@@ -111,10 +117,9 @@ export const useSemanticsRulesState = () => {
   const updateSemanticsRules = useCallback(
     (configValues: SemanticsRule[]) =>
       saveSemanticsRules(() =>
-        updateSettingsConfig({
-          config_type: SettingType.EntityRulesSettings,
-          config_value: { entitySemantics: configValues },
-        })
+        patchSettingsConfig(SettingType.EntityRulesSettings, [
+          { op: 'replace', path: '/entitySemantics', value: configValues },
+        ])
       ),
     [saveSemanticsRules]
   );
@@ -129,7 +134,20 @@ export const useSemanticsRulesState = () => {
     [saveSemanticsRules]
   );
 
+  const toggleMembershipApproval = useCallback(
+    (enabled: boolean) =>
+      saveSemanticsRules(async () => {
+        await patchSettingsConfig(SettingType.EntityRulesSettings, [
+          { op: 'add', path: MEMBERSHIP_APPROVAL_PATH, value: enabled },
+        ]);
+        setMembershipApproval(enabled);
+      }),
+    [saveSemanticsRules]
+  );
+
   return {
+    membershipApproval,
+    toggleMembershipApproval,
     semanticsRules,
     setSemanticsRules,
     isLoading,

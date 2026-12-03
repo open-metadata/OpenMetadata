@@ -641,6 +641,10 @@ export interface PipelineServiceClientConfiguration {
      */
     entitySemantics?: SemanticsRule[];
     /**
+     * Hold new data product memberships for an asset owner's approval.
+     */
+    requireDataProductMembershipApproval?: boolean;
+    /**
      * Authentication configuration
      */
     authenticationConfiguration?: AuthenticationConfiguration;

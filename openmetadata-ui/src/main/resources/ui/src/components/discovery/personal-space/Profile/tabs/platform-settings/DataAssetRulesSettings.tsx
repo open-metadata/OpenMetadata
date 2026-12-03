@@ -25,13 +25,27 @@ import { SemanticsRule } from '../../../../../../generated/settings/settings';
 import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import RichTextEditorPreviewerNew from '../../../../../common/RichTextEditor/RichTextEditorPreviewNew';
 import { useSemanticsRulesState } from '../../../../../DataAssetRules/DataAssetRules.component';
+import DataProductMembershipApprovalSetting from '../../../../../DataAssetRules/DataProductMembershipApprovalSetting';
 import { SettingsSkeleton } from './SettingsFormLayout';
 
 /** Rules are toggled on and off in place; adding rules is not supported yet. */
 const DataAssetRulesSettings = () => {
   const { t } = useTranslation();
-  const { semanticsRules, isLoading, isSaveLoading, toggleRuleEnabled } =
-    useSemanticsRulesState();
+  const {
+    semanticsRules,
+    isLoading,
+    isSaveLoading,
+    toggleRuleEnabled,
+    membershipApproval,
+    toggleMembershipApproval,
+  } = useSemanticsRulesState();
+  const membershipSetting = (
+    <DataProductMembershipApprovalSetting
+      enabled={membershipApproval}
+      isSaving={isSaveLoading}
+      onChange={toggleMembershipApproval}
+    />
+  );
 
   const columns = useMemo(
     () => [
@@ -77,18 +91,24 @@ const DataAssetRulesSettings = () => {
   if (semanticsRules.length === 0) {
     return (
       // The placeholder centres itself in its nearest positioned ancestor.
-      <div className="tw:relative tw:min-h-90">
-        <NoDataPlaceholder
-          data-testid="data-asset-rules-empty"
-          icon={<FileCheck02 />}
-          title={t('label.no-entity', { entity: t('label.data-asset-rules') })}
-        />
-      </div>
+      <>
+        {membershipSetting}
+        <div className="tw:relative tw:min-h-90">
+          <NoDataPlaceholder
+            data-testid="data-asset-rules-empty"
+            icon={<FileCheck02 />}
+            title={t('label.no-entity', {
+              entity: t('label.data-asset-rules'),
+            })}
+          />
+        </div>
+      </>
     );
   }
 
   return (
     <Box data-testid="data-asset-rules-settings" direction="col">
+      {membershipSetting}
       <TableCard.Root size="compact" variant="muted">
         <Table
           aria-label={t('label.data-asset-rules')}

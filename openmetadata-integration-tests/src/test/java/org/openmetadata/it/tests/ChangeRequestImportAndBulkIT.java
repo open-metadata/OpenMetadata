@@ -15,11 +15,13 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.*;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.net.URLEncoder;
@@ -599,6 +601,83 @@ class ChangeRequestImportAndBulkIT {
     reviewMembership(pending, "reject", TaskResolutionType.Rejected, ChangeRequestStatus.REJECTED);
     assertTrue(hasProduct(asset, first));
     assertFalse(hasProduct(asset, second));
+  }
+
+  @Test
+  void membershipRuleHoldsAdditionsOnlyWhenEnabled(TestNamespace ns) {
+    final String setting = "/v1/system/settings/entityRulesSettings";
+    final var admin = SdkClients.adminClient().getHttpClient();
+    final JsonNode original =
+        JsonUtils.readTree(admin.executeForString(HttpMethod.GET, setting, null, null));
+    final JsonNode prior =
+        original.path("config_value").path("requireDataProductMembershipApproval");
+    final Domain domain = domain(ns);
+    final DataProduct direct = dataProduct(ns, domain, "withoutreview");
+    final DataProduct gated = dataProduct(ns, domain, "withreview");
+    final Table asset =
+        table(
+            ns,
+            DatabaseSchemaTestFactory.createSimple(ns),
+            domain,
+            "reviewflag",
+            SharedEntities.get().USER1.getEntityReference());
+    try {
+      updateMembershipRule(setting, false);
+      SdkClients.adminClient()
+          .dataProducts()
+          .bulkAddAssets(direct.getFullyQualifiedName(), assets(asset));
+      assertTrue(productListsAsset(direct, asset));
+
+      updateMembershipRule(setting, true);
+      ChangeRequest request = proposeMembership(gated, asset);
+      assertFalse(productListsAsset(gated, asset));
+      assertEquals(
+          403,
+          assertThrows(
+                  OpenMetadataException.class,
+                  () ->
+                      resolveAs(
+                          SdkClients.user2Client(),
+                          SdkClients.adminClient().tasks().get(request.getTaskId().toString()),
+                          "approve",
+                          TaskResolutionType.Approved,
+                          request.getActiveRevisionNumber()))
+              .getStatusCode());
+
+      DataProduct directPatch = dataProduct(ns, domain, "assetpatch");
+      admin.executeForString(
+          HttpMethod.PATCH, "/v1/tables/" + asset.getId(),
+          JsonUtils.valueToTree(List.of(Map.of(
+              "op", "add",
+              "path", "/dataProducts/-",
+              "value", directPatch.getEntityReference()))), null);
+      Awaitility.await("direct asset PATCH is held")
+          .atMost(Duration.ofSeconds(30))
+          .until(() -> requestsFor(asset.getId()).stream()
+              .anyMatch(pending -> directPatch.getId().equals(pending.getDataProductId())));
+      assertFalse(productListsAsset(directPatch, asset));
+
+      updateMembershipRule(setting, false);
+      assertFalse(
+          productListsAsset(gated, asset), "disabling the rule must not apply pending proposals");
+      reviewMembership(
+          request, "approve", TaskResolutionType.Approved, ChangeRequestStatus.APPLIED);
+      assertTrue(productListsAsset(gated, asset));
+    } finally {
+      updateMembershipRule(setting, prior.asBoolean(false));
+    }
+  }
+
+  private static void updateMembershipRule(String path, boolean enabled) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            path,
+            JsonUtils.readTree(
+                "[{\"op\":\"add\",\"path\":\"/requireDataProductMembershipApproval\",\"value\":%s}]"
+                    .formatted(enabled)),
+            null);
   }
 
   private static ChangeRequest proposeMembership(DataProduct product, Table asset) {

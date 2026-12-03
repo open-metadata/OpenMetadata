@@ -73,10 +73,14 @@ public final class ChangeRequestDelivery {
 
   private static void signal(ChangeRequest request, String workflowName, String token) {
     try {
-      WorkflowHandler.getInstance()
-          .triggerWithRequiredSignal(
-              ChangeRequestKeys.submittedSignalId(workflowName, request.getEntityType()),
-              variables(request, workflowName));
+      if (DataProductMembershipApproval.WORKFLOW_NAME.equals(workflowName)) {
+        DataProductMembershipApproval.deliver(request, variables(request, workflowName));
+      } else {
+        WorkflowHandler.getInstance()
+            .triggerWithRequiredSignal(
+                ChangeRequestKeys.submittedSignalId(workflowName, request.getEntityType()),
+                variables(request, workflowName));
+      }
       dao().completeDelivery(request.getId(), token);
       ChangeRequestMetrics.delivery("delivered");
     } catch (Exception e) {

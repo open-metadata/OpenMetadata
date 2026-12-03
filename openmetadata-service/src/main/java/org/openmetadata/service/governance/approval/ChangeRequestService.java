@@ -383,6 +383,7 @@ public final class ChangeRequestService {
    */
   public static ChangeRequest override(UUID id, OverrideChangeRequest override, String admin) {
     ChangeRequest request = get(id);
+    DataProductMembershipApproval.rejectAdminOverride(request);
     if (admin.equals(request.getRequestedBy())) {
       throw new ForbiddenException("An administrator cannot override their own change request");
     }

@@ -18,6 +18,7 @@ import {
   useSemanticsRuleList,
   useSemanticsRulesState,
 } from '../../../components/DataAssetRules/DataAssetRules.component';
+import DataProductMembershipApprovalSetting from '../../../components/DataAssetRules/DataProductMembershipApprovalSetting';
 import PageHeader from '../../../components/PageHeader/PageHeader.component';
 import PageLayoutV1 from '../../../components/PageLayoutV1/PageLayoutV1';
 import {
@@ -31,6 +32,8 @@ const DataAssetRulesPage: React.FC = () => {
   const { t } = useTranslation();
   const {
     semanticsRules,
+    membershipApproval,
+    toggleMembershipApproval,
     isLoading,
     isSaveLoading,
     updateSemanticsRules,
@@ -82,6 +85,11 @@ const DataAssetRulesPage: React.FC = () => {
             {addSemanticsRuleButton}
           </div>
         </div>
+        <DataProductMembershipApprovalSetting
+          enabled={membershipApproval}
+          isSaving={isLoading || isSaveLoading}
+          onChange={toggleMembershipApproval}
+        />
         {semanticsRuleList}
       </div>
     </PageLayoutV1>

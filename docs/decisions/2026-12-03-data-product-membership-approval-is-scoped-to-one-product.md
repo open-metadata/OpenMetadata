@@ -23,6 +23,16 @@ proposal could therefore join the first approval, or replace its approval task.
   It requires product visibility and checks asset visibility and approval participation. Pending
   rows are not product members and are not indexed as such.
 
+## Opt-in owner review
+
+An administrator can enable the built-in membership approval under Data Asset Rules. An unset
+setting is off. When enabled, new memberships go through the normal authorized asset write
+admission and the built-in workflow creates a review for a current asset owner other than the
+requester. Without an eligible owner the proposal fails rather than publishing. Asset creation
+and membership are separate writes in this mode. The switch does not review removals, apply
+pending requests, or deploy, modify, or suspend user-configured workflows. If a custom workflow
+and this rule both match an addition, the write fails rather than silently dropping either review.
+
 ## Limits
 
 This design does not create a proposal-only permission. The initial proposer must be authorized

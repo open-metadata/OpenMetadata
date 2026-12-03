@@ -38,6 +38,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.approval.DataProductMembershipApproval;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -220,6 +221,11 @@ public class SetApprovalAssigneesImpl implements JavaDelegate {
               .orElse(NONE);
       final boolean assignAdmins = emptyAssigneeStrategy == ASSIGN_ADMINS;
       assigneeList.removeAll(requesterEntityLinks);
+      if (assigneeList.isEmpty()
+          && DataProductMembershipApproval.WORKFLOW_NAME.equals(
+              getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()))) {
+        throw new IllegalStateException("The asset has no eligible owner to review membership.");
+      }
 
       // Empty-assignee strategy: when nothing resolved (no reviewers/owners, or the only
       // assignee was the requester and was stripped above), apply the node's configured

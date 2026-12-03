@@ -14,14 +14,19 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import {
   getSettingsConfigFromConfigType,
   patchEntityRule,
-  updateSettingsConfig,
+  patchSettingsConfig,
 } from '../../../rest/settingConfigAPI';
 import DataAssetRulesPage from './DataAssetRulesPage';
 
 jest.mock('../../../rest/settingConfigAPI', () => ({
   getSettingsConfigFromConfigType: jest.fn(),
   patchEntityRule: jest.fn(),
-  updateSettingsConfig: jest.fn(),
+  patchSettingsConfig: jest.fn(),
+}));
+
+jest.mock('../../../hooks/useApplicationStore', () => ({
+  useApplicationStore: (select: (state: unknown) => unknown) =>
+    select({ currentUser: { isAdmin: true } }),
 }));
 
 jest.mock('../../../utils/ToastUtils', () => ({
@@ -70,12 +75,14 @@ describe('DataAssetRulesPage', () => {
       },
     });
     (patchEntityRule as jest.Mock).mockResolvedValue({});
+    (patchSettingsConfig as jest.Mock).mockResolvedValue({});
   });
 
   it('toggling a rule patches only that rule, never the whole list', async () => {
     render(<DataAssetRulesPage />);
 
-    const toggle = await screen.findByRole('switch');
+    await screen.findByText('Single Domain');
+    const [, toggle] = screen.getAllByRole('switch');
     await act(async () => {
       fireEvent.click(toggle);
     });
@@ -83,6 +90,24 @@ describe('DataAssetRulesPage', () => {
     expect(patchEntityRule).toHaveBeenCalledWith('Single Domain', [
       { op: 'replace', path: '/enabled', value: false },
     ]);
-    expect(updateSettingsConfig).not.toHaveBeenCalled();
+    expect(patchSettingsConfig).not.toHaveBeenCalled();
+  });
+
+  it('defaults the membership rule off and patches only its setting', async () => {
+    render(<DataAssetRulesPage />);
+
+    await screen.findByText('Single Domain');
+    const [toggle] = screen.getAllByRole('switch');
+
+    expect(toggle).not.toBeChecked();
+
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+
+    expect(patchSettingsConfig).toHaveBeenCalledWith('entityRulesSettings', [
+      { op: 'add', path: '/requireDataProductMembershipApproval', value: true },
+    ]);
+    expect(patchEntityRule).not.toHaveBeenCalled();
   });
 });

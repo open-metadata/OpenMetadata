@@ -2272,6 +2272,8 @@
     "member-plural": "Members",
     "membership": "Membership",
     "membership-approvals": "Membership approvals",
+    "data-product-membership": "Data product membership",
+    "require-data-product-membership-approval": "Require asset-owner approval for new data product memberships",
     "memory": "Memory",
     "memory-agent": "Memory Agent",
     "memory-agent-prompt": "Memory Agent Prompt",
@@ -4348,6 +4350,7 @@
     "zoom-out": "Zoom Out"
   },
   "message": {
+    "require-data-product-membership-approval": "New additions wait for an asset owner to approve. Existing memberships and removals are not affected.",
     "accepts-file-up-to-size": "Accepts {{fileType}} up to {{size}}",
     "access-block-time-message": "Access will be blocked for seconds after max failed login attempts performed.",
     "access-control-description": "Align with your organizational hierarchy and team access with roles and policies.",

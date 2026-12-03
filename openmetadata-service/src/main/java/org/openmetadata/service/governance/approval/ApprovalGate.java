@@ -40,6 +40,7 @@ import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
 import org.openmetadata.schema.governance.changeRequest.MutationOp;
+import org.openmetadata.schema.governance.changeRequest.MutationOpType;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
@@ -414,14 +415,53 @@ public final class ApprovalGate {
     List<GatingRule> rules =
         rulesForActor(GovernanceApprovalRegistry.gatingRules(entityType), user, impersonatedBy);
     Optional<StagedChange> staged = Optional.empty();
-    if (!rules.isEmpty()) {
+    boolean ownerApproval =
+        DataProductMembershipApproval.hasAddition(original, updated)
+            && DataProductMembershipApproval.isEnabled();
+    if (!rules.isEmpty() || ownerApproval) {
       Timer.Sample sample = ChangeRequestMetrics.startAdmission();
-      staged = planStage(rules, entityType, original, updated, user, impersonatedBy, edit);
+      staged =
+          ownerApproval
+              ? stageMembership(
+                  rules,
+                  entityType,
+                  edited(entityType, original, updated, edit),
+                  user,
+                  impersonatedBy)
+              : planStage(rules, entityType, original, updated, user, impersonatedBy, edit);
       if (record) {
         ChangeRequestMetrics.stopAdmission(sample, entityType);
       }
     }
     return staged;
+  }
+
+  private static Optional<StagedChange> stageMembership(
+      List<GatingRule> rules, String type, Edited edited, String requester, String impersonatedBy) {
+    if (!gatingWorkflows(
+            rules, type, edited, triggerNames(edited.base(), edited.proposed(), edited.changed()))
+        .isEmpty()) {
+      throw new BadRequestException(
+          "This membership also matches a custom approval workflow. Narrow that workflow or disable the built-in membership rule before retrying.");
+    }
+    UUID workflow = DataProductMembershipApproval.workflowFor(edited.original(), type, requester);
+    List<MutationOp> changes =
+        MutationPlanner.plan(
+            edited.base(), edited.proposed(), edited.changed(), Set.of(Entity.FIELD_DATA_PRODUCTS));
+    if (ChangeRequestKeys.dataProductScope(changes) == null
+        || changes.getFirst().getOp() != MutationOpType.ADD) {
+      throw new BadRequestException("Submit one new data product membership at a time.");
+    }
+    return Optional.of(
+        new StagedChange(
+            type,
+            edited.original().getId(),
+            edited.original().getFullyQualifiedName(),
+            edited.original().getVersion(),
+            requester,
+            impersonatedBy,
+            workflow,
+            changes));
   }
 
   private record GatedBy(GatingRule rule, Set<String> fields) {}
