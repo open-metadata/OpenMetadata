@@ -218,7 +218,11 @@ export const serveBots = (initial: BotRecord[]): BotServer => {
       server.revokes.push(userId);
       const record = userById(userId);
       if (record) {
-        record.auth = { authType: AuthType.Jwt };
+        // UserResource keeps the config and blanks the token.
+        record.auth = {
+          authType: AuthType.Jwt,
+          config: { JWTToken: '' } as AuthenticationMechanism['config'],
+        };
       }
 
       return HttpResponse.json(record?.user);

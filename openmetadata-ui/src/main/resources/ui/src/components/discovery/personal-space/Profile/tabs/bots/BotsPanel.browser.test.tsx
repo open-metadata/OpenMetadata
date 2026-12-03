@@ -89,18 +89,25 @@ describe('Profile › Bots panel', suiteTimeout(150_000), () => {
     await expect.element(page.getByTestId('bot-delete-pw-bot')).toBeEnabled();
   });
 
-  test('searches bot users by name, display name, FQN and email', async () => {
+  test('searches bots by name, and by email through the user index', async () => {
     const server = await mountBotsPanel();
+    const searchbar = page.getByTestId('searchbar').getByRole('textbox');
+    const ingestionLink = page.getByTestId('bot-link-ingestion-bot');
 
-    await userEvent.fill(
-      page.getByTestId('searchbar').getByRole('textbox'),
-      'pw-bot'
-    );
+    // The email matches only through the user index; the name also matches
+    // the panel's own bot list.
+    for (const term of ['pw-bot', PW_BOT.user.email]) {
+      await userEvent.clear(searchbar);
 
-    await expect
-      .element(page.getByTestId('bot-delete-ingestion-bot'))
-      .not.toBeInTheDocument();
-    await expect.element(page.getByTestId('bot-link-pw-bot')).toBeVisible();
+      await expect.element(ingestionLink).toBeVisible();
+
+      const before = server.searchCalls.length;
+      await userEvent.fill(searchbar, term);
+
+      await expect.poll(() => server.searchCalls.length).toBe(before + 1);
+      await expect.element(ingestionLink).not.toBeInTheDocument();
+      await expect.element(page.getByTestId('bot-link-pw-bot')).toBeVisible();
+    }
 
     const last = server.searchCalls.at(-1);
     const filter = JSON.parse(last?.searchParams.get('query_filter') ?? '{}');

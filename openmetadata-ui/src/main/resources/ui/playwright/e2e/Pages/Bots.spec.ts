@@ -32,6 +32,28 @@ import { waitForAllLoadersToDisappear } from '../../utils/entity';
 // use the admin user to login
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
+// The UI part in the browser test; token generation and the bot CRUD the page
+// drives, each in its own Java IT (one `Class#method` per marker).
+const botsPageMigration = () => {
+  const split = migratedTo.split(
+    'src/pages/BotsPageV1/BotsPageV1.browser.test.tsx',
+    'UserResourceIT#test_generateToken_adminForBotUser_200_ok'
+  );
+
+  return {
+    tag: split.tag,
+    annotation: [
+      ...split.annotation,
+      ...[
+        'BotResourceIT#post_botWithBotUser_200_OK',
+        'BotResourceIT#patch_entityDisplayName_200',
+        'BotResourceIT#patch_entityDescription_200_OK',
+        'BotResourceIT#delete_entityAsAdmin_hardDelete_200',
+      ].map((ref) => migratedTo.javaIT(ref).annotation),
+    ],
+  };
+};
+
 test.describe(
   'Bots Page should work properly',
   PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
@@ -39,10 +61,7 @@ test.describe(
     test(
       'Bots Page should work properly',
       // Email matching in the real index lives in the next test, kept here.
-      migratedTo.split(
-        'src/pages/BotsPageV1/BotsPageV1.browser.test.tsx',
-        'UserResourceIT#test_generateToken_adminForBotUser_200_ok'
-      ),
+      botsPageMigration(),
       async ({ page }) => {
         await redirectToBotPage(page);
 

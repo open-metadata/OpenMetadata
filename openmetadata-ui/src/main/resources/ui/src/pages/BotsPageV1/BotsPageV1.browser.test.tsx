@@ -144,10 +144,14 @@ describe('Settings › Bots › plan limit banner', () => {
   );
 });
 
-const SETTINGS_BOT = botRecord('pw-settings-bot', 2, {
+// The `%` makes the page encode the name in `/bots/<name>` and in
+// `/api/v1/bots/name/{fqn}`, as for the Playwright bot it replaces.
+const SETTINGS_BOT = botRecord('pw-settings%bot', 2, {
   displayName: 'PW Settings Bot',
   description: 'PW settings bot description',
 });
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const openBotsSettings = async () => {
   const server = serveBots([INGESTION_BOT, SETTINGS_BOT]);
@@ -217,7 +221,7 @@ describe('Settings › Bots', suiteTimeout(150_000), () => {
       .element(page.getByTestId('bot-delete-ingestion-bot'))
       .toBeDisabled();
     await expect
-      .element(page.getByTestId('bot-delete-pw-settings-bot'))
+      .element(page.getByTestId(`bot-delete-${SETTINGS_BOT.bot.name}`))
       .toBeEnabled();
   });
 
@@ -335,17 +339,25 @@ describe('Settings › Bots', suiteTimeout(150_000), () => {
     const botLink = page.getByTestId('bot-link-PW Settings Bot');
     const ingestionLink = page.getByTestId('bot-link-ingestion-bot');
 
+    // The email matches only through the user index; the name and display
+    // name also match the page's own bot list.
     for (const term of [
-      'pw-settings-bot',
+      SETTINGS_BOT.bot.name ?? '',
       'PW Settings',
-      'pw-settings-bot@open-metadata.org',
+      SETTINGS_BOT.user.email,
     ]) {
+      // The table keeps its rows while a search loads, so start each term
+      // from the full list: the ingestion row leaving proves this term landed.
+      await userEvent.clear(searchbar);
+
+      await expect.element(ingestionLink).toBeVisible();
+
       const before = server.searchCalls.length;
       await userEvent.fill(searchbar, term);
 
       await expect.poll(() => server.searchCalls.length).toBe(before + 1);
-      await expect.element(botLink).toBeVisible();
       await expect.element(ingestionLink).not.toBeInTheDocument();
+      await expect.element(botLink).toBeVisible();
     }
 
     const filter = JSON.parse(
@@ -364,7 +376,7 @@ describe('Settings › Bots', suiteTimeout(150_000), () => {
       'email.keyword',
     ]);
 
-    await userEvent.fill(searchbar, 'pw-settings-bot-no-match');
+    await userEvent.fill(searchbar, 'pw-no-such-bot');
 
     await expect
       .element(page.getByTestId('search-error-placeholder'))
@@ -378,6 +390,10 @@ describe('Settings › Bots', suiteTimeout(150_000), () => {
 
   test('regenerating a token sends only the id and expiry, and shows when it expires', async () => {
     const server = await openBotDetails();
+
+    await expect
+      .element(page.getByTestId('center-panel'))
+      .toHaveTextContent(/(OpenMetadata|Collate) JWT Token/);
 
     await revokeToken(server);
 
@@ -394,12 +410,22 @@ describe('Settings › Bots', suiteTimeout(150_000), () => {
       await revokeToken(server);
       await generateToken(`${days} day${days > 1 ? 's' : ''}`);
 
+      // Format the instant the server answered, in the browser's own zone as
+      // the page does, so a DST change inside the window cannot shift the day.
+      const expiresAt = Number(
+        server.records.find((r) => r.user.id === SETTINGS_BOT.user.id)?.auth
+          .config?.JWTTokenExpiresAt
+      );
+
+      expect(expiresAt - Date.now()).toBeGreaterThan((days - 1) * DAY_MS);
+      expect(expiresAt - Date.now()).toBeLessThanOrEqual(days * DAY_MS);
+
       await expect
         .element(page.getByTestId('token-expiry'))
         .toHaveTextContent(
-          `Expires on ${DateTime.now()
-            .plus({ days })
-            .toFormat("ccc d'th' MMMM, yyyy")}`
+          `Expires on ${DateTime.fromMillis(expiresAt).toFormat(
+            "ccc d'th' MMMM, yyyy"
+          )}`
         );
     }
 
@@ -418,7 +444,9 @@ describe('Settings › Bots', suiteTimeout(150_000), () => {
   test('hard-deletes a bot from the list', async () => {
     const server = await openBotsSettings();
 
-    await userEvent.click(page.getByTestId('bot-delete-pw-settings-bot'));
+    await userEvent.click(
+      page.getByTestId(`bot-delete-${SETTINGS_BOT.bot.name}`)
+    );
     await userEvent.click(page.getByTestId('hard-delete'));
     await userEvent.click(page.getByTestId('confirm-button'));
 
