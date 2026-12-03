@@ -112,6 +112,44 @@ describe('useLeftPanelCrossDrop', () => {
     expect(result.current.takeDrop()).toBeNull();
   });
 
+  it('lets a widget move beside another on a tab without a left panel', () => {
+    const first: WidgetConfig = { i: 'first', x: 0, y: 0, w: 4, h: 2 };
+    const second: WidgetConfig = { i: 'second', x: 0, y: 2, w: 4, h: 2 };
+    const { result } = renderHook(() =>
+      useLeftPanelCrossDrop({
+        tabLayout: [first, second],
+        onLastPanelWidgetKept: jest.fn(),
+      })
+    );
+    const layout: Layout[] = [{ ...first }, { ...second, x: 4, y: 0 }];
+    const dragged = layout[1];
+
+    act(() => {
+      result.current.handleTabDrag(
+        layout,
+        second,
+        dragged,
+        dragged,
+        pointerAt(700, 10),
+        {} as HTMLElement
+      );
+      result.current.handleTabDragStop(
+        layout,
+        second,
+        dragged,
+        dragged,
+        pointerAt(700, 10),
+        {} as HTMLElement
+      );
+    });
+
+    expect(layout.find(({ i }) => i === 'second')).toMatchObject({
+      x: 4,
+      y: 0,
+    });
+    expect(result.current.takeDrop()).toBeNull();
+  });
+
   it('moves a panel widget dropped right of the panel beside it, at its row', () => {
     const owner: WidgetConfig = { i: 'owner', x: 0, y: 2, w: 0.5, h: 2 };
     const { result } = renderCrossDrop({

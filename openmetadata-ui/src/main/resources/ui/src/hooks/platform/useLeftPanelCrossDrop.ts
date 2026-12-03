@@ -99,12 +99,19 @@ export const useLeftPanelCrossDrop = ({
     return drop;
   }, []);
 
-  const handleTabDrag = useCallback<ItemCallback>((...args) => {
-    COLUMN_LOCKED_DRAG_HANDLERS.onDrag(...args);
-    const panel = panelRef.current?.getBoundingClientRect();
-    const isOverPanel = panel && getPointerTarget(args[4], panel) === 'panel';
-    setDropTarget(isOverPanel ? 'panel' : null);
-  }, []);
+  // Without a left panel there is no side column to protect, so widgets move
+  // freely and can sit side by side.
+  const handleTabDrag = useCallback<ItemCallback>(
+    (...args) => {
+      if (leftPanelWidget) {
+        COLUMN_LOCKED_DRAG_HANDLERS.onDrag(...args);
+      }
+      const panel = panelRef.current?.getBoundingClientRect();
+      const isOverPanel = panel && getPointerTarget(args[4], panel) === 'panel';
+      setDropTarget(isOverPanel ? 'panel' : null);
+    },
+    [leftPanelWidget]
+  );
 
   // A side widget dropped over the panel moves into it at the drop point.
   const handleTabDragStop = useCallback<ItemCallback>(
@@ -115,14 +122,15 @@ export const useLeftPanelCrossDrop = ({
       const isDropIntoPanel =
         panel && widget && getPointerTarget(event, panel) === 'panel';
       if (!isDropIntoPanel || !leftPanelWidget) {
-        COLUMN_LOCKED_DRAG_HANDLERS.onDragStop(
-          layout,
-          oldItem,
-          newItem,
-          placeholder,
-          event,
-          element
-        );
+        leftPanelWidget &&
+          COLUMN_LOCKED_DRAG_HANDLERS.onDragStop(
+            layout,
+            oldItem,
+            newItem,
+            placeholder,
+            event,
+            element
+          );
 
         return;
       }
