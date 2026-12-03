@@ -12,10 +12,11 @@
 Helper module to handle data sampling for the profiler
 """
 
+from contextlib import closing
 from typing import Any, cast
 
 from sqlalchemy import Column, event, text
-from sqlalchemy.orm import scoped_session, sessionmaker
+from sqlalchemy.engine import Engine
 from sqlalchemy.schema import Table
 from sqlalchemy.sql.selectable import TableSample
 
@@ -27,25 +28,21 @@ from metadata.sampler.sqlalchemy.sampler import SQASampler
 
 
 class DatabricksSamplerInterface(SQASampler):
-    def __init__(self, *args, **kwargs):
-        """Initialize with a single Databricks connection"""
-        super().__init__(*args, **kwargs)
-        self.connection = databricks_get_connection(self.service_connection_config)
-        session_maker = sessionmaker(bind=self.connection)
+    @classmethod
+    def build_connection(cls, service_connection_config: Any) -> Engine:
+        engine = databricks_get_connection(service_connection_config)
+        catalog = service_connection_config.catalog
+        if catalog:
+            quoted_catalog = engine.dialect.identifier_preparer.quote(catalog)
 
-        @event.listens_for(session_maker, "after_begin")
-        def set_catalog(session, transaction, connection):
-            # Safely quote the catalog name to prevent SQL injection
-            quoted_catalog = connection.dialect.identifier_preparer.quote(self.service_connection_config.catalog)
-            connection.execute(text(f"USE CATALOG {quoted_catalog};"))
+            # Once per DBAPI connection rather than per session: pooled connections keep
+            # their catalog, so a per-session USE CATALOG cost a round trip on every table.
+            @event.listens_for(engine, "connect")
+            def use_catalog(dbapi_connection, _connection_record):
+                with closing(dbapi_connection.cursor()) as cursor:
+                    cursor.execute(f"USE CATALOG {quoted_catalog}")
 
-        self.session_factory = scoped_session(session_maker)
-
-    def get_client(self):
-        """client is the session for SQA"""
-        client = super().get_client()
-        self.set_catalog(client)
-        return client
+        return engine
 
     def _base_sample_query(
         self,
