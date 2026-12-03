@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useParams } from 'react-router-dom';
 import TabsLabel from '../../components/common/TabsLabel/TabsLabel.component';
 import { GenericTab } from '../../components/Customization/GenericTab/GenericTab';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
@@ -20,12 +20,14 @@ import { usePermissionProvider } from '../../context/PermissionProvider/Permissi
 import { useTourProvider } from '../../context/TourProvider/TourProvider';
 import { EntityTabs } from '../../enums/entity.enum';
 import { TableType } from '../../generated/entity/data/table';
+import { getDataQualityLineage } from '../../rest/lineageAPI';
 import { getQueriesList } from '../../rest/queryAPI';
 import { getTableDetailsByFQN } from '../../rest/tableAPI';
 import { renderWithQueryClient } from '../../test/unit/test-utils';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../utils/PermissionsUtils';
 import { getEntityDetailsPath } from '../../utils/RouterUtils';
+import tableClassBase from '../../utils/TableClassBase';
 import TableDetailsPageV1 from './TableDetailsPageV1';
 
 const mockEntityPermissionByFqn = jest
@@ -61,6 +63,11 @@ jest.mock('../../rest/tableAPI', () => ({
   removeFollower: jest.fn(),
   restoreTable: jest.fn(),
   updateTablesVotes: jest.fn(),
+}));
+
+jest.mock('../../rest/lineageAPI', () => ({
+  ...jest.requireActual('../../rest/lineageAPI'),
+  getDataQualityLineage: jest.fn().mockResolvedValue({ nodes: [], edges: [] }),
 }));
 
 jest.mock('../../rest/suggestionsAPI', () => ({
@@ -132,9 +139,10 @@ jest.mock(
   () => ({
     DataAssetsHeader: jest
       .fn()
-      .mockImplementation(({ breadcrumbData, afterDeleteAction }) => (
+      .mockImplementation(({ badge, breadcrumbData, afterDeleteAction }) => (
         <div>
           testDataAssetsHeader
+          <span data-testid="header-badge">{badge}</span>
           <span data-testid="header-breadcrumb-data">
             {JSON.stringify(breadcrumbData)}
           </span>
@@ -809,6 +817,76 @@ describe('TestDetailsPageV1 component', () => {
           expect.objectContaining({ count: 0, isLoading: false })
         )
       );
+    });
+  });
+
+  describe('data quality alert badge', () => {
+    // The page is not remounted between tables, so the next table's header renders while its
+    // own failure count is still in flight.
+    it("does not show the previous table's alert badge on the next table", async () => {
+      const alertGate = jest
+        .spyOn(tableClassBase, 'getAlertEnableStatus')
+        .mockReturnValue(true);
+      mockEntityPermissionByFqn.mockImplementation(() => ({
+        ViewAll: true,
+        ViewBasic: true,
+      }));
+      (getTableDetailsByFQN as jest.Mock).mockImplementation((fqn: string) =>
+        Promise.resolve({
+          name: fqn,
+          id: fqn,
+          columns: [],
+          fullyQualifiedName: fqn,
+        })
+      );
+      (getDataQualityLineage as jest.Mock)
+        .mockResolvedValueOnce({
+          nodes: [{ fullyQualifiedName: 'upstream' }],
+          edges: [],
+        })
+        .mockReturnValueOnce(new Promise(() => undefined));
+
+      try {
+        const { rerender } = renderWithQueryClient(
+          <MemoryRouter>
+            <TableDetailsPageV1 />
+          </MemoryRouter>
+        );
+
+        await waitFor(() =>
+          expect(screen.getByTestId('header-badge')).not.toBeEmptyDOMElement()
+        );
+
+        (useParams as jest.Mock).mockImplementation(() => ({
+          fqn: 'orders',
+          tab: 'schema',
+        }));
+        rerender(
+          <MemoryRouter>
+            <TableDetailsPageV1 />
+          </MemoryRouter>
+        );
+
+        await waitFor(() =>
+          expect(getDataQualityLineage).toHaveBeenCalledWith('orders', {
+            upstreamDepth: 1,
+          })
+        );
+
+        expect(screen.getByTestId('header-badge')).toBeEmptyDOMElement();
+      } finally {
+        alertGate.mockRestore();
+        mockEntityPermissionByFqn.mockImplementation(
+          () => DEFAULT_ENTITY_PERMISSION
+        );
+        (getTableDetailsByFQN as jest.Mock).mockImplementation(() =>
+          Promise.resolve({ name: 'test', id: '123', columns: [] })
+        );
+        (useParams as jest.Mock).mockImplementation(() => ({
+          fqn: 'fqn',
+          tab: 'schema',
+        }));
+      }
     });
   });
 
