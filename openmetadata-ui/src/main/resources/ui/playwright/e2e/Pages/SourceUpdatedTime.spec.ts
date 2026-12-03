@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect, Page } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { DashboardClass } from '../../support/entity/DashboardClass';
 import { PipelineClass } from '../../support/entity/PipelineClass';
 import { TableClass } from '../../support/entity/TableClass';
@@ -25,31 +25,17 @@ const table = new TableClass();
 const dashboard = new DashboardClass();
 const pipeline = new PipelineClass();
 
-// The header collapses past six properties. A pipeline has five without a
-// source update (Domains, Owners, Tier, Certification, Usage) and six with one,
-// so its header has nothing to expand.
 const assetsWithSourceUpdate = [
-  { name: 'table', entity: table, headerOverflows: true },
-  { name: 'dashboard', entity: dashboard, headerOverflows: true },
-  { name: 'pipeline', entity: pipeline, headerOverflows: false },
+  { name: 'table', entity: table },
+  { name: 'dashboard', entity: dashboard },
+  { name: 'pipeline', entity: pipeline },
 ];
 
 const assetsWithoutSourceUpdate = [
-  { name: 'table', entity: new TableClass(), headerOverflows: true },
-  { name: 'dashboard', entity: new DashboardClass(), headerOverflows: true },
-  { name: 'pipeline', entity: new PipelineClass(), headerOverflows: false },
+  { name: 'table', entity: new TableClass() },
+  { name: 'dashboard', entity: new DashboardClass() },
+  { name: 'pipeline', entity: new PipelineClass() },
 ];
-
-const showAllHeaderProperties = async (
-  page: Page,
-  headerOverflows: boolean
-) => {
-  if (headerOverflows) {
-    await expandHeaderProperties(page);
-  } else {
-    await expect(page.getByTestId('header-properties-toggle')).toHaveCount(0);
-  }
-};
 
 test.describe('Asset source update time in the entity header', () => {
   test.use({ timezoneId: 'UTC' });
@@ -93,13 +79,13 @@ test.describe('Asset source update time in the entity header', () => {
     await redirectToHomePage(page);
   });
 
-  for (const { name, entity, headerOverflows } of assetsWithSourceUpdate) {
+  for (const { name, entity } of assetsWithSourceUpdate) {
     test(`shows when the ${name} was last updated at its source`, async ({
       page,
     }) => {
       await entity.visitEntityPage(page);
       await expect(page.getByTestId('data-assets-header')).toBeVisible();
-      await showAllHeaderProperties(page, headerOverflows);
+      await expandHeaderProperties(page);
 
       const header = page.getByTestId('data-asset-header-metadata');
       const sourceUpdated = header.getByTestId('source-updated-at');
@@ -120,8 +106,8 @@ test.describe('Asset source update time in the entity header', () => {
     });
   }
 
-  for (const { name, entity, headerOverflows } of assetsWithoutSourceUpdate) {
-    test(`omits the source update time when the ${name} source reported none`, async ({
+  for (const { name, entity } of assetsWithoutSourceUpdate) {
+    test(`shows a dash for the source update time when the ${name} source reported none`, async ({
       page,
     }) => {
       await entity.visitEntityPage(page);
@@ -129,9 +115,11 @@ test.describe('Asset source update time in the entity header', () => {
       const header = page.getByTestId('data-assets-header');
 
       await expect(header).toBeVisible();
-      await showAllHeaderProperties(page, headerOverflows);
+      await expandHeaderProperties(page);
+      await expect(
+        header.getByTestId('header-property-sourceUpdatedAt')
+      ).toContainText('--');
       await expect(header.getByTestId('source-updated-at')).toHaveCount(0);
-      await expect(header.getByText('Updated at source')).toHaveCount(0);
     });
   }
 });

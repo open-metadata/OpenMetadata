@@ -369,20 +369,13 @@ export const testProfilerTabPermission = async (
  */
 const checkHeaderUsage = async (
   testUserPage: Page,
-  effect: 'allow' | 'deny',
-  { isHeaderCollapsed = true }: { isHeaderCollapsed?: boolean } = {}
+  effect: 'allow' | 'deny'
 ) => {
   await expect(
     testUserPage.getByTestId('data-asset-header-metadata')
   ).toBeVisible();
 
-  if (isHeaderCollapsed) {
-    await expandHeaderProperties(testUserPage);
-  } else {
-    await expect(
-      testUserPage.getByTestId('header-properties-toggle')
-    ).toHaveCount(0);
-  }
+  await expandHeaderProperties(testUserPage);
 
   const usage = testUserPage
     .getByTestId('data-asset-header-metadata')
@@ -446,10 +439,7 @@ export const testTableSpecificOperations = async (
     "You don't have necessary permissions. Please check with the admin to get the View Data Observability permission."
   );
 
-  // Without Usage the table header fits in six properties, so nothing is collapsed.
-  await checkHeaderUsage(testUserPage, effect, {
-    isHeaderCollapsed: effect === 'allow',
-  });
+  await checkHeaderUsage(testUserPage, effect);
 };
 
 export const testTopicSpecificOperations = async (
@@ -588,10 +578,7 @@ export const testDashboardSpecificOperations = async (
   await redirectToHomePage(testUserPage);
   await entity.visitEntityPage(testUserPage);
 
-  // Without Usage the dashboard header fits in six properties, so nothing is collapsed.
-  await checkHeaderUsage(testUserPage, effect, {
-    isHeaderCollapsed: effect === 'allow',
-  });
+  await checkHeaderUsage(testUserPage, effect);
 
   if (effect === 'allow') {
     await testVotePreservesUsage(testUserPage);
@@ -606,8 +593,7 @@ export const testMlModelSpecificOperations = async (
   await redirectToHomePage(testUserPage);
   await entity.visitEntityPage(testUserPage);
 
-  // The ML model header fits in six properties with or without Usage.
-  await checkHeaderUsage(testUserPage, effect, { isHeaderCollapsed: false });
+  await checkHeaderUsage(testUserPage, effect);
 
   if (effect === 'allow') {
     await testVotePreservesUsage(testUserPage);

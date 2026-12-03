@@ -64,6 +64,7 @@ import { ContractExecutionStatus } from '../../../generated/entity/data/dataCont
 import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
 import { Table } from '../../../generated/entity/data/table';
 import { Operation } from '../../../generated/entity/policies/policy';
+import { EntityHeader } from '../../../generated/system/ui/page';
 import { EntityReference } from '../../../generated/type/entityReference';
 import { LifeCycle } from '../../../generated/type/lifeCycle';
 import { Style } from '../../../generated/type/schema';
@@ -85,6 +86,7 @@ import {
   getSourceUpdatedAtProperty,
 } from '../../../utils/DataAssetsHeader.utils';
 import { saveDomainViaApi } from '../../../utils/DomainSyncUtils';
+import { normalizeEntityHeader } from '../../../utils/EntityHeaderProperties.utils';
 import EntityLink from '../../../utils/EntityLink';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
@@ -104,6 +106,7 @@ import { useRequiredParams } from '../../../utils/useRequiredParams';
 import Certification from '../../Certification/Certification.component';
 import AnnouncementsWidgetV3Body from '../../common/AnnouncementsWidget/AnnouncementsWidgetV3Body.component';
 import CertificationTag from '../../common/CertificationTag/CertificationTag';
+import { EntityWithExtension } from '../../common/CustomPropertyTable/useCustomPropertyValueSave.interface';
 import AnnouncementDrawer from '../../common/EntityPageInfos/AnnouncementDrawer/AnnouncementDrawer';
 import ManageButton from '../../common/EntityPageInfos/ManageButton/ManageButton';
 import HeaderBreadcrumb from '../../common/HeaderBreadcrumb/HeaderBreadcrumb.component';
@@ -124,6 +127,7 @@ import { TagChipTooltip } from '../../Tag/TagChipTooltip/TagChipTooltip';
 import { AssetsUnion } from '../AssetsSelectionModal/AssetSelectionModal.interface';
 import EntityHeaderProperties from '../EntityHeaderProperties/EntityHeaderProperties';
 import { HeaderProperty } from '../EntityHeaderProperties/EntityHeaderProperties.types';
+import { useHeaderCustomProperties } from '../EntityHeaderProperties/useHeaderCustomProperties';
 import './data-asset-header.less';
 import {
   DataAssetHeaderInfo,
@@ -133,6 +137,12 @@ import {
 } from './DataAssetsHeader.interface';
 import { FollowStarIcon } from './FollowStarIcon.component';
 import { StatItem } from './StatItem.component';
+
+const resolveEntityHeader = (
+  isCustomizedView: boolean,
+  draftHeader?: EntityHeader,
+  savedHeader?: EntityHeader
+) => normalizeEntityHeader(isCustomizedView ? draftHeader : savedHeader);
 
 const computeCanShowFollowStat = (
   excludeEntityService: boolean,
@@ -160,7 +170,7 @@ export const DataAssetsHeader = ({
   hardDeleteMessagePostFix,
   onRestoreDataAsset,
   onDisplayNameUpdate,
-  afterDomainUpdateAction,
+  afterEntityUpdateAction,
   onProfilerSettingUpdate,
   onUpdateRetentionPeriod,
   extraDropdownContent,
@@ -175,6 +185,9 @@ export const DataAssetsHeader = ({
   onStyleUpdate,
   disableRunAgentsButtonMessage,
   breadcrumbData,
+  entityHeader,
+  personaName,
+  onEntityHeaderChange,
 }: DataAssetsHeaderProps) => {
   const { serviceCategory } = useRequiredParams<{
     serviceCategory: ServiceCategory;
@@ -523,6 +536,19 @@ export const DataAssetsHeader = ({
     can,
   } = flags;
   const editCertificationPermission = can(Operation.EditCertification);
+  const headerConfig = resolveEntityHeader(
+    isCustomizedView,
+    entityHeader,
+    customizedPage?.entityHeader
+  );
+  const customHeaderProperties = useHeaderCustomProperties({
+    entityType,
+    entity: dataAsset as EntityWithExtension,
+    entityHeader: headerConfig,
+    listAll: isCustomizedView,
+    canEdit: flags.canEditCustomFields,
+    onEntityUpdated: afterEntityUpdateAction,
+  });
   const { can: canAutoPilot } = useEntityPermissions(
     ResourceEntity.APPLICATION,
     AUTO_PILOT_APP_NAME,
@@ -886,7 +912,7 @@ export const DataAssetsHeader = ({
       dataAsset.fullyQualifiedName ?? '',
       dataAsset.id ?? '',
       noop,
-      afterDomainUpdateAction
+      afterEntityUpdateAction
     );
 
   const editableProperty = (
@@ -1046,13 +1072,17 @@ export const DataAssetsHeader = ({
       : []),
   ];
 
+  // Usage stays off the header for a viewer who may not see it, rather than
+  // showing as an empty cell. The customize page lists it for the persona.
+  const showsUsage = isCustomizedView || flags.canViewUsage;
   const headerProperties: HeaderProperty[] = [
     ...getStandardProperties(),
     ...extraInfo,
     getSourceUpdatedAtProperty(
       (dataAsset as { lifeCycle?: LifeCycle }).lifeCycle?.updated?.timestamp
     ),
-  ];
+    ...customHeaderProperties,
+  ].filter(({ id }) => id !== HeaderPropertyId.Usage || showsUsage);
 
   const renderFooterOverlays = () => (
     <>
@@ -1150,7 +1180,12 @@ export const DataAssetsHeader = ({
           </div>
         </div>
 
-        <EntityHeaderProperties properties={headerProperties} />
+        <EntityHeaderProperties
+          entityHeader={headerConfig}
+          personaName={personaName}
+          properties={headerProperties}
+          onEntityHeaderChange={onEntityHeaderChange}
+        />
       </div>
 
       {renderFooterOverlays()}

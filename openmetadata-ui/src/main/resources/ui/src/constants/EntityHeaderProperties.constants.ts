@@ -14,7 +14,38 @@
 // ADR:2026-11-27-entity-header-shows-six-properties-behind-show-more
 export const COLLAPSED_HEADER_PROPERTY_COUNT = 6;
 
-/** Ids of the properties an entity header can show. */
+export const HEADER_PROPERTY_SEARCH_DEBOUNCE_MS = 300;
+
+export const CUSTOM_PROPERTY_HEADER_ID_PREFIX = 'extension.';
+
+/**
+ * The custom property types a header cell can show, in the order the panel
+ * lists them: types whose value fits on one line. A multi-select enum does
+ * not (ADR:2026-11-27-persona-entity-header-stores-ordered-property-ids).
+ */
+export const HEADER_CUSTOM_PROPERTY_TYPES = [
+  'string',
+  'integer',
+  'number',
+  'email',
+  'date-cp',
+  'dateTime-cp',
+  'time-cp',
+  'timestamp',
+  'duration',
+  'timeInterval',
+  'enum',
+  'hyperlink-cp',
+  'entityReference',
+];
+
+export const ENUM_CUSTOM_PROPERTY_TYPE = 'enum';
+
+/**
+ * Ids of the standard entity header properties. They are stored in a persona's
+ * page as `entityHeader.properties`, so renaming one drops it from every saved
+ * header that pins it (ADR:2026-11-27-persona-entity-header-stores-ordered-property-ids).
+ */
 export enum HeaderPropertyId {
   Domains = 'domains',
   Owners = 'owners',
@@ -46,4 +77,10 @@ export enum HeaderPropertyId {
   FileExtension = 'fileExtension',
   FileVersion = 'fileVersion',
   MimeType = 'mimeType',
+}
+
+export enum HeaderPropertyFilter {
+  All = 'all',
+  Standard = 'standard',
+  Custom = 'custom',
 }
