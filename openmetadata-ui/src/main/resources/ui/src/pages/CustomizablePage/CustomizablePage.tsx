@@ -24,6 +24,7 @@ import { Link } from 'react-router-dom';
 import withSuspenseFallback from '../../components/AppRouter/withSuspenseFallback';
 import DocumentTitle from '../../components/common/DocumentTitle/DocumentTitle';
 import NoDataPlaceholder from '../../components/common/EmptyPlaceholder/NoDataPlaceholder';
+import SomethingWentWrongPlaceholder from '../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../components/common/Loader/Loader';
 import CustomizeMyData from '../../components/MyData/CustomizableComponents/CustomizeMyData/CustomizeMyData';
 import {
@@ -238,6 +239,7 @@ const CustomizablePageContent = () => {
   const queryClient = useQueryClient();
   const [isLoading, setIsLoading] = useState(true);
   const [personaDetails, setPersonaDetails] = useState<Persona>();
+  const [reloadCount, setReloadCount] = useState(0);
   const { document, setDocument, currentPage, setCurrentPageType, reset } =
     useCustomizeStore();
 
@@ -532,7 +534,7 @@ const CustomizablePageContent = () => {
     return () => {
       active = false;
     };
-  }, [personaFQN, pageFqn]);
+  }, [personaFQN, pageFqn, reloadCount]);
 
   if (isLoading) {
     return <Loader />;
@@ -572,10 +574,14 @@ const CustomizablePageContent = () => {
     );
   }
 
+  // Only a non-404 document fetch error leaves the document empty here.
   if (!document) {
     return (
       <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
-        <NoDataPlaceholder data-testid="no-data-placeholder" />
+        <SomethingWentWrongPlaceholder
+          data-testid="something-went-wrong-placeholder"
+          onReload={() => setReloadCount((count) => count + 1)}
+        />
       </div>
     );
   }

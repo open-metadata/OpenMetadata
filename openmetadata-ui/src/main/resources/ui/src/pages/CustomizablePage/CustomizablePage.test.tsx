@@ -265,9 +265,17 @@ describe('CustomizablePage component', () => {
 
     expect(mockReset).toHaveBeenCalled();
     expect(mockShowErrorToast).toHaveBeenCalled();
-    expect(screen.getByTestId('no-data-placeholder')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('something-went-wrong-placeholder')
+    ).toBeInTheDocument();
     expect(screen.queryByTestId('customize-my-data')).toBeNull();
     expect(updateDocument).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'label.reload' }));
+    });
+
+    expect(getDocumentByFQN).toHaveBeenCalledTimes(2);
   });
 
   it('reloads the store when the persona in the URL changes', async () => {
