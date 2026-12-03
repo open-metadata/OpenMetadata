@@ -70,7 +70,7 @@ describe('The Add Domain form', suiteTimeout(150_000), () => {
     [
       'a name with special characters',
       { name: 'Invalid::Name', displayName: 'Test Domain' },
-      'Name must contain only letters, numbers, underscores, hyphens, periods, parenthesis, and ampersands.',
+      'Name cannot contain double colons (::), greater-than (>), double quotes ("), or control characters.',
     ],
     [
       'a name over 128 characters',
