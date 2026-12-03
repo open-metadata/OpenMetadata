@@ -1,0 +1,115 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { http, HttpResponse } from 'msw';
+import { User } from '../../../generated/entity/teams/user';
+import { worker } from '../msw';
+import { cursorPage, searchPage } from './paging';
+
+/** A plain (non-admin, non-bot) user, shaped like `GET /v1/users/name/{name}`. */
+export const person = (n: number, overrides: Partial<User> = {}): User => ({
+  id: `0a8f0c1e-0000-4000-8000-0000000009${String(n).padStart(2, '0')}`,
+  name: `pw_user_${n}`,
+  fullyQualifiedName: `pw_user_${n}`,
+  displayName: `PW User ${n}`,
+  email: `pw_user_${n}@example.com`,
+  isAdmin: false,
+  isBot: false,
+  deleted: false,
+  teams: [],
+  roles: [],
+  ...overrides,
+});
+
+/**
+ * Serves users the way UserResource does: the list (`include=deleted` lists
+ * only soft-deleted users), the user search index, lookup by name, soft and
+ * hard DELETE, and restore. Records every list and search request and write.
+ */
+export const serveUsers = (initial: User[]) => {
+  const byId = new Map<string, User>(
+    initial.map((u) => [u.id, structuredClone(u)])
+  );
+  const listCalls: URL[] = [];
+  const searchCalls: URL[] = [];
+  const deletes: { name: string; query: string }[] = [];
+  const restores: string[] = [];
+  const byName = (name: string) =>
+    [...byId.values()].find((u) => u.name === decodeURIComponent(name));
+  const notFound = () => HttpResponse.json({ code: 404 }, { status: 404 });
+
+  worker.use(
+    http.get('/api/v1/users', ({ request }) => {
+      const url = new URL(request.url);
+      listCalls.push(url);
+      const wantsDeleted = url.searchParams.get('include') === 'deleted';
+
+      return HttpResponse.json(
+        cursorPage(
+          [...byId.values()].filter(
+            (u) => !u.isBot && Boolean(u.deleted) === wantsDeleted
+          ),
+          url
+        )
+      );
+    }),
+    http.get('/api/v1/search/query', ({ request }) => {
+      const url = new URL(request.url);
+      if (!(url.searchParams.get('index') ?? '').includes('user')) {
+        return undefined;
+      }
+      searchCalls.push(url);
+      const deleted = url.searchParams.get('deleted') === 'true';
+
+      return HttpResponse.json(
+        searchPage(
+          [...byId.values()].filter((u) => Boolean(u.deleted) === deleted),
+          url
+        )
+      );
+    }),
+    http.get('/api/v1/users/name/:name', ({ params }) => {
+      const found = byName(String(params.name));
+
+      return found ? HttpResponse.json(found) : notFound();
+    }),
+    http.put('/api/v1/users/restore', async ({ request }) => {
+      const { id } = (await request.json()) as { id: string };
+      const current = byId.get(id);
+      if (!current) {
+        return notFound();
+      }
+      restores.push(current.name);
+      const next = { ...current, deleted: false };
+      byId.set(id, next);
+
+      return HttpResponse.json(next);
+    }),
+    http.delete('/api/v1/users/:id', ({ params, request }) => {
+      const current = byId.get(String(params.id));
+      if (!current) {
+        return notFound();
+      }
+      const url = new URL(request.url);
+      deletes.push({ name: current.name, query: url.search });
+      if (url.searchParams.get('hardDelete') === 'true') {
+        byId.delete(current.id);
+      } else {
+        byId.set(current.id, { ...current, deleted: true });
+      }
+
+      return HttpResponse.json(current);
+    })
+  );
+
+  return { listCalls, searchCalls, deletes, restores };
+};

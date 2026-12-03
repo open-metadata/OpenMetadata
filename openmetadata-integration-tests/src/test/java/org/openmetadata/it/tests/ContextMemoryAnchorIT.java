@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -189,7 +190,8 @@ public class ContextMemoryAnchorIT {
             .index("context_memory_search_index")
             .execute()
             .contains(unanchored.getId().toString()));
-    assertFalse(
+    // A memory-only search checks each match's anchor, so a reader of the anchor finds it (#36435).
+    assertTrue(
         readerClient
             .search()
             .query(query)
@@ -212,12 +214,14 @@ public class ContextMemoryAnchorIT {
         adminMemories()
             .create(
                 entityMemory(ns, "pinned-shown")
+                    .withDisplayName(query)
                     .withQuestion(query)
                     .withPrimaryEntity(ref(Entity.TABLE, anchor.getId())));
     ContextMemory privateOne =
         adminMemories()
             .create(
                 privateMemory(ns, "pinned-private")
+                    .withDisplayName(query)
                     .withQuestion(query)
                     .withPrimaryEntity(ref(Entity.TABLE, anchor.getId())));
     User reader = createUser(ns, null, null);
@@ -254,13 +258,18 @@ public class ContextMemoryAnchorIT {
         countedHits(clientOf(reader), Entity.CONTEXT_MEMORY, query, null),
         "the entity type names the same memory-only search");
     assertEquals(0, countedHits(clientOf(blocked), query, null));
-    // The query matches these memories only, so the totals on "all" count them alone.
+    // "all" searches the asset types' configured fields, which exclude a memory's question, so the
+    // display name carries the query there. Fuzzy matching also admits other entities, so count
+    // the memories only.
+    assertTrue(
+        searchHits(SdkClients.adminClient(), "all", query, null).contains(shown.getId()),
+        "the query matches the memory on \"all\"");
     assertFalse(
         searchHits(clientOf(reader), "all", query, null).contains(shown.getId()),
         "a search over several indexes keeps the pinned-anchor rule");
-    assertEquals(0, countedHits(clientOf(reader), "all", query, null));
+    assertEquals(0, countedMemories(clientOf(reader), "all", query, null));
     assertTrue(searchHits(clientOf(reader), "all", query, pinned).contains(shown.getId()));
-    assertEquals(1, countedHits(clientOf(reader), "all", query, pinned));
+    assertEquals(1, countedMemories(clientOf(reader), "all", query, pinned));
   }
 
   /** A file anchor is read by the file's own sharing too, in a pinned search as in REST. */
@@ -544,6 +553,30 @@ public class ContextMemoryAnchorIT {
             .queryFilter(queryFilter)
             .execute();
     return JsonUtils.readTree(response).path("hits").path("total").path("value").asLong();
+  }
+
+  /** The context memories {@code /v1/search/entityTypeCounts} on {@code index} counts. */
+  private static long countedMemories(
+      OpenMetadataClient client, String index, String query, String queryFilter) {
+    String response =
+        client
+            .search()
+            .entityTypeCounts()
+            .query(query)
+            .index(index)
+            .queryFilter(queryFilter)
+            .execute();
+    JsonNode aggregations = JsonUtils.readTree(response).path("aggregations");
+    JsonNode entityTypes =
+        aggregations.has("entityType")
+            ? aggregations.path("entityType")
+            : aggregations.path("sterms#entityType");
+    for (JsonNode bucket : entityTypes.path("buckets")) {
+      if (Entity.CONTEXT_MEMORY.equals(bucket.path("key").asText())) {
+        return bucket.path("doc_count").asLong();
+      }
+    }
+    return 0;
   }
 
   /** The memory ids {@code /v1/search/query} returns to {@code client}. */

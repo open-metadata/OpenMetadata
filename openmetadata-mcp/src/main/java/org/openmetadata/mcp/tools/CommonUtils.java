@@ -31,6 +31,7 @@ import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 
 @Slf4j
 public class CommonUtils {
@@ -57,12 +58,35 @@ public class CommonUtils {
       String fields,
       Include include,
       SecurityContext securityContext) {
-    EntityInterface<?> entity =
+    return McpResponseUtils.maskSecrets(
+        readVisibleEntity(entityType, fqn, fields, include, securityContext));
+  }
+
+  /** Reads details using the same resource context that authorized the request. */
+  public static EntityInterface<?> readEntityDetailsForCaller(
+      final String entityType,
+      final String fqn,
+      final Authorizer authorizer,
+      final SecurityContext securityContext,
+      final ResourceContextInterface resourceContext) {
+    final EntityInterface<?> entity =
+        readVisibleEntity(entityType, fqn, "*", null, securityContext);
+    return McpResponseUtils.maskSecretsForCaller(
+        entity, authorizer, securityContext, resourceContext);
+  }
+
+  private static EntityInterface<?> readVisibleEntity(
+      final String entityType,
+      final String fqn,
+      final String fields,
+      final Include include,
+      final SecurityContext securityContext) {
+    final EntityInterface<?> entity =
         Entity.getEntityByName(
             entityType, fqn, ContextMemoryVisibility.guardFields(entityType, fields), include);
     ContextMemoryVisibility.enforceVisibility(entity, securityContext);
     AnnouncementVisibility.enforceVisibility(entity, securityContext);
-    return McpResponseUtils.maskSecrets(entity);
+    return entity;
   }
 
   /**
