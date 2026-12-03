@@ -9,8 +9,8 @@ import org.openmetadata.schema.tests.DataQualityReport;
 import org.openmetadata.service.security.listaccess.AccessScope;
 
 /**
- * Interface for search aggregation operations.
- * Provides methods for executing aggregation queries against search indices.
+ * Interface for search aggregation operations. Every aggregation takes an explicit {@link
+ * AccessScope} only — no subjectless overloads and no security logic in interface defaults.
  */
 public interface AggregationManagementClient {
 

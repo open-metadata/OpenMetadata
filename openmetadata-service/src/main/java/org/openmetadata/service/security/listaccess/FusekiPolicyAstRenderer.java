@@ -13,9 +13,11 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.listaccess.RowPredicate.And;
 import org.openmetadata.service.security.listaccess.RowPredicate.AnyTeamOwner;
 import org.openmetadata.service.security.listaccess.RowPredicate.Approx;
+import org.openmetadata.service.security.listaccess.RowPredicate.AuditReportVisibleTo;
 import org.openmetadata.service.security.listaccess.RowPredicate.CertifiedAny;
 import org.openmetadata.service.security.listaccess.RowPredicate.Cond;
 import org.openmetadata.service.security.listaccess.RowPredicate.Const;
+import org.openmetadata.service.security.listaccess.RowPredicate.ContextMemoryVisibleTo;
 import org.openmetadata.service.security.listaccess.RowPredicate.ExactDomains;
 import org.openmetadata.service.security.listaccess.RowPredicate.InDomains;
 import org.openmetadata.service.security.listaccess.RowPredicate.InResources;
@@ -105,7 +107,14 @@ public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
       case InResources resources -> anyAttr("type", sortedStrings(resources.resources()));
       case IsAdminUser ignored -> userFlag("isAdmin");
       case IsBotUser ignored -> userFlag("isBot");
+      case AuditReportVisibleTo ignored -> failClosedSearchOnlyLeaf(exactness);
+      case ContextMemoryVisibleTo ignored -> failClosedSearchOnlyLeaf(exactness);
     };
+  }
+
+  private ObjectNode failClosedSearchOnlyLeaf(Exactness exactness) {
+    exactness.exact = false;
+    return constNode(false);
   }
 
   private ObjectNode renderOwnerUnderTeams(

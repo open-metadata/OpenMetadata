@@ -13,15 +13,15 @@ import es.co.elastic.clients.elasticsearch.core.search.Highlight;
 import es.co.elastic.clients.elasticsearch.core.search.SourceConfig;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashSet;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilder;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
 import org.openmetadata.service.search.security.AuditReportSearchVisibility;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
+import org.openmetadata.service.search.security.FieldVisibility;
 
 public class ElasticSearchRequestBuilder {
   private Query query;
@@ -199,30 +199,37 @@ public class ElasticSearchRequestBuilder {
     return this;
   }
 
-  public ElasticSearchRequestBuilder mergeSourceExcludes(List<String> requiredExcludes) {
-    if (requiredExcludes != null && !requiredExcludes.isEmpty()) {
-      boolean fetchDisabled =
-          sourceConfig != null
-              && sourceConfig.isFetch()
-              && Boolean.FALSE.equals(sourceConfig.fetch());
-      if (!fetchDisabled) {
-        List<String> includeList = new ArrayList<>();
-        Set<String> excludeSet = new LinkedHashSet<>();
-        if (sourceConfig != null && sourceConfig.isFilter() && sourceConfig.filter() != null) {
-          if (sourceConfig.filter().includes() != null) {
-            includeList.addAll(sourceConfig.filter().includes());
-          }
-          if (sourceConfig.filter().excludes() != null) {
-            excludeSet.addAll(sourceConfig.filter().excludes());
-          }
-        }
-        excludeSet.addAll(requiredExcludes);
-        List<String> mergedExcludes = new ArrayList<>(excludeSet);
-        this.sourceConfig =
-            SourceConfig.of(s -> s.filter(f -> f.includes(includeList).excludes(mergedExcludes)));
-      }
+  public ElasticSearchRequestBuilder mergeSourceExcludes(Collection<String> requiredExcludes) {
+    if (requiredExcludes != null && !requiredExcludes.isEmpty() && !isFetchDisabled()) {
+      List<String> includes = currentSourceIncludes();
+      List<String> excludes =
+          FieldVisibility.mergeExcludes(currentSourceExcludes(), requiredExcludes);
+      this.sourceConfig =
+          SourceConfig.of(s -> s.filter(f -> f.includes(includes).excludes(excludes)));
     }
     return this;
+  }
+
+  private boolean isFetchDisabled() {
+    return sourceConfig != null
+        && sourceConfig.isFetch()
+        && Boolean.FALSE.equals(sourceConfig.fetch());
+  }
+
+  private List<String> currentSourceIncludes() {
+    return hasSourceFilter() && sourceConfig.filter().includes() != null
+        ? new ArrayList<>(sourceConfig.filter().includes())
+        : List.of();
+  }
+
+  private List<String> currentSourceExcludes() {
+    return hasSourceFilter() && sourceConfig.filter().excludes() != null
+        ? sourceConfig.filter().excludes()
+        : List.of();
+  }
+
+  private boolean hasSourceFilter() {
+    return sourceConfig != null && sourceConfig.isFilter() && sourceConfig.filter() != null;
   }
 
   public SourceConfig fetchSource() {

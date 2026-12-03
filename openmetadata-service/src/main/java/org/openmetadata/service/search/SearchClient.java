@@ -19,6 +19,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.exception.CustomExceptionMessage;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
 
 public interface SearchClient
@@ -968,9 +969,12 @@ public interface SearchClient
 
   String FIELDS_TO_REMOVE = "fieldsToRemove";
 
-  /** Returns a scope-bound read view enforcing {@code scope} on every search/aggregation read. */
-  default ScopedSearchClient forScope(AccessScope scope) {
-    return new ScopedSearchClient(this, scope);
+  /** Returns the policy-scoped {@link SearchEngine} port backed by this client. */
+  SearchEngine searchEngine();
+
+  /** Returns the {@link RBACConditionEvaluator} bound to this client, if configured. */
+  default RBACConditionEvaluator getRbacConditionEvaluator() {
+    return null;
   }
 
   boolean isClientAvailable();

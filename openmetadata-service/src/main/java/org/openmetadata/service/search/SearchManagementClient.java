@@ -2,17 +2,13 @@ package org.openmetadata.service.search;
 
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
-import java.util.List;
 import org.openmetadata.schema.api.search.SearchSettings;
-import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.service.security.listaccess.AccessScope;
 
 /**
- * Interface for managing search operations.
- * This interface provides methods for executing various types of searches
- * including full-text search, NLQ search, direct query search, field-based search,
- * and pagination operations.
+ * Interface for search operations. Every read takes an explicit {@link AccessScope} only — no
+ * subjectless overloads and no security logic in interface defaults.
  */
 public interface SearchManagementClient {
 
@@ -29,105 +25,31 @@ public interface SearchManagementClient {
   SearchResultListMapper searchSimilarContextMemories(String text, String filterJson, int size)
       throws IOException;
 
-  Response previewSearch(SearchRequest request, AccessScope scope, SearchSettings searchSettings)
+  Response previewSearch(SearchRequest request, SearchSettings searchSettings, AccessScope scope)
       throws IOException;
 
   Response searchBySourceUrl(String sourceUrl, AccessScope scope) throws IOException;
 
-  Response searchByField(
-      String fieldName,
-      String fieldValue,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      AccessScope scope)
-      throws IOException;
+  Response searchByField(ReadOperation.FieldLookup lookup, AccessScope scope) throws IOException;
 
-  Response searchByFieldWithOptions(
-      String fieldName,
-      String fieldValue,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      String requiredExistsField,
-      boolean trackTotalHits,
-      AccessScope scope)
-      throws IOException;
-
-  Response searchByTerms(
-      String fieldName,
-      List<String> fieldValues,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      boolean trackTotalHits,
-      AccessScope scope)
-      throws IOException;
+  Response searchByTerms(ReadOperation.TermsLookup lookup, AccessScope scope) throws IOException;
 
   boolean isFieldMappedInIndex(String index, String fieldPath) throws IOException;
 
-  SearchResultListMapper listWithOffset(
-      String filter,
-      int limit,
-      int offset,
-      String index,
-      SearchSortFilter searchSortFilter,
-      String q,
-      String queryString,
-      AccessScope scope,
-      List<ContextMemoryStatus> memoryStatuses)
+  SearchResultListMapper listWithOffset(ReadOperation.OffsetPage page, AccessScope scope)
       throws IOException;
 
-  SearchResultListMapper listWithDeepPagination(
-      String index,
-      String query,
-      String filter,
-      String[] fields,
-      SearchSortFilter searchSortFilter,
-      int size,
-      Object[] searchAfter,
-      AccessScope scope)
+  SearchResultListMapper listWithDeepPagination(ReadOperation.DeepPage page, AccessScope scope)
       throws IOException;
 
   Response searchWithDirectQuery(SearchRequest request, AccessScope scope) throws IOException;
 
   Response searchWithNLQ(SearchRequest request, AccessScope scope) throws IOException;
 
-  /**
-   * Search for entity relationships.
-   * This method searches for entities connected through relationships,
-   * traversing both upstream and downstream relationships up to specified depths.
-   *
-   * @param fqn the fully qualified name of the entity to search relationships for
-   * @param upstreamDepth the depth to traverse for upstream relationships
-   * @param downstreamDepth the depth to traverse for downstream relationships
-   * @param queryFilter JSON filter to apply to the relationship search
-   * @param deleted whether to include deleted entities
-   * @return response containing entity relationship graph data
-   * @throws IOException if search execution fails
-   */
   Response searchEntityRelationship(
       String fqn, int upstreamDepth, int downstreamDepth, String queryFilter, boolean deleted)
       throws IOException;
 
-  /**
-   * Search for schema entity relationships.
-   * This method searches for relationships of all tables within a database schema,
-   * providing a comprehensive view of the schema's entity relationships.
-   *
-   * @param fqn the fully qualified name of the database schema
-   * @param upstreamDepth the depth to traverse for upstream relationships
-   * @param downstreamDepth the depth to traverse for downstream relationships
-   * @param queryFilter JSON filter to apply to the relationship search
-   * @param deleted whether to include deleted entities
-   * @return response containing schema entity relationship graph data
-   * @throws IOException if search execution fails
-   */
   Response searchSchemaEntityRelationship(
       String fqn, int upstreamDepth, int downstreamDepth, String queryFilter, boolean deleted)
       throws IOException;

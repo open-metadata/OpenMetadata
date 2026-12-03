@@ -165,7 +165,9 @@
         "type": "text"
       },
       "email": {
-        "type": "text"
+        "type": "keyword",
+        "index": false,
+        "doc_values": false
       },
       "isAdmin": {
         "type": "text"
