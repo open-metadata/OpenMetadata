@@ -11380,6 +11380,23 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
+   * The CSV headers that identify a row of this entity's import, qualifiers first and the
+   * identifier last. A CSV import is compared with the catalog (unchanged rows skipped, absent
+   * columns kept) only for an importer that declares them; empty, the default, imports every row
+   * as written.
+   */
+  public List<String> getCsvKeyHeaders(boolean recursive) {
+    return List.of();
+  }
+
+  /** The key of a hierarchy's recursive CSV, where every row names its type and full name. */
+  protected static final List<String> CSV_HIERARCHY_KEYS =
+      List.of("entityType", "fullyQualifiedName");
+
+  protected static final List<String> CSV_NAME_KEY = List.of("name");
+  protected static final List<String> CSV_PARENT_AND_NAME_KEYS = List.of("parent", "name");
+
+  /**
    * For each CSV row type this entity's import updates only in part, the headers it writes to an
    * existing entity. A CSV import compares a matched row of such a type with the catalog on these
    * cells alone. Empty when every row type writes every cell of its layout.

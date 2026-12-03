@@ -121,7 +121,9 @@ public final class CsvImportRunner {
                 export == null ? List.of() : headerOf(export),
                 export == null ? null : () -> export,
                 request.skipUnchanged(),
-                repository.getCsvUpdatableHeadersByRowType()));
+                new CsvImportPlanner.Importer(
+                    repository.getCsvKeyHeaders(request.recursive()),
+                    repository.getCsvUpdatableHeadersByRowType())));
     int skipped = plan.skippedRows();
     report(callback, 0, plan.totalRows() - skipped, planMessage(plan));
     CsvImportResult result = importRows(plan.csvToImport(), callback);
@@ -146,17 +148,17 @@ public final class CsvImportRunner {
   }
 
   private static String planMessage(CsvImportPlan plan) throws SQLException {
-    int ambiguous = plan.ambiguousRows();
-    String ambiguousNote =
-        ambiguous > 0
-            ? String.format(" %d match more than one catalog entry and fail.", ambiguous)
+    int failed = plan.failedRows();
+    String failedNote =
+        failed > 0
+            ? String.format(
+                " %d fail first: they match more than one catalog entry, or have more values than"
+                    + " the header has columns.",
+                failed)
             : "";
     return String.format(
         "%d of %d rows already match the catalog and are skipped; importing %d.%s",
-        plan.unchangedRows(),
-        plan.totalRows(),
-        plan.totalRows() - plan.skippedRows(),
-        ambiguousNote);
+        plan.unchangedRows(), plan.totalRows(), plan.totalRows() - plan.skippedRows(), failedNote);
   }
 
   private CsvImportResult importRows(String csv, CsvImportProgressCallback callback)

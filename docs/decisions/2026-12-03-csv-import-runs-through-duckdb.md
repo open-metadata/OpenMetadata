@@ -32,8 +32,11 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    any order, below a junk first row. The export is used, not the documentation type, because an
    importer validates the layout its export writes (a table import is "recursive" in the UI but
    takes the table layout). With no export, the upload is only re-delimited, never re-mapped.
-3. **Rows join the export on their key** — entityType + fullyQualifiedName, or fullyQualifiedName
-   alone when the file has no entityType, else parent + name, else name. A row whose key the
+3. **Rows join the export on the key their importer declares** (`EntityRepository.getCsvKeyHeaders`):
+   entityType + fullyQualifiedName for a hierarchy's recursive CSV, parent + name for glossary
+   terms, entityFQN + name for test cases, name where it is unique. A qualifier may be left out of
+   the file; the identifier may not. An importer that declares no key, or whose layout lacks one of
+   its headers, is not compared at all: its rows go through the pipeline as written. A row whose key the
    export holds more than once fails, naming the key column that would choose between the entries
    ("add the parent column"): it is neither merged with a guessed entry nor sent on with its absent
    columns empty. A column absent from the file keeps the stored value; a present, empty cell still
@@ -45,7 +48,9 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    table's values, and a nested service-asset row are compared on the cells they write.
    Rows are skipped only for an admin importer: a skipped row is never authorized, and for anyone
    else "unchanged" against "refused" would tell them which guesses match the catalog. An import
-   in which no more than one row changes records no bulk-import version.
+   in which no more than one row changes records no bulk-import version. A row with more values
+   than the file's header has columns (a separator inside an unquoted value) fails, rather than
+   importing with its last value cut short; this holds for every importer.
 4. **A row that throws fails alone** (`EntityCsv.processRecord`); cancellation and a lost database
    connection still stop the job. An existing column whose `column.dataType` cell is empty keeps its
    type.

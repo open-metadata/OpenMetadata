@@ -669,6 +669,11 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
   }
 
   @Override
+  public List<String> getCsvKeyHeaders(boolean recursive) {
+    return recursive ? CSV_HIERARCHY_KEYS : CSV_NAME_KEY;
+  }
+
+  @Override
   public String exportToCsv(String name, String user, boolean recursive) throws IOException {
     return exportToCsv(name, user, recursive, null);
   }

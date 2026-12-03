@@ -906,6 +906,11 @@ public class TeamRepository extends EntityRepository<Team> {
   }
 
   @Override
+  public List<String> getCsvKeyHeaders(boolean recursive) {
+    return CSV_NAME_KEY;
+  }
+
+  @Override
   public String exportToCsv(String parentTeam, String user, boolean recursive) throws IOException {
     return exportToCsv(parentTeam, user, recursive, null);
   }

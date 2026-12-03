@@ -2345,6 +2345,12 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     setFieldsInternal(updated, getFields(TEST_SUITE_FIELD + "," + Entity.FIELD_TEST_SUITES));
   }
 
+  // A test case name repeats across the tables and columns it tests.
+  @Override
+  public List<String> getCsvKeyHeaders(boolean recursive) {
+    return List.of("entityFQN", "name");
+  }
+
   @Override
   public String exportToCsv(String name, String user, boolean recursive) throws IOException {
     return exportToCsv(name, user, recursive, null);

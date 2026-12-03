@@ -593,6 +593,11 @@ public class UserRepository extends EntityRepository<User> {
   }
 
   @Override
+  public List<String> getCsvKeyHeaders(boolean recursive) {
+    return CSV_NAME_KEY;
+  }
+
+  @Override
   public String exportToCsv(String importingTeam, String user, boolean recursive)
       throws IOException {
     Team team = daoCollection.teamDAO().findEntityByName(importingTeam);

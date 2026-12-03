@@ -2090,6 +2090,11 @@ public class TableRepository extends EntityRepository<Table> {
   }
 
   @Override
+  public List<String> getCsvKeyHeaders(boolean recursive) {
+    return List.of("column.name");
+  }
+
+  @Override
   public String exportToCsv(String name, String user, boolean recursive) throws IOException {
     return exportToCsv(name, user, recursive, null);
   }

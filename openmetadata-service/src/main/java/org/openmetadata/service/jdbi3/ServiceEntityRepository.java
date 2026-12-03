@@ -97,6 +97,11 @@ public abstract class ServiceEntityRepository<
    * shares ({@link ServiceAssetsCsv}). A service type that owns no assets has no CSV.
    */
   @Override
+  public List<String> getCsvKeyHeaders(boolean recursive) {
+    return CSV_HIERARCHY_KEYS;
+  }
+
+  @Override
   public String exportToCsv(
       String name, String user, boolean recursive, CsvExportProgressCallback callback)
       throws IOException {

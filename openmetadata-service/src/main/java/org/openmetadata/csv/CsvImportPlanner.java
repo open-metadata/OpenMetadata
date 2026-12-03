@@ -45,6 +45,7 @@ public final class CsvImportPlanner {
   static final String ROW = "__row";
   static final String UNCHANGED = "__unchanged";
   static final String AMBIGUOUS = "__ambiguous";
+  static final String OVERFLOW = "__overflow";
   private static final String AMBIGUOUS_KEYS = "ambiguous_keys";
   private static final String MATCHED = "__matched";
   private static final String TABLE_COLUMN_SEARCH_TYPE = "tablecolumn";
@@ -58,26 +59,38 @@ public final class CsvImportPlanner {
    * @param expectedHeaders the headers the import expects, in order
    * @param currentState the target's current CSV export, or null when unavailable
    * @param skipUnchanged whether rows equal to the current state skip the pipeline
-   * @param updatableHeadersByRowType for each row type the import updates only in part, the headers
-   *     it writes to an existing entity; a matched row of that type is compared on those cells alone
+   * @param importer what the importer declares about its layout
    */
   public record Request(
       Path upload,
       List<String> expectedHeaders,
       CurrentState currentState,
       boolean skipUnchanged,
-      Map<String, Set<String>> updatableHeadersByRowType) {
+      Importer importer) {
     public Request {
       expectedHeaders = List.copyOf(expectedHeaders);
+    }
+  }
+
+  /**
+   * What an importer declares about its layout.
+   *
+   * @param keyHeaders the headers that identify a row, qualifiers first and the identifier last;
+   *     with none, or with one the layout lacks, the import is not compared with the catalog
+   * @param updatableHeadersByRowType for each row type the import updates only in part, the headers
+   *     it writes to an existing entity; a matched row of that type is compared on those cells alone
+   */
+  public record Importer(
+      List<String> keyHeaders, Map<String, Set<String>> updatableHeadersByRowType) {
+    public static final Importer NOT_COMPARED = new Importer(List.of(), Map.of());
+
+    public Importer {
+      keyHeaders = List.copyOf(keyHeaders);
       updatableHeadersByRowType = Map.copyOf(updatableHeadersByRowType);
     }
 
-    public Request(
-        Path upload,
-        List<String> expectedHeaders,
-        CurrentState currentState,
-        boolean skipUnchanged) {
-      this(upload, expectedHeaders, currentState, skipUnchanged, Map.of());
+    public Importer(List<String> keyHeaders) {
+      this(keyHeaders, Map.of());
     }
   }
 
@@ -86,24 +99,29 @@ public final class CsvImportPlanner {
     String export() throws IOException;
   }
 
+  /** How many columns the file's header names, and how many its widest row has. */
+  record FileShape(int headerColumns, int columns) {}
+
   public static CsvImportPlan plan(DuckDbCsv duckDb, Request request)
       throws IOException, SQLException {
-    duckDb.loadCsv(UPLOAD_RAW, request.upload());
-    CsvHeaderMatcher.Match match =
-        CsvHeaderMatcher.match(
-            duckDb.head(UPLOAD_RAW, CsvHeaderMatcher.HEADER_SEARCH_ROWS),
-            request.expectedHeaders());
+    int columns = duckDb.loadCsv(UPLOAD_RAW, request.upload());
+    List<List<String>> head = duckDb.head(UPLOAD_RAW, CsvHeaderMatcher.HEADER_SEARCH_ROWS);
+    CsvHeaderMatcher.Match match = CsvHeaderMatcher.match(head, request.expectedHeaders());
     return match.isFound()
-        ? planMatched(duckDb, request, match)
+        ? planMatched(
+            duckDb,
+            request,
+            match,
+            new FileShape(lastNonEmpty(head.get(match.headerRowIndex())) + 1, columns))
         : CsvImportPlan.passThrough(duckDb, rawRowsAsCsv(duckDb));
   }
 
   private static CsvImportPlan planMatched(
-      DuckDbCsv duckDb, Request request, CsvHeaderMatcher.Match match)
+      DuckDbCsv duckDb, Request request, CsvHeaderMatcher.Match match, FileShape shape)
       throws IOException, SQLException {
     List<String> headers = request.expectedHeaders();
-    duckDb.execute(createUploadSql(match, headers));
-    List<Integer> allKeys = keyColumns(headers);
+    duckDb.execute(createUploadSql(match, headers, shape));
+    List<Integer> allKeys = keyColumns(headers, request.importer().keyHeaders());
     List<Integer> keys = uploadedKeys(allKeys, headers, match);
     boolean hasCurrent =
         needsCurrentState(request, match)
@@ -115,7 +133,10 @@ public final class CsvImportPlanner {
         duckDb,
         outputHeaders,
         new CsvImportPlan.Settings(
-            request.skipUnchanged() && hasCurrent, hasCurrent, ambiguity(headers, allKeys, keys)));
+            request.skipUnchanged() && hasCurrent,
+            hasCurrent,
+            ambiguity(headers, allKeys, keys),
+            shape.headerColumns()));
   }
 
   /** How a row whose key the catalog holds more than once is reported, and how to fix it. */
@@ -140,24 +161,16 @@ public final class CsvImportPlanner {
   }
 
   /**
-   * Rows are matched on entityType + fullyQualifiedName where the CSV has them (hierarchical
-   * imports), else on parent + name (glossary terms), else on name.
+   * The positions of the importer's declared key headers in the layout (entityType +
+   * fullyQualifiedName for a hierarchy, parent + name for glossary terms, entityFQN + name for test
+   * cases); none unless every one of them is in it, so a layout the importer did not describe is
+   * never matched on a guessed key.
    */
-  static List<Integer> keyColumns(List<String> headers) {
+  static List<Integer> keyColumns(List<String> headers, List<String> keyHeaders) {
     List<String> normalized = headers.stream().map(CsvHeaderMatcher::normalize).toList();
-    int fqn = normalized.indexOf("fullyqualifiedname");
-    int entityType = normalized.indexOf(ENTITY_TYPE_HEADER);
-    int parent = normalized.indexOf("parent");
-    int name = normalized.indexOf("name");
-    List<Integer> keys;
-    if (fqn >= 0) {
-      keys = entityType >= 0 ? List.of(entityType, fqn) : List.of(fqn);
-    } else if (name >= 0) {
-      keys = parent >= 0 ? List.of(parent, name) : List.of(name);
-    } else {
-      keys = List.of();
-    }
-    return keys;
+    List<Integer> keys =
+        keyHeaders.stream().map(CsvHeaderMatcher::normalize).map(normalized::indexOf).toList();
+    return keys.contains(-1) ? List.of() : keys;
   }
 
   /**
@@ -171,7 +184,8 @@ public final class CsvImportPlanner {
     return identified ? keys.stream().filter(match::hasColumn).toList() : List.of();
   }
 
-  private static String createUploadSql(CsvHeaderMatcher.Match match, List<String> headers) {
+  private static String createUploadSql(
+      CsvHeaderMatcher.Match match, List<String> headers, FileShape shape) {
     List<String> columns = new ArrayList<>();
     List<String> emptyChecks = new ArrayList<>();
     for (int i = 0; i < match.sourceColumns().size(); i++) {
@@ -184,13 +198,29 @@ public final class CsvImportPlanner {
       }
     }
     return String.format(
-        "CREATE TABLE %s AS SELECT rowid AS %s, %s FROM %s WHERE rowid > %d AND NOT (%s)",
+        "CREATE TABLE %s AS SELECT rowid AS %s, %s AS %s, %s FROM %s "
+            + "WHERE rowid > %d AND NOT (%s)",
         UPLOAD,
         ROW,
+        overflowSql(shape),
+        OVERFLOW,
         String.join(", ", columns),
         UPLOAD_RAW,
         match.headerRowIndex(),
         String.join(" AND ", emptyChecks));
+  }
+
+  /**
+   * How many values a row has when it has more than its header names, else 0. The extra values
+   * usually come from a separator inside an unquoted value; cut off, they would import as a
+   * shortened value.
+   */
+  private static String overflowSql(FileShape shape) {
+    String cases =
+        IntStream.iterate(shape.columns() - 1, i -> i >= shape.headerColumns(), i -> i - 1)
+            .mapToObj(i -> String.format("WHEN COALESCE(column%d, '') <> '' THEN %d", i, i + 1))
+            .collect(Collectors.joining(" "));
+    return cases.isEmpty() ? "0" : "CASE " + cases + " ELSE 0 END";
   }
 
   // An Explore export names a column row "tableColumn"; the importers call it "column".
@@ -274,7 +304,9 @@ public final class CsvImportPlanner {
     }
     String unchanged =
         hasCurrent
-            ? "(cur." + MATCHED + " IS NOT NULL AND " + String.join(" AND ", equalities) + ")"
+            ? String.format(
+                "(cur.%s IS NOT NULL AND u.%s = 0 AND %s)",
+                MATCHED, OVERFLOW, String.join(" AND ", equalities))
             : "false";
     String join =
         hasCurrent
@@ -282,7 +314,7 @@ public final class CsvImportPlanner {
             : "";
     String ambiguous = hasCurrent ? "COALESCE(amb.n, 0)" : "0";
     return String.format(
-        "CREATE TABLE %s AS SELECT u.%s AS %s, %s AS %s, %s AS %s, %s FROM %s u%s",
+        "CREATE TABLE %s AS SELECT u.%s AS %s, %s AS %s, %s AS %s, u.%s AS %s, %s FROM %s u%s",
         PLAN,
         ROW,
         ROW,
@@ -290,6 +322,8 @@ public final class CsvImportPlanner {
         UNCHANGED,
         ambiguous,
         AMBIGUOUS,
+        OVERFLOW,
+        OVERFLOW,
         String.join(", ", columns),
         UPLOAD,
         join);
@@ -316,7 +350,7 @@ public final class CsvImportPlanner {
     int entityType =
         headers.stream().map(CsvHeaderMatcher::normalize).toList().indexOf(ENTITY_TYPE_HEADER);
     List<String> ignoringRowTypes =
-        request.updatableHeadersByRowType().entrySet().stream()
+        request.importer().updatableHeadersByRowType().entrySet().stream()
             .filter(rowType -> !normalizedContains(rowType.getValue(), header))
             .map(Map.Entry::getKey)
             .sorted()

@@ -14,6 +14,7 @@
 package org.openmetadata.csv;
 
 import static org.openmetadata.csv.CsvImportPlanner.AMBIGUOUS;
+import static org.openmetadata.csv.CsvImportPlanner.OVERFLOW;
 import static org.openmetadata.csv.CsvImportPlanner.PLAN;
 import static org.openmetadata.csv.CsvImportPlanner.ROW;
 import static org.openmetadata.csv.CsvImportPlanner.UNCHANGED;
@@ -41,7 +42,8 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
 
 /**
  * The outcome of {@link CsvImportPlanner}: the canonical CSV to run through the pipeline, and the
- * rows it left out, as unchanged or as matching more than one catalog entry. {@link #mergeResults}
+ * rows it left out: unchanged, matching more than one catalog entry, or longer than the header.
+ * {@link #mergeResults}
  * puts those rows back, in file order, so the import result still has one row per uploaded row.
  *
  * <p>The plan reads from the DuckDB it was built in, which must stay open until the merge.
@@ -49,7 +51,7 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
 public final class CsvImportPlan {
   private static final String CONTENT_SEPARATOR = "\u0000";
   private static final String PLAN_COLUMNS =
-      String.format("* EXCLUDE (%s, %s, %s)", ROW, UNCHANGED, AMBIGUOUS);
+      String.format("* EXCLUDE (%s, %s, %s, %s)", ROW, UNCHANGED, AMBIGUOUS, OVERFLOW);
 
   private final DuckDbCsv duckDb;
   private final List<String> headers;
@@ -78,9 +80,13 @@ public final class CsvImportPlan {
     }
   }
 
-  /** What the planner knew when it built the plan. */
-  record Settings(boolean skipUnchanged, boolean hasCurrentState, Ambiguity ambiguity) {
-    static final Settings PASS_THROUGH = new Settings(false, false, Ambiguity.NONE);
+  /**
+   * What the planner knew when it built the plan, including how many columns the file's header
+   * names.
+   */
+  record Settings(
+      boolean skipUnchanged, boolean hasCurrentState, Ambiguity ambiguity, int headerColumns) {
+    static final Settings PASS_THROUGH = new Settings(false, false, Ambiguity.NONE, 0);
   }
 
   private CsvImportPlan(
@@ -108,10 +114,11 @@ public final class CsvImportPlan {
     return settings.hasCurrentState();
   }
 
-  /** The rows that change something and that the catalog matches at most once. */
+  /** The rows that change something, that the catalog matches at most once, and that fit. */
   public String csvToImport() throws IOException, SQLException {
     String filter =
-        " WHERE " + AMBIGUOUS + " = 0" + (settings.skipUnchanged() ? " AND NOT " + UNCHANGED : "");
+        String.format(" WHERE %s = 0 AND %s = 0", AMBIGUOUS, OVERFLOW)
+            + (settings.skipUnchanged() ? " AND NOT " + UNCHANGED : "");
     return isPlanned()
         ? writeCsv(
             duckDb,
@@ -134,9 +141,21 @@ public final class CsvImportPlan {
         : 0;
   }
 
-  /** Rows kept out of the pipeline: unchanged, or ambiguous. */
+  /** Rows failed because they have more values than the header has columns. */
+  public int overflowingRows() throws SQLException {
+    return isPlanned()
+        ? duckDb.queryInt(String.format("SELECT count(*) FROM %s WHERE %s > 0", PLAN, OVERFLOW))
+        : 0;
+  }
+
+  /** Rows failed before the pipeline: ambiguous, or longer than the header. */
+  public int failedRows() throws SQLException {
+    return ambiguousRows() + overflowingRows();
+  }
+
+  /** Rows kept out of the pipeline: unchanged, or failed. */
   public int skippedRows() throws SQLException {
-    return unchangedRows() + ambiguousRows();
+    return unchangedRows() + failedRows();
   }
 
   public int totalRows() throws SQLException {
@@ -144,22 +163,22 @@ public final class CsvImportPlan {
   }
 
   /**
-   * Adds the skipped rows back into {@code result}: unchanged rows as successful, ambiguous rows as
-   * failed.
+   * Adds the skipped rows back into {@code result}: unchanged rows as successful, the rows failed
+   * before the pipeline as failed.
    */
   public CsvImportResult mergeResults(CsvImportResult result) throws IOException, SQLException {
     int unchanged = unchangedRows();
-    int ambiguous = ambiguousRows();
+    int failed = failedRows();
     boolean mergeable =
-        unchanged + ambiguous > 0
+        unchanged + failed > 0
             && result.getStatus() != ApiStatus.ABORTED
             && result.getImportResultsCsv() != null;
     if (mergeable) {
       result
           .withImportResultsCsv(mergeResultsCsv(result.getImportResultsCsv()))
-          .withNumberOfRowsProcessed(result.getNumberOfRowsProcessed() + unchanged + ambiguous)
+          .withNumberOfRowsProcessed(result.getNumberOfRowsProcessed() + unchanged + failed)
           .withNumberOfRowsPassed(result.getNumberOfRowsPassed() + unchanged)
-          .withNumberOfRowsFailed(result.getNumberOfRowsFailed() + ambiguous);
+          .withNumberOfRowsFailed(result.getNumberOfRowsFailed() + failed);
       result.withStatus(finalStatus(result));
     }
     return result;
@@ -184,8 +203,8 @@ public final class CsvImportPlan {
       printer.printRecord(resultHeader(records));
       String sql =
           String.format(
-              "SELECT %s, %s, %s FROM %s ORDER BY %s",
-              UNCHANGED, AMBIGUOUS, PLAN_COLUMNS, PLAN, ROW);
+              "SELECT %s, %s, %s, %s FROM %s ORDER BY %s",
+              UNCHANGED, AMBIGUOUS, OVERFLOW, PLAN_COLUMNS, PLAN, ROW);
       duckDb.forEachRow(sql, row -> printMergedRow(printer, row, resultsByRow));
       for (Deque<List<String>> unmatched : resultsByRow.values()) {
         printer.printRecords(unmatched);
@@ -214,9 +233,12 @@ public final class CsvImportPlan {
   private void printMergedRow(
       CSVPrinter printer, List<String> row, Map<String, Deque<List<String>>> resultsByRow)
       throws IOException {
-    List<String> cells = row.subList(2, row.size());
+    List<String> cells = row.subList(3, row.size());
     int matches = Integer.parseInt(row.get(1));
-    if (Boolean.parseBoolean(row.getFirst())) {
+    int values = Integer.parseInt(row.get(2));
+    if (values > 0) {
+      printer.printRecord(withStatus(IMPORT_FAILED, overflowDetails(values), cells));
+    } else if (Boolean.parseBoolean(row.getFirst())) {
       printer.printRecord(withStatus(IMPORT_SUCCESS, ENTITY_UNCHANGED, cells));
     } else if (matches > 0) {
       printer.printRecord(withStatus(IMPORT_FAILED, settings.ambiguity().details(matches), cells));
@@ -226,6 +248,11 @@ public final class CsvImportPlan {
         printer.printRecord(results.poll());
       }
     }
+  }
+
+  private String overflowDetails(int values) {
+    return EntityCsv.invalidFieldCount(settings.headerColumns(), values)
+        + "; quote any value that contains the separator";
   }
 
   private static List<String> withStatus(String status, String details, List<String> cells) {

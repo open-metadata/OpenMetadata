@@ -29,8 +29,13 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Properties;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVParser;
+import org.apache.commons.csv.CSVRecord;
 
 /**
  * An in-memory DuckDB for one CSV import. DuckDB's reader sniffs the delimiter, so a semicolon- or
@@ -122,12 +127,43 @@ public final class DuckDbCsv implements AutoCloseable {
     char delimiter = CsvDelimiter.detect(readHead(file));
     execute(
         String.format(
-            "CREATE TABLE %s AS SELECT * FROM read_csv('%s', %s, delim='%s')",
+            "CREATE TABLE %s AS SELECT * FROM read_csv('%s', %s, delim='%s'%s)",
             table,
             quoteLiteral(file.toString()),
             READ_OPTIONS,
-            quoteLiteral(String.valueOf(delimiter))));
+            quoteLiteral(String.valueOf(delimiter)),
+            columnsOption(widestRecord(file, delimiter))));
     return renameColumnsByPosition(table);
+  }
+
+  /**
+   * The number of values in the file's widest record, or 0 when the file cannot be parsed strictly.
+   * DuckDB sizes a table from the records it samples and, when lenient, drops what a wider record
+   * holds past that width; a value with an unquoted separator in it would be cut short unseen.
+   */
+  static int widestRecord(Path file, char delimiter) {
+    int widest = 0;
+    CSVFormat format = CSVFormat.DEFAULT.builder().setDelimiter(delimiter).build();
+    try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
+        CSVParser parser = CSVParser.parse(reader, format)) {
+      for (CSVRecord csvRecord : parser) {
+        widest = Math.max(widest, csvRecord.size());
+      }
+    } catch (IOException | UncheckedIOException e) {
+      LOG.debug("CSV upload is not strict CSV; letting DuckDB size it", e);
+      widest = 0;
+    }
+    return widest;
+  }
+
+  private static String columnsOption(int width) {
+    String columns =
+        IntStream.range(0, width)
+            .mapToObj(i -> "'column" + i + "': 'VARCHAR'")
+            .collect(Collectors.joining(", "));
+    // With the delimiter, quote and width given, nothing is left for the sniffer to detect, and
+    // it would refuse a width that only a few records have.
+    return width > 0 ? ", auto_detect=false, columns={" + columns + "}" : "";
   }
 
   private static String readHead(Path file) throws IOException {

@@ -45,6 +45,9 @@ class CsvImportPlannerTest {
           "fullyQualifiedName",
           "column.dataType");
 
+  private static final CsvImportPlanner.Importer HIERARCHY =
+      new CsvImportPlanner.Importer(List.of("entityType", "fullyQualifiedName"));
+
   private static final List<String> DATABASE_SERVICE_HEADERS =
       List.of(
           "name*",
@@ -232,7 +235,7 @@ class CsvImportPlannerTest {
       duckDb.writeFile(file, upload);
       CsvImportPlan plan =
           CsvImportPlanner.plan(
-              duckDb, new CsvImportPlanner.Request(file, headers, () -> export, true));
+              duckDb, new CsvImportPlanner.Request(file, headers, () -> export, true, HIERARCHY));
 
       List<CSVRecord> imported = parse(plan.csvToImport());
 
@@ -382,7 +385,11 @@ class CsvImportPlannerTest {
     return CsvImportPlanner.plan(
         duckDb,
         new CsvImportPlanner.Request(
-            file, DATABASE_SERVICE_HEADERS, () -> export, true, updatable));
+            file,
+            DATABASE_SERVICE_HEADERS,
+            () -> export,
+            true,
+            new CsvImportPlanner.Importer(HIERARCHY.keyHeaders(), updatable)));
   }
 
   @Test
@@ -399,7 +406,13 @@ class CsvImportPlannerTest {
       duckDb.writeFile(file, upload);
       CsvImportPlan plan =
           CsvImportPlanner.plan(
-              duckDb, new CsvImportPlanner.Request(file, glossaryHeaders, () -> export, true));
+              duckDb,
+              new CsvImportPlanner.Request(
+                  file,
+                  glossaryHeaders,
+                  () -> export,
+                  true,
+                  new CsvImportPlanner.Importer(List.of("parent", "name"))));
 
       List<CSVRecord> imported = parse(plan.csvToImport());
 
@@ -420,6 +433,85 @@ class CsvImportPlannerTest {
       assertEquals("failure", rows.get(2).get(0));
       assertTrue(rows.get(2).get(1).contains("add the parent column"), rows.get(2).get(1));
       assertEquals(List.of("", "margin", "Ambiguous", ""), rows.get(2).toList().subList(2, 6));
+    }
+  }
+
+  @Test
+  void testCasesThatShareANameAreMatchedByTheEntityTheyTest() throws Exception {
+    List<String> testCaseHeaders = List.of("name*", "description", "entityFQN*");
+    String export =
+        "name*,description,entityFQN*\r\n"
+            + "null_check,Orders id,s.d.sc.orders.id\r\n"
+            + "null_check,Users id,s.d.sc.users.id\r\n";
+    String upload = "Name;Entity FQN;Description\nnull_check;s.d.sc.users.id;Users key\n";
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      Path file = duckDb.newFile("upload");
+      duckDb.writeFile(file, upload);
+      CsvImportPlan plan =
+          CsvImportPlanner.plan(
+              duckDb,
+              new CsvImportPlanner.Request(
+                  file,
+                  testCaseHeaders,
+                  () -> export,
+                  true,
+                  new CsvImportPlanner.Importer(List.of("entityFQN", "name"))));
+
+      assertEquals(0, plan.ambiguousRows(), "the entity tells the two null_check tests apart");
+      assertEquals(
+          List.of("null_check", "Users key", "s.d.sc.users.id"),
+          parse(plan.csvToImport()).get(1).toList());
+    }
+  }
+
+  @Test
+  void aLayoutItsImporterDoesNotDescribeIsNotCompared() throws Exception {
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      Path file = duckDb.newFile("upload");
+      duckDb.writeFile(
+          file, String.join(",", HEADERS) + "\nC,'=SUM(A1),,,column,svc.db.sch.t.C,INT\n");
+      CsvImportPlan plan =
+          CsvImportPlanner.plan(
+              duckDb,
+              new CsvImportPlanner.Request(
+                  file,
+                  HEADERS,
+                  () -> CURRENT_EXPORT,
+                  true,
+                  CsvImportPlanner.Importer.NOT_COMPARED));
+
+      assertFalse(plan.hasCurrentState());
+      assertEquals(0, plan.unchangedRows(), "an unchanged row still goes to the pipeline");
+      assertEquals(2, parse(plan.csvToImport()).size());
+    }
+  }
+
+  @Test
+  void aRowWithMoreValuesThanTheHeaderFailsInsteadOfImportingCutShort() throws Exception {
+    // After more rows than DuckDB samples to size the table, an unquoted comma splits a value.
+    StringBuilder upload = new StringBuilder("FQN,Description\n");
+    for (int i = 0; i < 25_000; i++) {
+      upload.append("svc.db.sch.t.N").append(i).append(",new\n");
+    }
+    upload.append("svc.db.sch.t.C,Amount, in USD\n");
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan = plan(duckDb, upload.toString(), () -> CURRENT_EXPORT, true);
+      List<CSVRecord> imported = parse(plan.csvToImport());
+
+      assertEquals(1, plan.overflowingRows());
+      assertEquals(
+          List.of(),
+          imported.stream().filter(row -> row.get(5).equals("svc.db.sch.t.C")).toList(),
+          "the cut-short row never reaches the pipeline");
+
+      CsvImportResult merged = plan.mergeResults(passed(HEADERS, imported));
+      CSVRecord failed = parse(merged.getImportResultsCsv()).getLast();
+
+      assertEquals("failure", failed.get(0));
+      assertTrue(
+          failed.get(1).contains("Field count 3 does not match the expected field count of 2"),
+          failed.get(1));
+      assertEquals(1, merged.getNumberOfRowsFailed());
     }
   }
 
@@ -449,7 +541,7 @@ class CsvImportPlannerTest {
     Path file = duckDb.newFile("upload");
     duckDb.writeFile(file, upload);
     return CsvImportPlanner.plan(
-        duckDb, new CsvImportPlanner.Request(file, HEADERS, current, skipUnchanged));
+        duckDb, new CsvImportPlanner.Request(file, HEADERS, current, skipUnchanged, HIERARCHY));
   }
 
   private static List<CSVRecord> parse(String csv) throws IOException {
