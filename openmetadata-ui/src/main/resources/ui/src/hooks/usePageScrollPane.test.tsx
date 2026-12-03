@@ -57,7 +57,7 @@ const mountInScrollContainer = (withBar = true) => {
   Object.defineProperty(container, 'scrollHeight', {
     get: () =>
       280 +
-      parseFloat(
+      Number.parseFloat(
         container.querySelector<HTMLElement>('[data-testid="pane"]')?.style
           .height || '0'
       ),

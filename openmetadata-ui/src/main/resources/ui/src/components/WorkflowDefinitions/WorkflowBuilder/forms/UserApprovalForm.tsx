@@ -267,7 +267,7 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
               if (value === '') {
                 setApprovalThreshold(0);
               } else {
-                const numValue = parseInt(value);
+                const numValue = Number.parseInt(value);
                 setApprovalThreshold(isNaN(numValue) ? 0 : numValue);
               }
             }}
@@ -286,7 +286,7 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
               if (value === '') {
                 setRejectionThreshold(0);
               } else {
-                const numValue = parseInt(value);
+                const numValue = Number.parseInt(value);
                 setRejectionThreshold(isNaN(numValue) ? 0 : numValue);
               }
             }}

@@ -733,16 +733,16 @@ const findExtensionField = (
     return undefined;
   }
 
-  const preferred = [
+  const preferred = new Set([
     name,
     `${name}.keyword`,
     ...(valueField ? [`${name}.${valueField}`] : []),
-  ];
+  ]);
 
   // `is_null` writes no value field, so a property declaring two keys (a time interval's start and end) cannot be told
   // apart.
   return (
-    candidates.find((candidate) => preferred.includes(candidate.key)) ??
+    candidates.find((candidate) => preferred.has(candidate.key)) ??
     candidates[0]
   );
 };

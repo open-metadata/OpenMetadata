@@ -59,18 +59,18 @@ const CLASSIFICATION_NAME_KEYWORD = 'classification.name.keyword';
 const ENUM_ASYNC_FETCH_PAGE_SIZE = 100;
 
 // Custom-property types whose sub-field needs an async fetch (select/multiselect).
-const ASYNC_CUSTOM_PROPERTY_TYPES: string[] = [
+const ASYNC_CUSTOM_PROPERTY_TYPES: Set<string> = new Set([
   'array<entityReference>',
   'entityReference',
   'enum',
-];
+]);
 
 // Custom-property types that expand into multiple sub-fields.
-const MULTI_VALUE_CUSTOM_PROPERTY_TYPES: string[] = [
+const MULTI_VALUE_CUSTOM_PROPERTY_TYPES: Set<string> = new Set([
   'timeInterval',
   'hyperlink-cp',
   'table-cp',
-];
+]);
 
 type OMField = Field & { __omPropertyType: CustomPropertySummary['type'] };
 
@@ -1656,11 +1656,11 @@ class AdvancedSearchClassBase {
       searchOutputType
     );
 
-    if (ASYNC_CUSTOM_PROPERTY_TYPES.includes(field.type)) {
+    if (ASYNC_CUSTOM_PROPERTY_TYPES.has(field.type)) {
       return this.buildAsyncCustomPropertySubField(field, subfieldsKey, label);
     }
 
-    if (MULTI_VALUE_CUSTOM_PROPERTY_TYPES.includes(field.type)) {
+    if (MULTI_VALUE_CUSTOM_PROPERTY_TYPES.has(field.type)) {
       return this.buildMultiValueCustomPropertySubFields(
         field,
         label,

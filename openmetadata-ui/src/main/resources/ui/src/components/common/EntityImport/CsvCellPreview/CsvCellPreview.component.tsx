@@ -48,7 +48,7 @@ const CHIP_FALLBACK_COLORS: Record<string, string> = {
   tiers: '#5925dc',
 };
 
-const AVATAR_COLUMNS = ['owners', 'owner', 'reviewers'];
+const AVATAR_COLUMNS = new Set(['owners', 'owner', 'reviewers']);
 const HIERARCHY_SEPARATOR = ' / ';
 
 const AVATAR_PALETTE = [
@@ -179,7 +179,7 @@ const CsvCellPreview = ({ column, itemStyles, value }: CsvCellPreviewProps) => {
         </Box>
       );
     }
-  } else if (items.length && AVATAR_COLUMNS.includes(column)) {
+  } else if (items.length && AVATAR_COLUMNS.has(column)) {
     content = (
       <Box
         align="center"
