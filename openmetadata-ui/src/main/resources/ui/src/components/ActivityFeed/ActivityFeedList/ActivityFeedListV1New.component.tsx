@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import classNames from 'classnames';
 import { isEmpty, isUndefined } from 'lodash';
 import { ReactNode, useEffect, useMemo, useRef } from 'react';
 import { ReactComponent as FeedEmptyIcon } from '../../../assets/svg/ic-task-empty.svg';
@@ -189,12 +188,7 @@ const ActivityFeedListV1New = ({
   }
 
   return (
-    <div
-      className={classNames({
-        'feed-widget-padding': isForFeedTab,
-        'activity-feed-tab-padding': !isForFeedTab,
-      })}
-      id="feedData">
+    <div className="activity-feed-tab-padding" id="feedData">
       {feeds}
     </div>
   );
