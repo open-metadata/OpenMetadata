@@ -18,6 +18,7 @@ import {
   FULL_PANEL_WIDTH,
   getColumnLockedDragHandlers,
   getGridRowAt,
+  getLeftPanelHeight,
   HALF_PANEL_WIDTH,
 } from '../../utils/CustomizePage/GridLayoutDragUtils';
 
@@ -107,11 +108,15 @@ export const useLeftPanelCrossDrop = ({
   );
 
   // Only widgets in the side column, in the panel's rows, are column-locked;
-  // everything else moves freely so widgets can sit side by side.
+  // everything else moves freely so widgets can sit side by side. The rows are
+  // the panel's drawn height, not its stored one: in edit mode the panel grows
+  // to fit the widgets inside it.
   const isColumnLocked = useCallback(
     ({ x, y }: Layout) =>
       isInSideColumn(x) &&
-      y < (leftPanelWidget?.y ?? 0) + (leftPanelWidget?.h ?? 0),
+      y <
+        (leftPanelWidget?.y ?? 0) +
+          getLeftPanelHeight(leftPanelWidget?.children),
     [isInSideColumn, leftPanelWidget]
   );
 

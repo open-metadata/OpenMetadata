@@ -220,6 +220,40 @@ describe('useLeftPanelCrossDrop', () => {
     expect(layout.find(({ i }) => i === 'below')).toMatchObject({ x: 0 });
   });
 
+  it('locks a side widget beside a panel grown taller than its stored height', () => {
+    // Stored at 4 rows, but its widgets fill 6: the side column runs beside all 6.
+    const grownPanel: WidgetConfig = {
+      ...leftPanelWidget,
+      children: [description, { i: 'schema', x: 0, y: 2, w: 1, h: 4 }],
+    };
+    const beside: WidgetConfig = { i: 'beside', x: 6, y: 5, w: 2, h: 1 };
+    const { result } = renderHook(() =>
+      useLeftPanelCrossDrop({
+        leftPanelWidget: grownPanel,
+        tabLayout: [grownPanel, domain, beside],
+        onLastPanelWidgetKept: jest.fn(),
+      })
+    );
+    const layout: Layout[] = [
+      ...tabGridLayout(),
+      { i: 'beside', x: 3, y: 5, w: 2, h: 1 },
+    ];
+    const dragged = layout[2];
+
+    act(() =>
+      result.current.handleTabDragStop(
+        layout,
+        beside,
+        dragged,
+        dragged,
+        pointerAt(700, 700),
+        {} as HTMLElement
+      )
+    );
+
+    expect(layout.find(({ i }) => i === 'beside')).toMatchObject({ x: 6 });
+  });
+
   it('moves a panel widget dropped right of the panel beside it, at its row', () => {
     const owner: WidgetConfig = { i: 'owner', x: 0, y: 2, w: 0.5, h: 2 };
     const { result } = renderCrossDrop({
