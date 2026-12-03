@@ -2167,6 +2167,48 @@ class PowerBIUnitTest(TestCase):
         assert result[0]["tables"][0]["table"] == "DimChannels"
         assert result[0]["tables"][0]["schema"] == "dbo"
 
+    @pytest.mark.order(45)
+    def test_parse_dataflow_m_document_snowflake_native_query(self):
+        """
+        Snowflake Value.NativeQuery entities of a dataflow resolve `" & PARAM & "` from the
+        dataflow's own parameter queries, whatever the layout of the NativeQuery call.
+        """
+        source = (
+            'Value.NativeQuery(Snowflake.Databases("acme"&P_Account&".snowflakecomputing.com",'
+            "P_Warehouse){[Name=P_DB]}[Data], "
+        )
+        doc = (
+            "section Section1;\r\n"
+            f'shared Orders = let\n  Source = {source}"SELECT * FROM " & P_DB_Schema & ".ORDERS", null, '
+            "[EnableFolding=true])\nin\n  Source;\r\n"
+            "shared Customers = let\n  Source =\n    Value.NativeQuery(\n      Snowflake.Databases(\n"
+            '        "acme" & P_Account & ".snowflakecomputing.com",\n        P_Warehouse\n'
+            '      ){[Name=P_DB]}[Data],\n      "select *\n from " & P_DB_Schema & ".CUSTOMERS"  , null,\n'
+            "      [EnableFolding=true]\n    )\nin\n  Source;\r\n"
+            "shared Invoices = // replaced the old source\n"
+            f'// let Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES_OLD", null)\n'
+            f'let\n  Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES", null)\nin\n  Source;\r\n'
+            'shared P_DB_Schema = "SALES_DB.REPORTING" meta [IsParameterQuery = true, Type = type text];\r\n'
+            'shared P_DB = "SALES_DB" meta [IsParameterQuery = true, Type = type text];\r\n'
+        )
+        entities = ["Orders", "Customers", "Invoices"]
+        export = DataflowExportResponse(
+            name="TestDataflow",
+            entities=[],
+            **{
+                "pbi:mashup": DataflowMashup(
+                    document=doc,
+                    queriesMetadata={name: {"queryName": name, "loadEnabled": True} for name in entities},
+                )
+            },
+        )
+        result = {entry["entity_name"]: entry["tables"] for entry in self.powerbi._parse_dataflow_m_document(export)}
+        assert result == {
+            "Orders": [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS"}],
+            "Customers": [{"database": "SALES_DB", "schema": "REPORTING", "table": "CUSTOMERS"}],
+            "Invoices": [{"database": "SALES_DB", "schema": "REPORTING", "table": "INVOICES"}],
+        }
+
     @pytest.mark.order(46)
     def test_parse_sql_source_multiple_databases(self):
         """
