@@ -364,7 +364,7 @@ export const testProfilerTabPermission = async (
 
 // Entity-specific test functions
 /**
- * Usage sits past the header's first five properties on these pages, so it is
+ * Usage sits past the header's first six properties on these pages, so it is
  * behind Show more; without ViewUsage the header has no Usage property at all.
  */
 const checkHeaderUsage = async (

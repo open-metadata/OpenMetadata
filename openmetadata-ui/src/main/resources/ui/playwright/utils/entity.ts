@@ -74,7 +74,7 @@ export const waitForAllLoadersToDisappear = async (
 };
 
 /**
- * The entity header shows its first five properties and hides the rest behind
+ * The entity header shows its first six properties and hides the rest behind
  * "Show N more"; open it before asserting on a later property.
  */
 export const expandHeaderProperties = async (page: Page) => {
