@@ -15,7 +15,7 @@ from itertools import chain, repeat
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import Column, Integer, MetaData, create_engine, event, select
+from sqlalchemy import Column, Integer, MetaData, create_engine, select
 from sqlalchemy import Table as SqlTable
 
 from metadata.generated.schema.entity.data.table import Table
@@ -73,15 +73,6 @@ def _profile(*, updated=False, missing=None):
 @pytest.fixture
 def run_scenario(tmp_path, polling_clock):
     engine = create_engine("sqlite:///:memory:")
-
-    # The scenarios are written for MySQL, whose ANALYZE TABLE answers with a status row. SQLite has
-    # no such statement, and the profiles here come from the fake client, so answer as MySQL does.
-    @event.listens_for(engine, "before_cursor_execute", retval=True)
-    def _mysql_analyze(conn, cursor, statement, parameters, context, executemany):
-        if statement.startswith("ANALYZE TABLE "):
-            statement = "SELECT 'analyze' AS Op, 'status' AS Msg_type, 'OK' AS Msg_text"
-        return statement, parameters
-
     table = SqlTable("profile_values", MetaData(), Column("id", Integer, primary_key=True), Column("score", Integer))
     table.metadata.create_all(engine)
     with engine.begin() as connection:

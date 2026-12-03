@@ -70,8 +70,7 @@ def test_sample_data(db_service, db_fqn, metadata):
         "source": {
             "type": db_service.serviceType.name.lower(),
             "serviceName": db_service.fullyQualifiedName.root,
-            # The tests run with an admin token, which gets the stored connection back masked.
-            "serviceConnection": db_service.connection.model_dump(mode="json"),
+            "serviceConnection": db_service.connection.model_dump(),
             "sourceConfig": {
                 "config": {
                     "type": AutoClassificationConfigType.AutoClassification.value,
