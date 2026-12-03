@@ -55,6 +55,7 @@ import ServiceSectionCard from '../../components/Settings/Services/ServiceSectio
 import {
   INITIAL_PAGING_VALUE,
   INITIAL_TABLE_FILTERS,
+  LEGACY_INGESTIONS_TAB,
   pagingObject,
 } from '../../constants/constants';
 import { SERVICE_INSIGHTS_WORKFLOW_DEFINITION_NAME } from '../../constants/ServiceInsightsTab.constants';
@@ -292,6 +293,20 @@ const ServiceDetailsPage: FunctionComponent = () => {
       fetchHostIp();
     }
   }, [isAirflowAvailable]);
+
+  useEffect(() => {
+    if (tab === LEGACY_INGESTIONS_TAB) {
+      navigate(
+        getServiceDetailsPath(
+          decodedServiceFQN,
+          serviceCategory,
+          EntityTabs.AGENTS,
+          ServiceAgentSubTabs.METADATA
+        ),
+        { replace: true }
+      );
+    }
+  }, [tab, decodedServiceFQN, serviceCategory]);
 
   const USERId = currentUser?.id ?? '';
   const {

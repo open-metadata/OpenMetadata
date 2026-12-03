@@ -35,7 +35,7 @@ import {
   addCustomPropertiesForEntity,
   getCustomPropertyEditButton,
 } from './customProperty';
-import { waitForAllLoadersToDisappear } from './entity';
+import { expandHeaderProperties, waitForAllLoadersToDisappear } from './entity';
 import { settingClick, SettingOptionsType } from './sidebar';
 
 // All operations across all entities
@@ -363,6 +363,38 @@ export const testProfilerTabPermission = async (
 };
 
 // Entity-specific test functions
+/**
+ * Usage sits past the header's first six properties on these pages, so it is
+ * behind Show more; without ViewUsage the header has no Usage property at all.
+ */
+const checkHeaderUsage = async (
+  testUserPage: Page,
+  effect: 'allow' | 'deny',
+  { isHeaderCollapsed = true }: { isHeaderCollapsed?: boolean } = {}
+) => {
+  await expect(
+    testUserPage.getByTestId('data-asset-header-metadata')
+  ).toBeVisible();
+
+  if (isHeaderCollapsed) {
+    await expandHeaderProperties(testUserPage);
+  } else {
+    await expect(
+      testUserPage.getByTestId('header-properties-toggle')
+    ).toHaveCount(0);
+  }
+
+  const usage = testUserPage
+    .getByTestId('data-asset-header-metadata')
+    .getByTestId('header-property-usage');
+
+  if (effect === 'allow') {
+    await expect(usage).toBeVisible();
+  } else {
+    await expect(usage).not.toBeAttached();
+  }
+};
+
 export const testTableSpecificOperations = async (
   testUserPage: Page,
   entity: TableClass,
@@ -414,14 +446,10 @@ export const testTableSpecificOperations = async (
     "You don't have necessary permissions. Please check with the admin to get the View Data Observability permission."
   );
 
-  await checkElementVisibility(
-    testUserPage,
-    {
-      testId: 'Usage',
-      type: 'label',
-    },
-    effect
-  );
+  // Without Usage the table header fits in six properties, so nothing is collapsed.
+  await checkHeaderUsage(testUserPage, effect, {
+    isHeaderCollapsed: effect === 'allow',
+  });
 };
 
 export const testTopicSpecificOperations = async (
@@ -546,8 +574,10 @@ export const testDashboardDataModelSpecificOperations = async (
 const testVotePreservesUsage = async (testUserPage: Page) => {
   await testUserPage.locator('[data-testid="up-vote-btn"]').click();
   await expect(
-    testUserPage.getByText('Usage').filter({ visible: true })
-  ).not.toHaveCount(0);
+    testUserPage
+      .getByTestId('data-asset-header-metadata')
+      .getByTestId('header-property-usage')
+  ).toBeVisible();
 };
 
 export const testDashboardSpecificOperations = async (
@@ -558,14 +588,10 @@ export const testDashboardSpecificOperations = async (
   await redirectToHomePage(testUserPage);
   await entity.visitEntityPage(testUserPage);
 
-  await checkElementVisibility(
-    testUserPage,
-    {
-      testId: 'Usage',
-      type: 'label',
-    },
-    effect
-  );
+  // Without Usage the dashboard header fits in six properties, so nothing is collapsed.
+  await checkHeaderUsage(testUserPage, effect, {
+    isHeaderCollapsed: effect === 'allow',
+  });
 
   if (effect === 'allow') {
     await testVotePreservesUsage(testUserPage);
@@ -580,14 +606,8 @@ export const testMlModelSpecificOperations = async (
   await redirectToHomePage(testUserPage);
   await entity.visitEntityPage(testUserPage);
 
-  await checkElementVisibility(
-    testUserPage,
-    {
-      testId: 'Usage',
-      type: 'label',
-    },
-    effect
-  );
+  // The ML model header fits in six properties with or without Usage.
+  await checkHeaderUsage(testUserPage, effect, { isHeaderCollapsed: false });
 
   if (effect === 'allow') {
     await testVotePreservesUsage(testUserPage);
