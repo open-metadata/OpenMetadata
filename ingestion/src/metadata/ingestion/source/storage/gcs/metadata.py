@@ -66,7 +66,7 @@ from metadata.readers.archive import (
     open_archive_reader,
 )
 from metadata.readers.dataframe.reader_factory import SupportedTypes
-from metadata.readers.file.base import ReadException
+from metadata.readers.file.base import FileMissingException
 from metadata.readers.file.config_source_factory import get_reader
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_container
@@ -474,8 +474,9 @@ class GcsSource(StorageServiceSource):
                             )
                         )
         except Exception as err:
+            self._listing_incomplete = True
             logger.debug(traceback.format_exc())
-            logger.error(f"Failed to fetch buckets list - {err}")
+            logger.error("Failed to fetch buckets list - %s", err)
         return results
 
     def _get_time_interval(self, days: int = 2):
@@ -766,11 +767,16 @@ class GcsSource(StorageServiceSource):
             content = json.loads(response_object)
             metadata_config = StorageContainerConfig.model_validate(content)
             return metadata_config  # noqa: RET504, TRY300
-        except ReadException:
+        except FileMissingException:
             logger.warning("No metadata file found at gs://%s/%s", bucket_name, OPENMETADATA_TEMPLATE_FILE_NAME)
         except Exception as exc:
+            # The manifest may exist and list containers earlier runs ingested; deleting them now would be wrong
+            self._listing_incomplete = True
             logger.debug(traceback.format_exc())
             logger.warning(
-                "Failed loading metadata file gs://%s/%s-%s", bucket_name, OPENMETADATA_TEMPLATE_FILE_NAME, exc
+                "Failed loading metadata file gs://%s/%s, skipping container deletion for this run - %s",
+                bucket_name,
+                OPENMETADATA_TEMPLATE_FILE_NAME,
+                exc,
             )
         return None
