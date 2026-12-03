@@ -2,7 +2,8 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-27 (initial) · v2 2026-11-30 (six properties, cell width and spacing,
-  link Add) · v3 2026-12-01 (32px between collapsed cells, 160px cells)
+  link Add) · v3 2026-12-01 (32px between collapsed cells, 160px cells) · v4 2026-12-03 (empty
+  read-only properties follow the persona's Show empty properties)
 - **Deciders:** OpenMetadata UI maintainers
 - **Guard:** `EntityHeaderProperties.test.tsx`, `HeaderPropertyField.test.tsx`,
   `EntityHeaderProperties.browser.test.tsx`
@@ -22,8 +23,10 @@ drew its own label and empty state, so the same header mixed label sizes and emp
 - Each property is a cell keyed by a `HeaderPropertyId`. The cell draws the label, the edit
   trigger and the empty state; a property supplies its value and, when the viewer may edit it,
   its editor.
-- An empty read-only property is not shown. An empty editable property shows Add, which opens
-  its editor, to a viewer who may edit it, and `--` to anyone else. Add is the core `Button` in
+- An empty editable property shows Add, which opens its editor, to a viewer who may edit it, and
+  `--` to anyone else. An empty read-only property shows `--` while the persona's Show empty
+  properties is on (the default) and is left out while it is off
+  (ADR:2026-11-27-persona-entity-header-stores-ordered-property-ids, v3). Add is the core `Button` in
   its `link-color` style with a plus icon: the design system has no boxed button smaller than the
   28px `xs`, and design chose a link over adding a new size.
 - A cell is at most 160px wide and its value is clipped at the cell edge, so a long value never

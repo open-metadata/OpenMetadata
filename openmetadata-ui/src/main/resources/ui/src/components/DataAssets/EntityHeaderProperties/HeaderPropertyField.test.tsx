@@ -64,4 +64,18 @@ describe('HeaderPropertyField', () => {
     expect(screen.getByText(NO_DATA_PLACEHOLDER)).toBeInTheDocument();
     expect(screen.queryByTestId('edit-owners')).not.toBeInTheDocument();
   });
+
+  it('marks only a custom property with a dot', () => {
+    const { rerender } = render(
+      <HeaderPropertyField
+        property={property({ customPropertyType: 'String', renderEditor })}
+      />
+    );
+
+    expect(screen.getByTestId('custom-property-dot')).toBeInTheDocument();
+
+    rerender(<HeaderPropertyField property={property({ renderEditor })} />);
+
+    expect(screen.queryByTestId('custom-property-dot')).not.toBeInTheDocument();
+  });
 });
