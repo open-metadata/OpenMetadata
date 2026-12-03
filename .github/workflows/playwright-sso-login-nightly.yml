@@ -286,11 +286,11 @@ jobs:
         if: env.SKIP_LEG != 'true'
         uses: actions/checkout@v7
 
-      # The runner's apt `mirror+file:` list puts Azure's mirror first, and a
-      # throttled-but-alive Azure mirror stalled a leg into the 45-min job
-      # timeout (run 47024555735). Lead with the official archive and keep
-      # Azure as a fallback; the timeouts turn a hung connection into an
-      # error so apt actually moves on to the next mirror.
+      # ADR:2026-12-03-sso-nightly-apt-prefers-the-ubuntu-archive-over-azure
+      # The runner lists Azure's mirror first; a throttled-but-alive Azure
+      # mirror stalled a leg into the 45-min timeout (run 47024555735).
+      # Reordering avoids a slow mirror; the timeouts only catch a fully idle
+      # connection, turning it into an error so apt fails over.
       - name: Configure apt mirrors
         if: env.SKIP_LEG != 'true'
         run: |
