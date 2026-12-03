@@ -42,11 +42,10 @@ class JobRecoveryOrphanDetectionTest {
   @Mock private SearchReindexLockDAO lockDAO;
 
   private static final UUID JOB_ID = UUID.randomUUID();
-  // Every manager reads NOW as its clock, so the cases at the 10 minute threshold do not depend on
-  // how long the setup before them took.
+  // isJobOrphaned is handed NOW as the current time, so the cases at the 10 minute threshold do not
+  // depend on how long the setup before them took.
   private static final long NOW = System.currentTimeMillis();
   private static final long TEN_MINUTES_MS = TimeUnit.MINUTES.toMillis(10);
-  private static final int PARTITION_SIZE = 10000;
 
   @BeforeEach
   void setUp() {
@@ -71,16 +70,13 @@ class JobRecoveryOrphanDetectionTest {
         .build();
   }
 
-  private JobRecoveryManager managerAtNow() {
-    return new JobRecoveryManager(collectionDAO, PARTITION_SIZE, () -> NOW);
-  }
-
   private boolean invokeIsJobOrphaned(JobRecoveryManager manager, SearchIndexJob job)
       throws Exception {
     Method method =
-        JobRecoveryManager.class.getDeclaredMethod("isJobOrphaned", SearchIndexJob.class);
+        JobRecoveryManager.class.getDeclaredMethod(
+            "isJobOrphaned", SearchIndexJob.class, long.class);
     method.setAccessible(true);
-    return (boolean) method.invoke(manager, job);
+    return (boolean) method.invoke(manager, job, NOW);
   }
 
   @Nested
@@ -95,7 +91,7 @@ class JobRecoveryOrphanDetectionTest {
       SearchIndexJob job = buildJob(IndexJobStatus.RUNNING, NOW - TimeUnit.MINUTES.toMillis(3));
       when(lockDAO.getLockInfo("SEARCH_REINDEX_LOCK")).thenReturn(null);
 
-      JobRecoveryManager manager = managerAtNow();
+      JobRecoveryManager manager = new JobRecoveryManager(collectionDAO);
       boolean orphaned = invokeIsJobOrphaned(manager, job);
 
       assertFalse(orphaned, "Job with updatedAt 3 min ago should NOT be considered orphaned");
@@ -108,7 +104,7 @@ class JobRecoveryOrphanDetectionTest {
       SearchIndexJob job = buildJob(IndexJobStatus.RUNNING, NOW - TimeUnit.MINUTES.toMillis(15));
       when(lockDAO.getLockInfo("SEARCH_REINDEX_LOCK")).thenReturn(null);
 
-      JobRecoveryManager manager = managerAtNow();
+      JobRecoveryManager manager = new JobRecoveryManager(collectionDAO);
       boolean orphaned = invokeIsJobOrphaned(manager, job);
 
       assertTrue(orphaned, "Job with stale updatedAt and no lock should be orphaned");
@@ -136,7 +132,7 @@ class JobRecoveryOrphanDetectionTest {
               NOW + TimeUnit.MINUTES.toMillis(4) + TimeUnit.SECONDS.toMillis(30));
       when(lockDAO.getLockInfo("SEARCH_REINDEX_LOCK")).thenReturn(liveLock);
 
-      JobRecoveryManager manager = managerAtNow();
+      JobRecoveryManager manager = new JobRecoveryManager(collectionDAO);
       boolean orphaned = invokeIsJobOrphaned(manager, job);
 
       assertFalse(
@@ -159,7 +155,7 @@ class JobRecoveryOrphanDetectionTest {
               NOW + TimeUnit.MINUTES.toMillis(5));
       when(lockDAO.getLockInfo("SEARCH_REINDEX_LOCK")).thenReturn(lockInfo);
 
-      JobRecoveryManager manager = managerAtNow();
+      JobRecoveryManager manager = new JobRecoveryManager(collectionDAO);
       boolean orphaned = invokeIsJobOrphaned(manager, job);
 
       assertFalse(orphaned, "Job with fresh updatedAt and valid lock should NOT be orphaned");
@@ -173,7 +169,7 @@ class JobRecoveryOrphanDetectionTest {
           buildJob(IndexJobStatus.RUNNING, NOW - TEN_MINUTES_MS + TimeUnit.SECONDS.toMillis(1));
       when(lockDAO.getLockInfo("SEARCH_REINDEX_LOCK")).thenReturn(null);
 
-      JobRecoveryManager manager = managerAtNow();
+      JobRecoveryManager manager = new JobRecoveryManager(collectionDAO);
       boolean orphaned = invokeIsJobOrphaned(manager, job);
 
       assertFalse(orphaned, "Job just inside threshold should NOT be orphaned");
@@ -185,7 +181,7 @@ class JobRecoveryOrphanDetectionTest {
       SearchIndexJob job = buildJob(IndexJobStatus.RUNNING, NOW - TEN_MINUTES_MS);
       when(lockDAO.getLockInfo("SEARCH_REINDEX_LOCK")).thenReturn(null);
 
-      JobRecoveryManager manager = managerAtNow();
+      JobRecoveryManager manager = new JobRecoveryManager(collectionDAO);
       boolean orphaned = invokeIsJobOrphaned(manager, job);
 
       assertFalse(orphaned, "Job exactly at threshold should NOT be orphaned");
@@ -198,7 +194,7 @@ class JobRecoveryOrphanDetectionTest {
       SearchIndexJob job = buildJob(IndexJobStatus.RUNNING, NOW - TEN_MINUTES_MS - 1);
       when(lockDAO.getLockInfo("SEARCH_REINDEX_LOCK")).thenReturn(null);
 
-      JobRecoveryManager manager = managerAtNow();
+      JobRecoveryManager manager = new JobRecoveryManager(collectionDAO);
       boolean orphaned = invokeIsJobOrphaned(manager, job);
 
       assertTrue(orphaned, "Job just past threshold should be orphaned");
@@ -223,7 +219,7 @@ class JobRecoveryOrphanDetectionTest {
           JobRecoveryManager.class.getDeclaredMethod("recoverJob", SearchIndexJob.class);
       recoverMethod.setAccessible(true);
 
-      JobRecoveryManager manager = managerAtNow();
+      JobRecoveryManager manager = new JobRecoveryManager(collectionDAO);
       boolean recovered = (boolean) recoverMethod.invoke(manager, job);
 
       assertTrue(recovered);
@@ -242,7 +238,7 @@ class JobRecoveryOrphanDetectionTest {
           JobRecoveryManager.class.getDeclaredMethod("recoverJob", SearchIndexJob.class);
       recoverMethod.setAccessible(true);
 
-      JobRecoveryManager manager = managerAtNow();
+      JobRecoveryManager manager = new JobRecoveryManager(collectionDAO);
       boolean recovered = (boolean) recoverMethod.invoke(manager, job);
 
       assertFalse(recovered);
