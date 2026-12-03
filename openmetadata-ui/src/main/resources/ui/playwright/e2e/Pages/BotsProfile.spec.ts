@@ -136,6 +136,18 @@ test.describe('Bots Panel in AI Profile Modal', { tag: '@basic' }, () => {
   });
 
   test(
+    'should navigate to bots panel',
+    migratedTo.browser(BOTS_PANEL_TEST),
+    async ({ page }) => {
+      await goToBotsPanel(page);
+
+      await expect(
+        page.getByTestId('searchbar').getByRole('textbox')
+      ).toBeVisible();
+    }
+  );
+
+  test(
     'should verify system bot cannot be deleted',
     migratedTo.browser(BOTS_PANEL_TEST),
     async ({ page }) => {
@@ -373,6 +385,16 @@ test.describe('Bots Panel in AI Profile Modal', { tag: '@basic' }, () => {
       await page.getByTestId(`bot-link-${BOT_NAME}`).click();
 
       await expect(page.getByTestId('token-section')).toBeVisible();
+    }
+  );
+
+  test(
+    'should toggle show deleted',
+    migratedTo.browser(BOTS_PANEL_TEST),
+    async ({ page }) => {
+      await goToBotsPanel(page);
+
+      await expect(page.getByTestId('switch-deleted')).toBeVisible();
     }
   );
 });
