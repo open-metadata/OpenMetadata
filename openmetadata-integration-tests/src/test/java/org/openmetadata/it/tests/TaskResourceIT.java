@@ -1409,6 +1409,25 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
                 createTaskRequestAboutTable(ns, "bulk-fields-b", tableInDomainB)
                     .withAssignees(List.of(shared.USER1.getFullyQualifiedName()))
                     .withReviewers(List.of(shared.USER3.getFullyQualifiedName())));
+    String goneName = "bulkgone" + UUID.randomUUID().toString().substring(0, 8);
+    User gone =
+        SdkClients.adminClient()
+            .users()
+            .create(new CreateUser().withName(goneName).withEmail(goneName + "@test.om.org"));
+    Task taskWithDeletedReviewer =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "bulk-fields-gone", tableInDomainA)
+                    .withAssignees(List.of(shared.USER1.getFullyQualifiedName()))
+                    .withReviewers(List.of(gone.getFullyQualifiedName())));
+    Task taskWithoutReviewer =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                createTaskRequestAboutTable(ns, "bulk-fields-none", tableInDomainB)
+                    .withAssignees(List.of(shared.USER1.getFullyQualifiedName())));
+    SdkClients.adminClient().users().delete(gone.getId());
 
     ListResponse<Task> listed =
         SdkClients.user1Client()
@@ -1421,6 +1440,15 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
 
     Task listedA = taskIn(listed, taskA);
     Task listedB = taskIn(listed, taskB);
+    Task listedGone = taskIn(listed, taskWithDeletedReviewer);
+    Task listedNone = taskIn(listed, taskWithoutReviewer);
+    assertEquals(
+        List.of(goneName),
+        listedGone.getReviewers().stream().map(EntityReference::getName).toList());
+    assertEquals(
+        List.of(Boolean.TRUE),
+        listedGone.getReviewers().stream().map(EntityReference::getDeleted).toList());
+    assertEquals(List.of(), listedNone.getReviewers());
     assertEquals(
         List.of(shared.USER2.getName()),
         listedA.getReviewers().stream().map(EntityReference::getName).toList());
@@ -1433,12 +1461,15 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     assertEquals(
         List.of(domainB.getFullyQualifiedName()),
         listedB.getDomains().stream().map(EntityReference::getFullyQualifiedName).toList());
-    for (Task listedTask : List.of(listedA, listedB)) {
+    for (Task listedTask : List.of(listedA, listedB, listedGone, listedNone)) {
       Task byId =
           SdkClients.adminClient().tasks().get(listedTask.getId().toString(), "reviewers,domains");
       assertEquals(
           byId.getReviewers().stream().map(EntityReference::getName).toList(),
           listedTask.getReviewers().stream().map(EntityReference::getName).toList());
+      assertEquals(
+          byId.getReviewers().stream().map(EntityReference::getDeleted).toList(),
+          listedTask.getReviewers().stream().map(EntityReference::getDeleted).toList());
       assertEquals(
           byId.getDomains().stream().map(EntityReference::getName).toList(),
           listedTask.getDomains().stream().map(EntityReference::getName).toList());
