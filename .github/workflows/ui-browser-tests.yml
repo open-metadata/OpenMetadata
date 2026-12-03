@@ -143,7 +143,7 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         working-directory: ${{ env.UI_DIR }}
         run: |
-          node --test scripts/select-browser-tests.test.mjs scripts/browser-tests-report.test.mjs
+          node --test scripts/select-browser-tests.test.mjs scripts/browser-tests-report.test.mjs scripts/coverage-trend.test.mjs
       - name: Select tests
         id: plan
         working-directory: ${{ env.UI_DIR }}
@@ -338,6 +338,14 @@ jobs:
           npx vitest --config vitest.browser.config.ts --merge-reports --coverage \
             --reporter=default --reporter=junit \
             --outputFile.junit=src/test/browser/junit.xml
+      # The browser half of the daily UI coverage trend (ui-coverage-trend.yml).
+      # Only a full run measures the whole suite.
+      - uses: actions/upload-artifact@v7
+        if: needs.select.outputs.mode == 'all' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        with:
+          name: browser-coverage
+          path: ${{ env.UI_DIR }}/src/test/browser/coverage/coverage-final.json
+          retention-days: 7
       - name: Write the report
         if: always() && needs.select.result == 'success' && github.event_name == 'pull_request'
         working-directory: ${{ env.UI_DIR }}
