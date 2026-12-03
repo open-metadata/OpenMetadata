@@ -234,6 +234,10 @@ same thing, "erfassen" for capturing a release, and "verknüpfen" for both linki
   "Bindung" ("An Spalte binden", "Spaltenbindung", "gebundene Assets"). "Verknüpfen" stays reserved for
   "link" (a table linked to a concept, "Verknüpfung aufheben" for "unlink").
 - "roll back to" a version is "zurückkehren zu" ("Zu {{version}} zurückkehren?"). "Zurücksetzen" stays
-  for "clear" (v11).
+  for "clear" (v11). Exception: the status `label.rolled-back` stays "Zurückgesetzt", because
+  "Zurückgekehrt" does not work as a status.
 - Highlighted is "hervorgehoben", not "markiert" ("Markieren" stays reserved for "mark" and "check",
   v9). Validation is "Validierung" where "Prüfung" already means a review in the same flow.
+- Where the role of a key in the UI cannot be seen (most ontology keys have no call site in this
+  repository), final punctuation follows `en-us` and the sibling keys. The v12 rule applies wherever
+  the role is visible.
