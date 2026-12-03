@@ -26,8 +26,9 @@ export const test = base.extend<{ apiContext: APIRequestContext }>({
 export { expect } from '@playwright/test';
 
 /**
- * A user holding the system Data Steward role. The `dataStewardPage` fixture mints its own role from a copy of the
- * policy that predates `EditPropertyValues`, so a test about what the shipped role may do needs the real one.
+ * A user holding the system Data Steward role itself. The `dataStewardPage` fixture mints its own role from a copy of
+ * the rules in `DATA_STEWARD_RULES`, which can drift from the shipped policy, so a test about what the shipped role
+ * may do needs the real one.
  */
 export const createDataStewardUser = async (apiContext: APIRequestContext) => {
   const user = new UserClass();

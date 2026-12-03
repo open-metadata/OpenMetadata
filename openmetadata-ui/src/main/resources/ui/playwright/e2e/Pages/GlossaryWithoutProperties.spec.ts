@@ -51,7 +51,6 @@ const reviewedTerm = new GlossaryTerm(reviewedGlossary);
 const PROPERTY_SURFACES = [
   'glossary-properties',
   'glossary-term-properties',
-  'glossary-term-properties-empty',
   'glossary-term-properties-summary',
   'glossary-term-properties-table',
   'glossary-term-properties-count',
@@ -78,6 +77,8 @@ const expectNoPropertiesUi = async (page: Page) => {
   for (const testId of PROPERTY_SURFACES) {
     await expect(page.getByTestId(testId)).toHaveCount(0);
   }
+  // The empty panel this replaced had no stable test id left to assert on, only its text.
+  await expect(page.getByText('No properties yet.')).toHaveCount(0);
 };
 
 const visitTerm = async (page: Page, term: GlossaryTerm) => {

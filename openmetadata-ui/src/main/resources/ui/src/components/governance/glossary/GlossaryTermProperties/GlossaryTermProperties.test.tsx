@@ -248,9 +248,7 @@ describe('GlossaryTermProperties on a term', () => {
     expect(
       screen.queryByTestId('glossary-term-properties')
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId('glossary-term-properties-empty')
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/properties-empty/)).not.toBeInTheDocument();
   });
 
   it('shows only an add action when the term has no properties and the user can create one', async () => {
@@ -261,13 +259,8 @@ describe('GlossaryTermProperties on a term', () => {
     expect(
       screen.queryByTestId('glossary-term-properties')
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId('glossary-term-properties-empty')
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/properties-empty/)).not.toBeInTheDocument();
     expect(screen.queryByText('label.property-plural')).not.toBeInTheDocument();
-    expect(
-      screen.queryByText('message.glossary-term-properties-empty')
-    ).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId('add-property-button'));
 
@@ -544,9 +537,7 @@ describe('GlossaryTermProperties on a glossary', () => {
 
     expect(screen.getByTestId('add-property-button')).toBeInTheDocument();
     expect(screen.queryByTestId('glossary-properties')).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId('glossary-term-properties-empty')
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/properties-empty/)).not.toBeInTheDocument();
     expect(screen.queryByText('label.property-plural')).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId('add-property-button'));

@@ -259,9 +259,7 @@ test.describe('Glossary term properties', () => {
       await expect(
         adminPage.getByTestId('glossary-term-properties')
       ).toHaveCount(0);
-      await expect(
-        adminPage.getByTestId('glossary-term-properties-empty')
-      ).toHaveCount(0);
+      await expect(adminPage.getByText('No properties yet.')).toHaveCount(0);
       await expect(adminPage.getByTestId('add-property-button')).toBeVisible();
     });
 
