@@ -419,6 +419,13 @@ public interface GovernanceDAOs {
     List<ChangeRequest> listByEntity(@BindUUID("entityId") UUID entityId, @Bind("limit") int limit);
 
     @SqlQuery(
+        "SELECT * FROM change_request WHERE dataProductId = :productId"
+            + " ORDER BY updatedAt DESC, id DESC LIMIT :limit")
+    @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
+    List<ChangeRequest> listByDataProduct(
+        @BindUUID("productId") UUID dataProductId, @Bind("limit") int limit);
+
+    @SqlQuery(
         "SELECT * FROM change_request WHERE entityId IN (<entityIds>) AND status IN (<statuses>)")
     @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
     List<ChangeRequest> listByEntitiesAndStatuses(

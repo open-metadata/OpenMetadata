@@ -52,6 +52,10 @@
     "entityType": { "type": "string" },
     "entityId": { "$ref": "../../type/basic.json#/definitions/uuid" },
     "entityFullyQualifiedName": { "type": "string" },
+    "dataProductId": {
+      "description": "Data product for a held membership edit. Absent for other change requests.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
     "requestedBy": { "description": "Effective human requester.", "type": "string" },
     "impersonatedBy": { "description": "Bot that submitted on the requester's behalf, if any.", "type": "string" },
     "origin": { "$ref": "#/definitions/changeRequestOrigin" },

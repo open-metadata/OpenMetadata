@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -573,6 +574,68 @@ class ChangeRequestImportAndBulkIT {
     Awaitility.await("the product lists the approved asset")
         .atMost(Duration.ofSeconds(60))
         .until(() -> productListsAsset(product, asset));
+  }
+
+  @Test
+  void approvingMembershipForOneProductDoesNotApproveTheOther(TestNamespace ns) {
+    Domain domain = domain(ns);
+    DataProduct first = dataProduct(ns, domain, "crfirst");
+    DataProduct second = dataProduct(ns, domain, "crsecond");
+    Table asset =
+        table(
+            ns,
+            DatabaseSchemaTestFactory.createSimple(ns),
+            domain,
+            "crshared",
+            SharedEntities.get().USER1.getEntityReference());
+    deployOwnerWorkflowForTable(ns, asset.getFullyQualifiedName());
+
+    ChangeRequest approved = proposeMembership(first, asset);
+    ChangeRequest pending = proposeMembership(second, asset);
+    assertFalse(approved.getId().equals(pending.getId()), "each product must have its own review");
+    reviewMembership(approved, "approve", TaskResolutionType.Approved, ChangeRequestStatus.APPLIED);
+    assertTrue(hasProduct(asset, first));
+    assertFalse(hasProduct(asset, second));
+    reviewMembership(pending, "reject", TaskResolutionType.Rejected, ChangeRequestStatus.REJECTED);
+    assertTrue(hasProduct(asset, first));
+    assertFalse(hasProduct(asset, second));
+  }
+
+  private static ChangeRequest proposeMembership(DataProduct product, Table asset) {
+    BulkOperationResult addition =
+        SdkClients.adminClient()
+            .dataProducts()
+            .bulkAddAssets(product.getFullyQualifiedName(), assets(asset));
+    assertEquals(1, addition.getNumberOfRowsPendingApproval());
+    return Awaitility.await("the product-specific approval task is ready")
+        .atMost(Duration.ofSeconds(120))
+        .until(
+            () ->
+                requestsFor(asset.getId()).stream()
+                    .filter(request -> product.getId().equals(request.getDataProductId()))
+                    .filter(request -> request.getTaskId() != null)
+                    .findFirst()
+                    .orElse(null),
+            Objects::nonNull);
+  }
+
+  private static void reviewMembership(
+      ChangeRequest request,
+      String transition,
+      TaskResolutionType resolution,
+      ChangeRequestStatus status) {
+    Task task = SdkClients.adminClient().tasks().get(request.getTaskId().toString());
+    resolveAs(
+        SdkClients.user1Client(), task, transition, resolution, request.getActiveRevisionNumber());
+    Awaitility.await("membership receives the decision")
+        .atMost(Duration.ofSeconds(60))
+        .until(
+            () ->
+                requestsFor(request.getEntityId()).stream()
+                    .anyMatch(
+                        current ->
+                            current.getId().equals(request.getId())
+                                && current.getStatus() == status));
   }
 
   private static boolean productListsAsset(DataProduct product, Table asset) {

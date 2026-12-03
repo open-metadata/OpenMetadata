@@ -98,6 +98,21 @@ public class ChangeRequestResource {
   }
 
   @GET
+  @Path("/dataProduct/{productId}")
+  @Operation(
+      operationId = "listDataProductMembershipRequests",
+      summary = "List visible membership requests for a data product")
+  public ResultList<ChangeRequest> listDataProductMembershipRequests(
+      @Context SecurityContext context,
+      @PathParam("productId") UUID productId,
+      @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(500) int limit) {
+    return new ResultList<>(
+        ChangeRequestVisibility.listForDataProduct(authorizer, context, productId, limit).stream()
+            .map(McpServerMasker::maskChangeRequest)
+            .toList());
+  }
+
+  @GET
   @Path("/{id}")
   @Operation(
       operationId = "getChangeRequest",

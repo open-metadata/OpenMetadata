@@ -1,0 +1,32 @@
+# A data product membership approval is scoped to one product
+
+- **Status:** Proposed
+- **Revisions:** v1 2026-12-03 (initial)
+- **Guard:** `ChangeRequestImportAndBulkIT` (owner assignment and independent decisions)
+- **Related:** [Data product port approval](2026-10-19-a-data-product-port-change-is-held-as-a-list-field-of-the-data-product.md)
+
+## Context
+
+The Assets tab changes each asset's `dataProducts` relationships through the asset's normal
+authorized PATCH. An Enforce workflow can hold that patch and assign it to the asset's owners.
+An intercepted change request ordinarily groups edits by asset and requester. A second product
+proposal could therefore join the first approval, or replace its approval task.
+
+## Decision
+
+- A gated membership edit must contain exactly one product reference addition or removal. It is
+  scoped to the product ID as well as the asset and requester. Other change requests keep the
+  previous scope. This preserves the existing approval engine, decision and audit records.
+- An approval task for an intercepted change can replace only an earlier task for the same
+  request. Independently pending tasks for other requests on the asset remain actionable.
+- The product's approval list is a separate, bounded view over the existing change requests.
+  It requires product visibility and checks asset visibility and approval participation. Pending
+  rows are not product members and are not indexed as such.
+
+## Limits
+
+This design does not create a proposal-only permission. The initial proposer must be authorized
+for the existing asset PATCH; approval never grants consumer access. Configure owner assignment
+on the asset workflow and prefer waiting over an unrelated fallback if owner consent is required.
+This change does not gate publication or retroactively classify old, unscoped requests. The
+product view lists the newest rows rather than offering historical pagination.

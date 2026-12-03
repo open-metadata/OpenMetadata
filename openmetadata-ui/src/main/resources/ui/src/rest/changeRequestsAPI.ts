@@ -41,6 +41,16 @@ export const getChangeRequestsForEntity = async (
   return response.data.data;
 };
 
+export const getDataProductMembershipRequests = async (
+  productId: string
+): Promise<ChangeRequest[]> => {
+  const { data } = await APIClient.get<PagingResponse<ChangeRequest[]>>(
+    `${BASE_URL}/dataProduct/${encodeURIComponent(productId)}`
+  );
+
+  return data.data;
+};
+
 /** One change request with its active revision. */
 export const getChangeRequest = async (id: string): Promise<ChangeRequest> => {
   const response = await APIClient.get<ChangeRequest>(`${BASE_URL}/${id}`);

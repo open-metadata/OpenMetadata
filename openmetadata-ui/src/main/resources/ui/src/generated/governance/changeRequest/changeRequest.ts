@@ -27,6 +27,10 @@ export interface ChangeRequest {
     alreadyPublished?: ChangeRef[];
     conflicts?:        ChangeConflict[];
     createdAt:         number;
+    /**
+     * Data product for a held membership edit. Absent for other change requests.
+     */
+    dataProductId?:    string;
     deliveryAttempts?: number;
     deliveryStatus?:   DeliveryStatus;
     /**

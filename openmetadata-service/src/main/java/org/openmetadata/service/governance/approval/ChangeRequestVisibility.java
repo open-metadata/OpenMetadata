@@ -18,6 +18,7 @@ import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAME
 
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ForbiddenException;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.Collection;
 import java.util.Comparator;
@@ -84,6 +85,38 @@ public final class ChangeRequestVisibility {
                     ChangeRequestService.reportedRevision(
                         request, revisions.get(request.getActiveRevisionId()))))
         .toList();
+  }
+
+  public static List<ChangeRequest> listForDataProduct(
+      Authorizer authorizer, SecurityContext context, UUID productId, int limit) {
+    ResourceContext<?> product = new ResourceContext<>(Entity.DATA_PRODUCT, productId, null);
+    authorizer.authorize(
+        context, new OperationContext(Entity.DATA_PRODUCT, MetadataOperation.VIEW_BASIC), product);
+    boolean productOwner = seesAll(context.getUserPrincipal().getName(), product);
+    return ChangeRequestService.dao()
+        .changeRequestDAO()
+        .listByDataProduct(productId, limit)
+        .stream()
+        .filter(request -> canViewMembership(authorizer, context, request, productOwner))
+        .toList();
+  }
+
+  private static boolean canViewMembership(
+      Authorizer authorizer, SecurityContext context, ChangeRequest request, boolean productOwner) {
+    boolean visible = true;
+    try {
+      if (productOwner) {
+        authorizeEntityView(authorizer, context, request);
+      } else {
+        requireVisible(authorizer, context, request);
+      }
+    } catch (AuthorizationException
+        | ForbiddenException
+        | NotFoundException
+        | EntityNotFoundException denied) {
+      visible = false;
+    }
+    return visible;
   }
 
   public static void requireVisible(

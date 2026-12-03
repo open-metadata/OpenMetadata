@@ -776,11 +776,15 @@ public final class ChangeRequestService {
 
   private static ChangeRequest submitLocked(EntityRepository<?> repository, StagedChange staged) {
     lockEntityAtBase(repository, staged);
-    String key = ChangeRequestKeys.activeInterceptKey(staged.entityId(), staged.requestedBy());
+    UUID dataProductId = ChangeRequestKeys.dataProductScope(staged.ops());
+    String key =
+        ChangeRequestKeys.activeInterceptKey(
+            staged.entityId(), staged.requestedBy(), dataProductId);
     ChangeRequest active = dao().changeRequestDAO().findByActiveInterceptKeyForUpdate(key);
     requireSameReview(active, staged);
     UUID supersededTask = active == null ? null : active.getTaskId();
-    ChangeRequest request = active == null ? create(staged) : supersede(repository, active, staged);
+    ChangeRequest request =
+        active == null ? create(staged, dataProductId) : supersede(repository, active, staged);
     UUID id = request.getId();
     int revision = request.getActiveRevisionNumber();
     PostCommitActionQueue.runOrDefer(() -> ChangeRequestMetrics.admission(staged.entityType()));
@@ -827,10 +831,11 @@ public final class ChangeRequestService {
     }
   }
 
-  private static ChangeRequest create(StagedChange staged) {
+  private static ChangeRequest create(StagedChange staged, UUID dataProductId) {
     UUID requestId = UUID.randomUUID();
     ChangeRevision revision = newRevision(requestId, 1, staged, staged.ops());
-    ChangeRequest request = newRequest(requestId, staged, revision);
+    ChangeRequest request =
+        newRequest(requestId, staged, revision).withDataProductId(dataProductId);
     dao().changeRequestDAO().insert(request);
     dao().changeRevisionDAO().insert(revision);
     ChangeRequestLifecycle.record(

@@ -13,10 +13,16 @@
 
 package org.openmetadata.service.governance.approval;
 
+import jakarta.ws.rs.BadRequestException;
+import java.util.List;
 import java.util.UUID;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestOrigin;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
+import org.openmetadata.schema.governance.changeRequest.MutationOp;
+import org.openmetadata.schema.governance.changeRequest.MutationOpType;
+import org.openmetadata.service.Entity;
 
 /** Stable identifiers derived from a change request. */
 public final class ChangeRequestKeys {
@@ -29,11 +35,39 @@ public final class ChangeRequestKeys {
     boolean active =
         request.getStatus() == ChangeRequestStatus.PENDING
             && request.getOrigin() == ChangeRequestOrigin.INTERCEPTED;
-    return active ? activeInterceptKey(request.getEntityId(), request.getRequestedBy()) : null;
+    return active
+        ? activeInterceptKey(
+            request.getEntityId(), request.getRequestedBy(), request.getDataProductId())
+        : null;
   }
 
   public static String activeInterceptKey(UUID entityId, String requestedBy) {
     return "%s:%s".formatted(entityId, requestedBy);
+  }
+
+  static String activeInterceptKey(UUID entityId, String requestedBy, UUID productId) {
+    return productId == null
+        ? activeInterceptKey(entityId, requestedBy)
+        : "data-product:%s:%s:%s"
+            .formatted(entityId, productId, DigestUtils.sha256Hex(requestedBy));
+  }
+
+  static UUID dataProductScope(List<MutationOp> operations) {
+    boolean membershipHeld = operations.stream().anyMatch(ChangeRequestKeys::heldMembership);
+    UUID product = null;
+    if (membershipHeld) {
+      if (operations.size() != 1 || operations.getFirst().getOp() == MutationOpType.SET) {
+        throw new BadRequestException(
+            "Submit each data product membership change on its own for separate approval.");
+      }
+      product = UUID.fromString(operations.getFirst().getKey());
+    }
+    return product;
+  }
+
+  private static boolean heldMembership(MutationOp operation) {
+    return Entity.FIELD_DATA_PRODUCTS.equals(operation.getField())
+        && Boolean.TRUE.equals(operation.getGated());
   }
 
   /**
