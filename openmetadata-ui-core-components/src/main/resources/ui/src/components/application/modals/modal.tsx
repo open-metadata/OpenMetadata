@@ -66,7 +66,7 @@ export const ModalOverlay = ({
  * side detail that should keep the page visible (`SlideoutMenu`) or a one-line confirm
  * (`ConfirmPopover`).
  *
- * **In AI mode** (38 files): `width` 480–600; `title` prop or `Dialog.Header`; new dialogs pass
+ * **In AI mode:** `width` 480–600; `title` prop or `Dialog.Header`; new dialogs pass
  * `dividers="scroll"`; fields in `Box direction="col" gap={4}`; footer `Button secondary sm` +
  * `Button primary sm`.
  *

@@ -106,7 +106,7 @@ const ACTIVE_TRIGGER_CLASS = sortCx({
  * **Use for** confirming a single destructive or irreversible action on a row or card. **Don't use**
  * when the confirmation needs input or explanation — use a `Dialog`.
  *
- * **In AI mode** (23 files): default `destructive`; `variant="primary"` for non-destructive
+ * **In AI mode:** default `destructive`; `variant="primary"` for non-destructive
  * confirmations. Title 14/600, description 14/400 tertiary.
  */
 export const ConfirmPopover = ({

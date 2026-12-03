@@ -8,7 +8,6 @@ them with no install or network step.
 | `react-best-practices` | [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) | MIT |
 | `web-design-guidelines` | [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) | MIT |
 | `composition-patterns` | [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) | MIT |
-| `component-docs`, `write-stories`, `ui-review` | [storybookjs/skills](https://github.com/storybookjs/skills) | Not declared upstream |
 
 Each directory carries a `VENDORED.md` recording the exact upstream commit, the vendor date, and the
 licence. MIT permits redistribution inside this Apache-2.0 repository provided the attribution above

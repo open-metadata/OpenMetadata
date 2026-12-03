@@ -140,7 +140,7 @@ const MobilePagination = ({
  * **Use for** lists and tables longer than one page. **Don't** hand-roll "prev · n / m · next"
  * buttons.
  *
- * **In AI mode** (28 files): `PaginationCardWithControls` with `page`, `pageSize`,
+ * **In AI mode:** `PaginationCardWithControls` with `page`, `pageSize`,
  * `pageSizeOptions`, `total`.
  */
 export const PaginationPageDefault = ({

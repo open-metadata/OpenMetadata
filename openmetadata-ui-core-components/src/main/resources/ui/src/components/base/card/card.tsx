@@ -245,7 +245,7 @@ type CardComponent = typeof CardBase & {
  * detail pages. **Don't use** a `div` with `rounded-xl border p-4`. Inside a modal, drawer or
  * another surface panel, use `variant="muted"`.
  *
- * **In AI mode** (124 files): `size="sm"` for tiles and item cards; `variant="muted"` when nested
+ * **In AI mode:** `size="sm"` for tiles and item cards; `variant="muted"` when nested
  * (AI mode prefers muted where classic uses `elevated`); `isClickable` for cards that open
  * something. Almost always `Card.Content` > `Box direction="col"`.
  *

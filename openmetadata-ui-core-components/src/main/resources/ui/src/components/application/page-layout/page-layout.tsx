@@ -248,7 +248,7 @@ type PageLayoutComponent = typeof PageLayoutRoot & {
  * **Use for** every page. **Don't** hand-roll a page wrapper or use the legacy `PageLayoutV1` for
  * new pages.
  *
- * **In AI mode** (35 files): `scroll="page"` for list and detail pages; content in `Box
+ * **In AI mode:** `scroll="page"` for list and detail pages; content in `Box
  * direction="col" gap={4} className="tw:px-2"`. The AI shell itself is a `PageLayout` with a
  * `LeftPanel` sidebar.
  */

@@ -1,7 +1,7 @@
 {
   "name": "openmetadata-skills",
   "version": "2.0.0",
-  "description": "Complete AI development workflow for OpenMetadata — structured planning, TDD, code review, test enforcement (90% coverage), systematic debugging, and connector development. Includes language-specific review agents for Java, Python, and TypeScript.",
+  "description": "Complete AI development workflow for OpenMetadata \u2014 structured planning, TDD, code review, test enforcement (90% coverage), systematic debugging, and connector development. Includes language-specific review agents for Java, Python, and TypeScript.",
   "author": {
     "name": "OpenMetadata Project",
     "url": "https://open-metadata.org"
@@ -21,6 +21,7 @@
   ],
   "skills": [
     "./code-review",
+    "./component-docs",
     "./connector-audit",
     "./connector-building",
     "./connector-review",
@@ -41,8 +42,10 @@
     "./ui-checkstyle",
     "./ui-core-components",
     "./ui-pr-recording",
+    "./ui-review",
     "./vendor",
     "./verification",
+    "./write-stories",
     "./writing-browser-tests",
     "./writing-playwright-tests"
   ],

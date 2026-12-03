@@ -319,7 +319,7 @@ export interface InputProps extends InputBaseProps, BaseProps {
  * **Use for** free text and search. **Don't use** for a fixed set of choices (`Select`) or long text
  * (`TextArea`).
  *
- * **In AI mode** (67 files): a search is `Input icon={Search}` — `size="sm"` in toolbars,
+ * **In AI mode:** a search is `Input icon={Search}` — `size="sm"` in toolbars,
  * `size="md"` (`w-80`) in a page header. Form fields wire errors with `isInvalid` + `hint`.
  * Never force height or font size on it.
  *

@@ -170,8 +170,7 @@ No Bold 700 (`weight="bold"`, `tw:font-bold`). No Light 300.
 1. Use only the sizes and weights above. Nothing below 12px, no arbitrary sizes (`tw:text-[13px]`).
 2. Every heading is Semibold 600.
 3. Don't set line height or letter spacing; each size has its own.
-4. Supporting text (descriptions, metadata) uses the secondary colour: `Typography color="secondary"`
-   (which applies `tw:text-tertiary`) or `tw:text-tertiary` directly.
+4. Supporting text (descriptions, metadata) uses the secondary colour: `Typography color="secondary"`.
 5. Don't override fonts on core components (`Button`, `Tabs`, `Badge`, `Table`, `Modal`/`Dialog`,
    `PageHeader`, `Card.Header`); they own their typography. Where one still drifts (see
    [Known gaps](#known-gaps-in-core-components)), the fix goes in the core component, not the call site.
@@ -213,18 +212,19 @@ Use these components and the right size and weight come with them.
 These core components don't match the rules yet. Until they are fixed in core, pick the prop in the
 right column.
 
-| Component                                                                          | Renders today                                        | Rule              | Until fixed                                           |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------------- | ----------------- | ----------------------------------------------------- |
-| `Badge`, `BadgeWithDot`                                                            | default `md` 14px; no weight, so 400                 | 12/500            | Pass `size="sm"` (12px). Weight stays 400 until fixed |
-| Entity tags (`ClassificationTag`, `GlossaryTag`, …)                                | 12/400 (built on `Badge`)                            | 12/500            | —                                                     |
-| Any `Badge*` `size="xs"`                                                           | 10px                                                 | ≥ 12px            | Don't use `xs`                                        |
-| `Tabs`                                                                             | selected tab 600; `size="md"` 16px; count badge 10px | 14/500            | Use `size="sm"`                                       |
-| `TableCard.Header` title                                                           | 18/600 (16 at `sm`)                                  | card title 14/600 | —                                                     |
-| `Button` `xs` · `xl`                                                               | 12px · 16px                                          | 14/500            | Use `sm`–`lg`                                         |
-| `ButtonGroup`                                                                      | 600                                                  | 500               | —                                                     |
-| `Checkbox`, `RadioButton`, `Toggle`, `Dropdown` item at `md`/`lg`                  | 16px                                                 | 14px              | Use `sm`                                              |
-| `ComboBox`, `MultiSelect`, `InputGroup`, `TimePicker`, `DateInput`, `NativeSelect` | 16px value                                           | 14px              | —                                                     |
-| `Avatar` `xxs` · `xs` initials                                                     | 8px · 10px                                           | ≥ 12px            | Use `sm` and up for initials                          |
-| `Typography weight="bold"`, `.prose strong` in headings, inline `code`             | 700–900                                              | ≤ 600             | Never pass `weight="bold"`                            |
+| Component                                                                          | Renders today                                                                                 | Rule                                     | Until fixed                                           |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------- | ----------------------------------------------------- |
+| `Badge`, `BadgeWithDot`                                                            | default `md` 14px; no weight, so 400                                                          | 12/500                                   | Pass `size="sm"` (12px). Weight stays 400 until fixed |
+| Entity tags (`ClassificationTag`, `GlossaryTag`, …)                                | 12/400 (built on `Badge`)                                                                     | 12/500                                   | —                                                     |
+| Any `Badge*` `size="xs"`                                                           | 10px                                                                                          | ≥ 12px                                   | Don't use `xs`                                        |
+| `Tabs`                                                                             | selected tab 600; `size="md"` 16px; count badge 10px                                          | 14/500                                   | Use `size="sm"`                                       |
+| `TableCard.Header` title                                                           | 18/600 (16 at `sm`)                                                                           | card title 14/600                        | —                                                     |
+| `Button` `xs` · `xl`                                                               | 12px · 16px                                                                                   | 14/500                                   | Use `sm`–`lg`                                         |
+| `ButtonGroup`                                                                      | 600                                                                                           | 500                                      | —                                                     |
+| `Checkbox`, `RadioButton`, `Toggle`, `Dropdown` item at `md`/`lg`                  | 16px                                                                                          | 14px                                     | Use `sm`                                              |
+| `ComboBox`, `MultiSelect`, `InputGroup`, `TimePicker`, `DateInput`, `NativeSelect` | 16px value                                                                                    | 14px                                     | —                                                     |
+| `Avatar` `xxs` · `xs` initials                                                     | 8px · 10px                                                                                    | ≥ 12px                                   | Use `sm` and up for initials                          |
+| `Typography` `color`                                                               | no `primary` value, so text inside a `Table.Cell` (which sets tertiary) can't be made primary | a row's name reads in the primary colour | Leave it; don't override with `className`             |
+| `Typography weight="bold"`, `.prose strong` in headings, inline `code`             | 700–900                                                                                       | ≤ 600                                    | Never pass `weight="bold"`                            |
 
 The same rules, for agents, are in `skills/ui-core-components/SKILL.md` § Typography.

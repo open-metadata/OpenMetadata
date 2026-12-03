@@ -395,7 +395,7 @@ export const TabPanel = (props: ComponentPropsWithRef<typeof AriaTabPanel>) => {
  * `button-border` for in-content view switches; `button-gray` vertical for settings side
  * navigation.
  *
- * **In AI mode** (48 files): `size="sm"` always. Counts go in the item's `badge`.
+ * **In AI mode:** `size="sm"` always. Counts go in the item's `badge`.
  *
  * **Typography:** `size="sm"` 14/500. The selected tab currently renders 600 — a known gap, don't
  * copy it into other components.

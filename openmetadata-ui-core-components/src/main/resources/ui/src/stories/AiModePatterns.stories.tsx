@@ -161,7 +161,7 @@ const AgentCard = ({ agent }: { agent: (typeof AGENTS)[number] }) => (
           </Typography>
           <Typography
             as="p"
-            className="tw:text-tertiary"
+            color="secondary"
             ellipsis={{ rows: 2 }}
             size="text-xs">
             {agent.description}
@@ -196,7 +196,7 @@ export const ListPage: Story = {
             </Box>
           }
           badge={
-            <Badge className="tw:uppercase" color="brand" size="sm">
+            <Badge color="brand" size="sm">
               Beta
             </Badge>
           }
@@ -252,10 +252,7 @@ const RunsTable = () => {
           {(run) => (
             <Table.Row id={run.id}>
               <Table.Cell>
-                <Typography
-                  className="tw:text-primary"
-                  size="text-sm"
-                  weight="medium">
+                <Typography size="text-sm" weight="medium">
                   {run.started}
                 </Typography>
               </Table.Cell>

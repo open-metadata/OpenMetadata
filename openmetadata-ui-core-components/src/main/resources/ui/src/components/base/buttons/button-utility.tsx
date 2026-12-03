@@ -122,7 +122,7 @@ export type Props = ButtonProps | LinkProps;
  * **Use for** compact repeated actions: edit, close, delete, copy, expand, ⋯ menus, thumbs up/down.
  * **Don't use** for a primary action, or without `tooltip` — the tooltip is the label.
  *
- * **In AI mode** (113 files): `size="lg"` in headers and drawers, `size="xs"` in table rows;
+ * **In AI mode:** `size="lg"` in headers and drawers, `size="xs"` in table rows;
  * default `tertiary` colour; `tertiary-destructive` for delete. Icons: `XClose`, `Edit01`,
  * `DotsVertical`, `Trash01`.
  */

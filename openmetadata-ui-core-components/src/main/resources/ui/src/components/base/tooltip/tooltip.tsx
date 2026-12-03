@@ -166,7 +166,7 @@ const SpanTrigger = ({
  * **Use for** naming an icon-only control or explaining a truncated value. **Don't use** a native
  * `title` attribute, and don't put essential information only in a tooltip.
  *
- * **In AI mode** (50 files): plain `title`, `placement="top"`. Icon buttons get theirs through
+ * **In AI mode:** plain `title`, `placement="top"`. Icon buttons get theirs through
  * `ButtonUtility tooltip`.
  *
  * **Typography:** title 12/600, description 12/500.

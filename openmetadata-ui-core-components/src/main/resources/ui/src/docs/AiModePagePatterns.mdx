@@ -105,17 +105,17 @@ PageLayout scroll="page"
 
 ## Recurring compositions
 
-| Composition                     | Built from                                                                                                                                                                                                |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **KPI tile**                    | `Card size="sm"` > `Card.Content` > `Box align="center" gap={4}` > `FeaturedIcon shape="square" size="md" theme="light"` + `Box direction="col"` [value `display-xs` semibold, label `text-xs` secondary] |
-| **Item card**                   | `Card isClickable size="sm"` > `Box direction="col" gap={3}` > icon tile + status badge row, title `text-sm` semibold, description `text-xs` tertiary `ellipsis={{ rows: 2 }}`, meta `text-xs` secondary  |
-| **List row / first table cell** | icon or `Avatar` + `Box direction="col"` [name `text-sm` medium primary, meta `text-xs` tertiary]                                                                                                         |
-| **Section header with count**   | `Typography text-sm semibold` + `Badge color="gray" size="sm"`                                                                                                                                            |
-| **"See all" link**              | `Button color="link-color" size="sm" iconTrailing={ArrowRight}`                                                                                                                                           |
-| **Row actions**                 | `ButtonUtility` with `tooltip`, or `Dropdown` with a `DotsVertical` trigger; destructive ones behind `ConfirmPopover`                                                                                     |
-| **Status**                      | `BadgeWithDot size="sm" type="pill-color"`: success = enabled/succeeded, gray = paused, error = failed, warning = needs attention                                                                         |
-| **Empty state**                 | `EmptyPlaceholder` (in OpenMetadata, its `NoDataPlaceholder` / `FeaturesPlaceholder` wrappers)                                                                                                            |
-| **Icon tile**                   | `FeaturedIcon shape="square"` — never a hand-made rounded `div` around an icon                                                                                                                            |
+| Composition                     | Built from                                                                                                                                                                                                          |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **KPI tile**                    | `Card size="sm"` > `Card.Content` > `Box align="center" gap={4}` > `FeaturedIcon shape="square" size="md" theme="light"` + `Box direction="col"` [value `display-xs` semibold, label `text-xs` secondary]           |
+| **Item card**                   | `Card isClickable size="sm"` > `Box direction="col" gap={3}` > icon tile + status badge row, title `text-sm` semibold, description `text-xs` `color="secondary"` `ellipsis={{ rows: 2 }}`, meta `text-xs` secondary |
+| **List row / first table cell** | icon or `Avatar` + `Box direction="col"` [name `text-sm` medium, meta `text-xs` `color="secondary"`]                                                                                                                |
+| **Section header with count**   | `Typography text-sm semibold` + `Badge color="gray" size="sm"`                                                                                                                                                      |
+| **"See all" link**              | `Button color="link-color" size="sm" iconTrailing={ArrowRight}`                                                                                                                                                     |
+| **Row actions**                 | `ButtonUtility` with `tooltip`, or `Dropdown` with a `DotsVertical` trigger; destructive ones behind `ConfirmPopover`                                                                                               |
+| **Status**                      | `BadgeWithDot size="sm" type="pill-color"`: success = enabled/succeeded, gray = paused, error = failed, warning = needs attention                                                                                   |
+| **Empty state**                 | `EmptyPlaceholder` (in OpenMetadata, its `NoDataPlaceholder` / `FeaturesPlaceholder` wrappers)                                                                                                                      |
+| **Icon tile**                   | `FeaturedIcon shape="square"` — never a hand-made rounded `div` around an icon                                                                                                                                      |
 
 ## AI-specific look
 
@@ -137,7 +137,7 @@ PageLayout scroll="page"
   `rounded-2xl` (16px) for the shell panel. Badges and chips are `rounded-full`.
 - **Colour roles:** card fill `bg-surface` (what `Card` uses; `bg-primary` is the page colour and
   vanishes in dark mode), card border `border-secondary`, body text
-  `text-primary`, supporting text `text-secondary`/`text-tertiary`, icons `text-fg-*`, status tints
+  `text-primary`, supporting text `text-secondary`/`text-tertiary` (on `Typography`, its `color="secondary"` prop, never a class), icons `text-fg-*`, status tints
   `utility-{success,warning,error,gray}-50/500/700`. Never a raw palette class or hex.
 
 ## Drift found in AI mode — don't copy it

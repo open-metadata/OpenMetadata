@@ -207,7 +207,7 @@ const colorClasses: Record<TypographyColor, string> = {
  * `span`), `size`/`weight`/`color` set the look. Follow **Foundations/Typography rules**:
  * 14/400 by default, 12px for metadata, 600 for every heading, never `weight="bold"`.
  *
- * **In AI mode** (345 files): `text-sm` 53% and `text-xs` 30% of all text. The everyday pairs are
+ * **In AI mode:** most text is `text-sm`, then `text-xs`. The everyday pairs are
  * a title (`text-sm` semibold or medium) over a meta line (`text-xs`, `color="secondary"`), and
  * `ellipsis={{ rows: 2 }}` on descriptions.
  */

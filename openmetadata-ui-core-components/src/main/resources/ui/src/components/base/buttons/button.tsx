@@ -366,7 +366,7 @@ export type Props = ButtonProps | LinkProps;
  * `tertiary` for low-emphasis actions in dense areas; `link-color` for "see all"/"view" links;
  * `*-destructive` for delete.
  *
- * **In AI mode** (245 files): `size="sm"` nearly everywhere; `size="md"` only for the create
+ * **In AI mode:** `size="sm"` nearly everywhere; `size="md"` only for the create
  * button in a page header, to match the `md` search beside it. Most used: `secondary sm`,
  * `primary sm` with `iconLeading={Plus}`, `link-color sm` with `iconTrailing={ArrowRight}`.
  *

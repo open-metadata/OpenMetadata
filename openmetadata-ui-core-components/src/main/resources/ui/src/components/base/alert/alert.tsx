@@ -104,7 +104,7 @@ export interface AlertProps
  * **Use for** page- or section-level notices: a limit reached, a feature unavailable, a failed run.
  * **Don't use** for transient confirmation (`toast`) or field errors (`Input hint`).
  *
- * **In AI mode** (32 files): mostly `warning` and `error`; actions as `Button color="secondary"`
+ * **In AI mode:** mostly `warning` and `error`; actions as `Button color="secondary"`
  * or `link-color` `size="sm"` in `rightContent`.
  *
  * **Typography:** title 14/600, body 14/400.

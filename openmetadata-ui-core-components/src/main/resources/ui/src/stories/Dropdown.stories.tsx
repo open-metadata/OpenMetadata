@@ -21,7 +21,7 @@ import { Dropdown } from '../components/base/dropdown/dropdown';
  * **Use for** a list of actions on one thing (⋯ row menu, "Create ▾" split). **Don't use** for
  * choosing a value — that is `Select`.
  *
- * **In AI mode** (48 files): the trigger is `ButtonUtility icon={DotsVertical}` or
+ * **In AI mode:** the trigger is `ButtonUtility icon={DotsVertical}` or
  * `Dropdown.DotsButton` on rows, or `Button color="primary" iconTrailing={ChevronDown}` for a
  * create menu. Items stay `size="sm"` (14px); AI mode often drops item icons.
  *

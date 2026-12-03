@@ -215,7 +215,7 @@ interface BadgeProps<T extends BadgeTypes>
  * **Status colours:** `success` enabled/succeeded, `gray` paused/inactive, `error` failed,
  * `warning` needs attention, `brand` informational.
  *
- * **In AI mode** (150 files with `BadgeWithDot`): `size="sm"` always; `type="pill-color"` for
+ * **In AI mode:** `size="sm"` always; `type="pill-color"` for
  * status, `type="color"` for neutral labels; a count is `Badge color="gray" size="sm"` beside a
  * section title.
  *
