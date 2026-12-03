@@ -17,6 +17,7 @@ import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
+import org.openmetadata.mcp.util.ResponseBudget;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Page;
@@ -122,7 +123,8 @@ public class GetEntityTool implements McpTool {
 
   /**
    * Anti-OOM/anti-nuke safety valve for the entity-level DDL ({@code schemaDefinition}) and dbt model
-   * {@code sql}/{@code rawSql}. These are single fields returned in full — this is the detail tool, so
+   * {@code sql}/{@code rawSql} and dashboard data model {@code sql}. These fields are normally
+   * returned in full — this is the detail tool, so
    * their content is never truncated for context optimization. Unlike columns they cannot be
    * paginated, so a runaway value could push the response past the dispatch-level {@link
    * McpResponseTrim#MAX_RESPONSE_CHARS} cap and discard everything. The valve sits far above any
@@ -132,11 +134,9 @@ public class GetEntityTool implements McpTool {
   private static final int SCHEMA_SQL_MAX_LENGTH = 30_000;
 
   /**
-   * Combined ceiling shared across {@code schemaDefinition}, {@code dataModel.sql} and {@code
-   * dataModel.rawSql}. All three are entity-level, un-paginable text, so three independent {@link
-   * #SCHEMA_SQL_MAX_LENGTH} caps could sum close to the {@link McpResponseTrim#MAX_RESPONSE_CHARS}
-   * dispatch cap and still nuke the payload. A shared budget keeps their combined size bounded while
-   * the common single-field case still gets the full per-field valve.
+   * Combined ceiling shared by the entity-level DDL and SQL fields. Independent per-field caps
+   * could sum close to the {@link McpResponseTrim#MAX_RESPONSE_CHARS} dispatch cap. A shared budget
+   * keeps their combined size bounded while allowing the full per-field cap for any single field.
    */
   private static final int SCHEMA_SQL_COMBINED_MAX = 60_000;
 
@@ -182,18 +182,43 @@ public class GetEntityTool implements McpTool {
     for (String reference : batch.subList(0, Math.min(batch.size(), MAX_BATCH))) {
       entities.add(readBatchEntry(authorizer, securityContext, params, reference));
     }
-    Map<String, Object> result = new LinkedHashMap<>();
-    result.put("entities", entities);
-    result.put("requested", batch.size());
+    return fitBatchResponse(entities, batch.size());
+  }
+
+  private static Map<String, Object> fitBatchResponse(
+      List<Map<String, Object>> entities, int requested) {
+    final Map<String, Object> result = new LinkedHashMap<>();
+    result.put("entities", List.of());
+    result.put("requested", requested);
     result.put("returned", entities.size());
-    if (batch.size() > MAX_BATCH) {
+    // Reserve space for the size-limit notice and the largest possible returned count.
+    result.put(McpResponseTrim.MESSAGE_KEY, batchSizeMessage(requested, entities.size()));
+    final long available =
+        McpResponseTrim.maxResponseChars() - McpResponseTrim.serializedLength(result);
+    final ResponseBudget.Fit fit = ResponseBudget.fitWithin(entities, available);
+    final int returned = fit.usedChars() <= available ? fit.count() : 0;
+
+    result.put("entities", entities.subList(0, returned));
+    result.put("returned", returned);
+    if (returned < entities.size()) {
+      result.put(McpResponseTrim.MESSAGE_KEY, batchSizeMessage(requested, returned));
+    } else if (requested > MAX_BATCH) {
       result.put(
           McpResponseTrim.MESSAGE_KEY,
           String.format(
               "%d entities requested, %d returned. Ask for at most %d per call.",
-              batch.size(), entities.size(), MAX_BATCH));
+              requested, returned, MAX_BATCH));
+    } else {
+      result.remove(McpResponseTrim.MESSAGE_KEY);
     }
     return result;
+  }
+
+  private static String batchSizeMessage(int requested, int returned) {
+    return String.format(
+        "%d entities requested, %d returned within the response size limit."
+            + " Retry the remaining references in smaller batches.",
+        requested, returned);
   }
 
   /** One batch entry, with its own failure contained to itself. */
@@ -861,12 +886,13 @@ public class GetEntityTool implements McpTool {
 
   /**
    * Applies the anti-nuke safety valve to the entity-level DDL and dbt model SQL under a single
-   * shared budget. schemaDefinition is trimmed first, then dataModel.sql/rawSql draw from whatever
-   * budget remains, so the three fields combined can never approach the dispatch cap.
+   * shared budget. schemaDefinition is trimmed first, then dataModel.sql/rawSql and top-level sql
+   * draw from the remaining budget.
    */
   private static void trimEntityText(Map<String, Object> entity) {
     int remaining = trimSchemaDefinition(entity, SCHEMA_SQL_COMBINED_MAX);
-    trimDataModelSql(entity, remaining);
+    remaining = trimDataModelSql(entity, remaining);
+    trimSqlField(entity, SQL_KEY, remaining);
   }
 
   private static int trimSchemaDefinition(Map<String, Object> entity, int budget) {
@@ -882,22 +908,24 @@ public class GetEntityTool implements McpTool {
     return budget - used;
   }
 
-  private static void trimDataModelSql(Map<String, Object> entity, int budget) {
+  private static int trimDataModelSql(Map<String, Object> entity, int budget) {
+    int remaining = budget;
     if (entity.get(DATA_MODEL_KEY) instanceof Map) {
       Map<String, Object> dataModel = castMap(entity.get(DATA_MODEL_KEY));
-      int remaining = trimSqlField(dataModel, SQL_KEY, budget);
-      trimSqlField(dataModel, RAW_SQL_KEY, remaining);
+      remaining = trimSqlField(dataModel, SQL_KEY, remaining);
+      remaining = trimSqlField(dataModel, RAW_SQL_KEY, remaining);
     }
+    return remaining;
   }
 
-  private static int trimSqlField(Map<String, Object> dataModel, String key, int budget) {
+  private static int trimSqlField(Map<String, Object> fields, String key, int budget) {
     int cap = Math.min(SCHEMA_SQL_MAX_LENGTH, budget);
     int used = 0;
-    if (dataModel.get(key) instanceof String sql) {
+    if (fields.get(key) instanceof String sql) {
       used = Math.min(sql.length(), cap);
       if (sql.length() > cap) {
-        dataModel.put(key, McpResponseTrim.truncate(sql, cap));
-        dataModel.put(SQL_TRUNCATED_KEY, Boolean.TRUE);
+        fields.put(key, McpResponseTrim.truncate(sql, cap));
+        fields.put(SQL_TRUNCATED_KEY, Boolean.TRUE);
       }
     }
     return budget - used;

@@ -40,6 +40,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -51,6 +52,7 @@ import org.openmetadata.schema.api.data.MetricExpression;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.MemoryShareConfig;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
+import org.openmetadata.schema.entity.data.DashboardDataModel;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.Table;
@@ -1055,6 +1057,61 @@ class GetEntityToolTest {
 
     assertThat((String) cleaned.get("schemaDefinition")).hasSize(30_003).endsWith("...");
     assertThat(cleaned.get("schemaDefinitionTruncated")).isEqualTo(Boolean.TRUE);
+  }
+
+  @Test
+  void oversizedDashboardDataModelSqlKeepsEntityDetails() throws Exception {
+    final String fqn = "looker.orders";
+    final String sql = "x".repeat(150_000);
+    final JsonNode response =
+        readDashboardModels(Map.of("entityType", Entity.DASHBOARD_DATA_MODEL, "fqn", fqn), sql);
+
+    assertThat(response.path("fullyQualifiedName").asText()).isEqualTo(fqn);
+    assertThat(response.path("sql").asText()).isEqualTo(sql.substring(0, 30_000) + "...");
+    assertThat(response.path("sqlTruncated").asBoolean()).isTrue();
+  }
+
+  @Test
+  void oversizedDashboardDataModelBatchKeepsLeadingEntries() throws Exception {
+    final String sql = "x".repeat(20_000);
+    final List<String> references =
+        IntStream.range(0, 6)
+            .mapToObj(i -> Entity.DASHBOARD_DATA_MODEL + ":looker.model" + i)
+            .toList();
+    final JsonNode response = readDashboardModels(Map.of("entities", references), sql);
+
+    assertThat(response.path("requested").asInt()).isEqualTo(6);
+    assertThat(response.path("returned").asInt()).isEqualTo(4);
+    assertThat(response.path("message").asText()).contains("response size limit");
+    final JsonNode entities = response.path("entities");
+    assertThat(entities.size()).isEqualTo(4);
+    for (int i = 0; i < entities.size(); i++) {
+      assertThat(entities.get(i).path("fullyQualifiedName").asText()).isEqualTo("looker.model" + i);
+      assertThat(entities.get(i).path("sql").asText()).isEqualTo(sql);
+    }
+  }
+
+  private JsonNode readDashboardModels(Map<String, Object> params, String sql) throws Exception {
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class)) {
+      entities
+          .when(
+              () ->
+                  Entity.getEntityByName(
+                      eq(Entity.DASHBOARD_DATA_MODEL), anyString(), anyString(), any()))
+          .thenAnswer(
+              call -> {
+                final String fqn = call.getArgument(1);
+                return new DashboardDataModel()
+                    .withId(UUID.randomUUID())
+                    .withName(fqn)
+                    .withFullyQualifiedName(fqn)
+                    .withSql(sql);
+              });
+      final Map<String, Object> result =
+          new GetEntityTool().execute(mock(Authorizer.class), securityContextFor("alice"), params);
+      return JsonUtils.valueToTree(
+          DefaultToolContext.applyBudget(result, "get_entity_details").payload());
+    }
   }
 
   @Test
