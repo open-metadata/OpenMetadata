@@ -62,7 +62,8 @@ public final class CsvAsyncJobManager {
   private static volatile boolean skipUnchangedRows = true;
 
   // The column search import splits its CSV in memory and walks the catalog per row, so it keeps
-  // a row cap of its own.
+  // bounds of its own, not csvImportExport's (ADR:2026-10-31-column-csv-import-bounds).
+  public static final int MAX_IMPORT_CSV_BYTES = 20 * 1024 * 1024;
   public static final int MAX_IMPORT_CSV_ROWS = 100_000;
   private static final int DEFAULT_LOG_LIMIT = 100;
 
@@ -449,9 +450,15 @@ public final class CsvAsyncJobManager {
     }
   }
 
-  /** The size check, plus the row cap of the column search import. */
+  /** The column search import's own size and row caps. */
   public static void validateColumnImportPayload(String csv) {
-    validateImportPayload(csv);
+    long payloadBytes = csv == null ? 0 : utf8Length(csv);
+    if (payloadBytes > MAX_IMPORT_CSV_BYTES) {
+      throw new BadRequestException(
+          String.format(
+              "CSV import payload is %d bytes; the maximum allowed is %d bytes.",
+              payloadBytes, MAX_IMPORT_CSV_BYTES));
+    }
     long rowCount = csv == null ? 0 : csv.chars().filter(character -> character == '\n').count();
     if (rowCount > MAX_IMPORT_CSV_ROWS) {
       throw new BadRequestException(
