@@ -5030,6 +5030,27 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   @Test
+  void failedRowsSampleDelete_seededBotsCanClearNonOwnedTestCases(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    User owner = UserTestFactory.createUser(ns, "frs_bot_owner");
+    TestCase testCase = createFailedTestCaseWithSample(ns, owner.getEntityReference());
+    String testCaseId = testCase.getId().toString();
+    for (String botName : List.of("ingestion-bot", "testsuite-bot")) {
+      User bot = admin.users().getByName(botName);
+      assertFalse(Boolean.TRUE.equals(bot.getIsAdmin()));
+      assertNotEquals(owner.getId(), bot.getId());
+      OpenMetadataClient botClient =
+          SdkClients.createClient(bot.getName(), bot.getEmail(), new String[] {"bot"});
+      botClient.testCases().addFailedRowsSample(testCaseId, idSample());
+      assertEquals(idSample(), admin.testCases().getFailedRowsSample(testCaseId));
+      botClient.testCases().deleteFailedRowsSample(testCaseId);
+      assertFailedRowsSampleGone(admin, testCaseId);
+      botClient.testCases().deleteFailedRowsSample(testCaseId);
+      assertFailedRowsSampleGone(admin, testCaseId);
+    }
+  }
+
+  @Test
   void failedRowsSampleDelete_teamOwnerAllowed_explicitDenyWins(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     User member = UserTestFactory.createUser(ns, "frs_member");
