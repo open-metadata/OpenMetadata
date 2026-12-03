@@ -11,20 +11,59 @@
 
 import json
 import logging
-from unittest.mock import patch
+from copy import deepcopy
 
 import pytest
 
-from metadata.cli.common import parse_and_log_workflow_config
 from metadata.cli.ingest import run_ingest
-from metadata.ingestion.models.secret_masker import SECRET_MASK
 from metadata.utils.logger import (
     DATA_DIFF_PROGRESS_LOGGER,
     METADATA_LOGGER,
+    redacted_config,
     sanitize_url_credentials,
     set_loggers_level,
 )
-from metadata.workflow.metadata import MetadataWorkflow
+
+
+def test_redacted_config_masks_nested_credentials_without_mutating_input():
+    example_obj = {
+        "serviceConnection": {"config": {"password": "synthetic-db-password"}},
+        "securityConfig": {"jwtToken": "synthetic-jwt-token"},
+        "serviceName": "demo_service",
+        "nested": {
+            "serviceConnection": {"config": {"privateKey": "synthetic-private-key"}},
+            "list": [
+                {"serviceConnection": {"config": {"password": "synthetic-list-password"}}},
+                {"databaseName": "demo_db"},
+                [{"securityConfig": {"clientSecret": "synthetic-client-secret"}}],
+                "include_tables",
+                None,
+                3,
+            ],
+        },
+    }
+    original = deepcopy(example_obj)
+
+    result = redacted_config(example_obj)
+
+    expected = {
+        "serviceConnection": "REDACTED",
+        "securityConfig": "REDACTED",
+        "serviceName": "demo_service",
+        "nested": {
+            "serviceConnection": "REDACTED",
+            "list": [
+                {"serviceConnection": "REDACTED"},
+                {"databaseName": "demo_db"},
+                [{"securityConfig": "REDACTED"}],
+                "include_tables",
+                None,
+                3,
+            ],
+        },
+    }
+    assert result == expected
+    assert example_obj == original
 
 
 @pytest.mark.parametrize(
@@ -59,120 +98,19 @@ def test_sanitize_url_credentials_preserves_error_context(message, expected):
     assert sanitize_url_credentials(message) == expected
 
 
-def test_ingest_debug_logs_the_parsed_config_with_its_secrets_masked_before_building_the_workflow(
-    restore_logger_levels, tmp_path, caplog
-):
-    """`metadata ingest --debug` shows the config even when building the workflow fails, and even
-    though building it resets the log level to the config's own (INFO here)."""
+def test_ingest_debug_config_redacts_credentials_before_workflow_validation(tmp_path, caplog):
     config = {
         "source": {
-            "type": "mysql",
             "serviceName": "demo_service",
-            "serviceConnection": {
-                "config": {
-                    "type": "Mysql",
-                    "username": "demo_user",
-                    "authType": {"password": "root"},
-                    "hostPort": "localhost:3306",
-                    "connectionArguments": {"ssl_key_password": "synthetic-key-password"},
-                }
-            },
-            "sourceConfig": {"config": {"type": "DatabaseMetadata"}},
+            "serviceConnection": {"config": {"password": "synthetic-db-password"}},
         },
-        "sink": {"type": "metadata-rest", "config": {}},
         "workflowConfig": {
             "openMetadataServerConfig": {
                 "hostPort": "http://localhost:8585/api",
-                "authProvider": "openmetadata",
                 "securityConfig": {"jwtToken": "synthetic-jwt-token"},
             }
         },
     }
-    config_path = tmp_path / "workflow.json"
-    config_path.write_text(json.dumps(config), encoding="utf-8")
-    set_loggers_level(logging.DEBUG)
-
-    with (
-        caplog.at_level(logging.DEBUG),
-        patch.object(MetadataWorkflow, "post_init", side_effect=RuntimeError("source unreachable")),
-        pytest.raises(SystemExit),
-    ):
-        run_ingest(config_path)
-
-    (message,) = [record.getMessage() for record in caplog.records if "Using workflow config:" in record.getMessage()]
-    assert f'"password": "{SECRET_MASK}"' in message, "a 4 character password is masked in the config line too"
-    assert f'"jwtToken": "{SECRET_MASK}"' in message
-    assert '"root"' not in message
-    assert f'"connectionArguments": {{"ssl_key_password": "{SECRET_MASK}"}}' in message
-    assert "synthetic-key-password" not in caplog.text
-    assert "synthetic-jwt-token" not in caplog.text
-    assert "demo_user" in message
-    assert "http://localhost:8585/api" in message
-
-
-def _workflow_config(source_type: str, connection: dict, source_config_type: str) -> dict:
-    return {
-        "source": {
-            "type": source_type,
-            "serviceName": "demo_service",
-            "serviceConnection": {"config": connection},
-            "sourceConfig": {"config": {"type": source_config_type}},
-        },
-        "sink": {"type": "metadata-rest", "config": {}},
-        "workflowConfig": {
-            "openMetadataServerConfig": {
-                "hostPort": "http://localhost:8585/api",
-                "authProvider": "openmetadata",
-                "securityConfig": {"jwtToken": "synthetic-jwt-token"},
-            }
-        },
-    }
-
-
-@pytest.mark.parametrize(
-    ("config", "shown"),
-    [
-        (
-            _workflow_config(
-                "trino",
-                {
-                    "type": "Trino",
-                    "hostPort": "localhost:8080",
-                    "username": "demo_user",
-                    "proxies": {"https": "http://proxyuser:synthetic-proxy-pass@proxy:3128"},
-                },
-                "DatabaseMetadata",
-            ),
-            f'"proxies": {{"https": "{SECRET_MASK}"}}',
-        ),
-        (
-            _workflow_config(
-                "kafka",
-                {
-                    "type": "Kafka",
-                    "bootstrapServers": "localhost:9092",
-                    "consumerConfig": {"some.extra.setting": "synthetic-extra-value"},
-                },
-                "MessagingMetadata",
-            ),
-            f'"some.extra.setting": "{SECRET_MASK}"',
-        ),
-    ],
-    ids=["dict-typed field", "extra key of a model"],
-)
-def test_the_config_line_hides_the_values_of_free_form_maps(caplog, config, shown):
-    with caplog.at_level(logging.DEBUG, logger="metadata.Metadata"):
-        parse_and_log_workflow_config(config)
-
-    (message,) = [record.getMessage() for record in caplog.records if "Using workflow config:" in record.getMessage()]
-    assert shown in message, "the key stays readable, its value is the mask"
-    assert "synthetic-proxy-pass" not in message
-    assert "synthetic-extra-value" not in message
-    assert "demo_service" in message
-
-
-def test_ingest_logs_no_config_it_could_not_parse(tmp_path, caplog):
-    config = {"source": {"serviceConnection": {"config": {"password": "synthetic-db-password"}}}}
     config_path = tmp_path / "workflow.json"
     config_path.write_text(json.dumps(config), encoding="utf-8")
 
@@ -180,7 +118,16 @@ def test_ingest_logs_no_config_it_could_not_parse(tmp_path, caplog):
         run_ingest(config_path)
 
     assert exc.value.code == 1
-    assert not [record for record in caplog.records if "Using workflow config:" in record.getMessage()]
+    config_messages = [
+        record.getMessage() for record in caplog.records if "Using workflow config:" in record.getMessage()
+    ]
+    assert len(config_messages) == 1
+    message = config_messages[0]
+    assert "synthetic-db-password" not in message
+    assert "synthetic-jwt-token" not in message
+    assert "demo_service" in message
+    assert "http://localhost:8585/api" in message
+    assert json.loads(config_path.read_text(encoding="utf-8")) == config
 
 
 @pytest.fixture

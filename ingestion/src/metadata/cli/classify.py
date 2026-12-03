@@ -17,12 +17,12 @@ import sys
 import traceback
 from pathlib import Path
 
-from metadata.cli.common import execute_workflow, parse_and_log_workflow_config
+from metadata.cli.common import execute_workflow
 from metadata.config.common import load_config_file
 from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import (
     PipelineType,
 )
-from metadata.utils.logger import cli_logger
+from metadata.utils.logger import cli_logger, redacted_config
 from metadata.workflow.workflow_init_error_handler import WorkflowInitErrorHandler
 
 logger = cli_logger()
@@ -41,7 +41,8 @@ def run_classification(config_path: Path, status_file: Path | None = None) -> No
         from metadata.workflow.classification import AutoClassificationWorkflow
 
         config_dict = load_config_file(config_path)
-        workflow = AutoClassificationWorkflow(parse_and_log_workflow_config(config_dict))
+        logger.debug("Using workflow config:\n%s", redacted_config(config_dict))
+        workflow = AutoClassificationWorkflow.create(config_dict)
     except Exception as exc:
         logger.debug(traceback.format_exc())
         WorkflowInitErrorHandler.print_init_error(exc, config_dict, PipelineType.metadata)

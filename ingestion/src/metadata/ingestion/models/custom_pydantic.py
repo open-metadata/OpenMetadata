@@ -30,7 +30,6 @@ from pydantic.types import SecretStr
 from pydantic_core.core_schema import SerializationInfo
 
 from metadata.ingestion.models.custom_basemodel_validation import transform_entity_names
-from metadata.ingestion.models.secret_masker import register_secret
 
 logger = logging.getLogger("metadata")
 
@@ -208,8 +207,7 @@ def resolve_secret_reference(reference: str) -> str | None:
 
     Under the DB provider the value is the literal secret and is returned unchanged. Otherwise
     the configured secrets manager is asked for it, and a reference it cannot return raises
-    `SecretReferenceError`. `None` means the store holds a cleared credential. The value returned
-    is masked in the logs from then on.
+    `SecretReferenceError`. `None` means the store holds a cleared credential.
     ADR:2026-11-19-an-unreadable-secret-reference-stops-ingestion
     """
     # Importing inside function to avoid circular import error
@@ -221,19 +219,16 @@ def resolve_secret_reference(reference: str) -> str | None:
     factory = SecretsManagerFactory()
     secrets_manager = factory.get_secrets_manager()
     if isinstance(secrets_manager, DBSecretsManager):
-        register_secret(reference)
         return reference
     provider = getattr(factory.secrets_manager_provider, "value", factory.secrets_manager_provider)
     secret_id = reference.removeprefix(SECRET)
     logger.info("Getting secret value for %s", secret_id)
     try:
-        secret_value = secrets_manager.get_string_value(secret_id)
+        return secrets_manager.get_string_value(secret_id)
     except Exception as exc:
         raise SecretReferenceError(
             f"Cannot resolve the secret reference [{reference}] with the [{provider}] secrets manager: {exc}"
         ) from exc
-    register_secret(secret_value)
-    return secret_value
 
 
 class _CustomSecretStr(SecretStr):
@@ -245,20 +240,7 @@ class _CustomSecretStr(SecretStr):
 
     By default the secrets will be unmasked when dumping ot python objects and masked when dumping to json unless
     explicitly set otherwise using the `mask_secrets` or `context` arguments.
-
-    Every value a field holds, whether parsed from a workflow file or loaded from the API, is
-    masked in the logs as soon as the field is built; a `secret:` reference is masked once it
-    resolves, since only then is its value known.
     """
-
-    def __init__(self, secret_value: str) -> None:
-        super().__init__(secret_value)
-        _register_held_value(secret_value)
-
-    def __setstate__(self, state: dict[str, Any]) -> None:
-        # Unpickling (a model handed to a spawned process, a deepcopy) skips __init__.
-        self.__dict__.update(state)
-        _register_held_value(self._secret_value)
 
     def __repr__(self) -> str:
         return f"SecretStr('{self}')"
@@ -280,20 +262,11 @@ class _CustomSecretStr(SecretStr):
         secret_value = self._secret_value
         if not skip_secret_manager and secret_value and secret_value.startswith(SECRET):
             secret_value = resolve_secret_reference(secret_value)
-        else:
-            # A model built with model_construct() never ran __init__.
-            _register_held_value(secret_value)
 
         if secret_value is None:
             logger.warning("Resolved a null secret value; treating it as an empty string")
             secret_value = ""
         return secret_value
-
-
-def _register_held_value(value: str | None) -> None:
-    """A `secret:` reference is not the secret itself; its value registers when it resolves."""
-    if isinstance(value, str) and not value.startswith(SECRET):
-        register_secret(value)
 
 
 def handle_secret(value: Any, handler, info: SerializationInfo) -> str:

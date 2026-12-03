@@ -75,7 +75,6 @@ from metadata.ingestion.connections.builders import (
     init_empty_connection_arguments,
     init_empty_connection_options,
 )
-from metadata.ingestion.connections.secrets import resolve_option
 from metadata.ingestion.models.custom_pydantic import CustomSecretStr, _CustomSecretStr
 from metadata.ingestion.source.connections import get_connection
 from metadata.utils.logger import utils_logger
@@ -99,16 +98,13 @@ def _nest_pymysql_ssl_options(args: dict, ssl_args: dict) -> None:
     for top-level connection arguments.
     """
     options = {
-        key: resolve_option(args[key]) if isinstance(args[key], str) else args[key]
-        for key in _PYMYSQL_SSL_OPTIONS
+        key: _CustomSecretStr(args[key]).get_secret_value() if isinstance(args[key], str) else args[key]
+        for key in (*_PYMYSQL_SSL_OPTIONS, "ssl_key_password")
         if key in args
     }
-    key_password = args.pop("ssl_key_password", None)
-    if isinstance(key_password, str):
-        # Unlike the paths and flags above, this argument is a password, so it is masked in the logs too.
-        key_password = _CustomSecretStr(key_password).get_secret_value()
-    if key_password is not None:
-        ssl_args["password"] = key_password
+    args.pop("ssl_key_password", None)
+    if options.get("ssl_key_password") is not None:
+        ssl_args["password"] = options["ssl_key_password"]
     if not any(options.get(key) for key in _PYMYSQL_SSL_OPTIONS):
         return
     for key in _PYMYSQL_SSL_OPTIONS:
