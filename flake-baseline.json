@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-02T03:31:52Z",
+  "generatedAt": "2026-12-03T03:37:51Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "45101283550",
-      "sourceSha": "5af6f6ab7a271eba9f48322be42db574b9bbf8bd",
-      "recordedAt": "2026-11-23T03:12:00Z"
-    },
     {
       "runId": "45313589314",
       "sourceSha": "3cdf00c82c293eed3ad2aa5dc5dd4a16eb65399c",
@@ -53,9 +48,24 @@
       "runId": "46797462641",
       "sourceSha": "df1fdcdc27e790a4b18b36e61047c04177f09401",
       "recordedAt": "2026-12-02T03:31:52Z"
+    },
+    {
+      "runId": "47022470483",
+      "sourceSha": "456e505ba0e3f8df83f1a2fd326fb6958ccccc66",
+      "recordedAt": "2026-12-03T03:37:51Z"
     }
   ],
   "entries": {
+    "Basic :: Features/DescriptionSuggestion.spec.ts :: Description Task Workflows \u203a should decline a requested api endpoint request schema field description": {
+      "observations": [
+        "47022470483"
+      ],
+      "project": "Basic",
+      "file": "Features/DescriptionSuggestion.spec.ts",
+      "title": "Description Task Workflows \u203a should decline a requested api endpoint request schema field description",
+      "lastSeenSha": "456e505ba0e3f8df83f1a2fd326fb6958ccccc66",
+      "hardFailure": true
+    },
     "Basic :: Features/Markdown.spec.ts :: Markdown \u203a should render markdown": {
       "observations": [
         "45592637810",
@@ -65,6 +75,26 @@
       "file": "Features/Markdown.spec.ts",
       "title": "Markdown \u203a should render markdown",
       "lastSeenSha": "aedc7281342e5da694a79aad07164b77d2134f96",
+      "hardFailure": true
+    },
+    "Basic :: Features/TagsSuggestion.spec.ts :: Tag Task Workflows \u203a should decline requested tags for an api endpoint request schema field": {
+      "observations": [
+        "47022470483"
+      ],
+      "project": "Basic",
+      "file": "Features/TagsSuggestion.spec.ts",
+      "title": "Tag Task Workflows \u203a should decline requested tags for an api endpoint request schema field",
+      "lastSeenSha": "456e505ba0e3f8df83f1a2fd326fb6958ccccc66",
+      "hardFailure": true
+    },
+    "Basic :: Features/TagsSuggestion.spec.ts :: Tag Task Workflows \u203a should decline suggested tags for a container column": {
+      "observations": [
+        "47022470483"
+      ],
+      "project": "Basic",
+      "file": "Features/TagsSuggestion.spec.ts",
+      "title": "Tag Task Workflows \u203a should decline suggested tags for a container column",
+      "lastSeenSha": "456e505ba0e3f8df83f1a2fd326fb6958ccccc66",
       "hardFailure": true
     },
     "Basic :: Features/TeamsDragAndDrop.spec.ts :: Teams drag and drop should work properly \u203a Add teams in hierarchy": {
@@ -89,7 +119,6 @@
     },
     "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case": {
       "observations": [
-        "45101283550",
         "45313589314"
       ],
       "project": "Ingestion",
@@ -107,26 +136,6 @@
       "title": "Add TestCase New Flow \u203a Add multiple test case from table details page and validate pipeline",
       "lastSeenSha": "41ce2357df7cffc82dddd8ecab27530374a8f075",
       "hardFailure": false
-    },
-    "Ingestion :: Features/DataQuality/DataQuality.spec.ts :: Data Quality \u203a shows every section for a scheduled failed test case run": {
-      "observations": [
-        "45101283550"
-      ],
-      "project": "Ingestion",
-      "file": "Features/DataQuality/DataQuality.spec.ts",
-      "title": "Data Quality \u203a shows every section for a scheduled failed test case run",
-      "lastSeenSha": "5af6f6ab7a271eba9f48322be42db574b9bbf8bd",
-      "hardFailure": true
-    },
-    "Ingestion :: Features/IncidentManager.spec.ts :: Incident Manager \u203a Complete Incident lifecycle with table owner": {
-      "observations": [
-        "45101283550"
-      ],
-      "project": "Ingestion",
-      "file": "Features/IncidentManager.spec.ts",
-      "title": "Incident Manager \u203a Complete Incident lifecycle with table owner",
-      "lastSeenSha": "5af6f6ab7a271eba9f48322be42db574b9bbf8bd",
-      "hardFailure": true
     },
     "Ingestion :: Features/TestSuiteMultiPipeline.spec.ts :: TestSuite multi pipeline support": {
       "observations": [
@@ -197,36 +206,6 @@
       "file": "Pages/SearchIndexApplication.spec.ts",
       "title": "Search Index Application \u203a Search Index Application",
       "lastSeenSha": "aedc7281342e5da694a79aad07164b77d2134f96",
-      "hardFailure": true
-    },
-    "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a a test case incident resolves through the reason dialog": {
-      "observations": [
-        "45101283550"
-      ],
-      "project": "chromium",
-      "file": "Features/AIMode/InboxTaskMatrix.spec.ts",
-      "title": "Inbox task matrix \u203a a test case incident resolves through the reason dialog",
-      "lastSeenSha": "5af6f6ab7a271eba9f48322be42db574b9bbf8bd",
-      "hardFailure": true
-    },
-    "chromium :: Features/AIMode/InboxTaskMatrix.spec.ts :: Inbox task matrix \u203a an incident is acknowledged, then resolved with a reason": {
-      "observations": [
-        "45101283550"
-      ],
-      "project": "chromium",
-      "file": "Features/AIMode/InboxTaskMatrix.spec.ts",
-      "title": "Inbox task matrix \u203a an incident is acknowledged, then resolved with a reason",
-      "lastSeenSha": "5af6f6ab7a271eba9f48322be42db574b9bbf8bd",
-      "hardFailure": true
-    },
-    "chromium :: Features/AIMode/InboxTasks.spec.ts :: Inbox \u2014 Triage \u203a rejecting a task asks for a comment and lowers the sidebar count": {
-      "observations": [
-        "45101283550"
-      ],
-      "project": "chromium",
-      "file": "Features/AIMode/InboxTasks.spec.ts",
-      "title": "Inbox \u2014 Triage \u203a rejecting a task asks for a comment and lowers the sidebar count",
-      "lastSeenSha": "5af6f6ab7a271eba9f48322be42db574b9bbf8bd",
       "hardFailure": true
     },
     "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved": {
@@ -302,6 +281,16 @@
       "lastSeenSha": "df1fdcdc27e790a4b18b36e61047c04177f09401",
       "hardFailure": false
     },
+    "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for searchIndex -> dashboardDataModel": {
+      "observations": [
+        "47022470483"
+      ],
+      "project": "chromium",
+      "file": "Pages/Lineage/DataAssetLineage.spec.ts",
+      "title": "Column Level Lineage \u203a Column lineage for searchIndex -> dashboardDataModel",
+      "lastSeenSha": "456e505ba0e3f8df83f1a2fd326fb6958ccccc66",
+      "hardFailure": false
+    },
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for searchIndex -> searchIndex": {
       "observations": [
         "45592637810"
@@ -321,11 +310,50 @@
       "title": "Data asset lineage \u203a verify create lineage for entity - Stored Procedure",
       "lastSeenSha": "f7c8801b26e2a154ac53b89a5d8c82bbaac07e45",
       "hardFailure": false
+    },
+    "chromium :: Pages/TasksUIFlow.spec.ts :: Tasks UI Flow - Multi Entity Tests \u203a Create and reject tag task for Dashboard via UI": {
+      "observations": [
+        "47022470483"
+      ],
+      "project": "chromium",
+      "file": "Pages/TasksUIFlow.spec.ts",
+      "title": "Tasks UI Flow - Multi Entity Tests \u203a Create and reject tag task for Dashboard via UI",
+      "lastSeenSha": "456e505ba0e3f8df83f1a2fd326fb6958ccccc66",
+      "hardFailure": true
+    },
+    "chromium :: Pages/TasksUIFlow.spec.ts :: Tasks UI Flow - Multi Entity Tests \u203a Create and reject tag task for Pipeline via UI": {
+      "observations": [
+        "47022470483"
+      ],
+      "project": "chromium",
+      "file": "Pages/TasksUIFlow.spec.ts",
+      "title": "Tasks UI Flow - Multi Entity Tests \u203a Create and reject tag task for Pipeline via UI",
+      "lastSeenSha": "456e505ba0e3f8df83f1a2fd326fb6958ccccc66",
+      "hardFailure": true
+    },
+    "chromium :: Pages/TasksUIFlow.spec.ts :: Tasks UI Flow - Multi Entity Tests \u203a Create and reject tag task for Table via UI": {
+      "observations": [
+        "47022470483"
+      ],
+      "project": "chromium",
+      "file": "Pages/TasksUIFlow.spec.ts",
+      "title": "Tasks UI Flow - Multi Entity Tests \u203a Create and reject tag task for Table via UI",
+      "lastSeenSha": "456e505ba0e3f8df83f1a2fd326fb6958ccccc66",
+      "hardFailure": true
+    },
+    "chromium :: Pages/TasksUIFlow.spec.ts :: Tasks UI Flow - Multi Entity Tests \u203a Create and reject tag task for Topic via UI": {
+      "observations": [
+        "47022470483"
+      ],
+      "project": "chromium",
+      "file": "Pages/TasksUIFlow.spec.ts",
+      "title": "Tasks UI Flow - Multi Entity Tests \u203a Create and reject tag task for Topic via UI",
+      "lastSeenSha": "456e505ba0e3f8df83f1a2fd326fb6958ccccc66",
+      "hardFailure": true
     }
   },
   "stableIds": [
     "Basic :: Features/Markdown.spec.ts :: Markdown \u203a should render markdown",
-    "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case",
     "Reindex :: Pages/SearchIndexApplication.spec.ts :: Search Index Application \u203a Search Index Application",
     "chromium :: Flow/AlertSeveralSources.spec.ts :: Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches",
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for apiEndpoint -> searchIndex"
