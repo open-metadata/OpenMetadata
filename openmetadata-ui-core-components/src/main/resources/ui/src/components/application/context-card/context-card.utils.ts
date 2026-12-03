@@ -58,12 +58,19 @@ export const collapsePath = (segments: string[]): PathItem[] => {
       ];
 };
 
+// Block-editor descriptions are stored as HTML. A block boundary becomes a
+// space so `<p>a</p><p>b</p>` reads "a b"; an inline tag (`<strong>`) leaves
+// nothing, so `a<strong>b</strong>c` stays "abc". Same rules as the app's
+// `stripMarkdown` in RichTextStringUtils.
+const HTML_BLOCK_BOUNDARY =
+  /<\/?(?:p|div|li|ul|ol|h[1-6]|br|tr|td|th|blockquote|pre)\b[^>]*>/gi;
+
 const MARKDOWN_RULES: ReadonlyArray<[RegExp, string]> = [
+  [HTML_BLOCK_BOUNDARY, ' '],
+  [/<[^>]+>/g, ''],
   [/^\s*(```|~~~).*$/gm, ' '],
   [/!\[[^\]]*\]\([^)]*\)/g, ' '],
   [/\[([^\]]*)\]\([^)]*\)/g, '$1'],
-  [/<[^>]+>/g, ' '],
-  [/&nbsp;/g, ' '],
   [/^\s{0,3}#{1,6}\s+/gm, ''],
   [/^\s{0,3}>\s?/gm, ''],
   [/^\s*(?:[-*+]|\d+\.)\s+/gm, ''],
@@ -75,11 +82,21 @@ const MARKDOWN_RULES: ReadonlyArray<[RegExp, string]> = [
   [/(^|[^\w*])(\*{1,3}|_{1,3})(?=\S)(.*?\S)\2(?![\w*])/g, '$1$3'],
 ];
 
-/** The visible text of a markdown description, on one line; '' when nothing is left. */
+// Runs on text whose tags are already gone, so a decoded `&lt;b&gt;` stays
+// text: React renders the result as a string, never as markup. A bare `<`
+// left over (`start_date<end_date`) is escaped first; the parser would read
+// it as an unfinished tag and drop everything after it.
+const decodeHtmlEntities = (text: string): string =>
+  new DOMParser().parseFromString(text.replace(/</g, '&lt;'), 'text/html')
+    .documentElement.textContent ?? text;
+
+/** The visible text of a markdown or HTML description, on one line; '' when nothing is left. */
 export const stripMarkdown = (markdown?: string | null): string =>
-  MARKDOWN_RULES.reduce(
-    (text, [pattern, replacement]) => text.replace(pattern, replacement),
-    markdown ?? ''
+  decodeHtmlEntities(
+    MARKDOWN_RULES.reduce(
+      (text, [pattern, replacement]) => text.replace(pattern, replacement),
+      markdown ?? ''
+    )
   )
     .replace(/\s+/g, ' ')
     .trim();

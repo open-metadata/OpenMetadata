@@ -21,9 +21,16 @@ import type {
   ContextCardRow,
   ContextCardTone,
 } from './context-card.types';
-import { formatStatusTime } from './context-card.utils';
 
 const NOW = new Date('2026-12-03T12:00:00Z');
+
+// Built straight from Intl, so a wrong unit or rounding in the component's
+// time path cannot also produce the expected text.
+const relative = (amount: number, unit: Intl.RelativeTimeFormatUnit) =>
+  new Intl.RelativeTimeFormat(undefined, {
+    numeric: 'auto',
+    style: 'short',
+  }).format(amount, unit);
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
@@ -161,9 +168,10 @@ describe('ContextCard.Status', () => {
     );
 
     expect(screen.getByText('2 tests failing')).toBeInTheDocument();
-    expect(
-      screen.getByText(formatStatusTime(time)?.text as string)
-    ).toHaveAttribute('dateTime', time.toISOString());
+    expect(screen.getByText(relative(-40, 'minute'))).toHaveAttribute(
+      'dateTime',
+      time.toISOString()
+    );
     expect(screen.getByTestId('context-card-status-dot')).toHaveAttribute(
       'data-status',
       'error'
@@ -236,6 +244,18 @@ describe('ContextCard.Header', () => {
     );
 
     expect(screen.getByRole('img', { name: 'Table' })).toBeInTheDocument();
+  });
+
+  it('names the entity type on a node icon too', () => {
+    render(
+      <ContextCard.Header
+        icon={<span>AJ</span>}
+        title="Aaron Johnson"
+        typeLabel="User"
+      />
+    );
+
+    expect(screen.getByRole('img', { name: 'User' })).toHaveTextContent('AJ');
   });
 
   it('draws a node icon (an avatar) without the family tile', () => {
@@ -739,9 +759,7 @@ describe('ContextCard edge cases', () => {
       'data-status',
       'deleted'
     );
-    expect(
-      screen.getByText(formatStatusTime(time)?.text as string)
-    ).toBeInTheDocument();
+    expect(screen.getByText(relative(-3, 'day'))).toBeInTheDocument();
   });
 
   it('minimal entity: only name, type and path', () => {

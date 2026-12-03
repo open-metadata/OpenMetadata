@@ -78,6 +78,37 @@ describe('stripMarkdown', () => {
     );
   });
 
+  it('decodes HTML entities', () => {
+    expect(stripMarkdown('<p>Sales &amp; Marketing</p>')).toBe(
+      'Sales & Marketing'
+    );
+    expect(stripMarkdown('<p>x &lt; 5 &quot;rows&quot;</p>')).toBe(
+      'x < 5 "rows"'
+    );
+  });
+
+  it('keeps a decoded tag as text', () => {
+    expect(stripMarkdown('&lt;b&gt;not bold&lt;/b&gt;')).toBe(
+      '<b>not bold</b>'
+    );
+  });
+
+  it('keeps text after a bare less-than sign', () => {
+    expect(stripMarkdown('rows where start_date<end_date')).toBe(
+      'rows where start_date<end_date'
+    );
+    expect(stripMarkdown('a <b c')).toBe('a <b c');
+  });
+
+  it('spaces block boundaries but not inline tags', () => {
+    expect(stripMarkdown('<p>first</p><p>second</p>')).toBe('first second');
+    expect(stripMarkdown('<p><strong>Bold</strong> then more</p>')).toBe(
+      'Bold then more'
+    );
+    expect(stripMarkdown('Hello <em>world</em>!')).toBe('Hello world!');
+    expect(stripMarkdown('a<strong>b</strong>c')).toBe('abc');
+  });
+
   it('is empty when only markup remains', () => {
     expect(stripMarkdown('<p></p>')).toBe('');
     expect(stripMarkdown('![logo](a.png)\n\n---\n')).toBe('');

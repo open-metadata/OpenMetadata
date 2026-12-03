@@ -260,7 +260,16 @@ const HeaderIcon = ({
       </span>
     );
   } else if (icon) {
-    tile = <span className="tw:flex tw:shrink-0">{icon as ReactNode}</span>;
+    // The avatar repeats the title's name, so the wrapper names the entity
+    // type instead, the same as the glyph tile.
+    tile = (
+      <span
+        aria-label={typeLabel}
+        className="tw:flex tw:shrink-0"
+        role={typeLabel ? 'img' : undefined}>
+        {icon as ReactNode}
+      </span>
+    );
   }
 
   return tile;
