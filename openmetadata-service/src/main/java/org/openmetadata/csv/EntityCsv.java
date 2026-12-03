@@ -1226,6 +1226,11 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     } catch (CsvJobCancelledException | ConnectionException e) {
       throw e;
     } catch (RuntimeException e) {
+      // An importer that takes several rows in one call (TableCsv) fails its own rows; what still
+      // escapes such a call cannot be pinned on one row, so it fails the import as before.
+      if (recordIndex > rowIndex + 1) {
+        throw e;
+      }
       LOG.debug("CSV row {} failed", rowIndex, e);
       recordIndex = Math.max(recordIndex, rowIndex + 1);
       deferredFailure(
@@ -2782,7 +2787,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     return resolved;
   }
 
-  private static ColumnDataType parseColumnDataType(CSVRecord csvRecord, String dataType) {
+  protected static ColumnDataType parseColumnDataType(CSVRecord csvRecord, String dataType) {
     ColumnDataType parsed;
     try {
       parsed = ColumnDataType.fromValue(dataType);

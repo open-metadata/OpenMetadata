@@ -210,6 +210,36 @@ public class CsvImportFlexibleFilesIT {
   }
 
   @Test
+  void aBadRowInATableImportFailsAloneAndTheRowsAroundItAreWritten(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = constrainedTable(ns, databaseService(ns));
+    // The table importer applies every row to the one table and writes it as one patch.
+    String upload =
+        String.join(
+            "\n",
+            "column.name,column.description,column.dataType",
+            "id,Order key,BIGINT",
+            "broken,Not a type,varchar",
+            "email,Customer email,VARCHAR",
+            "");
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            admin.tables().importCsv(table.getFullyQualifiedName(), upload, false),
+            CsvImportResult.class);
+
+    assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus(), result.getImportResultsCsv());
+    assertEquals(1, result.getNumberOfRowsFailed(), result.getImportResultsCsv());
+    assertTrue(
+        result.getImportResultsCsv().contains("Invalid dataType 'varchar' for column: broken"),
+        result.getImportResultsCsv());
+    Table reloaded = admin.tables().getByName(table.getFullyQualifiedName(), "columns");
+    assertEquals("Order key", column(reloaded, "id").getDescription());
+    assertEquals("Customer email", column(reloaded, "email").getDescription());
+    assertEquals(2, reloaded.getColumns().size(), "the bad row added no column");
+  }
+
+  @Test
   void dashboardServiceAssetsAndDataModelColumnsRoundTrip(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     DashboardService service = dashboardService(ns);

@@ -52,8 +52,10 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    than the file's header has columns (a separator inside an unquoted value) fails, rather than
    importing with its last value cut short; this holds for every importer.
 4. **A row that throws fails alone** (`EntityCsv.processRecord`); cancellation and a lost database
-   connection still stop the job. An existing column whose `column.dataType` cell is empty keeps its
-   type.
+   connection still stop the job. An importer that takes several rows in one call (the table
+   import, which writes its columns as one patch) checks each row before applying it and fails its
+   own rows; what still escapes such a call fails the import, since it cannot be pinned on a row.
+   An existing column whose `column.dataType` cell is empty keeps its type.
 5. **Uploads and large import results live in `background_job_payload`**, gzip+base64 in 4 MB
    slices keyed by a payload id written before its job, so no statement nears MySQL's
    `max_allowed_packet` and any server can run the job. The size limit is

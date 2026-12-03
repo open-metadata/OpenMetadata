@@ -2768,25 +2768,36 @@ public class TableRepository extends EntityRepository<Table> {
       // column.dataLength,
       // column.tags, column.glossaryTerms
       Table originalEntity = JsonUtils.deepCopy(table, Table.class);
+      List<CSVRecord> appliedRows = new ArrayList<>();
       while (recordIndex < csvRecords.size()) {
         CSVRecord csvRecord = getNextRecord(printer, csvRecords);
-        if (csvRecord != null) {
-          updateColumnsFromCsv(printer, csvRecord);
+        if (csvRecord != null && applyRow(printer, csvRecord)) {
+          appliedRows.add(csvRecord);
         }
       }
 
       // Validate the whole table once, after every row is applied, rather than re-walking all of
-      // its
-      // columns on each row — which made a large import quadratic in the number of columns.
+      // its columns on each row — which made a large import quadratic in the number of columns.
       String violations = ValidatorUtil.validate(table);
       if (violations != null) {
         importFailure(printer, violations, csvRecords.get(csvRecords.size() - 1));
-        return;
+      } else if (!appliedRows.isEmpty()) {
+        patchColumns(originalEntity, printer, appliedRows, table);
       }
+    }
 
-      if (processRecord) {
-        patchColumns(originalEntity, printer, csvRecords, table);
+    // Every row is applied to the one table, written as one patch: a row that cannot be applied
+    // fails alone, leaving the table as it was, and the rows around it are still written.
+    private boolean applyRow(CSVPrinter printer, CSVRecord csvRecord) throws IOException {
+      processRecord = true;
+      boolean applied;
+      try {
+        applied = updateColumnsFromCsv(printer, csvRecord);
+      } catch (IllegalArgumentException e) {
+        importFailure(printer, e.getMessage(), csvRecord);
+        applied = false;
       }
+      return applied;
     }
 
     private void patchColumns(
@@ -2804,8 +2815,8 @@ public class TableRepository extends EntityRepository<Table> {
             result = pendingApprovalDetail(pendingChangeRequestId);
           }
         } catch (Exception ex) {
-          for (int i = 1; i < records.size(); i++) {
-            importFailure(resultsPrinter, ex.getMessage(), records.get(i));
+          for (CSVRecord csvRecord : records) {
+            importFailure(resultsPrinter, ex.getMessage(), csvRecord);
             importResult.setStatus(ApiStatus.FAILURE);
           }
           return;
@@ -2826,35 +2837,24 @@ public class TableRepository extends EntityRepository<Table> {
       // The columns are written as one patch; when it is held, every row reports the pending
       // change request instead of an update.
       boolean pending = !ENTITY_UPDATED.equals(result);
-      for (int i = 1; i < records.size(); i++) {
-        importSuccess(resultsPrinter, records.get(i), result);
+      for (CSVRecord csvRecord : records) {
+        importSuccess(resultsPrinter, csvRecord, result);
         if (pending) {
           countPendingApproval();
         }
       }
     }
 
-    public void updateColumnsFromCsv(CSVPrinter printer, CSVRecord csvRecord) throws IOException {
-      String columnFqn = csvRecord.get(0);
-      Column column = findColumn(table.getColumns(), columnFqn);
-      boolean columnExists = column != null;
-      if (!columnExists) {
-        // Create Column, if not found
-        column =
-            new Column()
-                .withName(getLocalColumnName(table.getFullyQualifiedName(), columnFqn))
-                .withFullyQualifiedName(
-                    table.getFullyQualifiedName() + Entity.SEPARATOR + columnFqn);
-      }
-      column.withDisplayName(csvRecord.get(1));
-      column.withDescription(csvRecord.get(2));
-      column.withDataTypeDisplay(csvRecord.get(3));
-      column.withDataType(
-          nullOrEmpty(csvRecord.get(4)) ? null : ColumnDataType.fromValue(csvRecord.get(4)));
-      column.withArrayDataType(
-          nullOrEmpty(csvRecord.get(5)) ? null : ColumnDataType.fromValue(csvRecord.get(5)));
-      column.withDataLength(
-          nullOrEmpty(csvRecord.get(6)) ? null : Integer.parseInt(csvRecord.get(6)));
+    /**
+     * Applies one row to the table. Everything that can reject the row (its types, length, tags
+     * and parent column) is read first, so a rejected row leaves the table as it was; returns
+     * whether the row was applied.
+     */
+    public boolean updateColumnsFromCsv(CSVPrinter printer, CSVRecord csvRecord)
+        throws IOException {
+      ColumnDataType dataType = optionalDataType(csvRecord, csvRecord.get(4));
+      ColumnDataType arrayDataType = optionalDataType(csvRecord, csvRecord.get(5));
+      Integer dataLength = dataLength(csvRecord);
       List<TagLabel> tagLabels =
           getTagLabels(
               printer,
@@ -2862,49 +2862,88 @@ public class TableRepository extends EntityRepository<Table> {
               List.of(
                   Pair.of(7, TagLabel.TagSource.CLASSIFICATION),
                   Pair.of(8, TagLabel.TagSource.GLOSSARY)));
-      column.withTags(nullOrEmpty(tagLabels) ? null : tagLabels);
-      column.withOrdinalPosition(
-          nullOrDefault(
-              column.getOrdinalPosition(),
-              Long.valueOf((csvRecord.getRecordNumber() - 1)).intValue()));
+      Column column = processRecord ? columnFor(printer, csvRecord) : null;
+      if (column != null) {
+        column
+            .withDisplayName(csvRecord.get(1))
+            .withDescription(csvRecord.get(2))
+            .withDataTypeDisplay(csvRecord.get(3))
+            .withDataType(dataType)
+            .withArrayDataType(arrayDataType)
+            .withDataLength(dataLength)
+            .withTags(nullOrEmpty(tagLabels) ? null : tagLabels);
+      }
+      return column != null;
+    }
 
-      // If Column Does not Exist add it to the table
-      if (!columnExists) {
-        String[] splitColumnName = FullyQualifiedName.split(columnFqn);
-        // Parent Column
-        if (splitColumnName.length == 1) {
-          List<Column> tableColumns =
-              table.getColumns() == null ? new ArrayList<>() : table.getColumns();
-          tableColumns.add(column);
-          table.withColumns(tableColumns);
+    private static ColumnDataType optionalDataType(CSVRecord csvRecord, String value) {
+      return nullOrEmpty(value) ? null : parseColumnDataType(csvRecord, value);
+    }
+
+    private static Integer dataLength(CSVRecord csvRecord) {
+      String value = csvRecord.get(6);
+      Integer length;
+      try {
+        length = nullOrEmpty(value) ? null : Integer.valueOf(value);
+      } catch (NumberFormatException e) {
+        throw new IllegalArgumentException(
+            "Invalid dataLength '" + value + "' for column: " + csvRecord.get(0), e);
+      }
+      return length;
+    }
+
+    /** The row's column: found, or created and attached; null when its parent column is missing. */
+    private Column columnFor(CSVPrinter printer, CSVRecord csvRecord) throws IOException {
+      String columnFqn = csvRecord.get(0);
+      Column column = findColumn(table.getColumns(), columnFqn);
+      if (column == null) {
+        column = attachNewColumn(printer, csvRecord, columnFqn);
+      } else {
+        column.withOrdinalPosition(
+            nullOrDefault(column.getOrdinalPosition(), recordPosition(csvRecord)));
+      }
+      return column;
+    }
+
+    // A new column goes under the table, or under its parent column, which must come earlier in
+    // the file.
+    private Column attachNewColumn(CSVPrinter printer, CSVRecord csvRecord, String columnFqn)
+        throws IOException {
+      String[] path = FullyQualifiedName.split(columnFqn);
+      Column column =
+          new Column()
+              .withName(getLocalColumnName(table.getFullyQualifiedName(), columnFqn))
+              .withFullyQualifiedName(table.getFullyQualifiedName() + Entity.SEPARATOR + columnFqn)
+              .withOrdinalPosition(recordPosition(csvRecord));
+      if (path.length == 1) {
+        List<Column> tableColumns =
+            table.getColumns() == null ? new ArrayList<>() : table.getColumns();
+        tableColumns.add(column);
+        table.withColumns(tableColumns);
+      } else {
+        Column parent =
+            findColumn(
+                table.getColumns(),
+                String.join(Entity.SEPARATOR, Arrays.copyOf(path, path.length - 1)));
+        if (parent == null) {
+          importFailure(
+              printer,
+              "Parent Column not found. Check the order of the columns in the CSV file.",
+              csvRecord);
+          column = null;
         } else {
-          String parentColumnFqn =
-              String.join(
-                  Entity.SEPARATOR, Arrays.copyOf(splitColumnName, splitColumnName.length - 1));
-          Column parentColumn = findColumn(table.getColumns(), parentColumnFqn);
-          if (parentColumn == null) {
-            importFailure(
-                printer,
-                "Parent Column not found. Check the order of the columns in the CSV file.",
-                csvRecord);
-            // Without the parent there is nowhere to attach the column; going on would dereference
-            // a null parent below.
-            return;
-          }
-
-          // Update Name And Ordinal position in the parent column
-          column.withName(splitColumnName[splitColumnName.length - 1]);
-          column.withOrdinalPosition(
-              nullOrEmpty(parentColumn.getChildren()) ? 0 : parentColumn.getChildren().size());
-          // Add this column to children of Parent
           List<Column> children =
-              nullOrEmpty(parentColumn.getChildren())
-                  ? new ArrayList<>()
-                  : parentColumn.getChildren();
+              nullOrEmpty(parent.getChildren()) ? new ArrayList<>() : parent.getChildren();
+          column.withName(path[path.length - 1]).withOrdinalPosition(children.size());
           children.add(column);
-          parentColumn.withChildren(children);
+          parent.withChildren(children);
         }
       }
+      return column;
+    }
+
+    private static int recordPosition(CSVRecord csvRecord) {
+      return Long.valueOf(csvRecord.getRecordNumber() - 1).intValue();
     }
 
     @Override
