@@ -83,6 +83,7 @@ export * from './base/select/tag-select';
 export * from './base/skeleton/skeleton';
 export * from './base/skeleton/skeleton-paragraph';
 export * from './base/slider/slider';
+export * from './base/sparkline/sparkline';
 export * from './base/tags/base-components/tag-checkbox';
 export * from './base/tags/base-components/tag-close-x';
 export * from './base/tags/tags';
@@ -196,6 +197,7 @@ export * from './common/document-title/document-title';
 
 // Page header
 export * from './application/page-header/page-header';
+export * from './application/stat-card/stat-card';
 
 // Foundations
 export * from './foundations/dot-icon';
