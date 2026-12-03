@@ -73296,8 +73296,8 @@
             {
                 "code": "reportOptionalMemberAccess",
                 "range": {
-                    "startColumn": 61,
-                    "endColumn": 65,
+                    "startColumn": 29,
+                    "endColumn": 33,
                     "lineCount": 1
                 }
             },
