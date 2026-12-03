@@ -849,10 +849,7 @@ export const aggregateTestResultsByEntity = (
 
   const entities = data.reduce((acc, item) => {
     const entity = item.entityFQN;
-    const status = item['testCaseResult.testCaseStatus'] as
-      | 'failed'
-      | 'success'
-      | 'aborted';
+    const status = item['testCaseResult.testCaseStatus'];
     const count = parseInt(item.document_count, 10);
 
     if (!acc[entity]) {
@@ -864,10 +861,13 @@ export const aggregateTestResultsByEntity = (
       };
     }
 
-    acc[entity][status] = (acc[entity][status] || 0) + count;
-    acc[entity].total += count;
+    // Tests without a displayed result status still contribute to the total.
+    if (status === 'failed' || status === 'success' || status === 'aborted') {
+      acc[entity][status] += count;
+      overallTotal[status] += count;
+    }
 
-    overallTotal[status] = (overallTotal[status] || 0) + count;
+    acc[entity].total += count;
     overallTotal.total += count;
 
     return acc;
