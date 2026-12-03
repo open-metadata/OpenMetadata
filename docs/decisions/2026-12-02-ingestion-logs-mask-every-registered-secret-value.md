@@ -37,8 +37,10 @@ each one is a `CustomSecretStr`.
   `quote_plus`, the way connection URLs carry it) and escaped as in JSON or a Python repr (a
   private key's newlines). Base64 is not: it is applied to a `user:password` pair, which cannot be
   derived from the value alone.
-- **Cap.** At most 1,000 values; past that the oldest is dropped. The pattern is compiled at the
-  next record after new values register, so a burst of registrations compiles once.
+- **Cap.** At most 1,000 values; past that the value registered or read longest ago is dropped.
+  Reading a secret registers it again, so a value the process keeps using is never the one
+  dropped. The pattern is compiled at the next record after new values register, so a burst of
+  registrations compiles once.
 - **The CLI config line.** The CLI parses the config, logs the parsed model with every secret
   field serialized as the mask whatever its length, and only then builds the workflow. Building
   it resets the log level `--debug` set and may fail, and the line must show in both cases.

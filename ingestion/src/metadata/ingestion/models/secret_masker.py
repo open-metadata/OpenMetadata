@@ -59,8 +59,12 @@ class _Registry:
         self.factory_installed = False
 
     def add(self, value: str) -> None:
+        """Register a value, or mark a registered one as the most recently used, so the cap drops
+        the value registered or read longest ago and never one the process keeps reading."""
         with self.lock:
-            if value not in self.values:
+            if value in self.values:
+                self.values.move_to_end(value)
+            else:
                 self.values[value] = None
                 if len(self.values) > MAX_REGISTERED_SECRETS:
                     self.values.popitem(last=False)
@@ -117,11 +121,13 @@ def register_secret(value: object) -> None:
     """Mask `value` in every log record created from now on in this process.
 
     Values shorter than MIN_MASKED_LENGTH are ignored: masking every `abc` or `1234` in the logs
-    would hide far more than the secret. Past MAX_REGISTERED_SECRETS the oldest value is dropped.
+    would hide far more than the secret. Past MAX_REGISTERED_SECRETS the value least recently
+    registered or read again is dropped.
     """
-    if isinstance(value, str) and len(value) >= MIN_MASKED_LENGTH and value not in _REGISTRY.values:
+    if isinstance(value, str) and len(value) >= MIN_MASKED_LENGTH:
         _REGISTRY.add(value)
-        _REGISTRY.install_record_factory()
+        if not _REGISTRY.factory_installed:
+            _REGISTRY.install_record_factory()
 
 
 def clear_registered_secrets() -> None:

@@ -360,3 +360,18 @@ def test_the_oldest_value_is_dropped_past_the_cap(monkeypatch, caplog):
         logging.getLogger(LOGGER).info("first-secret second-secret third-secret")
 
     assert own_messages(caplog)[0] == f"first-secret {SECRET_MASK} {SECRET_MASK}"
+
+
+def test_a_value_read_again_stays_masked_past_the_cap(caplog):
+    """The password is registered first and read during the first half of the run only, so more
+    values than the cap register after its first registration but fewer after its last read."""
+    password = mysql_connection().authType.password
+    for index in range(secret_masker.MAX_REGISTERED_SECRETS + 200):
+        register_secret(f"other-secret-{index}")
+        if index < secret_masker.MAX_REGISTERED_SECRETS // 2:
+            password.get_secret_value()
+
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        logging.getLogger(LOGGER).info("Connecting with %s, then other-secret-0", PASSWORD)
+
+    assert own_messages(caplog)[0] == f"Connecting with {SECRET_MASK}, then other-secret-0"
