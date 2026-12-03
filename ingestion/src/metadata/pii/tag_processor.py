@@ -101,9 +101,11 @@ class TagProcessor(AutoClassificationProcessor):
 
         model_suffix = f" and spaCy model '{self.spacy_model}'" if self.spacy_model else ""
         logger.info(
-            f"TagProcessor initialized with {len(self.enabled_classifications)} "
-            f"classifications and {len(self.candidate_tags)} candidate tags "
-            f"using language '{self.classification_language.value}'{model_suffix}"
+            "TagProcessor initialized with %d classifications and %d candidate tags using language '%s'%s",
+            len(self.enabled_classifications),
+            len(self.candidate_tags),
+            self.classification_language.value,
+            model_suffix,
         )
 
     @staticmethod

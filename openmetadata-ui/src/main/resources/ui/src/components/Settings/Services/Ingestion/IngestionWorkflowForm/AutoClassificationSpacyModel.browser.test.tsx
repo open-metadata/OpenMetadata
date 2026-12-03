@@ -13,8 +13,8 @@
 import { Operation as JsonPatchOperation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
-import { page, userEvent } from 'vitest/browser';
 import { cleanup } from 'vitest-browser-react';
+import { page, userEvent } from 'vitest/browser';
 import { CreateIngestionPipeline } from '../../../../../generated/api/services/ingestionPipelines/createIngestionPipeline';
 import { IngestionPipeline } from '../../../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 // Registers the `getByCSS` locator.
