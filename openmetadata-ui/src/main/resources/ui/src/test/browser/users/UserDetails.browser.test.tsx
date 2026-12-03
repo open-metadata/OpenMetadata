@@ -26,6 +26,7 @@ import {
   Persona,
   servePersona,
 } from '../fixtures/personas';
+import { HierarchyNode, serveTeamHierarchy } from '../fixtures/teams';
 import { person, serveUsers } from '../fixtures/users';
 import { EMPTY_LIST, worker } from '../msw';
 import { renderApp } from '../renderWithApp';
@@ -35,23 +36,13 @@ afterEach(() => {
   toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
 });
 
-interface TeamNode {
-  id: string;
-  name: string;
-  fullyQualifiedName: string;
-  displayName: string;
-  teamType: TeamType;
-  isJoinable: boolean;
-  children: TeamNode[];
-}
-
 const teamNode = (
   n: number,
   name: string,
   teamType: TeamType,
-  children: TeamNode[] = [],
+  children: HierarchyNode[] = [],
   isJoinable = true
-): TeamNode => ({
+): HierarchyNode => ({
   id: `0a8f0c1e-0000-4000-8000-0000000004${String(n).padStart(2, '0')}`,
   name,
   fullyQualifiedName: name,
@@ -99,10 +90,8 @@ const mountProfile = async (user: User, persona: Persona = ADMIN) => {
     ],
   });
   serveDomains();
+  const hierarchyRequests = serveTeamHierarchy(HIERARCHY);
   worker.use(
-    http.get('/api/v1/teams/hierarchy', () =>
-      HttpResponse.json({ data: HIERARCHY })
-    ),
     http.get('/api/v1/roles/search', ({ request }) => {
       const q = (new URL(request.url).searchParams.get('q') ?? '')
         .replaceAll('*', '')
@@ -127,7 +116,7 @@ const mountProfile = async (user: User, persona: Persona = ADMIN) => {
     })
     .toBeVisible();
 
-  return server;
+  return { ...server, hierarchyRequests };
 };
 
 const teamPicker = () => page.getByTestId('team-select-popover');
@@ -169,6 +158,8 @@ describe('User profile › teams', suiteTimeout(150_000), () => {
     expect(server.current(user.name)?.teams?.map((t) => t.id)).toEqual([
       GROUP.id,
     ]);
+    // The server leaves private teams out of an isJoinable=true hierarchy.
+    expect(server.hierarchyRequests).toEqual(['false']);
   });
 
   test('only Group teams can be picked: a parent team shows but is not selectable, a childless one is hidden', async () => {

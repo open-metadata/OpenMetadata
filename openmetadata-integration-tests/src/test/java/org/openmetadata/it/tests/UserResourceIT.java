@@ -1445,10 +1445,14 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
             .withEmail(email1) // Same email as user1
             .withDescription("Second user with duplicate email");
 
-    assertThrows(
-        Exception.class,
-        () -> createEntity(createRequest2),
-        "Creating user with duplicate email should fail");
+    // The UI shows its "already exists" message only for this 409 body.
+    OpenMetadataException conflict =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> createEntity(createRequest2),
+            "Creating user with duplicate email should fail");
+    assertEquals(409, conflict.getStatusCode());
+    assertTrue(conflict.getMessage().contains("already exists"), conflict.getMessage());
   }
 
   @Test

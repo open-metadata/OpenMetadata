@@ -268,7 +268,7 @@ test.describe('User with different Roles', () => {
     'Admin user can assign and remove domain from a user',
     migratedTo.split(
       'src/test/browser/users/UserDetails.browser.test.tsx',
-      'UserResourceIT#test_userWithDomain'
+      'UserResourceIT#test_removingOwnDomainAlsoGivenByTeamDropsIt'
     ),
     async ({ adminPage }) => {
       test.slow();

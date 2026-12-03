@@ -18,6 +18,7 @@ import { TeamType } from '../../../generated/entity/teams/team';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 // Registers the `getByCSS` locator.
 import '../entity-matrix/entityMatrix';
+import { HierarchyNode, serveTeamHierarchy } from '../fixtures/teams';
 import { DATA_CONSUMER_ROLE, person, serveUsers } from '../fixtures/users';
 import { worker } from '../msw';
 import { currentUrl, renderApp } from '../renderWithApp';
@@ -25,21 +26,12 @@ import { scaled, suiteTimeout } from '../timeouts';
 
 const PASSWORD = 'User@Pw-123456';
 
-interface TeamNode {
-  id: string;
-  name: string;
-  fullyQualifiedName: string;
-  displayName: string;
-  teamType: TeamType;
-  children: TeamNode[];
-}
-
 const team = (
   n: number,
   name: string,
   teamType: TeamType,
-  children: TeamNode[] = []
-): TeamNode => ({
+  children: HierarchyNode[] = []
+): HierarchyNode => ({
   id: `0a8f0c1e-0000-4000-8000-0000000004${String(n).padStart(2, '0')}`,
   name,
   fullyQualifiedName: name,
@@ -56,12 +48,10 @@ const HIERARCHY = [BUSINESS_UNIT, LONE_DIVISION];
 
 const openCreateUser = async () => {
   const server = serveUsers([person(1)]);
+  const hierarchyRequests = serveTeamHierarchy(HIERARCHY);
   worker.use(
     http.get('/api/v1/roles/search', () =>
       HttpResponse.json({ data: [DATA_CONSUMER_ROLE], paging: { total: 1 } })
-    ),
-    http.get('/api/v1/teams/hierarchy', () =>
-      HttpResponse.json({ data: HIERARCHY })
     ),
     http.get('/api/v1/personas', () =>
       HttpResponse.json({ data: [], paging: { total: 0 } })
@@ -92,7 +82,7 @@ const openCreateUser = async () => {
     .element(page.getByTestId('create-user-form'), { timeout: scaled(60_000) })
     .toBeVisible();
 
-  return server;
+  return { ...server, hierarchyRequests };
 };
 
 const fillUser = async (email: string, name: string) => {
@@ -161,7 +151,7 @@ describe('Create user › team picker', suiteTimeout(150_000), () => {
   };
 
   test('lists a team and every team under it once', async () => {
-    await openCreateUser();
+    const { hierarchyRequests } = await openCreateUser();
     await searchTeams(BUSINESS_UNIT.name);
 
     // Tree nodes are keyed by team id.
@@ -179,6 +169,9 @@ describe('Create user › team picker', suiteTimeout(150_000), () => {
         )
         .toBe(1);
     }
+
+    // An admin's picker asks for private teams too.
+    expect(hierarchyRequests).toContain('false');
   });
 
   test('only Group teams can be picked: a parent shows but is not selectable, a childless one is hidden', async () => {

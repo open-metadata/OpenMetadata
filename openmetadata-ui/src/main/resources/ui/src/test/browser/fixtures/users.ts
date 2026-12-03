@@ -43,10 +43,13 @@ export const DATA_CONSUMER_ROLE = {
 };
 
 /**
- * Serves users the way UserResource does: the list (`include=deleted` lists
- * only soft-deleted users), the user search index, lookups by name and id,
- * PATCH (applies the JSON patch), soft and hard DELETE, restore, and create
- * (409 when the email is taken), plus the persona list. Records every write.
+ * Serves the UserResource endpoints the Users pages call, as the server does
+ * for them: the list (`include=deleted` lists only soft-deleted users, any
+ * other value only active ones; `isAdmin` is not filtered), the user search
+ * index, lookups by name (deleted users included), PATCH (applies the JSON
+ * patch and fills in the references it stores), soft and hard DELETE,
+ * restore, and create (409 when the email is taken), plus the persona list.
+ * Records every write.
  */
 export const serveUsers = (
   initial: User[],

@@ -486,11 +486,27 @@ describe('Navbar › profile dropdown personas', suiteTimeout(150_000), () => {
     expect(currentUrl()).toBe(`/users/${ADMIN.user.name}`);
   });
 
-  test('a default persona changed on the profile becomes the default in the dropdown', async () => {
+  test('a default persona changed on the profile becomes the selected default in the dropdown, and removing it leaves none', async () => {
     const { server, user } = await mountOwnAdminProfile({
       personas: PERSONAS,
       defaultPersona: PERSONAS[0],
     });
+    const labels = page.getByTestId('persona-label');
+    const label = (persona: (typeof PERSONAS)[number]) =>
+      labels.filter({ hasText: persona.displayName });
+    // Signing in again (the Playwright test reloads the home page) selects
+    // the stored default persona; AuthProvider does that outside renderApp.
+    const signInAgain = () =>
+      useApplicationStore.setState({
+        selectedPersona: server.current(user.name)?.defaultPersona,
+      });
+    const saveDefaultPersona = async () => {
+      await closeOpenListbox();
+      await userEvent.click(
+        page.getByTestId('user-profile-default-persona-edit-save')
+      );
+    };
+
     await userEvent.click(page.getByTestId('default-edit-user-persona'));
     const select = page.getByTestId('default-persona-select-list');
     await userEvent.click(
@@ -500,32 +516,59 @@ describe('Navbar › profile dropdown personas', suiteTimeout(150_000), () => {
     await userEvent.click(
       page.getByRole('option', { name: PERSONAS[1].displayName })
     );
-    await closeOpenListbox();
-    await userEvent.click(
-      page.getByTestId('user-profile-default-persona-edit-save')
-    );
+    await saveDefaultPersona();
 
     await expect
       .poll(() => server.current(user.name)?.defaultPersona?.id)
       .toBe(PERSONAS[1].id);
 
+    signInAgain();
     await openProfileDropdown();
-    const labels = page.getByTestId('persona-label');
 
     await expect
-      .element(
-        labels
-          .filter({ hasText: PERSONAS[1].displayName })
-          .getByTestId('default-persona-tag')
-      )
+      .poll(personaLabels)
+      .toEqual([
+        expect.stringContaining(PERSONAS[1].displayName),
+        expect.stringContaining(PERSONAS[0].displayName),
+      ]);
+    await expect
+      .element(label(PERSONAS[1]).getByTestId('default-persona-tag'))
       .toBeVisible();
     await expect
-      .element(
-        labels
-          .filter({ hasText: PERSONAS[0].displayName })
-          .getByTestId('default-persona-tag')
-      )
+      .element(label(PERSONAS[1]).getByText('Selected', { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(label(PERSONAS[0]).getByTestId('default-persona-tag'))
       .not.toBeInTheDocument();
+
+    await userEvent.keyboard('{Escape}');
+    toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
+    await userEvent.click(page.getByTestId('default-edit-user-persona'));
+    await userEvent.click(
+      page
+        .getByTestId('default-persona-select-list')
+        .getByTestId('autocomplete-selected-item')
+        .getByRole('button')
+    );
+    await saveDefaultPersona();
+
+    await expect.element(page.getByText('No default persona')).toBeVisible();
+    await expect
+      .poll(() => server.current(user.name)?.defaultPersona)
+      .toBeUndefined();
+
+    signInAgain();
+    await openProfileDropdown();
+
+    for (const persona of PERSONAS) {
+      await expect.element(label(persona)).toBeVisible();
+      await expect
+        .element(label(persona).getByTestId('default-persona-tag'))
+        .not.toBeInTheDocument();
+      await expect
+        .element(label(persona).getByText('Selected', { exact: true }))
+        .not.toBeInTheDocument();
+    }
   });
 });
 

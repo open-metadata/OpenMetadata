@@ -48,8 +48,11 @@ import { settingClick, sidebarClick } from '../../utils/sidebar';
 import { visitClassificationPage } from '../../utils/tag';
 import {
   addUser,
+  checkDataConsumerPermissions,
   checkEditOwnerButtonPermission,
   checkForUserExistError,
+  checkStewardPermissions,
+  checkStewardServicesPermissions,
   generateToken,
   hardDeleteUserProfilePage,
   performUserLogin,
@@ -96,6 +99,8 @@ let user: UserClass;
 let user2: UserClass;
 let user3: UserClass;
 let tableEntity: TableClass;
+let tableEntity2: TableClass;
+let dataStewardPermissionTableUrl: string;
 let policy: PolicyClass;
 let role: RolesClass;
 let persona1: PersonaClass;
@@ -155,6 +160,7 @@ test.beforeAll('Setup pre-requests', async ({ browser }) => {
   user2 = new UserClass();
   user3 = new UserClass();
   tableEntity = new TableClass();
+  tableEntity2 = new TableClass();
   policy = new PolicyClass();
   role = new RolesClass();
   persona1 = new PersonaClass();
@@ -172,6 +178,16 @@ test.beforeAll('Setup pre-requests', async ({ browser }) => {
   await user3.create(apiContext);
   await user3.setAdminRole(apiContext);
   await tableEntity.create(apiContext);
+  const { entity: dataStewardPermissionTable } = await tableEntity2.create(
+    apiContext
+  );
+  await tableEntity2.setOwner(apiContext, {
+    id: user3.responseData.id,
+    type: 'user',
+  });
+  dataStewardPermissionTableUrl = `/table/${encodeURIComponent(
+    dataStewardPermissionTable.fullyQualifiedName
+  )}`;
   await policy.create(apiContext, DATA_STEWARD_RULES);
   await role.create(apiContext, [policy.responseData.name]);
   await persona1.create(apiContext, [adminUser.responseData.id]);
@@ -249,7 +265,7 @@ test.describe('User with Admin Roles', () => {
     'Admin soft & hard delete and restore user',
     migratedTo.split(
       `${BROWSER_TESTS}/UserListActions.browser.test.tsx`,
-      'UserResourceIT#test_softDeleteAndRestoreUser'
+      'UserResourceIT#test_softDeleteAndRestoreUser, UserResourceIT#test_hardDeleteUser'
     ),
     async ({ adminPage }) => {
       await redirectToHomePage(adminPage);
@@ -284,7 +300,7 @@ test.describe('User with Admin Roles', () => {
     'Admin soft & hard delete and restore user from profile page',
     migratedTo.split(
       `${BROWSER_TESTS}/UserProfile.browser.test.tsx`,
-      'UserResourceIT#test_softDeleteAndRestoreUser'
+      'UserResourceIT#test_softDeleteAndRestoreUser, UserResourceIT#test_hardDeleteUser'
     ),
     async ({ adminPage }) => {
       await redirectToHomePage(adminPage);
@@ -454,6 +470,51 @@ test.describe('User with Data Consumer Roles', () => {
     }
   );
 
+  test('Permissions for table details page for Data Consumer', async ({
+    dataConsumerPage,
+  }) => {
+    test.slow(true);
+    const permissionTable = new TableClass();
+    const { apiContext, afterAction } = await createAdminApiContext();
+    try {
+      const { entity } = await permissionTable.create(apiContext);
+      const tableFqn = entity.fullyQualifiedName;
+      const tableId = entity.id;
+      const tablePageUrl = `/table/${encodeURIComponent(tableFqn)}`;
+
+      const ownerPatchResponse = await apiContext.patch(
+        `/api/v1/tables/${tableId}`,
+        {
+          data: [
+            {
+              op: 'add',
+              path: '/owners',
+              value: [{ id: user3.responseData.id, type: 'user' }],
+            },
+          ],
+          headers: {
+            'Content-Type': 'application/json-patch+json',
+          },
+        }
+      );
+
+      expect(
+        ownerPatchResponse.ok(),
+        `Failed to patch table ${tableId}: ${await ownerPatchResponse.text()}`
+      ).toBeTruthy();
+
+      await dataConsumerPage.goto(tablePageUrl, {
+        waitUntil: 'domcontentloaded',
+      });
+      await waitForAllLoadersToDisappear(dataConsumerPage);
+
+      await checkDataConsumerPermissions(dataConsumerPage);
+    } finally {
+      await permissionTable.delete(apiContext).catch(() => undefined);
+      await afterAction();
+    }
+  });
+
   test(
     'Update user details for Data Consumer',
     PROFILE,
@@ -504,6 +565,19 @@ test.describe('User with Data Steward Roles', () => {
       await settingPageOperationPermissionCheck(dataStewardPage);
     }
   );
+
+  test('Check permissions for Data Steward', async ({ dataStewardPage }) => {
+    test.slow();
+
+    await checkStewardServicesPermissions(dataStewardPage);
+
+    await dataStewardPage.goto(dataStewardPermissionTableUrl, {
+      waitUntil: 'domcontentloaded',
+    });
+    await waitForAllLoadersToDisappear(dataStewardPage);
+
+    await checkStewardPermissions(dataStewardPage);
+  });
 });
 
 test.describe('User Profile Feed Interactions', () => {

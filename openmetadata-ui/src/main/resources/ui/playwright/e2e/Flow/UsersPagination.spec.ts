@@ -18,6 +18,10 @@ import { UserClass } from '../../support/user/UserClass';
 import { createNewPage, redirectToHomePage } from '../../utils/common';
 import { settingClick } from '../../utils/sidebar';
 
+const MIGRATED = migratedTo.browser(
+  'src/pages/UserListPage/UserListPageV1.browser.test.tsx'
+);
+
 const adminUser = new UserClass();
 const users: UserClass[] = [];
 
@@ -65,11 +69,10 @@ test.describe('Soft Delete User Pagination', () => {
 
   test(
     'Testing user API calls and pagination',
+    // Keeps the test in the Basic project while marking where it moved.
     {
-      ...PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
-      ...migratedTo.browser(
-        'src/pages/UserListPage/UserListPageV1.browser.test.tsx'
-      ),
+      tag: [PLAYWRIGHT_BASIC_TEST_TAG_OBJ.tag, MIGRATED.tag],
+      annotation: MIGRATED.annotation,
     },
     async ({ page }) => {
       const expectedUrl =

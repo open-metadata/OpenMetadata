@@ -275,3 +275,39 @@ export const serveTeamTree = (
     },
   };
 };
+
+/** A node of `GET /teams/hierarchy`: a team and the teams under it. */
+export interface HierarchyNode {
+  id: string;
+  name: string;
+  fullyQualifiedName: string;
+  displayName: string;
+  teamType: TeamType;
+  isJoinable?: boolean;
+  children: HierarchyNode[];
+}
+
+/**
+ * `GET /teams/hierarchy` the way TeamRepository.listHierarchy answers it:
+ * with `isJoinable=true` it leaves out private teams (and what is under
+ * them). Returns the `isJoinable` value of every request.
+ */
+export const serveTeamHierarchy = (nodes: HierarchyNode[]) => {
+  const requests: (string | null)[] = [];
+  const joinable = (list: HierarchyNode[]): HierarchyNode[] =>
+    list
+      .filter((node) => node.isJoinable !== false)
+      .map((node) => ({ ...node, children: joinable(node.children) }));
+  worker.use(
+    http.get('/api/v1/teams/hierarchy', ({ request }) => {
+      const isJoinable = new URL(request.url).searchParams.get('isJoinable');
+      requests.push(isJoinable);
+
+      return HttpResponse.json({
+        data: isJoinable === 'true' ? joinable(nodes) : nodes,
+      });
+    })
+  );
+
+  return requests;
+};
