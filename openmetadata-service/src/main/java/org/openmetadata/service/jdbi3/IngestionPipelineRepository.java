@@ -97,6 +97,7 @@ import org.openmetadata.service.monitoring.IngestionProgressTracker.ProgressStat
 import org.openmetadata.service.monitoring.IngestionProgressTracker.ServiceProgressSnapshot;
 import org.openmetadata.service.monitoring.ServiceProgressStreamer;
 import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineResource;
+import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineSecrets;
 import org.openmetadata.service.resources.services.ingestionpipelines.ProgressSseManager;
 import org.openmetadata.service.secrets.DBSecretsManager;
 import org.openmetadata.service.secrets.SecretMapOwnership;
@@ -176,6 +177,16 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
           ? new SortDirection("ASC", "DESC", ">", "<")
           : new SortDirection("DESC", "ASC", "<", ">");
     }
+  }
+
+  /**
+   * The change event of an asynchronous or bulk write records an application pipeline without its
+   * {@code appConfig} and {@code appPrivateConfig}, as the request filter does for a synchronous
+   * one. ADR:2026-12-02-application-pipeline-configuration-is-returned-only-to-bots
+   */
+  @Override
+  protected IngestionPipeline forChangeEvent(IngestionPipeline entity) {
+    return IngestionPipelineSecrets.withoutApplicationConfig(entity);
   }
 
   /**

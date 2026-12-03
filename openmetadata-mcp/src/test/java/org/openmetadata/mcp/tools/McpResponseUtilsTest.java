@@ -41,6 +41,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipel
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.metadataIngestion.ApplicationPipeline;
 import org.openmetadata.schema.metadataIngestion.DbtPipeline;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
 import org.openmetadata.schema.metadataIngestion.dbtconfig.DbtGCSConfig;
@@ -207,6 +208,30 @@ class McpResponseUtilsTest {
         masked
             .at("/sourceConfig/config/dbtConfigSource/dbtSecurityConfig/gcpConfig/privateKey")
             .asText());
+    assertTrue(JsonUtils.pojoToJson(pipeline).contains(STORED_SECRET), MUST_NOT_MUTATE);
+  }
+
+  @Test
+  void readsLeaveOutApplicationPipelineConfig() {
+    IngestionPipeline pipeline =
+        new IngestionPipeline()
+            .withName("exporter")
+            .withPipelineType(PipelineType.APPLICATION)
+            .withSourceConfig(
+                new SourceConfig()
+                    .withConfig(
+                        new ApplicationPipeline()
+                            .withSourcePythonClass("exporter.App")
+                            .withAppConfig(Map.of("password", STORED_SECRET))
+                            .withAppPrivateConfig(Map.of("token", STORED_SECRET))));
+    EntityMaskerFactory.createEntityMasker();
+
+    var masked = JsonUtils.valueToTree(McpResponseUtils.maskSecrets(pipeline));
+
+    assertEquals("exporter.App", masked.at("/sourceConfig/config/sourcePythonClass").asText());
+    assertTrue(masked.at("/sourceConfig/config/appConfig").isMissingNode(), masked.toString());
+    assertTrue(
+        masked.at("/sourceConfig/config/appPrivateConfig").isMissingNode(), masked.toString());
     assertTrue(JsonUtils.pojoToJson(pipeline).contains(STORED_SECRET), MUST_NOT_MUTATE);
   }
 

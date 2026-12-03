@@ -41,6 +41,7 @@ import org.joda.time.DateTime;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -53,6 +54,7 @@ import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.api.services.ingestionPipelines.CreateIngestionPipeline;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -110,6 +112,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.clients.pipeline.config.YAMLUtils;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.v210.IngestionPipelineMigrationUtil;
 import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineResource;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
@@ -3196,5 +3199,243 @@ public class IngestionPipelineResourceIT
 
     assertNotNull(pipeline.getId());
     assertEquals(PipelineType.APPLICATION, pipeline.getPipelineType());
+  }
+
+  /**
+   * An application pipeline's {@code appConfig} and {@code appPrivateConfig} reach the bot that runs
+   * it and no one else: a viewer and an administrator read the pipeline, its list and its versions
+   * without them.
+   */
+  @Test
+  void test_applicationConfigIsReturnedOnlyToBots(TestNamespace ns) {
+    String secret = "exporter-key-" + ns.uniqueShortId();
+    String privateSecret = "exporter-private-" + ns.uniqueShortId();
+    IngestionPipeline pipeline = createExporterShapedPipeline(ns, secret, privateSecret);
+    SdkClients.adminClient()
+        .ingestionPipelines()
+        .patch(pipeline.getId(), replace("/description", "Second version"));
+
+    for (OpenMetadataClient reader :
+        List.of(SdkClients.testUserClient(), SdkClients.adminClient())) {
+      for (String json : applicationPipelineReads(reader, pipeline)) {
+        assertNoApplicationConfig(json, secret, privateSecret);
+      }
+    }
+    for (String json : applicationPipelineReads(SdkClients.ingestionBotClient(), pipeline)) {
+      assertTrue(json.contains(secret) && json.contains(privateSecret), json);
+    }
+  }
+
+  /**
+   * Delete, restore and the status writes answer with the pipeline too, and leave out its
+   * application configuration for anyone but a bot. So do the change events they record, also when
+   * the writer is the bot that reports the app's runs.
+   */
+  @Test
+  void test_writeResponsesLeaveOutApplicationConfig(TestNamespace ns) {
+    String secret = "exporter-key-" + ns.uniqueShortId();
+    String privateSecret = "exporter-private-" + ns.uniqueShortId();
+    IngestionPipeline pipeline = createExporterShapedPipeline(ns, secret, privateSecret);
+    String path = INGESTION_PIPELINES_PATH + "/" + pipeline.getId();
+    String byName = INGESTION_PIPELINES_PATH + "/name/" + pipeline.getFullyQualifiedName();
+    String status =
+        INGESTION_PIPELINES_PATH + "/" + pipeline.getFullyQualifiedName() + "/pipelineStatus";
+    String restore = INGESTION_PIPELINES_PATH + "/restore";
+    RestoreEntity restoreBody = new RestoreEntity().withId(pipeline.getId());
+
+    List<String> responses = new ArrayList<>();
+    responses.add(asAdmin(HttpMethod.DELETE, path, null));
+    responses.add(asAdmin(HttpMethod.PUT, restore, restoreBody));
+    responses.add(asAdmin(HttpMethod.DELETE, byName, null));
+    responses.add(asAdmin(HttpMethod.PUT, restore, restoreBody));
+    responses.add(asAdmin(HttpMethod.PUT, status, runningStatus()));
+    responses.add(asAdmin(HttpMethod.DELETE, path + "/pipelineStatus", null));
+    String asBot =
+        SdkClients.ingestionBotClient()
+            .getHttpClient()
+            .executeForString(HttpMethod.PUT, status, runningStatus());
+    responses.add(asAdmin(HttpMethod.DELETE, path + "?force=true&hardDelete=true", null));
+
+    for (String response : responses) {
+      assertNoApplicationConfig(response, secret, privateSecret);
+    }
+    assertTrue(asBot.contains(secret) && asBot.contains(privateSecret), asBot);
+    List<String> events = recordedChangeEvents(pipeline.getId());
+    assertTrue(events.size() > 1, "the writes above record change events");
+    for (String event : events) {
+      assertNoApplicationConfig(event, secret, privateSecret);
+    }
+  }
+
+  private static String asAdmin(HttpMethod method, String path, Object body) {
+    return SdkClients.adminClient().getHttpClient().executeForString(method, path, body);
+  }
+
+  private static PipelineStatus runningStatus() {
+    return new PipelineStatus()
+        .withRunId(UUID.randomUUID().toString())
+        .withPipelineState(PipelineStatusType.RUNNING)
+        .withStartDate(System.currentTimeMillis())
+        .withTimestamp(System.currentTimeMillis());
+  }
+
+  private static List<String> recordedChangeEvents(UUID pipelineId) {
+    String sql =
+        TestSuiteBootstrap.getConnectionType() == ConnectionType.MYSQL
+            ? "SELECT CAST(json AS CHAR) FROM change_event WHERE json ->> '$.entityId' = :id"
+            : "SELECT json::text FROM change_event WHERE json ->> 'entityId' = :id";
+    return TestSuiteBootstrap.getJdbi()
+        .withHandle(
+            handle ->
+                handle
+                    .createQuery(sql)
+                    .bind("id", pipelineId.toString())
+                    .mapTo(String.class)
+                    .list());
+  }
+
+  /** A PUT of an application pipeline as a person reads it keeps the stored configuration. */
+  @Test
+  void test_putOfAnApplicationPipelineReadWithoutItsConfigKeepsIt(TestNamespace ns) {
+    String secret = "exporter-key-" + ns.uniqueShortId();
+    String privateSecret = "exporter-private-" + ns.uniqueShortId();
+    IngestionPipeline pipeline = createExporterShapedPipeline(ns, secret, privateSecret);
+
+    putBackAsRead(pipeline.getId(), readMasked(pipeline.getId()).getSourceConfig());
+
+    String asBot = botPipelineJson(pipeline.getId());
+    assertTrue(asBot.contains(secret) && asBot.contains(privateSecret), asBot);
+    assertEquals(PUT_BACK_DESCRIPTION, readMasked(pipeline.getId()).getDescription());
+  }
+
+  /**
+   * Only a bot sets an application pipeline's {@code appConfig} or {@code appPrivateConfig}: a
+   * create, PUT or PATCH from anyone else that adds, changes or removes either one is refused, and
+   * the stored configuration stays as it was.
+   */
+  @Test
+  void test_applicationConfigIsAcceptedOnlyFromBots(TestNamespace ns) {
+    String secret = "exporter-key-" + ns.uniqueShortId();
+    String privateSecret = "exporter-private-" + ns.uniqueShortId();
+    IngestionPipeline pipeline = createExporterShapedPipeline(ns, secret, privateSecret);
+    UUID id = pipeline.getId();
+    String host = "/sourceConfig/config/appConfig/connectionConfig/hostPort";
+
+    assertApplicationConfigRefused(
+        () ->
+            SdkClients.adminClient()
+                .ingestionPipelines()
+                .create(exporterShapedRequest(ns, "exporterByAdmin", secret, privateSecret)));
+    assertApplicationConfigRefused(
+        () ->
+            putBackAsRead(
+                id,
+                new SourceConfig()
+                    .withConfig(
+                        new ApplicationPipeline()
+                            .withAppConfig(Map.of("type", "MetadataExporter")))));
+    assertApplicationConfigRefused(
+        () ->
+            SdkClients.adminClient()
+                .ingestionPipelines()
+                .patch(id, patchOp("add", host, "elsewhere:1")));
+    assertApplicationConfigRefused(
+        () ->
+            SdkClients.adminClient()
+                .ingestionPipelines()
+                .patch(id, patchOp("remove", "/sourceConfig/config/appPrivateConfig", null)));
+
+    String botSecret = "exporter-private-bot-" + ns.uniqueShortId();
+    SdkClients.ingestionBotClient()
+        .ingestionPipelines()
+        .patch(id, replace("/sourceConfig/config/appPrivateConfig/token", botSecret));
+    String asBot = botPipelineJson(id);
+    assertTrue(asBot.contains(secret) && asBot.contains(botSecret), asBot);
+    assertFalse(asBot.contains("elsewhere:1"), asBot);
+  }
+
+  private static void assertApplicationConfigRefused(Executable write) {
+    OpenMetadataException refused = assertThrows(OpenMetadataException.class, write);
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+    assertTrue(
+        refused.getMessage().contains("Only a bot can set the appConfig or appPrivateConfig"),
+        refused.getMessage());
+  }
+
+  private static ArrayNode patchOp(String op, String path, Object value) {
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    ObjectNode operation = patch.addObject().put("op", op).put("path", path);
+    if (value != null) {
+      operation.set("value", JsonUtils.valueToTree(value));
+    }
+    return patch;
+  }
+
+  /** Created by the ingestion bot, as only a bot sets an application pipeline's configuration. */
+  private IngestionPipeline createExporterShapedPipeline(
+      TestNamespace ns, String secret, String privateSecret) {
+    return SdkClients.ingestionBotClient()
+        .ingestionPipelines()
+        .create(exporterShapedRequest(ns, "exporterShaped", secret, privateSecret));
+  }
+
+  private static CreateIngestionPipeline exporterShapedRequest(
+      TestNamespace ns, String name, String secret, String privateSecret) {
+    Map<String, Object> connection =
+        Map.of(
+            "type",
+            "BigQuery",
+            "credentials",
+            Map.of("gcpConfig", Map.of("type", "service_account", "privateKey", secret)));
+    Map<String, Object> appConfig =
+        Map.of("type", "MetadataExporter", "connectionConfig", connection);
+    return new CreateIngestionPipeline()
+        .withName(ns.prefix(name))
+        .withDescription("First version")
+        .withPipelineType(PipelineType.APPLICATION)
+        .withService(DatabaseServiceTestFactory.createPostgres(ns).getEntityReference())
+        .withSourceConfig(
+            new SourceConfig()
+                .withConfig(
+                    new ApplicationPipeline()
+                        .withAppConfig(appConfig)
+                        .withAppPrivateConfig(Map.of("token", privateSecret))))
+        .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
+  }
+
+  private static List<String> applicationPipelineReads(
+      OpenMetadataClient reader, IngestionPipeline pipeline) {
+    String path = INGESTION_PIPELINES_PATH + "/" + pipeline.getId();
+    List<String> reads = new ArrayList<>();
+    reads.add(reader.getHttpClient().executeForString(HttpMethod.GET, path, null));
+    reads.add(
+        reader
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                INGESTION_PIPELINES_PATH + "/name/" + pipeline.getFullyQualifiedName(),
+                null));
+    reads.add(
+        reader
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                INGESTION_PIPELINES_PATH
+                    + "?pipelineType=application&limit=1000000&service="
+                    + pipeline.getService().getFullyQualifiedName(),
+                null));
+    reads.add(reader.getHttpClient().executeForString(HttpMethod.GET, path + "/versions", null));
+    reads.add(
+        reader
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, path + "/versions/" + pipeline.getVersion(), null));
+    return reads;
+  }
+
+  private static void assertNoApplicationConfig(String json, String secret, String privateSecret) {
+    assertFalse(json.contains(secret), json);
+    assertFalse(json.contains(privateSecret), json);
+    assertFalse(json.contains("appConfig"), json);
+    assertFalse(json.contains("appPrivateConfig"), json);
   }
 }

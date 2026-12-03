@@ -98,16 +98,20 @@ public class IngestionPipelineAgentTypeIT {
     }
   }
 
+  /** An application pipeline is created by the ingestion bot, as only a bot sets its appConfig. */
   private String createPipeline(
       TestNamespace ns, DashboardService service, String name, PipelineType pipelineType) {
+    boolean application = PipelineType.APPLICATION.equals(pipelineType);
     SourceConfig sourceConfig =
-        PipelineType.APPLICATION.equals(pipelineType)
+        application
             ? new SourceConfig()
                 .withConfig(
                     new ApplicationPipeline().withAppConfig(Map.of("type", "AgentTypeTestApp")))
             : new SourceConfig().withConfig(new DashboardServiceMetadataPipeline());
+    OpenMetadataClient client =
+        application ? SdkClients.ingestionBotClient() : SdkClients.adminClient();
     IngestionPipeline pipeline =
-        SdkClients.adminClient()
+        client
             .ingestionPipelines()
             .create(
                 new CreateIngestionPipeline()
