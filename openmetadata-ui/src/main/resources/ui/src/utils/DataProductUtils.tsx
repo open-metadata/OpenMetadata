@@ -314,7 +314,10 @@ const getDataProductNonVersionTabs = ({
           children: (
             <>
               <div className="tw:mb-3 tw:flex tw:justify-end">
-                <DataProductMembershipRequests productId={dataProduct.id} />
+                <DataProductMembershipRequests
+                  productId={dataProduct.id}
+                  productName={getEntityName(dataProduct)}
+                />
               </div>
               <AssetsTabs
                 assetCount={assetCount}

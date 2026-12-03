@@ -17,6 +17,7 @@ import {
   Tabs,
   Typography,
 } from '@openmetadata/ui-core-components';
+import { ChevronRight } from '@openmetadata/ui-core-components/icons';
 import { useQuery } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -30,10 +31,15 @@ import {
 import { getDataProductMembershipRequests } from '../../../rest/changeRequestsAPI';
 import { membershipRequestsQueryKey } from '../../../rest/queries/dataProductQuery';
 import { searchQuery } from '../../../rest/searchAPI';
-import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
+import {
+  formatDateTime,
+  getRelativeTime,
+} from '../../../utils/date-time/DateTimeUtils';
+import { EntityIconSize } from '../../../utils/EntityIconUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getNameFromFQN } from '../../../utils/FqnUtils';
 import { getUserPath } from '../../../utils/RouterPaths';
+import searchClassBase from '../../../utils/SearchClassBase';
 import { getSettingsLink } from '../../../utils/SettingsModalLinkUtils';
 import ContextNewTabLink from '../../common/ContextNewTabLink/ContextNewTabLink';
 
@@ -124,9 +130,15 @@ const MembershipRequestList = ({ requests }: { requests: ChangeRequest[] }) => {
 
         return (
           <li
-            className="tw:flex tw:flex-wrap tw:items-start tw:justify-between tw:gap-3 tw:py-3"
+            className="tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:items-start tw:gap-x-3 tw:gap-y-2 tw:py-4 tw:sm:grid-cols-[auto_minmax(0,1fr)_auto]"
             key={request.id}>
-            <div className="tw:min-w-0 tw:flex-1">
+            <span aria-hidden="true" className="tw:shrink-0">
+              {searchClassBase.getEntityIconWithBg(
+                request.entityType,
+                EntityIconSize.Size16
+              )}
+            </span>
+            <div className="tw:min-w-0">
               <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1">
                 <p
                   className="tw:wrap-anywhere tw:text-sm tw:font-semibold tw:text-primary"
@@ -141,25 +153,25 @@ const MembershipRequestList = ({ requests }: { requests: ChangeRequest[] }) => {
                     assetName
                   )}
                 </p>
-                {request.membershipOperation && (
-                  <span className="tw:text-sm tw:text-secondary">
-                    {t(
-                      MEMBERSHIP_OPERATION_LABELS[request.membershipOperation]
-                    )}
-                  </span>
-                )}
                 {request.status !== ChangeRequestStatus.Pending && (
                   <Badge color={STATUS_COLORS[request.status]} size="sm">
                     {t(STATUS_LABELS[request.status])}
                   </Badge>
                 )}
               </div>
+              {request.membershipOperation && (
+                <p className="tw:mt-1 tw:text-sm tw:text-secondary">
+                  {t(MEMBERSHIP_OPERATION_LABELS[request.membershipOperation])}
+                </p>
+              )}
               <div className="tw:mt-1 tw:flex tw:flex-wrap tw:gap-x-2 tw:gap-y-1 tw:wrap-anywhere tw:text-xs tw:text-tertiary">
                 <span>
-                  {t('label.requested-by')}:{' '}
+                  <span className="tw:sr-only">
+                    {t('label.requested-by')}:{' '}
+                  </span>
                   {requesterPath ? (
                     <ContextNewTabLink
-                      className={CONTEXT_LINK_CLASS}
+                      className="tw:rounded-xs tw:hover:text-brand-secondary tw:hover:underline tw:focus-visible:outline-2 tw:focus-visible:outline-focus-ring"
                       to={requesterPath}>
                       {request.requestedBy}
                     </ContextNewTabLink>
@@ -167,8 +179,12 @@ const MembershipRequestList = ({ requests }: { requests: ChangeRequest[] }) => {
                     request.requestedBy
                   )}
                 </span>
-                <time dateTime={new Date(request.createdAt).toISOString()}>
-                  {formatDateTime(request.createdAt)}
+                <span aria-hidden="true">·</span>
+                <time
+                  dateTime={new Date(request.createdAt).toISOString()}
+                  title={formatDateTime(request.createdAt)}>
+                  {getRelativeTime(request.createdAt) ||
+                    formatDateTime(request.createdAt)}
                 </time>
               </div>
               {request.statusReason && (
@@ -180,9 +196,13 @@ const MembershipRequestList = ({ requests }: { requests: ChangeRequest[] }) => {
             {request.taskId && (
               <Link
                 aria-describedby={assetNameId}
-                className="tw:rounded-xs tw:text-sm tw:font-semibold tw:text-brand-secondary tw:hover:underline tw:focus-visible:outline-2 tw:focus-visible:outline-focus-ring"
+                className="tw:col-start-2 tw:inline-flex tw:w-fit tw:items-center tw:gap-1 tw:rounded-xs tw:text-sm tw:font-semibold tw:text-brand-secondary tw:hover:underline tw:focus-visible:outline-2 tw:focus-visible:outline-focus-ring tw:sm:col-start-3"
                 to={`/tasks/${encodeURIComponent(request.taskId)}`}>
                 {t('label.view-membership-request')}
+                <ChevronRight
+                  aria-hidden="true"
+                  className="tw:size-4 tw:shrink-0 tw:rtl:rotate-180"
+                />
               </Link>
             )}
           </li>
@@ -288,11 +308,6 @@ const PendingRequests = ({
         isLoading={isLoading}
         onRetry={onRetry}
       />
-      {hasPendingAdditions && (
-        <Typography color="tertiary" size="text-sm">
-          {t('message.membership-pending-additions-note')}
-        </Typography>
-      )}
       {!isLoading && !isError && rows.length === 0 && (
         <Typography size="text-sm">
           {t('message.no-pending-membership-requests')}
@@ -305,6 +320,13 @@ const PendingRequests = ({
         onNext={() => setPage(pageIndex + 1)}
         onPrevious={() => setPage(pageIndex - 1)}
       />
+      {hasPendingAdditions && (
+        <div className="tw:mt-auto tw:border-t tw:border-secondary tw:py-3">
+          <Typography color="tertiary" size="text-xs">
+            {t('message.membership-pending-additions-note')}
+          </Typography>
+        </div>
+      )}
     </>
   );
 };
@@ -350,8 +372,10 @@ const MembershipHistory = ({ productId }: { productId: string }) => {
 
 export const DataProductMembershipRequests = ({
   productId,
+  productName,
 }: {
   productId: string;
+  productName: string;
 }) => {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
@@ -389,20 +413,35 @@ export const DataProductMembershipRequests = ({
           isDismissable
           isOpen
           aria-label={title}
-          width={640}
+          dialogClassName="tw:gap-3"
+          width={670}
           onOpenChange={setIsOpen}>
           <SlideoutMenu.Header onClose={() => setIsOpen(false)}>
             <Typography as="h2" size="text-md" weight="semibold">
               {title}
             </Typography>
+            <div className="tw:mt-1 tw:wrap-anywhere">
+              <Typography color="tertiary" size="text-sm">
+                {productName}
+              </Typography>
+            </div>
           </SlideoutMenu.Header>
           <SlideoutMenu.Content role="group">
-            <Tabs defaultSelectedKey="pending">
+            <Tabs className="tw:min-h-full" defaultSelectedKey="pending">
               <Tabs.List aria-label={title} size="sm" type="underline">
-                <Tabs.Item id="pending" label={t('label.pending')} />
+                <Tabs.Item id="pending">
+                  {t('label.pending')}
+                  {count > 0 && (
+                    <Badge color="blue" size="sm" type="pill-color">
+                      {count}
+                    </Badge>
+                  )}
+                </Tabs.Item>
                 <Tabs.Item id="history" label={t('label.history')} />
               </Tabs.List>
-              <Tabs.Panel className="tw:pt-3" id="pending">
+              <Tabs.Panel
+                className="tw:flex tw:flex-1 tw:flex-col tw:pt-3"
+                id="pending">
                 <PendingRequests
                   isError={isError}
                   isLoading={isPending}

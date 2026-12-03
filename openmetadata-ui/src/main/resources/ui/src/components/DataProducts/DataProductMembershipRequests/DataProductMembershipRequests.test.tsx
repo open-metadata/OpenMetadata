@@ -74,7 +74,10 @@ const renderPanel = () =>
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
-        <DataProductMembershipRequests productId="product-a" />
+        <DataProductMembershipRequests
+          productId="product-a"
+          productName="Customer Insights"
+        />
       </MemoryRouter>
     </QueryClientProvider>
   );
@@ -121,13 +124,15 @@ describe('DataProductMembershipRequests', () => {
 
     const drawer = await openDrawer(user);
     const pending = within(drawer).getByRole('tab', {
-      name: /^(label\.)?pending$/i,
+      name: /^(label\.)?pending\s*1$/i,
     });
     const assetLink = await within(drawer).findByRole('link', {
       name: 'Approval sample table',
     });
 
     expect(pending).toHaveAttribute('aria-selected', 'true');
+    expect(pending).toHaveTextContent('1');
+    expect(within(drawer).getByText('Customer Insights')).toBeVisible();
     expect(assetLink).toHaveAttribute(
       'href',
       '/table/service.db.schema.%22pending%2Fasset%22'
