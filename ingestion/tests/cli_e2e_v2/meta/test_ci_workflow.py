@@ -27,7 +27,14 @@ _CALLERS = {
     "legacy": ("ci-nightly.yml", "python-cli-e2e", "plan"),
     "v2": ("py-cli-e2e-tests-v2.yml", "py-cli-e2e-tests-v2", "prepare-classification-models"),
 }
-_TEST_STEP_IDS = ("tests", "e2e-v2-test", "e2e-v2-bigquery-test", "e2e-v2-snowflake-test", "e2e-v2-powerbi-test")
+_TEST_STEP_IDS = (
+    "tests",
+    "e2e-v2-test",
+    "e2e-v2-bigquery-test",
+    "e2e-v2-snowflake-test",
+    "e2e-v2-redshift-test",
+    "e2e-v2-powerbi-test",
+)
 _SECRET_REFERENCE = re.compile(r"secrets\.([A-Za-z0-9_]+)")
 
 
@@ -128,6 +135,7 @@ def _run_workflow(tmp_path, connector, command_exit=0, caller="v2", workload="")
         ("v2", "mysql", 1, "v2", False),
         ("v2", "bigquery", 0, "v2", False),
         ("v2", "snowflake", 0, "v2", False),
+        ("v2", "redshift", 0, "v2", False),
         ("v2", "metabase", 0, "v2", False),
         ("v2", "powerbi", 0, "v2", False),
     ],
@@ -191,6 +199,11 @@ def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
             "E2E_SNOWFLAKE_WAREHOUSE": "TEST_SNOWFLAKE_WAREHOUSE",
             "E2E_SNOWFLAKE_DATABASE": "TEST_SNOWFLAKE_DATABASE_E2E",
         },
+        "e2e-v2-redshift-test": {
+            "E2E_REDSHIFT_HOST_PORT": "E2E_REDSHIFT_HOST_PORT",
+            "E2E_REDSHIFT_USERNAME": "E2E_REDSHIFT_USERNAME",
+            "E2E_REDSHIFT_PASSWORD": "E2E_REDSHIFT_PASSWORD",
+        },
         "e2e-v2-powerbi-test": {
             "E2E_POWERBI_CLIENT_ID": "E2E_POWERBI_CLIENT_ID",
             "E2E_POWERBI_CLIENT_SECRET": "E2E_POWERBI_CLIENT_SECRET",
@@ -204,14 +217,15 @@ def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
         for key, secret in secrets.items():
             assert key not in job["env"]
             assert steps[owner]["env"][key] == f"${{{{ secrets.{secret} }}}}"
-    # PowerBI lineage reads Redshift tables, so its step holds the Redshift secrets too.
     assert "E2E_REDSHIFT_DB" not in job["env"]
-    assert steps["e2e-v2-powerbi-test"]["env"]["E2E_REDSHIFT_DB"] == "dev"
+    for step_id in ("e2e-v2-redshift-test", "e2e-v2-powerbi-test"):
+        assert steps[step_id]["env"]["E2E_REDSHIFT_DB"] == "dev"
+    # PowerBI lineage reads Redshift tables, so its step holds the Redshift secrets too.
     owners = {
         "TEST_BQ_": {"e2e-v2-bigquery-test"},
         "TEST_SNOWFLAKE_": {"e2e-v2-snowflake-test"},
         "E2E_POWERBI_": {"e2e-v2-powerbi-test"},
-        "E2E_REDSHIFT_": {"e2e-v2-powerbi-test"},
+        "E2E_REDSHIFT_": {"e2e-v2-redshift-test", "e2e-v2-powerbi-test"},
     }
     scopes = [("the job", {key: value for key, value in job.items() if key != "steps"})]
     scopes += [

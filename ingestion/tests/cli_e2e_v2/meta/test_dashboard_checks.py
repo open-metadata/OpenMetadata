@@ -267,7 +267,7 @@ def test_reader_consumes_every_page_so_a_page_two_extra_fails(snapshot, charts, 
         "/dashboard/datamodels?limit=100": ([], {}),
     }
 
-    def get(path, data=None):
+    def get(path, data=None, **_options):
         if path == "/services/dashboardServices/name/svc":
             return payload(snapshot.service)
         entities, paging = routes[path]
