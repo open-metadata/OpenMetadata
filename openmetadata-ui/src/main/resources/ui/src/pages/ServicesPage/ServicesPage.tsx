@@ -14,14 +14,16 @@
 import { Box, Tabs } from '@openmetadata/ui-core-components';
 import { capitalize, isEmpty, startCase } from 'lodash';
 import qs from 'qs';
-import { useMemo } from 'react';
+import { lazy, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useNavigate } from 'react-router-dom';
+import withSuspenseFallback, {
+  TAB_CONTENT_FALLBACK,
+} from '../../components/AppRouter/withSuspenseFallback';
 import PermissionPlaceholder from '../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { TitleBreadcrumbProps } from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.interface';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
-import { IngestionPipelineList } from '../../components/Settings/Services/Ingestion/IngestionPipelineList/IngestionPipelineList.component';
 import Services from '../../components/Settings/Services/Services';
 import { ROUTES } from '../../constants/constants';
 import {
@@ -38,6 +40,15 @@ import { getSettingPageEntityBreadCrumb } from '../../utils/GlobalSettingsUtils'
 import { userPermissions } from '../../utils/PermissionsUtils';
 import { getResourceEntityFromServiceCategory } from '../../utils/ServicePureUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
+
+const IngestionPipelineList = withSuspenseFallback(
+  lazy(() =>
+    import(
+      '../../components/Settings/Services/Ingestion/IngestionPipelineList/IngestionPipelineList.component'
+    ).then((module) => ({ default: module.IngestionPipelineList }))
+  ),
+  TAB_CONTENT_FALLBACK
+);
 
 const isValidServiceTab = (
   tab: string,

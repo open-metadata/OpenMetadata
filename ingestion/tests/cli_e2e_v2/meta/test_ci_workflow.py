@@ -27,7 +27,7 @@ _CALLERS = {
     "legacy": ("ci-nightly.yml", "python-cli-e2e", "plan"),
     "v2": ("py-cli-e2e-tests-v2.yml", "py-cli-e2e-tests-v2", "prepare-classification-models"),
 }
-_TEST_STEP_IDS = ("tests", "e2e-v2-test", "e2e-v2-bigquery-test", "e2e-v2-snowflake-test")
+_TEST_STEP_IDS = ("tests", "e2e-v2-test", "e2e-v2-bigquery-test", "e2e-v2-snowflake-test", "e2e-v2-redshift-test")
 _SECRET_REFERENCE = re.compile(r"secrets\.([A-Za-z0-9_]+)")
 
 
@@ -45,8 +45,13 @@ def _workflows(caller):
     return workflow, workflow["jobs"][preparation_id], reusable, inputs
 
 
-def _condition_holds(condition, connector, suite):
-    values = {"matrix.e2e-test": connector, "inputs.test-suite": suite, "github.ref": "refs/heads/main"}
+def _condition_holds(condition, connector, suite, workload=""):
+    values = {
+        "matrix.e2e-test": connector,
+        "inputs.test-suite": suite,
+        "inputs.workload": workload,
+        "github.ref": "refs/heads/main",
+    }
     for clause in condition.strip().removeprefix("${{").removesuffix("}}").split("&&"):
         left, operator, right = shlex.split(clause)
         assert operator in ("==", "!="), condition
@@ -55,12 +60,12 @@ def _condition_holds(condition, connector, suite):
     return True
 
 
-def _run_workflow(tmp_path, connector, command_exit=0, caller="v2"):
+def _run_workflow(tmp_path, connector, command_exit=0, caller="v2", workload=""):
     workflow, preparation, reusable, inputs = _workflows(caller)
     suite = inputs["test-suite"]
     coverage = inputs["collect-coverage"]
     if coverage.startswith("${{"):
-        coverage = str(_condition_holds(coverage, connector, suite)).lower()
+        coverage = str(_condition_holds(coverage, connector, suite, workload)).lower()
     job = reusable["jobs"]["py-cli-e2e-tests"]
     binaries = tmp_path / "env/bin"
     binaries.mkdir(parents=True)
@@ -123,6 +128,7 @@ def _run_workflow(tmp_path, connector, command_exit=0, caller="v2"):
         ("v2", "mysql", 1, "v2", False),
         ("v2", "bigquery", 0, "v2", False),
         ("v2", "snowflake", 0, "v2", False),
+        ("v2", "redshift", 0, "v2", False),
     ],
 )
 def test_ci_forwards_caller_inputs_and_command_status(
@@ -141,6 +147,13 @@ def test_ci_forwards_caller_inputs_and_command_status(
         expected_suite,
         *([] if coverage else ["--no-cov"]),
     ]
+
+
+def test_nightly_connector_dispatch_disables_coverage_on_main(tmp_path):
+    result = _run_workflow(tmp_path, "mysql", caller="legacy", workload="connectors")
+    assert result.returncode == 0, result.stderr
+    arguments = json.loads((tmp_path / "ingestion/nox-args.json").read_text())
+    assert "--no-cov" in arguments
 
 
 def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
@@ -177,12 +190,23 @@ def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
             "E2E_SNOWFLAKE_WAREHOUSE": "TEST_SNOWFLAKE_WAREHOUSE",
             "E2E_SNOWFLAKE_DATABASE": "TEST_SNOWFLAKE_DATABASE_E2E",
         },
+        "e2e-v2-redshift-test": {
+            "E2E_REDSHIFT_HOST_PORT": "E2E_REDSHIFT_HOST_PORT",
+            "E2E_REDSHIFT_USERNAME": "E2E_REDSHIFT_USERNAME",
+            "E2E_REDSHIFT_PASSWORD": "E2E_REDSHIFT_PASSWORD",
+        },
     }
     for owner, secrets in secrets_by_step.items():
         for key, secret in secrets.items():
             assert key not in job["env"]
             assert steps[owner]["env"][key] == f"${{{{ secrets.{secret} }}}}"
-    owners = {"TEST_BQ_": "e2e-v2-bigquery-test", "TEST_SNOWFLAKE_": "e2e-v2-snowflake-test"}
+    assert "E2E_REDSHIFT_DB" not in job["env"]
+    assert steps["e2e-v2-redshift-test"]["env"]["E2E_REDSHIFT_DB"] == "dev"
+    owners = {
+        "TEST_BQ_": "e2e-v2-bigquery-test",
+        "TEST_SNOWFLAKE_": "e2e-v2-snowflake-test",
+        "E2E_REDSHIFT_": "e2e-v2-redshift-test",
+    }
     scopes = [("the job", {key: value for key, value in job.items() if key != "steps"})]
     scopes += [
         (step.get("id", step.get("name", step.get("uses"))), step) for step in job["steps"] if step.get("id") != "tests"

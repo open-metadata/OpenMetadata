@@ -757,6 +757,9 @@ class PowerbiSource(DashboardServiceSource):
                     table.name,
                 )
                 continue
+            if measure.isHidden and not self.service_connection.includeHiddenFields:
+                logger.debug("Skipping hidden PowerBI measure [%s]", measure.name)
+                continue
             try:
                 measure_type = DataType.MEASURE_VISIBLE
                 if measure.isHidden:
@@ -789,6 +792,9 @@ class PowerbiSource(DashboardServiceSource):
                     table.name,
                 )
                 continue
+            if column.isHidden and not self.service_connection.includeHiddenFields:
+                logger.debug("Skipping hidden PowerBI column [%s]", column.name)
+                continue
             try:
                 parsed_column = {
                     "dataTypeDisplay": (column.dataType if column.dataType else DataType.UNKNOWN.value),
@@ -814,6 +820,9 @@ class PowerbiSource(DashboardServiceSource):
                     "Skipping PowerBI table with empty name on dataset [id=%s]",
                     dataset.id,
                 )
+                continue
+            if table.isHidden and not self.service_connection.includeHiddenFields:
+                logger.debug("Skipping hidden PowerBI table [%s]", table.name)
                 continue
             try:
                 table_display_name = None
@@ -1197,24 +1206,21 @@ class PowerbiSource(DashboardServiceSource):
             elif match.group(1):  # noqa: RET505
                 return match.group(1)
             elif match.group(2):
-                dataset = self.state.find_dataset(datamodel_entity.name.root)
-                if dataset and dataset.expressions:
-                    # find keyword from dataset expressions
-                    for dexpression in dataset.expressions:
-                        if not dexpression.expression:
-                            logger.debug(
-                                f"No expression value found inside dataset"
-                                f"({dataset.name}) expressions' name={dexpression.name}"
-                            )
-                            continue
-                        if dexpression.name == match.group(2):
-                            pattern = r'^"([^"]+)"\s+meta'
-                            kw_match = re.search(pattern, dexpression.expression)
-                            if kw_match:
-                                return kw_match.group(1)
+                return self._get_dataset_parameter(match.group(2), datamodel_entity)
         except Exception as exc:
             logger.debug(f"Error to parse snowflake regex expression: {exc}")
             logger.debug(traceback.format_exc())
+        return None
+
+    def _get_dataset_parameter(self, name: str, datamodel_entity: DashboardDataModel) -> str | None:
+        """Value of a Power Query text parameter (`"VALUE" meta [IsParameterQuery=true, ...]`) of the dataset"""
+        dataset = self.state.find_dataset(datamodel_entity.name.root)
+        for dexpression in (dataset.expressions or []) if dataset else []:
+            if dexpression.name == name and isinstance(dexpression.expression, str):
+                kw_match = re.search(r'^"([^"]+)"\s+meta', dexpression.expression)
+                if kw_match:
+                    return kw_match.group(1)
+        logger.debug("No text value found for parameter [%s] in dataset [%s]", name, datamodel_entity.name.root)
         return None
 
     def _parse_redshift_source(self, source_expression: str) -> list[dict] | None:
@@ -1427,18 +1433,44 @@ class PowerbiSource(DashboardServiceSource):
             logger.debug(traceback.format_exc())
         return None
 
-    def _parse_snowflake_query_source(self, source_expression: str) -> list[dict] | None:
+    @staticmethod
+    def _get_native_query_database(
+        source_expression: str, resolve_parameter: Callable[[str], str | None]
+    ) -> str | None:
+        """Database the NativeQuery step selects (`{[Name=...]}[Data], "<sql>"`), where SQL naming no database runs"""
+        db_match = re.search(r'\{\[Name\s*=\s*(?:"([^"]+)"|(\w+))[^\]]*\]\}\s*\[Data\],\s*"', source_expression)
+        if not db_match:
+            return None
+        return db_match.group(1) or resolve_parameter(db_match.group(2))
+
+    @staticmethod
+    def _get_query_table_database(sql_database: str | None, connection_database: str | None) -> str | None:
+        """An unresolved parameter (PLACEHOLDER_DB) stays unknown; SQL naming no database runs in the step's one"""
+        if sql_database and sql_database.upper() == "PLACEHOLDER_DB":
+            return None
+        return sql_database or connection_database
+
+    def _parse_snowflake_query_source(
+        self, source_expression: str, resolve_parameter: Callable[[str], str | None]
+    ) -> list[dict] | None:
         """
         Parse snowflake query source
         source expressions like `Value.NativeQuery(Snowflake.Databases())`
         """
         try:
             logger.debug(f"parsing source expression through query parser: {source_expression[:100]}")
+            # Strip M comments outside M text literals, so a commented-out step is not taken for the live one
+            source_expression = re.sub(
+                M_TEXT_LITERAL_OR_COMMENT_PATTERN,
+                lambda match: match.group(1) or "",
+                source_expression,
+                flags=re.DOTALL,
+            )
 
             # Look for SQL query after [Data],
             # The pattern needs to handle the concatenated strings with & operators
             m = re.search(
-                r'\[Data\],\s*"(.+?)"(?:,\s*null|\s*\))',
+                r'\[Data\],\s*"(.+?)"\s*(?:,\s*null|\))',
                 source_expression,
                 re.IGNORECASE | re.DOTALL,
             )
@@ -1450,9 +1482,15 @@ class PowerbiSource(DashboardServiceSource):
             # Extract and clean the SQL query
             sql_query = m.group(1).replace('""', '"')
 
-            # Handle PowerBI parameter concatenation (e.g., "& Database &")
-            # For now, replace parameter references with wildcards for parsing
-            sql_query_cleaned = re.sub(r'"?\s*&\s*\w+\s*&\s*"?\.?', "%.", sql_query)
+            connection_database = self._get_native_query_database(source_expression, resolve_parameter)
+
+            # Substitute PowerBI parameter concatenation (e.g. `" & P_DB & "`) with the parameter's value;
+            # an unresolved one becomes a placeholder that stays unresolved.
+            def _substitute_parameter(param: re.Match) -> str:
+                value = resolve_parameter(param.group(1))
+                return f"{value}{param.group(2)}" if value else "%."
+
+            sql_query_cleaned = re.sub(r'"?\s*&\s*(\w+)\s*&\s*"?(\.?)', _substitute_parameter, sql_query)
 
             logger.debug(f"Extracted SQL query: {sql_query}")
             logger.debug(f"Cleaned SQL query: {sql_query_cleaned}")
@@ -1518,8 +1556,7 @@ class PowerbiSource(DashboardServiceSource):
                             parts = schema_str.split(".")
                             if len(parts) == 2:
                                 # Format: database.schema
-                                # Check for placeholder (case insensitive)
-                                database = parts[0] if parts[0].upper() != "PLACEHOLDER_DB" else None
+                                database = parts[0]
                                 schema = parts[1]
                             else:
                                 # Just use as is
@@ -1534,9 +1571,7 @@ class PowerbiSource(DashboardServiceSource):
                                     else str(source_table.schema.parent)
                                 )
 
-                    # Filter out placeholder values (case insensitive)
-                    if database and database.upper() == "PLACEHOLDER_DB":
-                        database = None
+                    database = self._get_query_table_database(database, connection_database)
 
                     table = source_table.raw_name
 
@@ -1613,9 +1648,11 @@ class PowerbiSource(DashboardServiceSource):
             if "Snowflake.Databases" not in source_expression:
                 # Not a snowflake valid expression
                 return None
-            if SNOWFLAKE_QUERY_EXPRESSION_KW in source_expression:
+            if SNOWFLAKE_QUERY_EXPRESSION_KW in re.sub(r"\s+", "", source_expression):
                 # snowflake query source identified
-                return self._parse_snowflake_query_source(source_expression)
+                return self._parse_snowflake_query_source(
+                    source_expression, lambda name: self._get_dataset_parameter(name, datamodel_entity)
+                )
             return self._parse_catalog_table_definition(source_expression, datamodel_entity)
         except Exception as exc:
             logger.debug(f"Error to parse snowflake table source: {exc}")
@@ -1674,6 +1711,11 @@ class PowerbiSource(DashboardServiceSource):
         """
         Method to create lineage between table and datamodels
         """
+        # The data model has no hidden tables or columns when includeHiddenFields is off, and
+        # _get_data_model_column_fqn matches by column name only, so a hidden column would link
+        # to a same-named column of another table. A hidden table still feeds the model's
+        # measures, so it keeps its table-level edge and only loses column lineage.
+        skip_hidden = not self.service_connection.includeHiddenFields
         (
             prefix_service_name,
             prefix_database_name,
@@ -1736,7 +1778,15 @@ class PowerbiSource(DashboardServiceSource):
                             table_entity.name.root,  # pyright: ignore[reportAttributeAccessIssue]
                             datamodel_entity.name.root,
                         )
-                        columns_list = [column.name for column in (table.columns or []) if column.name]
+                        columns_list = (
+                            []
+                            if table.isHidden and skip_hidden
+                            else [
+                                column.name
+                                for column in (table.columns or [])
+                                if column.name and not (column.isHidden and skip_hidden)
+                            ]
+                        )
                         column_lineage = self._get_column_lineage(table_entity, datamodel_entity, columns_list)
                         yield self._get_add_lineage_request(
                             to_entity=datamodel_entity,
@@ -1970,12 +2020,16 @@ class PowerbiSource(DashboardServiceSource):
         if not mashup or not mashup.document:
             return results
 
-        document = mashup.document
+        # Drop M comments so a commented-out source step is never parsed as the live one
+        document = re.sub(
+            M_TEXT_LITERAL_OR_COMMENT_PATTERN, lambda match: match.group(1) or "", mashup.document, flags=re.DOTALL
+        )
         queries_metadata = mashup.queriesMetadata or {}
 
         # Split the document into individual shared expressions
         # Pattern: shared <name> = let ... in ... ;
         shared_blocks = re.split(r"(?:^|\r?\n)shared\s+", document)
+        parameters = self._get_dataflow_parameters(shared_blocks)
 
         for block in shared_blocks:
             if not block.strip():
@@ -1993,6 +2047,8 @@ class PowerbiSource(DashboardServiceSource):
                 continue
 
             table_info_list = self._parse_sql_source(block)
+            if not table_info_list and SNOWFLAKE_QUERY_EXPRESSION_KW in re.sub(r"\s+", "", block):
+                table_info_list = self._parse_snowflake_query_source(block, parameters.get)
             if table_info_list:
                 sql_query = None
                 for table_info in table_info_list:
@@ -2006,6 +2062,16 @@ class PowerbiSource(DashboardServiceSource):
                     }
                 )
         return results
+
+    @staticmethod
+    def _get_dataflow_parameters(shared_blocks: list[str]) -> dict[str, str]:
+        """Text parameters of a dataflow (`<name> = "VALUE" meta [IsParameterQuery=true, ...]`) by name"""
+        parameters = {}
+        for block in shared_blocks:
+            param_match = re.match(r'(?:#"([^"]+)"|(\S+))\s*=\s*"([^"]*)"\s+meta\b', block)
+            if param_match:
+                parameters[param_match.group(1) or param_match.group(2)] = param_match.group(3)
+        return parameters
 
     def _parse_sql_source(self, m_expression: str) -> list[dict] | None:
         """
@@ -2426,9 +2492,16 @@ class PowerbiSource(DashboardServiceSource):
     def yield_datamodel_metrics(self) -> Iterable[Either]:
         """One Metric per visible measure of the workspace's datasets, plus its lineage."""
         service = self.context.get().dashboard_service  # pyright: ignore[reportAttributeAccessIssue]
-        for dataset in self._filtered_datamodels():
-            if not isinstance(dataset, Dataset):
+        for datamodel in self._filtered_datamodels():
+            if not isinstance(datamodel, Dataset):
                 continue
+            dataset = datamodel
+            if not self.service_connection.includeHiddenFields:
+                # Measures of a hidden table can be visible themselves; keep Metrics to the
+                # tables the data model has.
+                dataset = datamodel.model_copy(
+                    update={"tables": [table for table in datamodel.tables or [] if not table.isHidden]}
+                )
             measures = metric_measures_parents_first(dataset)
             if not measures:
                 continue

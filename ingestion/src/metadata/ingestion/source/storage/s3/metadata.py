@@ -49,7 +49,6 @@ from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.models.custom_pydantic import format_validation_error
-from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.storage.s3.models import (
@@ -71,11 +70,12 @@ from metadata.readers.archive import (
     open_archive_reader,
 )
 from metadata.readers.dataframe.reader_factory import SupportedTypes
-from metadata.readers.file.base import ReadException
+from metadata.readers.file.base import FileMissingException, ReadException
 from metadata.readers.file.config_source_factory import get_reader
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_container
 from metadata.utils.logger import ingestion_logger
+from metadata.utils.path_pattern import sample_key_candidates
 from metadata.utils.s3_utils import list_s3_objects
 from metadata.utils.schema_inference import InferenceReport
 from metadata.utils.storage_utils import COLD_STORAGE_CLASSES, is_excluded_artifact
@@ -111,11 +111,6 @@ class S3Source(StorageServiceSource):
         self._bucket_cache: dict[str, Container] = {}
         self._unstructured_container_cache: dict[str, tuple[str, str]] = {}
         self.s3_reader = get_reader(config_source=S3Config(), client=self.s3_client)
-        # Set to True when an S3 listing failed mid-run. While set, the
-        # container source state is incomplete (containers we could not list
-        # are absent from it), so ``mark_containers_as_deleted`` must be
-        # skipped — otherwise live containers would be marked deleted.
-        self._listing_incomplete: bool = False
 
     @classmethod
     def create(cls, config_dict, metadata: OpenMetadata, pipeline_name: str | None = None):
@@ -172,6 +167,7 @@ class S3Source(StorageServiceSource):
                 self._unstructured_container_cache.clear()
 
             except ValidationError as err:
+                self._listing_incomplete = True
                 self.status.failed(
                     StackTraceError(
                         name=bucket_response.name,
@@ -180,6 +176,7 @@ class S3Source(StorageServiceSource):
                     )
                 )
             except Exception as err:
+                self._listing_incomplete = True
                 self.status.failed(
                     StackTraceError(
                         name=bucket_response.name,
@@ -187,22 +184,6 @@ class S3Source(StorageServiceSource):
                         stackTrace=traceback.format_exc(),
                     )
                 )
-
-    def mark_containers_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
-        """Skip deletion when an S3 listing failed mid-run.
-
-        ``container_source_state`` only carries containers we actually
-        yielded; an interrupted listing leaves the live-but-unlisted
-        containers out of it, so the base deletion step would mark them
-        deleted. Abort deletion in that case and let the recorded
-        ``status.failed`` entry surface the problem.
-        """
-        if self._listing_incomplete:
-            logger.warning(
-                "Skipping container deletion because an S3 listing failed; the container source state is incomplete."
-            )
-            return
-        yield from super().mark_containers_as_deleted()
 
     def _get_bucket_name_and_key(self, full_path: str | None) -> tuple[str, str]:
         """
@@ -702,8 +683,9 @@ class S3Source(StorageServiceSource):
                 else:
                     results.append(S3BucketResponse.model_validate(bucket))
         except Exception as err:
+            self._listing_incomplete = True
             logger.debug(traceback.format_exc())
-            logger.error(f"Failed to fetch buckets list - {err}")
+            logger.error("Failed to fetch buckets list - %s", err)
         return results
 
     def _fetch_metric(self, bucket_name: str, metric: S3Metric) -> float:
@@ -815,16 +797,7 @@ class S3Source(StorageServiceSource):
                 and not entry.get("Key").endswith("/")
                 and not is_excluded_artifact(entry.get("Key"))
             ]
-            # Prefer files that match the requested structureFormat
-            # extension when one is set; fall back to any remaining file
-            # if none match (some tables write parquet with uncommon
-            # extensions like .pq / .parq).
-            fmt = (metadata_entry.structureFormat or "").strip().lower()
-            if fmt:
-                preferred = [k for k in all_keys if k.lower().endswith("." + fmt)]
-                candidate_keys = preferred or all_keys
-            else:
-                candidate_keys = all_keys
+            candidate_keys = sample_key_candidates(all_keys, metadata_entry.structureFormat)
 
             if candidate_keys:
                 result_key = secrets.choice(candidate_keys)
@@ -834,6 +807,7 @@ class S3Source(StorageServiceSource):
             return None  # noqa: TRY300
         except Exception:
             logger.debug(traceback.format_exc())
+            self._listing_incomplete = True
             logger.warning(f"Error when trying to list objects in S3 bucket {bucket_name} at prefix {prefix}")
             return None
 
@@ -910,10 +884,17 @@ class S3Source(StorageServiceSource):
                 bucket_name=bucket_name,
                 verbose=False,
             )
-        except ReadException:
+        except FileMissingException:
             logger.info(
                 f"No manifest file found at {manifest_uri} — falling back to "
                 f"defaultManifest / global manifest if configured."
+            )
+            return None
+        except ReadException as exc:
+            # The manifest may exist and list containers earlier runs ingested; deleting them now would be wrong
+            self._listing_incomplete = True
+            logger.warning(
+                "Could not read bucket manifest %s, skipping container deletion for this run - %s", manifest_uri, exc
             )
             return None
 
@@ -926,6 +907,7 @@ class S3Source(StorageServiceSource):
                 f"This bucket will use the defaultManifest fallback if one is "
                 f"configured; otherwise no nested containers will be ingested."
             )
+            self._listing_incomplete = True
             logger.warning(msg)
             self.status.warning(bucket_name, msg)
             return None
@@ -939,12 +921,14 @@ class S3Source(StorageServiceSource):
                 f"fallback if one is configured; otherwise no nested "
                 f"containers will be ingested."
             )
+            self._listing_incomplete = True
             logger.warning(msg)
             self.status.warning(bucket_name, msg)
             return None
         except Exception as exc:  # pragma: no cover — defensive
             logger.debug(traceback.format_exc())
             msg = f"Unexpected error loading manifest {manifest_uri}: {exc}"
+            self._listing_incomplete = True
             logger.warning(msg)
             self.status.warning(bucket_name, msg)
             return None

@@ -250,6 +250,62 @@ describe('useServiceAgents', () => {
     expect(result.current.ingestionPipelines).toEqual([{ id: 'b1' }]);
   });
 
+  it("reports a first load only until the current service's pipelines land, not on a refetch", async () => {
+    const pending: Record<string, (value: unknown) => void> = {};
+    (getIngestionPipelines as jest.Mock).mockImplementation(
+      ({ serviceFilter }: { serviceFilter: string }) =>
+        new Promise((resolve) => {
+          pending[serviceFilter] = resolve;
+        })
+    );
+    const { result, rerender } = renderHook(
+      ({ serviceDetails }: { serviceDetails: ServicesType }) =>
+        useServiceAgents({
+          serviceCategory: ServiceCategory.DATABASE_SERVICES,
+          serviceDetails,
+          fetchAiAgents: false,
+        }),
+      {
+        initialProps: {
+          serviceDetails: { fullyQualifiedName: 'service-a' } as ServicesType,
+        },
+      }
+    );
+
+    expect(result.current.isIngestionPipelineFirstLoad).toBe(true);
+
+    await act(async () => {
+      pending['service-a']({ data: [{ id: 'a1' }], paging: { total: 1 } });
+    });
+
+    expect(result.current.isIngestionPipelineFirstLoad).toBe(false);
+
+    act(() => {
+      result.current.refreshAgentsList(ServiceAgentSubTabs.METADATA);
+    });
+
+    expect(result.current.isIngestionPipelineLoading).toBe(true);
+    expect(result.current.isIngestionPipelineFirstLoad).toBe(false);
+
+    await act(async () => {
+      pending['service-a']({ data: [{ id: 'a1' }], paging: { total: 1 } });
+    });
+
+    rerender({
+      serviceDetails: { fullyQualifiedName: 'service-b' } as ServicesType,
+    });
+
+    expect(result.current.isIngestionPipelineFirstLoad).toBe(true);
+    expect(result.current.ingestionPipelines).toEqual([{ id: 'a1' }]);
+
+    await act(async () => {
+      pending['service-b']({ data: [{ id: 'b1' }], paging: { total: 1 } });
+    });
+
+    expect(result.current.isIngestionPipelineFirstLoad).toBe(false);
+    expect(result.current.ingestionPipelines).toEqual([{ id: 'b1' }]);
+  });
+
   describe('AutoPilot action', () => {
     it('is enabled once the status is known and no run is in flight', async () => {
       const { result } = renderAgents();
