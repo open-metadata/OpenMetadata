@@ -249,7 +249,7 @@ export const LAYER_ORDER_WARNING_STROKE_WIDTH = 4;
 /**
  * Restyles an edge that goes against the architecture layer order. A failing
  * data quality highlight outranks it.
- * See ADR:2026-12-02-lineage-architecture-layers-are-ordered-fqn-pattern-groups.
+ * See ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag.
  */
 export const withLayerOrderWarning = (
   style: EdgeStyle,

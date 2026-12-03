@@ -11,12 +11,12 @@
  *  limitations under the License.
  */
 import type { CSSProperties } from 'react';
-import type { Edge } from 'reactflow';
+import type { Edge, Node } from 'reactflow';
 import type { ArchitectureLayer } from '../../generated/configuration/lineageSettings';
 
 /**
  * Architecture layers on the lineage canvas.
- * See ADR:2026-12-02-lineage-architecture-layers-are-ordered-fqn-pattern-groups.
+ * See ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag.
  */
 
 export interface MatchedArchitectureLayer {
@@ -43,27 +43,42 @@ export const fqnGlobToRegExp = (pattern: string): RegExp => {
   return new RegExp(`^${source}$`, 'i');
 };
 
+/** The parts of an asset that decide its layer. */
+export interface LayerSubject {
+  fullyQualifiedName?: string;
+  tags?: { tagFQN?: string }[];
+}
+
+export type ArchitectureLayerMatcher = (
+  subject?: LayerSubject
+) => MatchedArchitectureLayer | undefined;
+
 /**
- * Builds a function that returns the layer an FQN belongs to: the first layer,
- * in layer order, with a pattern that matches it. Patterns are compiled once,
- * so the returned function can be called for every node of a large graph.
+ * Builds a function that returns the layer an asset belongs to: the first
+ * layer, in layer order, with a pattern that matches its FQN or a tag the asset
+ * carries. Patterns are compiled once, so the returned function can be called
+ * for every node of a large graph.
  */
 export const createArchitectureLayerMatcher = (
   layers: ArchitectureLayer[] = []
-) => {
+): ArchitectureLayerMatcher => {
   const compiled = layers.map((layer, index) => ({
     layer,
     index,
-    patterns: layer.fqnPatterns.map(fqnGlobToRegExp),
+    patterns: (layer.fqnPatterns ?? []).map(fqnGlobToRegExp),
+    tags: new Set((layer.tags ?? []).map((tag) => tag.toLowerCase())),
   }));
 
-  return (fqn?: string): MatchedArchitectureLayer | undefined => {
-    if (!fqn) {
-      return undefined;
-    }
+  return (subject) => {
+    const fqn = subject?.fullyQualifiedName;
+    const assetTags = (subject?.tags ?? [])
+      .map(({ tagFQN }) => tagFQN?.toLowerCase())
+      .filter((tagFQN): tagFQN is string => Boolean(tagFQN));
 
-    const match = compiled.find(({ patterns }) =>
-      patterns.some((pattern) => pattern.test(fqn))
+    const match = compiled.find(
+      ({ patterns, tags }) =>
+        (fqn !== undefined && patterns.some((pattern) => pattern.test(fqn))) ||
+        assetTags.some((tagFQN) => tags.has(tagFQN))
     );
 
     return match ? { layer: match.layer, index: match.index } : undefined;
@@ -119,13 +134,22 @@ export const getArchitectureLayerColor = ({
   ];
 
 /**
- * Returns the ids of the canvas edges that go against the layer order. Column
+ * Returns the ids of the canvas edges that go against the layer order. An
+ * edge's ends are read from its nodes, which carry the assets' tags; an edge
+ * whose node is not on the canvas falls back to the FQN on the edge. Column
  * edges are skipped: their table edge already carries the issue.
  */
 export const getLayerOrderIssueEdgeIds = (
   edges: Edge[],
-  matchLayer: (fqn?: string) => MatchedArchitectureLayer | undefined
+  nodes: Node[],
+  matchLayer: ArchitectureLayerMatcher
 ): Set<string> => {
+  const assetsByNodeId = new Map<string, LayerSubject | undefined>(
+    nodes.map((node) => [node.id, node.data?.node])
+  );
+  const layerOf = (nodeId: string, fallback?: LayerSubject) =>
+    matchLayer(assetsByNodeId.get(nodeId) ?? fallback);
+
   const issueEdgeIds = new Set<string>();
 
   edges.forEach((edge) => {
@@ -133,12 +157,8 @@ export const getLayerOrderIssueEdgeIds = (
       return;
     }
 
-    const upstream = matchLayer(
-      edge.data?.edge?.fromEntity?.fullyQualifiedName
-    );
-    const downstream = matchLayer(
-      edge.data?.edge?.toEntity?.fullyQualifiedName
-    );
+    const upstream = layerOf(edge.source, edge.data?.edge?.fromEntity);
+    const downstream = layerOf(edge.target, edge.data?.edge?.toEntity);
 
     if (getArchitectureEdgeIssue(upstream?.index, downstream?.index)) {
       issueEdgeIds.add(edge.id);

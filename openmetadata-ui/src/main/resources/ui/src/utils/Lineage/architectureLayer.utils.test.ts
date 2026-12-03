@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Edge } from 'reactflow';
+import { Edge, Node } from 'reactflow';
 import { ArchitectureLayer } from '../../generated/configuration/lineageSettings';
 import {
   ARCHITECTURE_LAYER_DEFAULT_COLORS,
@@ -22,13 +22,24 @@ import {
 } from './architectureLayer.utils';
 
 const LAYERS: ArchitectureLayer[] = [
-  { name: 'bronze', color: '#cd7f32', fqnPatterns: ['*.*.bronze.*'] },
+  {
+    name: 'bronze',
+    color: '#cd7f32',
+    fqnPatterns: ['*.*.bronze.*'],
+    tags: ['dbtTags.layer_raw'],
+  },
   {
     name: 'silver',
     fqnPatterns: ['*.*.silver.*', 'warehouse.analytics.stg_*'],
   },
   { name: 'gold', fqnPatterns: ['*.*.gold.*', '*.analytics.*'] },
+  { name: 'marts', tags: ['dbtTags.layer_mart'] },
 ];
+
+const asset = (fullyQualifiedName?: string, tags: string[] = []) => ({
+  fullyQualifiedName,
+  tags: tags.map((tagFQN) => ({ tagFQN })),
+});
 
 describe('fqnGlobToRegExp', () => {
   it('matches the whole FQN, with * spanning dots', () => {
@@ -61,26 +72,47 @@ describe('createArchitectureLayerMatcher', () => {
   const match = createArchitectureLayerMatcher(LAYERS);
 
   it('returns the layer and its position for a matching FQN', () => {
-    expect(match('warehouse.db.bronze.raw_orders')).toEqual({
+    expect(match(asset('warehouse.db.bronze.raw_orders'))).toEqual({
       layer: LAYERS[0],
       index: 0,
     });
   });
 
   it('matches any of a layer pattern list', () => {
-    expect(match('warehouse.analytics.stg_orders')?.layer.name).toBe('silver');
+    expect(match(asset('warehouse.analytics.stg_orders'))?.layer.name).toBe(
+      'silver'
+    );
   });
 
   it('takes the first layer in order when several match', () => {
     // `warehouse.analytics.stg_orders` also matches gold's `*.analytics.*`.
-    expect(match('warehouse.analytics.stg_orders')?.index).toBe(1);
-    expect(match('warehouse.analytics.orders')?.layer.name).toBe('gold');
+    expect(match(asset('warehouse.analytics.stg_orders'))?.index).toBe(1);
+    expect(match(asset('warehouse.analytics.orders'))?.layer.name).toBe('gold');
   });
 
   it('returns no layer when nothing matches or there is no FQN', () => {
-    expect(match('warehouse.db.raw.orders')).toBeUndefined();
+    expect(match(asset('warehouse.db.raw.orders'))).toBeUndefined();
     expect(match(undefined)).toBeUndefined();
-    expect(createArchitectureLayerMatcher()('svc.db.bronze.t')).toBeUndefined();
+    expect(
+      createArchitectureLayerMatcher()(asset('svc.db.bronze.t'))
+    ).toBeUndefined();
+  });
+
+  it('matches a tag the asset carries, ignoring case', () => {
+    expect(
+      match(asset('svc.db.raw.orders', ['dbtTags.LAYER_MART']))?.layer.name
+    ).toBe('marts');
+  });
+
+  it('takes the first layer in order whether it matched by pattern or tag', () => {
+    // gold matches the FQN, but bronze, which comes first, matches the tag.
+    expect(
+      match(asset('svc.db.gold.orders', ['dbtTags.layer_raw']))?.layer.name
+    ).toBe('bronze');
+  });
+
+  it('matches by tag when the asset has no FQN', () => {
+    expect(match({ tags: [{ tagFQN: 'dbtTags.layer_raw' }] })?.index).toBe(0);
   });
 });
 
@@ -117,6 +149,11 @@ describe('getArchitectureLayerColor', () => {
 
 describe('getLayerOrderIssueEdgeIds', () => {
   const match = createArchitectureLayerMatcher(LAYERS);
+  const node = (id: string, tags: string[] = []): Node => ({
+    id,
+    position: { x: 0, y: 0 },
+    data: { node: asset(id, tags) },
+  });
   const edge = (
     id: string,
     from: string,
@@ -144,9 +181,22 @@ describe('getLayerOrderIssueEdgeIds', () => {
         edge('no-layer', 'w.db.raw.x', 'w.db.gold.c'),
         edge('column', 'w.db.gold.c', 'w.db.bronze.a', true),
       ],
+      [],
       match
     );
 
     expect([...ids]).toEqual(['backward', 'skipped']);
+  });
+
+  it("reads the layer from a node's tags", () => {
+    // `w.db.raw.x` has no layer by name; its node's tag puts it in marts,
+    // the last layer, so the edge to silver goes backward.
+    const ids = getLayerOrderIssueEdgeIds(
+      [edge('tagged', 'w.db.raw.x', 'w.db.silver.b')],
+      [node('w.db.raw.x', ['dbtTags.layer_mart']), node('w.db.silver.b')],
+      match
+    );
+
+    expect([...ids]).toEqual(['tagged']);
   });
 });

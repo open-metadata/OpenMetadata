@@ -279,10 +279,8 @@ const CustomNodeV1 = (props: NodeProps) => {
   // Scene nodes are containers (service, domain, ...), not assets with a layer.
   const architectureLayer = useMemo(
     () =>
-      isArchitectureLayerEnabled && !sceneNode
-        ? matchLayer(fullyQualifiedName)
-        : undefined,
-    [isArchitectureLayerEnabled, sceneNode, matchLayer, fullyQualifiedName]
+      isArchitectureLayerEnabled && !sceneNode ? matchLayer(node) : undefined,
+    [isArchitectureLayerEnabled, sceneNode, matchLayer, node]
   );
 
   const showDqTracing = useMemo(

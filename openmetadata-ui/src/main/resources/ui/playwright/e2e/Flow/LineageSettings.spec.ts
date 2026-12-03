@@ -457,8 +457,8 @@ test.describe.serial(
       ).toBeVisible();
     });
 
-    // ADR:2026-12-02-lineage-architecture-layers-are-ordered-fqn-pattern-groups
-    test('Architecture Layer overlay tags nodes with their configured layer', async ({
+    // ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag
+    test('Architecture Layer overlay tags nodes with their layer by FQN pattern or tag', async ({
       page,
     }) => {
       const { apiContext, afterAction } = await getApiContext(page);
@@ -468,6 +468,42 @@ test.describe.serial(
       const topicFqn = topic.entityResponseData.fullyQualifiedName ?? '';
 
       try {
+        // The topic gets its layer from a tag, as dbt-tagged assets do.
+        await topic.patch({
+          apiContext,
+          patchData: [
+            {
+              op: 'add',
+              path: '/tags',
+              value: [
+                {
+                  tagFQN: 'PII.Sensitive',
+                  source: 'Classification',
+                  labelType: 'Manual',
+                  state: 'Confirmed',
+                },
+              ],
+            },
+          ],
+        });
+        // Lineage nodes come from the search index, which takes the tag a
+        // moment later.
+        await expect
+          .poll(
+            async () =>
+              JSON.stringify(
+                await (
+                  await apiContext.get(
+                    `/api/v1/lineage/getLineage?fqn=${encodeURIComponent(
+                      tableFqn
+                    )}&type=table&upstreamDepth=0&downstreamDepth=1`
+                  )
+                ).json()
+              ).includes('PII.Sensitive'),
+            { timeout: 30_000 }
+          )
+          .toBe(true);
+
         // The table feeds the topic, which sits two layers later: a skipped layer.
         await apiContext.put('/api/v1/system/settings', {
           data: {
@@ -477,7 +513,7 @@ test.describe.serial(
               architectureLayers: [
                 { name: 'bronze', fqnPatterns: [tableFqn] },
                 { name: 'silver', fqnPatterns: ['pw-no-such-asset.*'] },
-                { name: 'gold', fqnPatterns: [topicFqn] },
+                { name: 'gold', tags: ['PII.Sensitive'] },
               ],
             },
           },

@@ -60,16 +60,16 @@ export const CanvasEdgeRenderer: React.FC<CanvasEdgeRendererProps> = ({
   const providerEdges = useLineageStore((s) => s.edges);
   const providerNodes = useLineageStore((s) => s.nodes);
   const edges = edgesOverride ?? providerEdges;
+  const nodes = nodesOverride ?? providerNodes;
   const { isEnabled: isArchitectureLayerEnabled, matchLayer } =
     useArchitectureLayers();
   const layerOrderIssueEdges = useMemo(
     () =>
       isArchitectureLayerEnabled
-        ? getLayerOrderIssueEdgeIds(edges, matchLayer)
+        ? getLayerOrderIssueEdgeIds(edges, nodes, matchLayer)
         : undefined,
-    [edges, isArchitectureLayerEnabled, matchLayer]
+    [edges, nodes, isArchitectureLayerEnabled, matchLayer]
   );
-  const nodes = nodesOverride ?? providerNodes;
   const { getNode } = useReactFlow();
   const flowNodes = useNodes();
   const viewport = useViewport();
