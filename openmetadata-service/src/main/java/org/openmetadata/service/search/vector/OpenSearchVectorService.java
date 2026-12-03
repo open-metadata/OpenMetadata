@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.util.Set;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
@@ -14,6 +15,7 @@ import os.org.opensearch.client.opensearch.OpenSearchClient;
 import os.org.opensearch.client.opensearch.generic.Body;
 import os.org.opensearch.client.opensearch.generic.Requests;
 import os.org.opensearch.client.opensearch.generic.Response;
+import os.org.opensearch.client.transport.httpclient5.ResponseException;
 
 /**
  * The OpenSearch dialect of the vector index: the {@code knn_vector} mapping and the {@code knn}
@@ -28,14 +30,28 @@ public class OpenSearchVectorService extends AbstractVectorIndexService {
   private final OpenSearchClient client;
 
   public OpenSearchVectorService(OpenSearchClient client, EmbeddingClient embeddingClient) {
-    this(client, embeddingClient, VectorSearchMemoryAccess::readableAnchorIds);
+    this(client, embeddingClient, ChunkIndexCleanup.forCluster());
+  }
+
+  /** {@code cleanup} is what the chunk index is checked against, and runs its cleanups. */
+  public OpenSearchVectorService(
+      OpenSearchClient client, EmbeddingClient embeddingClient, ChunkIndexCleanup cleanup) {
+    this(client, embeddingClient, VectorSearchMemoryAccess::readableAnchorIds, cleanup);
   }
 
   OpenSearchVectorService(
       OpenSearchClient client,
       EmbeddingClient embeddingClient,
       Function<VectorSearchParameters, Set<String>> readableAnchors) {
-    super(embeddingClient, readableAnchors);
+    this(client, embeddingClient, readableAnchors, ChunkIndexCleanup.forCluster());
+  }
+
+  private OpenSearchVectorService(
+      OpenSearchClient client,
+      EmbeddingClient embeddingClient,
+      Function<VectorSearchParameters, Set<String>> readableAnchors,
+      ChunkIndexCleanup cleanup) {
+    super(embeddingClient, readableAnchors, Clock.systemUTC(), cleanup);
     this.client = client;
   }
 
@@ -84,6 +100,10 @@ public class OpenSearchVectorService extends AbstractVectorIndexService {
     try (Response response = client.generic().execute(builder.build())) {
       return new RawResponse(
           response.getStatus(), response.getBody().map(this::readBody).orElse(null));
+    } catch (ResponseException failure) {
+      // The client throws every status but 400, 401, 403, 404 and 405 (e.g. 409, 5xx); its message
+      // carries the body, so it is handed back as a response like the Elasticsearch client does.
+      return new RawResponse(failure.status(), failure.getMessage());
     }
   }
 

@@ -3554,12 +3554,13 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             version ->
                 assertMaskedTestCase(
                     JsonUtils.readOrConvertValue(version, TestCase.class), testCase));
-    List<TestCaseResult> results =
-        JsonUtils.convertObjects(
-            readerClient.testCaseResults().get(testCase.getFullyQualifiedName()).getData(),
-            TestCaseResult.class);
-    assertEquals(1, results.size());
-    assertNull(results.getFirst().getResult());
+    ListResponse<TestCaseResult> resultsResponse =
+        readerClient.testCaseResults().get(testCase.getFullyQualifiedName());
+    assertEquals(1, resultsResponse.getData().size());
+    for (TestCaseResult item : resultsResponse.getData()) {
+      assertEquals(testCase.getFullyQualifiedName(), item.getTestCaseFQN());
+      assertNull(item.getResult());
+    }
 
     Awaitility.await("all test case read paths mask PII")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
@@ -3669,18 +3670,17 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                                 .path("_source")
                                 .has("result")),
                     () -> {
-                      List<TestCaseResult> searchedResults =
-                          JsonUtils.convertObjects(
-                              readerClient
-                                  .testCaseResults()
-                                  .searchList(
-                                      new ListParams()
-                                          .addFilter(
-                                              "testCaseFQN", testCase.getFullyQualifiedName()))
-                                  .getData(),
-                              TestCaseResult.class);
-                      assertEquals(1, searchedResults.size());
-                      assertNull(searchedResults.getFirst().getResult());
+                      ListResponse<TestCaseResult> searchedResults =
+                          readerClient
+                              .testCaseResults()
+                              .searchList(
+                                  new ListParams()
+                                      .addFilter("testCaseFQN", testCase.getFullyQualifiedName()));
+                      assertEquals(1, searchedResults.getData().size());
+                      for (TestCaseResult item : searchedResults.getData()) {
+                        assertEquals(testCase.getFullyQualifiedName(), item.getTestCaseFQN());
+                        assertNull(item.getResult());
+                      }
                     },
                     () -> {
                       TestCaseResult latest =
@@ -4700,6 +4700,22 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
               assertFalse(
                   latest.path("testDefinition").path("id").asText().isEmpty(),
                   "the requested `testDefinition` field must be resolved, got: " + response);
+
+              ListResponse<TestCaseResult> sdkLatest =
+                  client
+                      .testCaseResults()
+                      .searchLatest(
+                          new ListParams()
+                              .addFilter("testCaseFQN", testCaseFQN)
+                              .setFields(TEST_CASE_RESULT_FIELDS));
+              assertEquals(1, sdkLatest.getData().size());
+              for (TestCaseResult item : sdkLatest.getData()) {
+                assertEquals(testCaseFQN, item.getTestCaseFQN());
+                assertNotNull(item.getTestCase());
+                assertEquals(testCase.getId(), item.getTestCase().getId());
+                assertNotNull(item.getTestDefinition());
+                assertNotNull(item.getTestDefinition().getId());
+              }
             });
   }
 
@@ -5627,6 +5643,50 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             });
   }
 
+  /** The Explore panel's incidents tab lists a table's latest incidents by origin. */
+  @Test
+  void test_failedResultOpensANewIncidentListedForItsTable(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Table table = createTable(ns);
+    final TestCase testCase =
+        TestCaseBuilder.create(client)
+            .name(ns.prefix("incident_by_origin"))
+            .forTable(table)
+            .testDefinition("tableRowCountToEqual")
+            .parameter("value", "10")
+            .create();
+    client
+        .testCaseResults()
+        .create(
+            testCase.getFullyQualifiedName(),
+            new CreateTestCaseResult()
+                .withTimestamp(System.currentTimeMillis())
+                .withTestCaseStatus(TestCaseStatus.Failed)
+                .withResult("Row count 15 exceeded maximum 10"));
+
+    Awaitility.await("the table's latest incidents list the failure as New")
+        .atMost(90, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    List.of(TestCaseResolutionStatusTypes.New),
+                    latestIncidentTypesOf(client, table, testCase)));
+  }
+
+  private List<TestCaseResolutionStatusTypes> latestIncidentTypesOf(
+      OpenMetadataClient client, Table table, TestCase testCase) {
+    final ListParams params =
+        new ListParams()
+            .withLatest(true)
+            .withLimit(100)
+            .addFilter("originEntityFQN", table.getFullyQualifiedName());
+    return client.testCaseResolutionStatuses().list(params).getData().stream()
+        .filter(status -> testCase.getId().equals(status.getTestCaseReference().getId()))
+        .map(TestCaseResolutionStatus::getTestCaseResolutionStatusType)
+        .toList();
+  }
+
   @Test
   void test_incidentReopensAsNewAfterResolveAndNewFailure(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -5937,15 +5997,14 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         .orElse(null);
   }
 
-  private org.openmetadata.schema.tests.type.TestCaseResolutionStatus latestIncidentStatus(
+  private TestCaseResolutionStatus latestIncidentStatus(
       OpenMetadataClient client, String testCaseFqn) {
     ListParams params =
         new ListParams().withLatest(true).withLimit(10).addFilter("testCaseFQN", testCaseFqn);
-    ListResponse<?> response = client.testCaseResolutionStatuses().searchList(params);
+    ListResponse<TestCaseResolutionStatus> response =
+        client.testCaseResolutionStatuses().searchList(params);
     assertEquals(1, response.getData().size());
-    return JsonUtils.convertValue(
-        response.getData().get(0),
-        org.openmetadata.schema.tests.type.TestCaseResolutionStatus.class);
+    return response.getData().getFirst();
   }
 
   @Test

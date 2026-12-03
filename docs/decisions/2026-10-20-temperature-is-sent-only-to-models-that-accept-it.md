@@ -1,11 +1,11 @@
 # Temperature is sent only to models that accept it, decided by model id
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-20 (initial)
+- **Revisions:** v1 2026-10-20 (initial) · v2 2026-12-02 (broaden `gpt-5.6` to `gpt-5` for the GPT-5 family)
 - **Deciders:** Search / AI platform team
 - **Guard:** `LLMCompletionClientTest.supportsTemperatureFollowsModelId` and the per-client
   request tests in `openmetadata-service/src/test/java/org/openmetadata/service/llm/`
-- **Related:** #35808 (completion clients send temperature to models that reject it)
+- **Related:** #35808 (completion clients send temperature to models that reject it), #36739, #39201
 
 ## Context
 The completion clients in `org.openmetadata.service.llm` always sent `temperature` (0.0 by
@@ -36,3 +36,10 @@ fail. The workaround is to configure an id that names the model: the foundation 
 system inference profile on Bedrock, the underlying model name as `modelId` on Azure. Revisit this if the providers
 expose model capabilities, or if a model starts rejecting `top_p` or another param these clients
 send.
+
+## Amendment — 2026-12-02: broaden `gpt-5.6` to `gpt-5`
+OpenAI rejects custom `temperature` values (such as the client's default `0.0`) for `gpt-5`,
+`gpt-5-mini`, and `gpt-5-nano` as well as later `gpt-5.x` reasoning models when reasoning is
+active. Replacing `gpt-5.6` with `gpt-5` in `SAMPLING_PARAM_REJECTORS` omits `temperature` across
+the `gpt-5` family (`gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5.2`, `openai.gpt-5.6`, etc.) so
+calls succeed without passing an unsupported sampling parameter.

@@ -98,6 +98,7 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
   private static final long AGGREGATE_WINDOW_END_TS = 4_102_444_800_000L;
 
   {
+    supportsLineage = true;
     supportsLifeCycle = true;
     supportsAsyncDelete = true;
     supportsCustomExtension = true;
@@ -716,6 +717,35 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     firstPage.getData().forEach(summary -> actualIds.add(summary.getPipelineId()));
     secondPage.getData().forEach(summary -> actualIds.add(summary.getPipelineId()));
     assertEquals(expectedIds, actualIds);
+  }
+
+  @Test
+  void get_pipelineSummaryLastRunTimeIsExecutionEndNotLogicalDate_200_OK(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final Pipeline pipeline =
+        createEntity(
+            new CreatePipeline()
+                .withName(ns.prefix("pipeline_summary_last_run"))
+                .withService(service.getFullyQualifiedName()));
+    final long endTime = System.currentTimeMillis();
+    final long logicalDate = endTime - Duration.ofDays(30).toMillis();
+    client
+        .pipelines()
+        .addPipelineStatus(
+            pipeline.getFullyQualifiedName(),
+            new PipelineStatus()
+                .withTimestamp(logicalDate)
+                .withEndTime(endTime)
+                .withExecutionStatus(StatusType.Failed));
+
+    final ResultList<PipelineSummary> summaries =
+        listPipelineSummaries(client, service.getName(), pipeline.getName(), 10, null);
+
+    assertEquals(1, summaries.getData().size());
+    final PipelineSummary summary = summaries.getData().getFirst();
+    assertEquals(endTime, summary.getLastRunTime());
+    assertEquals(PipelineSummary.LastRunStatus.FAILED, summary.getLastRunStatus());
   }
 
   @Test
@@ -1529,12 +1559,16 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
         bulkStatuses.get(4).getTimestamp(), putResponse.getPipelineStatus().getTimestamp());
 
     // Verify ALL 5 statuses were persisted as separate rows, not overwritten
-    var statusList =
+    ListResponse<PipelineStatus> statusList =
         client
             .pipelines()
             .listPipelineStatuses(
                 pipeline.getFullyQualifiedName(), baseTime - 1, baseTime + 5 * 3600000);
     assertEquals(5, statusList.getData().size(), "All 5 statuses should be persisted");
+    for (PipelineStatus status : statusList.getData()) {
+      assertNotNull(status.getTimestamp());
+      assertEquals(StatusType.Successful, status.getExecutionStatus());
+    }
 
     Pipeline fetched = client.pipelines().get(pipeline.getId().toString(), "pipelineStatus");
     assertNotNull(fetched.getPipelineStatus());
@@ -1703,7 +1737,16 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
         tooLarge.getResponseBody().contains("must be less than or equal to 1000"),
         tooLarge.getResponseBody());
 
-    assertEquals(12, client.pipelines().listPipelineStatuses(fqn, startTs, endTs).getData().size());
+    ListResponse<PipelineStatus> allStatuses =
+        client.pipelines().listPipelineStatuses(fqn, startTs, endTs);
+    assertEquals(12, allStatuses.getData().size());
+    List<Long> actualTimestamps = new ArrayList<>();
+    for (PipelineStatus status : allStatuses.getData()) {
+      assertEquals(StatusType.Successful, status.getExecutionStatus());
+      actualTimestamps.add(status.getTimestamp());
+    }
+    assertEquals(baseTime + 11000, actualTimestamps.getFirst());
+    assertEquals(baseTime, actualTimestamps.getLast());
   }
 
   /**

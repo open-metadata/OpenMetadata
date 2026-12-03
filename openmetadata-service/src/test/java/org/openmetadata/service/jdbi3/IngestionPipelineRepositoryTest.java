@@ -1220,6 +1220,54 @@ class IngestionPipelineRepositoryTest {
     assertDoesNotThrow(() -> repo.closeStream("test-service.test-pipeline", UUID.randomUUID()));
   }
 
+  /** A write naming its service by id alone must still find the stored pipeline by its FQN. */
+  @Test
+  void aServiceReferencedByIdAloneGivesThePipelineItsStoredFqn() {
+    IngestionPipelineRepository repo = mock(IngestionPipelineRepository.class);
+    doCallRealMethod().when(repo).setFullyQualifiedName(any(IngestionPipeline.class));
+    UUID serviceId = UUID.randomUUID();
+    EntityReference byIdOnly =
+        new EntityReference().withId(serviceId).withType(Entity.DATABASE_SERVICE);
+    EntityReference resolved =
+        new EntityReference()
+            .withId(serviceId)
+            .withType(Entity.DATABASE_SERVICE)
+            .withName("mysql_prod")
+            .withFullyQualifiedName("mysql_prod");
+    IngestionPipeline pipeline = new IngestionPipeline().withName("dbt").withService(byIdOnly);
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity.when(() -> Entity.getEntityReference(byIdOnly, Include.ALL)).thenReturn(resolved);
+
+      repo.setFullyQualifiedName(pipeline);
+    }
+
+    assertEquals("mysql_prod.dbt", pipeline.getFullyQualifiedName());
+    assertEquals(resolved, pipeline.getService());
+  }
+
+  @Test
+  void aServiceReferenceCarryingItsFqnIsNotLookedUp() {
+    IngestionPipelineRepository repo = mock(IngestionPipelineRepository.class);
+    doCallRealMethod().when(repo).setFullyQualifiedName(any(IngestionPipeline.class));
+    IngestionPipeline pipeline =
+        new IngestionPipeline()
+            .withName("dbt")
+            .withService(
+                new EntityReference()
+                    .withId(UUID.randomUUID())
+                    .withType(Entity.DATABASE_SERVICE)
+                    .withFullyQualifiedName("mysql_prod"));
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      repo.setFullyQualifiedName(pipeline);
+
+      entity.verifyNoInteractions();
+    }
+
+    assertEquals("mysql_prod.dbt", pipeline.getFullyQualifiedName());
+  }
+
   private static IngestionPipeline createBasicPipeline() {
     IngestionPipeline pipeline = new IngestionPipeline();
     pipeline.setName("test-pipeline");
