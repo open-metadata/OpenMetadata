@@ -1458,8 +1458,12 @@ class PowerbiSource(DashboardServiceSource):
             # Extract and clean the SQL query
             sql_query = m.group(1).replace('""', '"')
 
+            # SQL that names no database runs in the one the query step selects: `{[Name=...]}[Data], "<sql>"`
+            db_match = re.search(r'\{\[Name\s*=\s*(?:"([^"]+)"|(\w+))[^\]]*\]\}\s*\[Data\],\s*"', source_expression)
+            connection_database = (db_match.group(1) or resolve_parameter(db_match.group(2))) if db_match else None
+
             # Substitute PowerBI parameter concatenation (e.g. `" & P_DB & "`) with the parameter's value;
-            # an unresolved parameter becomes a wildcard, which the lineage lookup cannot match.
+            # an unresolved one becomes a placeholder database, replaced below by the query step's database.
             def _substitute_parameter(param: re.Match) -> str:
                 value = resolve_parameter(param.group(1))
                 return f"{value}{param.group(2)}" if value else "%."
@@ -1549,6 +1553,7 @@ class PowerbiSource(DashboardServiceSource):
                     # Filter out placeholder values (case insensitive)
                     if database and database.upper() == "PLACEHOLDER_DB":
                         database = None
+                    database = database or connection_database
 
                     table = source_table.raw_name
 

@@ -1170,10 +1170,10 @@ class PowerBIUnitTest(TestCase):
         assert result == [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS_WEEKLY"}]
 
     @patch.object(WorkspaceState, "find_dataset", return_value=MOCK_DATASET_WITH_QUERY_PARAMETERS)
-    def test_snowflake_native_query_unknown_parameter_stays_unresolved(self, *_):
+    def test_snowflake_native_query_unknown_parameter_uses_query_step_database(self, *_):
         sql = 'select * from " & P_UNKNOWN & ".REPORTING.ORDERS_WEEKLY'
         result = self.powerbi._parse_snowflake_source(_snowflake_native_query(sql), MOCK_DASHBOARD_DATA_MODEL)
-        self.assertEqual(result, [{"database": None, "schema": "REPORTING", "table": "ORDERS_WEEKLY"}])
+        assert result == [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS_WEEKLY"}]
 
     @pytest.mark.order(12)
     def test_create_dataset_upstream_dataset_column_lineage(self):
@@ -2199,12 +2199,13 @@ class PowerBIUnitTest(TestCase):
             "shared Invoices = // replaced the old source\n"
             f'// let Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES_OLD", null)\n'
             f'let\n  Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES", null)\nin\n  Source;\r\n'
+            f'shared Refunds = let\n  Source = {source}"SELECT * FROM REPORTING.REFUNDS", null)\nin\n  Source;\r\n'
             'shared Users = let\n  Source = Sql.Database("dwsql", "dw", [Query="SELECT a FROM dbo.Users '
             "WHERE u LIKE '% //%'\"])\nin\n  Source;\r\n"
             'shared P_DB_Schema = "SALES_DB.REPORTING" meta [IsParameterQuery = true, Type = type text];\r\n'
             'shared P_DB = "SALES_DB" meta [IsParameterQuery = true, Type = type text];\r\n'
         )
-        entities = ["Orders", "Customers", "Invoices", "Users"]
+        entities = ["Orders", "Customers", "Invoices", "Refunds", "Users"]
         export = DataflowExportResponse(
             name="TestDataflow",
             entities=[],
@@ -2220,6 +2221,7 @@ class PowerBIUnitTest(TestCase):
             "Orders": [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS"}],
             "Customers": [{"database": "SALES_DB", "schema": "REPORTING", "table": "CUSTOMERS"}],
             "Invoices": [{"database": "SALES_DB", "schema": "REPORTING", "table": "INVOICES"}],
+            "Refunds": [{"database": "SALES_DB", "schema": "REPORTING", "table": "REFUNDS"}],
             "Users": [{"database": "dw", "schema": "dbo", "table": "Users"}],
         }
 
