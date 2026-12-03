@@ -40,13 +40,11 @@ Secrets: role and usage
   so every scheduled run reads the latest config.
 - One-off runs (on-demand ingestion runs, automation workflows, applications): one Secret per run, named after its
   Job or OMJob, with key `config`, holding that run's config (with its overrides). The run owns it through an
-  `ownerReference`, so Kubernetes deletes it with the run (a Job after its TTL; an OMJob when killed or when its
-  pipeline is deleted). No pod of the run is created before its Secret exists: a Job is created suspended, then its
-  Secret, then the Job is resumed; an OMJob, which has no suspend field, gets its Secret first, unowned, and the
-  Secret's owner is patched in once the OMJob exists. If a step fails, what was created is deleted and the trigger
-  fails. Killing a Job orphans its dependents,
-  so the kill deletes the run's Secret itself unless a pod of the Job is still Pending; deleting the pipeline deletes
-  every Secret labelled with it.
+  `ownerReference`, so Kubernetes deletes it with the run (a Job after its TTL or when killed; an OMJob when killed
+  or when its pipeline is deleted). No pod of the run is created before its Secret exists: a Job is created
+  suspended, then its Secret, then the Job is resumed; an OMJob, which has no suspend field, gets its Secret first,
+  unowned, and the Secret's owner is patched in once the OMJob exists. If a step fails, what was created is deleted
+  and the trigger fails. Deleting the pipeline deletes every Secret labelled with it.
 - OMJob/CronOMJob: the operator copies the env var, `secretKeyRef` included, into the pod spec; the kubelet resolves it
   when the pod starts.
 - Upgrading: `deploy-pipelines` after `migrate` rewrites each pipeline's Secret and CronJob/CronOMJob and deletes its
@@ -144,7 +142,7 @@ Logs, Status, and Control
   - CronJob path: updates `spec.suspend`.
   - CronOMJob path: updates `spec.suspend` via custom object.
 - Kill ingestion:
-  - CronJob path: deletes active Jobs (orphaning pods).
+  - CronJob path: deletes active Jobs with Background propagation, so their pods and run Secrets go with them.
   - OMJob path: deletes OMJob custom resources (operator cleans pods).
 - Queue status: uses Kubernetes Jobs to detect queued runs (not OMJob CRs).
 

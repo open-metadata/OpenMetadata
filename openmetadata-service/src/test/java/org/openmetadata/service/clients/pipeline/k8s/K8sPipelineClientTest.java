@@ -951,9 +951,6 @@ class K8sPipelineClientTest {
     when(batchApi.deleteNamespacedJob(any(), eq(NAMESPACE))).thenReturn(deleteJobRequest);
     when(deleteJobRequest.propagationPolicy(any())).thenReturn(deleteJobRequest);
     when(deleteJobRequest.execute()).thenReturn(new V1Status());
-    when(coreApi.deleteNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(deleteSecretRequest);
-    when(deleteSecretRequest.execute()).thenReturn(new V1Status());
-    stubPodListFetchOnly(podPhasesJson("Running"));
 
     PipelineServiceClientResponse response = client.killIngestion(pipeline);
 
@@ -961,31 +958,8 @@ class K8sPipelineClientTest {
     assertTrue(response.getReason().contains("1"));
     verify(batchApi).deleteNamespacedJob(eq("om-job-test-pipeline-abc123"), eq(NAMESPACE));
     verify(deleteJobRequest).propagationPolicy("Background");
-    // Orphaning the Job drops its run Secret's owner, so the kill deletes the Secret itself
-    verify(coreApi).deleteNamespacedSecret(eq("om-job-test-pipeline-abc123"), eq(NAMESPACE));
-  }
-
-  /** A pod of the killed Job that has not started yet still needs the Secret to start. */
-  @Test
-  void testKillIngestionKeepsTheRunSecretWhileAPodIsPending() throws Exception {
-    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
-    V1Job activeJob =
-        new V1Job()
-            .metadata(new V1ObjectMeta().name("om-job-test-pipeline-abc123"))
-            .status(new V1JobStatus().active(1));
-    stubPipelineJobs(List.of(activeJob));
-    when(batchApi.deleteNamespacedJob(any(), eq(NAMESPACE))).thenReturn(deleteJobRequest);
-    when(deleteJobRequest.propagationPolicy(any())).thenReturn(deleteJobRequest);
-    when(deleteJobRequest.execute()).thenReturn(new V1Status());
-    stubPodListFetchOnly(podPhasesJson("Pending"));
-
-    PipelineServiceClientResponse response = client.killIngestion(pipeline);
-
-    assertEquals(200, response.getCode());
-    verify(batchApi).deleteNamespacedJob(eq("om-job-test-pipeline-abc123"), eq(NAMESPACE));
+    // The garbage collector deletes the run's pod and Secret with the Job
     verify(coreApi, never()).deleteNamespacedSecret(any(), any());
-    assertRawListRequest(
-        "/api/v1/namespaces/" + NAMESPACE + "/pods", "job-name=om-job-test-pipeline-abc123");
   }
 
   /** The raw list asked for full JSON objects at the path and selector given. */
@@ -996,26 +970,6 @@ class K8sPipelineClientTest {
     assertEquals(path, request.url().encodedPath());
     assertEquals(labelSelector, request.url().queryParameter("labelSelector"));
     assertEquals("application/json", request.header("Accept"));
-  }
-
-  /** A pod list that cannot be read might hide a Pending pod, so the Secret stays. */
-  @Test
-  void testKillIngestionKeepsTheRunSecretWhenItsPodsCannotBeRead() throws Exception {
-    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
-    V1Job activeJob =
-        new V1Job()
-            .metadata(new V1ObjectMeta().name("om-job-test-pipeline-abc123"))
-            .status(new V1JobStatus().active(1));
-    stubPipelineJobs(List.of(activeJob));
-    when(batchApi.deleteNamespacedJob(any(), eq(NAMESPACE))).thenReturn(deleteJobRequest);
-    when(deleteJobRequest.propagationPolicy(any())).thenReturn(deleteJobRequest);
-    when(deleteJobRequest.execute()).thenReturn(new V1Status());
-    stubRawListFailure();
-
-    PipelineServiceClientResponse response = client.killIngestion(pipeline);
-
-    assertEquals(200, response.getCode());
-    verify(coreApi, never()).deleteNamespacedSecret(any(), any());
   }
 
   /**
@@ -1069,17 +1023,6 @@ class K8sPipelineClientTest {
     for (ObjectNode item : items) {
       array.add(item);
     }
-    return root.toString();
-  }
-
-  private static String podPhasesJson(String... phases) {
-    ObjectMapper mapper = new ObjectMapper();
-    ArrayNode items = mapper.createArrayNode();
-    for (String phase : phases) {
-      items.addObject().putObject("status").put("phase", phase);
-    }
-    ObjectNode root = mapper.createObjectNode();
-    root.set("items", items);
     return root.toString();
   }
 
@@ -2822,12 +2765,6 @@ class K8sPipelineClientTest {
             eq("om-cronomjob-test-pipeline")))
         .thenReturn(deleteCustomObjectRequest);
     when(deleteCustomObjectRequest.execute()).thenThrow(new ApiException(404, "Not found"));
-  }
-
-  private void stubPipelineJobs(List<V1Job> jobs) throws ApiException {
-    when(batchApi.listNamespacedJob(eq(NAMESPACE))).thenReturn(listJobRequest);
-    when(listJobRequest.labelSelector(any())).thenReturn(listJobRequest);
-    when(listJobRequest.execute()).thenReturn(new V1JobList().items(jobs));
   }
 
   private void stubRunSecrets(List<V1Secret> secrets) throws ApiException {

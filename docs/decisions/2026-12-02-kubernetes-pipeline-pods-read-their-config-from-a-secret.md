@@ -37,8 +37,8 @@ separately from the server.
 - Scheduled runs read the per-pipeline Secret `om-secret-<pipeline>`, rewritten on each deploy.
 - A one-off run gets its own Secret, named after its Job or OMJob and holding that run's config,
   with an `ownerReference` to the run, so Kubernetes deletes the Secret with the run: a Job after
-  its `ttlSecondsAfterFinished`, an OMJob when it is killed or its pipeline is deleted (the
-  operator's TTL removes only its pods).
+  its `ttlSecondsAfterFinished` or when it is killed, an OMJob when it is killed or its pipeline is
+  deleted (the operator's TTL removes only its pods).
 - No pod of a one-off run is created before its Secret exists. A pod that starts without it fails
   with `CreateContainerConfigError` and the kubelet retries it only on its next sync, so the run
   would start seconds late.
@@ -53,9 +53,7 @@ separately from the server.
     delete also failed carries the pipeline's labels, so deleting the pipeline removes it.
 - The config itself is unchanged, so the ingestion image needs no change and any
   image version works with this server.
-- Killing a run orphans its Job, which also drops the Secret's owner reference, so the kill deletes
-  the run's Secret itself, unless a pod of the Job is still Pending and so still needs it. Deleting
-  a pipeline also deletes every Secret labelled with it.
+- Deleting a pipeline also deletes every Secret labelled with it.
 - A deploy deletes the `om-config-<pipeline>` ConfigMap left by earlier releases, after the Secret
   and the CronJob or CronOMJob are written, unless a Job or OMJob of the pipeline is unfinished: a
   run an earlier release started reads that ConfigMap each time one of its pods starts (a retry, an

@@ -192,8 +192,6 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private static final String PODS_PATH = "/api/v1/namespaces/%s/pods";
   private static final String JOBS_PATH = "/apis/batch/v1/namespaces/%s/jobs";
   private static final String CONFIG_MAP_KEY_REF = "configMapKeyRef";
-  private static final String JOB_NAME_LABEL = "job-name";
-  private static final String POD_PHASE_PENDING = "Pending";
 
   // Default values
   private static final String DEFAULT_CRON_SCHEDULE = "0 0 * * *";
@@ -915,15 +913,15 @@ public class K8sPipelineClient extends PipelineServiceClient {
           if (isJobActive(job)) {
             String jobName = job.getMetadata().getName();
 
-            // Background deletes the run's pod with the Job. An orphaned pod keeps running with
-            // no owner, so neither the Job TTL nor the garbage collector would ever remove it.
+            // Background deletes the run's pod and config Secret with the Job. An orphaned pod
+            // keeps running with no owner, so neither the Job TTL nor the garbage collector would
+            // ever remove it.
             executeWithRetry(
                 () ->
                     batchApi
                         .deleteNamespacedJob(jobName, k8sConfig.getNamespace())
                         .propagationPolicy(PROPAGATION_POLICY_BACKGROUND)
                         .execute());
-            deleteKilledRunSecret(jobName);
             killedCount++;
             LOG.info("Killed job: {} [correlationId={}]", jobName, correlationId);
           }
@@ -2627,44 +2625,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
   }
 
   /**
-   * Killing orphans the Job's dependents, which drops the run Secret's owner reference, so it
-   * would outlive the Job. A started container already read its config, but a pod still Pending
-   * would never start without it, so the Secret is then kept. A Secret left here is deleted with
-   * the pipeline.
+   * The Secrets of the pipeline's one-off runs that outlived them, such as one left unowned when a
+   * run failed to start and its cleanup failed too.
    */
-  private void deleteKilledRunSecret(String jobName) {
-    try {
-      if (hasPendingPod(jobName)) {
-        LOG.info("Keeping Secret of killed run {}: a pod of it has not started", jobName);
-      } else {
-        deleteSecretIfExists(jobName);
-      }
-    } catch (ApiException e) {
-      LOG.warn("Could not delete Secret of killed run {}: {}", jobName, parseK8sErrorMessage(e));
-    }
-  }
-
-  /** Read raw, so fields the bundled client cannot parse do not matter; unreadable counts as yes. */
-  private boolean hasPendingPod(String jobName) {
-    boolean pending = true;
-    try {
-      JsonNode pods =
-          POD_SUMMARY_MAPPER
-              .readTree(
-                  fetchPodMetadataRaw(
-                      LABEL_SELECTOR_PARAM, JOB_NAME_LABEL + "=" + jobName, JSON_ACCEPT))
-              .path("items");
-      pending = false;
-      for (JsonNode pod : pods) {
-        pending = pending || POD_PHASE_PENDING.equals(pod.path("status").path("phase").asText());
-      }
-    } catch (IOException e) {
-      LOG.warn("Could not read the pods of killed run {}: {}", jobName, e.getMessage());
-    }
-    return pending;
-  }
-
-  /** The Secrets of the pipeline's one-off runs that outlived them, such as killed runs. */
   private void deleteRunSecretsForPipeline(String pipelineName) throws ApiException {
     V1SecretList secrets =
         coreApi
