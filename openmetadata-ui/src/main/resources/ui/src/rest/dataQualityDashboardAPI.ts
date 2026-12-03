@@ -296,6 +296,7 @@ export const fetchTestCaseStatusMetricsByDays = (
 };
 
 // Upper bound on distinct entities (the table plus its columns) in one suite summary.
+// Matches the backend's EntityBuilderConstant.MAX_AGGREGATE_SIZE.
 export const TEST_CASE_SUMMARY_ENTITY_BUCKET_SIZE = 10000;
 // Bucket key for tests that have never produced a result.
 export const TEST_CASE_SUMMARY_NO_RESULT_KEY = 'notrun';
