@@ -21,6 +21,7 @@ local composite action or reusable workflow. Writers stay on push / schedule
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import shlex
@@ -589,17 +590,26 @@ def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests
         for s in build_steps
     )
 
+    # Lanes run offline from the bundle the build job verified, so they restore no Maven cache
+    # (ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle).
     reusable_steps = load(WORKFLOWS / "reusable-java-integration-lanes.yml")["jobs"][
         "integration-test-lanes"
     ]["steps"]
-    assert any(
-        s.get("uses") == "./.github/actions/hydrate-maven-cache" for s in reusable_steps
-    )
     assert not any(
-        s.get("uses", "").startswith("actions/cache@")
-        and (s.get("with") or {}).get("path") == "~/.m2"
+        s.get("uses") == "./.github/actions/hydrate-maven-cache"
+        or s.get("uses", "").startswith(("actions/cache@", "actions/cache/restore@"))
         for s in reusable_steps
     )
+    [lane_run] = [s for s in reusable_steps if s.get("id") == "integration-tests"]
+    assert "mvn --offline" in lane_run["run"]
+    assert ".github/maven/ci-settings.xml" in lane_run["run"]
+    [restore] = [s for s in reusable_steps if s.get("name") == "Restore Integration Test Runtime"]
+    assert 'rm -rf "$HOME/.m2/repository"' in restore["run"]
+    assert "maven-repository.tar.gz" in restore["run"]
+
+    build_script = "\n".join(s.get("run", "") for s in build_steps)
+    assert "maven-repository.tar.gz" in build_script
+    assert "--offline" in build_script, "the build job must prove the bundle runs offline"
 
     rollup_needs = jobs["backend-checks-status"]["needs"]
     assert "integration-test-build" in rollup_needs
@@ -622,6 +632,25 @@ def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests
             in job["if"]
         )
         assert job["with"]["artifact_name"] == "java-it-build-${{ github.run_id }}"
+
+
+@pytest.mark.parametrize("workflow", ["ci-merge-queue.yml", "ci-nightly.yml"])
+def test_it_build_checks_offline_every_lane_the_workflow_runs(workflow: str) -> None:
+    """A lane the build job did not check offline could fail on a missing artifact."""
+    jobs = load(WORKFLOWS / workflow)["jobs"]
+    [build] = [
+        step
+        for step in jobs["integration-test-build"]["steps"]
+        if step.get("uses") == "./.github/actions/java-integration-build"
+    ]
+    checked = {(pair["profile"], pair["lane"]) for pair in json.loads(build["with"]["lanes"])}
+    run = {
+        (job["with"]["maven_profile"], lane)
+        for job in jobs.values()
+        if job.get("uses") == "./.github/workflows/reusable-java-integration-lanes.yml"
+        for lane in json.loads(job["with"]["lanes_json"])
+    }
+    assert checked == run
 
 
 # ---------------------------------------------------------------------------

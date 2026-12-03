@@ -79,9 +79,8 @@ jobs:
       - name: Check Docker storage after freeing disk space
         if: ${{ steps.docker-storage.outcome == 'failure' }}
         run: bash .github/scripts/configure_docker_storage.sh
-      - name: Hydrate Maven dependencies
-        uses: ./.github/actions/hydrate-maven-cache
-
+      # No Maven cache: the bundle holds the complete Maven repository this lane needs, and the
+      # lane runs offline (ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle).
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
@@ -99,7 +98,7 @@ jobs:
           bundle="$RUNNER_TEMP/java-it-build"
           (
             cd "$bundle"
-            sha256sum --check reactor-repository.sha256
+            sha256sum --check maven-repository.sha256
           )
 
           project_version="$(<"$bundle/project-version.txt")"
@@ -113,14 +112,12 @@ jobs:
             exit 1
           fi
 
-          project_repository="$HOME/.m2/repository/org/open-metadata"
-          if [[ -d "$project_repository" ]]; then
-            find "$project_repository" -mindepth 2 -maxdepth 2 -type d \
-              -name "$project_version" -prune -exec rm -rf -- {} +
-          fi
+          # The bundle is the whole repository; start from nothing so the lane uses only it.
+          rm -rf "$HOME/.m2/repository"
           mkdir -p "$HOME/.m2/repository"
-          tar -C "$HOME/.m2/repository" -xzf "$bundle/reactor-repository.tar.gz"
+          tar -C "$HOME/.m2/repository" -xzf "$bundle/maven-repository.tar.gz"
 
+          project_repository="$HOME/.m2/repository/org/open-metadata"
           test -s "$project_repository/platform/$project_version/platform-$project_version.pom"
           test -s "$project_repository/openmetadata-service/$project_version/openmetadata-service-$project_version.jar"
 
@@ -150,7 +147,8 @@ jobs:
           maven_log="$diagnostics/maven.log"
           set +e
           timeout --signal=TERM --kill-after=60s 65m \
-            mvn --no-snapshot-updates verify -pl :openmetadata-integration-tests "-P${IT_MAVEN_PROFILE}" \
+            mvn --offline --no-snapshot-updates -s "$GITHUB_WORKSPACE/.github/maven/ci-settings.xml" \
+              verify -pl :openmetadata-integration-tests "-P${IT_MAVEN_PROFILE}" \
               -DintegrationTests.lane="${IT_LANE}" \
               -DintegrationTests.parallelStrategy=fixed \
               -DintegrationTests.parallelism="${IT_PARALLELISM}" \

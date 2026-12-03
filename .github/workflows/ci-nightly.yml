@@ -239,6 +239,23 @@ jobs:
           persist-credentials: false
       - name: Build the Java integration test runtime
         uses: ./.github/actions/java-integration-build
+        with:
+          # Every profile and lane the it-* jobs below run; a test keeps the two in step.
+          lanes: >-
+            [{"profile": "mysql-elasticsearch", "lane": "parallel"},
+            {"profile": "mysql-elasticsearch", "lane": "global-state"},
+            {"profile": "mysql-elasticsearch", "lane": "multi-node"},
+            {"profile": "mysql-elasticsearch", "lane": "retry-queue"},
+            {"profile": "mysql-elasticsearch", "lane": "rdf"},
+            {"profile": "postgres-opensearch", "lane": "parallel"},
+            {"profile": "postgres-opensearch", "lane": "global-state"},
+            {"profile": "postgres-opensearch", "lane": "multi-node"},
+            {"profile": "postgres-opensearch", "lane": "retry-queue"},
+            {"profile": "postgres-opensearch", "lane": "rdf"},
+            {"profile": "cache-tests", "lane": "parallel"},
+            {"profile": "cache-tests", "lane": "global-state"},
+            {"profile": "cache-tests", "lane": "multi-node"},
+            {"profile": "cache-tests", "lane": "retry-queue"}]
 
   it-mysql-elasticsearch:
     needs: integration-test-build
