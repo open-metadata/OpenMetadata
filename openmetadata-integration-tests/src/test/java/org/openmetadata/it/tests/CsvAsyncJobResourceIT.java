@@ -25,6 +25,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -40,6 +41,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Metric;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.csv.CsvExportPayload;
 import org.openmetadata.service.csv.CsvExportSpool;
 
@@ -60,6 +62,16 @@ public class CsvAsyncJobResourceIT {
   private static final Duration JOB_TIMEOUT = Duration.ofMinutes(2);
   private static final long TOKEN_TTL_SECONDS = 3600;
 
+  // Export results are capped per user (CsvAsyncJobManager.RETAINED_EXPORTS_PER_USER), and other
+  // suites export as admin while these tests run. A result exported as the shared admin can be
+  // released before the test downloads it, so each test exports as an admin of its own.
+  private String callerToken;
+
+  @BeforeEach
+  void createExportCaller(TestNamespace ns) {
+    callerToken = userToken(createUser(ns, "csvjob_caller_", true));
+  }
+
   @Test
   void test_exportJobLifecycle_listOmitsResult_resultDownloads(TestNamespace ns) throws Exception {
     Metric metric = createMetric(ns, "exportable");
@@ -69,7 +81,7 @@ public class CsvAsyncJobResourceIT {
             "GET",
             "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/exportAsync",
             null,
-            adminToken());
+            callerToken);
 
     JsonNode completedJob = awaitJobStatus(jobId, "COMPLETED");
     assertEquals("EXPORT", completedJob.path("operation").asText());
@@ -82,7 +94,7 @@ public class CsvAsyncJobResourceIT {
         "The jobs list must not carry export payloads; downloads go through /result");
 
     HttpResponse<String> result =
-        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken());
+        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, callerToken);
     assertEquals(200, result.statusCode());
     assertTrue(
         result.headers().firstValue("Content-Type").orElse("").contains("text/csv"),
@@ -102,11 +114,11 @@ public class CsvAsyncJobResourceIT {
             "PUT",
             "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/importAsync?dryRun=true",
             csv,
-            adminToken());
+            callerToken);
     awaitJobStatus(jobId, "COMPLETED");
 
     HttpResponse<String> result =
-        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken());
+        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, callerToken);
     assertEquals(
         400,
         result.statusCode(),
@@ -123,7 +135,7 @@ public class CsvAsyncJobResourceIT {
             "PUT",
             "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/importAsync?dryRun=true",
             csv,
-            adminToken());
+            callerToken);
     awaitJobStatus(jobId, "COMPLETED");
 
     // The completion frame is thin and the jobs list omits the result, so it never travels
@@ -135,7 +147,7 @@ public class CsvAsyncJobResourceIT {
         "The jobs list must not carry the import result; it is fetched via /import-result");
 
     HttpResponse<String> result =
-        request("GET", "/v1/csvAsyncJobs/" + jobId + "/import-result", null, adminToken());
+        request("GET", "/v1/csvAsyncJobs/" + jobId + "/import-result", null, callerToken);
     assertEquals(200, result.statusCode(), result.body());
     JsonNode importResult = MAPPER.readTree(result.body());
     assertTrue(
@@ -151,11 +163,11 @@ public class CsvAsyncJobResourceIT {
             "GET",
             "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/exportAsync",
             null,
-            adminToken());
+            callerToken);
     awaitJobStatus(jobId, "COMPLETED");
 
     HttpResponse<String> result =
-        request("GET", "/v1/csvAsyncJobs/" + jobId + "/import-result", null, adminToken());
+        request("GET", "/v1/csvAsyncJobs/" + jobId + "/import-result", null, callerToken);
     assertEquals(400, result.statusCode(), "Export jobs have no import result: " + result.body());
   }
 
@@ -182,23 +194,11 @@ public class CsvAsyncJobResourceIT {
             "GET",
             "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/exportAsync",
             null,
-            adminToken());
+            callerToken);
     awaitJobStatus(jobId, "COMPLETED");
 
-    // The username must equal the email local part: the JWT filter resolves the
-    // principal from the email claim by its prefix.
-    String otherUserName = ("csvjob_other_" + ns.shortPrefix()).toLowerCase();
-    String otherUserEmail = otherUserName + "@test.openmetadata.org";
-    SdkClients.adminClient()
-        .users()
-        .create(
-            new CreateUser()
-                .withName(otherUserName)
-                .withEmail(otherUserEmail)
-                .withDescription("CSV async job access-control test user"));
-    String otherUserToken =
-        JwtAuthProvider.tokenFor(
-            otherUserName, otherUserEmail, new String[] {"DataConsumer"}, TOKEN_TTL_SECONDS);
+    String otherUserName = createUser(ns, "csvjob_other_", false);
+    String otherUserToken = userToken(otherUserName, "DataConsumer");
 
     HttpResponse<String> otherUserJob =
         request("GET", "/v1/csvAsyncJobs/" + jobId, null, otherUserToken);
@@ -227,13 +227,13 @@ public class CsvAsyncJobResourceIT {
             "GET",
             "/v1/search/export/async?index=metric_search_index&q=*&size=5",
             null,
-            adminToken());
+            callerToken);
 
     JsonNode completedJob = awaitJobStatus(jobId, "COMPLETED");
     assertEquals("EXPORT", completedJob.path("operation").asText());
 
     HttpResponse<String> result =
-        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken());
+        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, callerToken);
     assertEquals(200, result.statusCode());
     assertTrue(
         result.body().startsWith("Entity Type,"),
@@ -276,7 +276,7 @@ public class CsvAsyncJobResourceIT {
             "GET",
             "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/exportAsync",
             null,
-            adminToken());
+            callerToken);
 
     JsonNode completedJob = awaitJobStatus(jobId, "COMPLETED");
 
@@ -284,7 +284,7 @@ public class CsvAsyncJobResourceIT {
         completedJob.path("result").isNull() || completedJob.path("result").isMissingNode(),
         "Job status must omit the export payload; downloads go through /result");
     HttpResponse<String> result =
-        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken());
+        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, callerToken);
     assertEquals(200, result.statusCode(), "The payload must still be downloadable");
     assertTrue(result.body().contains(metric.getName()));
   }
@@ -298,13 +298,13 @@ public class CsvAsyncJobResourceIT {
             "GET",
             "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/exportAsync",
             null,
-            adminToken());
+            callerToken);
     awaitJobStatus(jobId, "COMPLETED");
 
     HttpResponse<String> first =
-        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken());
+        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, callerToken);
     HttpResponse<String> second =
-        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken());
+        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, callerToken);
 
     assertEquals(200, first.statusCode());
     assertEquals(200, second.statusCode(), "A second download must not 404");
@@ -328,7 +328,7 @@ public class CsvAsyncJobResourceIT {
             "GET",
             "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/exportAsync",
             null,
-            adminToken());
+            callerToken);
     awaitJobStatus(jobId, "COMPLETED");
 
     assertFalse(
@@ -350,7 +350,7 @@ public class CsvAsyncJobResourceIT {
         "The job row must hold the compressed payload, not a pointer to local storage");
 
     HttpResponse<String> result =
-        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken());
+        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, callerToken);
     assertEquals(200, result.statusCode());
     assertTrue(result.body().contains(metric.getName()));
   }
@@ -371,7 +371,7 @@ public class CsvAsyncJobResourceIT {
             "GET",
             "/v1/audit/logs/export?startTs=" + startTs + "&endTs=" + endTs + "&limit=10",
             null,
-            adminToken());
+            callerToken);
 
     assertTrue(
         jobId.chars().allMatch(Character::isDigit),
@@ -385,7 +385,7 @@ public class CsvAsyncJobResourceIT {
         .until(() -> "COMPLETED".equals(auditExportStatus(jobId)));
 
     HttpResponse<String> result =
-        request("GET", "/v1/audit/logs/export/" + jobId + "/result", null, adminToken());
+        request("GET", "/v1/audit/logs/export/" + jobId + "/result", null, callerToken);
     assertEquals(200, result.statusCode());
     assertTrue(
         result.body().trim().startsWith("["),
@@ -394,7 +394,7 @@ public class CsvAsyncJobResourceIT {
 
   private String auditExportStatus(String jobId) throws Exception {
     HttpResponse<String> response =
-        request("GET", "/v1/audit/logs/export/" + jobId, null, adminToken());
+        request("GET", "/v1/audit/logs/export/" + jobId, null, callerToken);
     assertEquals(200, response.statusCode(), "Audit job status failed: " + response.body());
     return MAPPER.readTree(response.body()).path("status").asText();
   }
@@ -415,7 +415,7 @@ public class CsvAsyncJobResourceIT {
                 + metric.getFullyQualifiedName()
                 + "&entityType=metric&upstreamDepth=1&downstreamDepth=1",
             null,
-            adminToken());
+            callerToken);
 
     assertTrue(
         jobId.chars().allMatch(Character::isDigit),
@@ -425,7 +425,7 @@ public class CsvAsyncJobResourceIT {
     assertEquals("lineage", completedJob.path("entityType").asText());
 
     HttpResponse<String> result =
-        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken());
+        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, callerToken);
     assertEquals(200, result.statusCode(), "Lineage export result must download: " + result.body());
   }
 
@@ -443,10 +443,10 @@ public class CsvAsyncJobResourceIT {
             "GET",
             "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/exportAsync",
             null,
-            adminToken());
+            callerToken);
     awaitJobStatus(jobId, "COMPLETED");
     HttpResponse<String> result =
-        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken());
+        request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, callerToken);
     assertEquals(200, result.statusCode());
     return result.body();
   }
@@ -461,8 +461,10 @@ public class CsvAsyncJobResourceIT {
   }
 
   private JsonNode findJobInList(String jobId) throws IOException, InterruptedException {
+    HttpResponse<String> listing = request("GET", "/v1/csvAsyncJobs?limit=50", null, callerToken);
+    assertEquals(200, listing.statusCode(), "Job listing failed: " + listing.body());
     JsonNode match = null;
-    for (JsonNode job : CLIENT.listJobs()) {
+    for (JsonNode job : MAPPER.readTree(listing.body())) {
       if (jobId.equals(job.path("jobId").asText())) {
         match = job;
       }
@@ -477,6 +479,33 @@ public class CsvAsyncJobResourceIT {
 
   private String adminToken() {
     return SdkClients.getAdminToken();
+  }
+
+  /**
+   * Creates a user named after the local part of its email: the JWT filter resolves the principal
+   * from the email claim by that prefix.
+   */
+  private String createUser(TestNamespace ns, String namePrefix, boolean isAdmin) {
+    String userName = namePrefix + ns.uniqueShortId();
+    ns.trackRoot(
+        Entity.USER,
+        SdkClients.adminClient()
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(userName)
+                    .withEmail(emailOf(userName))
+                    .withIsAdmin(isAdmin)
+                    .withDescription("CSV async job integration test user")));
+    return userName;
+  }
+
+  private String userToken(String userName, String... roles) {
+    return JwtAuthProvider.tokenFor(userName, emailOf(userName), roles, TOKEN_TTL_SECONDS);
+  }
+
+  private String emailOf(String userName) {
+    return userName + "@test.openmetadata.org";
   }
 
   private String firstLine(String body) {
