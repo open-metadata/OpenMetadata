@@ -105,6 +105,7 @@ from metadata.ingestion.ometa.utils import (
     model_str,
     quote,
 )
+from metadata.utils.auto_classification_logging import AutoClassificationStage, stage
 from metadata.utils.logger import ometa_logger
 from metadata.utils.secrets.secrets_manager_factory import SecretsManagerFactory
 from metadata.utils.ssl_registry import get_verify_ssl_fn
@@ -680,11 +681,12 @@ class OpenMetadata(
         url_before = f"&before={before}" if before else ""
         url_fields = f"&fields={','.join(fields)}" if fields else ""
         url_include = f"&include={include}" if include else ""
-        resp = self.client.get(
-            path=f"{suffix}{url_limit}{url_after}{url_before}{url_fields}{url_include}",
-            data=params,
-            retry_safe_get=retry_safe_get,
-        )
+        with stage(AutoClassificationStage.CATALOG_LIST):
+            resp = self.client.get(
+                path=f"{suffix}{url_limit}{url_after}{url_before}{url_fields}{url_include}",
+                data=params,
+                retry_safe_get=retry_safe_get,
+            )
 
         if self._use_raw_data:
             return resp

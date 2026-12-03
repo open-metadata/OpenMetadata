@@ -25,6 +25,7 @@ from metadata.ingestion.api.steps import Processor
 from metadata.pii.constants import PII
 from metadata.pii.processor_factory import create_pii_processor
 from metadata.sampler.processor import SamplerProcessor
+from metadata.utils.auto_classification_logging import AutoClassificationStage, auto_classification_logging, stage
 from metadata.utils.logger import profiler_logger
 from metadata.workflow.profiler import ProfilerWorkflow
 
@@ -34,9 +35,11 @@ logger = profiler_logger()
 class AutoClassificationWorkflow(ProfilerWorkflow):
     """Auto Classification workflow implementation. Based on the Profiler logic with different steps"""
 
+    @auto_classification_logging()
     def set_steps(self):
         # NOTE: Call test_connection to update host value before creating the source class
-        self.test_connection()
+        with stage(AutoClassificationStage.SOURCE_CONNECTION):
+            self.test_connection()
 
         source_class = self._get_source_class()
         self.source = source_class.create(self.config.model_dump(), self.metadata)
@@ -56,13 +59,15 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
             ),
         ):
             if source_config.enableAutoClassification:
-                pii_processor = self._get_pii_processor()
+                with stage(AutoClassificationStage.CLASSIFIER_SETUP):
+                    pii_processor = self._get_pii_processor()
                 self.steps = (sampler_processor, pii_processor, sink)
             else:
                 self.steps = (sampler_processor, sink)
         elif isinstance(source_config, MessagingServiceAutoClassificationPipeline):
             if source_config.enableAutoClassification:
-                pii_processor = self._get_pii_processor()
+                with stage(AutoClassificationStage.CLASSIFIER_SETUP):
+                    pii_processor = self._get_pii_processor()
                 self.steps = (sampler_processor, pii_processor, sink)
             else:
                 self.steps = (sampler_processor, sink)
@@ -73,6 +78,10 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
                 "StorageServiceAutoClassificationPipeline, or MessagingServiceAutoClassificationPipeline"
             )
             self.steps = (sampler_processor, sink)
+
+    @auto_classification_logging()
+    def execute_internal(self) -> None:
+        return super().execute_internal()
 
     def _get_pii_processor(self) -> Processor:
         return create_pii_processor(self.metadata, self.config, classification_filter=[PII])
