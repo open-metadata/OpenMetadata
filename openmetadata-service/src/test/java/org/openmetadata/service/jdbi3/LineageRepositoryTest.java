@@ -2277,15 +2277,13 @@ class LineageRepositoryTest {
             .withIndirectAssetEdges(1);
 
     // Adding a DIRECT child flips rollup to DIRECT (2 total, 1 indirect)
-    LineageRepository.applyContainerChildContribution(
-        rollup, DependencyType.DIRECT, null, false);
+    LineageRepository.applyContainerChildContribution(rollup, DependencyType.DIRECT, null, false);
     assertEquals(DependencyType.DIRECT, rollup.getDependencyType());
     assertEquals(2, rollup.getAssetEdges());
     assertEquals(1, rollup.getIndirectAssetEdges());
 
     // Adding a second DIRECT child keeps DIRECT (3 total, 1 indirect)
-    LineageRepository.applyContainerChildContribution(
-        rollup, DependencyType.DIRECT, null, false);
+    LineageRepository.applyContainerChildContribution(rollup, DependencyType.DIRECT, null, false);
     assertEquals(DependencyType.DIRECT, rollup.getDependencyType());
     assertEquals(3, rollup.getAssetEdges());
     assertEquals(1, rollup.getIndirectAssetEdges());

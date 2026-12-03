@@ -1593,8 +1593,7 @@ class LineageSceneResolverTest {
         scene.getEdges().stream()
             .collect(
                 Collectors.toMap(
-                    e -> e.getUnderlyingEdgeIds().getFirst(),
-                    LineageSceneEdge::getDependencyType));
+                    e -> e.getUnderlyingEdgeIds().getFirst(), LineageSceneEdge::getDependencyType));
     assertEquals(DependencyType.INDIRECT, typesByUnderlying.get("orders-sales"));
     assertEquals(DependencyType.DIRECT, typesByUnderlying.get("customers-exec"));
   }

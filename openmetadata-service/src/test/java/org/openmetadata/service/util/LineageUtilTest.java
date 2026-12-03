@@ -517,8 +517,7 @@ class LineageUtilTest {
     when(searchRepository.getIndexMapping(Entity.DATA_PRODUCT))
         .thenReturn(IndexMapping.builder().indexName("data_product_search").build());
     String indirectJson =
-        JsonUtils.pojoToJson(
-            new LineageDetails().withDependencyType(DependencyType.INDIRECT));
+        JsonUtils.pojoToJson(new LineageDetails().withDependencyType(DependencyType.INDIRECT));
     String directJson =
         JsonUtils.pojoToJson(new LineageDetails().withDependencyType(DependencyType.DIRECT));
     when(relationshipDAO.findDownstreamDataProducts(entityId, Entity.TABLE))
@@ -584,8 +583,7 @@ class LineageUtilTest {
                 .withAssetEdges(2)
                 .withIndirectAssetEdges(0));
     String indirectJson =
-        JsonUtils.pojoToJson(
-            new LineageDetails().withDependencyType(DependencyType.INDIRECT));
+        JsonUtils.pojoToJson(new LineageDetails().withDependencyType(DependencyType.INDIRECT));
     when(pair.relationshipDAO.findDataProductsChildAssetLineageJson(
             pair.from.getId(), pair.to.getId()))
         .thenReturn(List.of(indirectJson, indirectJson));

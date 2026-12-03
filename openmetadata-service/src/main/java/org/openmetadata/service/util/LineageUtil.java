@@ -580,10 +580,7 @@ public class LineageUtil {
   }
 
   private static void adjustAgainstNeighbours(
-      UUID product,
-      Map<UUID, EdgeCounts> downstream,
-      Map<UUID, EdgeCounts> upstream,
-      int sign) {
+      UUID product, Map<UUID, EdgeCounts> downstream, Map<UUID, EdgeCounts> upstream, int sign) {
     downstream.forEach(
         (neighbour, edges) ->
             adjustDataProductLineage(
@@ -681,8 +678,7 @@ public class LineageUtil {
       indirectAssetEdges = null;
     } else if (indirectCount != null) {
       int clamped = Math.max(0, Math.min(indirectCount, count));
-      indirectAssetEdges =
-          clamped == 0 && stored.getIndirectAssetEdges() == null ? null : clamped;
+      indirectAssetEdges = clamped == 0 && stored.getIndirectAssetEdges() == null ? null : clamped;
     } else if (stored.getIndirectAssetEdges() != null) {
       indirectAssetEdges = Math.min(stored.getIndirectAssetEdges(), count);
     } else {

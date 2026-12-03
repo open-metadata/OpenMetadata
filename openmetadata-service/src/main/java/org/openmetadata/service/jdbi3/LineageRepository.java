@@ -1628,9 +1628,7 @@ public class LineageRepository {
   }
 
   private void cleanUpServiceEdgeIfDistinct(
-      EntityReference fromService,
-      EntityReference toService,
-      LineageDetails removedChildDetails) {
+      EntityReference fromService, EntityReference toService, LineageDetails removedChildDetails) {
     if (fromService.getId().equals(toService.getId())) {
       return;
     }
