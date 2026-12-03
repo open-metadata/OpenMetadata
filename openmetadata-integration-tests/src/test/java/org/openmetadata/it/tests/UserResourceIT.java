@@ -591,8 +591,7 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
 
     // Fetch with roles field to verify
     User fetched = Users.get(user.getId().toString(), "roles");
-    assertNotNull(fetched.getRoles());
-    assertTrue(fetched.getRoles().size() >= 1);
+    assertEquals(List.of(roleId), fetched.getRoles().stream().map(EntityReference::getId).toList());
   }
 
   @Test
@@ -1406,8 +1405,9 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
 
     // Verify teams updated
     User verifyFetch = Users.get(updated.getId().toString(), "teams");
-    assertNotNull(verifyFetch.getTeams());
-    assertTrue(verifyFetch.getTeams().size() >= 1);
+    assertEquals(
+        List.of(teamRef.getId()),
+        verifyFetch.getTeams().stream().map(EntityReference::getId).toList());
   }
 
   @Test
@@ -1510,8 +1510,12 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     deleteEntity(userId);
 
     // Verify deleted
-    assertThrows(
-        Exception.class, () -> getEntity(userId), "Deleted user should not be retrievable");
+    OpenMetadataException notFound =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> getEntity(userId),
+            "Deleted user should not be retrievable");
+    assertEquals(404, notFound.getStatusCode());
 
     // Get with include=deleted
     User deleted = getEntityIncludeDeleted(userId);
@@ -1888,10 +1892,12 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     hardDeleteEntity(userId);
 
     // Verify completely gone (even with include=deleted)
-    assertThrows(
-        Exception.class,
-        () -> getEntityIncludeDeleted(userId),
-        "Hard deleted user should not be retrievable");
+    OpenMetadataException notFound =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> getEntityIncludeDeleted(userId),
+            "Hard deleted user should not be retrievable");
+    assertEquals(404, notFound.getStatusCode());
   }
 
   @Test

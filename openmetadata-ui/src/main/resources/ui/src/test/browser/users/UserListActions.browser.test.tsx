@@ -45,18 +45,18 @@ describe('Settings › Users › row actions', suiteTimeout(150_000), () => {
     toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
   });
 
-  // Each action starts from a search, as the Playwright flow did: the page
-  // refreshes the list after an action by clearing the search, which does
-  // nothing when the search is already empty.
-  const search = async (user: User) => {
+  // Each action starts from a search, as the Playwright flow does. The search
+  // must filter: only the searched user is listed.
+  const search = async (user: User, other: User) => {
     await userEvent.fill(page.getByTestId('searchbar'), user.name);
 
     await expect.element(page.getByTestId(user.name)).toBeVisible();
+    await expect.element(page.getByTestId(other.name)).not.toBeInTheDocument();
   };
 
   test('soft deletes a user, who then leaves the list', async () => {
     const server = await mountList();
-    await search(ALICE);
+    await search(ALICE, BOB);
     await userEvent.click(page.getByTestId(`delete-user-btn-${ALICE.name}`));
     await userEvent.click(page.getByTestId('soft-delete'));
     await userEvent.click(page.getByTestId('confirm-button'));
@@ -75,7 +75,7 @@ describe('Settings › Users › row actions', suiteTimeout(150_000), () => {
   test('restores a soft-deleted user from the Deleted list', async () => {
     const server = await mountList([BOB, { ...ALICE, deleted: true }]);
     await userEvent.click(page.getByTestId('show-deleted'));
-    await search(ALICE);
+    await search(ALICE, BOB);
     await userEvent.click(page.getByTestId(`restore-user-btn-${ALICE.name}`));
     const modal = page.getByTestId('restore-user-modal');
 
@@ -91,13 +91,16 @@ describe('Settings › Users › row actions', suiteTimeout(150_000), () => {
       .element(page.getByText('User restored successfully'))
       .toBeVisible();
 
+    // Restored, so it leaves the Deleted list.
+    await expect.element(page.getByTestId(ALICE.name)).not.toBeInTheDocument();
+
     expect(server.restores).toEqual([ALICE.name]);
     expect(server.current(ALICE.name)?.deleted).toBe(false);
   });
 
   test('hard deletes a user', async () => {
     const server = await mountList();
-    await search(ALICE);
+    await search(ALICE, BOB);
     await userEvent.click(page.getByTestId(`delete-user-btn-${ALICE.name}`));
 
     await expect.element(page.getByTestId('delete-modal')).toBeVisible();

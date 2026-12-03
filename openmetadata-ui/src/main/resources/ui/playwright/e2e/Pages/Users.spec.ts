@@ -224,49 +224,42 @@ test.describe('User with Admin Roles', () => {
     );
   });
 
-  test(
-    'Create and Delete user',
-    migratedTo.split(
-      `${BROWSER_TESTS}/CreateUser.browser.test.tsx`,
-      'UserResourceIT#test_createUserWithDuplicateEmail'
-    ),
-    async ({ adminPage }) => {
-      await redirectToHomePage(adminPage);
-      await visitUserListPage(adminPage);
+  test('Create and Delete user', async ({ adminPage }) => {
+    await redirectToHomePage(adminPage);
+    await visitUserListPage(adminPage);
 
-      await addUser(adminPage, {
-        ...updatedUserDetails,
-        role: 'Data Consumer',
-      });
+    await addUser(adminPage, {
+      ...updatedUserDetails,
+      role: 'Data Consumer',
+    });
 
-      await visitUserProfilePage(adminPage, updatedUserDetails.name);
+    await visitUserProfilePage(adminPage, updatedUserDetails.name);
 
-      await visitUserListPage(adminPage);
+    await visitUserListPage(adminPage);
 
-      await test.step('User is searchable by email', async () => {
-        await searchUserByEmail(
-          adminPage,
-          updatedUserDetails.email,
-          updatedUserDetails.name
-        );
-      });
-
-      await test.step("User shouldn't be allowed to create User with same Email", async () => {
-        await checkForUserExistError(adminPage, {
-          name: updatedUserDetails.name,
-          email: updatedUserDetails.email,
-          password: updatedUserDetails.password,
-        });
-      });
-
-      await permanentDeleteUser(
+    await test.step('User is searchable by email', async () => {
+      await searchUserByEmail(
         adminPage,
-        updatedUserDetails.name,
-        updatedUserDetails.name,
-        false
+        updatedUserDetails.email,
+        updatedUserDetails.name
       );
-    }
-  );
+    });
+
+    await test.step("User shouldn't be allowed to create User with same Email", async () => {
+      await checkForUserExistError(adminPage, {
+        name: updatedUserDetails.name,
+        email: updatedUserDetails.email,
+        password: updatedUserDetails.password,
+      });
+    });
+
+    await permanentDeleteUser(
+      adminPage,
+      updatedUserDetails.name,
+      updatedUserDetails.name,
+      false
+    );
+  });
 
   test('Admin is searchable by email', async ({ adminPage }) => {
     await redirectToHomePage(adminPage);

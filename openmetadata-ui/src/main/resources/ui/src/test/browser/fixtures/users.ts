@@ -48,7 +48,8 @@ export const DATA_CONSUMER_ROLE = {
  * other value only active ones; `isAdmin` is not filtered), the user search
  * index, lookups by name (deleted users included), PATCH (applies the JSON
  * patch and fills in the references it stores), soft and hard DELETE,
- * restore, and create (409 when the email is taken), plus the persona list.
+ * restore, and create (409 when the email or name is taken), plus the
+ * persona list. The search matches `q` against each user's fields.
  * Records every write.
  */
 export const serveUsers = (
@@ -128,7 +129,10 @@ export const serveUsers = (
     http.post('/api/v1/users', async ({ request }) => {
       const body = (await request.json()) as CreateUser;
       creates.push(body);
-      const taken = [...byId.values()].some((u) => u.email === body.email);
+      // UserResource answers 409 for a taken email or name.
+      const taken = [...byId.values()].some(
+        (u) => u.email === body.email || u.name === body.name
+      );
 
       return taken
         ? HttpResponse.json(
@@ -136,11 +140,17 @@ export const serveUsers = (
             { status: 409 }
           )
         : HttpResponse.json(
-            {
+            hydrate({
               ...body,
               id: `new-${creates.length}`,
               fullyQualifiedName: body.name,
-            },
+              // The server answers with the roles as references.
+              roles: body.roles?.map((id) => ({ id, type: 'role' })),
+              teams: body.teams?.map((id) => ({ id, type: 'team' })),
+              personas: body.personas,
+              defaultPersona: body.defaultPersona,
+              domains: undefined,
+            } as User),
             { status: 201 }
           );
     }),
@@ -177,13 +187,14 @@ export const serveUsers = (
       }
       const url = new URL(request.url);
       deletes.push({ name: current.name, query: url.search });
-      if (url.searchParams.get('hardDelete') === 'true') {
+      const hard = url.searchParams.get('hardDelete') === 'true';
+      if (hard) {
         byId.delete(current.id);
       } else {
         byId.set(current.id, { ...current, deleted: true });
       }
 
-      return HttpResponse.json(current);
+      return HttpResponse.json({ ...current, deleted: true });
     })
   );
 

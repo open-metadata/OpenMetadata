@@ -27,7 +27,19 @@ import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 
-const GLOSSARY = glossaryOf('PwReadOnly', 1);
+// With a reviewer, the reviewer card shows its edit control (not "Add").
+const GLOSSARY = {
+  ...glossaryOf('PwReadOnly', 1),
+  reviewers: [
+    {
+      id: '0a8f0c1e-0000-4000-8000-000000000a01',
+      type: 'user',
+      name: 'pw_reviewer',
+      fullyQualifiedName: 'pw_reviewer',
+      displayName: 'PW Reviewer',
+    },
+  ],
+};
 
 const classification = (
   name: string,
@@ -68,28 +80,37 @@ describe('Glossary for a data consumer', suiteTimeout(150_000), () => {
     await networkIdle();
   };
 
+  // Each control is asserted present for an admin, so its absence for a data
+  // consumer cannot pass on a mistyped test id.
+  const GLOSSARY_CONTROLS = [
+    'add-glossary',
+    'add-new-tag-button-header',
+    'manage-button',
+    'add-domain',
+    'edit-reviewer-button',
+  ];
+  const actionsColumn = () => page.getByText('Actions', { exact: true });
+
   test('an admin gets the create and manage controls', async () => {
     await mountGlossary(ADMIN);
 
-    await expect.element(page.getByTestId('add-glossary')).toBeVisible();
-    await expect.element(page.getByTestId('manage-button')).toBeVisible();
+    for (const control of GLOSSARY_CONTROLS) {
+      await expect
+        .element(page.getByTestId(control), { timeout: scaled(10_000) })
+        .toBeVisible();
+    }
+
+    await expect.element(actionsColumn()).toBeVisible();
   });
 
   test('a data consumer can only view it', async () => {
     await mountGlossary(DATA_CONSUMER);
 
-    for (const control of [
-      'add-glossary',
-      'add-new-tag-button-header',
-      'manage-button',
-      'add-domain',
-      'edit-review-button',
-    ]) {
+    for (const control of GLOSSARY_CONTROLS) {
       absent(control);
     }
 
-    // The terms table has no Actions column.
-    expect(page.getByText('Actions', { exact: true }).query()).toBeNull();
+    expect(actionsColumn().query()).toBeNull();
   });
 });
 

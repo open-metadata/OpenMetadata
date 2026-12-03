@@ -23,10 +23,7 @@ import {
 } from '../../../generated/entity/feed/conversation';
 import { User } from '../../../generated/entity/teams/user';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
-import {
-  customFormatDateTime,
-  getEpochMillisForFutureDays,
-} from '../../../utils/date-time/DateTimeUtils';
+import { customFormatDateTime } from '../../../utils/date-time/DateTimeUtils';
 // Registers the `getByCSS` locator.
 import '../entity-matrix/entityMatrix';
 import {
@@ -179,7 +176,8 @@ const serveAccessTokens = (user: User) => {
         jwtToken: 'pw.jwt.token',
         userId: user.id,
         tokenName: 'PW token',
-        expiryDate: getEpochMillisForFutureDays(Number(JWTTokenExpiry)),
+        // The server's expiry: now plus that many days.
+        expiryDate: Date.now() + Number(JWTTokenExpiry) * 86_400_000,
       };
       tokens = [token];
 
@@ -193,7 +191,11 @@ const serveAccessTokens = (user: User) => {
     })
   );
 
-  return { created, revoked: () => revoked };
+  return {
+    created,
+    revoked: () => revoked,
+    stored: () => tokens.at(0),
+  };
 };
 
 describe('User profile › access token', suiteTimeout(150_000), () => {
@@ -222,7 +224,7 @@ describe('User profile › access token', suiteTimeout(150_000), () => {
         .element(page.getByTestId('token-expiry'))
         .toHaveTextContent(
           `Expires on ${customFormatDateTime(
-            getEpochMillisForFutureDays(days),
+            tokens.stored()?.expiryDate,
             `ccc d'th' MMMM, yyyy`
           )}`
         );
@@ -266,14 +268,23 @@ const MANY_PERSONAS = [
 ];
 
 /** An admin signed in on their own profile, holding `personas`. */
-const mountOwnAdminProfile = async (overrides: Partial<User> = {}) => {
+/**
+ * Signs `user` (an admin) in and opens their own profile, or `viewing`'s
+ * profile when given.
+ */
+const mountOwnAdminProfile = async (
+  overrides: Partial<User> = {},
+  viewing?: User
+) => {
   const user: User = { ...ADMIN.user, ...overrides };
   servePersona({ ...ADMIN, user });
-  const server = serveUsers([user], { personas: PERSONAS });
+  const server = serveUsers(viewing ? [user, viewing] : [user], {
+    personas: PERSONAS,
+  });
   // Signing in selects the default persona (AuthProvider), outside renderApp.
   useApplicationStore.setState({ selectedPersona: user.defaultPersona });
   // The navbar's profile dropdown lives in AppContainer, outside the router.
-  await renderApp(`/users/${user.name}`, user, {
+  await renderApp(`/users/${(viewing ?? user).name}`, user, {
     wrap: (app) => (
       <>
         <ToastProvider />
@@ -476,14 +487,21 @@ describe('Navbar › profile dropdown personas', suiteTimeout(150_000), () => {
   });
 
   test('closes after the user name takes you to your profile', async () => {
-    await mountOwnAdminProfile();
+    // Start on someone else's profile, so going to your own is a navigation.
+    await mountOwnAdminProfile({}, person(1));
+
+    expect(currentUrl()).toBe(`/users/${person(1).name}`);
+
     await openProfileDropdown();
     await userEvent.click(page.getByTestId('user-name'));
 
+    await expect.poll(currentUrl).toBe(`/users/${ADMIN.user.name}`);
+    await expect
+      .element(page.getByTestId('user-display-name'))
+      .toHaveTextContent(ADMIN.user.name);
     await expect
       .element(page.getByText('Switch Persona'))
       .not.toBeInTheDocument();
-    expect(currentUrl()).toBe(`/users/${ADMIN.user.name}`);
   });
 
   test('a default persona changed on the profile becomes the selected default in the dropdown, and removing it leaves none', async () => {

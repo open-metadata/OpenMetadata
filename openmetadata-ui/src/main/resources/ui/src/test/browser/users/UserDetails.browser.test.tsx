@@ -166,28 +166,25 @@ describe('User profile › teams', suiteTimeout(150_000), () => {
     await mountProfile(person(1));
     await userEvent.click(page.getByTestId('edit-teams-button'));
 
-    await searchTeams(DEPARTMENT.name);
+    // Every team name shares the prefix, so the search lists the whole tree,
+    // where a childless non-Group team would show if the rule broke.
+    await searchTeams('pw_');
 
     await expect.element(treeNode(DEPARTMENT)).toBeVisible();
+    await expect.element(treeNode(GROUP)).toBeVisible();
+
+    expect(teamPicker().getByText(LONE_DIVISION.name).query()).toBeNull();
 
     await userEvent.click(treeNode(DEPARTMENT));
-
-    await expect
-      .element(treeNode(DEPARTMENT))
-      .not.toHaveAttribute('data-selected', 'true');
-
-    await searchTeams(LONE_DIVISION.name);
-
-    await expect
-      .element(teamPicker().getByText(LONE_DIVISION.name))
-      .not.toBeInTheDocument();
-
-    await searchTeams(GROUP.name);
     await userEvent.click(treeNode(GROUP));
 
+    // The Group pick settles first; the parent's click was earlier.
     await expect
       .element(treeNode(GROUP))
       .toHaveAttribute('data-selected', 'true');
+    await expect
+      .element(treeNode(DEPARTMENT))
+      .not.toHaveAttribute('data-selected', 'true');
   });
 });
 
@@ -353,9 +350,12 @@ describe('User profile › roles', suiteTimeout(150_000), () => {
       .toBeVisible();
     await expect.element(page.getByTestId('user-profile-roles')).toBeVisible();
 
-    expect(
-      page.getByTestId('edit-user-persona').getByTestId('edit-persona').query()
-    ).toBeNull();
+    // The persona list is admin-only; a user still sets their own default.
+    await expect
+      .element(page.getByTestId('default-edit-user-persona'))
+      .toBeVisible();
+
+    expect(page.getByTestId('edit-user-persona').query()).toBeNull();
     expect(page.getByTestId('edit-roles-button').query()).toBeNull();
   });
 });

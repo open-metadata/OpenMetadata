@@ -176,35 +176,30 @@ describe('Create user › team picker', suiteTimeout(150_000), () => {
 
   test('only Group teams can be picked: a parent shows but is not selectable, a childless one is hidden', async () => {
     await openCreateUser();
-    await searchTeams(DEPARTMENT.name);
+    // Every team name shares the prefix, so the search lists the whole tree,
+    // where a childless non-Group team would show if the rule broke.
+    await searchTeams('pw_');
     const department = picker().getByText(DEPARTMENT.name, { exact: true });
+    const group = picker().getByText(GROUP.name, { exact: true });
 
     await expect.element(department).toBeVisible();
+    await expect.element(group).toBeVisible();
+
+    expect(picker().getByText(LONE_DIVISION.name).query()).toBeNull();
 
     await userEvent.click(department);
+    await userEvent.click(group);
 
-    await expect
-      .element(
-        teamSelect().getByRole('button', { name: `Remove ${DEPARTMENT.name}` })
-      )
-      .not.toBeInTheDocument();
-
-    await userEvent.fill(
-      teamSelect().getByRole('combobox'),
-      LONE_DIVISION.name
-    );
-
-    await expect
-      .element(picker().getByText(LONE_DIVISION.name))
-      .not.toBeInTheDocument();
-
-    await userEvent.fill(teamSelect().getByRole('combobox'), GROUP.name);
-    await userEvent.click(picker().getByText(GROUP.name, { exact: true }));
-
+    // The Group pick settles first; the parent's click was earlier.
     await expect
       .element(
         teamSelect().getByRole('button', { name: `Remove ${GROUP.name}` })
       )
       .toBeVisible();
+    await expect
+      .element(
+        teamSelect().getByRole('button', { name: `Remove ${DEPARTMENT.name}` })
+      )
+      .not.toBeInTheDocument();
   });
 });
