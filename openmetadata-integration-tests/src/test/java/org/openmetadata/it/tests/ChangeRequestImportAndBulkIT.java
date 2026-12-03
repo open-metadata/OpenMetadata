@@ -14,10 +14,12 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.*;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.net.URLEncoder;
@@ -61,6 +63,7 @@ import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
@@ -530,6 +533,68 @@ class ChangeRequestImportAndBulkIT {
     assertEquals(200, started.statusCode(), started.body());
     assertEquals("1", pendingCount(started).orElseThrow());
     onlyPendingRequest(gated.getId());
+  }
+
+  @Test
+  void heldDataProductAdditionIsAssignedToTheAssetOwner(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Domain domain = domain(ns);
+    DataProduct product = dataProduct(ns, domain, "crmember");
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    EntityReference owner = SharedEntities.get().USER1.getEntityReference();
+    Table asset = table(ns, schema, domain, "crcandidate", owner);
+    deployOwnerWorkflowForTable(ns, asset.getFullyQualifiedName());
+
+    BulkOperationResult addition =
+        admin.dataProducts().bulkAddAssets(product.getFullyQualifiedName(), assets(asset));
+    assertEquals(1, addition.getNumberOfRowsPendingApproval());
+    assertFalse(hasProduct(asset, product), "pending membership must not be effective");
+    assertFalse(productListsAsset(product, asset), "pending asset must not appear in the product");
+    ChangeRequest request = awaitMembershipRequest(asset);
+    Task task = admin.tasks().get(request.getTaskId().toString());
+    assertEquals(
+        List.of(owner.getId()), task.getAssignees().stream().map(EntityReference::getId).toList());
+    resolveAs(
+        SdkClients.user1Client(),
+        task,
+        "approve",
+        TaskResolutionType.Approved,
+        request.getActiveRevisionNumber());
+    Awaitility.await("approval applies the asset membership")
+        .atMost(Duration.ofSeconds(60))
+        .until(
+            () ->
+                requestsFor(asset.getId()).stream()
+                    .anyMatch(
+                        r ->
+                            r.getId().equals(request.getId())
+                                && r.getStatus() == ChangeRequestStatus.APPLIED));
+    assertTrue(hasProduct(asset, product));
+    Awaitility.await("the product lists the approved asset")
+        .atMost(Duration.ofSeconds(60))
+        .until(() -> productListsAsset(product, asset));
+  }
+
+  private static boolean productListsAsset(DataProduct product, Table asset) {
+    String path = "/v1/dataProducts/" + product.getId() + "/assets";
+    String json =
+        SdkClients.adminClient().getHttpClient().executeForString(HttpMethod.GET, path, null, null);
+    ResultList<EntityReference> assets =
+        JsonUtils.readValue(json, new TypeReference<ResultList<EntityReference>>() {});
+    return assets.getData().stream().anyMatch(ref -> ref.getId().equals(asset.getId()));
+  }
+
+  private static ChangeRequest awaitMembershipRequest(Table asset) {
+    return Awaitility.await("the membership approval task is linked")
+        .atMost(Duration.ofSeconds(120))
+        .pollInterval(Duration.ofSeconds(2))
+        .until(() -> onlyPendingRequest(asset.getId()), request -> request.getTaskId() != null);
+  }
+
+  private static boolean hasProduct(Table asset, DataProduct product) {
+    Table current = SdkClients.adminClient().tables().get(asset.getId().toString(), "dataProducts");
+    return listOrEmpty(current.getDataProducts()).stream()
+        .anyMatch(ref -> ref.getId().equals(product.getId()));
   }
 
   @Test
