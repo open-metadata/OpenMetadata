@@ -62,3 +62,9 @@ its place in the header on every entity and the header matches the panel's list.
 property is not shown" whenever empty properties are shown; with them hidden, every empty property
 is left out, as before. Usage is left out entirely for a viewer without `ViewUsage`, so a missing
 permission never reads as an empty value.
+
+**v4, 2026-12-03.** The Customize Header panel does not reuse `CustomPropertyPicker`. That picker
+orders custom properties only, as laid-out cards, and reorders them with react-dnd, which has no
+keyboard path. The header list mixes standard and custom properties, marks where Show more begins,
+lists the types it cannot show, and must reorder from the keyboard, so it uses a react-aria
+`GridList` with `useDragAndDrop`.
