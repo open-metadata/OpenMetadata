@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-03 (initial) · v2 2026-12-03 (a field its repository authorizes by change carries no operation here)
-- **Deciders:** Mohit Yadav
+- **Deciders:** Mohit Yadav, Sriharsha Chintalapani (v2)
 - **Guard:** `JsonPatchUtilsTest`, `JsonUtilsTest.testTagLabelAppliedAtObjectOrArrayIsRefused`,
   `PatchAuthorizationIT`
 - **Related:** open-metadata/openmetadata-collate#8018
