@@ -193,7 +193,7 @@ public class TestCaseService extends EntityServiceBase<TestCase> {
         return null;
       }
       return objectMapper.readValue(response, TestCase.class);
-    } catch (Exception e) {
+    } catch (JsonProcessingException e) {
       throw new OpenMetadataException("Failed to set inspection query: " + e.getMessage(), e);
     }
   }
@@ -234,7 +234,8 @@ public class TestCaseService extends EntityServiceBase<TestCase> {
       // Send PATCH request with the JSON Patch document
       return httpClient.execute(
           HttpMethod.PATCH, basePath + "/" + id, patch, TestCase.class, options);
-    } catch (Exception e) {
+    } catch (JsonProcessingException e) {
+      // Only the local JSON conversion is wrapped; a server error keeps its type and status.
       throw new OpenMetadataException("Failed to update entity: " + e.getMessage(), e);
     }
   }
