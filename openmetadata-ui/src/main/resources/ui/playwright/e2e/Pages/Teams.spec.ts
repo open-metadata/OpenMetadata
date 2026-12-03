@@ -475,92 +475,94 @@ test.describe('Teams Page', () => {
     }
   );
 
-  test('Create a new private team and check if its visible to admin in teams selection dropdown on user profile', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const privateTeam = new TeamClass({
-      name: `pw-private-team-${uuid()}`,
-      displayName: `PW Private ${uuid()}`,
-      description: 'Private team for profile visibility validation',
-      teamType: 'Group',
-      isJoinable: false,
-      users: [],
-    });
+  test(
+    'Create a new private team and check if its visible to admin in teams selection dropdown on user profile',
+    migratedTo.browser('src/test/browser/users/UserDetails.browser.test.tsx'),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const privateTeam = new TeamClass({
+        name: `pw-private-team-${uuid()}`,
+        displayName: `PW Private ${uuid()}`,
+        description: 'Private team for profile visibility validation',
+        teamType: 'Group',
+        isJoinable: false,
+        users: [],
+      });
 
-    try {
-      await privateTeam.create(apiContext);
-      const teamName = privateTeam.responseData.name ?? privateTeam.data.name;
-      const teamDisplayName =
-        privateTeam.responseData.displayName ?? privateTeam.data.displayName;
-      const privateTeamFqn =
-        privateTeam.responseData.fullyQualifiedName ??
-        `Organization.${teamName}`;
-      const createdTeamResponse = await apiContext.get(
-        `/api/v1/teams/name/${encodeURIComponent(privateTeamFqn)}?include=all`
-      );
-      const createdTeam = await createdTeamResponse.json();
+      try {
+        await privateTeam.create(apiContext);
+        const teamName = privateTeam.responseData.name ?? privateTeam.data.name;
+        const teamDisplayName =
+          privateTeam.responseData.displayName ?? privateTeam.data.displayName;
+        const privateTeamFqn =
+          privateTeam.responseData.fullyQualifiedName ??
+          `Organization.${teamName}`;
+        const createdTeamResponse = await apiContext.get(
+          `/api/v1/teams/name/${encodeURIComponent(privateTeamFqn)}?include=all`
+        );
+        const createdTeam = await createdTeamResponse.json();
 
-      expect(createdTeam.isJoinable).toBe(false);
+        expect(createdTeam.isJoinable).toBe(false);
 
-      await visitOwnProfilePage(page);
+        await visitOwnProfilePage(page);
 
-      await page.getByTestId('edit-teams-button').click();
+        await page.getByTestId('edit-teams-button').click();
 
-      await expect(
-        page.getByTestId('profile-teams-edit-popover')
-      ).toBeVisible();
+        await expect(
+          page.getByTestId('profile-teams-edit-popover')
+        ).toBeVisible();
 
-      await selectTeamInPicker(page, teamDisplayName);
+        await selectTeamInPicker(page, teamDisplayName);
 
-      const patchUserPromise = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/users/') &&
-          !response.url().includes('/api/v1/users/name/') &&
-          response.request().method() === 'PATCH'
-      );
-      await page.getByTestId('teams-edit-save-btn').click();
-      const patchResponse = await patchUserPromise;
-      expect(patchResponse.status()).toBe(200);
+        const patchUserPromise = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/users/') &&
+            !response.url().includes('/api/v1/users/name/') &&
+            response.request().method() === 'PATCH'
+        );
+        await page.getByTestId('teams-edit-save-btn').click();
+        const patchResponse = await patchUserPromise;
+        expect(patchResponse.status()).toBe(200);
 
-      await expect(
-        page.getByTestId('profile-teams-edit-popover')
-      ).not.toBeVisible();
+        await expect(
+          page.getByTestId('profile-teams-edit-popover')
+        ).not.toBeVisible();
 
-      await waitForAllLoadersToDisappear(page);
+        await waitForAllLoadersToDisappear(page);
 
-      // The teams chip only renders the first USER_DATA_SIZE entries; the rest
-      // are not in the DOM until the "+N more" tag is expanded.
-      const teamsCard = page.getByTestId('user-profile-teams');
-      const showMoreTeams = teamsCard.getByTestId('plus-more-count');
-      if (await showMoreTeams.isVisible()) {
-        await showMoreTeams.click();
+        // The teams chip only renders the first USER_DATA_SIZE entries; the rest
+        // are not in the DOM until the "+N more" tag is expanded.
+        const teamsCard = page.getByTestId('user-profile-teams');
+        const showMoreTeams = teamsCard.getByTestId('plus-more-count');
+        if (await showMoreTeams.isVisible()) {
+          await showMoreTeams.click();
+        }
+
+        const teamChip = teamsCard.getByTestId(`${teamName}-link`);
+
+        await expect(teamChip).toBeVisible();
+
+        const teamPageResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/teams/name/') &&
+            response.request().method() === 'GET'
+        );
+        await teamChip.click();
+        const teamPageResult = await teamPageResponse;
+
+        expect(teamPageResult.status()).toBe(200);
+
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(page.getByTestId('team-heading')).toContainText(
+          teamDisplayName
+        );
+      } finally {
+        await privateTeam.delete(apiContext).catch(() => undefined);
+        await afterAction().catch(() => undefined);
       }
-
-      const teamChip = teamsCard.getByTestId(`${teamName}-link`);
-
-      await expect(teamChip).toBeVisible();
-
-      const teamPageResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/teams/name/') &&
-          response.request().method() === 'GET'
-      );
-      await teamChip.click();
-      const teamPageResult = await teamPageResponse;
-
-      expect(teamPageResult.status()).toBe(200);
-
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(page.getByTestId('team-heading')).toContainText(
-        teamDisplayName
-      );
-    } finally {
-      await privateTeam.delete(apiContext).catch(() => undefined);
-      await afterAction().catch(() => undefined);
     }
-  });
+  );
 
   test(
     'Permanently deleting a team without soft deleting should work properly',

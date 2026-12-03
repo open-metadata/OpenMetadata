@@ -1,5 +1,6 @@
 package org.openmetadata.sdk.entities;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -77,7 +78,7 @@ public class StoredProcedure extends org.openmetadata.schema.entity.data.StoredP
           new com.fasterxml.jackson.databind.ObjectMapper();
       com.fasterxml.jackson.databind.JsonNode patchNode = mapper.readTree(jsonPatch);
       return getClient().storedProcedures().patch(id, patchNode);
-    } catch (Exception e) {
+    } catch (JsonProcessingException e) {
       throw new org.openmetadata.sdk.exceptions.OpenMetadataException(
           "Failed to parse JSON patch: " + e.getMessage(), e);
     }
