@@ -69,11 +69,12 @@ from metadata.readers.archive import (
     open_archive_reader,
 )
 from metadata.readers.dataframe.reader_factory import SupportedTypes
-from metadata.readers.file.base import ReadException
+from metadata.readers.file.base import FileMissingException, ReadException
 from metadata.readers.file.config_source_factory import get_reader
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_container
 from metadata.utils.logger import ingestion_logger
+from metadata.utils.path_pattern import sample_key_candidates
 from metadata.utils.s3_utils import list_s3_objects
 from metadata.utils.storage_utils import COLD_STORAGE_CLASSES, is_excluded_artifact
 from metadata.utils.tag_utils import get_ometa_tag_and_classification, get_tag_label
@@ -160,6 +161,7 @@ class S3Source(StorageServiceSource):
                 self._unstructured_container_cache.clear()
 
             except ValidationError as err:
+                self._listing_incomplete = True
                 self.status.failed(
                     StackTraceError(
                         name=bucket_response.name,
@@ -168,6 +170,7 @@ class S3Source(StorageServiceSource):
                     )
                 )
             except Exception as err:
+                self._listing_incomplete = True
                 self.status.failed(
                     StackTraceError(
                         name=bucket_response.name,
@@ -454,10 +457,20 @@ class S3Source(StorageServiceSource):
                     if structured_container:
                         yield structured_container
         except Exception as err:
-            logger.warning(
-                f"Error while generating structured containers by depth for {metadata_entry.dataPath} - {err}"
+            # Surface the error on the workflow status (e.g. AccessDenied from
+            # list_s3_objects) instead of silently logging it, so a partial or
+            # empty listing is reported as a failure rather than success.
+            # Mark the listing incomplete so container deletion is skipped:
+            # the source state is missing every container we could not list,
+            # and deleting against it would drop live containers.
+            self._listing_incomplete = True
+            self.status.failed(
+                StackTraceError(
+                    name=metadata_entry.dataPath,
+                    error=f"Error while generating structured containers by depth for {metadata_entry.dataPath} - {err}",
+                    stackTrace=traceback.format_exc(),
+                )
             )
-            logger.debug(traceback.format_exc())
 
     def _generate_structured_containers(
         self,
@@ -678,8 +691,9 @@ class S3Source(StorageServiceSource):
                 else:
                     results.append(S3BucketResponse.model_validate(bucket))
         except Exception as err:
+            self._listing_incomplete = True
             logger.debug(traceback.format_exc())
-            logger.error(f"Failed to fetch buckets list - {err}")
+            logger.error("Failed to fetch buckets list - %s", err)
         return results
 
     def _fetch_metric(self, bucket_name: str, metric: S3Metric) -> float:
@@ -791,16 +805,7 @@ class S3Source(StorageServiceSource):
                 and not entry.get("Key").endswith("/")
                 and not is_excluded_artifact(entry.get("Key"))
             ]
-            # Prefer files that match the requested structureFormat
-            # extension when one is set; fall back to any remaining file
-            # if none match (some tables write parquet with uncommon
-            # extensions like .pq / .parq).
-            fmt = (metadata_entry.structureFormat or "").strip().lower()
-            if fmt:
-                preferred = [k for k in all_keys if k.lower().endswith("." + fmt)]
-                candidate_keys = preferred or all_keys
-            else:
-                candidate_keys = all_keys
+            candidate_keys = sample_key_candidates(all_keys, metadata_entry.structureFormat)
 
             if candidate_keys:
                 result_key = secrets.choice(candidate_keys)
@@ -810,6 +815,7 @@ class S3Source(StorageServiceSource):
             return None  # noqa: TRY300
         except Exception:
             logger.debug(traceback.format_exc())
+            self._listing_incomplete = True
             logger.warning(f"Error when trying to list objects in S3 bucket {bucket_name} at prefix {prefix}")
             return None
 
@@ -902,10 +908,17 @@ class S3Source(StorageServiceSource):
                 bucket_name=bucket_name,
                 verbose=False,
             )
-        except ReadException:
+        except FileMissingException:
             logger.info(
                 f"No manifest file found at {manifest_uri} — falling back to "
                 f"defaultManifest / global manifest if configured."
+            )
+            return None
+        except ReadException as exc:
+            # The manifest may exist and list containers earlier runs ingested; deleting them now would be wrong
+            self._listing_incomplete = True
+            logger.warning(
+                "Could not read bucket manifest %s, skipping container deletion for this run - %s", manifest_uri, exc
             )
             return None
 
@@ -918,6 +931,7 @@ class S3Source(StorageServiceSource):
                 f"This bucket will use the defaultManifest fallback if one is "
                 f"configured; otherwise no nested containers will be ingested."
             )
+            self._listing_incomplete = True
             logger.warning(msg)
             self.status.warning(bucket_name, msg)
             return None
@@ -931,12 +945,14 @@ class S3Source(StorageServiceSource):
                 f"fallback if one is configured; otherwise no nested "
                 f"containers will be ingested."
             )
+            self._listing_incomplete = True
             logger.warning(msg)
             self.status.warning(bucket_name, msg)
             return None
         except Exception as exc:  # pragma: no cover — defensive
             logger.debug(traceback.format_exc())
             msg = f"Unexpected error loading manifest {manifest_uri}: {exc}"
+            self._listing_incomplete = True
             logger.warning(msg)
             self.status.warning(bucket_name, msg)
             return None

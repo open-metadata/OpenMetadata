@@ -178,6 +178,10 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         super().__init__()
         self.config = config
         self.metadata = metadata
+        # Set when a bucket listing failed or was truncated mid-run. The container
+        # source state then misses live containers, so deletion must be skipped.
+        # Every listing path sets it on failure: ADR:2026-12-02-a-storage-run-with-an-incomplete-listing-deletes-no-containers
+        self._listing_incomplete: bool = False
         self.service_connection = self.config.serviceConnection.root.config
         self.source_config: StorageServiceMetadataPipeline = self.config.sourceConfig.config
         self._connection = create_connection(self.service_connection)
@@ -361,8 +365,12 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
             test_connection_common(self.metadata, self.connection_obj, self.service_connection)
 
     def mark_containers_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
-        """Method to mark the containers as deleted"""
-        if self.source_config.markDeletedContainers:
+        """Mark containers missing from this run as deleted, unless a listing was incomplete"""
+        if self.source_config.markDeletedContainers and self._listing_incomplete:
+            logger.warning(
+                "Skipping container deletion because a bucket listing failed; the container source state is incomplete."
+            )
+        elif self.source_config.markDeletedContainers:
             yield from delete_entity_from_source(
                 metadata=self.metadata,
                 entity_type=Container,
@@ -492,9 +500,8 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         """List (key, size_bytes) pairs for files under prefix.
 
         Must be overridden by each provider to enable glob-style
-        ``dataPath`` expansion. Currently implemented for **S3 only**.
-        GCS and Azure support are tracked as follow-ups — until then,
-        glob patterns on those providers will log a warning and match
+        ``dataPath`` expansion. Implemented for S3 and GCS; on providers
+        without an override, glob patterns log a warning and match
         nothing (literal paths still work).
 
         Returns an empty iterable by default so providers that have
@@ -525,10 +532,13 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         for key, size in self.list_keys(bucket_name, static_prefix):
             scanned += 1
             if scanned > MAX_KEYS_PER_GLOB:
+                self._listing_incomplete = True
                 logger.warning(
-                    f"Glob '{pattern}' scanned {MAX_KEYS_PER_GLOB:,} keys in "
-                    f"bucket '{bucket_name}' without completing. Stopping to "
-                    f"avoid excessive API usage — narrow the pattern."
+                    "Glob '%s' scanned %s keys in bucket '%s' without completing. Stopping to avoid "
+                    "excessive API usage, and skipping container deletion for this run — narrow the pattern.",
+                    pattern,
+                    f"{MAX_KEYS_PER_GLOB:,}",
+                    bucket_name,
                 )
                 break
             if set(key.split(KEY_SEPARATOR)) & exclude_paths:
@@ -540,11 +550,10 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
 
         if not matched:
             logger.info(
-                f"No files matched glob '{pattern}' in bucket "
-                f"'{bucket_name}'. If this is unexpected, verify that "
-                f"glob dataPath is supported on your storage provider "
-                f"(currently S3 only — GCS/Azure require a list_keys "
-                f"override)."
+                "No files matched glob '%s' in bucket '%s'. If this is unexpected, verify that "
+                "glob dataPath is supported on your storage provider (S3 and GCS only).",
+                pattern,
+                bucket_name,
             )
             return
 
@@ -630,6 +639,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
             try:
                 result.extend(self.expand_entry(bucket_name, entry))
             except Exception as exc:
+                self._listing_incomplete = True
                 msg = (
                     f"Failed to expand manifest entry with dataPath "
                     f"'{entry.dataPath}' in bucket '{bucket_name}': "
