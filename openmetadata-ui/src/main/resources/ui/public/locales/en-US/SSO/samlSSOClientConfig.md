@@ -281,6 +281,8 @@ $$section
   - Use usernames (NOT full email addresses)
   - At least one admin principal is required
   - For SAML, username is derived from NameID (if email format, uses part before @)
+  - Add each username as its own entry. Entries must match a username exactly, so an entry such as `jane.doe@company.com, john.smith@company.com` gives no one admin access.
+  - To check a username, run **Test Login**: its result shows the username under **User**.
 $$
 
 $$section
