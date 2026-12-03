@@ -193,20 +193,16 @@ public class UserCollection implements Iterable<User> {
    * API.
    */
   private PageResult fetchPage(String cursor) {
-    try {
-      ListParams pageParams = params.copy();
-      if (cursor != null) {
-        pageParams.setAfter(cursor);
-        pageParams.setBefore(null);
-      }
-      ListResponse<User> response = client.users().list(pageParams);
-      List<User> data = response.getData();
-      String nextCursor = response.getPaging() != null ? response.getPaging().getAfter() : null;
-      boolean more = nextCursor != null && !data.isEmpty();
-      return new PageResult(data, nextCursor, more);
-    } catch (Exception e) {
-      throw new RuntimeException("Failed to load next page", e);
+    ListParams pageParams = params.copy();
+    if (cursor != null) {
+      pageParams.setAfter(cursor);
+      pageParams.setBefore(null);
     }
+    ListResponse<User> response = client.users().list(pageParams);
+    List<User> data = response.getData();
+    String nextCursor = response.getPaging() != null ? response.getPaging().getAfter() : null;
+    boolean more = nextCursor != null && !data.isEmpty();
+    return new PageResult(data, nextCursor, more);
   }
 
   /**
