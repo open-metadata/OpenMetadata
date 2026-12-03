@@ -135,6 +135,7 @@ class K8sPipelineClientTest {
   @Mock private BatchV1Api.APIcreateNamespacedJobRequest createJobRequest;
   @Mock private BatchV1Api.APIlistNamespacedJobRequest listJobRequest;
   @Mock private BatchV1Api.APIdeleteNamespacedJobRequest deleteJobRequest;
+  @Mock private BatchV1Api.APIreadNamespacedJobRequest readJobRequest;
   @Mock private BatchV1Api.APIreadNamespacedCronJobRequest readCronJobRequest;
   @Mock private BatchV1Api.APIreplaceNamespacedCronJobRequest replaceCronJobRequest;
   @Mock private BatchV1Api.APIcreateNamespacedCronJobRequest createCronJobRequest;
@@ -162,7 +163,7 @@ class K8sPipelineClientTest {
   private ServiceEntityInterface testService;
   private static final String NAMESPACE = "openmetadata-pipelines";
   private static final String K8S_BASE_PATH = "https://kubernetes.default.svc";
-  private static final String BOT_TOKEN = "test-jwt-token";
+  private static final String CONFIG_MARKER = "test-jwt-token";
   private static final String JOB_UID = "job-uid";
   private static final String OMJOB_UID = "omjob-uid";
   private static final String SAMPLE_INGESTION_LOG_LINE =
@@ -211,9 +212,9 @@ class K8sPipelineClientTest {
   }
 
   /**
-   * The workflow config carries the bot credentials, so it lives in the pipeline's Secret and the
-   * scheduled pods read it from there. Deploying also removes the ConfigMap earlier releases kept
-   * it in, which is how an upgrade's deploy-pipelines moves existing pipelines over.
+   * The workflow config lives in the pipeline's Secret and the scheduled pods read it from there.
+   * Deploying also removes the ConfigMap earlier releases kept it in, which is how an upgrade's
+   * deploy-pipelines moves existing pipelines over.
    */
   @Test
   void testDeployedConfigLivesOnlyInThePipelineSecret() throws Exception {
@@ -230,7 +231,7 @@ class K8sPipelineClientTest {
     V1Secret secret = secretCaptor.getValue();
     assertEquals("om-secret-test-pipeline", secret.getMetadata().getName());
     assertEquals(List.of("config"), List.copyOf(secret.getData().keySet()));
-    assertTrue(secretConfig(secret).contains(BOT_TOKEN), "the scheduled pods need the token");
+    assertTrue(secretConfig(secret).contains(CONFIG_MARKER), "the scheduled pods need the config");
 
     ArgumentCaptor<V1CronJob> cronJobCaptor = ArgumentCaptor.forClass(V1CronJob.class);
     verify(batchApi).createNamespacedCronJob(eq(NAMESPACE), cronJobCaptor.capture());
@@ -246,7 +247,8 @@ class K8sPipelineClientTest {
             .get(0)
             .getEnv();
     assertConfigReadFromSecret(env, "om-secret-test-pipeline");
-    assertFalse(Yaml.dump(cronJob).contains(BOT_TOKEN), "the CronJob must not carry the token");
+    assertFalse(
+        Yaml.dump(cronJob).contains(CONFIG_MARKER), "the CronJob must not carry the config");
 
     verify(coreApi, never()).createNamespacedConfigMap(any(), any());
     verify(coreApi, never()).replaceNamespacedConfigMap(any(), any(), any());
@@ -403,7 +405,7 @@ class K8sPipelineClientTest {
 
   /**
    * A one-off run's config goes to a Secret named after the run and owned by its Job, so the Job
-   * spec holds no token and Kubernetes deletes the Secret with the Job.
+   * spec holds no config and Kubernetes deletes the Secret with the Job.
    */
   @Test
   void testRunPipelineReadsItsConfigFromASecretTheJobOwns() throws Exception {
@@ -418,13 +420,13 @@ class K8sPipelineClientTest {
     String jobName = job.getMetadata().getName();
     assertConfigReadFromSecret(
         job.getSpec().getTemplate().getSpec().getContainers().get(0).getEnv(), jobName);
-    assertFalse(Yaml.dump(job).contains(BOT_TOKEN), "the Job must not carry the token");
+    assertFalse(Yaml.dump(job).contains(CONFIG_MARKER), "the Job must not carry the config");
 
     V1Secret secret = capturedSecret();
     assertEquals(jobName, secret.getMetadata().getName());
     assertEquals(job.getMetadata().getLabels(), secret.getMetadata().getLabels());
     assertOwnedBy(secret, "batch/v1", "Job", jobName, JOB_UID);
-    assertTrue(secretConfig(secret).contains(BOT_TOKEN), "the run's pod needs the token");
+    assertTrue(secretConfig(secret).contains(CONFIG_MARKER), "the run's pod needs the config");
   }
 
   /** A run whose Secret cannot be written could never start, so its Job is deleted again. */
@@ -483,6 +485,86 @@ class K8sPipelineClientTest {
             eq(NAMESPACE),
             eq("omjobs"),
             eq(secretCaptor.getValue().getMetadata().getName()));
+  }
+
+  /**
+   * A Secret create retried after a server error can find its first attempt written and get 409.
+   * The Secret is named after the run, so it is this run's: the run is kept and the trigger works.
+   */
+  @Test
+  void testRunPipelineKeepsTheJobWhenARetriedSecretCreateFindsItWritten() throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute()).thenReturn(createdJob());
+    when(coreApi.createNamespacedSecret(eq(NAMESPACE), any())).thenReturn(createSecretRequest);
+    when(createSecretRequest.execute())
+        .thenThrow(new ApiException(504, "Gateway Timeout"))
+        .thenThrow(new ApiException(409, "AlreadyExists"));
+    when(coreApi.readNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(readSecretRequest);
+    when(readSecretRequest.execute()).thenReturn(new V1Secret());
+
+    PipelineServiceClientResponse response = client.runPipeline(pipeline, testService);
+
+    assertEquals(200, response.getCode());
+    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
+    verify(coreApi, times(2)).createNamespacedSecret(eq(NAMESPACE), any());
+    verify(coreApi)
+        .readNamespacedSecret(eq(jobCaptor.getValue().getMetadata().getName()), eq(NAMESPACE));
+    verify(batchApi, never()).deleteNamespacedJob(any(), any());
+  }
+
+  /**
+   * A Job create retried after a server error can find its first attempt written and get 409. The
+   * Job is named after the run, so it is read back and its Secret is owned by it.
+   */
+  @Test
+  void testRunPipelineReadsBackTheJobARetriedCreateFindsWritten() throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute())
+        .thenThrow(new ApiException(500, "Internal Server Error"))
+        .thenThrow(new ApiException(409, "AlreadyExists"));
+    when(batchApi.readNamespacedJob(any(), eq(NAMESPACE))).thenReturn(readJobRequest);
+    when(readJobRequest.execute()).thenReturn(createdJob());
+    stubSecretCreation();
+
+    PipelineServiceClientResponse response = client.runPipeline(pipeline, testService);
+
+    assertEquals(200, response.getCode());
+    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi, times(2)).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
+    String jobName = jobCaptor.getValue().getMetadata().getName();
+    verify(batchApi).readNamespacedJob(eq(jobName), eq(NAMESPACE));
+    assertOwnedBy(capturedSecret(), "batch/v1", "Job", jobName, JOB_UID);
+  }
+
+  @Test
+  void testRunPipelineWithOMJobOperatorReadsBackTheOMJobARetriedCreateFindsWritten()
+      throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    when(customObjectsApi.createNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
+        .thenReturn(createCustomObjectRequest);
+    when(createCustomObjectRequest.execute())
+        .thenThrow(new ApiException(503, "Service Unavailable"))
+        .thenThrow(new ApiException(409, "AlreadyExists"));
+    when(customObjectsApi.getNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
+        .thenReturn(getCustomObjectRequest);
+    when(getCustomObjectRequest.execute()).thenReturn(Map.of("metadata", Map.of("uid", OMJOB_UID)));
+    stubSecretCreation();
+
+    PipelineServiceClientResponse response = clientWithOMJob.runPipeline(pipeline, testService);
+
+    assertEquals(200, response.getCode());
+    V1Secret secret = capturedSecret();
+    String omJobName = secret.getMetadata().getName();
+    verify(customObjectsApi)
+        .getNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), eq(omJobName));
+    assertOwnedBy(secret, "pipelines.openmetadata.org/v1", "OMJob", omJobName, OMJOB_UID);
   }
 
   @Test
@@ -576,8 +658,8 @@ class K8sPipelineClientTest {
     assertConfigReadFromSecret(omJobSpec.getMainPodSpec().getEnv(), "om-secret-test-pipeline");
     assertConfigReadFromSecret(omJobSpec.getExitHandlerSpec().getEnv(), "om-secret-test-pipeline");
     assertFalse(
-        JsonUtils.pojoToJson(cronOMJob.toMap()).contains(BOT_TOKEN),
-        "the CronOMJob must not carry the token");
+        JsonUtils.pojoToJson(cronOMJob.toMap()).contains(CONFIG_MARKER),
+        "the CronOMJob must not carry the config");
   }
 
   @Test
@@ -1841,8 +1923,8 @@ class K8sPipelineClientTest {
   }
 
   /**
-   * An automation workflow and an application each carry their bot's server connection, so their
-   * Jobs read them from a Secret the Job owns, like an ingestion run.
+   * An automation workflow's and an application's Jobs read their config from a Secret the Job
+   * owns, like an ingestion run.
    */
   @Test
   void testAutomationAndApplicationJobsReadTheirConfigFromASecretTheJobOwns() throws Exception {
@@ -1864,11 +1946,11 @@ class K8sPipelineClientTest {
       String jobName = job.getMetadata().getName();
       assertConfigReadFromSecret(
           job.getSpec().getTemplate().getSpec().getContainers().get(0).getEnv(), jobName);
-      assertFalse(Yaml.dump(job).contains(BOT_TOKEN), jobName + " must not carry the token");
+      assertFalse(Yaml.dump(job).contains(CONFIG_MARKER), jobName + " must not carry the config");
       V1Secret secret = secretCaptor.getAllValues().get(run);
       assertEquals(jobName, secret.getMetadata().getName());
       assertOwnedBy(secret, "batch/v1", "Job", jobName, JOB_UID);
-      assertTrue(secretConfig(secret).contains(BOT_TOKEN), jobName + " needs the token");
+      assertTrue(secretConfig(secret).contains(CONFIG_MARKER), jobName + " needs the config");
     }
   }
 
@@ -2096,7 +2178,7 @@ class K8sPipelineClientTest {
 
   /**
    * Both pods of an OMJob read the config from a Secret named after the OMJob and owned by it, so
-   * neither the OMJob nor the pods the operator builds from it carry the token.
+   * neither the OMJob nor the pods the operator builds from it carry the config.
    */
   @SuppressWarnings("unchecked")
   private void assertOMJobReadsItsConfigFromASecretItOwns(
@@ -2112,12 +2194,12 @@ class K8sPipelineClientTest {
       assertEquals(omJobName, secretKeyRef.get("name"));
       assertEquals("config", secretKeyRef.get("key"));
     }
-    assertFalse(JsonUtils.pojoToJson(omJob).contains(BOT_TOKEN), "the OMJob must not carry it");
+    assertFalse(JsonUtils.pojoToJson(omJob).contains(CONFIG_MARKER), "the OMJob must not carry it");
 
     V1Secret secret = capturedSecret();
     assertEquals(omJobName, secret.getMetadata().getName());
     assertOwnedBy(secret, "pipelines.openmetadata.org/v1", "OMJob", omJobName, OMJOB_UID);
-    assertTrue(secretConfig(secret).contains(BOT_TOKEN), "the OMJob's pods need the token");
+    assertTrue(secretConfig(secret).contains(CONFIG_MARKER), "the OMJob's pods need the config");
   }
 
   @Test
@@ -2662,8 +2744,8 @@ class K8sPipelineClientTest {
     env.forEach(
         var ->
             assertFalse(
-                var.getValue() != null && var.getValue().contains(BOT_TOKEN),
-                var.getName() + " must not carry the token"));
+                var.getValue() != null && var.getValue().contains(CONFIG_MARKER),
+                var.getName() + " must not carry the config"));
   }
 
   private static void assertOwnedBy(
@@ -2703,14 +2785,14 @@ class K8sPipelineClientTest {
     return pipeline;
   }
 
-  /** A server connection as the server hands it to a run: with the bot's token. */
+  /** A server connection as the server hands it to a run. */
   private static OpenMetadataConnection createTestServerConnection() {
     OpenMetadataConnection serverConnection = new OpenMetadataConnection();
     serverConnection.setHostPort("http://localhost:8585");
     serverConnection.setAuthProvider(AuthProvider.OPENMETADATA);
 
     OpenMetadataJWTClientConfig jwtConfig = new OpenMetadataJWTClientConfig();
-    jwtConfig.setJwtToken(BOT_TOKEN);
+    jwtConfig.setJwtToken(CONFIG_MARKER);
     serverConnection.setSecurityConfig(jwtConfig);
     return serverConnection;
   }

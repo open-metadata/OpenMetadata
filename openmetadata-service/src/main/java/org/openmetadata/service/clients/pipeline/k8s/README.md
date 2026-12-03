@@ -7,7 +7,7 @@ the `openmetadata-k8s-operator` custom resources (OMJob/CronOMJob) execute them.
 High-Level Components
 ---------------------
 - K8sPipelineClient (server side)
-  - Builds the workflow config, which carries the bot credentials.
+  - Builds the workflow config, which carries the OpenMetadata server connection.
   - Creates the Secrets the pods read that config from.
   - Creates Jobs, CronJobs, OMJobs, or CronOMJobs depending on configuration.
 - OMJob Operator (custom controller)

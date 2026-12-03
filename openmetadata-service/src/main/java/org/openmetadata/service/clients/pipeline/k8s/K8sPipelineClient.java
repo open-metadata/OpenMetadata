@@ -95,7 +95,8 @@ import org.slf4j.MDC;
  * Key features:
  * - Scheduled pipelines run as CronJobs
  * - On-demand runs create one-off Jobs
- * - The workflow configuration, which carries the bot credentials, is stored in K8s Secrets
+ * - The workflow configuration, which carries the OpenMetadata server connection, is stored in
+ *   K8s Secrets
  * - Logs retrieved from pod logs or streamed to OM server
  *
  * <p>ADR:2026-12-02-kubernetes-pipeline-pods-read-their-config-from-a-secret
@@ -194,6 +195,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private static final String NAMESPACE_PREFIX = " in namespace: ";
   private static final String KUBERNETES_CLUSTER_PREFIX = "Kubernetes cluster - namespace: ";
   private static final int KUBERNETES_NAME_MAX_LENGTH = 63;
+  private static final int HTTP_CONFLICT = 409;
   private static final String KUBERNETES_CLUSTER = "Kubernetes cluster";
   private static final String NO_LOGS_MESSAGE = "No logs available for pod: ";
   private static final String NO_PODS_MESSAGE = "No pods found for this pipeline";
@@ -617,17 +619,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
       if (useOMJobOperator) {
         // Use OMJob operator for guaranteed exit handler execution
         OMJob omJob = buildOMJob(ingestionPipeline, runId);
-        Object createdOMJob =
-            executeWithRetry(
-                () ->
-                    customObjectsApi
-                        .createNamespacedCustomObject(
-                            OMJOB_GROUP,
-                            OMJOB_VERSION,
-                            k8sConfig.getNamespace(),
-                            OMJOB_PLURAL,
-                            omJob.toMap())
-                        .execute());
+        Object createdOMJob = createRunOMJob(omJob);
         createOMJobConfigSecret(omJob, createdOMJob, workflowConfig);
         LOG.info(
             "Created OMJob {} for pipeline {} [correlationId={}]",
@@ -637,9 +629,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
       } else {
         // Use regular Job with lifecycle hooks
         V1Job job = buildJob(ingestionPipeline, runId);
-        V1Job createdJob =
-            executeWithRetry(
-                () -> batchApi.createNamespacedJob(k8sConfig.getNamespace(), job).execute());
+        V1Job createdJob = createRunJob(job);
         createJobConfigSecret(job, createdJob, workflowConfig);
         LOG.info(
             "Created Job {} for pipeline {} [correlationId={}]",
@@ -1104,17 +1094,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
       String applicationConfig = JsonUtils.pojoToJson(application);
       if (useOMJobOperator) {
         OMJob omJob = buildApplicationOMJob(application, runId, jobName);
-        Object createdOMJob =
-            executeWithRetry(
-                () ->
-                    customObjectsApi
-                        .createNamespacedCustomObject(
-                            OMJOB_GROUP,
-                            OMJOB_VERSION,
-                            k8sConfig.getNamespace(),
-                            OMJOB_PLURAL,
-                            omJob.toMap())
-                        .execute());
+        Object createdOMJob = createRunOMJob(omJob);
         createOMJobConfigSecret(omJob, createdOMJob, applicationConfig);
       } else {
         V1Job job = buildApplicationJob(application, runId, jobName);
@@ -1428,12 +1408,57 @@ public class K8sPipelineClient extends PipelineServiceClient {
             .annotations(podAnnotations())
             .ownerReferences(List.of(run));
     V1Secret secret = buildConfigSecret(metadata, config);
+    String namespace = k8sConfig.getNamespace();
     try {
-      executeWithRetry(
-          () -> coreApi.createNamespacedSecret(k8sConfig.getNamespace(), secret).execute());
+      createRunObject(
+          () -> coreApi.createNamespacedSecret(namespace, secret).execute(),
+          () -> coreApi.readNamespacedSecret(run.getName(), namespace).execute());
     } catch (ApiException | PipelineServiceClientException e) {
       deleteRunWithoutConfig(run.getName(), deleteRun);
       throw e;
+    }
+  }
+
+  private V1Job createRunJob(V1Job job) throws ApiException {
+    String namespace = k8sConfig.getNamespace();
+    return createRunObject(
+        () -> batchApi.createNamespacedJob(namespace, job).execute(),
+        () -> batchApi.readNamespacedJob(job.getMetadata().getName(), namespace).execute());
+  }
+
+  private Object createRunOMJob(OMJob omJob) throws ApiException {
+    String namespace = k8sConfig.getNamespace();
+    return createRunObject(
+        () ->
+            customObjectsApi
+                .createNamespacedCustomObject(
+                    OMJOB_GROUP, OMJOB_VERSION, namespace, OMJOB_PLURAL, omJob.toMap())
+                .execute(),
+        () ->
+            customObjectsApi
+                .getNamespacedCustomObject(
+                    OMJOB_GROUP,
+                    OMJOB_VERSION,
+                    namespace,
+                    OMJOB_PLURAL,
+                    omJob.getMetadata().getName())
+                .execute());
+  }
+
+  /**
+   * Creates an object of a one-off run, named after the run. A create retried after a server error
+   * may find its first attempt already written and get 409. The name is unique to the run, so the
+   * object found is this run's, and it is read back in place of the create's answer.
+   */
+  private <T> T createRunObject(K8sApiCall<T> create, K8sApiCall<T> readExisting)
+      throws ApiException {
+    try {
+      return executeWithRetry(create);
+    } catch (ApiException e) {
+      if (e.getCode() != HTTP_CONFLICT) {
+        throw e;
+      }
+      return executeWithRetry(readExisting);
     }
   }
 
