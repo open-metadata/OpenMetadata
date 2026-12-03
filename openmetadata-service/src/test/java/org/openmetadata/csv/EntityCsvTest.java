@@ -58,6 +58,7 @@ import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.EventType;
@@ -99,6 +100,7 @@ public class EntityCsvTest {
   private static final String IMPORTING_BOT = "caip-bot";
   private static final List<CsvHeader> CSV_HEADERS;
   private static final String HEADER_STRING = "h1*,h2,h3" + LINE_SEPARATOR;
+  private static final String ORDERS_FQN = "service.db.schema.orders";
   // The stray character after the closing quote makes Commons CSV fail while iterating records.
   private static final String MALFORMED_QUOTED_CSV =
       HEADER_STRING + "\"value1\"x,value2,value3" + LINE_SEPARATOR;
@@ -1019,7 +1021,81 @@ public class EntityCsvTest {
     assertEquals(
         "service.db.schema.orders.address.location.street", street.getFullyQualifiedName());
     assertEquals(64, street.getDataLength());
-    assertEquals(0, street.getOrdinalPosition());
+    assertEquals(1, street.getOrdinalPosition());
+  }
+
+  @Test
+  void test_updateColumnsFromCsvRecursiveKeepsStoredPositionOfEditedColumn() throws Exception {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    Table table =
+        new Table()
+            .withFullyQualifiedName(ORDERS_FQN)
+            .withColumns(
+                new ArrayList<>(
+                    List.of(
+                        storedColumn("id", 1),
+                        storedColumn("status", 2),
+                        storedColumn("total", 3))));
+
+    // The planner passes on only edited rows, so the edited column is the file's first row
+    testCsv.updateColumns(
+        table,
+        columnRecord(
+            testCsv, "total", "Total", "Order total", ORDERS_FQN + ".total", "int", "INT", "", ""));
+
+    Column total = table.getColumns().get(2);
+    assertEquals("Order total", total.getDescription());
+    assertEquals(3, total.getOrdinalPosition());
+    assertEquals(
+        List.of(1, 2, 3), table.getColumns().stream().map(Column::getOrdinalPosition).toList());
+  }
+
+  @Test
+  void test_updateColumnsFromCsvRecursivePutsNewColumnAfterTableColumns() throws Exception {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    Table table =
+        new Table()
+            .withFullyQualifiedName(ORDERS_FQN)
+            .withColumns(new ArrayList<>(List.of(storedColumn("id", 1), storedColumn("total", 5))));
+
+    testCsv.updateColumns(
+        table,
+        columnRecord(
+            testCsv, "email", "", "", ORDERS_FQN + ".email", "varchar", "VARCHAR", "", "64"));
+
+    Column email = table.getColumns().get(2);
+    assertEquals("email", email.getName());
+    assertEquals(6, email.getOrdinalPosition());
+  }
+
+  @Test
+  void test_updateColumnsFromCsvRecursivePutsNewNestedColumnAfterParentChildren() throws Exception {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    Column address =
+        storedColumn("address", 2)
+            .withDataType(ColumnDataType.STRUCT)
+            .withChildren(
+                new ArrayList<>(
+                    List.of(
+                        storedColumn("address.street", 1).withName("street"),
+                        storedColumn("address.city", 2).withName("city"))));
+    Table table =
+        new Table()
+            .withFullyQualifiedName(ORDERS_FQN)
+            .withColumns(new ArrayList<>(List.of(storedColumn("id", 1), address)));
+
+    testCsv.updateColumns(
+        table,
+        columnRecord(
+            testCsv, "address.zip", "", "", ORDERS_FQN + ".address.zip", "int", "INT", "", ""));
+
+    Column zip = address.getChildren().get(2);
+    assertEquals("zip", zip.getName());
+    assertEquals(3, zip.getOrdinalPosition());
+    assertEquals(2, address.getOrdinalPosition());
   }
 
   @Test
@@ -3179,6 +3255,14 @@ public class EntityCsvTest {
     fields.set(16, arrayDataType);
     fields.set(17, dataLength);
     return testCsv.parse(recordToString(fields)).get(0);
+  }
+
+  private static Column storedColumn(String columnFqn, int ordinalPosition) {
+    return new Column()
+        .withName(columnFqn)
+        .withFullyQualifiedName(ORDERS_FQN + "." + columnFqn)
+        .withDataType(ColumnDataType.INT)
+        .withOrdinalPosition(ordinalPosition);
   }
 
   private static CSVRecord storedProcedureRecord(

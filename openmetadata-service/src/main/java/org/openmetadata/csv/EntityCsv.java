@@ -2627,11 +2627,11 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
             csvRecord,
             List.of(Pair.of(4, TagSource.CLASSIFICATION), Pair.of(5, TagSource.GLOSSARY)));
     column.withTags(nullOrEmpty(tagLabels) ? null : tagLabels);
-    column.withOrdinalPosition((int) csvRecord.getRecordNumber() - 1);
 
     if (!columnExists) {
       String[] parts = FullyQualifiedName.split(columnFqn);
       if (parts.length == 1) {
+        column.withOrdinalPosition(nextOrdinalPosition(table.getColumns()));
         table.getColumns().add(column);
       } else {
         String parentFqn = String.join(Entity.SEPARATOR, Arrays.copyOf(parts, parts.length - 1));
@@ -2653,9 +2653,26 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         }
         column.withName(parts[parts.length - 1]);
         if (parent.getChildren() == null) parent.setChildren(new ArrayList<>());
+        column.withOrdinalPosition(nextOrdinalPosition(parent.getChildren()));
         parent.getChildren().add(column);
       }
     }
+  }
+
+  /**
+   * A column the import adds goes after its siblings, and an existing one keeps its stored
+   * position: the file has no position column, its row numbers count rows of every table, and the
+   * planner drops a row that only moved. See
+   * ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write.
+   */
+  private static int nextOrdinalPosition(List<Column> siblings) {
+    int highest =
+        listOrEmpty(siblings).stream()
+            .map(Column::getOrdinalPosition)
+            .filter(Objects::nonNull)
+            .max(Comparator.naturalOrder())
+            .orElse(0);
+    return highest + 1;
   }
 
   private Column createMissingParentHierarchyForDryRun(Table table, String parentFqn) {
