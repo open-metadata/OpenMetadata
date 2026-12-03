@@ -79,6 +79,23 @@ const SETTINGS = migratedTo.browser(
   `${BROWSER_TESTS}/SettingsPermissions.browser.test.tsx`
 );
 
+// The UI part in a browser test; soft delete with restore, and hard delete,
+// each in their own Java IT (one `Class#method` per marker).
+const deleteAndRestore = (browserTest: string) => {
+  const split = migratedTo.split(
+    browserTest,
+    'UserResourceIT#test_softDeleteAndRestoreUser'
+  );
+
+  return {
+    tag: split.tag,
+    annotation: [
+      ...split.annotation,
+      migratedTo.javaIT('UserResourceIT#test_hardDeleteUser').annotation,
+    ],
+  };
+};
+
 const userName = `pw-user-${uuid()}`;
 const expirationTime = [1, 7, 30, 60, 90];
 
@@ -263,10 +280,7 @@ test.describe('User with Admin Roles', () => {
 
   test(
     'Admin soft & hard delete and restore user',
-    migratedTo.split(
-      `${BROWSER_TESTS}/UserListActions.browser.test.tsx`,
-      'UserResourceIT#test_softDeleteAndRestoreUser, UserResourceIT#test_hardDeleteUser'
-    ),
+    deleteAndRestore(`${BROWSER_TESTS}/UserListActions.browser.test.tsx`),
     async ({ adminPage }) => {
       await redirectToHomePage(adminPage);
       await visitUserListPage(adminPage);
@@ -298,10 +312,7 @@ test.describe('User with Admin Roles', () => {
 
   test(
     'Admin soft & hard delete and restore user from profile page',
-    migratedTo.split(
-      `${BROWSER_TESTS}/UserProfile.browser.test.tsx`,
-      'UserResourceIT#test_softDeleteAndRestoreUser, UserResourceIT#test_hardDeleteUser'
-    ),
+    deleteAndRestore(`${BROWSER_TESTS}/UserProfile.browser.test.tsx`),
     async ({ adminPage }) => {
       await redirectToHomePage(adminPage);
       await settingClick(adminPage, GlobalSettingOptions.USERS);
