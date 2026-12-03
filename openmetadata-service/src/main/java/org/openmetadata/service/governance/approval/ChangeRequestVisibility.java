@@ -20,6 +20,7 @@ import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -90,15 +91,59 @@ public final class ChangeRequestVisibility {
   }
 
   public static List<ChangeRequest> listForDataProduct(
-      Authorizer authorizer, SecurityContext context, UUID productId, int limit) {
+      Authorizer authorizer, SecurityContext context, UUID productId, int limit, boolean openOnly) {
+    boolean productOwner = authorizeProduct(authorizer, context, productId);
+    var dao = ChangeRequestService.dao().changeRequestDAO();
+    List<ChangeRequest> candidates =
+        openOnly
+            ? dao.listOpenByDataProduct(productId, ChangeRequestService.openStatusValues())
+            : dao.listByDataProduct(productId, limit);
+    List<ChangeRequest> visible =
+        candidates.stream()
+            .filter(request -> canViewMembership(authorizer, context, request, productOwner))
+            .toList();
+    return projectMembershipOperations(productId, visible);
+  }
+
+  public static List<ChangeRequest> listDataProductHistory(
+      Authorizer authorizer,
+      SecurityContext context,
+      UUID productId,
+      int limit,
+      long cursorTime,
+      String cursorId) {
+    boolean productOwner = authorizeProduct(authorizer, context, productId);
+    List<ChangeRequest> visible = new ArrayList<>();
+    var dao = ChangeRequestService.dao().changeRequestDAO();
+    List<String> openStatuses = ChangeRequestService.openStatusValues();
+    // Scan past unreadable rows; the response and its cursor depend only on visible requests.
+    int batchSize = Math.max(50, limit + 1);
+    List<ChangeRequest> batch;
+    do {
+      batch =
+          dao.listHistoryByDataProduct(productId, openStatuses, cursorTime, cursorId, batchSize);
+      batch.stream()
+          .filter(request -> canViewMembership(authorizer, context, request, productOwner))
+          .limit(limit + 1L - visible.size())
+          .forEach(visible::add);
+      if (!batch.isEmpty()) {
+        cursorTime = batch.getLast().getUpdatedAt();
+        cursorId = batch.getLast().getId().toString();
+      }
+    } while (batch.size() == batchSize && visible.size() <= limit);
+    return projectMembershipOperations(productId, visible);
+  }
+
+  private static boolean authorizeProduct(
+      Authorizer authorizer, SecurityContext context, UUID productId) {
     ResourceContext<?> product = new ResourceContext<>(Entity.DATA_PRODUCT, productId, null);
     authorizer.authorize(
         context, new OperationContext(Entity.DATA_PRODUCT, MetadataOperation.VIEW_BASIC), product);
-    boolean productOwner = seesAll(context.getUserPrincipal().getName(), product);
-    List<ChangeRequest> visible =
-        ChangeRequestService.dao().changeRequestDAO().listByDataProduct(productId, limit).stream()
-            .filter(request -> canViewMembership(authorizer, context, request, productOwner))
-            .toList();
+    return seesAll(context.getUserPrincipal().getName(), product);
+  }
+
+  private static List<ChangeRequest> projectMembershipOperations(
+      UUID productId, List<ChangeRequest> visible) {
     Map<UUID, ChangeRevision> revisions = ChangeRequestService.activeRevisions(visible);
     // Product owners who can see this list are not necessarily authorized to read the revision.
     // Return only the operation kind, not the underlying values or the rest of the revision.

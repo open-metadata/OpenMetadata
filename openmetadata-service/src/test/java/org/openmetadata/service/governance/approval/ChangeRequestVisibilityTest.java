@@ -21,7 +21,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -29,6 +31,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.core.SecurityContext;
 import java.security.Principal;
 import java.util.List;
@@ -287,6 +290,55 @@ class ChangeRequestVisibilityTest {
     assertThrows(
         BadRequestException.class,
         () -> ChangeRequestVisibility.list(authorizer, securityContext, null, null, false, LIMIT));
+  }
+
+  @Test
+  void openMembershipListingIsIndependentOfTheHistoryLimit() {
+    asAdmin();
+    UUID product = UUID.randomUUID();
+    List<ChangeRequest> open =
+        IntStream.range(0, 60)
+            .mapToObj(index -> request(ALICE, ChangeRequestStatus.PENDING, index))
+            .toList();
+    when(requests.listOpenByDataProduct(product, ChangeRequestService.openStatusValues()))
+        .thenReturn(open);
+
+    assertEquals(
+        ids(open),
+        ids(
+            ChangeRequestVisibility.listForDataProduct(
+                authorizer, securityContext, product, LIMIT, true)));
+    verify(requests, never()).listByDataProduct(any(), anyInt());
+  }
+
+  @Test
+  void membershipHistoryReadsPastUnreadableRowsForAFullVisiblePage() {
+    asAdmin();
+    UUID product = UUID.randomUUID();
+    List<String> statuses = ChangeRequestService.openStatusValues();
+    doThrow(new ForbiddenException())
+        .when(authorizer)
+        .authorize(any(), any(), argThat(resource -> Entity.TABLE.equals(resource.getResource())));
+    List<ChangeRequest> hidden =
+        IntStream.range(0, 50)
+            .mapToObj(
+                index ->
+                    request(ALICE, ChangeRequestStatus.REJECTED, 500 - index)
+                        .withEntityType(Entity.TABLE))
+            .toList();
+    ChangeRequest nextVisible = request(ALICE, ChangeRequestStatus.REJECTED, 449);
+    ChangeRequest lookahead = request(ALICE, ChangeRequestStatus.APPLIED, 448);
+    when(requests.listHistoryByDataProduct(product, statuses, Long.MAX_VALUE, "", 50))
+        .thenReturn(hidden);
+    when(requests.listHistoryByDataProduct(
+            product, statuses, 451, hidden.getLast().getId().toString(), 50))
+        .thenReturn(List.of(nextVisible, lookahead));
+
+    assertEquals(
+        ids(List.of(nextVisible, lookahead)),
+        ids(
+            ChangeRequestVisibility.listDataProductHistory(
+                authorizer, securityContext, product, 1, Long.MAX_VALUE, "")));
   }
 
   @Test

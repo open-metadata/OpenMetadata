@@ -34,6 +34,7 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.List;
 import java.util.UUID;
 import org.openmetadata.schema.api.governance.OverrideChangeRequest;
 import org.openmetadata.schema.api.governance.WithdrawChangeRequest;
@@ -51,6 +52,7 @@ import org.openmetadata.service.secrets.masker.McpServerMasker;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.util.RestUtil;
 
 @Path("/v1/changeRequests")
 @Tag(
@@ -105,11 +107,63 @@ public class ChangeRequestResource {
   public ResultList<ChangeRequest> listDataProductMembershipRequests(
       @Context SecurityContext context,
       @PathParam("productId") UUID productId,
+      @Parameter(description = "'open' lists all visible unresolved requests.")
+          @QueryParam("statusGroup")
+          String statusGroup,
       @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(500) int limit) {
     return new ResultList<>(
-        ChangeRequestVisibility.listForDataProduct(authorizer, context, productId, limit).stream()
+        ChangeRequestVisibility.listForDataProduct(
+                authorizer, context, productId, limit, parseStatusGroup(statusGroup))
+            .stream()
             .map(McpServerMasker::maskChangeRequest)
             .toList());
+  }
+
+  @GET
+  @Path("/dataProduct/{productId}/history")
+  @Operation(
+      operationId = "listDataProductMembershipRequestHistory",
+      summary = "Page through a data product's visible resolved membership requests")
+  public MembershipHistoryPage listMembershipHistory(
+      @Context SecurityContext context,
+      @PathParam("productId") UUID productId,
+      @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(500) int limit,
+      @Parameter(description = "The next-page cursor from the response's after field.")
+          @QueryParam("after")
+          String after) {
+    MembershipHistoryCursor cursor = parseHistoryCursor(after);
+    List<ChangeRequest> visible =
+        ChangeRequestVisibility.listDataProductHistory(
+            authorizer, context, productId, limit, cursor.time(), cursor.id());
+    String next = null;
+    if (visible.size() > limit) {
+      ChangeRequest last = visible.get(limit - 1);
+      next = RestUtil.encodeCursor(last.getUpdatedAt() + ":" + last.getId());
+    }
+    return new MembershipHistoryPage(
+        visible.stream().limit(limit).map(McpServerMasker::maskChangeRequest).toList(), next);
+  }
+
+  public record MembershipHistoryPage(List<ChangeRequest> data, String after) {}
+
+  record MembershipHistoryCursor(long time, String id) {}
+
+  static MembershipHistoryCursor parseHistoryCursor(String after) {
+    MembershipHistoryCursor cursor = new MembershipHistoryCursor(Long.MAX_VALUE, "");
+    if (after != null && !after.isEmpty()) {
+      try {
+        String[] parts = RestUtil.decodeCursor(after).split(":", 2);
+        if (parts.length != 2) {
+          throw new IllegalArgumentException("Invalid cursor");
+        }
+        cursor =
+            new MembershipHistoryCursor(
+                Long.parseLong(parts[0]), UUID.fromString(parts[1]).toString());
+      } catch (IllegalArgumentException ex) {
+        throw new BadRequestException("Invalid membership request history cursor");
+      }
+    }
+    return cursor;
   }
 
   @GET

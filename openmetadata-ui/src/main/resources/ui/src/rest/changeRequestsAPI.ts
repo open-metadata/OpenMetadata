@@ -41,14 +41,27 @@ export const getChangeRequestsForEntity = async (
   return response.data.data;
 };
 
-export const getDataProductMembershipRequests = async (
-  productId: string
-): Promise<ChangeRequest[]> => {
-  const { data } = await APIClient.get<PagingResponse<ChangeRequest[]>>(
-    `${BASE_URL}/dataProduct/${encodeURIComponent(productId)}`
-  );
+type MembershipRequestPage = {
+  data: ChangeRequest[];
+  after?: string | null;
+};
 
-  return data.data;
+export const getDataProductMembershipRequests = async (
+  productId: string,
+  params: { statusGroup: 'open' | 'history'; limit?: number; after?: string }
+): Promise<MembershipRequestPage> => {
+  const { statusGroup, ...page } = params;
+  const path = `${BASE_URL}/dataProduct/${encodeURIComponent(productId)}`;
+  const { data } =
+    statusGroup === 'history'
+      ? await APIClient.get<MembershipRequestPage>(`${path}/history`, {
+          params: page,
+        })
+      : await APIClient.get<MembershipRequestPage>(path, {
+          params: { statusGroup },
+        });
+
+  return data;
 };
 
 /** One change request with its active revision. */

@@ -13,12 +13,15 @@
 
 package org.openmetadata.service.resources.governance;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import jakarta.ws.rs.BadRequestException;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.service.util.RestUtil;
 
 /**
  * Unit tests for the {@code statusGroup} query param parsing in {@link ChangeRequestResource}. The
@@ -27,6 +30,25 @@ import org.junit.jupiter.api.Test;
  * result.
  */
 class ChangeRequestResourceTest {
+
+  @Test
+  void historyCursorRoundTripsItsTimestampAndTieBreaker() {
+    String id = UUID.randomUUID().toString();
+    var cursor = ChangeRequestResource.parseHistoryCursor(RestUtil.encodeCursor("12345:" + id));
+
+    assertEquals(12345L, cursor.time());
+    assertEquals(id, cursor.id());
+    assertEquals(Long.MAX_VALUE, ChangeRequestResource.parseHistoryCursor("").time());
+  }
+
+  @Test
+  void malformedHistoryCursorIsBadRequest() {
+    assertThrows(
+        BadRequestException.class, () -> ChangeRequestResource.parseHistoryCursor("not!base64"));
+    assertThrows(
+        BadRequestException.class,
+        () -> ChangeRequestResource.parseHistoryCursor(RestUtil.encodeCursor("12:not-a-uuid")));
+  }
 
   @Test
   void nullParamYieldsNoFilter() {
