@@ -17,6 +17,7 @@ import {
   ButtonUtility,
   Card,
   Dropdown,
+  FeaturedIcon,
   Grid,
   SimpleModal,
   Tabs,
@@ -25,6 +26,7 @@ import {
 import {
   DotsVertical,
   Edit01,
+  Policy as PolicyIcon,
   Trash01,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
@@ -33,7 +35,6 @@ import { isEmpty, isUndefined, startCase } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as PolicyIcon } from '../../../assets/svg/policies-colored.svg';
 import NoDataPlaceholder from '../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import Description from '../../../components/common/EntityDescription/Description';
 import ManageButton from '../../../components/common/EntityPageInfos/ManageButton/ManageButton';
@@ -551,7 +552,7 @@ const PoliciesDetailPage = () => {
                     className="w-max-full"
                     displayName={policy.displayName}
                     icon={
-                      <PolicyIcon className="tw:align-middle tw:py-1 tw:size-[50px] tw:shrink-0" />
+                      <FeaturedIcon color="brand" icon={PolicyIcon} size="lg" />
                     }
                     name={policy?.name ?? ''}
                     serviceName="policy"

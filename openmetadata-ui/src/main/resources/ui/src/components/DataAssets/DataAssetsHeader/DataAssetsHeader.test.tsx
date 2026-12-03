@@ -33,18 +33,22 @@ import type { Table } from '../../../generated/entity/data/table';
 import { DatabaseServiceType } from '../../../generated/entity/services/databaseService';
 import { LabelType, State, TagSource } from '../../../generated/tests/testCase';
 import { AssetCertification } from '../../../generated/type/assetCertification';
+import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { MOCK_DATA_CONTRACT } from '../../../mocks/DataContract.mock';
 import { MOCK_TIER_DATA } from '../../../mocks/TableData.mock';
 import { getActiveAnnouncements } from '../../../rest/announcementsAPI';
 import { triggerOnDemandApp } from '../../../rest/applicationAPI';
-import { getContractByEntityId } from '../../../rest/contractAPI';
 import { getDataQualityLineage } from '../../../rest/lineageAPI';
 import { getContainerAncestors } from '../../../rest/storageAPI';
 import { ExtraInfoLink } from '../../../utils/DataAssetsHeader.utils';
 import { getDataContractStatusIcon } from '../../../utils/DataContract/DataContractUtils';
-import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
+import {
+  DATE_TIME_12_HOUR_FORMAT,
+  formatDateTime,
+  formatDateTimeLong,
+} from '../../../utils/date-time/DateTimeUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
@@ -125,9 +129,14 @@ jest.mock('../../../utils/ServicePureUtils', () => ({
     .mockImplementation(() => EntityType.DATABASE_SERVICE),
 }));
 
-jest.mock('../../../rest/contractAPI', () => ({
-  getContractByEntityId: jest.fn().mockImplementation(() => Promise.resolve()),
-}));
+// The polling itself is covered by useEntityDataContract.test.tsx; here only
+// the badge the header draws for the contract it reads.
+jest.mock(
+  '../../../hooks/governance/dataContract/useEntityDataContract',
+  () => ({
+    useEntityDataContract: jest.fn().mockReturnValue({ data: undefined }),
+  })
+);
 
 jest.mock('../../../utils/EntityNameUtils', () => ({
   getEntityName: jest.fn().mockImplementation(() => 'name'),
@@ -455,7 +464,9 @@ describe('DataAssetsHeader component', () => {
     expect(
       metadataRow.getByText('label.updated-at-source')
     ).toBeInTheDocument();
-    expect(sourceUpdated).toHaveTextContent('2 hours ago');
+    expect(sourceUpdated).toHaveTextContent(
+      formatDateTimeLong(twoHoursAgo, DATE_TIME_12_HOUR_FORMAT)
+    );
 
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     // react-aria opens hover tooltips only after it has seen a pointer move.
@@ -1522,9 +1533,9 @@ describe('DataAssetsHeader component', () => {
         },
       });
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve(MOCK_DATA_CONTRACT)
-      );
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: MOCK_DATA_CONTRACT,
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1545,12 +1556,12 @@ describe('DataAssetsHeader component', () => {
         customizedPage: { tabs: [{ id: EntityTabs.CONTRACT }] },
       });
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve({
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: {
           ...MOCK_DATA_CONTRACT,
           latestResult: { status: ContractExecutionStatus.Aborted },
-        })
-      );
+        },
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1569,9 +1580,9 @@ describe('DataAssetsHeader component', () => {
         },
       });
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve(MOCK_DATA_CONTRACT)
-      );
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: MOCK_DATA_CONTRACT,
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1598,9 +1609,9 @@ describe('DataAssetsHeader component', () => {
         },
       };
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve(mockDataContract)
-      );
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: mockDataContract,
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1623,9 +1634,9 @@ describe('DataAssetsHeader component', () => {
         },
       });
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve(MOCK_DATA_CONTRACT)
-      );
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: MOCK_DATA_CONTRACT,
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1650,9 +1661,9 @@ describe('DataAssetsHeader component', () => {
         },
       };
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve(mockDataContract)
-      );
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: mockDataContract,
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1670,9 +1681,9 @@ describe('DataAssetsHeader component', () => {
         },
       });
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve()
-      );
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: undefined,
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1695,9 +1706,9 @@ describe('DataAssetsHeader component', () => {
         latestResult: undefined,
       };
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve(mockDataContract)
-      );
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: mockDataContract,
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1717,12 +1728,12 @@ describe('DataAssetsHeader component', () => {
       );
       mockGetDataContractStatusIcon.mockReturnValue(TestIcon);
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve({
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: {
           ...MOCK_DATA_CONTRACT,
           latestResult: { status: ContractExecutionStatus.Failed },
-        })
-      );
+        },
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);
@@ -1741,12 +1752,12 @@ describe('DataAssetsHeader component', () => {
       });
       mockGetDataContractStatusIcon.mockReturnValue(null);
 
-      (getContractByEntityId as jest.Mock).mockImplementation(() =>
-        Promise.resolve({
+      (useEntityDataContract as jest.Mock).mockReturnValue({
+        data: {
           ...MOCK_DATA_CONTRACT,
           latestResult: { status: ContractExecutionStatus.Failed },
-        })
-      );
+        },
+      });
 
       await act(async () => {
         render(<DataAssetsHeader {...mockProps} />);

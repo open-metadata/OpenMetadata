@@ -300,11 +300,6 @@
       "count": 3
     }
   },
-  "playwright/e2e/Features/Tasks/TaskCustomFormWorkflow.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 4
-    }
-  },
   "playwright/e2e/Features/Tasks/TaskDashboardEntity.spec.ts": {
     "playwright/no-wait-for-selector": {
       "count": 1
@@ -737,7 +732,7 @@
   },
   "playwright/utils/taskWorkflow.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 2
+      "count": 1
     },
     "playwright/no-wait-for-selector": {
       "count": 1

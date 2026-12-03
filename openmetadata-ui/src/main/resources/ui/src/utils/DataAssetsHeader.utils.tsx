@@ -53,7 +53,6 @@ import {
   DATE_TIME_12_HOUR_FORMAT,
   formatDateTime,
   formatDateTimeLong,
-  getRelativeTime,
 } from './date-time/DateTimeUtils';
 import { getEntityBreadcrumbs } from './EntityBreadcrumbPureUtils';
 import {
@@ -250,7 +249,7 @@ export const getSourceUpdatedAtProperty = (timestamp?: number) =>
     HeaderPropertyId.SourceUpdatedAt,
     t('label.updated-at-source'),
     isRecordedLifeCycleTimestamp(timestamp)
-      ? getRelativeTime(timestamp)
+      ? formatDateTimeLong(timestamp, DATE_TIME_12_HOUR_FORMAT)
       : undefined,
     {
       dataTestId: 'source-updated-at',

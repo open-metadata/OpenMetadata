@@ -48,6 +48,14 @@ N/A — small change. <!-- Or fill in the design above -->
 #
 ### Tests:
 
+#### Which test layer and why
+<!--
+For each new or moved check, name its layer: Jest (pure logic, hooks, leaf components), browser test
+(`*.browser.test.tsx`: a page with its real children, network mocked), Java IT (what the API does) or
+Playwright (a journey across features against a real server). A new Playwright test says what it
+catches that no cheaper layer could. See `.claude/rules/frontend-browser-tests.md`.
+-->
+
 #### Use cases covered
 <!--
 List the user-visible scenarios this PR exercises. Example:

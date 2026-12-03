@@ -43,9 +43,11 @@ public class NatsBrokerConfigClassConverter extends ClassConverter {
   public Object convert(Object object) {
     NatsBrokerConfig brokerConfig = (NatsBrokerConfig) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(brokerConfig.getAuthType(), AUTH_CLASSES).ifPresent(brokerConfig::setAuthType);
+    tryToConvert("authType", brokerConfig.getAuthType(), AUTH_CLASSES)
+        .ifPresent(brokerConfig::setAuthType);
 
-    tryToConvert(brokerConfig.getTlsConfig(), TLS_CLASSES).ifPresent(brokerConfig::setTlsConfig);
+    tryToConvert("tlsConfig", brokerConfig.getTlsConfig(), TLS_CLASSES)
+        .ifPresent(brokerConfig::setTlsConfig);
 
     return brokerConfig;
   }

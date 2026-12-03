@@ -19,10 +19,7 @@ import { redirectToHomePage } from '../../utils/common';
 import { expandHeaderProperties } from '../../utils/entity';
 import { test } from '../fixtures/pages';
 
-const HOUR = 60 * 60 * 1000;
-// Old enough to fall outside any relative-time rounding window, recent enough
-// to read as hours rather than days.
-const HOURS_SINCE_SOURCE_UPDATE = 2;
+const SOURCE_UPDATED_AT = Date.UTC(2026, 10, 25, 1, 32);
 
 const table = new TableClass();
 const dashboard = new DashboardClass();
@@ -55,10 +52,9 @@ const showAllHeaderProperties = async (
 };
 
 test.describe('Asset source update time in the entity header', () => {
-  let sourceUpdatedAt: number;
+  test.use({ timezoneId: 'UTC' });
 
   test.beforeAll('Create the assets under test', async ({ browser }) => {
-    sourceUpdatedAt = Date.now() - HOURS_SINCE_SOURCE_UPDATE * HOUR;
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     // Ingestion sets lifeCycle.updated from the source's metadata or the usage
@@ -71,7 +67,7 @@ test.describe('Asset source update time in the entity header', () => {
           {
             op: 'add',
             path: '/lifeCycle',
-            value: { updated: { timestamp: sourceUpdatedAt } },
+            value: { updated: { timestamp: SOURCE_UPDATED_AT } },
           },
         ],
       });
@@ -109,9 +105,7 @@ test.describe('Asset source update time in the entity header', () => {
       const sourceUpdated = header.getByTestId('source-updated-at');
 
       await expect(header.getByText('Updated at source')).toBeVisible();
-      await expect(sourceUpdated).toHaveText(
-        `${HOURS_SINCE_SOURCE_UPDATE} hours ago`
-      );
+      await expect(sourceUpdated).toHaveText('Nov 25, 2026, 01:32 AM');
 
       // React Aria opens a tooltip on hover only after a pointer press on the
       // page; keyboard focus on the trigger opens it regardless.
@@ -120,8 +114,8 @@ test.describe('Asset source update time in the entity header', () => {
         .filter({ has: page.getByTestId('source-updated-at') })
         .focus();
 
-      await expect(page.getByRole('tooltip')).toContainText(
-        String(new Date(sourceUpdatedAt).getFullYear())
+      await expect(page.getByRole('tooltip')).toHaveText(
+        'Nov 25, 2026, 01:32 AM (UTC+00:00)'
       );
     });
   }

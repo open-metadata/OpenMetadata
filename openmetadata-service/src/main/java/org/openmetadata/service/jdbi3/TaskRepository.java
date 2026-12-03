@@ -29,6 +29,8 @@ import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,6 +38,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Jdbi;
 import org.openmetadata.schema.EntityInterface;
@@ -113,6 +116,9 @@ public class TaskRepository extends EntityRepository<Task> {
   public static final String COLLECTION_PATH = "/v1/tasks";
   private static final String NO_MATCH_DOMAIN_ID = "'00000000-0000-0000-0000-000000000000'";
   public static final String FIELD_ASSIGNEES = "assignees";
+  public static final Comparator<EntityReference> ASSIGNEE_ORDER =
+      Comparator.comparing(EntityReference::getName, Comparator.nullsLast(String::compareTo))
+          .thenComparing(EntityUtil.compareEntityReferenceById);
 
   public static final String FIELD_REVIEWERS = "reviewers";
   public static final String FIELD_REVIEW_VOTES = "reviewVotes";
@@ -495,7 +501,7 @@ public class TaskRepository extends EntityRepository<Task> {
    * handed back to its creator could only be resolved by an admin
    * (ADR:2026-11-25-an-approval-never-goes-to-its-requester).
    */
-  void setDefaultAssigneesFromEntityOwners(Task task) {
+  public void setDefaultAssigneesFromEntityOwners(Task task) {
     if (!nullOrEmpty(task.getAssignees())
         || Boolean.FALSE.equals(task.getUseEntityOwnerFallback())) {
       return;
@@ -751,8 +757,46 @@ public class TaskRepository extends EntityRepository<Task> {
     }
   }
 
+  /**
+   * When set, assignee hydration ({@link #getAssignees}) reads the {@code ASSIGNED_TO} edges with a
+   * locking current read ({@link #getLockedAssignees}) instead of the plain
+   * consistent read. This makes the cleanup's locked read-modify-write see the latest committed
+   * edges rather than the transaction's REPEATABLE READ snapshot, which a {@code FOR UPDATE} lock on
+   * the task row neither creates nor refreshes (see {@code TaskAssigneeCleanup}). Scoped to the
+   * cleanup path because every other reader is either outside a locking window or already on a fresh
+   * snapshot.
+   */
+  private static final ThreadLocal<Boolean> LOCKING_ASSIGNEE_READ = new ThreadLocal<>();
+
+  /**
+   * Runs {@code action} with {@link #LOCKING_ASSIGNEE_READ} active, so every assignee hydration on
+   * this thread &mdash; including {@link EntityRepository#setFieldsInternal}'s re-hydration of the
+   * baseline inside {@code update} &mdash; reads committed {@code ASSIGNED_TO} edges under the task
+   * row lock. Nesting restores the prior state.
+   */
+  public <R> R runWithLockingAssigneeRead(Supplier<R> action) {
+    Boolean previous = LOCKING_ASSIGNEE_READ.get();
+    LOCKING_ASSIGNEE_READ.set(Boolean.TRUE);
+    try {
+      return action.get();
+    } finally {
+      if (Boolean.TRUE.equals(previous)) {
+        LOCKING_ASSIGNEE_READ.set(previous);
+      } else {
+        LOCKING_ASSIGNEE_READ.remove();
+      }
+    }
+  }
+
+  /** Visible for tests: whether assignee hydration on this thread uses locking reads. */
+  public static boolean isLockingAssigneeReadActive() {
+    return Boolean.TRUE.equals(LOCKING_ASSIGNEE_READ.get());
+  }
+
   private List<EntityReference> getAssignees(Task task) {
-    return findFromRecordsByRelationship(task.getId(), Entity.TASK, Relationship.ASSIGNED_TO);
+    return isLockingAssigneeReadActive()
+        ? getLockedAssignees(task.getId())
+        : findFromRecordsByRelationship(task.getId(), Entity.TASK, Relationship.ASSIGNED_TO);
   }
 
   private List<EntityReference> getTaskReviewers(Task task) {
@@ -1713,6 +1757,28 @@ public class TaskRepository extends EntityRepository<Task> {
         daoCollection.relationshipDAO().findFrom(toId, toEntity, relationship.ordinal()));
   }
 
+  private List<EntityReference> getLockedAssignees(UUID taskId) {
+    final var edges =
+        daoCollection
+            .relationshipDAO()
+            .findFromForUpdate(taskId, Entity.TASK, Relationship.ASSIGNED_TO.ordinal());
+    List<EntityReference> assignees = EntityUtil.getEntityReferences(edges);
+    if (assignees.size() < edges.size()) {
+      // The reference lookup can miss a newly created principal in the older snapshot.
+      // The locked edge still establishes the assignment.
+      final Set<UUID> hydratedIds = new HashSet<>();
+      assignees.forEach(assignee -> hydratedIds.add(assignee.getId()));
+      assignees = new ArrayList<>(assignees);
+      for (var edge : edges) {
+        if (hydratedIds.add(edge.getId())) {
+          assignees.add(new EntityReference().withId(edge.getId()).withType(edge.getType()));
+        }
+      }
+      assignees.sort(ASSIGNEE_ORDER);
+    }
+    return assignees;
+  }
+
   /**
    * Find an open task for the given entity and task type.
    *
@@ -2126,8 +2192,8 @@ public class TaskRepository extends EntityRepository<Task> {
         updatedAssignees = new ArrayList<>(origAssignees);
       }
 
-      origAssignees.sort(EntityUtil.compareEntityReference);
-      updatedAssignees.sort(EntityUtil.compareEntityReference);
+      origAssignees.sort(ASSIGNEE_ORDER);
+      updatedAssignees.sort(ASSIGNEE_ORDER);
 
       List<EntityReference> added = new ArrayList<>(updatedAssignees);
       List<EntityReference> removed = new ArrayList<>(origAssignees);
