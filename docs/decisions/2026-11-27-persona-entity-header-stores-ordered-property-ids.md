@@ -1,7 +1,9 @@
 # A persona's entity header is an ordered list of property ids on its page
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-27 (initial) · v2 2026-11-30 (only single-line custom property types can be pinned) · v3 2026-12-01 (Show empty properties keeps empty read-only properties as a dash)
+- **Revisions:** v1 2026-11-27 (initial) · v2 2026-11-30 (only single-line custom property types
+  can be pinned) · v3 2026-12-01 (Show empty properties keeps empty read-only properties as a dash)
+  · v4 2026-12-03 (panel does not reuse CustomPropertyPicker)
 - **Deciders:** OpenMetadata UI maintainers
 - **Guard:** `EntityHeaderProperties.utils.test.ts`, `useHeaderCustomProperties.test.tsx`,
   `EntityHeaderProperties.test.tsx`, `CustomizeEntityHeader.spec.ts`
@@ -22,8 +24,10 @@ per entity type in their document store entry, so the header choice belongs ther
   saved header; renaming an id does, so ids are never renamed.
 - Ids the entity type does not have are skipped when drawing, not removed from the saved list, so a
   custom property that is still loading, or one re-created under the same name, keeps its place.
-- An empty read-only property never shows. An empty editable one shows only while
-  `showEmptyProperties` is on.
+- With `showEmptyProperties` on, an empty property shows: Add when the viewer may edit it, a dash
+  otherwise. With it off, no empty property shows. This replaces, while empty properties are
+  shown, the rule in `ADR:2026-11-27-entity-header-shows-six-properties-behind-show-more` that an
+  empty read-only property is not shown (v3 below).
 - A header equal to the page type's default is stored as unset, so Reset puts the persona back on
   the default and later default properties reach it. Applying an unchanged header changes nothing.
 - The customize panel is a `Popover` from the Customize Header button, docked to the viewport's
