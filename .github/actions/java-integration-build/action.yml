@@ -21,37 +21,42 @@ runs:
         java-version: '21'
         distribution: 'temurin'
 
-    - name: Build and Bundle Integration Test Runtime
+    # Every mvn call in the steps below reads its settings from MAVEN_ARGS: Google's mirror of
+    # Central first and Central as the fallback, checksums verified, and backoff on 429 instead of
+    # failing. Both resolver spellings are given because the runner image decides the Maven version.
+    - name: Configure Maven for the integration-test runtime
       env:
-        GITHUB_TOKEN: ${{ github.token }}
-        SOURCE_SHA: ${{ github.sha }}
         LANES_JSON: ${{ inputs.lanes }}
-        # Read by every mvn call in this step: Google's mirror of Central first, Central as the
-        # fallback, and back off on 429 instead of failing. Both resolver spellings are given
-        # because the runner image decides the Maven version.
-        MAVEN_ARGS: >-
-          -s ${{ github.workspace }}/.github/maven/ci-settings.xml
-          -Daether.connector.http.retryHandler.count=6
-          -Daether.connector.http.retryHandler.serviceUnavailable=429,500,502,503,504
-          -Daether.transport.http.retryHandler.count=6
-          -Daether.transport.http.retryHandler.serviceUnavailable=429,500,502,503,504
+        SETTINGS: ${{ github.workspace }}/.github/maven/ci-settings.xml
       shell: bash
       run: |
-        pairs="$(jq -r '.[] | "\(.profile) \(.lane)"' <<< "$LANES_JSON")"
-        if [[ -z "$pairs" ]]; then
+        lanes="$(jq -r '.[] | "\(.profile) \(.lane)"' <<< "$LANES_JSON")"
+        if [[ -z "$lanes" ]]; then
           echo "No integration-test lanes were given."
           exit 1
         fi
+        {
+          echo "MAVEN_ARGS=-s $SETTINGS --strict-checksums -Daether.connector.http.retryHandler.count=6 -Daether.connector.http.retryHandler.serviceUnavailable=429,500,502,503,504 -Daether.transport.http.retryHandler.count=6 -Daether.transport.http.retryHandler.serviceUnavailable=429,500,502,503,504"
+          echo "IT_LANES<<EOF"
+          echo "$lanes"
+          echo "EOF"
+          echo "IT_BUNDLE=$RUNNER_TEMP/java-it-build"
+        } >> "$GITHUB_ENV"
 
+    - name: Build the integration-test runtime
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      shell: bash
+      run: |
         project_version="$(mvn --quiet --non-recursive help:evaluate \
           -Dexpression=project.version -DforceStdout -Dstyle.color=never)"
         if [[ ! "$project_version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
           echo "Invalid Maven project version: $project_version"
           exit 1
         fi
+        echo "IT_PROJECT_VERSION=$project_version" >> "$GITHUB_ENV"
 
-        repository="$HOME/.m2/repository"
-        project_repository="$repository/org/open-metadata"
+        project_repository="$HOME/.m2/repository/org/open-metadata"
         if [[ -d "$project_repository" ]]; then
           find "$project_repository" -mindepth 2 -maxdepth 2 -type d \
             -name "$project_version" -prune -exec rm -rf -- {} +
@@ -66,61 +71,62 @@ runs:
           exit 1
         fi
 
-        # Run each lane's lifecycle with no test selected. Failsafe then resolves the JUnit
-        # provider it otherwise fetches only when it launches tests, which a -DskipITs build never
-        # does. The run stops at integration-test because the pom makes failsafe:verify fail when
-        # no test ran; that goal is the only one left in the lanes' lifecycle and comes from the
-        # same plugin, so it needs nothing more. The lane profiles change only properties, so one
-        # pass per database profile fetches everything; the offline check below proves it for
-        # every lane.
-        resolve_lane() {
-          mvn -B integration-test -pl :openmetadata-integration-tests "-P$1" \
-            "-DintegrationTests.lane=$2" '-Dit.test=TableResourceIT#__resolve_only' \
-            -Dfailsafe.failIfNoSpecifiedTests=false -Dskip.embedded.bootstrap=true "${@:3}"
-        }
-        started=$SECONDS
+    # Run each lane's lifecycle with no test selected. Failsafe then resolves the JUnit provider it
+    # otherwise fetches only when it launches tests, which a -DskipITs build never does. The run
+    # stops at integration-test because the pom makes failsafe:verify fail when no test ran; that
+    # goal is the only one left in the lanes' lifecycle and comes from the same plugin, so it needs
+    # nothing more. The lane profiles change only properties, so one pass per database profile
+    # fetches everything; the offline check below proves it for every lane.
+    - name: Resolve what the lanes need
+      shell: bash
+      run: |
         while read -r profile lane; do
-          resolve_lane "$profile" "$lane"
-        done < <(sort -u -k1,1 <<< "$pairs")
-        resolve_seconds=$((SECONDS - started))
+          mvn -B integration-test -pl :openmetadata-integration-tests "-P$profile" \
+            "-DintegrationTests.lane=$lane" '-Dit.test=TableResourceIT#__resolve_only' \
+            -Dfailsafe.failIfNoSpecifiedTests=false -Dskip.embedded.bootstrap=true
+        done < <(sort -u -k1,1 <<< "$IT_LANES")
 
-        bundle="$RUNNER_TEMP/java-it-build"
-        mkdir -p "$bundle"
+    - name: Bundle the Maven repository
+      env:
+        SOURCE_SHA: ${{ github.sha }}
+      shell: bash
+      run: |
+        repository="$HOME/.m2/repository"
+        mkdir -p "$IT_BUNDLE"
         find "$repository" -type f \( -name '*-boot.jar' -o -name '*.lastUpdated' \
           -o -name 'resolver-status.properties' \) -delete
-        tar -C "$repository" -czf "$bundle/maven-repository.tar.gz" .
+        tar -C "$repository" -czf "$IT_BUNDLE/maven-repository.tar.gz" .
         (
-          cd "$bundle"
+          cd "$IT_BUNDLE"
           sha256sum maven-repository.tar.gz > maven-repository.sha256
         )
-        printf '%s\n' "$project_version" > "$bundle/project-version.txt"
-        printf '%s\n' "$SOURCE_SHA" > "$bundle/source-sha.txt"
+        printf '%s\n' "$IT_PROJECT_VERSION" > "$IT_BUNDLE/project-version.txt"
+        printf '%s\n' "$SOURCE_SHA" > "$IT_BUNDLE/source-sha.txt"
+        echo "- Integration-test bundle: $(du -h "$IT_BUNDLE/maven-repository.tar.gz" | cut -f1)" \
+          | tee -a "$GITHUB_STEP_SUMMARY"
 
-        # The lanes run offline from this bundle alone, so prove that here, where a gap is one
-        # clear failure instead of fourteen.
+    # The lanes run offline from this bundle alone, so prove that here, where a gap is one clear
+    # failure instead of fourteen.
+    - name: Check every lane runs offline from the bundle
+      shell: bash
+      run: |
         offline_repository="$RUNNER_TEMP/java-it-offline-check"
         rm -rf "$offline_repository"
         mkdir -p "$offline_repository"
-        tar -C "$offline_repository" -xzf "$bundle/maven-repository.tar.gz"
-        started=$SECONDS
+        tar -C "$offline_repository" -xzf "$IT_BUNDLE/maven-repository.tar.gz"
         while read -r profile lane; do
           log="$RUNNER_TEMP/offline-check-$profile-$lane.log"
-          if ! resolve_lane "$profile" "$lane" --offline \
+          if ! mvn -B --offline integration-test -pl :openmetadata-integration-tests "-P$profile" \
+            "-DintegrationTests.lane=$lane" '-Dit.test=TableResourceIT#__resolve_only' \
+            -Dfailsafe.failIfNoSpecifiedTests=false -Dskip.embedded.bootstrap=true \
             "-Dmaven.repo.local=$offline_repository" > "$log" 2>&1; then
             echo "::error title=Integration test bundle incomplete::The $profile/$lane lane cannot run offline from the bundle."
             grep -E '^\[ERROR\]' "$log" | head -40
             exit 1
           fi
-        done <<< "$pairs"
-        offline_seconds=$((SECONDS - started))
+          echo "$profile/$lane runs offline"
+        done <<< "$IT_LANES"
         rm -rf "$offline_repository"
-
-        {
-          echo "### Integration test bundle"
-          echo "- Size: $(du -h "$bundle/maven-repository.tar.gz" | cut -f1)"
-          echo "- Online resolve pass: ${resolve_seconds}s"
-          echo "- Offline check of $(wc -l <<< "$pairs") lanes: ${offline_seconds}s"
-        } | tee -a "$GITHUB_STEP_SUMMARY"
 
     - name: Upload Integration Test Runtime
       id: upload-runtime

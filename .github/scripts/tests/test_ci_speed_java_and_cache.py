@@ -763,9 +763,17 @@ def test_ghcr_cache_pulls_authenticate_with_github_token() -> None:
         s.get("uses", "").startswith("actions/cache/save@") for s in pw_steps
     )
 
+    # The integration-test lanes run offline from the build job's bundle and pull no GHCR cache,
+    # so they get no packages permission (least privilege).
+    lanes = load(WORKFLOWS / "reusable-java-integration-lanes.yml")
+    assert "packages" not in (lanes.get("permissions") or {})
+    for wf in ("ci-merge-queue.yml", "ci-nightly.yml"):
+        for job in load(WORKFLOWS / wf)["jobs"].values():
+            if job.get("uses") == "./.github/workflows/reusable-java-integration-lanes.yml":
+                assert "packages" not in (job.get("permissions") or {}), wf
+
     for wf in (
         "ci-pr.yml",
-        "reusable-java-integration-lanes.yml",
         "reusable-build-backend.yml",
         "ci-merge-queue.yml",
         "ci-nightly.yml",

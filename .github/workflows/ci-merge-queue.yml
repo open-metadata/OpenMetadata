@@ -313,7 +313,6 @@ jobs:
     permissions:
       contents: read
       checks: write
-      packages: read
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
       profile_label: mysql-elasticsearch
@@ -333,7 +332,6 @@ jobs:
     permissions:
       contents: read
       checks: write
-      packages: read
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
       profile_label: postgres-opensearch
@@ -352,7 +350,6 @@ jobs:
     permissions:
       contents: read
       checks: write
-      packages: read
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
       profile_label: postgres-elasticsearch-redis

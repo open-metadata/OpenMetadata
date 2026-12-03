@@ -28,11 +28,13 @@ machines.
   run Maven `--offline`.
 - Every CI Maven call that downloads (the build job, the GHCR cache image) uses
   `.github/maven/ci-settings.xml`: Google's mirror of Central first, Central as the fallback for
-  artifacts the mirror has not synced yet. These calls also retry 429 and 5xx answers with
+  artifacts the mirror has not synced yet. These calls fail on a checksum mismatch
+  (`--strict-checksums`), because the mirror is a third party, and retry 429 and 5xx answers with
   backoff. The lanes use the same settings file, because Maven trusts an artifact offline only if
   it knows the repository it came from. Developers' builds are not affected.
 - Each caller's `lanes` input to the build action lists exactly the profiles and lanes its
   `it-*` jobs run.
+- The lanes get no `packages` permission: they pull no cache image.
 
 ## Consequences
 A Maven Central outage or throttle can only fail the one build job per entry, and only for

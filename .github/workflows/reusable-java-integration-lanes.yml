@@ -43,7 +43,6 @@ on:
 permissions:
   contents: read
   checks: write
-  packages: read
 
 jobs:
   integration-test-lanes:
