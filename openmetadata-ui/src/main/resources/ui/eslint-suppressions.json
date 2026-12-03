@@ -747,7 +747,7 @@
   },
   "playwright/utils/taskWorkflow.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 2
+      "count": 1
     },
     "playwright/no-wait-for-selector": {
       "count": 1
