@@ -11,6 +11,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.CreateEntity;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.context.ContextMemory;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
@@ -20,6 +21,7 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryTermPropertyVisibility;
 import org.openmetadata.service.jdbi3.TeamRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.resources.context.ContextMemoryDocumentAccess;
@@ -92,19 +94,26 @@ public class CommonUtils {
   /**
    * Returns {@code entity} as the caller may read it: a context memory's references to Queries the
    * caller cannot view keep only their id and type, as in every REST memory response ({@link
-   * ContextMemoryEvidenceAccess}); a metric's or metric group's relations keep only the entities
-   * the caller may view ({@link MetricRelationVisibility}); every other entity type is returned as
-   * is. Applied where a tool answers with the entity, not on reads it only checks.
+   * ContextMemoryEvidenceAccess}); a glossary term's property values keep only the references to
+   * entities the caller may view, as its REST responses do ({@link
+   * GlossaryTermPropertyVisibility}); a metric's or metric group's relations keep only the
+   * entities the caller may view ({@link MetricRelationVisibility}); every other entity type is
+   * returned as is. Applied where a tool answers with the entity, not on reads it only checks.
    */
   public static EntityInterface<?> withVisibleEvidence(
       EntityInterface<?> entity, Authorizer authorizer, SecurityContext securityContext) {
+    final EntityInterface<?> visible;
     if (entity instanceof ContextMemory memory) {
-      ContextMemory copy =
+      final ContextMemory copy =
           ContextMemoryEvidenceAccess.redactedCopy(memory, authorizer, securityContext);
       ContextMemoryDocumentAccess.redactDocuments(List.of(copy), securityContext);
-      return copy;
+      visible = copy;
+    } else if (entity instanceof GlossaryTerm term) {
+      visible = GlossaryTermPropertyVisibility.viewableCopy(authorizer, securityContext, term);
+    } else {
+      visible = MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
     }
-    return MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
+    return visible;
   }
 
   /**

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.apache.jena.vocabulary.XSD;
 import org.openmetadata.schema.type.GlossaryTermProperty;
 import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
@@ -20,6 +21,8 @@ public final class GlossaryTermPropertyValues {
   public static final int MAX_MULTI_VALUES = 100;
   private static final Set<String> BOOLEAN_LITERALS = Set.of("true", "false");
   private static final Set<String> WEB_SCHEMES = Set.of("http", "https");
+  private static final Pattern CANONICAL_UUID =
+      Pattern.compile("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
 
   private GlossaryTermPropertyValues() {}
 
@@ -85,18 +88,18 @@ public final class GlossaryTermPropertyValues {
       case DATE_TIME -> OwlDatatypeSupport.isValidXsdLexicalForm(XSD.dateTime.getURI(), value);
       case ENUM -> property.getEnumValues().contains(value);
       case URL -> isWebUrl(value);
-      case ENTITY_REFERENCE -> isCanonicalUuid(value);
+      case ENTITY_REFERENCE -> referencedId(value).isPresent();
     };
   }
 
-  // Ids are stored the way the database returns them, so a differently cased id would never match
-  // its own reference row.
-  private static boolean isCanonicalUuid(final String value) {
-    try {
-      return UUID.fromString(value).toString().equals(value);
-    } catch (IllegalArgumentException e) {
-      return false;
-    }
+  /**
+   * The entity id {@code value} names. Ids are stored the way the database returns them, so a
+   * differently cased id would never match its own reference row and names nothing.
+   */
+  public static Optional<UUID> referencedId(final String value) {
+    return value != null && CANONICAL_UUID.matcher(value).matches()
+        ? Optional.of(UUID.fromString(value))
+        : Optional.empty();
   }
 
   private static boolean isWebUrl(final String value) {

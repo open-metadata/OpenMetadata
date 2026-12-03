@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -315,9 +316,115 @@ class GlossaryPropertiesIT {
 
     patch(client, term, op("replace", "/propertyValues/steward/0", "\"" + shown.getId() + "\""));
 
+    GlossaryTerm kept = withStored(term);
     assertEquals(
-        Set.of(hidden.getId().toString(), shown.getId().toString()),
-        Set.copyOf(withStored(term).getPropertyValues().get("steward")));
+        List.of(hidden.getId().toString(), shown.getId().toString()),
+        kept.getPropertyValues().get("steward"));
+    assertEquals(term.getVersion(), kept.getVersion());
+  }
+
+  @Test
+  void aCopyOutOfTheValuesReadsThemAsTheCallerWasShownThem(TestNamespace ns) {
+    User editor = userHidingUnownedTeams(ns, MetadataOperation.EDIT_ALL);
+    OpenMetadataClient client =
+        SdkClients.createClient(editor.getEmail(), editor.getEmail(), new String[] {});
+    Team hidden = team(ns, "copy_hidden", null);
+    Team shown = team(ns, "copy_shown", editor.getEntityReference());
+    Glossary glossary = glossary(ns, "copying", stewardProperty());
+    GlossaryTerm term =
+        term(
+            glossary,
+            null,
+            "Copied",
+            null,
+            Map.of("steward", List.of(hidden.getId().toString(), shown.getId().toString())));
+
+    GlossaryTerm patched =
+        patch(
+            client,
+            term,
+            "{\"op\":\"copy\",\"from\":\"/propertyValues/steward/0\",\"path\":\"/description\"}",
+            "{\"op\":\"remove\"}");
+
+    assertEquals(shown.getId().toString(), patched.getDescription());
+    assertEquals(
+        shown.getId().toString(),
+        admin.glossaryTerms().get(term.getId().toString()).getDescription());
+  }
+
+  @Test
+  void aValueThatIsNotAListIsRejectedForACallerWhoIsShownLessThanIsStored(TestNamespace ns) {
+    User editor = editorHidingUnownedTeams(ns);
+    OpenMetadataClient client =
+        SdkClients.createClient(editor.getEmail(), editor.getEmail(), new String[] {});
+    Team hidden = team(ns, "shape_hidden", null);
+    Glossary glossary = glossary(ns, "shape", stewardProperty());
+    GlossaryTerm term =
+        term(glossary, null, "Shaped", null, Map.of("steward", List.of(hidden.getId().toString())));
+
+    assertThrows(
+        InvalidRequestException.class,
+        () -> patch(client, term, op("add", "/propertyValues/steward", "\"notAList\"")));
+
+    assertEquals(
+        List.of(hidden.getId().toString()), withStored(term).getPropertyValues().get("steward"));
+  }
+
+  @Test
+  void historyAndVersionsHideTheReferenceValuesTheCallerMayNotView(TestNamespace ns) {
+    User editor = editorHidingUnownedTeams(ns);
+    OpenMetadataClient client =
+        SdkClients.createClient(editor.getEmail(), editor.getEmail(), new String[] {});
+    String first = team(ns, "hist_first", null).getId().toString();
+    String second = team(ns, "hist_second", null).getId().toString();
+    String shown = team(ns, "hist_shown", editor.getEntityReference()).getId().toString();
+    Glossary glossary = glossary(ns, "history", stewardProperty());
+    GlossaryTerm term =
+        term(glossary, null, "Versioned", null, Map.of("steward", List.of(first, shown)));
+    patch(
+        admin,
+        term,
+        op("add", "/propertyValues/steward", "[\"" + shown + "\",\"" + second + "\"]"));
+    String termPath = "/v1/glossaryTerms/" + term.getId();
+    String valueFields = "propertyValues,effectiveProperties";
+    String glossaryId = glossary.getId().toString();
+
+    String listed =
+        read(client, "/v1/glossaryTerms", Map.of("glossary", glossaryId, "fields", valueFields));
+    String found =
+        read(
+            client,
+            "/v1/glossaryTerms/search",
+            Map.of("glossary", glossaryId, "fields", valueFields, "q", "Versioned"));
+    String versions = read(client, termPath + "/versions", Map.of());
+    List<String> seen =
+        List.of(
+            read(client, termPath, Map.of()),
+            read(client, termPath, Map.of("fields", valueFields)),
+            listed,
+            found,
+            versions,
+            read(client, termPath + "/versions/0.1", Map.of()),
+            JsonUtils.pojoToJson(patch(client, term, removeOp("/propertyValues/steward/0"))));
+
+    for (String body : seen) {
+      assertFalse(body.contains(first), body);
+      assertFalse(body.contains(second), body);
+    }
+    assertTrue(listed.contains(shown), listed);
+    assertTrue(found.contains(shown), found);
+    assertTrue(versions.contains(shown), versions);
+    // The caller removed the one value it was shown, so its own change names that value alone.
+    assertTrue(seen.getLast().contains(shown), seen.getLast());
+    assertTrue(read(admin, termPath + "/versions", Map.of()).contains(first));
+    assertEquals(List.of(second), withStored(term).getPropertyValues().get("steward"));
+  }
+
+  private static String read(OpenMetadataClient client, String path, Map<String, String> query) {
+    return client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.GET, path, null, RequestOptions.builder().queryParams(query).build());
   }
 
   @Test
@@ -685,6 +792,10 @@ class GlossaryPropertiesIT {
   }
 
   private User editorHidingUnownedTeams(TestNamespace ns) {
+    return userHidingUnownedTeams(ns, MetadataOperation.EDIT_PROPERTY_VALUES);
+  }
+
+  private User userHidingUnownedTeams(TestNamespace ns, MetadataOperation... allowed) {
     Policy policy =
         admin
             .policies()
@@ -700,10 +811,7 @@ class GlossaryPropertiesIT {
                                 .withOperations(List.of(MetadataOperation.VIEW_ALL))
                                 .withEffect(Rule.Effect.DENY)
                                 .withCondition("!isOwner()"),
-                            rule(
-                                "edit",
-                                Rule.Effect.ALLOW,
-                                MetadataOperation.EDIT_PROPERTY_VALUES))));
+                            rule("edit", Rule.Effect.ALLOW, allowed))));
     Role role =
         admin
             .roles()
