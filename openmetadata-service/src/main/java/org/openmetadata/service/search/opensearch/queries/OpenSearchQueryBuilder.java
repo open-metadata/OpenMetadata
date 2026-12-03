@@ -168,6 +168,11 @@ public class OpenSearchQueryBuilder implements OMQueryBuilder {
     return this;
   }
 
+  public OpenSearchQueryBuilder prefixQuery(String field, String prefix) {
+    this.query = Query.of(q -> q.prefix(p -> p.field(field).value(prefix)));
+    return this;
+  }
+
   public OpenSearchQueryBuilder existsQuery(String field) {
     this.query = Query.of(q -> q.exists(e -> e.field(field)));
     return this;
