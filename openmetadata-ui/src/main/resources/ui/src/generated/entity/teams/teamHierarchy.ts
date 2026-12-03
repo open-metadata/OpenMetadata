@@ -40,10 +40,9 @@ export interface TeamHierarchy {
     href?: string;
     id:    string;
     /**
-     * Can users join or leave this team themselves? true lets any user join it, including
-     * during sign up, and leave it; false means only an admin adds a user to it or removes one.
-     * Members inherit the team's default roles and policies, so give a restriction that must
-     * stay in place through a team that is not joinable.
+     * Can users join or leave this team on their own? When false, only an admin (by editing the
+     * user) or someone allowed to edit the team's users (by editing the team) can add or remove
+     * members.
      */
     isJoinable?: boolean;
     /**
@@ -92,10 +91,9 @@ export interface ChildElement {
     href?: string;
     id:    string;
     /**
-     * Can users join or leave this team themselves? true lets any user join it, including
-     * during sign up, and leave it; false means only an admin adds a user to it or removes one.
-     * Members inherit the team's default roles and policies, so give a restriction that must
-     * stay in place through a team that is not joinable.
+     * Can users join or leave this team on their own? When false, only an admin (by editing the
+     * user) or someone allowed to edit the team's users (by editing the team) can add or remove
+     * members.
      */
     isJoinable?: boolean;
     /**

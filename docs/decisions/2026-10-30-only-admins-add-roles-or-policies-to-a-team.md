@@ -1,7 +1,7 @@
 # Only an admin adds roles or policies to a team
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-30 (initial) · v2 2026-11-13 (MCP `create_entity` applies the same check) · v3 2026-11-26 (user CSV import applies the closed-team rule) · v4 2026-12-03 (leaving a closed team, and how to give a restriction that stays)
+- **Revisions:** v1 2026-10-30 (initial) · v2 2026-11-13 (MCP `create_entity` applies the same check) · v3 2026-11-26 (user CSV import applies the closed-team rule) · v4 2026-12-03 (Guard adds the tests for leaving a closed team)
 - **Deciders:** Sonika Shah
 - **Guard:** `TeamResourceIT` (`test_ownerCannotAddRolesOrPoliciesToOwnTeam`,
   `test_ownerCannotAddRolesToOwnTeamThroughPut`, `test_ownerCanOnlyMoveOwnTeamUnderTeamTheyCanEdit`,
@@ -54,15 +54,7 @@ in, as a `PATCH` is. The check lives in `UserRepository.changesClosedTeamMembers
 `UserResource` and the user importer both call, so the two cannot drift. A dry run reports the
 same rejection as a real run.
 
-## Amendment: leaving a closed team, and how to give a restriction that stays (v4)
+## Amendment: Guard adds the tests for leaving a closed team (v4)
 
-Leaving a team sheds its default roles and policies, deny rules included, so it follows the same
-rule as joining: a non-admin cannot remove a user, themselves included, from a team that is not
-joinable, by `PUT`, `PATCH` or user CSV import. Replacing a closed team with another counts as
-leaving it. The organization is never left, and a deleted team is no longer a membership to keep.
-Users still join and leave joinable teams on their own, and admins still move anyone.
-
-A restriction meant to stay in place therefore has to come from a team that is not joinable.
-`isJoinable` defaults to `true`, so such a team has to be created closed. A team also passes its
-roles and policies down to every sub-team, and each sub-team is judged on its own flag, so every
-sub-team its members sit in has to be closed too.
+No rule changes. The Guard list adds the tests that cover a user leaving a team that is
+not joinable.
