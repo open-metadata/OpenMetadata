@@ -11,18 +11,20 @@
  *  limitations under the License.
  */
 import { http, HttpResponse } from 'msw';
-import { describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { AI_APP_MODE } from '../../../constants/appMode.constants';
+import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import { ServiceSummary } from '../../../generated/api/services/servicesOverview';
 import { DataQualityReportBatchRequest } from '../../../generated/tests/dataQualityReportBatchRequest';
 import { many, uid } from '../fixtures/entities';
 import { EMPTY_LIST, worker } from '../msw';
 import { currentUrl } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
-import { mountApp } from './appMode';
+import { mountApp, serveShellChrome } from './appMode';
 
-const mountInAiMode = (url: string) => mountApp(url, AI_APP_MODE);
+const mountInAiMode = (url: string) => mountApp(url, DefaultAppMode.AI);
+
+beforeEach(serveShellChrome);
 
 // Explore nests the page's test id in its body as well.
 const explorePage = () =>
@@ -116,13 +118,22 @@ describe('AI app mode › URL handling', suiteTimeout(120_000), () => {
  * glossaries.
  */
 const serveObservability = () => {
-  const reportBatches: DataQualityReportBatchRequest[] = [];
+  // Every dataQualityReport request, GET or the POST batch.
+  const reportRequests: string[] = [];
   worker.use(
+    http.all(
+      '/api/v1/dataQuality/testSuites/dataQualityReport*',
+      ({ request }) => {
+        reportRequests.push(`${request.method} ${request.url}`);
+      }
+    ),
+    http.get('/api/v1/dataQuality/testSuites/dataQualityReport', () =>
+      HttpResponse.json({ data: [], metadata: {} })
+    ),
     http.post(
       '/api/v1/dataQuality/testSuites/dataQualityReport/batch',
       async ({ request }) => {
         const batch = (await request.json()) as DataQualityReportBatchRequest;
-        reportBatches.push(batch);
 
         return HttpResponse.json({
           results: batch.requests.map(({ key }) => ({
@@ -139,7 +150,7 @@ const serveObservability = () => {
     http.get('/api/v1/glossaries', () => HttpResponse.json(EMPTY_LIST))
   );
 
-  return reportBatches;
+  return reportRequests;
 };
 
 describe(
@@ -257,7 +268,7 @@ describe('AI app mode › page size isolation', suiteTimeout(120_000), () => {
  * unmounting it. The two pages share filter keys (`testPlatforms`, `tags`, …).
  */
 const openDataQualityThenTestLibrary = async () => {
-  const reportBatches = serveObservability();
+  const reportRequests = serveObservability();
   const definitionQueries: URLSearchParams[] = [];
   worker.use(
     http.get('/api/v1/dataQuality/testDefinitions', ({ request }) => {
@@ -270,7 +281,7 @@ const openDataQualityThenTestLibrary = async () => {
   const filterBar = page.getByTestId('dq-filter-bar');
 
   await expect.element(filterBar, { timeout: scaled(60_000) }).toBeVisible();
-  await expect.poll(() => reportBatches.length).toBeGreaterThan(0);
+  await expect.poll(() => reportRequests.length).toBeGreaterThan(0);
 
   await userEvent.click(page.getByRole('link', { name: 'Test Library' }));
 
@@ -283,7 +294,7 @@ const openDataQualityThenTestLibrary = async () => {
   await expect.element(filterBar).toBeInTheDocument();
   await expect.element(filterBar).not.toBeVisible();
 
-  return { reportBatches, definitionQueries };
+  return { reportRequests, definitionQueries };
 };
 
 describe(
@@ -291,9 +302,9 @@ describe(
   suiteTimeout(120_000),
   () => {
     test('a backgrounded route does not fetch when another route changes the URL', async () => {
-      const { reportBatches, definitionQueries } =
+      const { reportRequests, definitionQueries } =
         await openDataQualityThenTestLibrary();
-      const reportsBefore = reportBatches.length;
+      const reportsBefore = reportRequests.length;
 
       await userEvent.click(
         page.getByRole('button', { name: 'Test Platforms' })
@@ -309,17 +320,17 @@ describe(
 
       // A regressed page refetches from the effect reacting to the URL, which
       // runs before the Test Library's own request resolves.
-      expect(reportBatches).toHaveLength(reportsBefore);
+      expect(reportRequests).toHaveLength(reportsBefore);
     });
 
     test('returning to a backgrounded route revalidates it', async () => {
-      const { reportBatches } = await openDataQualityThenTestLibrary();
-      const reportsBefore = reportBatches.length;
+      const { reportRequests } = await openDataQualityThenTestLibrary();
+      const reportsBefore = reportRequests.length;
 
       await userEvent.click(page.getByRole('link', { name: 'Data Quality' }));
 
       await expect
-        .poll(() => reportBatches.length)
+        .poll(() => reportRequests.length)
         .toBeGreaterThan(reportsBefore);
       await expect.element(page.getByTestId('dq-filter-bar')).toBeVisible();
     });

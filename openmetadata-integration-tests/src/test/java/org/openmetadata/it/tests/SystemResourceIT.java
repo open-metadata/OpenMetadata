@@ -480,49 +480,77 @@ public class SystemResourceIT {
   @Test
   void test_putAppConfiguration_nonAdminForbidden() throws Exception {
     String original = getAppConfigurationJson();
-    String update = appConfigurationWith("classic");
-
-    assertEquals(
-        403,
-        statusOf(
-            () ->
-                SdkClients.user1Client()
-                    .getHttpClient()
-                    .executeForString(
-                        HttpMethod.PUT,
-                        "/v1/system/settings",
-                        update,
-                        RequestOptions.builder().build())));
-    assertEquals(MAPPER.readTree(original), MAPPER.readTree(getAppConfigurationJson()));
+    String other = otherAppMode(original);
+    try {
+      assertEquals(
+          403,
+          statusOf(
+              () ->
+                  SdkClients.user1Client()
+                      .getHttpClient()
+                      .executeForString(
+                          HttpMethod.PUT,
+                          "/v1/system/settings",
+                          appConfigurationWith(other),
+                          RequestOptions.builder().build())));
+      assertEquals(MAPPER.readTree(original), MAPPER.readTree(getAppConfigurationJson()));
+    } finally {
+      putAppConfiguration(original);
+    }
   }
 
   @Test
   void test_putAppConfiguration_adminWritesTheTenantDefault() throws Exception {
     String original = getAppConfigurationJson();
-    String current = MAPPER.readTree(original).path("config_value").path("defaultAppMode").asText();
-    String other = "classic".equals(current) ? "ai" : "classic";
+    String other = otherAppMode(original);
+    try {
+      putAppConfiguration(appConfigurationWith(other));
+
+      assertEquals(other, storedAppMode());
+    } finally {
+      putAppConfiguration(original);
+    }
+  }
+
+  @Test
+  void test_patchAppConfiguration_persistsTheTenantDefault() throws Exception {
+    String original = getAppConfigurationJson();
+    String other = otherAppMode(original);
+    ArrayNode patch = MAPPER.createArrayNode();
+    patch.addObject().put("op", "add").put("path", "/defaultAppMode").put("value", other);
     try {
       SdkClients.adminClient()
           .getHttpClient()
           .executeForString(
-              HttpMethod.PUT,
-              "/v1/system/settings",
-              appConfigurationWith(other),
-              RequestOptions.builder().build());
+              HttpMethod.PATCH,
+              "/v1/system/settings/" + SettingsType.APP_CONFIGURATION.value(),
+              patch);
 
-      assertEquals(
-          other,
-          MAPPER
-              .readTree(getAppConfigurationJson())
-              .path("config_value")
-              .path("defaultAppMode")
-              .asText());
+      assertEquals(other, storedAppMode());
     } finally {
-      SdkClients.adminClient()
-          .getHttpClient()
-          .executeForString(
-              HttpMethod.PUT, "/v1/system/settings", original, RequestOptions.builder().build());
+      putAppConfiguration(original);
     }
+  }
+
+  private static String otherAppMode(String appConfigurationJson) throws Exception {
+    String current =
+        MAPPER.readTree(appConfigurationJson).path("config_value").path("defaultAppMode").asText();
+    return "classic".equals(current) ? "ai" : "classic";
+  }
+
+  private static String storedAppMode() throws Exception {
+    return MAPPER
+        .readTree(getAppConfigurationJson())
+        .path("config_value")
+        .path("defaultAppMode")
+        .asText();
+  }
+
+  private static void putAppConfiguration(String json) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT, "/v1/system/settings", json, RequestOptions.builder().build());
   }
 
   private static String getAppConfigurationJson() {

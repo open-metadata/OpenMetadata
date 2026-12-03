@@ -18,6 +18,7 @@ import { User } from '../../../generated/entity/teams/user';
 import { queryClient } from '../../../queryClient';
 import { DATA_CONSUMER, servePersona } from '../fixtures/personas';
 import { worker } from '../msw';
+import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 
@@ -80,10 +81,21 @@ const openSettings = async () => {
     .toBeVisible();
 };
 
-const asDataConsumer = (url: string) => {
+/** Renders as a Data Consumer and resolves once its permissions are served. */
+const asDataConsumer = async (url: string) => {
   servePersona(DATA_CONSUMER);
+  let permissionsServed = false;
+  worker.use(
+    // Falls through to servePersona's handler.
+    http.get('/api/v1/permissions', () => {
+      permissionsServed = true;
+    })
+  );
+  await renderApp(url, DATA_CONSUMER.user as User);
 
-  return renderApp(url, DATA_CONSUMER.user as User);
+  await expect.poll(() => permissionsServed).toBe(true);
+
+  await networkIdle();
 };
 
 describe(
@@ -109,13 +121,12 @@ describe(
     test('a non-admin does not see the App Mode entry under Preferences', async () => {
       await asDataConsumer(PREFERENCES_URL);
 
-      // Every Preferences entry is admin-only, so the page settles on its
-      // breadcrumb alone; the admin test above shows the entry renders here.
+      // The heading comes from the same filtered menu as the entries, so once
+      // it shows the entry list is final; the admin test shows the entry
+      // renders here.
       await expect
-        .element(page.getByTestId('breadcrumb'), {
-          timeout: scaled(60_000),
-        })
-        .toBeVisible();
+        .element(page.getByTestId('heading'), { timeout: scaled(60_000) })
+        .toHaveTextContent('Preferences');
       await expect
         .element(page.getByTestId(MENU_ENTRY))
         .not.toBeInTheDocument();

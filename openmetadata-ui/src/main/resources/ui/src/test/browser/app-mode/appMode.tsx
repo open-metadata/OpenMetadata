@@ -12,7 +12,11 @@
  */
 import { http, HttpResponse } from 'msw';
 import AppRouter from '../../../components/AppRouter/AppRouter';
-import { useAppModeStore } from '../../../hooks/useAppMode';
+import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
+import {
+  CONFIG_MODE_TO_RUNTIME,
+  useAppModeStore,
+} from '../../../hooks/useAppMode';
 import { ADMIN_USER } from '../fixtures/user';
 import { EMPTY_LIST, worker } from '../msw';
 import { renderApp } from '../renderWithApp';
@@ -21,11 +25,11 @@ const NO_HITS = { hits: { total: { value: 0 }, hits: [] }, aggregations: {} };
 
 /**
  * What either shell's chrome (sidebar, profile card, search, landing page)
- * and AuthenticatedApp ask for on every page. Registered at mount, after a
- * test's own handlers, so a test cannot override these endpoints: `worker.use`
- * puts the newest handler first.
+ * and AuthenticatedApp ask for on every page. Register it in `beforeEach`,
+ * before a test's own handlers: `worker.use` puts the newest handler first, so
+ * a test can override any of these endpoints.
  */
-const serveShellChrome = () =>
+export const serveShellChrome = () =>
   worker.use(
     http.get('/api/v1/system/version', () =>
       HttpResponse.json({ version: '1.12.0' })
@@ -74,11 +78,11 @@ const serveShellChrome = () =>
  * Mounts the signed-in app through the real AppRouter, which picks the AI
  * shell or the classic one from the stored app mode. Stand-in: in the product
  * `AuthProvider` resolves and writes the mode at sign-in; here the store is set
- * directly, so the boot resolver is not under test.
+ * directly, so the boot resolver is not under test. Expects
+ * `serveShellChrome` to be registered.
  */
-export const mountApp = (url: string, mode: string) => {
-  serveShellChrome();
-  useAppModeStore.setState({ currentMode: mode });
+export const mountApp = (url: string, mode: DefaultAppMode) => {
+  useAppModeStore.setState({ currentMode: CONFIG_MODE_TO_RUNTIME[mode] });
 
   return renderApp(url, ADMIN_USER, { router: <AppRouter /> });
 };

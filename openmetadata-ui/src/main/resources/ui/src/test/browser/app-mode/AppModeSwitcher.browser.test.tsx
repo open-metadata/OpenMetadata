@@ -14,16 +14,18 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
+  AI_APP_MODE,
   APP_MODE_HINT_STORAGE_KEY,
   APP_MODE_HINT_TTL_MS,
   APP_MODE_SESSION_KEY,
   DEFAULT_APP_MODE,
 } from '../../../constants/appMode.constants';
+import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import { resetBackendSyncState } from '../../../hooks/currentUserStore/useCurrentUserStore';
 import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
 import { scaled, suiteTimeout } from '../timeouts';
-import { mountApp } from './appMode';
+import { mountApp, serveShellChrome } from './appMode';
 
 const PREFERENCE_URL = `/api/v1/users/${ADMIN_USER.id}/preferences/appMode`;
 
@@ -56,8 +58,8 @@ const servePreference = () => {
   return requests;
 };
 
-/** Starts in Classic on My Data and switches to AI from the classic sidebar. */
-const switchToAi = async () => {
+/** Opens My Data in the classic shell. */
+const mountClassic = async () => {
   // The classic My Data page's service count: an empty estate.
   worker.use(
     http.get('/api/v1/services/overview', () =>
@@ -70,13 +72,16 @@ const switchToAi = async () => {
       })
     )
   );
-  await mountApp('/my-data', DEFAULT_APP_MODE);
-  const classicSidebar = page.getByTestId('left-sidebar');
+  await mountApp('/my-data', DefaultAppMode.Classic);
 
   await expect
-    .element(classicSidebar, { timeout: scaled(60_000) })
+    .element(page.getByTestId('left-sidebar'), { timeout: scaled(60_000) })
     .toBeVisible();
+};
 
+/** Switches Classic → AI from the classic sidebar. */
+const switchToAi = async () => {
+  const classicSidebar = page.getByTestId('left-sidebar');
   await userEvent.click(
     classicSidebar.getByTestId('app-mode-switcher-trigger')
   );
@@ -100,6 +105,7 @@ const openAiSwitcher = async () => {
 
 describe('App mode switcher', suiteTimeout(120_000), () => {
   beforeEach(() => {
+    serveShellChrome();
     // setup.ts clears localStorage between tests, not sessionStorage.
     sessionStorage.removeItem(APP_MODE_SESSION_KEY);
   });
@@ -110,25 +116,36 @@ describe('App mode switcher', suiteTimeout(120_000), () => {
   });
 
   test('switching Classic → AI renders the AI shell and writes the session tuple and cross-tab hint', async () => {
-    expect(readJson(sessionStorage, APP_MODE_SESSION_KEY)).toBeNull();
+    await mountClassic();
+
+    // Starts in Classic: no AI shell, and the tab holds no AI mode.
+    await expect
+      .element(page.getByTestId('ask-sidebar'))
+      .not.toBeInTheDocument();
+    expect(
+      readJson(sessionStorage, APP_MODE_SESSION_KEY)?.mode ?? DEFAULT_APP_MODE
+    ).toBe(DEFAULT_APP_MODE);
 
     await switchToAi();
 
     await expect
       .element(page.getByTestId('left-sidebar'))
       .not.toBeInTheDocument();
+    // What the switch itself wrote: a manual AI tuple for this tab.
     expect(readJson(sessionStorage, APP_MODE_SESSION_KEY)).toMatchObject({
-      mode: 'ai',
+      mode: AI_APP_MODE,
+      source: 'manual',
     });
 
     const hint = readJson(localStorage, APP_MODE_HINT_STORAGE_KEY);
 
-    expect(hint?.mode).toBe('ai');
+    expect(hint?.mode).toBe(AI_APP_MODE);
     expect(Date.now() - hint?.ts).toBeLessThan(APP_MODE_HINT_TTL_MS);
   });
 
   test('ticking "remember" in AI mode PUTs the typed-union appMode preference', async () => {
     const requests = servePreference();
+    await mountClassic();
     await switchToAi();
     const remember = await openAiSwitcher();
 
@@ -147,6 +164,7 @@ describe('App mode switcher', suiteTimeout(120_000), () => {
 
   test('unticking "remember" DELETEs the appMode preference', async () => {
     const requests = servePreference();
+    await mountClassic();
     await switchToAi();
     const remember = await openAiSwitcher();
     await userEvent.click(remember);
