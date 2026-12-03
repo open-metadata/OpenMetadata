@@ -27,12 +27,14 @@ import {
 import IncidentTimeChartWidget from '../../DataQuality/ChartWidgets/IncidentTimeChartWidget/IncidentTimeChartWidget.component';
 import IncidentTypeAreaChartWidget from '../../DataQuality/ChartWidgets/IncidentTypeAreaChartWidget/IncidentTypeAreaChartWidget.component';
 import type { IncidentGroupFilters } from './IncidentGroups/IncidentGroups.types';
+
 const IncidentManagerPageWidgets = ({
   startTs,
   endTs,
 }: Pick<IncidentGroupFilters, 'startTs' | 'endTs'>) => {
   const { t } = useTranslation();
 
+  // ADR:2026-12-03-incident-cards-follow-the-list-date-range
   const chartFilter = useMemo(
     () =>
       startTs === undefined && endTs === undefined

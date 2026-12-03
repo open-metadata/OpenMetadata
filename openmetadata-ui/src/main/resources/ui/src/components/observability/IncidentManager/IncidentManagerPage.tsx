@@ -28,6 +28,7 @@ import { getObservabilityRootBreadcrumb } from '../observabilityBreadcrumb.utils
 import { parseIncidentGroupFilters } from './IncidentGroups/IncidentGroups.utils';
 import IncidentGroupsView from './IncidentGroups/IncidentGroupsView';
 import IncidentManagerPageWidgets from './IncidentManagerPageWidgets';
+
 // Widget wrapper: strip the widgets' own border/padding and give the chart cards
 // a light bg in light and a dark surface in dark.
 const INCIDENT_WIDGETS_WRAPPER_CLASS = [
@@ -38,6 +39,7 @@ const INCIDENT_WIDGETS_WRAPPER_CLASS = [
   'tw:[&_.custom-chart-background]:bg-gray-blue-25',
   'tw:[&_.custom-chart-background]:dark:bg-surface',
 ].join(' ');
+
 /**
  * App-mode Incident Manager page: the incident widgets above the grouped
  * incidents. A group's own incidents open from its row, in the drawer or the
@@ -48,6 +50,7 @@ const IncidentManagerPage = () => {
   const { permissions } = usePermissionProvider();
   const searchParams = useLocationSearch();
   const { startTs, endTs } = parseIncidentGroupFilters(searchParams);
+
   const testCasePermissionFlags = getDerivedPermissionFlags(
     permissions.testCase ?? DEFAULT_ENTITY_PERMISSION
   );
