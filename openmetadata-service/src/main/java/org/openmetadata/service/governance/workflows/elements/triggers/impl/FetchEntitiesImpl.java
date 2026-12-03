@@ -18,6 +18,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowStopRequests;
+import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchResultListMapper;
@@ -99,7 +100,11 @@ public class FetchEntitiesImpl implements JavaDelegate {
     List<String> entityList = new ArrayList<>();
     // The trigger process's business key is its WorkflowInstance id. Fetching nothing once a stop
     // was requested sets hasFinished, so the batch loop ends and the process ends on its own.
-    boolean isStopped = isStopRequested.test(execution.getProcessInstanceBusinessKey());
+    // A suspended workflow starts no new run, so a scheduled batch fetches nothing
+    // (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
+    boolean isStopped =
+        isStopRequested.test(execution.getProcessInstanceBusinessKey())
+            || WorkflowHandler.stopsNewRuns(mainWorkflowName(processDefinitionKey));
     if (isStopped) {
       LOG.info(
           "[WorkflowTerminate] Process {} fetches no further entities: a stop was requested",
@@ -132,6 +137,11 @@ public class FetchEntitiesImpl implements JavaDelegate {
     execution.setVariable(CARDINALITY_VARIABLE, cardinality);
     execution.setVariable(HAS_FINISHED_VARIABLE, hasFinished);
     execution.setVariable(COLLECTION_VARIABLE, entityList);
+  }
+
+  private static String mainWorkflowName(String processKey) {
+    String triggerKey = processKey.contains("-") ? processKey.split("-")[0] : processKey;
+    return TriggerFactory.getMainWorkflowDefinitionNameFromTrigger(triggerKey);
   }
 
   private String extractEntityTypeFromProcessKey(String processKey) {

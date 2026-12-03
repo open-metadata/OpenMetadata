@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -48,9 +49,27 @@ final class ApprovalCycleDiff {
         : Stream.of(change.getFieldsAdded(), change.getFieldsDeleted(), change.getFieldsUpdated())
             .flatMap(fields -> listOrEmpty(fields).stream())
             .map(FieldChange::getName)
-            .filter(name -> !WORKFLOW_FIELDS.contains(rootOf(name)))
-            .filter(name -> !ApprovalGate.BOOKKEEPING_FIELDS.contains(rootOf(name)))
+            .filter(name -> isReviewed(rootOf(name)))
             .collect(Collectors.toSet());
+  }
+
+  /** The reviewed top-level fields whose values differ between two stored snapshots. */
+  static Set<String> differingFields(ObjectNode before, ObjectNode after) {
+    Set<String> names = new HashSet<>();
+    before.fieldNames().forEachRemaining(names::add);
+    after.fieldNames().forEachRemaining(names::add);
+    return names.stream()
+        .filter(ApprovalCycleDiff::isReviewed)
+        .filter(name -> !before.path(name).equals(after.path(name)))
+        .collect(Collectors.toSet());
+  }
+
+  static Set<String> rootsOf(Set<String> paths) {
+    return paths.stream().map(ApprovalCycleDiff::rootOf).collect(Collectors.toSet());
+  }
+
+  private static boolean isReviewed(String field) {
+    return !WORKFLOW_FIELDS.contains(field) && !ApprovalGate.BOOKKEEPING_FIELDS.contains(field);
   }
 
   static ObjectNode contentOf(EntityInterface<?> snapshot) {

@@ -383,9 +383,10 @@ public class ApprovalTaskPreviewIT {
     awaitPreview(term, Map.of(DESCRIPTION, replaced("Edited definition", "Reviewed definition")));
   }
 
-  // A missing version has no author, so its changes cannot safely be attributed to the review.
+  // A missing version has no author, so the edit it held cannot be attributed. The base is still
+  // readable, so the preview lists the edit and rejecting the cycle restores the approved value.
   @Test
-  void aMissingVersionKeepsTheKnownChangesAndMarksThePreviewIncomplete(TestNamespace ns)
+  void aMissingVersionPreviewsTheGapAndRejectionRestoresTheApprovedContent(TestNamespace ns)
       throws Exception {
     GlossaryTerm term = approvedTerm(ns, "missing_version", "Original definition");
     editDescription(SdkClients.adminClient(), term, "Edited definition");
@@ -396,12 +397,19 @@ public class ApprovalTaskPreviewIT {
 
     addSynonym(SdkClients.adminClient(), term, "Alias");
 
-    Task next = awaitPreview(term, Map.of(SYNONYMS, added("Alias")));
+    Task next =
+        awaitPreview(
+            term,
+            Map.of(
+                DESCRIPTION,
+                replaced("Edited definition", "Original definition"),
+                SYNONYMS,
+                added("Alias")));
     assertTrue(isMarkedIncomplete(next));
 
     reject(next);
 
-    awaitRestoredTerm(term, EntityStatus.APPROVED, "Edited definition", List.of());
+    awaitRestoredTerm(term, EntityStatus.APPROVED, "Original definition", List.of());
   }
 
   // A predecessor pointer alone cannot supply the missing values of the cycle's base version.

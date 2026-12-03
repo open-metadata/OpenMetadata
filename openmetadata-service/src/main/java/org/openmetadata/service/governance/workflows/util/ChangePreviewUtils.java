@@ -22,6 +22,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.UUID;
@@ -34,7 +35,9 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -116,19 +119,53 @@ public final class ChangePreviewUtils {
       return collection.stream().flatMap(item -> collect(item).stream()).toList();
     }
     if (value instanceof Map<?, ?> map) {
-      for (String key : ID_KEYS) {
-        if (map.get(key) instanceof String idValue && !idValue.isBlank())
-          return List.of(idValue.strip());
-      }
+      return identifiersOf(map);
+    }
+    String str = value.toString().strip();
+    return str.isEmpty() ? List.of() : List.of(str);
+  }
+
+  private static List<String> identifiersOf(Map<?, ?> map) {
+    Optional<String> named =
+        ID_KEYS.stream()
+            .map(map::get)
+            .filter(String.class::isInstance)
+            .map(key -> ((String) key).strip())
+            .filter(key -> !key.isEmpty())
+            .findFirst()
+            .or(() -> referencedName(map));
+    List<String> identifiers;
+    if (named.isPresent()) {
+      identifiers = List.of(named.get());
+    } else {
       List<String> nested =
           map.values().stream()
               .filter(item -> item instanceof Map || item instanceof Collection)
               .flatMap(item -> collect(item).stream())
               .toList();
-      return nested.isEmpty() ? List.of(JsonUtils.pojoToJson(map)) : nested;
+      identifiers = nested.isEmpty() ? List.of(JsonUtils.pojoToJson(map)) : nested;
     }
-    String str = value.toString().strip();
-    return str.isEmpty() ? List.of() : List.of(str);
+    return identifiers;
+  }
+
+  // A change request stores a reference as the request sent it, often only its id and type, so the
+  // preview looks the referenced entity up to show its name rather than the raw reference.
+  private static Optional<String> referencedName(Map<?, ?> map) {
+    Optional<String> name = Optional.empty();
+    // The value is read back from stored JSON as an untyped map, so the id and type are checked
+    // for their String shape before the lookup.
+    if (map.get("id") instanceof String id && map.get("type") instanceof String type) {
+      try {
+        EntityReference reference =
+            Entity.getEntityReferenceById(type, UUID.fromString(id), Include.ALL);
+        name =
+            Optional.ofNullable(reference.getFullyQualifiedName())
+                .or(() -> Optional.ofNullable(reference.getName()));
+      } catch (EntityNotFoundException | IllegalArgumentException unresolved) {
+        LOG.debug("[ChangePreview] Cannot resolve the {} reference {}", type, id, unresolved);
+      }
+    }
+    return name;
   }
 
   private static List<String> union(List<String> left, List<String> right) {

@@ -24,18 +24,24 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
+import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.jdbi.v3.core.ConnectionException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils.CyclePreview;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils.FieldDiff;
@@ -799,5 +805,52 @@ class ChangePreviewUtilsTest {
         .withName("entityStatus")
         .withOldValue("Draft")
         .withNewValue("In Review");
+  }
+
+  // A change request records the references the request sent, often only an id and a type.
+  @Test
+  void buildChangeMap_referenceWithOnlyIdAndType_showsTheReferencedName() {
+    UUID reviewer = UUID.randomUUID();
+    ChangeDescription change =
+        new ChangeDescription()
+            .withFieldsAdded(
+                List.of(
+                    new FieldChange()
+                        .withName("reviewers")
+                        .withNewValue(
+                            List.of(Map.of("id", reviewer.toString(), "type", Entity.USER)))));
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity
+          .when(() -> Entity.getEntityReferenceById(Entity.USER, reviewer, Include.ALL))
+          .thenReturn(
+              new EntityReference()
+                  .withId(reviewer)
+                  .withType(Entity.USER)
+                  .withName("reviewer_two")
+                  .withFullyQualifiedName("reviewer_two"));
+
+      assertEquals(
+          List.of("reviewer_two"),
+          ChangePreviewUtils.buildChangeMap(change).get("reviewers").added());
+    }
+  }
+
+  @Test
+  void buildChangeMap_referenceThatCannotBeResolved_keepsTheReference() {
+    UUID reviewer = UUID.randomUUID();
+    Map<String, String> reference = Map.of("id", reviewer.toString(), "type", Entity.USER);
+    ChangeDescription change =
+        new ChangeDescription()
+            .withFieldsAdded(
+                List.of(new FieldChange().withName("reviewers").withNewValue(List.of(reference))));
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity
+          .when(() -> Entity.getEntityReferenceById(Entity.USER, reviewer, Include.ALL))
+          .thenThrow(EntityNotFoundException.byId(reviewer.toString()));
+
+      assertEquals(
+          List.of(JsonUtils.pojoToJson(reference)),
+          ChangePreviewUtils.buildChangeMap(change).get("reviewers").added());
+    }
   }
 }

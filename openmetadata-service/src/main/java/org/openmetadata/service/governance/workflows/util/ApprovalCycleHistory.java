@@ -133,8 +133,8 @@ public final class ApprovalCycleHistory {
   }
 
   /**
-   * The governed changes newer than {@code base}. A partial walk can show attributed changes it
-   * reached. Comparing snapshots alone would include unreviewed changes whose versions are missing.
+   * The governed changes newer than {@code base}. A partial walk shows the attributed changes it
+   * reached, plus every field the base version differs in behind the gap when the base is readable.
    */
   public CycleChanges changesSince(EntityInterface<?> current, double base) {
     HistoryWindow window = historyOf(current, base);
@@ -227,7 +227,35 @@ public final class ApprovalCycleHistory {
         paths.addAll(undoVersion(target, window, index));
       }
     }
+    if (!window.complete()) {
+      paths.addAll(restoreGap(target, current.getId(), range.base(), window));
+    }
     return new RevertedContent(target, paths);
+  }
+
+  // Changes behind a missing version, or past the read cap, cannot be attributed to a reviewer or
+  // to automation. Rejecting the cycle must not leave them in place under a restored approval, so
+  // every field the base and the end of the gap disagree on returns to the base, as a whole
+  // snapshot rollback would. A later edit to the same field still wins through the three-way undo,
+  // and an unreadable base keeps the attributed changes only.
+  private Set<String> restoreGap(
+      ObjectNode target, UUID entityId, double base, HistoryWindow window) {
+    Set<String> fields = new HashSet<>();
+    Optional<EntityInterface<?>> baseVersion =
+        base > FIRST_VERSION_BASE ? storedVersions.read(entityId, base) : Optional.empty();
+    if (baseVersion.isPresent()) {
+      EntityInterface<?> gapEnd =
+          window.oldestPredecessor().orElseGet(() -> window.newestFirst().getLast());
+      ObjectNode before = ApprovalCycleDiff.contentOf(baseVersion.get());
+      ObjectNode after = ApprovalCycleDiff.contentOf(gapEnd);
+      fields.addAll(ApprovalCycleDiff.differingFields(before, after));
+      if (window.oldestPredecessor().isEmpty() && !governedVersion.test(gapEnd)) {
+        fields.removeAll(
+            ApprovalCycleDiff.rootsOf(ApprovalCycleDiff.paths(gapEnd.getChangeDescription())));
+      }
+      ApprovalCycleDiff.undo(target, before, after, fields);
+    }
+    return fields;
   }
 
   private Set<String> undoVersion(ObjectNode target, HistoryWindow window, int index) {

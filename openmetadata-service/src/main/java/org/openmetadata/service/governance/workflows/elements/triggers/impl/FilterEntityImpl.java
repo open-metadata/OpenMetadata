@@ -109,6 +109,9 @@ public class FilterEntityImpl implements JavaDelegate {
     // entity filter but creates no task would still kill a valid pending approval. The supersede
     // now happens at task-creation time in CreateTask, where the run has genuinely produced a new
     // approval task. See CreateTask#supersedePriorApprovalTask.
+    // A suspended workflow starts no new run; the runs it already started keep going
+    // (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
+    passesFilter = passesFilter && !WorkflowHandler.stopsNewRuns(mainWorkflowName(execution));
     String workflowKey =
         WorkflowHandler.getProcessDefinitionKeyFromId(execution.getProcessDefinitionId());
     log.debug("Trigger {} - Entity {} passes filter: {}", workflowKey, entityLinkStr, passesFilter);

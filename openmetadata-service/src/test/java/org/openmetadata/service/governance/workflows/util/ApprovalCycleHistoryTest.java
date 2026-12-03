@@ -22,6 +22,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -119,8 +120,10 @@ class ApprovalCycleHistoryTest {
     assertEquals(new CycleChanges(changesOf(inReview, current), true), changes);
   }
 
+  // The edits older than the read cap cannot be attributed, so the preview and the rollback reach
+  // back to the base version instead of stopping at the cap.
   @Test
-  void changesSince_pastTheCapShowsOnlyAttributedChangesAndWarns() {
+  void changesSince_pastTheCapRestoresTheFieldsOlderThanTheCapFromTheBase() {
     GlossaryTerm current = chainOf(ApprovalCycleHistory.MAX_VERSIONS + 5);
 
     CycleChanges changes = withWarnings(() -> history.changesSince(current, 0.1));
@@ -129,14 +132,21 @@ class ApprovalCycleHistoryTest {
     assertEquals(
         Map.of(
             Entity.FIELD_DESCRIPTION,
-            new FieldDiff(List.of(current.getDescription()), List.of("D5"))),
+            new FieldDiff(List.of(current.getDescription()), List.of("D1"))),
         ChangePreviewUtils.foldChanges(current, changes.changes()));
-    assertEquals(ApprovalCycleHistory.MAX_VERSIONS, reads.size());
+    assertEquals(
+        "D1",
+        history
+            .undoReviewedChanges(current, new ReviewedRange(0.1, current.getVersion()))
+            .path(Entity.FIELD_DESCRIPTION)
+            .asText());
     assertTrue(warnings.stream().anyMatch(event -> event.getLevel() == Level.WARN));
   }
 
+  // The edit stored in the missing version is still on the entity. With the base readable, the
+  // preview lists it and rejecting the cycle restores the base value instead of keeping it.
   @Test
-  void changesSince_aMissingVersionDoesNotGuessWhichEarlierChangesWereGoverned() {
+  void aMissingVersionPreviewsAndRestoresTheFieldsBehindTheGapFromTheBase() {
     store(described(0.1, 0.0, null, "Original").withSynonyms(List.of()));
     store(
         term(0.3, 0.2, synonymAdded("Alias"))
@@ -149,15 +159,71 @@ class ApprovalCycleHistoryTest {
                 .withEntityStatus(EntityStatus.IN_REVIEW));
 
     CycleChanges changes = withWarnings(() -> history.changesSince(current, 0.1));
+    ObjectNode restored = history.undoReviewedChanges(current, new ReviewedRange(0.1, 0.4));
 
     assertFalse(changes.complete());
     assertEquals(
-        Map.of(Entity.FIELD_DESCRIPTION, new FieldDiff(List.of("Edited again"), List.of("Edited"))),
+        Map.of(
+            Entity.FIELD_DESCRIPTION,
+            new FieldDiff(List.of("Edited again"), List.of("Original")),
+            "synonyms",
+            new FieldDiff(List.of("Alias"), List.of())),
         ChangePreviewUtils.foldChanges(current, changes.changes()));
+    assertEquals("Original", restored.path(Entity.FIELD_DESCRIPTION).asText());
+    assertTrue(restored.path("synonyms").isEmpty());
+    assertEquals(
+        EntityStatus.IN_REVIEW.value(), restored.path(Entity.FIELD_ENTITY_STATUS).asText());
   }
 
   @Test
-  void changesSince_missingHopWithAnExistingColumnEditMarksThePayloadIncomplete() {
+  void aBotEditAfterTheGapSurvivesTheGapRestore() {
+    store(described(0.1, 0.0, null, "Original").withSynonyms(List.of()));
+    store(described(0.3, 0.2, "Original", "Edited").withSynonyms(List.of()));
+    store(
+        term(0.4, 0.3, synonymAdded("BotAlias"))
+            .withDescription("Edited")
+            .withSynonyms(List.of("BotAlias"))
+            .withUpdatedBy(BOT));
+    GlossaryTerm current =
+        store(described(0.5, 0.4, "Edited", "Edited again").withSynonyms(List.of("BotAlias")));
+
+    CycleChanges changes = withWarnings(() -> governedHistory.changesSince(current, 0.1));
+    ObjectNode restored = governedHistory.undoReviewedChanges(current, new ReviewedRange(0.1, 0.5));
+
+    assertFalse(changes.complete());
+    assertEquals(
+        Map.of(
+            Entity.FIELD_DESCRIPTION, new FieldDiff(List.of("Edited again"), List.of("Original"))),
+        ChangePreviewUtils.foldChanges(current, changes.changes()));
+    assertEquals("Original", restored.path(Entity.FIELD_DESCRIPTION).asText());
+    assertEquals("BotAlias", restored.path("synonyms").path(0).asText());
+  }
+
+  // The version that ends the gap is the bot's own write, so its value is kept like any later
+  // write outside review, while the human edit after it is still undone.
+  @Test
+  void aBotEditThatEndsTheGapIsKept() {
+    store(described(0.1, 0.0, null, "Original").withSynonyms(List.of()));
+    store(described(0.3, 0.2, "Original", "Bot").withSynonyms(List.of()).withUpdatedBy(BOT));
+    GlossaryTerm current =
+        store(
+            term(0.4, 0.3, synonymAdded("GM")).withDescription("Bot").withSynonyms(List.of("GM")));
+
+    CycleChanges changes = withWarnings(() -> governedHistory.changesSince(current, 0.1));
+    ObjectNode restored = governedHistory.undoReviewedChanges(current, new ReviewedRange(0.1, 0.4));
+
+    assertFalse(changes.complete());
+    assertEquals(
+        Map.of("synonyms", new FieldDiff(List.of("GM"), List.of())),
+        ChangePreviewUtils.foldChanges(current, changes.changes()));
+    assertEquals("Bot", restored.path(Entity.FIELD_DESCRIPTION).asText());
+    assertTrue(restored.path("synonyms").isEmpty());
+  }
+
+  // The column edit behind the gap is listed as a change to the columns field and undone from the
+  // base, and the payload still says the history was incomplete.
+  @Test
+  void aMissingHopWithAnExistingColumnEditRestoresTheColumnAndMarksThePayloadIncomplete() {
     UUID tableId = UUID.randomUUID();
     Table before =
         new Table()
@@ -180,10 +246,20 @@ class ApprovalCycleHistoryTest {
             null,
             () -> new CyclePreview(before.getVersion(), changes.changes(), changes.complete()));
 
-    assertTrue(ChangePreviewUtils.foldChanges(current, changes.changes()).isEmpty());
+    assertTrue(
+        ChangePreviewUtils.foldChanges(current, changes.changes())
+            .containsKey(Entity.FIELD_COLUMNS));
     assertEquals(
         Boolean.TRUE,
         ((Map<?, ?>) payload).get(ChangePreviewUtils.PROPOSED_CHANGES_INCOMPLETE_KEY));
+    assertEquals(
+        "Old",
+        history
+            .undoReviewedChanges(current, new ReviewedRange(before.getVersion(), 0.3))
+            .path(Entity.FIELD_COLUMNS)
+            .path(0)
+            .path(Entity.FIELD_DESCRIPTION)
+            .asText());
   }
 
   // Without the base version there is nothing to compare with, so the preview keeps the changes

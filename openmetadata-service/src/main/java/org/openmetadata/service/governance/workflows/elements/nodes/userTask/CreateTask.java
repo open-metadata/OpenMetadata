@@ -392,9 +392,10 @@ public class CreateTask implements TaskListener {
     if (workflowDefinitionRef == null || workflowDefinitionRef.isBlank()) {
       return null;
     }
+    // A run that is already open keeps its tasks after its workflow is soft-deleted
+    // (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
     WorkflowDefinition workflowDefinition =
-        Entity.findByNameOrNull(
-            Entity.WORKFLOW_DEFINITION, workflowDefinitionRef, Include.NON_DELETED);
+        Entity.findByNameOrNull(Entity.WORKFLOW_DEFINITION, workflowDefinitionRef, Include.ALL);
     return workflowDefinition != null ? workflowDefinition.getId() : null;
   }
 

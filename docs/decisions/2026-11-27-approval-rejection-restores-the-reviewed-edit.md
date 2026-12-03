@@ -35,10 +35,14 @@ automation did outside review.
    recorded approval or rejection at the start of the cycle, or to Rejected when no decision is
    recorded. An edit carrying an existing Approved status records another approval only when made
    by a reviewer.
-4. A partial history keeps the changes that can still be attributed and reversed, and sets
-   `proposedChangesIncomplete`. The task card and task-created notification show the warning. A
-   rollback requires a readable predecessor to undo a version. Two snapshots across a missing
-   version cannot show which changes came from automation. If a prior task's recorded interval
+4. A partial history, one with a missing version or longer than the read cap, sets
+   `proposedChangesIncomplete`. The task card and task-created notification show the warning. The
+   changes the walk reached are previewed and undone as above. Changes behind the gap cannot be
+   attributed to a reviewer or to automation, so when the cycle's base version is readable every
+   field the base and the end of the gap disagree on is previewed and, on rejection, restored to
+   the base, as a whole snapshot rollback would; a later edit to the same field still wins, and an
+   edit by automation that ends the gap is kept. Without a readable base, only the reached changes
+   are previewed and undone. If a prior task's recorded interval
    cannot be read, open the task with any carried preview and mark it incomplete without
    recording a new interval.
 
@@ -47,8 +51,9 @@ automation did outside review.
 - The task payload keeps its existing shape, including `proposedChangesBaseVersion` and
   `proposedChangesIncomplete`. The matching workflow step stores the reviewed interval internally.
 - Rollback steps outside this approval flow keep their existing behavior.
-- Reading the history is bounded. An incomplete history can show and undo only the changes it can
-  still identify, so a partially retained cycle can require manual review.
+- Reading the history is bounded. An incomplete history with a readable base restores the fields
+  behind the gap even when automation changed them, because the gap cannot show who did. Only a
+  cycle whose base version is also gone can leave unreviewed content after a rejection.
 - A task already open before the upgrade has no recorded runtime interval and falls back to its
   triggering edit's predecessor (`legacyReviewedRange`). For a chain of superseded tasks already
   open at upgrade time, rejecting that task undoes only the last triggering edit.

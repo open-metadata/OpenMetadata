@@ -40,7 +40,9 @@ import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
 import org.openmetadata.schema.governance.changeRequest.MutationOp;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -217,6 +219,45 @@ public final class ApprovalGate {
         withoutDerivedTags(edited.proposed()),
         edited.changed(),
         Set.of());
+  }
+
+  /**
+   * What a CSV import row changed on {@code original}, recorded as an entity update records it, so
+   * the stored version, its change event and an approval preview name the fields the import set.
+   * The plan runs on a copy because planning fills an omitted status from the stored one.
+   */
+  public static ChangeDescription importChangeDescription(
+      EntityInterface original, EntityInterface updated) {
+    EntityInterface imported = JsonUtils.deepCopy(updated, updated.getClass());
+    ChangeDescription planned =
+        MutationOps.toChangeDescription(
+            previewOps(original, imported, Edit.importRow()), original.getVersion());
+    return planned
+        .withFieldsAdded(asRecorded(planned.getFieldsAdded()))
+        .withFieldsDeleted(asRecorded(planned.getFieldsDeleted()))
+        .withFieldsUpdated(asRecorded(planned.getFieldsUpdated()));
+  }
+
+  // An entity update stores a list or object change as its JSON text, which the version history
+  // and the change event consumers parse; a scalar is stored as it is.
+  private static List<FieldChange> asRecorded(List<FieldChange> changes) {
+    return listOrEmpty(changes).stream()
+        .map(
+            change ->
+                new FieldChange()
+                    .withName(change.getName())
+                    .withOldValue(recordedValue(change.getOldValue()))
+                    .withNewValue(recordedValue(change.getNewValue())))
+        .toList();
+  }
+
+  private static Object recordedValue(Object value) {
+    return value == null
+            || value instanceof String
+            || value instanceof Number
+            || value instanceof Boolean
+        ? value
+        : JsonUtils.pojoToJson(value);
   }
 
   /**
