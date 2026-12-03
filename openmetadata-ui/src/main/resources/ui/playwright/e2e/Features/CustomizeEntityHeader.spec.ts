@@ -265,7 +265,14 @@ test.describe(
         await panel.getByTestId('header-property-search').fill('');
 
         await expect(pinned('owners')).toBeVisible();
-        await expect(pinned(customId)).toContainText(/^12(?!\d)/);
+        const pinnedCount = await panel
+          .getByTestId('pinned-header-properties')
+          .locator('[data-testid^="pinned-header-property-"]')
+          .count();
+
+        await expect(pinned(customId)).toContainText(
+          new RegExp(`^${pinnedCount}(?!\\d)`)
+        );
       });
 
       await test.step('the keyboard moves it to the top of the header', async () => {
