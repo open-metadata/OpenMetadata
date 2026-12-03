@@ -83,6 +83,8 @@ export const serveUsers = (
     initial.map((u) => [u.id, structuredClone(u)])
   );
   const creates: CreateUser[] = [];
+  const listCalls: URL[] = [];
+  const searchCalls: URL[] = [];
   const deletes: { name: string; query: string }[] = [];
   const restores: string[] = [];
   const patches: { name: string; ops: Operation[] }[] = [];
@@ -96,6 +98,7 @@ export const serveUsers = (
     ),
     http.get('/api/v1/users', ({ request }) => {
       const url = new URL(request.url);
+      listCalls.push(url);
       const wantsDeleted = url.searchParams.get('include') === 'deleted';
 
       return HttpResponse.json(
@@ -112,6 +115,7 @@ export const serveUsers = (
       if (!(url.searchParams.get('index') ?? '').includes('user')) {
         return undefined;
       }
+      searchCalls.push(url);
       const deleted = url.searchParams.get('deleted') === 'true';
 
       return HttpResponse.json(
@@ -200,6 +204,9 @@ export const serveUsers = (
 
   return {
     creates,
+    /** Every `GET /users` and user-index search the page sent, in order. */
+    listCalls,
+    searchCalls,
     deletes,
     restores,
     patches,
