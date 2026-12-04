@@ -9,9 +9,9 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 """
-With an explicit base path, LocalReader serves paths taken from the files it reads
-(LookML `include`s in a cloned repo, entries in an extracted PowerBI file). Those
-must not reach outside the base path through an absolute path, `..` or a symlink.
+With an explicit base path, e.g. a cloned LookML repo, LocalReader serves paths
+taken from the repository content. Those must not reach outside the base path
+through an absolute path, `..` or a symlink committed to the repo.
 Without one, it reads the absolute paths a user configured (dbt, datalake).
 """
 
