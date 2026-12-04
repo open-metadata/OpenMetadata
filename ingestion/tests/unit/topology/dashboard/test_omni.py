@@ -36,12 +36,14 @@ from metadata.ingestion.api.models import Either
 from metadata.ingestion.lineage.models import Dialect
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.models.ometa_lineage import OMetaLineageRequest
+from metadata.ingestion.ometa.mixins.es_mixin import FqnSearchResult
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.dashboard.omni.client import OmniApiClient
 from metadata.ingestion.source.dashboard.omni.metadata import (
     _DATAMODEL_LINEAGE_SENTINEL,
     OmniDashboardDetails,
     OmniSource,
+    scan_omni_sql,
 )
 from metadata.ingestion.source.dashboard.omni.models import (
     OmniDashboardDocument,
@@ -1367,16 +1369,67 @@ def _table(name):
     return Table(id=str(uuid.uuid4()), name=name, columns=[])
 
 
-def _searched_tables(omni_source):
+DASHBOARD_ENTITY = Dashboard(
+    id="550e8400-e29b-41d4-a716-446655440012",
+    name="doc-1",
+    service=EntityReference(id="550e8400-e29b-41d4-a716-446655440013", type="dashboardService"),
+)
+
+
+def _catalog(omni_source, prefixes, tables=None, failing=()):
+    """Serve `tables` (prefix -> table FQNs) from the search index; prefixes in `failing` raise."""
     searched = []
+    hydrated = {}
 
-    def search(entity_type, fqn_search_string, fetch_multiple_entities=False):
-        searched.append(fqn_search_string)
-        return [_table(fqn_search_string.split(".")[-1])]
+    def search(entity_type, value, wildcard, size):
+        searched.append(value)
+        service = value.split(".")[0]
+        if service in failing:
+            raise ConnectionError("search unavailable")
+        if tables is None:
+            return FqnSearchResult(fqns=(value,), total=1, total_is_exact=True)
+        fqns = tuple(name for name in tables.get(service, ()) if name.lower().endswith(value.split(".")[-1].lower()))
+        return FqnSearchResult(fqns=fqns, total=len(fqns), total_is_exact=True)
 
-    omni_source.metadata.search_in_any_service = search
+    def get_by_name(entity, fqn, **_):
+        if entity is Table:
+            return hydrated.setdefault(fqn, _table(fqn.split(".")[-1]))
+        if entity is Dashboard:
+            return DASHBOARD_ENTITY
+        return None
+
+    omni_source.get_db_service_prefixes = lambda: list(prefixes)
+    omni_source.metadata.search_fqn_candidates = search
+    omni_source.metadata.get_by_name = get_by_name
     omni_source._sql_dialect = lambda _: Dialect.SNOWFLAKE
     return searched
+
+
+def _tables(omni_source, details):
+    tiles = omni_source._sql_tiles(details)
+    tables, unresolved = omni_source._sql_tile_tables(details, tiles, omni_source.get_db_service_prefixes())
+    return sorted(table.name.root for table in tables), unresolved
+
+
+def _edges(omni_source, details):
+    results = []
+    for prefix in omni_source.get_db_service_prefixes() or [None]:
+        results.extend(omni_source.yield_dashboard_lineage_details(details, prefix))
+    edges = sorted(
+        (r.right.edge.fromEntity.type, r.right.edge.fromEntity.fullyQualifiedName or "")
+        for r in results
+        if isinstance(r.right, AddLineageRequest)
+    )
+    return edges, [r.left.error for r in results if r.left]
+
+
+def _index_orders_topic(omni_source):
+    orders = OmniTopic(model_id="m1", model_name="sales", name="Orders")
+    for key in omni_source._topic_name_keys(orders):
+        omni_source._topic_name_index[key].append(orders)
+    datamodel = DashboardDataModel(id=str(uuid.uuid4()), name="sales.Orders", columns=[], dataModelType="OmniDataModel")
+    omni_source._get_datamodel_entity = lambda topic: datamodel if topic is orders else None
+    return orders
 
 
 def test_get_dashboard_document_reads_user_edited_sql():
@@ -1396,52 +1449,141 @@ def test_tile_topics_reads_view_references_in_sql(omni_source):
     assert {topic.name for topic in omni_source._tile_topics(tile)} == {"customers", "Orders"}
 
 
-def test_sql_tile_tables_resolves_warehouse_tables_only(omni_source):
-    searched = _searched_tables(omni_source)
-    tables = list(omni_source._sql_tile_tables(_sql_details(SQL_TILE, "select 1", ""), "Warehouse"))
-    assert sorted(searched) == ["Warehouse.analytics.sales.orders", "Warehouse.finance.billing.invoices"]
-    assert len(tables) == 2
-
-
-def test_sql_tile_tables_applies_the_db_service_prefix(omni_source):
-    searched = _searched_tables(omni_source)
-    list(omni_source._sql_tile_tables(_sql_details(SQL_TILE), "Warehouse.FINANCE.BILLING"))
-    assert searched == ["Warehouse.FINANCE.BILLING.invoices"]
-
-
-def test_sql_tile_tables_dedupes_and_skips_unparsable_sql(omni_source):
-    same = _table("ORDERS")
-    omni_source.metadata.search_in_any_service = lambda **_: [same]
-    omni_source._sql_dialect = lambda _: Dialect.SNOWFLAKE
-    details = _sql_details("select * from a.b.orders", "select * from a.b.orders", "selec ((( from")
-    assert list(omni_source._sql_tile_tables(details, None)) == [same]
-
-
 def test_tile_topics_ignores_view_references_in_sql_comments(omni_source):
-    orders = OmniTopic(model_id="m1", model_name="sales", name="Orders")
-    for key in omni_source._topic_name_keys(orders):
-        omni_source._topic_name_index[key].append(orders)
+    _index_orders_topic(omni_source)
     sql = "select 1 -- from ${Orders}\n/* join ${Orders}\n on true */"
     tile = QueryPresentation(name="SQL", query=OmniQuery(userEditedSQL=sql))
     assert list(omni_source._tile_topics(tile)) == []
 
 
-def test_sql_tile_tables_skips_a_table_found_in_several_services(omni_source):
-    omni_source.metadata.search_in_any_service = lambda **_: [_table("ORDERS"), _table("ORDERS")]
-    omni_source._sql_dialect = lambda _: Dialect.SNOWFLAKE
-    assert list(omni_source._sql_tile_tables(_sql_details("select * from sales.orders"), None)) == []
+def test_tile_topics_keeps_view_references_after_comment_markers_inside_strings(omni_source):
+    _index_orders_topic(omni_source)
+    tile = QueryPresentation(name="SQL", query=OmniQuery(userEditedSQL="SELECT '--' AS marker FROM ${Orders}"))
+    assert [topic.name for topic in omni_source._tile_topics(tile, Dialect.SNOWFLAKE)] == ["Orders"]
 
 
-def test_yield_dashboard_lineage_details_links_sql_tables_to_the_dashboard(omni_source):
-    dashboard_entity = Dashboard(
-        id="550e8400-e29b-41d4-a716-446655440012",
-        name="doc-1",
-        service=EntityReference(id="550e8400-e29b-41d4-a716-446655440013", type="dashboardService"),
+def test_scan_omni_sql_follows_the_dialect():
+    sql = "select '--', 'it''s', 'a\\'b' from ${Orders} // ${Returns}\n# ${Refunds}\nwhere x = $$--$$"
+    assert "${Returns}" not in scan_omni_sql(sql, Dialect.SNOWFLAKE)
+    assert "${Refunds}" in scan_omni_sql(sql, Dialect.SNOWFLAKE)
+    assert "${Returns}" in scan_omni_sql(sql, Dialect.ANSI)
+    assert "${Refunds}" not in scan_omni_sql(sql, Dialect.MYSQL)
+    assert "${Orders}" in scan_omni_sql(sql, Dialect.SNOWFLAKE)
+    assert scan_omni_sql("select 'secret', $$body$$ from t", Dialect.SNOWFLAKE, mask_literals=True) == (
+        "select '?', '?' from t"
     )
-    omni_source.metadata.get_by_name = MagicMock(return_value=dashboard_entity)
-    _searched_tables(omni_source)
-    details = _sql_details("select * from analytics.sales.orders")
-    edges = [
-        r for r in _rights(omni_source.yield_dashboard_lineage_details(details)) if isinstance(r, AddLineageRequest)
-    ]
-    assert {(e.edge.fromEntity.type, e.edge.toEntity.type) for e in edges} == {("table", "dashboard")}
+    assert (
+        scan_omni_sql('select "secret", `col` from t', Dialect.MYSQL, mask_literals=True) == "select '?', `col` from t"
+    )
+    assert scan_omni_sql('select "col" from t', Dialect.SNOWFLAKE, mask_literals=True) == 'select "col" from t'
+
+
+def test_sql_tile_tables_resolves_warehouse_tables_only(omni_source):
+    searched = _catalog(omni_source, ["Warehouse"])
+    assert _tables(omni_source, _sql_details(SQL_TILE, "select 1", "")) == (["invoices", "orders"], 0)
+    assert sorted(searched) == ["Warehouse.analytics.sales.orders", "Warehouse.finance.billing.invoices"]
+
+
+def test_sql_tile_tables_applies_the_db_service_prefix(omni_source):
+    searched = _catalog(omni_source, ["Warehouse.FINANCE.BILLING"])
+    _tables(omni_source, _sql_details(SQL_TILE))
+    assert searched == ["Warehouse.FINANCE.BILLING.invoices"]
+
+
+def test_sql_tile_tables_dedupes_and_skips_unparsable_sql(omni_source):
+    _catalog(omni_source, ["Warehouse"])
+    details = _sql_details("select * from a.b.orders", "select * from a.b.orders", "selec ((( from")
+    assert _tables(omni_source, details) == (["orders"], 0)
+
+
+def test_sql_tile_tables_skips_a_table_found_in_several_prefixes(omni_source):
+    _catalog(omni_source, ["Prod", "Stage"], {"Prod": ["Prod.a.sales.orders"], "Stage": ["Stage.a.sales.orders"]})
+    assert _tables(omni_source, _sql_details("select * from a.sales.orders")) == ([], 0)
+
+
+def test_sql_tile_tables_counts_a_table_once_across_overlapping_prefixes(omni_source):
+    _catalog(omni_source, ["Prod", "Prod.a"], {"Prod": ["Prod.a.sales.orders"]})
+    details = _sql_details("select * from a.sales.orders")
+    assert _tables(omni_source, details) == (["orders"], 0)
+    assert _edges(omni_source, details) == ([("table", "")], [])
+
+
+def test_sql_tile_tables_leaves_an_incomplete_search_unresolved(omni_source):
+    _catalog(omni_source, ["Prod"])
+    omni_source.metadata.search_fqn_candidates = lambda **_: FqnSearchResult(
+        fqns=("Prod.a.sales.orders",), total=2, total_is_exact=True
+    )
+    assert _tables(omni_source, _sql_details("select * from a.sales.orders")) == ([], 1)
+
+
+def test_sql_tile_tables_leaves_a_table_that_cannot_be_read_unresolved(omni_source):
+    _catalog(omni_source, ["Prod"])
+    omni_source.metadata.get_by_name = lambda **_: None
+    assert _tables(omni_source, _sql_details("select * from a.sales.orders")) == ([], 1)
+
+
+def test_sql_tile_tables_keeps_checking_prefixes_after_a_failed_one(omni_source):
+    searched = _catalog(
+        omni_source,
+        ["Broken.a.sales.orders", "Prod"],
+        {"Prod": ["Prod.a.sales.orders", "Prod.a.billing.invoices"]},
+        failing={"Broken"},
+    )
+    details = _sql_details("select * from a.sales.orders join a.billing.invoices on true")
+    assert _tables(omni_source, details) == (["invoices"], 1)
+    assert "Prod.a.billing.invoices" in searched
+
+
+def test_sql_tile_tables_treats_an_unreadable_service_as_unresolved(omni_source):
+    _catalog(omni_source, ["Broken", "Prod"], {"Prod": ["Prod.a.sales.orders"]})
+
+    def dialect(service_name):
+        if service_name == "Broken":
+            raise ConnectionError("service lookup failed")
+        return Dialect.SNOWFLAKE
+
+    omni_source._sql_dialect = dialect
+    assert _tables(omni_source, _sql_details("select * from a.sales.orders")) == ([], 1)
+
+
+def test_lineage_reports_an_incomplete_sql_resolution_and_keeps_existing_edges_on_override(omni_source):
+    _catalog(
+        omni_source,
+        ["Broken.a.sales.orders", "Prod"],
+        {"Prod": ["Prod.a.sales.orders", "Prod.a.billing.invoices"]},
+        failing={"Broken"},
+    )
+    _index_orders_topic(omni_source)
+    details = _sql_details("select * from a.sales.orders join a.billing.invoices on true join ${Orders} on true")
+
+    omni_source.source_config.overrideLineage = False
+    edges, errors = _edges(omni_source, details)
+    assert [kind for kind, _ in edges] == ["dashboardDataModel", "table"]
+    assert len(errors) == 1
+
+    omni_source.source_config.overrideLineage = True
+    edges, errors = _edges(omni_source, details)
+    assert edges == []
+    assert errors[0].endswith("keeping its existing lineage")
+
+
+def test_lineage_without_db_service_prefixes_skips_warehouse_tables_but_links_omni_views(omni_source):
+    searched = _catalog(omni_source, [])
+    _index_orders_topic(omni_source)
+    details = _sql_details("select * from a.sales.orders join ${Orders} on true")
+    edges, errors = _edges(omni_source, details)
+    assert [kind for kind, _ in edges] == ["dashboardDataModel"]
+    assert errors == []
+    assert searched == []
+
+
+def test_sql_tile_lineage_keeps_raw_sql_out_of_the_logs(omni_source, caplog):
+    _catalog(omni_source, ["Prod"])
+    secret_sql = "select * from a.sales.orders where token = 'hunter2-secret'"
+    broken_sql = "selec ((( from a.sales.orders where token = 'hunter3-secret'"
+    with caplog.at_level(logging.DEBUG):
+        _tables(omni_source, _sql_details(secret_sql, broken_sql))
+    assert caplog.records
+    assert "hunter2-secret" not in caplog.text
+    assert "hunter3-secret" not in caplog.text
+    assert secret_sql not in caplog.text
