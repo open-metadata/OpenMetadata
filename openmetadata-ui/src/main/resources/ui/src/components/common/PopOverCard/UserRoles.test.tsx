@@ -47,6 +47,15 @@ describe('UserRoles Component', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it('should render the admin badge for an admin with no role entities', () => {
+    render(
+      <UserRoles user={{ isAdmin: true, roles: [] } as unknown as User} />
+    );
+
+    expect(screen.getByText('label.role-plural')).toBeInTheDocument();
+    expect(screen.getByText('label.admin-superuser')).toBeInTheDocument();
+  });
+
   it('should not render admin badge when isAdmin is false', () => {
     const userWithoutAdmin = { ...mockUser, isAdmin: false } as unknown as User;
 
