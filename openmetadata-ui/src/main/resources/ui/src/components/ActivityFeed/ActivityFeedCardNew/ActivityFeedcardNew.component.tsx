@@ -42,6 +42,7 @@ import {
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import {
+  canDeleteFeedPost,
   canManageFeedPost,
   entityDisplayName,
   getEntityFQN,
@@ -53,6 +54,7 @@ import { getSettingsLink } from '../../../utils/SettingsModalLinkUtils';
 import EntityPopOverCard from '../../common/PopOverCard/EntityPopOverCard';
 import UserPopOverCard from '../../common/PopOverCard/UserPopOverCard';
 import ProfilePicture from '../../common/ProfilePicture/ProfilePicture';
+import { useFeedDeleteAccess } from '../../discovery/personal-space/InboxPage/useFeedDeleteAccess';
 import FeedCardBodyNew from '../ActivityFeedCard/FeedCardBody/FeedCardBodyNew';
 import ActivityEventFooter from '../ActivityFeedCardV2/FeedCardFooter/ActivityEventFooter';
 import FeedCardFooterNew from '../ActivityFeedCardV2/FeedCardFooter/FeedCardFooterNew';
@@ -245,6 +247,7 @@ const ActivityFeedCardNew = ({
 
   const { t } = useTranslation();
   const { currentUser } = useApplicationStore();
+  const deleteAccess = useFeedDeleteAccess(true);
   const {
     selectedThread,
     postFeed,
@@ -428,7 +431,8 @@ const ActivityFeedCardNew = ({
   const feedActions = canManageConversation(
     currentUser,
     feed,
-    !isActivityEvent
+    !isActivityEvent,
+    deleteAccess
   ) ? (
     <ActivityFeedActions
       className={ACTIONS_CLASS_NAME}
@@ -472,12 +476,15 @@ const ActivityFeedCardNew = ({
         direction="col">
         {orderedPosts.map((reply, index, arr) => {
           const conversationId = activity?.id ?? feed?.id ?? '';
-          const canManage = canManageFeedPost(currentUser, reply.author);
 
           return (
             <CommentCard
-              canDelete={canManage}
-              canEdit={canManage}
+              canDelete={canDeleteFeedPost(
+                currentUser,
+                deleteAccess,
+                reply.author
+              )}
+              canEdit={canManageFeedPost(currentUser, reply.author)}
               closeFeedEditor={closeFeedEditor}
               isLastReply={index === arr.length - 1}
               isThreadPanel={isThreadPanel}

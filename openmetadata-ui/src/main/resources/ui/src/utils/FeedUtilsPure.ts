@@ -30,6 +30,7 @@ import {
   teamsLinkRegEx,
 } from '../constants/Feeds.constants';
 import { EntityType, FqnPart, TabSpecificField } from '../enums/entity.enum';
+import { Access } from '../generated/entity/policies/accessControl/resourcePermission';
 import type { FeedCounts } from '../interface/feed.interface';
 import { getEntityActivityByFqn } from '../rest/activityAPI';
 import { listConversations } from '../rest/conversationsAPI';
@@ -560,7 +561,7 @@ export const isFeedPostAuthor = (
 };
 
 /**
- * Who may edit or delete a conversation or its reply: the author or an admin.
+ * Who may edit a conversation or its reply: the author or an admin.
  * ActivityFeedActions falls back to this rule, and a card that has to know
  * beforehand whether that menu renders asks it too, so the two cannot drift.
  */
@@ -569,3 +570,19 @@ export const canManageFeedPost = (
   author: Parameters<typeof isFeedPostAuthor>[1]
 ): boolean =>
   isFeedPostAuthor(currentUser, author) || Boolean(currentUser?.isAdmin);
+
+/**
+ * Who may delete a conversation or its reply, in both feeds: an admin, anyone
+ * whose policy allows Delete on conversations, or the author when it allows
+ * Delete conditionally (the default isOwner() rule). `deleteAccess` comes from
+ * useFeedDeleteAccess; the backend re-authorizes the delete itself.
+ */
+export const canDeleteFeedPost = (
+  currentUser: Parameters<typeof canManageFeedPost>[0],
+  deleteAccess: Access | undefined,
+  author: Parameters<typeof isFeedPostAuthor>[1]
+): boolean =>
+  Boolean(currentUser?.isAdmin) ||
+  deleteAccess === Access.Allow ||
+  (deleteAccess === Access.ConditionalAllow &&
+    isFeedPostAuthor(currentUser, author));

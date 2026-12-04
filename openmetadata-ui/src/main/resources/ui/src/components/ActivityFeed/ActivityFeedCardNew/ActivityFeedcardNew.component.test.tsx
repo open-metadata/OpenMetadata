@@ -30,8 +30,11 @@ import {
   ConversationReply,
   ConversationSource,
 } from '../../../generated/entity/feed/conversation';
+import { Access } from '../../../generated/entity/policies/accessControl/resourcePermission';
 import { ReactionType } from '../../../generated/type/reaction';
 import ActivityFeedCardNew from './ActivityFeedcardNew.component';
+
+const mockDeleteAccess = jest.fn();
 
 const mockProviderValue = {
   activityReplies: [] as ConversationReply[],
@@ -53,6 +56,13 @@ jest.mock('../../../hooks/useApplicationStore', () => ({
 jest.mock('../../../hooks/user-profile/useUserProfile', () => ({
   useUserProfile: () => [false, undefined, { id: 'author-id', name: 'alice' }],
 }));
+
+jest.mock(
+  '../../discovery/personal-space/InboxPage/useFeedDeleteAccess',
+  () => ({
+    useFeedDeleteAccess: () => mockDeleteAccess(),
+  })
+);
 
 jest.mock('../ActivityFeedProvider/ActivityFeedProvider', () => ({
   useActivityFeedProvider: () => mockProviderValue,
@@ -184,6 +194,7 @@ describe('ActivityFeedCardNew', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockProviderValue.activityReplies = [];
+    mockDeleteAccess.mockReturnValue(Access.ConditionalAllow);
   });
 
   it('keeps root reactions and the actions menu available in the drawer', () => {
@@ -466,6 +477,27 @@ describe('ActivityFeedCardNew', () => {
       ).toEqual(['label.edit', 'label.delete']);
     }
   );
+
+  it('offers Delete on another users conversation when the policy allows Delete', async () => {
+    mockDeleteAccess.mockReturnValue(Access.Allow);
+
+    render(
+      <MemoryRouter>
+        <ActivityFeedCardNew
+          feed={{
+            ...conversation,
+            createdBy: { id: 'other-id', type: 'user', name: 'bob' },
+          }}
+        />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(screen.getByTestId('conversation-actions'));
+
+    expect(
+      (await screen.findAllByRole('menuitem')).map((item) => item.textContent)
+    ).toEqual(['label.delete']);
+  });
 
   it('keeps no menu and no header room for it on a conversation the user cannot manage', () => {
     const { container, rerender } = render(
