@@ -13,6 +13,7 @@
 
 import { expect, Page } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
@@ -21,6 +22,10 @@ import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { getCellByName } from '../../utils/scopedLocators';
 import { sidebarClick } from '../../utils/sidebar';
 import { test } from '../fixtures/pages';
+
+const BROWSER_TEST = migratedTo.browser(
+  'src/pages/OnlineUsersPage/OnlineUsersPage.browser.test.tsx'
+);
 
 let testUser: UserClass;
 
@@ -62,46 +67,48 @@ test.describe('Online Users Feature', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     await afterAction();
   });
 
-  test('Should show online users under Settings > Members > Online Users for admins', async ({
-    page,
-  }) => {
-    await navigateToOnlineUsersPage(page);
+  test(
+    'Should show online users under Settings > Members > Online Users for admins',
+    BROWSER_TEST,
+    async ({ page }) => {
+      await navigateToOnlineUsersPage(page);
 
-    // Verify we're on the Online Users page
-    await expect(
-      page.getByRole('heading', { name: 'Online Users' })
-    ).toBeVisible();
+      // Verify we're on the Online Users page
+      await expect(
+        page.getByRole('heading', { name: 'Online Users' })
+      ).toBeVisible();
 
-    // Verify the online users table is displayed
-    await expect(page.getByTestId('online-users-table')).toBeVisible();
+      // Verify the online users table is displayed
+      await expect(page.getByTestId('online-users-table')).toBeVisible();
 
-    // Verify table headers
-    await expect(
-      page.getByRole('columnheader').filter({ hasText: 'Name' })
-    ).toBeVisible();
-    await expect(
-      page.getByRole('columnheader').filter({ hasText: 'Email' })
-    ).toBeVisible();
-    await expect(
-      page.getByRole('columnheader').filter({ hasText: 'Last Activity' })
-    ).toBeVisible();
-    await expect(
-      page.getByRole('columnheader').filter({ hasText: 'Teams' })
-    ).toBeVisible();
-    await expect(
-      page.getByRole('columnheader').filter({ hasText: 'Roles' })
-    ).toBeVisible();
+      // Verify table headers
+      await expect(
+        page.getByRole('columnheader').filter({ hasText: 'Name' })
+      ).toBeVisible();
+      await expect(
+        page.getByRole('columnheader').filter({ hasText: 'Email' })
+      ).toBeVisible();
+      await expect(
+        page.getByRole('columnheader').filter({ hasText: 'Last Activity' })
+      ).toBeVisible();
+      await expect(
+        page.getByRole('columnheader').filter({ hasText: 'Teams' })
+      ).toBeVisible();
+      await expect(
+        page.getByRole('columnheader').filter({ hasText: 'Roles' })
+      ).toBeVisible();
 
-    // Check for time filter dropdown (labeled as "Time window:")
-    await expect(page.getByText('Time window:')).toBeVisible();
+      // Check for time filter dropdown (labeled as "Time window:")
+      await expect(page.getByText('Time window:')).toBeVisible();
 
-    // Current selection should show "Last 24 hours" by default
-    const timeFilterDropdown = page.getByTestId('time-window-select');
+      // Current selection should show "Last 24 hours" by default
+      const timeFilterDropdown = page.getByTestId('time-window-select');
 
-    await expect(timeFilterDropdown.getByRole('button')).toHaveText(
-      'Last 24 hours'
-    );
-  });
+      await expect(timeFilterDropdown.getByRole('button')).toHaveText(
+        'Last 24 hours'
+      );
+    }
+  );
 
   test('Should update user activity time when user navigates', async ({
     browser,
@@ -138,19 +145,25 @@ test.describe('Online Users Feature', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     );
   });
 
-  test('Should not show bots in online users list', async ({ page }) => {
-    await navigateToOnlineUsersPage(page);
+  test(
+    'Should not show bots in online users list',
+    migratedTo.javaIT(
+      'UserResourceIT#test_listOnlineUsers_lastDay_excludesActiveBot'
+    ),
+    async ({ page }) => {
+      await navigateToOnlineUsersPage(page);
 
-    // Verify bot users are not shown (ingestion-bot should not be visible)
-    const rowTexts = await page.locator('tbody tr').allTextContents();
+      // Verify bot users are not shown (ingestion-bot should not be visible)
+      const rowTexts = await page.locator('tbody tr').allTextContents();
 
-    // Check each row doesn't contain bot users
-    for (const rowText of rowTexts) {
-      expect(rowText).not.toContain('ingestion-bot');
+      // Check each row doesn't contain bot users
+      for (const rowText of rowTexts) {
+        expect(rowText).not.toContain('ingestion-bot');
+      }
     }
-  });
+  );
 
-  test('Should filter users by time window', async ({ page }) => {
+  test('Should filter users by time window', BROWSER_TEST, async ({ page }) => {
     await navigateToOnlineUsersPage(page);
 
     const timeFilterDropdown = page.getByTestId('time-window-select');
@@ -190,42 +203,50 @@ test.describe('Online Users Feature', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     await expect(page.getByTestId('online-users-table')).toBeVisible();
   });
 
-  test('Non-admin users should not see Online Users page', async ({
-    dataConsumerPage,
-  }) => {
-    await redirectToHomePage(dataConsumerPage);
-    await sidebarClick(dataConsumerPage, SidebarItem.SETTINGS);
+  test(
+    'Non-admin users should not see Online Users page',
+    BROWSER_TEST,
+    async ({ dataConsumerPage }) => {
+      await redirectToHomePage(dataConsumerPage);
+      await sidebarClick(dataConsumerPage, SidebarItem.SETTINGS);
 
-    await dataConsumerPage.getByTestId('members').click();
-    await waitForAllLoadersToDisappear(dataConsumerPage);
+      await dataConsumerPage.getByTestId('members').click();
+      await waitForAllLoadersToDisappear(dataConsumerPage);
 
-    await expect(
-      dataConsumerPage.getByTestId('members.online-users')
-    ).toBeHidden();
-  });
-
-  test('Should show correct last activity format', async ({ page }) => {
-    await navigateToOnlineUsersPage(page);
-    // Check various time formats in the Last Activity column
-    const activityCells = page.locator('tbody tr td:nth-child(3)');
-    const count = await activityCells.count();
-
-    // If no users are online within the time window, that's ok - just skip
-    if (count === 0) {
-      // Check that "No data" message is shown
-      await expect(page.getByText('No data')).toBeVisible();
-
-      return;
+      await expect(
+        dataConsumerPage.getByTestId('members.online-users')
+      ).toBeHidden();
     }
+  );
 
-    // Check first few activity times
-    const activityTexts = (await activityCells.allTextContents()).slice(0, 3);
+  test(
+    'Should show correct last activity format',
+    BROWSER_TEST,
+    async ({ page }) => {
+      await navigateToOnlineUsersPage(page);
+      // Check various time formats in the Last Activity column
+      const activityCells = page.locator('tbody tr td:nth-child(3)');
+      const count = await activityCells.count();
 
-    for (const text of activityTexts) {
-      // Should contain either "Online now" or time format like "51 minutes ago"
-      expect(text).toMatch(/(Online now|\d+\s+(minutes?|hours?|days?)\s+ago)/);
+      // If no users are online within the time window, that's ok - just skip
+      if (count === 0) {
+        // Check that "No data" message is shown
+        await expect(page.getByText('No data')).toBeVisible();
+
+        return;
+      }
+
+      // Check first few activity times
+      const activityTexts = (await activityCells.allTextContents()).slice(0, 3);
+
+      for (const text of activityTexts) {
+        // Should contain either "Online now" or time format like "51 minutes ago"
+        expect(text).toMatch(
+          /(Online now|\d+\s+(minutes?|hours?|days?)\s+ago)/
+        );
+      }
     }
-  });
+  );
 
   test('Should show user displayName in online users table', async ({
     browser,

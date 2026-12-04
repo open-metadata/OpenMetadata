@@ -26,6 +26,7 @@ import {
   searchTableColumnsByFQN,
   updateTableColumn,
 } from '../../../rest/tableAPI';
+import { getTestCaseExecutionSummary } from '../../../rest/testAPI';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { getAllTags } from '../../../utils/TableTags/TableTags.utils';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -640,6 +641,77 @@ describe('Test EntityTable Component', () => {
         () => mockGenericContextProps
       );
     }
+  });
+
+  describe('column test summary', () => {
+    const renderWithTable = async (table: Table) => {
+      (useGenericContext as jest.Mock).mockImplementation(() => ({
+        ...mockGenericContextProps,
+        data: table,
+      }));
+      await act(async () => {
+        render(<SchemaTable />, { wrapper: MemoryRouter });
+      });
+
+      expect(await screen.findByTestId('entity-table')).toBeInTheDocument();
+    };
+
+    afterEach(() => {
+      (useGenericContext as jest.Mock).mockImplementation(
+        () => mockGenericContextProps
+      );
+    });
+
+    it('should not request a summary when the table has no test suite', async () => {
+      const { testSuite: _testSuite, ...tableWithoutSuite } =
+        mockGenericContextProps.data;
+
+      await renderWithTable(tableWithoutSuite as Table);
+
+      expect(getTestCaseExecutionSummary).not.toHaveBeenCalled();
+    });
+
+    it("should request the summary of the table's own test suite", async () => {
+      await renderWithTable({
+        ...mockGenericContextProps.data,
+        testSuite: { id: 'table-suite-id', type: 'testSuite' },
+      });
+
+      expect(getTestCaseExecutionSummary).toHaveBeenCalledWith(
+        'table-suite-id'
+      );
+    });
+
+    it('should request the new summary when the table switches test suite', async () => {
+      const withSuite = (id: string) => ({
+        ...mockGenericContextProps,
+        data: {
+          ...mockGenericContextProps.data,
+          testSuite: { id, type: 'testSuite' },
+        },
+      });
+      (useGenericContext as jest.Mock).mockImplementation(() =>
+        withSuite('first-suite-id')
+      );
+      const { rerender } = render(<SchemaTable />, { wrapper: MemoryRouter });
+
+      expect(await screen.findByTestId('entity-table')).toBeInTheDocument();
+
+      (useGenericContext as jest.Mock).mockImplementation(() =>
+        withSuite('second-suite-id')
+      );
+      await act(async () => {
+        rerender(<SchemaTable />);
+      });
+
+      expect(getTestCaseExecutionSummary).toHaveBeenNthCalledWith(
+        1,
+        'first-suite-id'
+      );
+      expect(getTestCaseExecutionSummary).toHaveBeenLastCalledWith(
+        'second-suite-id'
+      );
+    });
   });
 
   it('should render column name only if displayName is not present', async () => {

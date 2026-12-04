@@ -123,7 +123,7 @@ describe('useTestCaseFilterOptions', () => {
     expect(searchQuery).toHaveBeenCalledWith(
       expect.objectContaining({
         searchIndex: SearchIndex.TABLE,
-        query: '***',
+        query: '*',
         pageNumber: 1,
         pageSize: 15,
       })
@@ -228,6 +228,34 @@ describe('useTestCaseFilterOptions', () => {
       })
     );
   });
+
+  it.each([
+    ['sales:eu', '*sales%5C%3Aeu*'],
+    ['sales#eu', '*sales%23eu*'],
+    ['a&b', '*a%5C%26b*'],
+    ['orders(v2)', '*orders%5C(v2%5C)*'],
+  ])(
+    'should escape and encode %s so every search-backed fetcher searches it literally',
+    async (search, expectedQuery) => {
+      const { result } = renderHook(() => useTestCaseFilterOptions());
+
+      await act(async () => {
+        await result.current.fetchTableData(search);
+        await result.current.fetchServiceOptions(search);
+        await result.current.fetchDataProductOptions(search);
+      });
+
+      [
+        SearchIndex.TABLE,
+        SearchIndex.DATABASE_SERVICE,
+        SearchIndex.DATA_PRODUCT,
+      ].forEach((searchIndex) =>
+        expect(searchQuery).toHaveBeenCalledWith(
+          expect.objectContaining({ query: expectedQuery, searchIndex })
+        )
+      );
+    }
+  );
 
   it('should not fire the debounced fetcher before the debounce window elapses', () => {
     jest.useFakeTimers();

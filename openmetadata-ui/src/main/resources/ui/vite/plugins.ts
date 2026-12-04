@@ -160,15 +160,20 @@ const relativeId = (id: string) => {
   return pkg ?? path.relative(UI_ROOT, id);
 };
 
+const moduleKey = (id: string) =>
+  id.startsWith('\0') ? id : path.relative(UI_ROOT, id.split('?')[0]);
+
 /**
  * Writes what the index.html entry loads at startup (files, and every npm
- * package in them with the import chain that brought it in) plus each page
- * chunk, for `yarn bundle:check` and `yarn bundle:runtime`. Kept outside dist
- * so it never ships.
+ * package in them with the import chain that brought it in), each page chunk,
+ * and the chunk and module graphs (static imports only) for
+ * `yarn bundle:check` and `yarn bundle:runtime`. Kept outside dist so it never
+ * ships. Runs in `writeBundle`, after Vite has dropped CSS-only chunks and
+ * injected preload lists, so every chunk and byte count matches dist.
  */
 export const bundleGraphReport = (): Plugin => ({
   name: 'bundle-graph-report',
-  generateBundle(_opts, bundle) {
+  writeBundle(_opts, bundle) {
     const chunks = Object.values(bundle).flatMap((file) =>
       file.type === 'chunk' ? [file] : []
     );
@@ -240,6 +245,41 @@ export const bundleGraphReport = (): Plugin => ({
       }))
       .sort((a, b) => a.module.localeCompare(b.module));
 
+    // Per-route budgets and banned static reach (scripts/bundle-route-budget.mjs)
+    // walk these: chunk → its static chunk imports, size and modules, and module
+    // → its static imports, which explains why a page reaches a chunk.
+    const chunkGraph = Object.fromEntries(
+      chunks.map((chunk) => [
+        chunk.fileName,
+        {
+          bytes: Buffer.byteLength(chunk.code),
+          imports: chunk.imports,
+          modules: chunk.moduleIds.map(moduleKey),
+        },
+      ])
+    );
+    const moduleGraph: Record<string, string[]> = {};
+    for (const id of this.getModuleIds()) {
+      const imported = this.getModuleInfo(id)?.importedIds ?? [];
+      if (imported.length) {
+        moduleGraph[moduleKey(id)] = imported.map(moduleKey);
+      }
+    }
+
+    // Every lazy chunk with the modules that import it lazily, so the checks
+    // can select route chunks that do not live under src/pages/.
+    const lazyEntries = chunks
+      .filter((chunk) => chunk.isDynamicEntry && chunk.facadeModuleId)
+      .map((chunk) => ({
+        module: moduleKey(chunk.facadeModuleId as string),
+        file: chunk.fileName,
+        importers: (
+          this.getModuleInfo(chunk.facadeModuleId as string)
+            ?.dynamicImporters ?? []
+        ).map(moduleKey),
+      }))
+      .sort((a, b) => a.module.localeCompare(b.module));
+
     mkdirSync(path.dirname(BUNDLE_GRAPH_REPORT), { recursive: true });
     writeFileSync(
       BUNDLE_GRAPH_REPORT,
@@ -249,6 +289,9 @@ export const bundleGraphReport = (): Plugin => ({
           bootFiles: [...bootFiles],
           bootPackages,
           pages,
+          chunks: chunkGraph,
+          modules: moduleGraph,
+          lazyEntries,
         },
         null,
         2

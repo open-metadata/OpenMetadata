@@ -230,6 +230,9 @@ const SERVICES: ServiceConfig[] = [
   },
 ];
 
+/** Every service (and database / schema) type the contract serves. */
+export const SERVICE_LABELS = SERVICES.map((service) => service.label);
+
 export const serviceConfigOf = (label: ServiceLabel) =>
   SERVICES.find((s) => s.label === label) as ServiceConfig;
 

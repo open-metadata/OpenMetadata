@@ -69,6 +69,7 @@ import type {
 } from '../../rest/testAPI';
 import { formatDate } from '../date-time/DateTimeUtils';
 import { CUSTOM_DATE_RANGE_KEY } from '../DatePickerMenuUtils';
+import { getDomainSubtreeClauses } from '../DomainFilterUtils';
 import EntityLink from '../EntityLink';
 import { getColumnNameFromEntityLink } from '../EntityPureUtils';
 import { getEntityFQN } from '../FeedUtilsPure';
@@ -564,10 +565,10 @@ export const getNotCoveredTablesQueryFilter = (
           },
         },
         ...buildDataQualityTableFilters(filters),
-        // The chart scopes counts by domain through the API's domain param,
-        // so the domain has to travel as an explicit clause here.
+        // The chart scopes counts by domain (and its sub-domains) through the
+        // API's domain param, so the domain has to travel as an explicit clause here.
         ...(filters?.domainFqn
-          ? [{ term: { 'domains.fullyQualifiedName': filters.domainFqn } }]
+          ? [{ bool: { should: getDomainSubtreeClauses(filters.domainFqn) } }]
           : []),
       ],
       must_not: [{ exists: { field: 'testSuite.id' } }],
@@ -849,10 +850,7 @@ export const aggregateTestResultsByEntity = (
 
   const entities = data.reduce((acc, item) => {
     const entity = item.entityFQN;
-    const status = item['testCaseResult.testCaseStatus'] as
-      | 'failed'
-      | 'success'
-      | 'aborted';
+    const status = item['testCaseResult.testCaseStatus'];
     const count = parseInt(item.document_count, 10);
 
     if (!acc[entity]) {
@@ -864,10 +862,13 @@ export const aggregateTestResultsByEntity = (
       };
     }
 
-    acc[entity][status] = (acc[entity][status] || 0) + count;
-    acc[entity].total += count;
+    // Tests without a displayed result status still contribute to the total.
+    if (status === 'failed' || status === 'success' || status === 'aborted') {
+      acc[entity][status] += count;
+      overallTotal[status] += count;
+    }
 
-    overallTotal[status] = (overallTotal[status] || 0) + count;
+    acc[entity].total += count;
     overallTotal.total += count;
 
     return acc;
