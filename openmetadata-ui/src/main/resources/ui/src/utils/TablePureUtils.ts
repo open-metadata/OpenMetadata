@@ -53,15 +53,12 @@ import {
 } from '../generated/type/tagLabel';
 import { extractApiEndpointFields } from './APIEndpoints/APIEndpointFieldUtils';
 import { extractContainerColumns } from './ContainerDetailPureUtils';
-import {
-  isCertificationTag,
-  isTierTag,
-} from './governance/tagCategory.utils';
 import EntityLink from './EntityLink';
 import {
   getPartialNameFromTableFQN,
   getTableFQNFromColumnFQN,
 } from './FqnUtils';
+import { isCertificationTag, isTierTag } from './governance/tagCategory.utils';
 import { t } from './i18next/LocalUtil';
 import { ordinalize } from './StringUtils';
 import type { TableFieldsInfoCommonEntities } from './TableUtils.interface';
