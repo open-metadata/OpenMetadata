@@ -468,18 +468,21 @@ export const useTestCaseDetailPage = ({
     // left this version would put a snapshot nobody is viewing on screen.
     let isActive = true;
 
+    const fetchCurrentVersion = async (id: string) => {
+      try {
+        const response = await getTestCaseVersionDetails(id, version);
+        if (isActive) {
+          setTestCase(response);
+        }
+      } catch (error) {
+        if (isActive) {
+          showErrorToast(error as AxiosError);
+        }
+      }
+    };
+
     if (testCase?.id && isVersionPage) {
-      getTestCaseVersionDetails(testCase.id, version)
-        .then((response) => {
-          if (isActive) {
-            setTestCase(response);
-          }
-        })
-        .catch((error) => {
-          if (isActive) {
-            showErrorToast(error as AxiosError);
-          }
-        });
+      fetchCurrentVersion(testCase.id);
     }
 
     return () => {
