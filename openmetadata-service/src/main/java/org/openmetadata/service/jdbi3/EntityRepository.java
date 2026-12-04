@@ -14966,10 +14966,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * on these same objects, which the bulk write reuses as its originals.
    */
   public void enrichEntitiesForAuth(List<T> entities) {
-    if (nullOrEmpty(entities)) return;
-    Fields fields = ResourceContext.authorizationFields(this);
-    fetchAndSetFields(entities, fields);
-    setInheritedFields(entities, fields);
+    if (!nullOrEmpty(entities)) {
+      Fields fields = ResourceContext.authorizationFields(this);
+      fetchAndSetFields(entities, fields);
+      setInheritedFields(entities, fields);
+    }
   }
 
   /**
