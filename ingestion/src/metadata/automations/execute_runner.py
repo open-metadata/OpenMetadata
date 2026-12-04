@@ -66,8 +66,9 @@ def execute(encrypted_automation_workflow: AutomationWorkflow) -> Any:
         # returns None. Terminate cleanly instead of raising AttributeError on
         # ``.request``, which the Job would retry as a transient failure.
         logger.warning(
-            f"Automation workflow [{encrypted_automation_workflow.name.root}] no longer "
-            "exists. Skipping execution (it may have been deleted before the runner started)."
+            "Automation workflow [%s] no longer "
+            "exists. Skipping execution (it may have been deleted before the runner started).",
+            encrypted_automation_workflow.name.root,
         )
         return WORKFLOW_NOT_FOUND
 
