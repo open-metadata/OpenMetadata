@@ -222,6 +222,12 @@ export const serveGlossaryPage = (
         }
       );
     }),
+    // A term by id, as the page polls it after a move; other paths fall through.
+    http.get('/api/v1/glossaryTerms/:id', ({ params }) => {
+      const term = terms.find((t) => t.id === params.id);
+
+      return term ? HttpResponse.json(term) : undefined;
+    }),
     http.get('/api/v1/glossaryTerms', ({ request }) => {
       const parentFqn = new URL(request.url).searchParams.get(
         'directChildrenOf'
@@ -358,4 +364,26 @@ export const fillDescription = async (form: Locator, text: string) => {
   await userEvent.keyboard(text);
 
   await expect.poll(() => editor.element().textContent).toBe(text);
+};
+
+/**
+ * Searches a form's owners / reviewers / domains field for `name` and picks
+ * it, once the debounced search has landed (`other` has left the list).
+ */
+export const pickFormOption = async (
+  form: Locator,
+  field: string,
+  name: string,
+  other: string
+) => {
+  await userEvent.fill(form.getByTestId(field).getByRole('combobox'), name);
+  await expect
+    .element(page.getByRole('option', { name: other }))
+    .not.toBeInTheDocument();
+  await userEvent.click(page.getByRole('option', { name }));
+  // The list stays open after a pick and covers the next field.
+  await userEvent.keyboard('{Escape}');
+
+  await expect.element(page.getByRole('listbox')).not.toBeInTheDocument();
+  await expect.element(form.getByTestId(field)).toHaveTextContent(name);
 };
