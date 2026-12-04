@@ -315,8 +315,6 @@ function SpreadsheetDetails({
       childrenCount: 0,
       activityFeedTab: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.SPREADSHEET}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}

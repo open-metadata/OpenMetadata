@@ -26,6 +26,7 @@ import { User } from '../../../generated/entity/teams/user';
 import { EntityReference } from '../../../generated/type/entityReference';
 import { worker } from '../msw';
 import { cursorPage } from './paging';
+import { CLAIMABLE_DATA_ASSETS } from './personas';
 import { ORGANIZATION } from './teams';
 
 const id = (kind: string, n: number) =>
@@ -128,9 +129,12 @@ export const ORGANIZATION_POLICY = policy('OrganizationPolicy', 3, {
     rule('OrganizationPolicy-Owner-Rule', ['all'], [Operation.All], {
       condition: 'isOwner()',
     }),
-    rule('OrganizationPolicy-NoOwner-Rule', ['all'], [Operation.EditOwners], {
-      condition: 'noOwner()',
-    }),
+    rule(
+      'OrganizationPolicy-NoOwner-Rule',
+      CLAIMABLE_DATA_ASSETS,
+      [Operation.EditOwners],
+      { condition: 'noOwner()' }
+    ),
     rule('OrganizationPolicy-ViewAll-Rule', ['all'], [Operation.ViewAll]),
   ],
 });

@@ -18,6 +18,7 @@ import static org.openmetadata.service.migration.utils.DataMigrationStep.runOnce
 
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
+import org.openmetadata.service.migration.utils.v212.DashboardChartLineageBackfill;
 import org.openmetadata.service.migration.utils.v212.DataProductLineageRebuild;
 import org.openmetadata.service.migration.utils.v212.DataProductLineageSelfLoopRepair;
 import org.openmetadata.service.migration.utils.v212.DomainLineageDiscoveryIndexes;
@@ -42,6 +43,14 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         DomainLineageDiscoveryIndexes.STEP_NAME,
         () -> DomainLineageDiscoveryIndexes.addOnPostgres(handle));
+    // The server now keeps the Dashboard to Chart lineage edges. Released versions drew them from
+    // ingestion with a source an override run deletes. This runs before the lineage rebuilds below
+    // so their counts include the edges it adds.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        DashboardChartLineageBackfill.STEP_NAME,
+        () -> DashboardChartLineageBackfill.backfillAll(handle, POSTGRES));
     // Domain lineage was never moved when an asset's domains changed after its lineage existed, so
     // it is recounted from the edges before the live delta runs over it. The step logs the reindex
     // the lineage views need.
