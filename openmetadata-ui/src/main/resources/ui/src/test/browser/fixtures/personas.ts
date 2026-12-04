@@ -32,10 +32,12 @@ export interface Persona {
   allowedOn?: Record<string, Operation[]>;
   /** Allow rules with an `isOwner()` condition. */
   ifOwner?: Operation[];
-  /** Allow rules with a `noOwner()` condition. */
-  ifNoOwner?: Operation[];
+  /** Allow rules with a `noOwner()` condition, by the resource they name. */
+  ifNoOwnerOn?: Record<string, Operation[]>;
   /** Unconditional deny rules on every resource; a deny beats any allow. */
   denied?: Operation[];
+  /** Unconditional deny rules that name one resource (e.g. `ingestionPipeline`). */
+  deniedOn?: Record<string, Operation[]>;
 }
 
 /**
@@ -84,6 +86,33 @@ export const DATA_STEWARD: Persona = {
   ],
 };
 
+/** The resources OrganizationPolicy-NoOwner-Rule names in the seed. */
+export const CLAIMABLE_DATA_ASSETS = [
+  'apiCollection',
+  'apiEndpoint',
+  'chart',
+  'container',
+  'dashboard',
+  'dashboardDataModel',
+  'database',
+  'databaseSchema',
+  'directory',
+  'file',
+  'llmModel',
+  'mcpServer',
+  'metric',
+  'mlmodel',
+  'pipeline',
+  'query',
+  'report',
+  'searchIndex',
+  'spreadsheet',
+  'storedProcedure',
+  'table',
+  'topic',
+  'worksheet',
+];
+
 /**
  * DataConsumer role (DataConsumerPolicy, TaskAuthorPolicy) plus
  * OrganizationPolicy, which every user inherits, for a user who does not own
@@ -125,7 +154,9 @@ export const DATA_CONSUMER: Persona = {
     contextMemory: [Operation.Create],
   },
   ifOwner: [Operation.All],
-  ifNoOwner: [Operation.EditOwners],
+  ifNoOwnerOn: Object.fromEntries(
+    CLAIMABLE_DATA_ASSETS.map((resource) => [resource, [Operation.EditOwners]])
+  ),
 };
 
 /** Operations an allow rule must name; `All` does not grant them (CompiledRule). */
@@ -166,12 +197,18 @@ type Owned = { owners?: EntityReference[] };
 /**
  * The conditional grants whose condition holds. Without an entity every one
  * may hold. `isOwner()` is checked against user owners only: these personas
- * belong to no team.
+ * belong to no team. Resource names match ignoring case, as in
+ * CompiledRule.matchResource.
  */
 const conditionalGrants = (
-  { user, ifOwner = [], ifNoOwner = [] }: Persona,
+  { user, ifOwner = [], ifNoOwnerOn = {} }: Persona,
+  resource: string,
   entity?: Owned
 ) => {
+  const ifNoOwner =
+    Object.entries(ifNoOwnerOn).find(
+      ([name]) => name.toLowerCase() === resource.toLowerCase()
+    )?.[1] ?? [];
   if (!entity) {
     return [...ifOwner, ...ifNoOwner];
   }
@@ -192,7 +229,10 @@ const accessFor = (
   if (persona.user.isAdmin) {
     return 'allow';
   }
-  if (persona.denied?.includes(operation)) {
+  if (
+    persona.denied?.includes(operation) ||
+    persona.deniedOn?.[resource]?.includes(operation)
+  ) {
     return 'deny';
   }
   const unconditional = [
@@ -203,7 +243,7 @@ const accessFor = (
   if (isAllowed(unconditional, operation)) {
     return 'allow';
   }
-  if (isAllowed(conditionalGrants(persona, entity), operation)) {
+  if (isAllowed(conditionalGrants(persona, resource, entity), operation)) {
     return entity ? 'allow' : 'conditionalAllow';
   }
 

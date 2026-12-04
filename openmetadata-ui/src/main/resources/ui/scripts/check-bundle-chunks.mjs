@@ -19,6 +19,7 @@ import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 import {
   checkBannedReach,
   checkRouteBudgets,
+  largestImportCycle,
   staticClosure,
 } from './bundle-route-budget.mjs';
 
@@ -78,18 +79,18 @@ const ROUTE_BEYOND_BOOT_BYTES = {
   'src/pages/TableDetailsPageV1/TableDetailsPageV1.tsx': 2080 * 1024,
   // 2232300 bytes, 222 chunks.
   'src/pages/DatabaseDetailsPage/DatabaseDetailsPage.tsx': 2340 * 1024,
-  // 3523910 bytes, 293 chunks.
-  'src/pages/ServiceDetailsPage/ServiceDetailsPage.tsx': 3690 * 1024,
-  // 2679021 bytes, 221 chunks.
-  'src/pages/Glossary/GlossaryPage/GlossaryPage.component.tsx': 2800 * 1024,
-  // 1572472 bytes, 183 chunks.
-  'src/pages/UserPage/UserPage.component.tsx': 1650 * 1024,
-  // AI mode. 5359319 bytes, 403 chunks.
+  // 1575272 bytes, 198 chunks.
+  'src/pages/ServiceDetailsPage/ServiceDetailsPage.tsx': 1650 * 1024,
+  // 2053496 bytes, 218 chunks.
+  'src/pages/Glossary/GlossaryPage/GlossaryPage.component.tsx': 2150 * 1024,
+  // 1420780 bytes, 142 chunks.
+  'src/pages/UserPage/UserPage.component.tsx': 1490 * 1024,
+  // AI mode. 1890760 bytes, 157 chunks.
   'src/components/discovery/personal-space/PersonalSpaceModal/PersonalSpaceModal.tsx':
-    5610 * 1024,
-  // AI mode. 3361958 bytes, 259 chunks.
+    1980 * 1024,
+  // AI mode. 2458490 bytes, 243 chunks.
   'src/components/integration/ConnectionServiceDetailsPage/index.tsx':
-    3520 * 1024,
+    2570 * 1024,
   // AI mode. 1070846 bytes, 95 chunks.
   'src/components/integration/ConnectionsPage/ConnectionsPage.tsx': 1120 * 1024,
   // AI mode. 404569 bytes, 41 chunks.
@@ -101,8 +102,7 @@ const ROUTE_BEYOND_BOOT_BYTES = {
 // load them through static imports; every other route must reach them behind
 // React.lazy / import(). Other lazy components are not checked: many are the
 // lazy boundary around the library itself. Measured, so an entry that stops
-// matching fails too and the list only shrinks. Entries marked #39560 are
-// eagerly imported secondary tabs that it makes lazy; that PR must drop them.
+// matching fails too and the list only shrinks.
 const BANNED_STATIC_REACH = {
   'the rich-text editor (tiptap)': {
     match: 'node_modules/@tiptap/',
@@ -128,8 +128,6 @@ const BANNED_STATIC_REACH = {
       'src/pages/ExplorePage/ExplorePageV1.component.tsx',
       'src/pages/platform/persona/PersonaAppLayoutPage/PersonaAppLayoutPage.tsx',
       'src/pages/WorkflowDefinitions/WorkflowBuilder/WorkflowBuilder.tsx',
-      // #39560: the Data asset rules panel of the profile.
-      'src/components/discovery/personal-space/PersonalSpaceModal/PersonalSpaceModal.tsx',
     ],
   },
   echarts: {
@@ -149,13 +147,6 @@ const BANNED_STATIC_REACH = {
       // Make that tab lazy in a follow-up.
       'src/pages/TestSuiteDetailsPage/TestSuiteDetailsPage.component.tsx',
       'src/components/observability/TestSuiteDetail/TestSuiteDetail.tsx',
-      // #39560: the Agents and Pipelines tabs.
-      'src/pages/ServiceDetailsPage/ServiceDetailsPage.tsx',
-      'src/pages/ServicesPage/ServicesPage.tsx',
-      // #39560: the Agents tab.
-      'src/components/integration/ConnectionServiceDetailsPage/index.tsx',
-      // #39560: the Applications panel of the profile.
-      'src/components/discovery/personal-space/PersonalSpaceModal/PersonalSpaceModal.tsx',
     ],
   },
   // Not bundled at all: the shortcode map is generated into the source tree.
@@ -281,9 +272,12 @@ if (!existsSync(bundleGraphPath)) {
 const bundleGraph = JSON.parse(readFileSync(bundleGraphPath, 'utf8'));
 // The report lives in node_modules/.cache and outlives checkouts, so one
 // written by an older build can lack the graphs these checks read.
-const missingGraphKeys = ['chunks', 'modules', 'lazyEntries'].filter(
-  (key) => bundleGraph[key] === undefined
-);
+const missingGraphKeys = [
+  'chunks',
+  'modules',
+  'lazyModules',
+  'lazyEntries',
+].filter((key) => bundleGraph[key] === undefined);
 if (missingGraphKeys.length > 0) {
   throw new Error(
     `Bundle graph report predates the ${missingGraphKeys.join(
@@ -365,6 +359,12 @@ for (const [route, budget] of Object.entries(ROUTE_FIRST_VIEW_BROTLI_BYTES)) {
 
 const routeBudgets = checkRouteBudgets(bundleGraph, ROUTE_BEYOND_BOOT_BYTES);
 console.log(routeBudgets.report.join('\n'));
+// Reported, not yet gated: #7947 works this number down before it gets a ceiling.
+console.log(
+  `Largest import cycle (static + lazy imports): ${
+    largestImportCycle(bundleGraph).length
+  } modules.`
+);
 // Banned reach first: its chain names the exact import to make lazy.
 failures.push(
   ...checkBannedReach(bundleGraph, BANNED_STATIC_REACH),

@@ -699,6 +699,105 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     assertFalse(response.body().contains(existing.getId().toString()));
   }
 
+  /**
+   * ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read: a term a deny rule refuses is
+   * left out of its glossary's listing, and reading it by name is refused, which is what sends the
+   * UI to its permission page.
+   */
+  @Test
+  void listing_leavesOutATermADenyRuleRefuses(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String prefix = ns.shortPrefix("gtDenyList");
+    Classification classification =
+        admin
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(prefix + "_cls")
+                    .withDescription("Classification a deny rule matches"));
+    String secret =
+        admin
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName("secret")
+                    .withDescription("Tag a deny rule hides")
+                    .withClassification(classification.getFullyQualifiedName()))
+            .getFullyQualifiedName();
+    Glossary glossary = GlossaryTestFactory.createSimple(ns);
+    GlossaryTerm hidden =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName("hidden")
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Carries the secret tag")
+                .withTags(
+                    List.of(
+                        new TagLabel()
+                            .withTagFQN(secret)
+                            .withSource(TagLabel.TagSource.CLASSIFICATION)
+                            .withLabelType(TagLabel.LabelType.MANUAL)
+                            .withState(TagLabel.State.CONFIRMED))));
+    GlossaryTerm visible =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName("visible")
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Carries no tag"));
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(prefix + "_pol")
+                    .withRules(
+                        List.of(
+                            new Rule()
+                                .withName("denySecret")
+                                .withResources(List.of("All"))
+                                .withOperations(List.of(MetadataOperation.ALL))
+                                .withEffect(Rule.Effect.DENY)
+                                .withCondition("matchAllTags('" + secret + "')"))));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(prefix + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    String email = prefix + "@test.openmetadata.org";
+    admin
+        .users()
+        .create(
+            new CreateUser().withName(prefix).withEmail(email).withRoles(List.of(role.getId())));
+    String token = JwtAuthProvider.tokenFor(email, email, new String[] {}, 3600);
+    HttpClient client = HttpClient.newHttpClient();
+    String base = SdkClients.getServerUrl() + "/v1/glossaryTerms";
+
+    HttpResponse<String> listing =
+        client.send(
+            HttpRequest.newBuilder()
+                .uri(URI.create(base + "?limit=50&glossary=" + glossary.getId()))
+                .header("Authorization", "Bearer " + token)
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, listing.statusCode(), listing.body());
+    List<String> ids = new ArrayList<>();
+    JsonUtils.readTree(listing.body()).path("data").forEach(t -> ids.add(t.path("id").asText()));
+    assertEquals(List.of(visible.getId().toString()), ids, listing.body());
+
+    HttpResponse<String> byName =
+        client.send(
+            HttpRequest.newBuilder()
+                .uri(URI.create(base + "/name/" + hidden.getFullyQualifiedName()))
+                .header("Authorization", "Bearer " + token)
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertEquals(403, byName.statusCode(), byName.body());
+  }
+
   @Test
   void createMany_deniedCallerCannotCreateOrReadConflictIds(TestNamespace ns) throws Exception {
     final Glossary glossary = GlossaryTestFactory.createSimple(ns);
@@ -1351,6 +1450,26 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     assertNotNull(term.getSynonyms());
     assertEquals(5, term.getSynonyms().size());
     assertTrue(term.getSynonyms().containsAll(List.of("syn1", "syn2", "syn3", "syn4", "syn5")));
+  }
+
+  @Test
+  void test_createGlossaryTermWithReferences(TestNamespace ns) {
+    Glossary glossary = getOrCreateGlossary(ns);
+    List<TermReference> references =
+        List.of(
+            new TermReference().withName("Ref1").withEndpoint(URI.create("https://example.com/1")),
+            new TermReference().withName("Ref2").withEndpoint(URI.create("https://example.com/2")));
+
+    GlossaryTerm created =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("term_create_refs"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Term created with references")
+                .withReferences(references));
+
+    assertEquals(references, created.getReferences());
+    assertEquals(references, getEntity(created.getId().toString()).getReferences());
   }
 
   @Test
@@ -2167,6 +2286,38 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     // FQN should have changed to include parent
     assertNotEquals(originalFqn, movedTerm.getFullyQualifiedName());
     assertTrue(movedTerm.getFullyQualifiedName().contains(parent.getName()));
+  }
+
+  /** The UI's change-parent dialog moves a term to the root of another glossary. */
+  @Test
+  void test_moveTermToAnotherGlossaryRoot(TestNamespace ns) throws Exception {
+    Glossary source = createGlossary(ns, "mvSrcGls");
+    Glossary target = createGlossary(ns, "mvDstGls");
+    GlossaryTerm term = createChildTerm(source, null, "moved");
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/glossaryTerms/%s/moveAsync".formatted(term.getId()),
+            new MoveGlossaryTermRequest()
+                .withParent(new EntityReference().withId(target.getId()).withType("glossary")),
+            RequestOptions.builder().build());
+
+    String movedFqn = target.getFullyQualifiedName() + "." + term.getName();
+    Awaitility.await("term moves to the other glossary")
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    movedFqn,
+                    SdkClients.adminClient()
+                        .glossaryTerms()
+                        .get(term.getId().toString(), "")
+                        .getFullyQualifiedName()));
+    GlossaryTerm moved = SdkClients.adminClient().glossaryTerms().getByName(movedFqn);
+    assertEquals(target.getId(), moved.getGlossary().getId());
+    assertNull(moved.getParent());
   }
 
   @Test
