@@ -35,6 +35,7 @@ import static org.openmetadata.service.resources.tags.TagLabelUtil.getUniqueTags
 import static org.openmetadata.service.resources.tags.TagLabelUtil.isSystemGenerated;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
+import static org.openmetadata.service.search.SearchRepository.ACCESS_FIELD_COPIES;
 import static org.openmetadata.service.util.EntityUtil.compareEntityReferenceById;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
 import static org.openmetadata.service.util.EntityUtil.entityReferenceMatch;
@@ -2434,7 +2435,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         () ->
             searchRepository
                 .getSearchClient()
-                .updateGlossaryTermByFqnPrefix(GLOBAL_SEARCH_ALIAS, oldFqn, newFqn, TAGS_FQN),
+                .updateGlossaryTermByFqnPrefix(ACCESS_FIELD_COPIES, oldFqn, newFqn, TAGS_FQN),
         "updateGlossaryTermByFqnPrefix",
         null,
         newFqn,
