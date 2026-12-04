@@ -2,13 +2,13 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.service.exception.CatalogExceptionMessage.INVALID_USERNAME_PASSWORD;
 import static org.openmetadata.service.exception.CatalogExceptionMessage.MAX_FAILED_LOGIN_ATTEMPT;
 import static org.openmetadata.service.jdbi3.UserRepository.AUTH_MECHANISM_FIELD;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -87,7 +87,8 @@ class LoginLockoutIT {
 
     assertEquals(INVALID_USERNAME_PASSWORD, errorMessage(unknownAccount), unknownAccount.body());
     assertEquals(INVALID_USERNAME_PASSWORD, errorMessage(wrongPassword), wrongPassword.body());
-    assertNotEquals(200, unknownAccount.statusCode());
+    // The status still differs (400 for an unknown address, 401 for a wrong password).
+    assertEquals(4, unknownAccount.statusCode() / 100, unknownAccount.body());
     assertEquals(401, wrongPassword.statusCode());
   }
 
@@ -282,8 +283,10 @@ class LoginLockoutIT {
     return postLogin(loginBody(user, password));
   }
 
+  /** The text the sign-in page shows: {@code message}, else {@code error} (BasicAuthProvider). */
   private static String errorMessage(HttpResponse<String> response) {
-    return JsonUtils.readTree(response.body()).get("message").asText();
+    JsonNode body = JsonUtils.readTree(response.body());
+    return body.has("message") ? body.get("message").asText() : body.path("error").asText();
   }
 
   private static String loginBody(User user, String password) {
