@@ -13,6 +13,8 @@ Normalization of the column a dbt test points at.
 Kept free of heavy imports so it can be tested on its own.
 """
 
+import re
+
 # Subset of characters that are forbidden in entityLink column-name segments by
 # the Pydantic pattern
 #   (?u)^<#E::\w+::(?:[^:<>|]|:[^:<>|])+(?:::(?:[^:<>|]|:[^:<>|])+)*>$.
@@ -28,6 +30,8 @@ Kept free of heavy imports so it can be tested on its own.
 _ENTITY_LINK_FORBIDDEN_CHARS = frozenset("|<>")
 # Function calls, tuples and string literals are never plain column names.
 _SQL_EXPRESSION_CHARS = _ENTITY_LINK_FORBIDDEN_CHARS | frozenset("(),'")
+# One or more backtick-quoted segments joined by dots, e.g. `address`.`city`
+_BACKTICK_PATH = re.compile(r"^`[^`]+`(?:\.`[^`]+`)*$")
 
 
 def _normalize_manifest_column_name(column_name: str | None) -> str | None:
@@ -36,12 +40,15 @@ def _normalize_manifest_column_name(column_name: str | None) -> str | None:
     quote: true), which OpenMetadata stores unquoted, or a SQL expression such as
     CONCAT(a, b), which is not a column and is tested at table level.
     """
-    result = column_name
-    if column_name and len(column_name) > 2 and column_name[0] == column_name[-1] == "`":
-        result = column_name[1:-1]
-    elif column_name and any(c in column_name for c in _SQL_EXPRESSION_CHARS):
-        result = None
-    return result
+    if not column_name:
+        return column_name
+    if _BACKTICK_PATH.match(column_name):
+        return column_name[1:-1].replace("`.`", ".")
+    if len(column_name) > 2 and column_name[0] == column_name[-1] == '"' and '"' not in column_name[1:-1]:
+        return column_name
+    if any(c in column_name for c in _SQL_EXPRESSION_CHARS):
+        return None
+    return column_name
 
 
 def get_manifest_column_name(manifest_node) -> str | None:

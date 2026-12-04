@@ -38,3 +38,14 @@ def test_plain_names_are_unchanged():
         assert get_manifest_column_name(_node('"Order Id"', kwarg)) == '"Order Id"'
     assert get_manifest_column_name(SimpleNamespace(column_name=None)) is None
     assert get_manifest_column_name(_node("top", False)) == "top"
+
+
+def test_double_quoted_names_with_expression_chars_are_kept():
+    for kwarg in (False, True):
+        for name in ('"Revenue (USD)"', '"lat,long"', '"customer\'s id"'):
+            assert get_manifest_column_name(_node(name, kwarg)) == name
+
+
+def test_backtick_quoted_dotted_path_is_stripped_per_segment():
+    for kwarg in (False, True):
+        assert get_manifest_column_name(_node("`address`.`city`", kwarg)) == "address.city"
