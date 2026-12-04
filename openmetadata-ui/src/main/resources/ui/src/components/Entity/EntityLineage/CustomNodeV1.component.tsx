@@ -283,6 +283,14 @@ const CustomNodeV1 = (props: NodeProps) => {
     [isArchitectureLayerEnabled, sceneNode, matchLayer, node]
   );
 
+  const nodeStyle = useMemo(
+    () => ({
+      width: nodeWidth,
+      ...getArchitectureLayerNodeStyle(architectureLayer),
+    }),
+    [nodeWidth, architectureLayer]
+  );
+
   const showDqTracing = useMemo(
     () =>
       isDQEnabled &&
@@ -481,10 +489,7 @@ const CustomNodeV1 = (props: NodeProps) => {
       className={containerClass}
       data-nodedepth={nodeDepth}
       data-testid={`lineage-node-${fullyQualifiedName}`}
-      style={{
-        width: nodeWidth,
-        ...getArchitectureLayerNodeStyle(architectureLayer),
-      }}>
+      style={nodeStyle}>
       {isRootNode && (
         <div className={badgeClass}>
           <div className="lineage-node-badge">{t('label.base')}</div>

@@ -29,7 +29,10 @@ export const useLineageEdgeColors = (): LineageEdgeColors => {
       primary: brandColors?.primaryColor ?? '#1570ef',
       columnHighlight: '#444ce7', // It's a replacement to indigo-600 not a theme color
       dqHighlight: brandColors?.errorColor ?? '#d92d20',
-      layerOrderWarning: '#dc6803', // warning-600
+      layerOrderWarning: resolveCssColor(
+        'var(--tw-color-utility-warning-600)',
+        '#dc6803' // style-guard-allow: canvas needs a literal fallback
+      ),
       labelBackground: resolveCssColor(
         'var(--tw-background-color-surface)',
         '#ffffff'

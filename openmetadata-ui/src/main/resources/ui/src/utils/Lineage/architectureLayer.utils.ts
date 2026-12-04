@@ -136,14 +136,14 @@ export const getArchitectureEdgeIssue = (
  * browns are left out: they read like the layer-order warning on edges.
  */
 export const ARCHITECTURE_LAYER_DEFAULT_COLORS = [
-  '#1570ef',
-  '#7a5af8',
-  '#099250',
-  '#dd2590',
-  '#0e9384',
-  '#4e5ba6',
-  '#667085',
-  '#6938ef',
+  'var(--tw-color-utility-blue-600)',
+  'var(--tw-color-utility-purple-500)',
+  'var(--tw-color-utility-success-600)',
+  'var(--tw-color-utility-pink-600)',
+  'var(--tw-color-utility-indigo-600)',
+  'var(--tw-color-utility-blue-dark-600)',
+  'var(--tw-color-utility-gray-500)',
+  'var(--tw-color-utility-purple-600)',
 ];
 
 export const getArchitectureLayerColor = ({

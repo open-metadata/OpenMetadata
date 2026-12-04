@@ -41,7 +41,7 @@ export const ArchitectureLayerTag = ({
       <span
         aria-hidden="true"
         className="tw:size-2 tw:shrink-0 tw:rounded-full"
-        style={{ backgroundColor: color }}
+        style={{ backgroundColor: color }} // style-guard-allow: user-picked layer colour
       />
       <Typography
         as="span"
