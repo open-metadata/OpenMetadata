@@ -43,9 +43,9 @@ import { ADMIN } from '../fixtures/personas';
 import { glossaryOf, serveGlossaryPage } from '../glossary/glossaryPage';
 import { EMPTY_LIST, worker } from '../msw';
 import { renderApp, RenderAppOptions } from '../renderWithApp';
+import { closeToasts } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
-  closeToasts,
   DocStore,
   openCustomizeUI,
   PERSONA_USER,
