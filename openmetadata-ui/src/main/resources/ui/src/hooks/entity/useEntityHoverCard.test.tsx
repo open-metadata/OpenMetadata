@@ -83,6 +83,10 @@ describe('useEntityHoverCard', () => {
   });
 
   it('loads a type config once and reuses it for every card of that type', async () => {
+    // The app's client retries failed queries; the config query must opt out.
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: 2 } },
+    });
     const loadConfig = jest.spyOn(entityUtilClassBase, 'getHoverCardConfig');
 
     const first = renderHook(
@@ -101,7 +105,11 @@ describe('useEntityHoverCard', () => {
     expect(loadConfig).toHaveBeenCalledTimes(1);
     expect(
       cachedOptions(['entity-hover-card', 'config', EntityType.TABLE])
-    ).toEqual(expect.objectContaining({ staleTime: Infinity }));
+    ).toEqual(
+      // No retry: a chunk that failed to load would keep the first card on
+      // skeletons through the app client's backoff before the minimal card.
+      expect.objectContaining({ staleTime: Infinity, retry: false })
+    );
   });
 
   it('falls back to the minimal card when the config fails to load', async () => {

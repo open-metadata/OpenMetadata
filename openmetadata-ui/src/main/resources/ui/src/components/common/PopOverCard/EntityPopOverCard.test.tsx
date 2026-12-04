@@ -993,7 +993,6 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     await waitFor(() =>
-      // The query config sends its fields; the shared fetcher sent none.
       expect(getQueryByFqn).toHaveBeenCalledWith(mockQueryFQN, {
         fields: 'owners,tags',
       })

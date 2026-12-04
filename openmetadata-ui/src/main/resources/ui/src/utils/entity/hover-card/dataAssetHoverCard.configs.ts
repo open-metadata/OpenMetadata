@@ -97,17 +97,19 @@ const fetchDriveAsset =
   (fqn: string, fields: string) =>
     getDriveAssetByFqn<E>(fqn, entityType, fields);
 
+// Kafka's retention.ms of -1 means the topic keeps data with no time limit.
+const getRetention = (topic: Topic, t: TFunction) =>
+  topic.retentionTime !== undefined && topic.retentionTime < 0
+    ? t('label.unlimited')
+    : toDuration(topic.retentionTime);
+
 export const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
   fields: withFields(),
   toCard: (topic, fqn, t) =>
     getDataAssetHoverCardView(topic, EntityType.TOPIC, fqn, t, {
       pills: [
         pill('partitions', t('label.partition-plural'), topic.partitions),
-        pill(
-          'retention',
-          t('label.retention'),
-          toDuration(topic.retentionTime)
-        ),
+        pill('retention', t('label.retention'), getRetention(topic, t)),
         pill('replicas', t('label.replica-plural'), topic.replicationFactor),
       ],
     }),
