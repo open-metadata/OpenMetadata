@@ -952,6 +952,33 @@ class DbtUnitTest(TestCase):
                 )
             )
         )
+        # Other SQL expressions are not column identifiers either, while quoted and nested ones are
+        for expression in (
+            "CONCAT(a, CAST(b AS STRING))",
+            "LEFT(line, 19)",
+            "(a, b)",
+            "amount-fee",
+            "@threshold",
+            'JSON_VALUE(attributes, "$.uid")',
+        ):
+            for node in (
+                SimpleNamespace(column_name=expression),
+                SimpleNamespace(column_name=None, test_metadata=SimpleNamespace(kwargs={"column_name": expression})),
+            ):
+                self.assertIsNone(get_manifest_column_name(node))
+        # Backtick quoting is SQL syntax, so it resolves to the name OpenMetadata stores
+        for column, expected in (
+            ("`limit`", "limit"),
+            ("`a.b`", '"a.b"'),
+            ('"MyCol"', '"MyCol"'),
+            ("AMOUNT$USD", "AMOUNT$USD"),
+            ("address.city", "address.city"),
+        ):
+            for node in (
+                SimpleNamespace(column_name=column),
+                SimpleNamespace(column_name=None, test_metadata=SimpleNamespace(kwargs={"column_name": column})),
+            ):
+                self.assertEqual(get_manifest_column_name(node), expected)
 
     def test_dbt_compiled_query(self):
         expected_query = "sample customers compile code"
@@ -3856,6 +3883,7 @@ class TestAddDbtTestResultSkipsCompiledOnly(TestCase):
     def _make_manifest_node(name="test_not_null_orders_id"):
         node = MagicMock()
         node.name = name
+        node.column_name = None
         return node
 
     @staticmethod
@@ -4712,6 +4740,7 @@ class TestDbtTestOnMissingColumn:
             fullyQualifiedName=self.TABLE_FQN,
             columns=[
                 Column(name="ORDER_TOTAL", dataType=DataType.INT),
+                Column(name="limit", dataType=DataType.INT),
                 Column(
                     name="ADDRESS",
                     dataType=DataType.STRUCT,
@@ -4765,6 +4794,26 @@ class TestDbtTestOnMissingColumn:
 
         assert len(results) == 1
         assert results[0].right is not None, results[0].left
+        assert source.status.warnings == []
+
+    @pytest.mark.parametrize(
+        "column_name, entity_link",
+        [
+            ("`limit`", f"<#E::table::{TABLE_FQN}::columns::limit>"),
+            ('JSON_VALUE(attributes, "$.uid")', f"<#E::table::{TABLE_FQN}>"),
+        ],
+        ids=["backtick_quoted_column", "sql_expression"],
+    )
+    def test_sql_column_name_is_resolved(self, column_name, entity_link):
+        source = self._source(self._table())
+        dbt_test = self._dbt_test(column_name)
+        dbt_test[DbtCommonEnum.MANIFEST_NODE.value].name = "not_null_orders"
+
+        results = list(source.create_dbt_test_case(dbt_test))
+
+        assert len(results) == 1
+        assert results[0].right is not None, results[0].left
+        assert results[0].right.entityLink.root == entity_link
         assert source.status.warnings == []
 
     @pytest.mark.parametrize("columns_known", [False, True], ids=["unknown_table", "table_without_columns"])
