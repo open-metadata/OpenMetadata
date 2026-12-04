@@ -33,10 +33,13 @@ _TEST_STEP_IDS = (
     "e2e-v2-bigquery-test",
     "e2e-v2-snowflake-test",
     "e2e-v2-redshift-test",
+    "e2e-v2-dbt-redshift-test",
     "e2e-v2-powerbi-test",
     "e2e-v2-tableau-test",
 )
 _SECRET_REFERENCE = re.compile(r"secrets\.([A-Za-z0-9_]+)")
+# Both Redshift-backed v2 suites own schemas on the same cluster with the same identity.
+_REDSHIFT_STEPS = ("e2e-v2-redshift-test", "e2e-v2-dbt-redshift-test")
 
 
 def _workflows(caller):
@@ -142,6 +145,7 @@ def _run_workflow(tmp_path, connector, command_exit=0, caller="v2", workload="")
         ("v2", "redash", 0, "v2", False),
         ("v2", "powerbi", 0, "v2", False),
         ("v2", "tableau", 0, "v2", False),
+        ("v2", "dbt_redshift", 0, "v2", False),
     ],
 )
 def test_ci_forwards_caller_inputs_and_command_status(
@@ -203,10 +207,13 @@ def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
             "E2E_SNOWFLAKE_WAREHOUSE": "TEST_SNOWFLAKE_WAREHOUSE",
             "E2E_SNOWFLAKE_DATABASE": "TEST_SNOWFLAKE_DATABASE_E2E",
         },
-        "e2e-v2-redshift-test": {
-            "E2E_REDSHIFT_HOST_PORT": "E2E_REDSHIFT_HOST_PORT",
-            "E2E_REDSHIFT_USERNAME": "E2E_REDSHIFT_USERNAME",
-            "E2E_REDSHIFT_PASSWORD": "E2E_REDSHIFT_PASSWORD",
+        **{
+            step: {
+                "E2E_REDSHIFT_HOST_PORT": "E2E_REDSHIFT_HOST_PORT",
+                "E2E_REDSHIFT_USERNAME": "E2E_REDSHIFT_USERNAME",
+                "E2E_REDSHIFT_PASSWORD": "E2E_REDSHIFT_PASSWORD",
+            }
+            for step in _REDSHIFT_STEPS
         },
         "e2e-v2-powerbi-test": {
             "E2E_POWERBI_CLIENT_ID": "E2E_POWERBI_CLIENT_ID",
@@ -231,15 +238,17 @@ def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
             assert key not in job["env"]
             assert steps[owner]["env"][key] == f"${{{{ secrets.{secret} }}}}"
     assert "E2E_REDSHIFT_DB" not in job["env"]
-    for step_id in ("e2e-v2-redshift-test", "e2e-v2-powerbi-test", "e2e-v2-tableau-test"):
+    for step_id in (*_REDSHIFT_STEPS, "e2e-v2-powerbi-test", "e2e-v2-tableau-test"):
         assert steps[step_id]["env"]["E2E_REDSHIFT_DB"] == "dev"
+    # The v2 dbt suite renders its artifacts locally, so v1's dbt HTTP secrets reach no v2 step.
     # PowerBI and Tableau lineage read Redshift tables, so their steps hold the Redshift secrets too.
     owners = {
         "TEST_BQ_": {"e2e-v2-bigquery-test"},
         "TEST_SNOWFLAKE_": {"e2e-v2-snowflake-test"},
         "E2E_POWERBI_": {"e2e-v2-powerbi-test"},
         "E2E_TABLEAU_": {"e2e-v2-tableau-test"},
-        "E2E_REDSHIFT_": {"e2e-v2-redshift-test", "e2e-v2-powerbi-test", "e2e-v2-tableau-test"},
+        "E2E_REDSHIFT_DBT_": set(),
+        "E2E_REDSHIFT_": {*_REDSHIFT_STEPS, "e2e-v2-powerbi-test", "e2e-v2-tableau-test"},
     }
     scopes = [("the job", {key: value for key, value in job.items() if key != "steps"})]
     scopes += [
