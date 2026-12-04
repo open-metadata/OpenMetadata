@@ -1368,8 +1368,37 @@ public class SystemResourceIT {
   @Test
   void test_updateLoginConfiguration() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
+    LoginConfiguration original = getLoginConfiguration(client);
+    LoginConfiguration wanted =
+        new LoginConfiguration()
+            .withMaxLoginFailAttempts(original.getMaxLoginFailAttempts() + 2)
+            .withAccessBlockTime(original.getAccessBlockTime() + 300)
+            .withJwtTokenExpiryTime(original.getJwtTokenExpiryTime() + 3600);
 
-    String settingsJson =
+    try {
+      assertLoginConfiguration(wanted, putLoginConfiguration(client, wanted));
+      assertLoginConfiguration(wanted, getLoginConfiguration(client));
+      // The public endpoint the sign-in and login-configuration pages read.
+      assertLoginConfiguration(
+          wanted,
+          MAPPER.readValue(
+              client
+                  .getHttpClient()
+                  .executeForString(
+                      HttpMethod.GET,
+                      "/v1/system/config/loginConfig",
+                      null,
+                      RequestOptions.builder().build()),
+              LoginConfiguration.class));
+    } finally {
+      putLoginConfiguration(client, original);
+      assertLoginConfiguration(original, getLoginConfiguration(client));
+    }
+  }
+
+  private static LoginConfiguration getLoginConfiguration(OpenMetadataClient client)
+      throws Exception {
+    String json =
         client
             .getHttpClient()
             .executeForString(
@@ -1377,56 +1406,31 @@ public class SystemResourceIT {
                 "/v1/system/settings/" + SettingsType.LOGIN_CONFIGURATION.value(),
                 null,
                 RequestOptions.builder().build());
+    return MAPPER.convertValue(
+        MAPPER.readValue(json, Settings.class).getConfigValue(), LoginConfiguration.class);
+  }
 
-    Settings settings = MAPPER.readValue(settingsJson, Settings.class);
-    LoginConfiguration loginConfig =
-        MAPPER.convertValue(settings.getConfigValue(), LoginConfiguration.class);
-
-    int originalMaxAttempts = loginConfig.getMaxLoginFailAttempts();
-    int originalBlockTime = loginConfig.getAccessBlockTime();
-    int originalTokenExpiry = loginConfig.getJwtTokenExpiryTime();
-
-    loginConfig.setMaxLoginFailAttempts(5);
-    loginConfig.setAccessBlockTime(300);
-    loginConfig.setJwtTokenExpiryTime(7200);
-
-    Settings updatedSettings =
-        new Settings()
-            .withConfigType(SettingsType.LOGIN_CONFIGURATION)
-            .withConfigValue(loginConfig);
-
-    String updateJson = MAPPER.writeValueAsString(updatedSettings);
-    String updatedJson =
+  private static LoginConfiguration putLoginConfiguration(
+      OpenMetadataClient client, LoginConfiguration config) throws Exception {
+    Settings settings =
+        new Settings().withConfigType(SettingsType.LOGIN_CONFIGURATION).withConfigValue(config);
+    String json =
         client
             .getHttpClient()
             .executeForString(
                 HttpMethod.PUT,
                 "/v1/system/settings",
-                updateJson,
+                MAPPER.writeValueAsString(settings),
                 RequestOptions.builder().build());
+    return MAPPER.convertValue(
+        MAPPER.readValue(json, Settings.class).getConfigValue(), LoginConfiguration.class);
+  }
 
-    Settings updated = MAPPER.readValue(updatedJson, Settings.class);
-    LoginConfiguration updatedLoginConfig =
-        MAPPER.convertValue(updated.getConfigValue(), LoginConfiguration.class);
-
-    assertEquals(5, updatedLoginConfig.getMaxLoginFailAttempts());
-    assertEquals(300, updatedLoginConfig.getAccessBlockTime());
-    assertEquals(7200, updatedLoginConfig.getJwtTokenExpiryTime());
-
-    loginConfig.setMaxLoginFailAttempts(originalMaxAttempts);
-    loginConfig.setAccessBlockTime(originalBlockTime);
-    loginConfig.setJwtTokenExpiryTime(originalTokenExpiry);
-
-    Settings resetSettings =
-        new Settings()
-            .withConfigType(SettingsType.LOGIN_CONFIGURATION)
-            .withConfigValue(loginConfig);
-
-    String resetJson = MAPPER.writeValueAsString(resetSettings);
-    client
-        .getHttpClient()
-        .executeForString(
-            HttpMethod.PUT, "/v1/system/settings", resetJson, RequestOptions.builder().build());
+  private static void assertLoginConfiguration(
+      LoginConfiguration expected, LoginConfiguration actual) {
+    assertEquals(expected.getMaxLoginFailAttempts(), actual.getMaxLoginFailAttempts());
+    assertEquals(expected.getAccessBlockTime(), actual.getAccessBlockTime());
+    assertEquals(expected.getJwtTokenExpiryTime(), actual.getJwtTokenExpiryTime());
   }
 
   @Test
