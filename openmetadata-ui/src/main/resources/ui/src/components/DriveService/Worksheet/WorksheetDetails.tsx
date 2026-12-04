@@ -317,8 +317,6 @@ function WorksheetDetails({
     const tabs = worksheetClassBase.getWorksheetDetailPageTabs({
       activityFeedTab: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.WORKSHEET}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}

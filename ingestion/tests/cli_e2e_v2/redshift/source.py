@@ -35,7 +35,7 @@ from ..server import Env
 from .baseline import CREATED_TABLES, build_redshift_baseline
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from sqlalchemy.engine import Engine
 
@@ -105,6 +105,8 @@ class RedshiftSource:
     schema: str
     reference_date: date
     baseline: SqlSourceBaseline
+    # Tables `create_all` emits from the baseline; anything else is created by its ordered DDL.
+    created_tables: tuple[str, ...] = CREATED_TABLES
     _closed: bool = field(default=False, init=False, repr=False)
 
     @property
@@ -186,7 +188,7 @@ def _seed_source(source: RedshiftSource) -> None:
     with source.instance.admin_engine.begin() as connection:
         metadata.create_all(
             connection,
-            tables=[metadata.tables[f"{source.schema}.{name}"] for name in CREATED_TABLES],
+            tables=[metadata.tables[f"{source.schema}.{name}"] for name in source.created_tables],
             checkfirst=False,
         )
         for seed in source.baseline.seeds:
@@ -197,14 +199,24 @@ def _seed_source(source: RedshiftSource) -> None:
 
 @contextmanager
 def fresh_redshift_source(
-    instance: RedshiftInstance, *, reference_date: date | None = None
+    instance: RedshiftInstance,
+    *,
+    reference_date: date | None = None,
+    build_baseline: Callable[..., SqlSourceBaseline] = build_redshift_baseline,
+    created_tables: tuple[str, ...] = CREATED_TABLES,
 ) -> Iterator[RedshiftSource]:
-    """Create and seed one fresh schema, attempting the drop even on partial setup failure."""
+    """Create and seed one fresh schema, attempting the drop even on partial setup failure.
+
+    `build_baseline(schema, reference_date=...)` declares what the schema holds; another suite
+    on the same cluster, such as dbt_redshift, passes its own.
+    """
     schema = f"{SCHEMA_PREFIX}{uuid.uuid4().hex}"
     if not _IDENTIFIER.match(schema):
         raise ValueError("generated schema name is not a plain identifier")
     reference = reference_date or date.today()
-    source = RedshiftSource(instance, schema, reference, build_redshift_baseline(schema, reference_date=reference))
+    source = RedshiftSource(
+        instance, schema, reference, build_baseline(schema, reference_date=reference), created_tables
+    )
     try:
         with ExitStack() as cleanup:
             # The unique name makes the drop safe to register before a CREATE whose response can be lost.

@@ -5447,6 +5447,31 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
   }
 
   @Test
+  void test_listOnlineUsers_lastDay_excludesActiveBot(TestNamespace ns) {
+    User bot = createBotUser(ns, "onlinebot");
+    User human = createRegularUser(ns, "onlinehuman");
+    long now = System.currentTimeMillis();
+    markActive(bot, now);
+    markActive(human, now);
+    // Otherwise the bot could be missing only for being inactive.
+    assertEquals(now, Users.get(bot.getId().toString(), "lastActivityTime").getLastActivityTime());
+
+    // The Online Users page asks for the last day (1440 minutes) by default.
+    List<UUID> online =
+        listOnlineUsers(1440, 1_000_000).getData().stream().map(User::getId).toList();
+
+    assertTrue(online.contains(human.getId()), "A user active in the window must be listed");
+    assertFalse(online.contains(bot.getId()), "A bot active in the window must not be listed");
+  }
+
+  private void markActive(User user, long time) {
+    ArrayNode setTimes = PATCH_MAPPER.createArrayNode();
+    setTimes.addObject().put("op", "add").put("path", "/lastLoginTime").put("value", time);
+    setTimes.addObject().put("op", "add").put("path", "/lastActivityTime").put("value", time);
+    patchUserAsAdmin(user.getId().toString(), setTimes);
+  }
+
+  @Test
   void test_customPropertyValueSurvivesCreatePatchAndRead(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     String property = ns.prefix("userDeskLocation");
