@@ -201,6 +201,7 @@ export { Comment } from './Comment';
 export { Compass03 } from './Compass03';
 export { Completeness } from './Completeness';
 export { Configuration } from './Configuration';
+export { ConnectAi } from './ConnectAi';
 export { ConnectionPlug } from './ConnectionPlug';
 export { Connections } from './Connections';
 export { Consistency } from './Consistency';

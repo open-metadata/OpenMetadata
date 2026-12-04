@@ -36,6 +36,8 @@ export interface Persona {
   ifNoOwner?: Operation[];
   /** Unconditional deny rules on every resource; a deny beats any allow. */
   denied?: Operation[];
+  /** Unconditional deny rules that name one resource (e.g. `ingestionPipeline`). */
+  deniedOn?: Record<string, Operation[]>;
 }
 
 /**
@@ -192,7 +194,10 @@ const accessFor = (
   if (persona.user.isAdmin) {
     return 'allow';
   }
-  if (persona.denied?.includes(operation)) {
+  if (
+    persona.denied?.includes(operation) ||
+    persona.deniedOn?.[resource]?.includes(operation)
+  ) {
     return 'deny';
   }
   const unconditional = [

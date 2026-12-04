@@ -1963,7 +1963,7 @@ version: "1.0.0"`;
       await expect(markdownParser).toBeVisible();
 
       // Click "more" button to expand the full description if it exists
-      const moreButton = page.getByRole('button', { name: 'more' });
+      const moreButton = page.getByTestId('read-more-button');
       if (await moreButton.isVisible()) {
         await moreButton.click();
       }

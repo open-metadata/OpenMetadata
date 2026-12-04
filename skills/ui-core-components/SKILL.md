@@ -84,6 +84,8 @@ prop in core (own PR) — never a feature-local copy or a wrapper that only forw
   opened by `DialogTrigger` — any modal. `SimpleModal` — title + body + OK/Cancel only.
 - `SlideoutMenu` (`.Header`, `.Content`, `.Footer`) — side drawer.
 - `Popover` — floating panel on a trigger. `HoverCard` — rich preview on hover.
+- `ContextCard` (`.Status`, `.Header`, `.Description`, `.Pills`, `.Visual`, `.Rows`, `.Pager`,
+  `.NoAccess`) — the entity hover card's face, slot rules built in; `ContextHoverCard` opens it on a trigger.
 - `Tooltip` — hover/focus hint on anything (never a raw `title=`).
 - `showToast` / `toast` + one `ToastProvider` — notifications.
 
