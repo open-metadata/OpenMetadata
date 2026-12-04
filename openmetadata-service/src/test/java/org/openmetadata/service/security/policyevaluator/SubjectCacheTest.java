@@ -32,6 +32,7 @@ import static org.mockito.Mockito.verify;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -288,16 +289,59 @@ public class SubjectCacheTest {
         .getByName(isNull(), eq("testUser"), isNull(), any(Include.class), anyBoolean());
   }
 
+  /** A domain rename reaches peers as this signal: every shard reloads, policies stay cached. */
   @Test
-  void testUserContextsSignalDropsAllUserContexts() {
-    SubjectCache.getUserContext("testUser");
+  void testUserContextsSignalReloadsUsersInEveryShardAndKeepsPoliciesWarm() {
+    String first = "signalUser";
+    String second = nameInAnotherShard(first);
+    storeUserInDomain(first, "Finance");
+    storeUserInDomain(second, "Finance");
+    SubjectCache.getUserContext(first);
+    SubjectCache.getUserContext(second);
+    List<PolicyContext> policies = SubjectCache.getPolicies("testUser");
+    storeUserInDomain(first, "Finance-EU");
+    storeUserInDomain(second, "Finance-EU");
     clearInvocations(userRepository);
 
     SubjectCache.invalidator().invalidate(CacheInvalidationPubSub.TYPE_USER_CONTEXTS, null, null);
-    SubjectCache.getUserContext("testUser");
 
-    verify(userRepository, times(1))
+    assertEquals("Finance-EU", domainOf(SubjectCache.getUserContext(first)));
+    assertEquals("Finance-EU", domainOf(SubjectCache.getUserContext(second)));
+    assertSame(policies, SubjectCache.getPolicies("testUser"));
+    verify(userRepository, never())
         .getByName(isNull(), eq("testUser"), isNull(), any(Include.class), anyBoolean());
+  }
+
+  private static String nameInAnotherShard(String name) {
+    int shard = shardOf(name);
+    int suffix = 0;
+    while (shardOf(name + suffix) == shard) {
+      suffix++;
+    }
+    return name + suffix;
+  }
+
+  private static int shardOf(String name) {
+    return Math.floorMod(name.toLowerCase(Locale.ROOT).hashCode(), RevocableLoadingCache.SHARDS);
+  }
+
+  private static void storeUserInDomain(String name, String domain) {
+    User stored =
+        new User()
+            .withName(name)
+            .withDomains(
+                List.of(
+                    new EntityReference()
+                        .withId(UUID.nameUUIDFromBytes(domain.getBytes()))
+                        .withType(Entity.DOMAIN)
+                        .withName(domain)
+                        .withFullyQualifiedName(domain)));
+    EntityRepository.CACHE_WITH_NAME.put(
+        new ImmutablePair<>(Entity.USER, name), JsonUtils.pojoToJson(stored));
+  }
+
+  private static String domainOf(User user) {
+    return user.getDomains().getFirst().getFullyQualifiedName();
   }
 
   @Test

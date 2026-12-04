@@ -7,7 +7,7 @@
 - **Deciders:** Sonika Shah
 - **Guard:** `DomainIsolationIT.test_domainRename_keepsMemberAccess`,
   `DomainIsolationIT.test_domainDeleteAndRecreate_formerMemberDenied`,
-  `DomainAuthContextTwoProcessIT`, `SubjectCacheTest.testUserContextsSignalDropsAllUserContexts`
+  `DomainAuthContextTwoProcessIT`, `SubjectCacheTest.testUserContextsSignalReloadsUsersInEveryShardAndKeepsPoliciesWarm`
 - **Related:** #35228, #35229, #35213, #35033
 
 ## Context
