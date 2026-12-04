@@ -13,6 +13,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -20,6 +21,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import lombok.extern.slf4j.Slf4j;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -55,6 +57,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
  * after commit drops it there; without that message B serves the old context until its TTL
  * expires.
  */
+@Slf4j
 @Tag("multi-node")
 @ExtendWith(TestNamespaceExtension.class)
 @EnabledIf("org.openmetadata.it.bootstrap.TestSuiteBootstrap#isRedisEnabled")
@@ -86,22 +89,30 @@ class DomainAuthContextTwoProcessIT {
       Domain oldDomain = createDomain(admin, domainName, cleanup);
       DatabaseSchema schema = createSchema(ns, cleanup);
       Table oldTable = createTable(admin, p + "_t_old", schema, oldDomain, cleanup);
-      String token = memberToken(admin, p + "_former", oldDomain, cleanup);
+      User member = createMember(admin, p + "_former", oldDomain, cleanup);
+      String token = CredentialFixtures.loginToken(member);
       assertEquals(200, readOnB(oldTable, token), "B caches the member with the old FQN");
 
+      long deleteSent = System.nanoTime();
       admin
           .domains()
           .delete(oldDomain.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+      awaitBHandledEarlierMessages(member, "after-delete", cleanup);
+      Duration toApplied = Duration.ofNanos(System.nanoTime() - deleteSent);
+      log.info("Domain delete sent on A to invalidation applied on B: {} ms", toApplied.toMillis());
+      assertTrue(
+          toApplied.compareTo(DELIVERY) <= 0,
+          "B applies the delete within " + DELIVERY + " of it being sent, took " + toApplied);
+
       Domain newDomain = createDomain(admin, domainName, cleanup);
       Table newTable = createTable(admin, p + "_t_new", schema, newDomain, cleanup);
-
-      awaitStatusOnB(newTable, token, 403);
+      assertEquals(403, readOnB(newTable, token), "B already dropped the member's old context");
     } finally {
       drain(cleanup);
     }
   }
 
-  private static String memberToken(
+  private static User createMember(
       OpenMetadataClient admin, String name, Domain domain, Deque<Runnable> cleanup) {
     Role domainOnlyRole = admin.roles().getByName("DomainOnlyAccessRole");
     User user =
@@ -114,18 +125,19 @@ class DomainAuthContextTwoProcessIT {
                     .withDomains(List.of(domain.getFullyQualifiedName()))
                     .withRoles(List.of(domainOnlyRole.getId())));
     cleanup.push(() -> admin.users().delete(user.getId()));
-    awaitBHandledEarlierMessages(user, cleanup);
-    return CredentialFixtures.loginToken(user);
+    awaitBHandledEarlierMessages(user, "after-create", cleanup);
+    return user;
   }
 
   /**
-   * Creating the member publishes invalidations that also drop B's user contexts, so B must handle
-   * them before it caches the member. A publishes on one Redis connection and B handles messages
-   * in order, so B counting the nudge that a new token makes A publish means they are handled.
+   * A publishes on one Redis connection and B handles messages in order, so B counting the nudge
+   * that a new token makes A publish means every message A published earlier is handled (e.g. the
+   * invalidations from creating the member, or the domain delete's signal).
    */
-  private static void awaitBHandledEarlierMessages(User user, Deque<Runnable> cleanup) {
+  private static void awaitBHandledEarlierMessages(
+      User user, String barrier, Deque<Runnable> cleanup) {
     double before = nudgesOnB();
-    PersonalAccessToken pat = CredentialFixtures.createPat(user, "barrier");
+    PersonalAccessToken pat = CredentialFixtures.createPat(user, barrier);
     cleanup.push(() -> CredentialFixtures.revokePat(user, pat));
     Awaitility.await("B handled A's earlier messages")
         .atMost(DELIVERY.toMillis(), TimeUnit.MILLISECONDS)
@@ -144,13 +156,6 @@ class DomainAuthContextTwoProcessIT {
   private static int readOnB(Table table, String token) {
     return CredentialFixtures.status(
         nodeB.apiBase().toString(), "/api/v1/tables/" + table.getId(), token);
-  }
-
-  private static void awaitStatusOnB(Table table, String token, int expected) {
-    Awaitility.await("B answers " + expected + " once A's message arrives")
-        .atMost(DELIVERY.toMillis(), TimeUnit.MILLISECONDS)
-        .pollInterval(100, TimeUnit.MILLISECONDS)
-        .untilAsserted(() -> assertEquals(expected, readOnB(table, token)));
   }
 
   private static Domain createDomain(
