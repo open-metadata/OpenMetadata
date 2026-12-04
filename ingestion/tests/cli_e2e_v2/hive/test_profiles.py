@@ -23,7 +23,7 @@ from ..features.database.entities import entity_exists
 from ..features.database.pipelines import MetadataPipeline, ProfilerPipeline
 from ..features.database.profiles import column_has_metrics, table_has_row_count
 from ..runtime import expect
-from .baseline import NATIVE_TABLE, PARTITION_COLUMN, PARTITION_INTERVAL_YEARS, PARTITION_YEARS_INSIDE
+from .baseline import NATIVE_TABLE, PARTITION_COLUMN, PARTITION_INTERVAL_YEARS, PARTITION_YEARS_INSIDE, native_rows
 
 _PROFILED_TABLES = ("customers", "transactions", NATIVE_TABLE)
 
@@ -85,7 +85,10 @@ def test_profiler_reads_only_the_time_unit_partition(cli, hive):
     inside = len(PARTITION_YEARS_INSIDE)
 
     def check(profiled):
-        table_has_row_count(inside)(profiled)
+        # Hive table metrics read DESCRIBE FORMATTED statistics, which describe the whole
+        # table whatever the partition config says, so the window shows in the column
+        # metrics only, as it does for MSSQL and Snowflake.
+        table_has_row_count(len(native_rows(hive.source.seeded_on)))(profiled)
         column_has_metrics("person_id", valuesCount=inside, nullCount=0, distinctCount=inside, min=1, max=inside)(
             profiled
         )
