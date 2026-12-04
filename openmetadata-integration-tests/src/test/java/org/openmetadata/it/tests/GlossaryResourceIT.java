@@ -1613,6 +1613,116 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
       String termName, String displayName, String description, String csvCasing) {}
 
   /** Invalid glossaryStatus values must still surface as a clear validation failure. */
+  /**
+   * A glossary CSV import reports each invalid row (a term that is its own parent, a parent that
+   * does not exist, a missing name) as failed and still imports the valid rows, nested ones
+   * included.
+   */
+  @Test
+  void importCsv_failsOnlyTheInvalidRows(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = createEntity(createMinimalRequest(ns));
+    String g = glossary.getName();
+    // An existing term re-imported as its own parent is a hierarchy error.
+    client
+        .glossaryTerms()
+        .create(
+            new CreateGlossaryTerm()
+                .withName("self")
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Already imported"));
+    String header = client.glossaries().exportCsv(g).lines().findFirst().orElse("");
+    String csv =
+        header
+            + "\n"
+            + csvRow(header, java.util.Map.of("parent", g + ".self", "name", "self"))
+            + csvRow(header, java.util.Map.of("name", "validParent"))
+            + csvRow(header, java.util.Map.of("parent", g + ".validParent", "name", "validChild"))
+            + csvRow(header, java.util.Map.of("parent", g + ".noSuchParent", "name", "orphan"))
+            + csvRow(header, java.util.Map.of("description", "<p>no name</p>"));
+
+    CsvImportResult result =
+        JsonUtils.readValue(client.glossaries().importCsv(g, csv, false), CsvImportResult.class);
+
+    assertEquals(3, result.getNumberOfRowsFailed(), result.getImportResultsCsv());
+    assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus(), "Some rows import, some fail");
+    assertTrue(
+        result
+            .getImportResultsCsv()
+            .contains("Invalid hierarchy: Term '" + g + ".self' cannot be its own parent"),
+        result.getImportResultsCsv());
+    assertNotNull(client.glossaryTerms().getByName(g + ".validParent"));
+    assertNotNull(client.glossaryTerms().getByName(g + ".validParent.validChild"));
+  }
+
+  /** A glossary's CSV export lists every term, each nested one with its parent's FQN. */
+  @Test
+  void exportCsv_listsEveryTermWithItsParent(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = createEntity(createMinimalRequest(ns));
+    String g = glossary.getFullyQualifiedName();
+    for (int i = 0; i < 20; i++) {
+      client
+          .glossaryTerms()
+          .create(
+              new CreateGlossaryTerm()
+                  .withName("ExportTerm" + i)
+                  .withGlossary(g)
+                  .withDescription("Term " + i));
+    }
+    GlossaryTerm parent =
+        client
+            .glossaryTerms()
+            .create(
+                new CreateGlossaryTerm()
+                    .withName("HierarchyParent")
+                    .withGlossary(g)
+                    .withDescription("Parent"));
+    GlossaryTerm child =
+        client
+            .glossaryTerms()
+            .create(
+                new CreateGlossaryTerm()
+                    .withName("HierarchyChild")
+                    .withGlossary(g)
+                    .withParent(parent.getFullyQualifiedName())
+                    .withDescription("Child"));
+    client
+        .glossaryTerms()
+        .create(
+            new CreateGlossaryTerm()
+                .withName("HierarchyGrandchild")
+                .withGlossary(g)
+                .withParent(child.getFullyQualifiedName())
+                .withDescription("Grandchild"));
+
+    List<String> rows = client.glossaries().exportCsv(glossary.getName()).lines().toList();
+
+    for (int i = 0; i < 20; i++) {
+      String name = "ExportTerm" + i;
+      assertTrue(rows.stream().anyMatch(r -> r.contains("," + name + ",")), name);
+    }
+    assertTrue(
+        rows.stream()
+            .anyMatch(r -> r.startsWith(parent.getFullyQualifiedName() + ",HierarchyChild,")),
+        String.join("\n", rows));
+    assertTrue(
+        rows.stream()
+            .anyMatch(r -> r.startsWith(child.getFullyQualifiedName() + ",HierarchyGrandchild,")),
+        String.join("\n", rows));
+  }
+
+  /** One CSV row for `header`, with `values` by column name (a trailing `*` is ignored). */
+  private static String csvRow(String header, java.util.Map<String, String> values) {
+    String[] columns = header.split(",");
+    String[] row = new String[columns.length];
+    for (int i = 0; i < columns.length; i++) {
+      String value = values.get(columns[i].trim().replace("*", ""));
+      row[i] = value == null ? "" : "\"" + value + "\"";
+    }
+    return String.join(",", row) + "\n";
+  }
+
   @Test
   void test_importCsv_glossaryStatusInvalidValueFails(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();

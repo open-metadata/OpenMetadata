@@ -2288,6 +2288,40 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     assertTrue(movedTerm.getFullyQualifiedName().contains(parent.getName()));
   }
 
+  /** A term moved to another glossary takes its children with it, still under it. */
+  @Test
+  void test_moveTermWithChildrenToAnotherGlossaryRoot(TestNamespace ns) throws Exception {
+    Glossary source = createGlossary(ns, "mvKidsSrc");
+    Glossary target = createGlossary(ns, "mvKidsDst");
+    GlossaryTerm term = createChildTerm(source, null, "movedParent");
+    GlossaryTerm child = createChildTerm(source, term, "movedChild");
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/glossaryTerms/%s/moveAsync".formatted(term.getId()),
+            new MoveGlossaryTermRequest()
+                .withParent(new EntityReference().withId(target.getId()).withType("glossary")),
+            RequestOptions.builder().build());
+
+    String childFqn = target.getFullyQualifiedName() + ".movedParent.movedChild";
+    Awaitility.await("the child moves with its parent")
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    childFqn,
+                    SdkClients.adminClient()
+                        .glossaryTerms()
+                        .get(child.getId().toString(), "")
+                        .getFullyQualifiedName()));
+    GlossaryTerm moved =
+        SdkClients.adminClient().glossaryTerms().get(child.getId().toString(), "parent");
+    assertEquals(target.getId(), moved.getGlossary().getId());
+    assertEquals(term.getId(), moved.getParent().getId());
+  }
+
   /** The UI's change-parent dialog moves a term to the root of another glossary. */
   @Test
   void test_moveTermToAnotherGlossaryRoot(TestNamespace ns) throws Exception {
@@ -3054,6 +3088,85 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
         client.glossaryTerms().get(parent.getId().toString(), "children,childrenCount");
     assertNotNull(fetchedParent);
     assertNotNull(fetchedParent.getChildren());
+  }
+
+  /** HTML entities, quotes and non-ASCII text are stored and read back exactly as sent. */
+  @Test
+  void create_specialAndUnicodeCharactersRoundTrip(TestNamespace ns) {
+    Glossary glossary = getOrCreateGlossary(ns);
+    String description = "Special chars: &amp; \"quotes\" & apostrophe's, unicode: café naïve 日本語";
+    List<String> synonyms = List.of("synonym-1", "synonym_2", "同義語");
+
+    GlossaryTerm created =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("term_special_unicode"))
+                .withDisplayName("Special-Term_日本語")
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription(description)
+                .withSynonyms(synonyms));
+    GlossaryTerm read = getEntity(created.getId().toString());
+
+    assertEquals(description, read.getDescription());
+    assertEquals("Special-Term_日本語", read.getDisplayName());
+    assertEquals(synonyms, read.getSynonyms());
+  }
+
+  /**
+   * A relation is read from the other term too, with its inverse type: relatedTo stays relatedTo,
+   * narrower is broader there, hasPart is partOf. That is what the term page shows on each side.
+   */
+  @Test
+  void relatedTerms_theOtherTermCarriesTheInverseType(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = getOrCreateGlossary(ns);
+    GlossaryTerm from = createEntity(termIn(ns.prefix("inv_from"), glossary));
+    GlossaryTerm to = createEntity(termIn(ns.prefix("inv_to"), glossary));
+    GlossaryTerm whole = createEntity(termIn(ns.prefix("inv_whole"), glossary));
+    GlossaryTerm part = createEntity(termIn(ns.prefix("inv_part"), glossary));
+    GlossaryTerm one = createEntity(termIn(ns.prefix("inv_one"), glossary));
+    GlossaryTerm other = createEntity(termIn(ns.prefix("inv_other"), glossary));
+
+    for (var pair :
+        List.of(
+            List.of(from, to, "narrower"),
+            List.of(whole, part, "hasPart"),
+            List.of(one, other, "relatedTo"))) {
+      GlossaryTerm source = (GlossaryTerm) pair.get(0);
+      GlossaryTerm current = client.glossaryTerms().get(source.getId().toString(), "relatedTerms");
+      current.setRelatedTerms(
+          List.of(
+              new TermRelation()
+                  .withTerm(((GlossaryTerm) pair.get(1)).getEntityReference())
+                  .withRelationType((String) pair.get(2))));
+      patchEntity(current.getId().toString(), current);
+    }
+
+    assertEquals(List.of("narrower"), relationTypes(client, from, to));
+    assertEquals(List.of("broader"), relationTypes(client, to, from));
+    assertEquals(List.of("hasPart"), relationTypes(client, whole, part));
+    assertEquals(List.of("partOf"), relationTypes(client, part, whole));
+    assertEquals(List.of("relatedTo"), relationTypes(client, other, one));
+  }
+
+  private static CreateGlossaryTerm termIn(String name, Glossary glossary) {
+    return new CreateGlossaryTerm()
+        .withName(name)
+        .withGlossary(glossary.getFullyQualifiedName())
+        .withDescription("Relation end " + name);
+  }
+
+  /** The relation types `term` reads for `other`. */
+  private static List<String> relationTypes(
+      OpenMetadataClient client, GlossaryTerm term, GlossaryTerm other) {
+    return client
+        .glossaryTerms()
+        .get(term.getId().toString(), "relatedTerms")
+        .getRelatedTerms()
+        .stream()
+        .filter(r -> r.getTerm().getId().equals(other.getId()))
+        .map(TermRelation::getRelationType)
+        .toList();
   }
 
   @Test

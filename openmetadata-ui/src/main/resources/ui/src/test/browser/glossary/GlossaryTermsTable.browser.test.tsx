@@ -34,6 +34,7 @@ import {
   searchTerms,
   sent,
   serveGlossaryPage,
+  shownTerms,
   termLink,
   TermNode,
   termsTable,
@@ -402,6 +403,26 @@ describe('Glossary terms table', suiteTimeout(150_000), () => {
           },
         })
       );
+    });
+
+    test('cancelling the move confirmation sends nothing', async () => {
+      const requests = await openGlossary([
+        { name: 'PW_Drag_Me' },
+        { name: 'PW_Drop_Here' },
+      ]);
+      await drag('PW_Drag_Me', 'PW_Drop_Here');
+      const modal = page.getByTestId('confirmation-modal');
+
+      await expect.element(modal).toBeVisible();
+
+      await userEvent.click(modal.getByRole('button', { name: 'Cancel' }));
+
+      await expect.element(modal).not.toBeInTheDocument();
+
+      await networkIdle();
+
+      expect(sent(requests, 'patch')).toEqual([]);
+      expect(shownTerms()).toEqual(['PW_Drag_Me', 'PW_Drop_Here']);
     });
 
     test('a nested term onto the header moves it to the top level', async () => {

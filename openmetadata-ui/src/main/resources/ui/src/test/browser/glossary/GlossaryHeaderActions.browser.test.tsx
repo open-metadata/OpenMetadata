@@ -284,4 +284,35 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
       ]);
     }
   );
+
+  test('cancelling the change-parent dialog sends nothing', async () => {
+    serveGlossaryPage([
+      { glossary: GLOSSARY, terms: [{ name: 'PW_Header_Term' }] },
+    ]);
+    const moves: unknown[] = [];
+    worker.use(
+      http.put('/api/v1/glossaryTerms/:id/moveAsync', async ({ request }) => {
+        moves.push(await request.json());
+
+        return HttpResponse.json({ jobId: 'move-job-1' });
+      })
+    );
+    await renderApp(`/glossary/${GLOSSARY.fullyQualifiedName}.PW_Header_Term`);
+
+    await expect
+      .element(page.getByTestId('entity-header-display-name'), {
+        timeout: scaled(60_000),
+      })
+      .toHaveTextContent('PW_Header_Term');
+
+    await openManageMenu('change-parent-button');
+    const modal = page.getByTestId('change-parent-hierarchy-modal');
+    await userEvent.click(modal.getByRole('button', { name: 'Cancel' }));
+
+    await expect.element(modal).not.toBeInTheDocument();
+
+    await networkIdle();
+
+    expect(moves).toEqual([]);
+  });
 });
