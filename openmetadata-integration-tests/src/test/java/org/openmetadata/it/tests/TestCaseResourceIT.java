@@ -5095,6 +5095,30 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(stored.getTags() == null || stored.getTags().isEmpty());
   }
 
+  @Test
+  void writeTestCase_denyEditOwnersIsEnforcedOnMixedPatchAndPut(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    CreateTestCase request = rowCountRequest(createTable(ns), ns.prefix("deny_owners_put"));
+    TestCase testCase = admin.testCases().create(request);
+    String id = testCase.getId().toString();
+
+    OpenMetadataClient ownersDenied =
+        clientEditAllButDeniedOnTestCase(ns.shortPrefix("tcdm"), MetadataOperation.EDIT_OWNERS);
+    TestCase mixed = ownersDenied.testCases().get(id, "owners");
+    mixed.setOwners(List.of(shared.USER1_REF));
+    mixed.setParameterValues(
+        List.of(new TestCaseParameterValue().withName("value").withValue("200")));
+    assertForbidden(() -> ownersDenied.testCases().update(id, mixed));
+
+    CreateTestCase putWithOwner = request.withOwners(List.of(shared.USER1_REF));
+    assertThrows(ForbiddenException.class, () -> ownersDenied.testCases().upsert(putWithOwner));
+
+    TestCase stored = admin.testCases().get(id, "owners");
+    assertTrue(stored.getOwners() == null || stored.getOwners().isEmpty());
+    assertEquals("100", stored.getParameterValues().get(0).getValue());
+  }
+
   /** The SDK wraps a refused test case update; the 403 is its cause. */
   private static void assertForbidden(org.junit.jupiter.api.function.Executable update) {
     OpenMetadataException error = assertThrows(OpenMetadataException.class, update);

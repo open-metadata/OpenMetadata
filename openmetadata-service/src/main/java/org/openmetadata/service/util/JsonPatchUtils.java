@@ -62,9 +62,14 @@ public class JsonPatchUtils {
 
   public static Set<MetadataOperation> getMetadataOperations(
       ResourceContextInterface resourceContextInterface, JsonPatch jsonPatch) {
+    return getMetadataOperations(
+        resourceContextInterface.getResource(), resourceContextInterface.getEntity(), jsonPatch);
+  }
+
+  /** The operations needed to apply {@code jsonPatch} to {@code originalEntity}, if known. */
+  public static Set<MetadataOperation> getMetadataOperations(
+      String resourceType, EntityInterface<?> originalEntity, JsonPatch jsonPatch) {
     Set<MetadataOperation> uniqueOperations = new HashSet<>();
-    EntityInterface<?> originalEntity = resourceContextInterface.getEntity();
-    String resourceType = resourceContextInterface.getResource();
     Class<?> entityClass =
         originalEntity != null ? originalEntity.getClass() : entityClass(resourceType);
     boolean tagsAffected = false;
