@@ -98,7 +98,9 @@ export const renderSummary = (trend, previous) =>
         )} |`
     ),
     trend.lines.browser
-      ? ''
+      ? `\nBrowser coverage from the full run of ${
+          trend.browserSource ?? 'an unknown date'
+        }.`
       : '\n_No browser coverage from a full run on main was available._',
     '',
   ].join('\n');
@@ -130,6 +132,7 @@ const main = () => {
   const trend = {
     date: new Date().toISOString().slice(0, 10),
     sha: process.env.GITHUB_SHA,
+    browserSource: process.env.BROWSER_SOURCE,
     ...coverageTrend({
       jest: json(option('--jest')),
       browser: json(option('--browser')),

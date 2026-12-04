@@ -66,6 +66,8 @@ jobs:
           browser_run=$(latest_run browser-coverage "$now")
           if [ -n "$browser_run" ]; then
             gh run download "$browser_run" -R "$GITHUB_REPOSITORY" -n browser-coverage -D "$RUNNER_TEMP/browser"
+            # The trend names the run its browser figure comes from, which can be older than today.
+            echo "BROWSER_SOURCE=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$browser_run" --jq '"\(.created_at[:10]) (run \(.html_url))"')" >> "$GITHUB_ENV"
           fi
           # The newest trend at least six days old, so a missed day still compares a week.
           previous_run=$(latest_run ui-coverage-trend "$(date -u -d '6 days ago' +%FT%TZ)")
