@@ -13,54 +13,31 @@
 
 import { AdvancedSearchSuggestionField } from './advancedSearch.interface';
 
+// Database, Database Schema, Domains, Data Product, Tags and Tier left this
+// list: AdvancedSearch.<Field>.browser.test.tsx picks their values from the
+// suggestions the page fetched.
 export const ADVANCED_SEARCH_SUGGESTION_FIELDS: AdvancedSearchSuggestionField[] =
   [
-    {
-      label: 'Database',
-      searchIndex: 'database',
-      fieldName: 'displayName.keyword',
-    },
-    {
-      label: 'Database Schema',
-      searchIndex: 'databaseSchema',
-      fieldName: 'displayName.keyword',
-    },
     {
       label: 'API Collection',
       searchIndex: 'apiCollection',
       fieldName: 'displayName.keyword',
+      browserTest:
+        'src/test/browser/advanced-search/AdvancedSearch.ApiCollection.browser.test.tsx',
     },
     {
       label: 'Glossary',
       searchIndex: 'glossary',
       fieldName: 'displayName.keyword',
-    },
-    {
-      label: 'Domains',
-      searchIndex: 'domain',
-      fieldName: 'displayName.keyword',
-    },
-    {
-      label: 'Data Product',
-      searchIndex: 'dataProduct',
-      fieldName: 'displayName.keyword',
-    },
-    {
-      label: 'Tags',
-      searchIndex: 'tag,glossaryTerm',
-      fieldName: 'fullyQualifiedName',
-      q: 'name:* NOT classification.name:tier NOT classification.name:certification',
+      browserTest:
+        'src/test/browser/advanced-search/AdvancedSearch.Glossary.browser.test.tsx',
     },
     {
       label: 'Certification',
       searchIndex: 'tag',
       fieldName: 'fullyQualifiedName',
       q: 'name:* AND classification.name:certification',
-    },
-    {
-      label: 'Tier',
-      searchIndex: 'tag',
-      fieldName: 'fullyQualifiedName',
-      q: 'name:* AND classification.name:tier',
+      browserTest:
+        'src/test/browser/advanced-search/AdvancedSearch.Certification.browser.test.tsx',
     },
   ];

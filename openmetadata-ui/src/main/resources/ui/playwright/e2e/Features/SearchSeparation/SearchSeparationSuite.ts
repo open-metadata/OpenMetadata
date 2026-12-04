@@ -37,6 +37,7 @@ import {
   test,
 } from '@playwright/test';
 import { Operation } from 'fast-json-patch';
+import { migratedTo } from '../../../constant/migration';
 import { SidebarItem } from '../../../constant/sidebar';
 import { EntityClass } from '../../../support/entity/EntityClass';
 import { Glossary } from '../../../support/glossary/Glossary';
@@ -78,6 +79,11 @@ export interface FilterSeparationOptions {
   reindexEntityType: string;
   /** Factory called once per suite to construct a fresh entity instance. */
   entityFactory: () => FilterSeparationEntity;
+  /**
+   * Keep the live-indexing test untagged: one entity type still runs it end to
+   * end in the browser while the others rely on the Java IT.
+   */
+  keepLive?: boolean;
 }
 
 /**
@@ -88,7 +94,7 @@ export interface FilterSeparationOptions {
 export function registerFilterSeparationSuite(
   options: FilterSeparationOptions
 ): void {
-  const { suiteName, reindexEntityType, entityFactory } = options;
+  const { suiteName, reindexEntityType, entityFactory, keepLive } = options;
 
   test.describe
     .serial(`${suiteName} | live + reindex filter separation`, () => {
@@ -132,67 +138,78 @@ export function registerFilterSeparationSuite(
       await afterAction();
     });
 
-    test('live indexing produces searchable separation for all four facets', async ({
-      page,
-    }) => {
-      const { apiContext, afterAction } = await createAdminApiContext();
-      let serviceDisplayName: string | undefined;
-      try {
-        ({ serviceDisplayName } = await waitForLiveIndex(apiContext, entity));
-      } finally {
-        await afterAction();
-      }
-      await redirectToHomePage(page);
-      await assertAllFourFiltersWork(
-        page,
-        entity,
-        classificationTag,
-        glossaryTerm,
-        serviceDisplayName
-      );
-    });
-
-    test('SearchIndexApp recreate reindex preserves searchable separation', async ({
-      page,
-    }) => {
-      // POST /api/v1/search/reindexEntities requires admin scope. createAdminApiContext fetches
-      // a fresh admin JWT without opening a UI page; the test's `page` fixture handles the
-      // post-reindex Explore filter UI assertions.
-      const { apiContext, afterAction } = await createAdminApiContext();
-
-      const reindexRes = await apiContext.post(
-        '/api/v1/search/reindexEntities?recreate=true',
-        {
-          data: [
-            {
-              id: entity.entityResponseData.id,
-              type: reindexEntityType,
-              fullyQualifiedName: entity.entityResponseData.fullyQualifiedName,
-            },
-          ],
+    test(
+      'live indexing produces searchable separation for all four facets',
+      keepLive
+        ? {}
+        : migratedTo.javaIT(
+            'SearchFacetSeparationIT#liveIndexKeepsFacetsSeparate'
+          ),
+      async ({ page }) => {
+        const { apiContext, afterAction } = await createAdminApiContext();
+        let serviceDisplayName: string | undefined;
+        try {
+          ({ serviceDisplayName } = await waitForLiveIndex(apiContext, entity));
+        } finally {
+          await afterAction();
         }
-      );
-
-      expect(reindexRes.status()).toBeLessThan(400);
-
-      const { serviceDisplayName } =
-        await assertReindexedDocPreservesSeparation(
-          apiContext,
+        await redirectToHomePage(page);
+        await assertAllFourFiltersWork(
+          page,
           entity,
           classificationTag,
-          glossaryTerm
+          glossaryTerm,
+          serviceDisplayName
+        );
+      }
+    );
+
+    test(
+      'SearchIndexApp recreate reindex preserves searchable separation',
+      migratedTo.javaIT(
+        'SearchFacetSeparationIT#recreateReindexKeepsFacetsSeparate'
+      ),
+      async ({ page }) => {
+        // POST /api/v1/search/reindexEntities requires admin scope. createAdminApiContext fetches
+        // a fresh admin JWT without opening a UI page; the test's `page` fixture handles the
+        // post-reindex Explore filter UI assertions.
+        const { apiContext, afterAction } = await createAdminApiContext();
+
+        const reindexRes = await apiContext.post(
+          '/api/v1/search/reindexEntities?recreate=true',
+          {
+            data: [
+              {
+                id: entity.entityResponseData.id,
+                type: reindexEntityType,
+                fullyQualifiedName:
+                  entity.entityResponseData.fullyQualifiedName,
+              },
+            ],
+          }
         );
 
-      await afterAction();
-      await redirectToHomePage(page);
-      await assertAllFourFiltersWork(
-        page,
-        entity,
-        classificationTag,
-        glossaryTerm,
-        serviceDisplayName
-      );
-    });
+        expect(reindexRes.status()).toBeLessThan(400);
+
+        const { serviceDisplayName } =
+          await assertReindexedDocPreservesSeparation(
+            apiContext,
+            entity,
+            classificationTag,
+            glossaryTerm
+          );
+
+        await afterAction();
+        await redirectToHomePage(page);
+        await assertAllFourFiltersWork(
+          page,
+          entity,
+          classificationTag,
+          glossaryTerm,
+          serviceDisplayName
+        );
+      }
+    );
   });
 }
 

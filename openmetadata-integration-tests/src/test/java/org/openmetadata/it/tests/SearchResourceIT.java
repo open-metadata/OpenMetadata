@@ -18,10 +18,14 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -38,20 +42,27 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.CreateTopic;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.data.Topic;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.MessagingService;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Field;
 import org.openmetadata.schema.type.FieldDataType;
 import org.openmetadata.schema.type.MessageSchema;
 import org.openmetadata.schema.type.SchemaType;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
 
 /**
  * Integration tests for Search functionality using fluent API.
@@ -834,15 +845,196 @@ public class SearchResourceIT {
   }
 
   @Test
-  void testSearchExcludeDeletedEntities(TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
+  void testSearchExcludeDeletedEntities(TestNamespace ns) {
+    Table table = createTestTable(ns, "exclude_deleted");
+    SdkClients.adminClient().tables().delete(table.getId());
+    String id = table.getId().toString();
+    String filter = idsFilter(id);
 
-    String response =
-        client.search().query("*").index("table_search_index").deleted(false).execute();
+    awaitHitIds(filter, Map.of(DELETED_PARAM, "true"), ids -> ids.contains(id));
+    assertFalse(
+        hitIds(filter, Map.of(DELETED_PARAM, "false")).contains(id),
+        "deleted=false must leave the soft-deleted table out");
+  }
 
-    assertNotNull(response);
-    JsonNode root = OBJECT_MAPPER.readTree(response);
-    assertTrue(root.has("hits"), "Response should have hits");
+  /**
+   * Explore drops the {@code deleted} param when the advanced-search filter has its own deleted
+   * rule, so the clause alone decides. When a caller sends both, the server ANDs them: the param
+   * filters on top of the query filter rather than being overridden by it.
+   */
+  @Test
+  void deletedClauseInQueryFilterIsAndedWithDeletedParam(TestNamespace ns) {
+    Table table = createTestTable(ns, "deleted_clause");
+    SdkClients.adminClient().tables().delete(table.getId());
+    String id = table.getId().toString();
+    String deletedClause = deletedClauseFilter(id, true);
+    String liveClause = deletedClauseFilter(id, false);
+
+    awaitHitIds(deletedClause, Map.of(), ids -> ids.contains(id));
+    assertFalse(hitIds(liveClause, Map.of()).contains(id), "deleted:false clause, no param");
+    assertTrue(hitIds(deletedClause, Map.of(DELETED_PARAM, "true")).contains(id));
+    assertFalse(
+        hitIds(deletedClause, Map.of(DELETED_PARAM, "false")).contains(id),
+        "deleted:true clause AND deleted=false param matches nothing");
+    assertFalse(
+        hitIds(liveClause, Map.of(DELETED_PARAM, "true")).contains(id),
+        "deleted:false clause AND deleted=true param matches nothing");
+  }
+
+  /** Explore's Owners and Domains dropdowns list a deleted asset's values only with deleted=true. */
+  @Test
+  void aggregateHonorsDeletedFlag(TestNamespace ns) {
+    User owner = UserTestFactory.createUser(ns, "agg_owner");
+    Domain domain = createDomain(ns);
+    Table table = createOwnedTable(ns, owner, domain);
+    SdkClients.adminClient().tables().delete(table.getId());
+    String ownerKey = owner.getName().toLowerCase(Locale.ROOT);
+    String domainKey = domain.getDisplayName().toLowerCase(Locale.ROOT);
+
+    awaitBucket(OWNER_FIELD, ownerKey);
+    awaitBucket(DOMAIN_FIELD, domainKey);
+    assertFalse(bucketKeys(OWNER_FIELD, ownerKey, false).contains(ownerKey));
+    assertFalse(bucketKeys(DOMAIN_FIELD, domainKey, false).contains(domainKey));
+  }
+
+  /** A whole paragraph pasted into the search box is searched as text, not rejected. */
+  @Test
+  void longDescriptionQueryFindsTheTable(TestNamespace ns) {
+    initializeSharedDbEntities(ns);
+    String description = LONG_DESCRIPTION.formatted(ns.uniqueShortId()).repeat(2);
+    Table table =
+        SdkClients.adminClient()
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.prefix("long_description"))
+                    .withDescription(description)
+                    .withDatabaseSchema(sharedSchema.getFullyQualifiedName())
+                    .withColumns(
+                        List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT))));
+
+    awaitTableHits(
+        description, sharedSchemaFilter(), ids -> ids.contains(table.getId().toString()));
+  }
+
+  private static final String DELETED_PARAM = "deleted";
+  private static final String OWNER_FIELD = "ownerDisplayName";
+  private static final String DOMAIN_FIELD = "domains.displayName.keyword";
+  private static final Duration INDEX_WAIT = Duration.ofSeconds(90);
+  private static final String LONG_DESCRIPTION =
+      "The dimension table %s contains data about your customers. The customers table contains"
+          + " one row per customer. It includes historical metrics (such as the total amount"
+          + " that each customer has spent in your store) as well as forward-looking metrics"
+          + " (such as the predicted number of days between future orders and the expected"
+          + " order value in the next 30 days). This table also includes columns that segment"
+          + " customers into various categories (such as new, returning, promising, at risk,"
+          + " dormant, and loyal), which you can use to target marketing activities. ";
+
+  private static String idsFilter(String id) {
+    return "{\"query\":{\"ids\":{\"values\":[\"%s\"]}}}".formatted(id);
+  }
+
+  private static String deletedClauseFilter(String id, boolean deleted) {
+    return """
+        {"query":{"bool":{"must":[
+          {"bool":{"must":[{"term":{"deleted":%s}}]}},
+          {"ids":{"values":["%s"]}}]}}}
+        """
+        .formatted(deleted, id);
+  }
+
+  private static Set<String> hitIds(String queryFilter, Map<String, String> params) {
+    return searchIds("*", queryFilter, params);
+  }
+
+  private static Set<String> searchIds(
+      String query, String queryFilter, Map<String, String> params) {
+    RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("q", query)
+            .queryParam("index", "table_search_index")
+            .queryParam("query_filter", queryFilter)
+            .queryParams(params)
+            .build();
+    JsonNode response =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(HttpMethod.GET, "/v1/search/query", null, JsonNode.class, options);
+    Set<String> ids = new HashSet<>();
+    response.path("hits").path("hits").forEach(hit -> ids.add(hit.path("_id").asText()));
+    return ids;
+  }
+
+  private static void awaitHitIds(
+      String queryFilter, Map<String, String> params, Predicate<Set<String>> expected) {
+    Awaitility.await("search hits for " + queryFilter)
+        .atMost(INDEX_WAIT)
+        .pollInterval(Duration.ofMillis(500))
+        .until(() -> hitIds(queryFilter, params), expected);
+  }
+
+  private static void awaitTableHits(
+      String query, String queryFilter, Predicate<Set<String>> expected) {
+    Awaitility.await("search hits for a long query")
+        .atMost(INDEX_WAIT)
+        .pollInterval(Duration.ofMillis(500))
+        .until(() -> searchIds(query, queryFilter, Map.of()), expected);
+  }
+
+  private static Domain createDomain(TestNamespace ns) {
+    return ns.trackRoot(
+        Entity.DOMAIN,
+        SdkClients.adminClient()
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix("agg_domain"))
+                    .withDisplayName("aggdomain" + ns.uniqueShortId())
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                    .withDescription("Deleted-asset aggregation")));
+  }
+
+  private Table createOwnedTable(TestNamespace ns, User owner, Domain domain) {
+    initializeSharedDbEntities(ns);
+    return SdkClients.adminClient()
+        .tables()
+        .create(
+            new CreateTable()
+                .withName(ns.prefix("owned_deleted"))
+                .withDatabaseSchema(sharedSchema.getFullyQualifiedName())
+                .withOwners(
+                    List.of(new EntityReference().withId(owner.getId()).withType(Entity.USER)))
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT))));
+  }
+
+  private static void awaitBucket(String field, String key) {
+    Awaitility.await(field + " bucket " + key + " with deleted=true")
+        .atMost(INDEX_WAIT)
+        .pollInterval(Duration.ofMillis(500))
+        .until(() -> bucketKeys(field, key, true), keys -> keys.contains(key));
+  }
+
+  private static Set<String> bucketKeys(String field, String value, boolean deleted) {
+    RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("index", "dataAsset")
+            .queryParam("field", field)
+            .queryParam("value", ".*" + value + ".*")
+            .queryParam("q", "")
+            .queryParam(DELETED_PARAM, String.valueOf(deleted))
+            .build();
+    JsonNode aggregations =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(HttpMethod.GET, "/v1/search/aggregate", null, JsonNode.class, options)
+            .path("aggregations");
+    Set<String> keys = new HashSet<>();
+    aggregations.forEach(
+        aggregation ->
+            aggregation.path("buckets").forEach(bucket -> keys.add(bucket.path("key").asText())));
+    return keys;
   }
 
   // ===================================================================

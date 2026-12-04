@@ -19,6 +19,9 @@
  * query the page sends as `query_filter` and the applied-filter summary.
  * Which documents a query matches is the search server's concern.
  *
+ * A field with `suggestField` also checks the suggestion request a typed value
+ * sends (playwright/e2e/Features/AdvancedSearchSuggestions.spec.ts).
+ *
  * One `AdvancedSearch.<Field>.browser.test.tsx` per field calls
  * `describeAdvancedSearchField`, so Vitest runs the fields in parallel.
  */
@@ -33,7 +36,10 @@ import {
   modal,
   openAdvancedSearch,
   openExplore,
+  pickField,
+  pickOperator,
   pickSelect,
+  rule,
   serveExplore,
 } from './queryBuilder';
 
@@ -43,6 +49,12 @@ export interface SearchField {
   name: string;
   /** Conditions the field does not offer. */
   skipNull?: boolean;
+  /** The only conditions the field offers, when not every one in `CLAUSES`. */
+  operators?: string[];
+  /** Conditions whose clause differs from the shared one, or that only this field offers. */
+  clauses?: Record<string, (f: string, v: string) => Clause>;
+  /** The suggestion request a typed value sends: its index and field. */
+  suggestField?: { index: string; field: string };
 }
 
 type Clause = Record<string, unknown>;
@@ -72,6 +84,7 @@ const oneRule = (clause: Clause) => ({
 const PAIRS: [string, string][] = [
   ['==', '!='],
   ['Contains', 'Not contains'],
+  ['Contains', 'Not Contains'],
   ['Any in', 'Not in'],
 ];
 
@@ -80,6 +93,15 @@ const summary = () => page.getByTestId('advance-search-filter-container');
 export const describeAdvancedSearchField = (field: SearchField) => {
   const slug = field.id.toLowerCase().replace(/\W+/g, '-');
   const [first, second] = [`pw-${slug}-one`, `pw-${slug}-two`];
+  const clauses = { ...CLAUSES, ...field.clauses };
+  const offered = Object.keys(clauses).filter(
+    (operator) =>
+      (field.operators ?? Object.keys(CLAUSES)).includes(operator) &&
+      !(field.skipNull && operator.startsWith('Is '))
+  );
+  const pairs = PAIRS.filter((pair) =>
+    pair.every((operator) => offered.includes(operator))
+  );
 
   describe(`Advanced search on ${field.id}`, suiteTimeout(90_000), () => {
     let explore: Explore;
@@ -92,11 +114,7 @@ export const describeAdvancedSearchField = (field: SearchField) => {
     }, scaled(90_000));
 
     test('every condition sends its query and shows in the summary', async () => {
-      const conditions = Object.keys(CLAUSES).filter(
-        (operator) => !(field.skipNull && operator.startsWith('Is '))
-      );
-
-      for (const operator of conditions) {
+      for (const operator of offered) {
         const takesValue = !operator.startsWith('Is ');
         await openAdvancedSearch();
         await fillRule(0, {
@@ -106,7 +124,7 @@ export const describeAdvancedSearchField = (field: SearchField) => {
         });
 
         expect(await applyAdvancedSearch(explore)).toEqual(
-          oneRule(CLAUSES[operator](field.name, first))
+          oneRule(clauses[operator](field.name, first))
         );
         await expect.element(summary()).toHaveTextContent(field.name);
 
@@ -118,6 +136,34 @@ export const describeAdvancedSearchField = (field: SearchField) => {
       }
     });
 
+    test.runIf(field.suggestField)(
+      'a typed value asks for suggestions from its index and field',
+      async () => {
+        const { index, field: suggested } = field.suggestField ?? {};
+        await openAdvancedSearch();
+        await pickField(0, [field.id]);
+        await pickOperator(0, '==');
+        const input = rule(0)
+          .getByTestId('advanced-search-value')
+          .getByRole('combobox');
+        await userEvent.fill(input, first);
+
+        await expect
+          .poll(() =>
+            explore.aggregates.some(
+              (q) =>
+                q.get('index') === index &&
+                q.get('field') === suggested &&
+                q.get('value') === `.*${first}.*`
+            )
+          )
+          .toBe(true);
+        await expect
+          .element(page.getByCSS(`[role="option"][data-key="${first}"]`))
+          .toBeVisible();
+      }
+    );
+
     describe.each([
       { join: 'rule', conjunction: 'AND' },
       { join: 'rule', conjunction: 'OR' },
@@ -128,7 +174,7 @@ export const describeAdvancedSearchField = (field: SearchField) => {
       ({ join, conjunction }) => {
         const key = conjunction === 'AND' ? 'must' : 'should';
 
-        test.each(PAIRS)('%s and %s', async (positive, negative) => {
+        test.each(pairs)('%s and %s', async (positive, negative) => {
           await openAdvancedSearch();
           await fillRule(0, {
             field: field.id,
@@ -162,9 +208,9 @@ export const describeAdvancedSearchField = (field: SearchField) => {
                   modal().getByTestId('advanced-search-conjunction-or')
                 ));
           }
-          const clauses = [
-            CLAUSES[positive](field.name, first),
-            CLAUSES[negative](field.name, second),
+          const sent = [
+            clauses[positive](field.name, first),
+            clauses[negative](field.name, second),
           ];
 
           expect(await applyAdvancedSearch(explore)).toEqual(
@@ -172,13 +218,13 @@ export const describeAdvancedSearchField = (field: SearchField) => {
               ? {
                   query: {
                     bool: {
-                      [key]: clauses.map((clause) => ({
+                      [key]: sent.map((clause) => ({
                         bool: { must: [clause] },
                       })),
                     },
                   },
                 }
-              : { query: { bool: { must: [{ bool: { [key]: clauses } }] } } }
+              : { query: { bool: { must: [{ bool: { [key]: sent } }] } } }
           );
           await expect.element(summary()).toHaveTextContent(conjunction);
 
