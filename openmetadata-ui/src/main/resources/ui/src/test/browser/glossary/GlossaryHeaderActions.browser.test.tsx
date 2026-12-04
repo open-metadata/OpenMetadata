@@ -223,6 +223,10 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
         await fetch(`/api/v1/glossaryTerms/name/${parentFqn}`)
       ).json()) as GlossaryTerm;
       const moves: unknown[] = [];
+      let movedId: string | undefined;
+      let movedTo: { id: string; type: string } | undefined;
+      let moved: GlossaryTerm | undefined;
+      const fqn = `${GLOSSARY.fullyQualifiedName}.PW_Header_Term`;
       worker.use(
         // The picker's term search: matching terms nested under their glossary.
         http.get('/api/v1/search/query', ({ request }) => {
@@ -235,16 +239,51 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
             { ...GLOSSARY, children: [{ ...parent, children: [] }] },
           ]);
         }),
-        http.put('/api/v1/glossaryTerms/:id/moveAsync', async ({ request }) => {
-          moves.push(await request.json());
+        http.put(
+          '/api/v1/glossaryTerms/:id/moveAsync',
+          async ({ params, request }) => {
+            const body = (await request.json()) as {
+              parent: { id: string; type: string };
+            };
+            moves.push(body);
+            movedId = String(params.id);
+            movedTo = body.parent;
 
-          return HttpResponse.json({
-            jobId: 'move-job-1',
-            message: 'Move operation initiated',
-          });
-        })
+            return HttpResponse.json({
+              jobId: 'move-job-1',
+              message: 'Move operation initiated',
+            });
+          }
+        ),
+        // The move's outcome, as the dialog reads it when no socket event
+        // arrives (ADR:2026-12-01-a-glossary-move-dialog-polls-when-its-socket-event-is-lost):
+        // the term under its new parent, at its new FQN, which the dialog
+        // then opens.
+        http.get('/api/v1/glossaryTerms/:id', async ({ params }) => {
+          if (params.id !== movedId || !movedTo) {
+            return undefined;
+          }
+          const term = (await (
+            await fetch(`/api/v1/glossaryTerms/name/${fqn}`)
+          ).json()) as GlossaryTerm;
+          const toTerm = movedTo.type === 'glossaryTerm';
+          moved = {
+            ...term,
+            fullyQualifiedName: `${
+              toTerm ? parentFqn : OTHER.fullyQualifiedName
+            }.${term.name}`,
+            parent: toTerm ? movedTo : undefined,
+            glossary: toTerm ? term.glossary : movedTo,
+          };
+
+          return HttpResponse.json(moved);
+        }),
+        http.get('/api/v1/glossaryTerms/name/:fqn', ({ params }) =>
+          moved && params.fqn === moved.fullyQualifiedName
+            ? HttpResponse.json(moved)
+            : undefined
+        )
       );
-      const fqn = `${GLOSSARY.fullyQualifiedName}.PW_Header_Term`;
       await renderApp(`/glossary/${fqn}`);
 
       await expect
