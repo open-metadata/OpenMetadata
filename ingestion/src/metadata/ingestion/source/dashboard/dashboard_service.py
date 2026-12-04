@@ -504,6 +504,10 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
         # Flush the sink buffer so the dashboard and its charts are persisted before
         # they are read back.
         yield Either(right=Barrier(reason="dashboard_chart_lineage_flush"))  # pyright: ignore[reportCallIssue]
+        yield from self._dashboard_chart_lineage(dashboard_name)
+
+    def _dashboard_chart_lineage(self, dashboard_name: str) -> Iterable[Either[OMetaLineageRequest]]:
+        """The Dashboard -> Chart edges of one dashboard, whose charts the sink has persisted."""
         try:
             dashboard_fqn = fqn.build(
                 self.metadata,
