@@ -89,6 +89,7 @@ import org.openmetadata.schema.type.DescriptionUpdatePayload;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskCategory;
@@ -4667,6 +4668,145 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     Table refreshed = client.tables().get(tableId.toString(), "tags");
     return refreshed.getTags() != null
         && refreshed.getTags().stream().anyMatch(t -> tagFqn.equals(t.getTagFQN()));
+  }
+
+  @Test
+  void patch_synonymsReferencesRelatedTerms_recordedInVersionChangeDescription(TestNamespace ns) {
+    Glossary glossary = getOrCreateGlossary(ns);
+    GlossaryTerm related =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("version_diff_related"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Term the other relates to"));
+    GlossaryTerm term =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("version_diff_term"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Term whose version records the additions"));
+
+    term.setSynonyms(List.of("s1"));
+    term.setReferences(
+        List.of(
+            new TermReference()
+                .withName("reference1")
+                .withEndpoint(URI.create("https://example.com"))));
+    term.setRelatedTerms(
+        List.of(
+            new TermRelation()
+                .withTerm(related.getEntityReference())
+                .withRelationType("relatedTo")));
+    GlossaryTerm patched = patchEntity(term.getId().toString(), term);
+    GlossaryTerm version = getVersion(term.getId(), patched.getVersion());
+
+    assertEquals(term.getVersion(), version.getChangeDescription().getPreviousVersion());
+    Map<String, String> added =
+        version.getChangeDescription().getFieldsAdded().stream()
+            .collect(
+                java.util.stream.Collectors.toMap(
+                    FieldChange::getName, f -> String.valueOf(f.getNewValue()), (a, b) -> a + b));
+    assertTrue(added.get("synonyms").contains("s1"), added.toString());
+    assertTrue(added.get("references").contains("reference1"), added.toString());
+    assertTrue(added.get("relatedTerms").contains(related.getId().toString()), added.toString());
+  }
+
+  @Test
+  void patch_mutuallyExclusive_afterCreation_isIgnored(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = getOrCreateGlossary(ns);
+    GlossaryTerm parent =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("me_toggle_parent"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withMutuallyExclusive(false)
+                .withDescription("Term whose flag a PATCH after its children exist cannot change"));
+    for (String child : List.of("me_toggle_child1", "me_toggle_child2")) {
+      createEntity(
+          new CreateGlossaryTerm()
+              .withName(ns.prefix(child))
+              .withGlossary(glossary.getFullyQualifiedName())
+              .withParent(parent.getFullyQualifiedName())
+              .withDescription("Child"));
+    }
+
+    parent.setMutuallyExclusive(true);
+    GlossaryTerm patched = patchEntity(parent.getId().toString(), parent);
+
+    assertFalse(patched.getMutuallyExclusive());
+    assertFalse(
+        client.glossaryTerms().getByName(parent.getFullyQualifiedName()).getMutuallyExclusive());
+  }
+
+  @Test
+  void hardDeletingTerm_removesItsTagFromAssets(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = getOrCreateGlossary(ns);
+    GlossaryTerm term =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("deleted_tag_term"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Term whose delete must untag its assets"));
+    Table table = createTableTaggedWithTerm(ns, term, "deleted_term_asset");
+
+    hardDeleteEntity(term.getId().toString());
+
+    assertFalse(tableHasTag(client, table.getId(), term.getFullyQualifiedName()));
+  }
+
+  @Test
+  void hardDeletingParentTerm_removesParentAndChildTagsFromAssets(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = getOrCreateGlossary(ns);
+    GlossaryTerm parent =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("deleted_tag_parent"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Parent whose delete must untag its and its child's assets"));
+    GlossaryTerm child =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("deleted_tag_child"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withParent(parent.getFullyQualifiedName())
+                .withDescription("Child deleted with its parent"));
+    Table parentAsset = createTableTaggedWithTerm(ns, parent, "deleted_parent_asset");
+    Table childAsset = createTableTaggedWithTerm(ns, child, "deleted_child_asset");
+
+    client
+        .glossaryTerms()
+        .delete(parent.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    assertFalse(tableHasTag(client, parentAsset.getId(), parent.getFullyQualifiedName()));
+    assertFalse(tableHasTag(client, childAsset.getId(), child.getFullyQualifiedName()));
+  }
+
+  @Test
+  void hardDeletingGlossary_removesItsTermTagsFromAssets(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary =
+        client
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.shortPrefix("deleted_tag_glossary"))
+                    .withDescription("Glossary whose delete must untag its terms' assets"));
+    GlossaryTerm term =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("deleted_glossary_term"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Term deleted with its glossary"));
+    Table table = createTableTaggedWithTerm(ns, term, "deleted_glossary_asset");
+
+    client
+        .glossaries()
+        .delete(glossary.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    assertFalse(tableHasTag(client, table.getId(), term.getFullyQualifiedName()));
   }
 
   // ===================================================================
