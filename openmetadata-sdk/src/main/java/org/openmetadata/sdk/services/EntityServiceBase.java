@@ -358,7 +358,8 @@ public abstract class EntityServiceBase<T> {
         }
       }
       return saved;
-    } catch (Exception e) {
+    } catch (IllegalArgumentException e) {
+      // Only the local JSON conversion is wrapped; a server error keeps its type and status.
       throw new OpenMetadataException("Failed to update entity: " + e.getMessage(), e);
     }
   }

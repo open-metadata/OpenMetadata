@@ -3,7 +3,6 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -86,7 +85,6 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
-import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -1071,13 +1069,10 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     forged.setDataProducts(List.of(product.getEntityReference()));
 
     // The rule must judge the asset's domain by its stored FQN, not the one in the request.
-    // The SDK wraps a patch failure, so the server's 400 is on the cause.
-    OpenMetadataException wrapped =
-        assertThrows(
-            OpenMetadataException.class,
-            () -> SdkClients.adminClient().tables().update(forged.getId().toString(), forged));
     InvalidRequestException rejected =
-        assertInstanceOf(InvalidRequestException.class, wrapped.getCause());
+        assertThrows(
+            InvalidRequestException.class,
+            () -> SdkClients.adminClient().tables().update(forged.getId().toString(), forged));
     assertTrue(
         rejected.getMessage().contains("Data Product Domain Validation"), rejected.getMessage());
     assertFalse(

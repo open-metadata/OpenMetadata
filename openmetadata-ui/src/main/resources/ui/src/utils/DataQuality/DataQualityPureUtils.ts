@@ -69,6 +69,7 @@ import type {
 } from '../../rest/testAPI';
 import { formatDate } from '../date-time/DateTimeUtils';
 import { CUSTOM_DATE_RANGE_KEY } from '../DatePickerMenuUtils';
+import { getDomainSubtreeClauses } from '../DomainFilterUtils';
 import EntityLink from '../EntityLink';
 import { getColumnNameFromEntityLink } from '../EntityPureUtils';
 import { getEntityFQN } from '../FeedUtilsPure';
@@ -564,10 +565,10 @@ export const getNotCoveredTablesQueryFilter = (
           },
         },
         ...buildDataQualityTableFilters(filters),
-        // The chart scopes counts by domain through the API's domain param,
-        // so the domain has to travel as an explicit clause here.
+        // The chart scopes counts by domain (and its sub-domains) through the
+        // API's domain param, so the domain has to travel as an explicit clause here.
         ...(filters?.domainFqn
-          ? [{ term: { 'domains.fullyQualifiedName': filters.domainFqn } }]
+          ? [{ bool: { should: getDomainSubtreeClauses(filters.domainFqn) } }]
           : []),
       ],
       must_not: [{ exists: { field: 'testSuite.id' } }],
