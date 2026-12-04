@@ -75,6 +75,16 @@ const placeholder = () => page.getByTestId('permission-error-placeholder');
 const deniedMessage = (permission: string) =>
   `You don't have necessary permissions. Please check with the admin to get the ${permission} permission.`;
 
+/**
+ * What an open tab shows once it has loaded: the served query's card, or the
+ * empty sample data. A loaded Queries tab with no query shows a Create Query
+ * placeholder, so the allowed check waits for the content, not for silence.
+ */
+const OPEN_TAB_CONTENT: Record<string, string> = {
+  sample_data: 'no-data-placeholder',
+  table_queries: 'query-btn',
+};
+
 /** Opens `tab` and checks its content is closed with `permission`'s message, or open. */
 const expectTab = async (tab: string, denied: boolean, permission: string) => {
   await userEvent.click(page.getByTestId(tab));
@@ -84,9 +94,7 @@ const expectTab = async (tab: string, denied: boolean, permission: string) => {
       .element(placeholder())
       .toHaveTextContent(deniedMessage(permission));
   } else {
-    await expect
-      .element(page.getByRole('tab').filter({ has: page.getByTestId(tab) }))
-      .toHaveAttribute('aria-selected', 'true');
+    await expect.element(page.getByTestId(OPEN_TAB_CONTENT[tab])).toBeVisible();
     await expect.element(placeholder()).not.toBeInTheDocument();
   }
 };
@@ -258,6 +266,7 @@ describe('Entity view permissions', suiteTimeout(90_000), () => {
         serveSampleData('tables');
         serveProfiler();
         await mountEntityPage(withUsage(entityConfig('Table')), persona);
+        serveQueryAndTestCase();
 
         await expectTab('table_queries', denied, 'View Queries');
         await expectTab('sample_data', denied, 'View Sample Data');
@@ -406,7 +415,7 @@ describe('Entity view permissions', suiteTimeout(90_000), () => {
     );
 
     test(
-      'ViewSampleData and ViewQueries open those tabs; ViewTests opens Data Quality',
+      'ViewSampleData and ViewQueries open those tabs, Data Quality stays closed',
       async () => {
         serveSampleData('tables');
         serveProfiler();
@@ -414,6 +423,7 @@ describe('Entity view permissions', suiteTimeout(90_000), () => {
           entityConfig('Table'),
           viewBasicPlus(SAMPLE_AND_QUERIES)
         );
+        serveQueryAndTestCase();
 
         await expectTab('sample_data', false, 'View Sample Data');
         await expectTab('table_queries', false, 'View Queries');
