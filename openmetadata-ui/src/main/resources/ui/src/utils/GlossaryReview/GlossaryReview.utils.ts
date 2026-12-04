@@ -139,6 +139,15 @@ export const getRequestAuthor = (approvalTask?: Task, updatedBy?: string) =>
   approvalTask?.createdBy?.name ??
   updatedBy;
 
+/** Up to two initials, one per word: "Karthick Sharan" → "KS". */
+export const getNameInitials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word.charAt(0).toUpperCase())
+    .join('');
+
 export const getProposalAuthor = (proposal: GlossaryProposal) =>
   getRequestAuthor(proposal.approvalTask, proposal.term.updatedBy);
 

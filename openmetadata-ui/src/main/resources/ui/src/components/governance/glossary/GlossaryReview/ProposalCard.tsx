@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import {
-  Avatar,
   Box,
   Button,
   ProgressBarBase,
@@ -38,7 +37,7 @@ import {
   getProposalAuthor,
 } from '../../../../utils/GlossaryReview/GlossaryReview.utils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
-import AgentBadge from '../../../common/AgentBadge/AgentBadge';
+import ProposerChip from './ProposerChip';
 
 /** Heads a proposed term's own page, which already shows its name and definition. */
 export interface ProposalCardProps {
@@ -48,30 +47,16 @@ export interface ProposalCardProps {
 }
 
 const ProposedBy = ({ proposal }: { proposal: GlossaryProposal }) => {
-  const { t } = useTranslation();
-  const author = getProposalAuthor(proposal) ?? '';
-
   return (
     <Box align="center" gap={2} wrap="wrap">
-      {proposal.source === 'ai' ? (
-        <AgentBadge
-          name={proposal.derivation?.evidence?.agent ?? t('label.ai-agent')}
-        />
-      ) : (
-        <Box align="center" className="tw:min-w-0" gap={2}>
-          <Avatar
-            alt={author}
-            initials={author.charAt(0).toUpperCase()}
-            size="xs"
-          />
-          <Typography
-            className="tw:min-w-0 tw:wrap-anywhere"
-            size="text-xs"
-            weight="semibold">
-            {author}
-          </Typography>
-        </Box>
-      )}
+      <ProposerChip
+        name={
+          proposal.source === 'ai'
+            ? proposal.derivation?.evidence?.agent
+            : getProposalAuthor(proposal)
+        }
+        source={proposal.source}
+      />
       <span className="tw:text-xs tw:whitespace-nowrap tw:text-tertiary">
         {getShortRelativeTime(proposal.term.updatedAt)}
       </span>

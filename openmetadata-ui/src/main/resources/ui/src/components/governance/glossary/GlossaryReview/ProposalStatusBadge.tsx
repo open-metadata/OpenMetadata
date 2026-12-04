@@ -10,13 +10,17 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
+import {
+  BadgeWithDot,
+  Box,
+  Typography,
+} from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { MemoryDerivation } from '../../../../generated/entity/context/memoryDerivation';
 import { getShortRelativeTime } from '../../../../utils/date-time/DateTimeUtils';
 import { ProposalSource } from '../../../../utils/GlossaryReview/GlossaryReview.types';
 import { getConfidencePercent } from '../../../../utils/GlossaryReview/GlossaryReview.utils';
+import ProposerChip from './ProposerChip';
 
 export interface ProposalStatusBadgeProps {
   source: ProposalSource;
@@ -26,7 +30,7 @@ export interface ProposalStatusBadgeProps {
   derivation?: MemoryDerivation;
 }
 
-/** The status of a term awaiting review: who proposed it, and how sure an agent was. */
+/** The status of a term awaiting review: who proposed it, when, and how sure an agent was. */
 const ProposalStatusBadge = ({
   source,
   author,
@@ -36,33 +40,36 @@ const ProposalStatusBadge = ({
   const { t } = useTranslation();
   const isAi = source === 'ai';
   const confidence = getConfidencePercent(derivation);
+  // ponytail: confidence stays inline after the time until design settles its place (#39749).
   const note = [
+    getShortRelativeTime(updatedAt),
     confidence === undefined
       ? undefined
       : t('label.percent-confidence', { percent: confidence }),
-    getShortRelativeTime(updatedAt),
   ]
     .filter(Boolean)
     .join(' · ');
 
   return (
-    <Box
-      align="start"
-      data-testid="proposal-status-badge"
-      direction="col"
-      gap={1}>
-      <span
-        className={classNames(
-          'tw:inline-flex tw:items-center tw:rounded-md tw:border tw:border-dashed tw:px-2 tw:py-0.5 tw:text-xs tw:font-medium',
-          isAi
-            ? 'tw:border-utility-purple-300 tw:bg-utility-purple-50 tw:text-utility-purple-700'
-            : 'tw:border-utility-warning-300 tw:bg-utility-warning-50 tw:text-utility-warning-700'
-        )}>
-        {isAi
-          ? t('label.proposed-by-ai')
-          : t('label.proposed-by-name', { name: author })}
-      </span>
-      {note && <span className="tw:text-xs tw:text-tertiary">{note}</span>}
+    <Box align="center" data-testid="proposal-status-badge" gap={2}>
+      <BadgeWithDot color="warning" size="sm" type="color">
+        {t('label.proposed')}
+      </BadgeWithDot>
+      <Typography color="secondary" size="text-xs">
+        {t('label.by-lowercase')}
+      </Typography>
+      <ProposerChip
+        name={isAi ? derivation?.evidence?.agent : author}
+        source={source}
+      />
+      {note && (
+        <Typography
+          className="tw:whitespace-nowrap"
+          color="secondary"
+          size="text-xs">
+          {note}
+        </Typography>
+      )}
     </Box>
   );
 };
