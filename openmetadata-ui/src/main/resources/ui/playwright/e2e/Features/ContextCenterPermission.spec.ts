@@ -192,8 +192,7 @@ test.describe('Context Center Permissions', () => {
       browser
     );
 
-    // An article with no owner lets anyone set one (OrganizationPolicy-NoOwner-Rule),
-    // so own it to check that a user without EditOwners cannot change its owners.
+    // Own the article to check that a user without EditOwners cannot change its owners.
     const admin = await getLoggedInUser(apiContext);
     articleEntity = new KnowledgeCenterClass(
       {
