@@ -22,9 +22,9 @@ from metadata.generated.schema.entity.data.dashboard import Dashboard
 from .conftest import DASHBOARD_SERVICE  # noqa: TID252
 
 SALES_CHART_EDGES = [
-    ("Customers", "DashboardLineage"),
-    ("Orders", "DashboardLineage"),
-    ("Revenue", "DashboardLineage"),
+    ("Customers", "DashboardChartLineage"),
+    ("Orders", "DashboardChartLineage"),
+    ("Revenue", "DashboardChartLineage"),
 ]
 
 
@@ -44,13 +44,13 @@ def _chart_edges(metadata, workbook_id: str) -> list[tuple[str, str]]:
 
 class TestTableauDashboardChartLineage:
     """Every chart created under a dashboard gets one Dashboard -> Chart edge, drawn by
-    the shared dashboard topology."""
+    the server from the charts it holds under the dashboard."""
 
     def test_each_chart_gets_one_edge_from_its_dashboard(self, metadata, first_run):
         assert _chart_edges(metadata, "wb-sales") == SALES_CHART_EDGES
 
     def test_a_dashboard_only_links_its_own_charts(self, metadata, first_run):
-        assert _chart_edges(metadata, "wb-ops") == [("Incidents", "DashboardLineage")]
+        assert _chart_edges(metadata, "wb-ops") == [("Incidents", "DashboardChartLineage")]
 
     def test_a_filtered_chart_gets_no_entity_and_no_edge(self, metadata, first_run):
         assert {"Draft Revenue": "Chart Pattern not allowed"} in first_run.source.status.filtered
@@ -71,4 +71,4 @@ class TestTableauDashboardChartLineage:
         ingest(override_lineage=True)
 
         assert _chart_edges(metadata, "wb-sales") == SALES_CHART_EDGES
-        assert _chart_edges(metadata, "wb-ops") == [("Incidents", "DashboardLineage")]
+        assert _chart_edges(metadata, "wb-ops") == [("Incidents", "DashboardChartLineage")]
