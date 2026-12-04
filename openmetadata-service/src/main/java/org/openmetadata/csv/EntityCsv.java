@@ -255,6 +255,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     if (records == null) {
       return importResult; // Error during parsing
     }
+    records = padFilesWithoutTrailingColumns(records);
 
     // First record is CSV header - Validate headers
     if (!validateHeaders(records.get(recordIndex++))) {
@@ -310,6 +311,46 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     setFinalStatus();
     importResult.withImportResultsCsv(writer.toString());
     return importResult;
+  }
+
+  /**
+   * How many of the last columns a file written before they existed may leave out, header and
+   * rows alike. Such a file is read as if it carried them empty.
+   */
+  protected int optionalTrailingColumns() {
+    return 0;
+  }
+
+  private List<CSVRecord> padFilesWithoutTrailingColumns(List<CSVRecord> records)
+      throws IOException {
+    int missing = records.isEmpty() ? 0 : missingTrailingColumns(records.getFirst());
+    return missing == 0 ? records : padRows(records, missing);
+  }
+
+  private int missingTrailingColumns(CSVRecord header) {
+    int missing = 0;
+    for (int count = 1; count <= optionalTrailingColumns(); count++) {
+      if (header.toList().equals(expectedHeaders.subList(0, expectedHeaders.size() - count))) {
+        missing = count;
+      }
+    }
+    return missing;
+  }
+
+  private List<CSVRecord> padRows(List<CSVRecord> records, int missing) throws IOException {
+    int shortWidth = expectedHeaders.size() - missing;
+    StringWriter padded = new StringWriter();
+    try (CSVPrinter printer = new CSVPrinter(padded, CSVFormat.DEFAULT)) {
+      printer.printRecord(expectedHeaders);
+      for (CSVRecord csvRecord : records.subList(1, records.size())) {
+        List<String> row = new ArrayList<>(csvRecord.toList());
+        if (row.size() == shortWidth) {
+          row.addAll(Collections.nCopies(missing, ""));
+        }
+        printer.printRecord(row);
+      }
+    }
+    return CSVFormat.DEFAULT.parse(new StringReader(padded.toString())).getRecords();
   }
 
   /** Implement this method to a CSV record and turn it into an entity */

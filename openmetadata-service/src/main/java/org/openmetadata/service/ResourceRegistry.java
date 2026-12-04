@@ -28,6 +28,8 @@ public class ResourceRegistry {
       ENTITY_FIELD_TO_VIEW_OPERATION_MAP = new ConcurrentHashMap<>();
   protected static final Map<String, Map<String, MetadataOperation>>
       ENTITY_FIELD_TO_EDIT_OPERATION_MAP = new ConcurrentHashMap<>();
+  private static final Map<String, Set<String>> ENTITY_FIELDS_AUTHORIZED_BY_CHANGE =
+      new ConcurrentHashMap<>();
 
   // Operations common to all the entities
   protected static final List<MetadataOperation> COMMON_OPERATIONS =
@@ -182,6 +184,23 @@ public class ResourceRegistry {
     ENTITY_FIELD_TO_EDIT_OPERATION_MAP
         .computeIfAbsent(entityType, k -> new ConcurrentHashMap<>())
         .put(field, operation);
+  }
+
+  /**
+   * Registers a field of an entity type whose edits are authorized by what they change, not by the
+   * field they name: one location of it can need different operations, so the type's repository
+   * derives them from the stored and the patched entity when the patch is applied.
+   */
+  public static void authorizeFieldByChange(String entityType, String field) {
+    ENTITY_FIELDS_AUTHORIZED_BY_CHANGE
+        .computeIfAbsent(entityType, k -> ConcurrentHashMap.newKeySet())
+        .add(field);
+  }
+
+  public static Set<String> fieldsAuthorizedByChange(String entityType) {
+    Set<String> fields =
+        entityType == null ? null : ENTITY_FIELDS_AUTHORIZED_BY_CHANGE.get(entityType);
+    return fields == null ? Set.of() : Collections.unmodifiableSet(fields);
   }
 
   /** Given an edit operation get the corresponding entity field */

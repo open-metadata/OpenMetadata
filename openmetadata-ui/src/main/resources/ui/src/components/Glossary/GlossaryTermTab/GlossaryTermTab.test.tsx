@@ -207,6 +207,12 @@ jest.mock('../../../utils/TableColumn.util', () => ({
   descriptionTableObject: jest.fn().mockImplementation(() => []),
 }));
 
+jest.mock(
+  '../../governance/glossary/GlossaryTermProperties/GlossaryTermPropertyCounts',
+  () =>
+    jest.fn().mockImplementation(() => <span data-testid="property-counts" />)
+);
+
 const mockUseGlossaryStore = {
   activeGlossary: mockedGlossaryTerms[0],
   glossaryChildTerms: [] as ModifiedGlossaryTerm[],
@@ -1506,6 +1512,36 @@ describe('Test GlossaryTermTab component', () => {
       mockUseGlossaryStore.glossaryChildTerms = mockedGlossaryTerms;
     });
 
+    it('should not render the properties column when no term has properties', async () => {
+      mockUseGlossaryStore.glossaryChildTerms = mockedGlossaryTerms.map(
+        (term) => ({ ...term, effectiveProperties: [] })
+      );
+
+      render(<GlossaryTermTab isGlossary={false} />, {
+        wrapper: MemoryRouter,
+      });
+
+      expect(await screen.findByTestId('glossary-row-0')).toBeInTheDocument();
+      expect(screen.queryByTestId('property-counts')).not.toBeInTheDocument();
+    });
+
+    it('should render the properties column when a term has properties', async () => {
+      mockUseGlossaryStore.glossaryChildTerms = mockedGlossaryTerms.map(
+        (term) => ({
+          ...term,
+          effectiveProperties: [{ property: { name: 'steward' }, values: [] }],
+        })
+      ) as unknown as ModifiedGlossaryTerm[];
+
+      render(<GlossaryTermTab isGlossary={false} />, {
+        wrapper: MemoryRouter,
+      });
+
+      expect(
+        (await screen.findAllByTestId('property-counts')).length
+      ).toBeGreaterThan(0);
+    });
+
     it('should render synonyms column correctly', async () => {
       const termWithSynonyms = [
         {
@@ -1838,7 +1874,7 @@ describe('Test GlossaryTermTab component', () => {
           expect.objectContaining({
             q: 'acme',
             fields:
-              'relatedTerms,reviewers,owners,tags,usageCount,domains,extension,childrenCount',
+              'relatedTerms,reviewers,owners,tags,usageCount,domains,extension,childrenCount,effectiveProperties',
           })
         );
         expect(screen.getByTestId('ACME:Platform data')).toBeInTheDocument();

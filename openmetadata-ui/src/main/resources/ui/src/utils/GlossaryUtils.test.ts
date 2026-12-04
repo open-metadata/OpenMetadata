@@ -482,6 +482,7 @@ describe('Glossary Utils - glossaryTermTableColumnsWidth', () => {
       descriptionMin: 420,
       name: 250,
       owners: 220,
+      properties: 160,
       reviewers: 200,
       status: 432,
       synonyms: 200,

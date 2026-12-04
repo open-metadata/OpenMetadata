@@ -16,8 +16,11 @@ package org.openmetadata.service.util;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.introspect.BeanPropertyDefinition;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import jakarta.json.Json;
+import jakarta.json.JsonArrayBuilder;
 import jakarta.json.JsonObject;
 import jakarta.json.JsonPatch;
 import jakarta.json.JsonString;
@@ -28,6 +31,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
@@ -42,7 +46,9 @@ import org.openmetadata.service.security.policyevaluator.ResourceContextInterfac
  * Decides which operations a JSON Patch needs. Every location an operation touches counts: its
  * {@code path} and, for {@code copy} and {@code move}, its {@code from}. A field name selects a
  * narrower operation than EditAll only where it is a declared field of the entity's type, not a key
- * of a map or of an untyped object. ADR:2026-11-03-a-patch-is-authorized-at-every-location-it-touches
+ * of a map or of an untyped object. A field registered with {@link
+ * ResourceRegistry#authorizeFieldByChange} has no operation here: its repository authorizes what the
+ * patch changes in it. ADR:2026-11-03-a-patch-is-authorized-at-every-location-it-touches
  */
 @Slf4j
 public class JsonPatchUtils {
@@ -50,10 +56,21 @@ public class JsonPatchUtils {
   private static final String PATH_MEMBER = "path";
   private static final String OP_MEMBER = "op";
   private static final String TEST_OPERATION = "test";
+  private static final String MOVE_OPERATION = "move";
+  private static final String REMOVE_OPERATION = "remove";
   private static final String ROOT_POINTER = "/";
   private static final String TAGS_FIELD = "tags";
   private static final String EXTENSION_POINTER = ROOT_POINTER + Entity.FIELD_EXTENSION;
+  private static final Set<String> CHANGE_DESCRIPTIONS =
+      Set.of("changeDescription", "incrementalChangeDescription");
   private static final int MAX_INTROSPECTED_TYPES = 1000;
+  private static final Set<MetadataOperation> LABEL_OPERATIONS =
+      Set.of(
+          MetadataOperation.EDIT_ALL,
+          MetadataOperation.EDIT_TAGS,
+          MetadataOperation.EDIT_TIER,
+          MetadataOperation.EDIT_CERTIFICATION,
+          MetadataOperation.EDIT_GLOSSARY_TERMS);
 
   // JSON field name -> declared type, per bean class; entity types and their nested types only.
   private static final Cache<Class<?>, Map<String, JavaType>> BEAN_FIELDS =
@@ -68,17 +85,16 @@ public class JsonPatchUtils {
     String resourceType = resourceContextInterface.getResource();
     Class<?> entityClass =
         originalEntity != null ? originalEntity.getClass() : entityClass(resourceType);
+    Set<String> authorizedByChange = ResourceRegistry.fieldsAuthorizedByChange(resourceType);
     boolean tagsAffected = false;
 
-    for (JsonValue jsonValue : jsonPatch.toJsonArray()) {
-      for (String location : touchedLocations(jsonValue)) {
-        MetadataOperation metadataOperation =
-            getMetadataOperation(location, resourceType, entityClass);
-        if (metadataOperation.equals(MetadataOperation.EDIT_TAGS)) {
-          tagsAffected = true;
-        } else {
-          uniqueOperations.add(metadataOperation);
-        }
+    for (String location : locationsWithAnOperation(jsonPatch, authorizedByChange)) {
+      MetadataOperation metadataOperation =
+          getMetadataOperation(location, resourceType, entityClass);
+      if (metadataOperation.equals(MetadataOperation.EDIT_TAGS)) {
+        tagsAffected = true;
+      } else {
+        uniqueOperations.add(metadataOperation);
       }
     }
     if (uniqueOperations.contains(MetadataOperation.EDIT_ALL)) {
@@ -98,7 +114,8 @@ public class JsonPatchUtils {
       // Without the entity there is no way to tell which labels change.
       uniqueOperations.addAll(Set.of(MetadataOperation.EDIT_ALL, MetadataOperation.EDIT_TAGS));
     } else if (tagsAffected) {
-      Set<MetadataOperation> tagOperations = tagOperations(originalEntity, jsonPatch);
+      Set<MetadataOperation> tagOperations =
+          tagOperations(originalEntity, jsonPatch, authorizedByChange);
       // A patch that touches tags without changing a label still writes the entity.
       uniqueOperations.addAll(
           tagOperations.isEmpty() ? Set.of(MetadataOperation.EDIT_TAGS) : tagOperations);
@@ -198,6 +215,96 @@ public class JsonPatchUtils {
               String path = object.getString(PATH_MEMBER, null);
               return path == null || path.isEmpty() || ROOT_POINTER.equals(path);
             });
+  }
+
+  /**
+   * The tag operations of a patch of an entity that may have fields authorized by change. The
+   * patch is applied here before any permission is decided, so those fields stay out of it: an edit
+   * of one is left to its repository and the entity is compared without them, so that neither a
+   * failed {@code test} nor an error message answers with what they hold. A value read out of one
+   * into another location could become any label, so it needs every label operation.
+   */
+  private static Set<MetadataOperation> tagOperations(
+      EntityInterface<?> originalEntity, JsonPatch jsonPatch, Set<String> authorizedByChange) {
+    Set<MetadataOperation> operations;
+    if (authorizedByChange.isEmpty()) {
+      operations = tagOperations(originalEntity, jsonPatch);
+    } else if (readsOutOf(jsonPatch, authorizedByChange)) {
+      operations = LABEL_OPERATIONS;
+    } else {
+      operations =
+          tagOperations(
+              without(originalEntity, authorizedByChange),
+              effectOutside(jsonPatch, authorizedByChange));
+    }
+    return operations;
+  }
+
+  private static List<String> locationsWithAnOperation(
+      JsonPatch jsonPatch, Set<String> authorizedByChange) {
+    return touchedLocations(jsonPatch).stream()
+        .filter(location -> !isIn(location, authorizedByChange))
+        .toList();
+  }
+
+  private static boolean isIn(String location, Set<String> fields) {
+    return !fields.isEmpty()
+        && location.startsWith(ROOT_POINTER)
+        && fields.contains(pointerSegments(location).getFirst());
+  }
+
+  private static boolean readsOutOf(JsonPatch jsonPatch, Set<String> fields) {
+    return jsonPatch.toJsonArray().stream()
+        .anyMatch(
+            operation ->
+                operation instanceof JsonObject object
+                    && object.containsKey(FROM_MEMBER)
+                    && isIn(location(object, FROM_MEMBER), fields)
+                    && !isIn(location(object, PATH_MEMBER), fields));
+  }
+
+  /** The operations of {@code jsonPatch} as they change the entity outside {@code fields}. */
+  private static JsonPatch effectOutside(JsonPatch jsonPatch, Set<String> fields) {
+    JsonArrayBuilder kept = Json.createArrayBuilder();
+    jsonPatch.toJsonArray().stream()
+        .map(operation -> effectOutside(operation, fields))
+        .flatMap(Optional::stream)
+        .forEach(kept::add);
+    return Json.createPatch(kept.build());
+  }
+
+  // A move into one of the fields still takes its value away from where it was.
+  private static Optional<JsonValue> effectOutside(JsonValue operation, Set<String> fields) {
+    Optional<JsonValue> effect = Optional.of(operation);
+    if (operation instanceof JsonObject object && isIn(location(object, PATH_MEMBER), fields)) {
+      effect =
+          movesFromOutside(object, fields)
+              ? Optional.of(removalOf(location(object, FROM_MEMBER)))
+              : Optional.empty();
+    }
+    return effect;
+  }
+
+  private static boolean movesFromOutside(JsonObject operation, Set<String> fields) {
+    return MOVE_OPERATION.equals(operation.getString(OP_MEMBER, null))
+        && operation.get(FROM_MEMBER) instanceof JsonString from
+        && !isIn(from.getString(), fields);
+  }
+
+  private static JsonValue removalOf(String location) {
+    return Json.createObjectBuilder()
+        .add(OP_MEMBER, REMOVE_OPERATION)
+        .add(PATH_MEMBER, location)
+        .build();
+  }
+
+  // The change descriptions go too: they record the values of those fields.
+  @SuppressWarnings("unchecked")
+  private static EntityInterface<?> without(EntityInterface<?> entity, Set<String> fields) {
+    ObjectNode json = (ObjectNode) JsonUtils.valueToTree(entity);
+    json.remove(fields);
+    json.remove(CHANGE_DESCRIPTIONS);
+    return JsonUtils.treeToValue(json, (Class<EntityInterface<?>>) entity.getClass());
   }
 
   /**

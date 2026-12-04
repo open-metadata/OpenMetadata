@@ -14,6 +14,7 @@
 import { Provenance, Status } from '../generated/api/data/updateTermRelation';
 import APIClient from './axiosClient';
 import {
+  getGlossaryPropertyImpact,
   getGlossaryTermAssets,
   getOntologyDataGraph,
   getOntologySummary,
@@ -123,6 +124,40 @@ describe('glossaryAPI stable relationship operations', () => {
         params: { limit: 6, offset: 4 },
         signal: controller.signal,
       }
+    );
+  });
+});
+
+describe('glossaryAPI property impact', () => {
+  const impact = {
+    termsWithValues: 2,
+    termsWithValuesSample: [],
+    termsMissingValue: 3,
+    termsMissingValueSample: [],
+  };
+
+  it('reads the impact on a term, escaping the property name in the path', async () => {
+    mockedApiClient.get.mockResolvedValue({ data: impact });
+
+    const result = await getGlossaryPropertyImpact(
+      'glossaryTerm',
+      'term-id',
+      'Sla tier #1?'
+    );
+
+    expect(mockedApiClient.get).toHaveBeenCalledWith(
+      '/glossaryTerms/term-id/propertyDefinitions/Sla%20tier%20%231%3F/impact'
+    );
+    expect(result).toEqual(impact);
+  });
+
+  it('reads the impact on a glossary from the glossary path', async () => {
+    mockedApiClient.get.mockResolvedValue({ data: impact });
+
+    await getGlossaryPropertyImpact('glossary', 'glossary-id', 'Owner');
+
+    expect(mockedApiClient.get).toHaveBeenCalledWith(
+      '/glossaries/glossary-id/propertyDefinitions/Owner/impact'
     );
   });
 });

@@ -64,6 +64,7 @@ import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipCou
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipDAO;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipObject;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
+import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.jdbi.BindConcat;
@@ -901,6 +902,180 @@ public interface EntityDataDAOs {
                 parts = {":fqnhash", ".%"},
                 hash = true)
             String fqnhash);
+
+    /**
+     * One keyset page of the terms below {@code fqnhash}, soft-deleted ones included. Callers pass
+     * the last id of the previous page, or an empty string for the first.
+     */
+    @SqlQuery(
+        "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+            + "AND id > :afterId ORDER BY id LIMIT :limit")
+    List<String> listSubtreeAfter(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
+
+    /** Terms below {@code fqnhash} that store an entry for a property, soft-deleted included. */
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT COUNT(*) FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND JSON_CONTAINS_PATH(json, 'one', :path)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT COUNT(*) FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND json #> ARRAY['propertyValues', :name] IS NOT NULL",
+        connectionType = POSTGRES)
+    int countPropertyEntries(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("path") String path,
+        @Bind("name") String name);
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND JSON_CONTAINS_PATH(json, 'one', :path) ORDER BY fqnHash LIMIT :limit",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND json #> ARRAY['propertyValues', :name] IS NOT NULL "
+                + "ORDER BY fqnHash LIMIT :limit",
+        connectionType = POSTGRES)
+    List<String> listPropertyEntries(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("path") String path,
+        @Bind("name") String name,
+        @Bind("limit") int limit);
+
+    /**
+     * Removes one property's entry from every term below {@code fqnhash}, soft-deleted ones
+     * included, without a new version; a term left with no entries loses the empty map too. The
+     * name is bound, never formatted into the statement.
+     */
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE glossary_term_entity SET json = IF("
+                + "JSON_LENGTH(JSON_REMOVE(json, :path), '$.propertyValues') = 0, "
+                + "JSON_REMOVE(json, :path, '$.propertyValues'), JSON_REMOVE(json, :path)) "
+                + "WHERE fqnHash LIKE :concatFqnhash AND JSON_CONTAINS_PATH(json, 'one', :path)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE glossary_term_entity SET json = CASE "
+                + "WHEN (json #- ARRAY['propertyValues', :name]) -> 'propertyValues' = '{}'::jsonb "
+                + "THEN (json #- ARRAY['propertyValues', :name]) #- ARRAY['propertyValues'] "
+                + "ELSE json #- ARRAY['propertyValues', :name] END "
+                + "WHERE fqnHash LIKE :concatFqnhash "
+                + "AND json #> ARRAY['propertyValues', :name] IS NOT NULL",
+        connectionType = POSTGRES)
+    int removePropertyEntries(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("path") String path,
+        @Bind("name") String name);
+
+    @SqlQuery(
+        "SELECT COUNT(*) FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+            + "AND deleted = FALSE")
+    int countLiveTermsBelow(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash);
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT COUNT(*) FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND deleted = FALSE AND JSON_CONTAINS_PATH(json, 'one', :path)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT COUNT(*) FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND deleted = FALSE AND json #> ARRAY['propertyValues', :name] IS NOT NULL",
+        connectionType = POSTGRES)
+    int countLivePropertyEntries(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("path") String path,
+        @Bind("name") String name);
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND deleted = FALSE AND NOT JSON_CONTAINS_PATH(json, 'one', :path) "
+                + "ORDER BY fqnHash LIMIT :limit",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND deleted = FALSE AND json #> ARRAY['propertyValues', :name] IS NULL "
+                + "ORDER BY fqnHash LIMIT :limit",
+        connectionType = POSTGRES)
+    List<String> listLiveTermsMissingProperty(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("path") String path,
+        @Bind("name") String name,
+        @Bind("limit") int limit);
+
+    /** Marker rows of a property for the terms below {@code fqnhash}, removed with their values. */
+    @SqlUpdate(
+        "DELETE FROM custom_property_reference WHERE columnKey = :columnKey "
+            + "AND propertyName = :name AND id IN (SELECT id FROM glossary_term_entity "
+            + "WHERE fqnHash LIKE :concatFqnhash)")
+    int deletePropertyReferences(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("name") String name,
+        @Bind("columnKey") String columnKey);
+
+    /** Terms below {@code fqnhash} that reference an entity of a type the property no longer lists. */
+    @SqlQuery(
+        "SELECT t.json FROM glossary_term_entity t JOIN custom_property_reference r ON r.id = t.id "
+            + "WHERE t.fqnHash LIKE :concatFqnhash AND r.columnKey = :columnKey "
+            + "AND r.propertyName = :name AND r.targetType NOT IN (<types>) "
+            + "GROUP BY t.id, t.json ORDER BY t.id LIMIT :limit")
+    List<String> listTermsReferencingOutsideTypes(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("name") String name,
+        @Bind("columnKey") String columnKey,
+        @BindList("types") List<String> types,
+        @Bind("limit") int limit);
+
+    /** The MySQL JSON path of a property's entry; a property name holds no quote or backslash. */
+    static String propertyEntryPath(String propertyName) {
+      return "$.propertyValues.\"" + propertyName + "\"";
+    }
 
     @SqlQuery(
         "SELECT COUNT(*) FROM glossary_term_entity WHERE fqnHash LIKE :glossaryHash AND LOWER(name) = LOWER(:termName)")

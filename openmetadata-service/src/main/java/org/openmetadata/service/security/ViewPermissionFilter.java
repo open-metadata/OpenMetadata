@@ -2,6 +2,7 @@ package org.openmetadata.service.security;
 
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -16,11 +17,14 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.security.policyevaluator.BulkFieldHydrator;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
+import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
  * Decides which of many entity references the caller may {@link MetadataOperation#VIEW_BASIC}, for
@@ -47,6 +51,9 @@ import org.openmetadata.service.security.policyevaluator.ResourceContextInterfac
  */
 @Slf4j
 public class ViewPermissionFilter {
+  private static final List<MetadataOperation> VIEW_BASIC_ONLY =
+      List.of(MetadataOperation.VIEW_BASIC);
+
   private final Authorizer authorizer;
 
   public ViewPermissionFilter(Authorizer authorizer) {
@@ -71,6 +78,72 @@ public class ViewPermissionFilter {
                 new OperationContext(reference.getType(), operation),
                 resource);
     return viewableIds(check, references);
+  }
+
+  /**
+   * Ids among {@code references} the caller may not view, checked in one batch per target type
+   * where a row-dependent rule could refuse a view.
+   */
+  public Set<UUID> hiddenIds(SecurityContext securityContext, List<EntityReference> references) {
+    return hiddenIds(
+        DefaultAuthorizer.getSubjectContext(securityContext),
+        requestCheck(securityContext, MetadataOperation.VIEW_BASIC),
+        references);
+  }
+
+  /**
+   * {@link #hiddenIds(SecurityContext, List)} for the author of a write, which a repository decides
+   * without the request. An author that does not resolve to a user is refused.
+   */
+  public Set<UUID> hiddenIds(ChangeActor actor, List<EntityReference> references) {
+    AccessCheck check =
+        (reference, resource) ->
+            authorizer.authorizeActor(
+                actor,
+                new OperationContext(reference.getType(), MetadataOperation.VIEW_BASIC),
+                resource);
+    return hiddenIds(subjectOf(actor), check, references);
+  }
+
+  /**
+   * Whether the author of a write is an admin, from whom no reference is hidden. An author that
+   * does not resolve to a user is refused.
+   */
+  public static boolean isAdmin(ChangeActor actor) {
+    return subjectOf(actor).isAdmin();
+  }
+
+  private static SubjectContext subjectOf(ChangeActor actor) {
+    try {
+      return SubjectContext.getSubjectContext(actor.userName(), actor.impersonatedBy());
+    } catch (EntityNotFoundException e) {
+      throw new AuthorizationException(
+          "The author of the write, " + actor.userName() + ", is not a user", e);
+    }
+  }
+
+  private Set<UUID> hiddenIds(
+      SubjectContext subject, AccessCheck check, List<EntityReference> references) {
+    Map<String, Boolean> typeMayDiffer = new HashMap<>();
+    List<EntityReference> toCheck =
+        references.stream()
+            .filter(
+                ref ->
+                    ref.getType() != null
+                        && ref.getId() != null
+                        && typeMayDiffer.computeIfAbsent(
+                            ref.getType(),
+                            type -> RowDecisionGate.mayDiffer(subject, type, VIEW_BASIC_ONLY)))
+            .toList();
+    Set<UUID> hidden = new HashSet<>();
+    if (!toCheck.isEmpty()) {
+      Set<UUID> viewable = viewableIds(check, toCheck);
+      toCheck.stream()
+          .map(EntityReference::getId)
+          .filter(id -> !viewable.contains(id))
+          .forEach(hidden::add);
+    }
+    return hidden;
   }
 
   /** Whether the caller may view one reference. Never throws; anything but a clear allow denies. */
