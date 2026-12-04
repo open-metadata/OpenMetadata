@@ -194,12 +194,12 @@ final class WorkflowSignalDispatcher {
       final RepositoryService repository,
       final EventSubscription subscription,
       final ProcessDefinition definition) {
-    final String workflow = getMainWorkflowDefinitionNameFromTriggerProcess(definition.getKey());
-    final boolean startOfSuspendedWorkflow =
-        subscription.getExecutionId() == null
-            && !workflow.equals(definition.getKey())
-            && isSuspended(repository, workflow);
-    return !definition.isSuspended() && !startOfSuspendedWorkflow;
+    boolean takes = !definition.isSuspended();
+    if (takes && subscription.getExecutionId() == null) {
+      final String workflow = getMainWorkflowDefinitionNameFromTriggerProcess(definition.getKey());
+      takes = workflow.equals(definition.getKey()) || !isSuspended(repository, workflow);
+    }
+    return takes;
   }
 
   /** Whether the latest main definition of {@code workflow} is suspended. */
