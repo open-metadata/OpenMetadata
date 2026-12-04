@@ -444,6 +444,57 @@ class SsoOidcConfidentialLoginIT {
   }
 
   @Test
+  @DisplayName("a first login names the user from sub and keeps the mapped email claim (#29189)")
+  void firstLoginKeepsTheMappedEmailClaim(TestNamespace ns) throws Throwable {
+    MockOidcIdentity mapped =
+        new MockOidcIdentity(
+            ns.shortPrefix("claim-user"),
+            ns.shortPrefix("claim.user.mapped") + EMAIL_DOMAIN,
+            null,
+            Map.of());
+    provider.signIn(mapped);
+
+    securityConfig.withVariant(
+        config -> {
+          config
+              .getAuthenticationConfiguration()
+              .withJwtPrincipalClaimsMapping(List.of("username:sub", "email:email"))
+              .withEnableSelfSignup(true);
+          return config;
+        },
+        () -> idTokenFrom(login(new SsoBrowser())));
+
+    User user = SdkClients.adminClient().users().getByName(mapped.subject());
+    assertEquals(mapped.email(), user.getEmail());
+  }
+
+  @Test
+  @DisplayName("a login over the active-session cap revokes the least recently used session")
+  void sessionLimitEvictsTheOldestSsoSession(TestNamespace ns) throws Throwable {
+    signInAs(ns, "capped");
+    List<SsoBrowser> browsers = List.of(new SsoBrowser(), new SsoBrowser(), new SsoBrowser());
+
+    securityConfig.withVariant(
+        config -> {
+          config.getAuthenticationConfiguration().withMaxActiveSessionsPerUser(2);
+          return config;
+        },
+        () -> {
+          browsers.forEach(browser -> idTokenFrom(login(browser)));
+          assertOnlyTheOldestSessionIsRevoked(browsers);
+        });
+  }
+
+  private static void assertOnlyTheOldestSessionIsRevoked(List<SsoBrowser> browsersInLoginOrder) {
+    String oldestSession =
+        browsersInLoginOrder.getFirst().cookies().value(SESSION_COOKIE).orElseThrow();
+    assertEquals(SessionStatus.REVOKED, StoredSessions.require(oldestSession).getStatus());
+    browsersInLoginOrder
+        .subList(1, browsersInLoginOrder.size())
+        .forEach(browser -> requireActiveSession(browser));
+  }
+
+  @Test
   @DisplayName("OC-24 the first logins of a new user from two browsers create one account")
   void concurrentFirstLoginsCreateOneAccount(TestNamespace ns) {
     MockOidcIdentity erin = signInAs(ns, "erin");

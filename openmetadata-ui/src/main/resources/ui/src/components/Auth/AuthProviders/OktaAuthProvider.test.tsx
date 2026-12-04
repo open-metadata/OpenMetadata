@@ -63,10 +63,20 @@ jest.mock('@okta/okta-auth-js', () => {
   };
 });
 
+let capturedRestoreOriginalUri: (() => Promise<void>) | undefined;
+
 jest.mock('@okta/okta-react', () => ({
-  Security: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
+  Security: ({
+    children,
+    restoreOriginalUri,
+  }: {
+    children: React.ReactNode;
+    restoreOriginalUri: () => Promise<void>;
+  }) => {
+    capturedRestoreOriginalUri = restoreOriginalUri;
+
+    return <div>{children}</div>;
+  },
 }));
 
 jest.mock('../../../hooks/useApplicationStore', () => ({
@@ -89,9 +99,11 @@ jest.mock('../../../utils/SwTokenStorageUtils');
 
 const mockSetOidcToken = jest.fn();
 
+const mockHandleSuccessfulLogin = jest.fn();
+
 jest.mock('./AuthProvider', () => ({
   useAuthProvider: () => ({
-    handleSuccessfulLogin: jest.fn(),
+    handleSuccessfulLogin: mockHandleSuccessfulLogin,
   }),
 }));
 
@@ -321,6 +333,43 @@ describe('OktaAuthProvider', () => {
       await waitFor(() => {
         expect(mockSetOidcToken).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe('sign-in callback', () => {
+    // Okta self-signup resolves the username from preferred_username (issue #26591), which only
+    // userinfo carries, so the profile must keep every userinfo claim.
+    it('passes preferred_username from userinfo into the signed-in profile', async () => {
+      mockOktaAuth.getIdToken.mockReturnValue('okta-id-token');
+      mockOktaAuth.authStateManager.getAuthState.mockReturnValue({
+        idToken: { scopes: ['openid', 'profile', 'email'] },
+      });
+      mockOktaAuth.getUser.mockResolvedValue({
+        sub: '00u1abcd',
+        email: 'jane.doe@example.com',
+        name: 'Jane Doe',
+        preferred_username: 'jdoe',
+      });
+      render(
+        <MemoryRouter>
+          <OktaAuthProvider>
+            <div>Test</div>
+          </OktaAuthProvider>
+        </MemoryRouter>
+      );
+
+      await capturedRestoreOriginalUri?.();
+
+      expect(mockHandleSuccessfulLogin).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id_token: 'okta-id-token',
+          profile: expect.objectContaining({
+            preferred_username: 'jdoe',
+            email: 'jane.doe@example.com',
+            sub: '00u1abcd',
+          }),
+        })
+      );
     });
   });
 

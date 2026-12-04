@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { BrowserContext, Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { SSO_ENV } from '../../constant/ssoAuth';
 import { expect, test } from '../../support/fixtures/base';
 import { withMaxActiveSessions } from '../../utils/sessionRenewal';
@@ -70,40 +71,44 @@ test.describe('SSO Session Limit', { tag: SESSION_LIMIT_TAGS }, () => {
     await restoreSecurity?.();
   });
 
-  test('should evict the least-recently-used session once the cap is exceeded', async ({
-    browser,
-  }) => {
-    test.setTimeout(SSO_LOGIN_HOOK_TIMEOUT_MS * (MAX_ACTIVE_SESSIONS + 1));
+  test(
+    'should evict the least-recently-used session once the cap is exceeded',
+    migratedTo.javaIT(
+      'SsoOidcConfidentialLoginIT#sessionLimitEvictsTheOldestSsoSession'
+    ),
+    async ({ browser }) => {
+      test.setTimeout(SSO_LOGIN_HOOK_TIMEOUT_MS * (MAX_ACTIVE_SESSIONS + 1));
 
-    // Log the same user in across CAP+1 isolated contexts. Each fresh context is
-    // its own cookie jar, so each is a distinct server session and each forces a
-    // full IdP login. Sequential, so login order is the LRU order.
-    for (let i = 0; i < MAX_ACTIVE_SESSIONS + 1; i++) {
-      const context = await browser.newContext();
-      const page = await context.newPage();
-      await loginViaSso(page, helper, { username, password });
-      sessions.push({ context, page });
+      // Log the same user in across CAP+1 isolated contexts. Each fresh context is
+      // its own cookie jar, so each is a distinct server session and each forces a
+      // full IdP login. Sequential, so login order is the LRU order.
+      for (let i = 0; i < MAX_ACTIVE_SESSIONS + 1; i++) {
+        const context = await browser.newContext();
+        const page = await context.newPage();
+        await loginViaSso(page, helper, { username, password });
+        sessions.push({ context, page });
+      }
+
+      const evicted = sessions[0].page;
+      const survivor = sessions[sessions.length - 1].page;
+
+      // The oldest session was revoked server-side by the last login. A confidential
+      // OIDC browser holds the identity provider's own ID token, which stays valid until
+      // it expires, so the eviction takes effect at the next refresh: the server refuses
+      // it as a revoked session, which the browser answers by signing out rather than
+      // re-authenticating (that would evict another session in turn).
+      const evictedRefresh = await evicted.request.get(refreshUrl(evicted));
+      expect(evictedRefresh.status()).toBe(401);
+      expect(await evictedRefresh.text()).toContain('Session revoked');
+
+      // The newest session is within the cap and still renews.
+      const survivorRefresh = await survivor.request.get(refreshUrl(survivor));
+      expect(survivorRefresh.status()).toBe(200);
+      await survivor.reload({ waitUntil: 'domcontentloaded' });
+      await expect(survivor.getByTestId('dropdown-profile')).toBeVisible();
+      expect(survivor.url()).not.toContain('/signin');
     }
-
-    const evicted = sessions[0].page;
-    const survivor = sessions[sessions.length - 1].page;
-
-    // The oldest session was revoked server-side by the last login. A confidential
-    // OIDC browser holds the identity provider's own ID token, which stays valid until
-    // it expires, so the eviction takes effect at the next refresh: the server refuses
-    // it as a revoked session, which the browser answers by signing out rather than
-    // re-authenticating (that would evict another session in turn).
-    const evictedRefresh = await evicted.request.get(refreshUrl(evicted));
-    expect(evictedRefresh.status()).toBe(401);
-    expect(await evictedRefresh.text()).toContain('Session revoked');
-
-    // The newest session is within the cap and still renews.
-    const survivorRefresh = await survivor.request.get(refreshUrl(survivor));
-    expect(survivorRefresh.status()).toBe(200);
-    await survivor.reload({ waitUntil: 'domcontentloaded' });
-    await expect(survivor.getByTestId('dropdown-profile')).toBeVisible();
-    expect(survivor.url()).not.toContain('/signin');
-  });
+  );
 });
 
 const refreshUrl = (page: Page) =>

@@ -2,8 +2,10 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.exception.CatalogExceptionMessage.INVALID_USERNAME_PASSWORD;
 import static org.openmetadata.service.exception.CatalogExceptionMessage.MAX_FAILED_LOGIN_ATTEMPT;
 import static org.openmetadata.service.jdbi3.UserRepository.AUTH_MECHANISM_FIELD;
 
@@ -69,6 +71,24 @@ class LoginLockoutIT {
 
     assertEquals(200, login(user, newPassword).statusCode());
     assertEquals(401, login(user, oldPassword).statusCode());
+  }
+
+  /**
+   * The sign-in page shows the server's message, so an unknown address and a wrong password must
+   * read the same: anything else tells an attacker which addresses are registered.
+   */
+  @Test
+  void anUnknownEmailAndAWrongPasswordGetTheSameAnswer(TestNamespace ns) throws Exception {
+    User user = createUser(ns, "Right!Passw0rd" + ns.uniqueShortId());
+    String unknownEmail = ns.shortPrefix("nobody") + "@example.com";
+
+    HttpResponse<String> unknownAccount = postLogin(loginBody(unknownEmail, WRONG_PASSWORD));
+    HttpResponse<String> wrongPassword = login(user, WRONG_PASSWORD);
+
+    assertEquals(INVALID_USERNAME_PASSWORD, errorMessage(unknownAccount), unknownAccount.body());
+    assertEquals(INVALID_USERNAME_PASSWORD, errorMessage(wrongPassword), wrongPassword.body());
+    assertNotEquals(200, unknownAccount.statusCode());
+    assertEquals(401, wrongPassword.statusCode());
   }
 
   @Test
@@ -262,10 +282,18 @@ class LoginLockoutIT {
     return postLogin(loginBody(user, password));
   }
 
+  private static String errorMessage(HttpResponse<String> response) {
+    return JsonUtils.readTree(response.body()).get("message").asText();
+  }
+
   private static String loginBody(User user, String password) {
+    return loginBody(user.getEmail(), password);
+  }
+
+  private static String loginBody(String email, String password) {
     return JsonUtils.pojoToJson(
         new LoginRequest()
-            .withEmail(user.getEmail())
+            .withEmail(email)
             .withPassword(
                 Base64.getEncoder().encodeToString(password.getBytes(StandardCharsets.UTF_8))));
   }
