@@ -40,14 +40,12 @@ ADR:2026-10-28-page-behaviour-is-tested-in-vitest-browser-mode-and-e2e-tests-lea
 
 `fixtures/dataQuality.ts` serves the Data Quality pages:
 
-- Factories: `makeTestCase`, `makeTestCaseResult`, `makeBasicTestSuite`, `makeLogicalTestSuite`,
-  `makeIncident`.
+- Factories: `makeTestCase`, `makeBasicTestSuite`, `makeLogicalTestSuite`, `makeIncident`.
 - Handlers: `serveTestCases`, `serveTestSuites` and `serveIncidents` (the search-backed lists,
   offset paged with `offsetPage` from `fixtures/paging.ts`), and `serveDataQualityReport` (the
   summary counts, GET and POST `/batch`).
-- Personas with exact grants (`TEST_CASE_CREATOR`, `TABLE_TESTS_CREATOR`, `TEST_CASE_EDITOR`, …).
-  The `/data-quality/*` routes need test suite view, so add `testSuite: [ViewBasic]` when a test
-  case persona opens them.
+- Personas with exact grants: `TEST_CASE_VIEWER`. The `/data-quality/*` routes need test suite
+  view, so add `testSuite: [ViewBasic]` when a test case persona opens them.
 
 ## Rules
 

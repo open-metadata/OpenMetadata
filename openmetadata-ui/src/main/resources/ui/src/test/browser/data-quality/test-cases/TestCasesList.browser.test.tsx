@@ -47,6 +47,13 @@ const testCases = many(TOTAL, (i) =>
 // /data-quality routes are guarded by test suite view, so it needs that too.
 const TEST_CASE_READER: Persona = {
   ...TEST_CASE_VIEWER,
+  user: {
+    ...TEST_CASE_VIEWER.user,
+    name: 'pw_test_case_reader',
+    displayName: 'PW test_case_reader',
+    fullyQualifiedName: 'pw_test_case_reader',
+    email: 'pw_test_case_reader@open-metadata.org',
+  },
   allowedOn: {
     ...TEST_CASE_VIEWER.allowedOn,
     [ResourceEntity.TEST_CASE]: [Operation.ViewAll],

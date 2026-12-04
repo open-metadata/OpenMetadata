@@ -151,7 +151,9 @@ describe('Incident Manager pagination', () => {
     },
     scaled(90_000)
   );
+});
 
+describe('Incident Manager incident list', () => {
   test(
     'lists each incident once, at its latest status',
     async () => {

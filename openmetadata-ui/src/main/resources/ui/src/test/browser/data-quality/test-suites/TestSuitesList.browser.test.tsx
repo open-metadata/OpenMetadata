@@ -31,9 +31,7 @@ const withTests = makeBasicTestSuite(makeTable(), {
 const emptyTable = makeTable({
   ...named('table', 2, 'sample_data.ecommerce_db.shopify'),
 });
-const empty = makeBasicTestSuite(emptyTable, {
-  id: named('suite', 2).id,
-});
+const empty = makeBasicTestSuite(emptyTable);
 const bundles = [1, 2].map((i) => makeLogicalTestSuite(i, [makeTestCase(i)]));
 
 beforeEach(() => {

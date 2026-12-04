@@ -54,7 +54,7 @@ const reference = (
   fullyQualifiedName: entity.fullyQualifiedName,
 });
 
-export const makeTestCaseResult = (
+const makeTestCaseResult = (
   timestamp: number,
   testCaseStatus: TestCaseStatus,
   overrides: Partial<TestCaseResult> = {}
@@ -69,7 +69,7 @@ export const makeBasicTestSuite = (
   table = makeTable(),
   overrides: Partial<TestSuite> = {}
 ): TestSuite => ({
-  id: uid('7e570000', 0),
+  id: table.id?.replace(/^[^-]+/, '7e570000'),
   name: `${table.fullyQualifiedName}.testSuite`,
   fullyQualifiedName: `${table.fullyQualifiedName}.testSuite`,
   basic: true,
@@ -184,9 +184,9 @@ export const serveTestCases = (testCases: TestCase[]) => {
           !statuses.length || statuses.includes(testCase.testCaseStatus ?? ''),
         (testCase) =>
           !entityLink ||
-          (includeAllTests
-            ? testCase.entityLink.startsWith(entityLink)
-            : testCase.entityLink === `${entityLink}>`),
+          testCase.entityLink === `${entityLink}>` ||
+          (includeAllTests &&
+            testCase.entityLink.startsWith(`${entityLink}::`)),
         (testCase) => !testSuiteId || testCase.testSuite.id === testSuiteId,
         (testCase) =>
           include === 'all' ||
@@ -328,9 +328,6 @@ export const serveDataQualityReport = (
  * Personas with exact grants, served with `servePersona`. Unlike the
  * Playwright policies, none inherits DataConsumer's ViewAll on every resource,
  * so each grants only what its name says plus the view grants its page needs.
- * The UI checks two separate paths to add a test case
- * (`TabFilters.tsx`: `permissions.CreateTests || globalPermissions.testCase.Create`):
- * `TEST_CASE_CREATOR` reaches only the second, `TABLE_TESTS_CREATOR` only the first.
  * The `/data-quality/*` routes are guarded by test suite view
  * (`AuthenticatedAppRouter.tsx`), so a test that opens them with a test case
  * persona adds `testSuite: [ViewBasic]`.
@@ -360,60 +357,7 @@ const TABLE_TESTS_VIEW = [
   Operation.ViewTests,
 ] satisfies Operation[];
 
-export const TEST_CASE_CREATOR = persona('test_case_creator', 1, {
-  [ResourceEntity.TEST_CASE]: [Operation.Create, Operation.ViewBasic],
-  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
-});
-
-export const TABLE_TESTS_CREATOR = persona('table_tests_creator', 2, {
-  [ResourceEntity.TABLE]: [...TABLE_TESTS_VIEW, Operation.CreateTests],
-});
-
-export const TEST_CASE_EDITOR = persona('test_case_editor', 3, {
-  [ResourceEntity.TEST_CASE]: [Operation.EditAll, Operation.ViewBasic],
-  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
-});
-
-export const TABLE_TESTS_EDITOR = persona('table_tests_editor', 4, {
-  [ResourceEntity.TABLE]: [...TABLE_TESTS_VIEW, Operation.EditTests],
-});
-
-export const TEST_CASE_DELETER = persona('test_case_deleter', 5, {
-  [ResourceEntity.TEST_CASE]: [Operation.Delete, Operation.ViewBasic],
-  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
-});
-
 export const TEST_CASE_VIEWER = persona('test_case_viewer', 6, {
   [ResourceEntity.TEST_CASE]: [Operation.ViewBasic],
   [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
-});
-
-export const TABLE_TESTS_VIEWER = persona('table_tests_viewer', 7, {
-  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
-});
-
-export const TEST_SUITE_MANAGER = persona('test_suite_manager', 8, {
-  [ResourceEntity.TEST_SUITE]: [
-    Operation.Create,
-    Operation.Delete,
-    Operation.EditAll,
-    Operation.ViewAll,
-  ],
-});
-
-export const FAILED_ROWS_SAMPLE_DELETER = persona(
-  'failed_rows_sample_deleter',
-  9,
-  {
-    [ResourceEntity.TEST_CASE]: [
-      Operation.ViewBasic,
-      Operation.ViewTestCaseFailedRowsSample,
-      Operation.DeleteTestCaseFailedRowsSample,
-    ],
-    [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
-  }
-);
-
-export const TEST_DEFINITION_EDITOR = persona('test_definition_editor', 10, {
-  [ResourceEntity.TEST_DEFINITION]: [Operation.ViewAll, Operation.EditAll],
 });
