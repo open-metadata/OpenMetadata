@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { ReactNode } from 'react';
 import type {
   ContextCardChip,
   ContextCardPill,
@@ -164,7 +163,8 @@ export const formatStatusTime = (
   return result;
 };
 
-const isEmptyValue = (value: ReactNode | number) =>
+const isEmptyValue = (value: ContextCardPill['value']) =>
+  (value instanceof Date && Number.isNaN(value.getTime())) ||
   value === null ||
   value === undefined ||
   value === false ||

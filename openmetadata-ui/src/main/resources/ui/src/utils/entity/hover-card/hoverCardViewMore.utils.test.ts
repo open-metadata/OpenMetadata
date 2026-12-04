@@ -11,8 +11,13 @@
  *  limitations under the License.
  */
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
-import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
-import { getHoverCardViewMoreHref } from './EntityPopOverCard.utils';
+import entityUtilClassBase from '../../EntityUtilClassBase';
+import {
+  COLUMN_HOVER_CARD_CONFIG,
+  TABLE_HOVER_CARD_CONFIG,
+} from './hoverCard.configs';
+import type { HoverCardConfig } from './hoverCard.types';
+import { getHoverCardViewMoreHref } from './hoverCardViewMore.utils';
 
 const TABLE_FQN = 'sample_data.ecommerce_db.shopify.dim_address';
 
@@ -22,15 +27,20 @@ describe('getHoverCardViewMoreHref', () => {
   });
 
   it('opens a table page', () => {
-    expect(getHoverCardViewMoreHref(EntityType.TABLE, TABLE_FQN)).toBe(
-      entityUtilClassBase.getEntityLink(EntityType.TABLE, TABLE_FQN)
-    );
+    expect(
+      getHoverCardViewMoreHref(
+        EntityType.TABLE,
+        TABLE_FQN,
+        TABLE_HOVER_CARD_CONFIG as HoverCardConfig
+      )
+    ).toBe(entityUtilClassBase.getEntityLink(EntityType.TABLE, TABLE_FQN));
   });
 
   it("opens a column's table on its schema tab, not a table route for the column", () => {
     const href = getHoverCardViewMoreHref(
       EntityType.TABLE_COLUMN,
-      `${TABLE_FQN}.zip`
+      `${TABLE_FQN}.zip`,
+      COLUMN_HOVER_CARD_CONFIG as HoverCardConfig
     );
 
     expect(href).toBe(
@@ -47,7 +57,8 @@ describe('getHoverCardViewMoreHref', () => {
     expect(
       getHoverCardViewMoreHref(
         EntityType.TABLE_COLUMN,
-        'svc.db.schema."my.table".col'
+        'svc.db.schema."my.table".col',
+        COLUMN_HOVER_CARD_CONFIG as HoverCardConfig
       )
     ).toBe(
       entityUtilClassBase.getEntityLink(
@@ -59,20 +70,22 @@ describe('getHoverCardViewMoreHref', () => {
   });
 
   it('gives a configured type View more through getEntityLink, which a downstream build overrides', () => {
-    jest
-      .spyOn(entityUtilClassBase, 'getHoverCardConfig')
-      .mockReturnValueOnce({ family: 'ai', fields: '', toCard: jest.fn() });
     jest.spyOn(entityUtilClassBase, 'hasEntityLink').mockReturnValue(false);
     jest
       .spyOn(entityUtilClassBase, 'getEntityLink')
       .mockReturnValueOnce('/ai-automation/agent.one');
 
-    expect(getHoverCardViewMoreHref('aiAutomation', 'agent.one')).toBe(
-      '/ai-automation/agent.one'
-    );
+    expect(
+      getHoverCardViewMoreHref('aiAutomation', 'agent.one', {
+        fields: '',
+        toCard: jest.fn(),
+      })
+    ).toBe('/ai-automation/agent.one');
   });
 
   it('gives no View more for a type with no page', () => {
-    expect(getHoverCardViewMoreHref('notAnEntityType', 'a.b')).toBeUndefined();
+    expect(
+      getHoverCardViewMoreHref('notAnEntityType', 'a.b', undefined)
+    ).toBeUndefined();
   });
 });
