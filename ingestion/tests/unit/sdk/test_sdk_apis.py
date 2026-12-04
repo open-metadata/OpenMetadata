@@ -104,6 +104,64 @@ class TestSDKAPIs(unittest.TestCase):
         self.assertEqual(result["status"], "success")
         self.mock_ometa.add_lineage.assert_called_once()
 
+    def test_lineage_add_sends_column_lineage(self):
+        """Column lineage passed to add_lineage reaches the request"""
+        from metadata.generated.schema.type.entityLineage import ColumnLineage
+
+        self.mock_ometa.add_lineage.return_value = {}
+        column = ColumnLineage(
+            fromColumns=["svc.db.schema.src.id"],
+            toColumn="svc.db.schema.tgt.id",
+        )
+
+        Lineage.add_lineage(
+            from_entity_id="550e8400-e29b-41d4-a716-446655440000",
+            from_entity_type="table",
+            to_entity_id="550e8400-e29b-41d4-a716-446655440001",
+            to_entity_type="table",
+            column_lineage=[column],
+        )
+
+        request = self.mock_ometa.add_lineage.call_args[0][0]
+        self.assertEqual(request.edge.lineageDetails.columnsLineage, [column])
+
+    def test_lineage_add_without_columns_sends_no_details(self):
+        """Without column_lineage the request keeps lineageDetails empty"""
+        self.mock_ometa.add_lineage.return_value = {}
+
+        Lineage.add_lineage(
+            from_entity_id="550e8400-e29b-41d4-a716-446655440000",
+            from_entity_type="table",
+            to_entity_id="550e8400-e29b-41d4-a716-446655440001",
+            to_entity_type="table",
+        )
+
+        request = self.mock_ometa.add_lineage.call_args[0][0]
+        self.assertIsNone(request.edge.lineageDetails)
+
+    def test_lineage_add_by_name_sends_column_lineage(self):
+        """Column lineage passed to add_lineage_by_name reaches the client"""
+        from metadata.generated.schema.type.entityLineage import ColumnLineage
+
+        self.mock_ometa.add_lineage_by_name.return_value = {}
+        column = ColumnLineage(
+            fromColumns=["svc.db.schema.src.id"],
+            toColumn="svc.db.schema.tgt.id",
+        )
+
+        Lineage.add_lineage_by_name(
+            from_entity_fqn="svc.db.schema.src",
+            from_entity_type="table",
+            to_entity_fqn="svc.db.schema.tgt",
+            to_entity_type="table",
+            description="ETL",
+            column_lineage=[column],
+        )
+
+        details = self.mock_ometa.add_lineage_by_name.call_args.kwargs["lineage_details"]
+        self.assertEqual(details.columnsLineage, [column])
+        self.assertEqual(details.description, "ETL")
+
     def test_lineage_delete(self):
         """Test deleting lineage builds an EntitiesEdge"""
         from metadata.generated.schema.type.entityLineage import EntitiesEdge

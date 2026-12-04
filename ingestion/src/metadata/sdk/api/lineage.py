@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable  # noqa: TC003
+from collections.abc import Callable, Sequence  # noqa: TC003
 from functools import partial
 from typing import Any, ClassVar, TypeVar, cast
 
@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
 from metadata.generated.schema.type import basic
 from metadata.generated.schema.type.entityLineage import (
+    ColumnLineage,
     EntitiesEdge,
     EntityLineage,
     LineageDetails,
@@ -106,11 +107,18 @@ class Lineage:
         to_entity_id: UuidLike,
         to_entity_type: str,
         description: str | None = None,
+        column_lineage: Sequence[ColumnLineage] | None = None,
     ) -> JsonDict:
-        """Create a lineage edge between two entities."""
+        """Create a lineage edge between two entities.
+
+        Pass ``column_lineage`` to add column-level lineage in the same request. Each column name
+        must match a real column fully qualified name exactly, or the server drops that pair without
+        an error.
+        """
         client = cast(Any, cls._get_client())  # noqa: TC006
 
         edge_description = basic.Markdown(description) if description else None
+        lineage_details = LineageDetails(columnsLineage=list(column_lineage)) if column_lineage else None
 
         request = AddLineageRequest(
             edge=EntitiesEdge(
@@ -137,7 +145,7 @@ class Lineage:
                     href=None,
                 ),
                 description=edge_description,
-                lineageDetails=None,
+                lineageDetails=lineage_details,
             )
         )
 
@@ -151,13 +159,22 @@ class Lineage:
         to_entity_fqn: str,
         to_entity_type: str,
         description: str | None = None,
+        column_lineage: Sequence[ColumnLineage] | None = None,
     ) -> JsonDict:
-        """Create a lineage edge between two entities identified by FQN."""
+        """Create a lineage edge between two entities identified by FQN.
+
+        Pass ``column_lineage`` to add column-level lineage in the same request. Each column name
+        must match a real column fully qualified name exactly, or the server drops that pair without
+        an error.
+        """
         client = cast(Any, cls._get_client())  # noqa: TC006
 
-        lineage_details = (
-            LineageDetails.model_validate({"description": basic.Markdown(description)}) if description else None
-        )
+        details: dict[str, Any] = {}
+        if description:
+            details["description"] = description
+        if column_lineage:
+            details["columnsLineage"] = list(column_lineage)
+        lineage_details = LineageDetails.model_validate(details) if details else None
         return cast(
             "JsonDict",
             client.add_lineage_by_name(
@@ -306,6 +323,7 @@ class Lineage:
         to_entity_id: UuidLike,
         to_entity_type: str,
         description: str | None = None,
+        column_lineage: Sequence[ColumnLineage] | None = None,
     ) -> JsonDict:
         """Async variant of :meth:`add_lineage`."""
 
@@ -317,6 +335,7 @@ class Lineage:
                 to_entity_id,
                 to_entity_type,
                 description,
+                column_lineage,
             )
         )
         return result  # noqa: RET504
@@ -329,6 +348,7 @@ class Lineage:
         to_entity_fqn: str,
         to_entity_type: str,
         description: str | None = None,
+        column_lineage: Sequence[ColumnLineage] | None = None,
     ) -> JsonDict:
         """Async variant of :meth:`add_lineage_by_name`."""
 
@@ -340,6 +360,7 @@ class Lineage:
                 to_entity_fqn,
                 to_entity_type,
                 description,
+                column_lineage,
             )
         )
         return result  # noqa: RET504
