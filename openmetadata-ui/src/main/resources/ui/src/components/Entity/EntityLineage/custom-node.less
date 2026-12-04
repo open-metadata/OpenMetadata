@@ -942,9 +942,16 @@
 // and the layer name sits on that edge at the right, clear of the Base badge on
 // the left. The tag floats, so the node keeps the height the layout gave it.
 // See ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag.
-.architecture-layer-node {
+//
+// The stripe stays when the node is traced, selected or active: those states
+// recolour the whole border (`.react-flow__node.lineage-path-highlight >
+// .lineage-node` and others above), and the layer is most useful while a path
+// is traced. This rule matches their specificity and comes after them.
+.react-flow__node > .lineage-node.architecture-layer-node {
   border-top: 4px solid var(--architecture-layer-color);
+}
 
+.architecture-layer-node {
   .architecture-layer-tag {
     position: absolute;
     top: -12px;
