@@ -13,11 +13,11 @@
 
 import { ContextHoverCard } from '@openmetadata/ui-core-components';
 import { FC, HTMLAttributes, ReactNode } from 'react';
-import { EntityType } from '../../../enums/entity.enum';
 import { useEntityHoverCard } from '../../../hooks/entity/useEntityHoverCard';
 import { getHoverCardFamily } from '../../../utils/entity/hover-card/hoverCard.utils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { EntityHoverCardBody } from '../../Entity/EntityHoverCardBody/EntityHoverCardBody';
+import { getHoverCardViewMoreHref } from './EntityPopOverCard.utils';
 
 interface Props extends HTMLAttributes<HTMLDivElement> {
   entityType: string;
@@ -41,10 +41,7 @@ export const PopoverContent: FC<{
       isForbidden={isForbidden}
       isUnavailable={isUnavailable}
       view={view}
-      viewMoreHref={entityUtilClassBase.getEntityLink(
-        entityType as EntityType,
-        entityFQN
-      )}
+      viewMoreHref={getHoverCardViewMoreHref(entityType, entityFQN)}
     />
   );
 };

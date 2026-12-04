@@ -15,6 +15,7 @@ Hovering or keyboard-focusing an entity link (`EntityPopOverCard`) opens a hover
 | The card's slots | `src/components/Entity/EntityHoverCardBody/EntityHoverCardBody.tsx` |
 | The trigger and overlay (unchanged props) | `src/components/common/PopOverCard/EntityPopOverCard.tsx` |
 | Cache lifetimes | ADR:2026-12-03-hover-card-data-lives-in-react-query |
+| The registration contract | ADR:2026-12-04-hover-card-types-register-through-get-hover-card-config |
 | Surface and slot limits | ADR:2026-11-06-floating-overlays-sit-on-bg-floating (v2) |
 
 ## A config

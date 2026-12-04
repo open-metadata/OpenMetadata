@@ -315,6 +315,29 @@ describe('EntityPopOverCard', () => {
     expect(fields).toEqual(['tags,profile']);
   });
 
+  test("a column's View more opens its table's schema tab", async () => {
+    worker.use(
+      http.get('/api/v1/columns/name/:fqn', () =>
+        HttpResponse.json({
+          name: 'zip',
+          fullyQualifiedName: COLUMN_FQN,
+          dataType: 'VARCHAR',
+          description: 'The postal code of the shipping address. '.repeat(8),
+        })
+      )
+    );
+    renderCard(EntityType.TABLE_COLUMN, COLUMN_FQN);
+    await openByHover(COLUMN_FQN);
+
+    const viewMore = page.getByTestId('context-card-view-more');
+
+    await expect.element(viewMore).toBeVisible();
+
+    await userEvent.click(viewMore);
+
+    await expect.poll(currentUrl).toBe(`/table/${TABLE_FQN}/schema`);
+  });
+
   test('a type with no config renders the minimal card, never a blank one', async () => {
     worker.use(
       http.get('/api/v1/tags/name/:fqn', () =>

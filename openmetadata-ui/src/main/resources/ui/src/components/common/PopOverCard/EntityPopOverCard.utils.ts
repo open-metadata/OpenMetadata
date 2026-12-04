@@ -1,0 +1,39 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { EntityTabs, EntityType } from '../../../enums/entity.enum';
+import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
+import { getTableFQNFromColumnFQN } from '../../../utils/FqnUtils';
+
+/**
+ * Where the card's View more leads. A column has no page of its own, so it
+ * opens its table's schema tab; a type with no route gets no View more, rather
+ * than the Table fallback route with an FQN that is not a table.
+ */
+export const getHoverCardViewMoreHref = (
+  entityType: string,
+  fqn: string
+): string | undefined => {
+  let href: string | undefined;
+
+  if (entityType === EntityType.TABLE_COLUMN) {
+    href = entityUtilClassBase.getEntityLink(
+      EntityType.TABLE,
+      getTableFQNFromColumnFQN(fqn),
+      EntityTabs.SCHEMA
+    );
+  } else if (entityUtilClassBase.hasEntityLink(entityType)) {
+    href = entityUtilClassBase.getEntityLink(entityType, fqn);
+  }
+
+  return href;
+};

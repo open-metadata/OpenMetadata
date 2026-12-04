@@ -479,7 +479,8 @@ class EntityUtilClassBase {
    * The hover-card config for a type: its family, the fields to fetch, how the
    * entity maps onto the card and which facts load separately. A type with no
    * config gets the minimal card (name, type, path, then what the entity has).
-   * Collate registers its own types by overriding this in EntityUtilClassCollate.
+   * Collate registers its own types by overriding this in EntityUtilClassCollate
+   * (ADR:2026-12-04-hover-card-types-register-through-get-hover-card-config).
    */
   public getHoverCardConfig(entityType: string): HoverCardConfig | undefined {
     return getOwnHandler(HOVER_CARD_CONFIGS, entityType);
