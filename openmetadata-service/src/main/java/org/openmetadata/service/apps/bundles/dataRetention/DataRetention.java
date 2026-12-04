@@ -27,6 +27,7 @@ import org.openmetadata.schema.system.StepStats;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.AbstractNativeApplication;
+import org.openmetadata.service.jdbi3.ActivityStreamRepository;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO;
 import org.openmetadata.service.jdbi3.WorkflowDocStoreDAOs;
@@ -69,6 +70,7 @@ public class DataRetention extends AbstractNativeApplication {
   private final EntityTimeSeriesDAO testCaseResultsDAO;
   private final EntityTimeSeriesDAO profileDataDAO;
   private final CollectionDAO.AuditLogDAO auditLogDAO;
+  private final ActivityStreamRepository activityStreamRepository;
   private final WorkflowDocStoreDAOs.WorkflowDAO workflowDAO;
   private final WorkflowDocStoreDAOs.WorkflowInstanceTimeSeriesDAO workflowRunDAO;
   private final WorkflowDocStoreDAOs.WorkflowInstanceStateTimeSeriesDAO workflowRunStateDAO;
@@ -81,6 +83,7 @@ public class DataRetention extends AbstractNativeApplication {
     this.testCaseResultsDAO = collectionDAO.testCaseResultTimeSeriesDao();
     this.profileDataDAO = collectionDAO.profilerDataTimeSeriesDao();
     this.auditLogDAO = collectionDAO.auditLogDAO();
+    this.activityStreamRepository = new ActivityStreamRepository(collectionDAO.activityStreamDAO());
     this.workflowDAO = collectionDAO.workflowDAO();
     this.workflowRunDAO = collectionDAO.workflowInstanceTimeSeriesDAO();
     this.workflowRunStateDAO = collectionDAO.workflowInstanceStateTimeSeriesDAO();
@@ -157,6 +160,7 @@ public class DataRetention extends AbstractNativeApplication {
     entityStats.withAdditionalProperty("orphan_profile_data", new StepStats());
     entityStats.withAdditionalProperty("orphan_query_cost_time_series", new StepStats());
     entityStats.withAdditionalProperty("audit_logs", new StepStats());
+    entityStats.withAdditionalProperty("activity_stream", new StepStats());
     entityStats.withAdditionalProperty("automation_workflows", new StepStats());
     entityStats.withAdditionalProperty("workflow_runs", new StepStats());
     entityStats.withAdditionalProperty("workflow_run_states", new StepStats());
@@ -226,6 +230,16 @@ public class DataRetention extends AbstractNativeApplication {
       cleanActivityComments(activityCommentsRetentionPeriod);
     } else {
       LOG.info("Activity comments are retained indefinitely.");
+    }
+
+    Integer activityStreamRetentionPeriod = config.getActivityStreamRetentionPeriod();
+    if (isRetentionEnabled(activityStreamRetentionPeriod)) {
+      LOG.info(
+          "Starting cleanup for activity stream events with retention period: {} days.",
+          activityStreamRetentionPeriod);
+      cleanActivityStream(activityStreamRetentionPeriod);
+    } else {
+      LOG.info("Activity stream events are retained indefinitely.");
     }
 
     int testCaseResultsRetentionPeriod = config.getTestCaseResultsRetentionPeriod();
@@ -313,6 +327,23 @@ public class DataRetention extends AbstractNativeApplication {
                 .deleteExpiredActivityConversations(cutoffMillis, BATCH_SIZE));
 
     LOG.info("Activity comments cleanup complete.");
+  }
+
+  /**
+   * Deletes expired activity_stream rows in batches. The table is range-partitioned by month, but
+   * the 2.0 migration only created the catch-all partition and every row lives there, so dropping
+   * monthly partitions would remove nothing; row deletes are what bound the table. See
+   * ADR:2026-12-04-activity-stream-retention-is-opt-in-row-deletes-that-keep-commented-events.
+   */
+  private void cleanActivityStream(int retentionPeriod) {
+    LOG.info("Initiating activity stream cleanup: Retention = {} days.", retentionPeriod);
+    long cutoffMillis = getRetentionCutoffMillis(retentionPeriod);
+
+    executeWithStatsTracking(
+        "activity_stream",
+        () -> activityStreamRepository.deleteOlderThan(cutoffMillis, BATCH_SIZE));
+
+    LOG.info("Activity stream cleanup complete.");
   }
 
   private void cleanWorkflowRuns(int retentionPeriod) {

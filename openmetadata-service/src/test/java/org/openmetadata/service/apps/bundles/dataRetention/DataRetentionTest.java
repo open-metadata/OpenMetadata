@@ -67,6 +67,21 @@ class DataRetentionTest {
   }
 
   /**
+   * Activity stream retention is opt-in, like activity comments: a stored configuration saved before
+   * the field existed must read back as "keep forever", so an upgrade never starts deleting activity
+   * history on its own.
+   */
+  @Test
+  void activityStreamRetentionIsOffForConfigsSavedWithoutIt() {
+    DataRetentionConfiguration config =
+        JsonUtils.readValue(
+            "{\"changeEventRetentionPeriod\": 7}", DataRetentionConfiguration.class);
+
+    assertEquals(0, config.getActivityStreamRetentionPeriod());
+    assertFalse(DataRetention.isRetentionEnabled(config.getActivityStreamRetentionPeriod()));
+  }
+
+  /**
    * Models the drain the automation-workflow cleanup runs: each batch fetches up to BATCH_SIZE ids
    * oldest-first and reports only the rows it actually deleted, so one permanently undeletable row
    * heads every batch. This pins the predicate choice, not the delete itself - that needs a live
