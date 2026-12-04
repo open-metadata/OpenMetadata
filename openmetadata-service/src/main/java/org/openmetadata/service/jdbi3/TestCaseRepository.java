@@ -2607,6 +2607,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     private final TestSuite targetBundleSuite;
     private final List<UUID> importedTestCaseIds = new ArrayList<>();
     private final Map<String, UUID> importedTestSuiteIds = new HashMap<>();
+    private final Map<String, TestCase> dryRunTestCases = new HashMap<>();
     private final EntityRepository<EntityInterface<?>> versioningRepo =
         (EntityRepository<EntityInterface<?>>) Entity.getEntityRepository(TEST_SUITE);
     private final SubjectContext subjectContext;
@@ -2621,6 +2622,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     protected void createEntity(CSVPrinter printer, List<CSVRecord> csvRecords) throws IOException {
       // Process each test case record using getNextRecord to increment recordIndex
       while (recordIndex < csvRecords.size()) {
+        processRecord = true;
         CSVRecord csvRecord = getNextRecord(printer, csvRecords);
         if (csvRecord == null) {
           return; // Error has already been logged by getNextRecord
@@ -2682,6 +2684,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
                   List.of(
                       Pair.of(10, TagLabel.TagSource.CLASSIFICATION),
                       Pair.of(11, TagLabel.TagSource.GLOSSARY)));
+          if (!processRecord) {
+            continue;
+          }
           testCase.withTags(tagLabels);
 
           // Get repository instance first
@@ -2695,14 +2700,23 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
                   parsedLink.getFullyQualifiedFieldValue(), EntityInterfaceUtil.quoteName(name));
           testCase.setFullyQualifiedName(testCaseFqn);
           testCase.setEntityFQN(parsedLink.getFullyQualifiedFieldValue());
-          boolean isUpdate = repository.findByNameOrNull(testCaseFqn, Include.ALL) != null;
+          TestCase stored =
+              importResult.getDryRun() && dryRunTestCases.containsKey(testCaseFqn)
+                  ? dryRunTestCases.get(testCaseFqn)
+                  : TestCaseWriteAuthRequests.loadStoredForUpdate(repository, testCaseFqn);
+          boolean isUpdate = stored != null;
+          if (isUpdate) {
+            // The CSV format has no owner column, so keep the stored direct owners instead of
+            // letting updateOwnersForImport clear them.
+            testCase.setOwners(TestCaseWriteAuthRequests.directOwners(stored.getOwners()));
+          }
 
           // A row can name any table, so it is checked as the matching REST write, before anything
           // is created for it (e.g. the table's test suite)
           authorizeRowForAny(
               () ->
                   isUpdate
-                      ? TestCaseWriteAuthRequests.forUpdate(testCase)
+                      ? TestCaseWriteAuthRequests.forImportUpdate(stored, testCase)
                       : TestCaseWriteAuthRequests.forCreate(testCase));
 
           if (testSuiteFqn != null && !testSuiteFqn.trim().isEmpty()) {
@@ -2715,6 +2729,11 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
 
           if (importResult.getDryRun()) {
             repository.checkForImport(testCase, isUpdate);
+            TestCase dryRunSnapshot = JsonUtils.deepCopy(testCase, TestCase.class);
+            if (dryRunSnapshot.getId() == null) {
+              dryRunSnapshot.setId(isUpdate ? stored.getId() : UUID.randomUUID());
+            }
+            dryRunTestCases.put(testCaseFqn, dryRunSnapshot);
             importSuccess(printer, csvRecord, isUpdate ? ENTITY_UPDATED : ENTITY_CREATED);
           } else {
             repository.prepareInternal(testCase, isUpdate);
@@ -2730,7 +2749,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
               testCase.setUpdatedBy(importedBy);
             }
             RestUtil.PutResponse<TestCase> response =
-                repository.createOrUpdateForImport(null, testCase, importedBy);
+                isUpdate
+                    ? repository.updateForImportIfCurrent(null, stored, testCase, importedBy)
+                    : repository.createForImport(null, testCase, importedBy);
             if (targetBundleSuite != null) {
               importedTestCaseIds.add(response.getEntity().getId());
             }

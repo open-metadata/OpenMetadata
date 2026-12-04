@@ -14,12 +14,13 @@
 package org.openmetadata.service.resources.dqtests;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
-import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import jakarta.json.JsonPatch;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.openmetadata.schema.tests.TestCase;
@@ -29,21 +30,57 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
+import org.openmetadata.service.resources.tags.TagLabelUtil;
 import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.TestCaseResourceContext;
+import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.JsonPatchUtils;
 
 /**
  * The permissions a test-case write is checked against under {@code AuthorizationLogic.ANY}, shared
- * by {@code PUT /v1/dataQuality/testCases} and the ODCS contract import so the two cannot drift
- * (ADR:2026-10-30-a-test-case-write-is-authorized-as-a-create-or-an-update).
+ * by {@code PUT /v1/dataQuality/testCases}, CSV imports and the ODCS contract import so they cannot
+ * drift (ADR:2026-10-30-a-test-case-write-is-authorized-as-a-create-or-an-update).
  */
 public final class TestCaseWriteAuthRequests {
   private TestCaseWriteAuthRequests() {}
+
+  /**
+   * Loads the stored test case for an update check, hydrating only its direct policy and tag fields
+   * (without inheritance) so field comparisons treat inherited-to-direct writes as real edits while
+   * keeping the exact stored version for optimistic locking.
+   */
+  public static TestCase loadStoredForUpdate(TestCaseRepository repository, String fqn) {
+    TestCase stored = repository.findByNameOrNull(fqn, Include.ALL);
+    if (stored != null) {
+      repository.setFieldsInternal(stored, authorizationAndTagFields(repository));
+    }
+    return stored;
+  }
+
+  /**
+   * Returns a copy of {@code existing} hydrated with only its direct policy and tag fields, for a
+   * caller that already loaded the stored row and will persist through optimistic locking against
+   * it.
+   */
+  public static TestCase hydrateDirectFields(TestCaseRepository repository, TestCase existing) {
+    TestCase direct = JsonUtils.deepCopy(existing, TestCase.class);
+    repository.setFieldsInternal(direct, authorizationAndTagFields(repository));
+    return direct;
+  }
+
+  /** Direct (non-inherited) owner references from {@code owners}. */
+  public static List<EntityReference> directOwners(List<EntityReference> owners) {
+    return listOrEmpty(owners).stream()
+        .filter(ref -> ref != null && !Boolean.TRUE.equals(ref.getInherited()))
+        .toList();
+  }
 
   /**
    * Creating needs CreateTests on the table or Create on the test case, checked against the request:
@@ -65,14 +102,40 @@ public final class TestCaseWriteAuthRequests {
    * for the owners and tags the update changes, so a Deny rule on one of them refuses the update.
    */
   public static List<AuthRequest> forUpdate(TestCase testCase) {
-    ResourceContextInterface testCaseContext =
-        TestCaseResourceContext.builder().name(testCase.getFullyQualifiedName()).build();
-    TestCase stored =
-        Entity.getEntityByName(
-            Entity.TEST_CASE, testCase.getFullyQualifiedName(), "owners,tags", Include.ALL);
+    TestCaseRepository repository =
+        (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
+    TestCase stored = loadStoredForUpdate(repository, testCase.getFullyQualifiedName());
+    if (stored == null) {
+      throw EntityNotFoundException.byName(testCase.getFullyQualifiedName());
+    }
+    return forUpdate(stored, testCase);
+  }
+
+  /**
+   * Update requests built against the exact {@code stored} snapshot that will be saved via
+   * optimistic locking. Policy conditions (such as {@code isOwner()} and {@code matchAnyTag(...)})
+   * evaluate against the stored test case rather than the parent table.
+   */
+  public static List<AuthRequest> forUpdate(TestCase stored, TestCase testCase) {
+    return forUpdate(stored, testCase, false);
+  }
+
+  /**
+   * Update requests for a CSV import row against {@code stored}: unlike a regular PUT, an import
+   * replaces the test case's direct tags, so tag removals are also authorized.
+   */
+  public static List<AuthRequest> forImportUpdate(TestCase stored, TestCase testCase) {
+    return forUpdate(stored, testCase, true);
+  }
+
+  private static List<AuthRequest> forUpdate(
+      TestCase stored, TestCase testCase, boolean replaceFields) {
+    TestCaseRepository repository =
+        (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
+    ResourceContextInterface testCaseContext = snapshotContext(repository, stored);
     List<MetadataOperation> editOperations = new ArrayList<>();
     editOperations.add(MetadataOperation.EDIT_ALL);
-    editOperations.addAll(fieldOperations(stored, testCase));
+    editOperations.addAll(fieldOperations(stored, testCase, replaceFields));
     return List.of(
         new AuthRequest(
             new OperationContext(Entity.TABLE, MetadataOperation.EDIT_TESTS),
@@ -85,28 +148,86 @@ public final class TestCaseWriteAuthRequests {
             testCaseContext));
   }
 
+  static ResourceContextInterface snapshotContext(TestCaseRepository repository, TestCase stored) {
+    TestCase authView = JsonUtils.deepCopy(stored, TestCase.class);
+    repository.setInheritedFieldsInternal(authView, authorizationAndTagFields(repository));
+    return new ResourceContext<>(Entity.TEST_CASE, authView, repository) {
+      @Override
+      public List<TagLabel> getTags() {
+        // Evaluate tag conditions against the authorized snapshot without reloading from storage.
+        return listOrEmpty(authView.getTags());
+      }
+    };
+  }
+
+  private static Fields authorizationAndTagFields(TestCaseRepository repository) {
+    return ResourceContext.authorizationFields(repository, repository.getFields(Entity.FIELD_TAGS));
+  }
+
   /**
    * The owner and tag operations a PUT of {@code update} needs on {@code stored}: it replaces the
-   * owners when it names different ones, and adds the tags the stored test case does not have.
+   * direct owners when it names different ones, and adds direct tags the stored test case does not
+   * directly have.
    */
   static Set<MetadataOperation> fieldOperations(TestCase stored, TestCase update) {
-    TestCase updated = JsonUtils.deepCopy(stored, TestCase.class);
-    if (!nullOrEmpty(update.getOwners()) && !sameIds(stored.getOwners(), update.getOwners())) {
-      updated.setOwners(update.getOwners());
+    return fieldOperations(stored, update, false);
+  }
+
+  /**
+   * The owner and tag operations an update of {@code stored} needs. Inherited owners and derived
+   * tags are stripped before diffing so promoting an inherited assignment to a direct one is
+   * authorized as an edit. When {@code replaceFields} is true (CSV import), omitted direct tags and
+   * owners are treated as removals rather than preserved.
+   */
+  static Set<MetadataOperation> fieldOperations(
+      TestCase stored, TestCase update, boolean replaceFields) {
+    List<EntityReference> storedOwners = directOwners(stored.getOwners());
+    List<EntityReference> updateOwners = directOwners(update.getOwners());
+    List<TagLabel> storedTags = directTags(stored.getTags());
+    List<TagLabel> updateTags = directTags(update.getTags());
+
+    TestCase baseline = JsonUtils.deepCopy(stored, TestCase.class);
+    baseline.setOwners(storedOwners);
+    baseline.setTags(storedTags);
+
+    TestCase target = JsonUtils.deepCopy(baseline, TestCase.class);
+    if ((replaceFields || !updateOwners.isEmpty()) && !sameIds(storedOwners, updateOwners)) {
+      target.setOwners(updateOwners);
     }
-    if (!nullOrEmpty(update.getTags())) {
-      List<TagLabel> tags = new ArrayList<>(listOrEmpty(stored.getTags()));
-      Set<String> storedTags = new HashSet<>();
-      tags.forEach(tag -> storedTags.add(tag.getTagFQN()));
-      update.getTags().stream()
-          .filter(tag -> !storedTags.contains(tag.getTagFQN()))
-          .forEach(tags::add);
-      updated.setTags(tags);
+
+    if (replaceFields) {
+      Map<String, TagLabel> storedByKey = new LinkedHashMap<>();
+      for (TagLabel tag : storedTags) {
+        storedByKey.putIfAbsent(tagKey(tag), tag);
+      }
+      Set<String> updateKeys = tagKeys(updateTags);
+      List<TagLabel> replaced = new ArrayList<>();
+      for (TagLabel tag : storedTags) {
+        if (updateKeys.contains(tagKey(tag))) {
+          replaced.add(tag);
+        }
+      }
+      for (TagLabel tag : updateTags) {
+        if (!storedByKey.containsKey(tagKey(tag))) {
+          replaced.add(tag);
+        }
+      }
+      target.setTags(replaced);
+    } else if (!updateTags.isEmpty()) {
+      List<TagLabel> merged = new ArrayList<>(storedTags);
+      Set<String> storedKeys = tagKeys(storedTags);
+      for (TagLabel tag : updateTags) {
+        if (storedKeys.add(tagKey(tag))) {
+          merged.add(tag);
+        }
+      }
+      target.setTags(merged);
     }
-    JsonPatch patch = JsonUtils.getJsonPatch(stored, updated);
+
+    JsonPatch patch = JsonUtils.getJsonPatch(baseline, target);
     return patch.toJsonArray().isEmpty()
         ? Set.of()
-        : JsonPatchUtils.getMetadataOperations(Entity.TEST_CASE, stored, patch);
+        : JsonPatchUtils.getMetadataOperations(Entity.TEST_CASE, baseline, patch);
   }
 
   /**
@@ -128,11 +249,44 @@ public final class TestCaseWriteAuthRequests {
     return operations.toArray(new MetadataOperation[0]);
   }
 
+  private static List<TagLabel> directTags(List<TagLabel> tags) {
+    return listOrEmpty(tags).stream()
+        .filter(tag -> tag != null && !TagLabelUtil.isSystemGenerated(tag))
+        .toList();
+  }
+
+  private static String tagKey(TagLabel tag) {
+    TagLabel.TagSource source =
+        tag.getSource() != null ? tag.getSource() : TagLabel.TagSource.CLASSIFICATION;
+    return tag.getTagFQN() + ":" + source;
+  }
+
+  private static Set<String> tagKeys(List<TagLabel> tags) {
+    Set<String> keys = new HashSet<>();
+    for (TagLabel tag : tags) {
+      keys.add(tagKey(tag));
+    }
+    return keys;
+  }
+
   private static boolean sameIds(List<EntityReference> stored, List<EntityReference> update) {
+    if (stored.isEmpty() && update.isEmpty()) {
+      return true;
+    }
     Set<UUID> storedIds = new HashSet<>();
-    listOrEmpty(stored).forEach(ref -> storedIds.add(ref.getId()));
+    for (EntityReference ref : stored) {
+      if (ref.getId() == null) {
+        return false;
+      }
+      storedIds.add(ref.getId());
+    }
     Set<UUID> updateIds = new HashSet<>();
-    update.forEach(ref -> updateIds.add(ref.getId()));
+    for (EntityReference ref : update) {
+      if (ref.getId() == null) {
+        return false;
+      }
+      updateIds.add(ref.getId());
+    }
     return storedIds.equals(updateIds);
   }
 
