@@ -442,6 +442,24 @@ export const useTestCaseDetailPage = ({
     },
     [testCaseFQN, urlTab, location.state]
   );
+  // The store outlives this page, so a response that lands after the user left
+  // this version (signal aborted) would put a snapshot nobody is viewing on screen.
+  const fetchCurrentVersion = useCallback(
+    async (id: string, signal: AbortSignal) => {
+      try {
+        const response = await getTestCaseVersionDetails(id, version);
+        if (!signal.aborted) {
+          setTestCase(response);
+        }
+      } catch (error) {
+        if (!signal.aborted) {
+          showErrorToast(error as AxiosError);
+        }
+      }
+    },
+    [version, setTestCase]
+  );
+
   const displayName = useMemo(() => {
     return isVersionPage
       ? getEntityVersionByField(
@@ -464,31 +482,14 @@ export const useTestCaseDetailPage = ({
   }, [testCaseFQN, hasViewPermission]);
 
   useEffect(() => {
-    // The store outlives this page, so a response that lands after the user
-    // left this version would put a snapshot nobody is viewing on screen.
-    let isActive = true;
-
-    const fetchCurrentVersion = async (id: string) => {
-      try {
-        const response = await getTestCaseVersionDetails(id, version);
-        if (isActive) {
-          setTestCase(response);
-        }
-      } catch (error) {
-        if (isActive) {
-          showErrorToast(error as AxiosError);
-        }
-      }
-    };
+    const controller = new AbortController();
 
     if (testCase?.id && isVersionPage) {
-      fetchCurrentVersion(testCase.id);
+      fetchCurrentVersion(testCase.id, controller.signal);
     }
 
-    return () => {
-      isActive = false;
-    };
-  }, [version, testCase?.id, isVersionPage, setTestCase]);
+    return () => controller.abort();
+  }, [testCase?.id, isVersionPage, fetchCurrentVersion]);
 
   const extraDropdownContent = useMemo(() => {
     const isColumn = testCase?.entityLink.includes('::columns::');
