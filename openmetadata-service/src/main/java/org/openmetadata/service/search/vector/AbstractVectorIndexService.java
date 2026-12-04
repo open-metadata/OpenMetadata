@@ -150,6 +150,10 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       Set<String> readableAnchorIds,
       String rbacFilterJson);
 
+  /** Rank candidate anchors for live file authorization using the query's existing embedding. */
+  protected abstract String buildFileAnchorProbe(
+      float[] vector, VectorSearchParameters parameters, String rbacFilterJson);
+
   /** The engine's kNN clause, for use inside another query; see {@link #knnQueryClause}. */
   protected abstract String buildKnnQueryClause(
       float[] vector,
@@ -1938,8 +1942,17 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   }
 
   @Override
-  @SuppressWarnings("unchecked")
+  public VectorSearchResponse searchFileMemories(VectorSearchParameters parameters) {
+    return search(parameters, true);
+  }
+
+  @Override
   public VectorSearchResponse search(VectorSearchParameters parameters) {
+    return search(parameters, false);
+  }
+
+  @SuppressWarnings("unchecked")
+  private VectorSearchResponse search(VectorSearchParameters parameters, boolean fileMemories) {
     String query = parameters.query();
     int size = parameters.size();
     int from = parameters.from();
@@ -1965,8 +1978,12 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
           overFetchSize = Math.min(overFetchSize, k);
         }
 
-        String aliasName = vectorSearchTarget(parameters.filters());
-        Set<String> readableAnchorIds = readableAnchors.apply(parameters);
+        String aliasName =
+            fileMemories ? fileMemorySearchTarget() : vectorSearchTarget(parameters.filters());
+        Set<String> readableAnchorIds =
+            fileMemories
+                ? readableFileMemoryAnchors(queryVector, parameters, aliasName, rbacFilterJson)
+                : readableAnchors.apply(parameters);
         while (!exhausted && byParent.size() < requestedParents) {
           String queryJson =
               buildKnnSearch(
@@ -2023,6 +2040,21 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       LOG.error("Vector search failed: {}", e.getMessage(), e);
       throw new RuntimeException("Vector search failed", e);
     }
+  }
+
+  protected String fileMemorySearchTarget() {
+    return Entity.getSearchRepository().getIndexOrAliasName(Entity.CONTEXT_MEMORY);
+  }
+
+  private Set<String> readableFileMemoryAnchors(
+      float[] vector, VectorSearchParameters parameters, String target, String rbacFilterJson) {
+    return VectorSearchMemoryAccess.needsFileAnchorProbe(parameters.subjectContext())
+        ? VectorSearchMemoryAccess.readableFileMemoryAnchors(
+            this,
+            target,
+            parameters.subjectContext(),
+            buildFileAnchorProbe(vector, parameters, rbacFilterJson))
+        : Set.of();
   }
 
   /**

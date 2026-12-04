@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -44,6 +45,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -89,6 +91,7 @@ import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.entity.data.QueryCostSearchResult;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
@@ -140,6 +143,8 @@ import org.openmetadata.service.search.vector.VectorSearchQueryBuilder;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.client.GoogleEmbeddingClient;
 import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.slf4j.LoggerFactory;
 import os.org.opensearch.client.opensearch._types.ErrorResponse;
@@ -258,6 +263,7 @@ class SearchRepositoryBehaviorTest {
           Entity.QUERY);
 
   private SearchClient searchClient;
+  private RecordingEngine engine;
   private SearchIndexFactory searchIndexFactory;
   private SearchRepository repository;
 
@@ -265,6 +271,8 @@ class SearchRepositoryBehaviorTest {
   void setUp() {
     searchClient = mock(SearchClient.class);
     when(searchClient.isClientAvailable()).thenReturn(true);
+    engine = new RecordingEngine();
+    when(searchClient.searchEngine()).thenReturn(engine);
     searchIndexFactory = mock(SearchIndexFactory.class);
     repository =
         newRepository(
@@ -2155,12 +2163,13 @@ class SearchRepositoryBehaviorTest {
             Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
     AggregationRequest aggregation = new AggregationRequest().withIndex("column_search_index");
 
+    SubjectContext reader = reader();
     Response search;
     Response aggregate;
     try (MockedStatic<SettingsCache> settingsCache = columnIndexing(false)) {
-      search = repo.search(new SearchRequest().withIndex(Entity.TABLE_COLUMN), null);
-      aggregate = repo.aggregate(aggregation, null);
-      repo.search(new SearchRequest().withIndex(Entity.TABLE), null);
+      search = repo.search(new SearchRequest().withIndex(Entity.TABLE_COLUMN), reader);
+      aggregate = repo.aggregate(aggregation, reader);
+      repo.search(new SearchRequest().withIndex(Entity.TABLE), reader);
     }
 
     for (Response response : List.of(search, aggregate)) {
@@ -2169,10 +2178,12 @@ class SearchRepositoryBehaviorTest {
       assertTrue(body.at("/hits/hits").isEmpty());
       assertTrue(body.get("aggregations").isObject());
     }
-    verify(searchClient, never())
-        .search(eq(new SearchRequest().withIndex(Entity.TABLE_COLUMN)), any());
-    verify(searchClient, never()).aggregate(aggregation, null);
-    verify(searchClient).search(eq(new SearchRequest().withIndex(Entity.TABLE)), any());
+    assertEquals(
+        List.of(new SearchRequest().withIndex(Entity.TABLE)),
+        engine.operations(ReadOperation.Search.class).stream()
+            .map(ReadOperation.Search::request)
+            .toList());
+    assertTrue(engine.operations(ReadOperation.Aggregate.class).isEmpty());
   }
 
   @Test
@@ -4027,16 +4038,15 @@ class SearchRepositoryBehaviorTest {
             + "{\"_source\":{\"id\":\""
             + UUID.randomUUID()
             + "\",\"fullyQualifiedName\":\"\",\"entityType\":\"table\"}}]}}";
-    when(searchClient.search(any(SearchRequest.class), eq(null)))
-        .thenReturn(Response.ok(payload).build());
+    engine.answer(ReadOperation.Search.class, Response.ok(payload).build());
 
     List<EntityReference> references =
         repository.getEntitiesContainingFQNFromES("svc.db.schema", 10, "table_search_index");
 
-    ArgumentCaptor<SearchRequest> requestCaptor = ArgumentCaptor.forClass(SearchRequest.class);
-    verify(searchClient).search(requestCaptor.capture(), eq(null));
-    assertEquals("cluster_table_search_index", requestCaptor.getValue().getIndex());
-    assertTrue(requestCaptor.getValue().getQueryFilter().contains("svc.db.schema"));
+    SearchRequest sent = engine.onlyOperation(ReadOperation.Search.class).request();
+    assertEquals("cluster_table_search_index", sent.getIndex());
+    assertTrue(sent.getQueryFilter().contains("svc.db.schema"));
+    assertSame(ReadPolicy.UNRESTRICTED, engine.policies().getFirst());
     assertEquals(2, references.size());
     assertTrue(references.stream().anyMatch(reference -> firstId.equals(reference.getId())));
     assertTrue(references.stream().anyMatch(reference -> secondId.equals(reference.getId())));
@@ -4356,21 +4366,21 @@ class SearchRepositoryBehaviorTest {
   @Test
   void requestAndAggregationWrappersDelegateToSearchClient() throws IOException {
     SearchRequest request = new SearchRequest().withQuery("orders");
-    SubjectContext subjectContext = mock(SubjectContext.class);
+    SubjectContext subjectContext = reader();
     AggregationRequest aggregationRequest = new AggregationRequest();
     Response response = Response.ok("payload").build();
     QueryCostSearchResult queryCostResult = mock(QueryCostSearchResult.class);
 
-    when(searchClient.previewSearch(request, subjectContext, null)).thenReturn(response);
-    when(searchClient.searchWithNLQ(request, subjectContext)).thenReturn(response);
-    when(searchClient.searchWithDirectQuery(request, subjectContext)).thenReturn(response);
+    engine.answer(ReadOperation.PreviewSearch.class, response);
+    engine.answer(ReadOperation.SourceUrlLookup.class, response);
+    engine.answer(ReadOperation.Aggregate.class, response);
+    engine.answer(ReadOperation.CountByType.class, response);
+    when(searchClient.searchWithNLQ(request, AccessScope.forUser(subjectContext)))
+        .thenReturn(response);
+    when(searchClient.searchWithDirectQuery(request, AccessScope.forUser(subjectContext)))
+        .thenReturn(response);
     when(searchClient.getDocByID("idx", "00000000-0000-0000-0000-000000000123"))
         .thenReturn(response);
-    when(searchClient.searchBySourceUrl("https://src", null)).thenReturn(response);
-    when(searchClient.aggregate(aggregationRequest)).thenReturn(response);
-    when(searchClient.aggregate(aggregationRequest, subjectContext)).thenReturn(response);
-    when(searchClient.getEntityTypeCounts(request, "global")).thenReturn(response);
-    when(searchClient.getEntityTypeCounts(request, "global", subjectContext)).thenReturn(response);
     when(searchClient.getQueryCostRecords("service")).thenReturn(queryCostResult);
 
     assertSame(response, repository.previewSearch(request, subjectContext, null));
@@ -4379,7 +4389,7 @@ class SearchRepositoryBehaviorTest {
     assertSame(
         response,
         repository.getDocument("idx", UUID.fromString("00000000-0000-0000-0000-000000000123")));
-    assertSame(response, repository.searchBySourceUrl("https://src", null));
+    assertSame(response, repository.searchBySourceUrl("https://src", subjectContext));
     assertSame(response, repository.aggregate(aggregationRequest));
     // The subject-aware overload is what SearchResource.aggregate calls, so the aggregation
     // buckets are computed only over documents the caller is permitted to see.
@@ -4389,40 +4399,26 @@ class SearchRepositoryBehaviorTest {
     // what the same caller sees in the listing instead of being capped at org-wide memories.
     assertSame(response, repository.getEntityTypeCounts(request, "global", subjectContext));
     assertSame(queryCostResult, repository.getQueryCostRecords("service"));
+
+    List<ReadPolicy> aggregatePolicies = engine.policiesFor(ReadOperation.Aggregate.class);
+    assertSame(ReadPolicy.UNRESTRICTED, aggregatePolicies.get(0));
+    assertNotSame(ReadPolicy.UNRESTRICTED, aggregatePolicies.get(1));
+    List<ReadPolicy> countPolicies = engine.policiesFor(ReadOperation.CountByType.class);
+    assertSame(ReadPolicy.UNRESTRICTED, countPolicies.get(0));
+    assertNotSame(ReadPolicy.UNRESTRICTED, countPolicies.get(1));
   }
 
   @Test
   void listAndPaginationWrappersUseMappedIndices() throws IOException {
     SearchListFilter filter = mock(SearchListFilter.class);
     SearchSortFilter sortFilter = mock(SearchSortFilter.class);
-    SearchResultListMapper listMapper = mock(SearchResultListMapper.class);
-    SubjectContext subjectContext = mock(SubjectContext.class);
+    SearchResultListMapper listMapper = new SearchResultListMapper(List.of(), 3L);
+    SubjectContext subjectContext = reader();
 
     when(filter.getCondition(Entity.TABLE)).thenReturn("status = 'Active'");
     when(filter.getMemoryStatuses()).thenReturn(List.of(ContextMemoryStatus.DEPRECATED));
-    when(searchClient.listWithOffset(
-            "status = 'Active'", 25, 10, "cluster_table_search_index", sortFilter, "orders", null))
-        .thenReturn(listMapper);
-    when(searchClient.listWithOffset(
-            "status = 'Active'",
-            25,
-            10,
-            "cluster_table_search_index",
-            sortFilter,
-            "orders",
-            "query",
-            subjectContext,
-            List.of(ContextMemoryStatus.DEPRECATED)))
-        .thenReturn(listMapper);
-    when(searchClient.listWithDeepPagination(
-            "cluster_table_search_index",
-            "orders",
-            "status = 'Active'",
-            new String[] {"name"},
-            sortFilter,
-            15,
-            new Object[] {"after"}))
-        .thenReturn(listMapper);
+    engine.answer(ReadOperation.OffsetPage.class, listMapper);
+    engine.answer(ReadOperation.DeepPage.class, listMapper);
 
     assertSame(
         listMapper, repository.listWithOffset(filter, 25, 10, Entity.TABLE, sortFilter, "orders"));
@@ -4440,6 +4436,19 @@ class SearchRepositoryBehaviorTest {
             sortFilter,
             15,
             new Object[] {"after"}));
+
+    List<ReadOperation.OffsetPage> pages = engine.operations(ReadOperation.OffsetPage.class);
+    assertEquals("cluster_table_search_index", pages.get(0).index());
+    assertEquals("status = 'Active'", pages.get(0).filter());
+    assertEquals("orders", pages.get(0).query());
+    assertEquals("query", pages.get(1).queryString());
+    assertEquals(25, pages.get(0).spec().limit());
+    assertEquals(10, pages.get(0).spec().offset());
+    assertEquals(List.of(ContextMemoryStatus.DEPRECATED), pages.get(0).spec().memoryStatuses());
+    assertSame(ReadPolicy.UNRESTRICTED, engine.policiesFor(ReadOperation.OffsetPage.class).get(0));
+    ReadOperation.DeepPage deep = engine.onlyOperation(ReadOperation.DeepPage.class);
+    assertEquals("cluster_table_search_index", deep.index());
+    assertEquals(15, deep.spec().cursor().size());
   }
 
   @Test
@@ -4462,7 +4471,12 @@ class SearchRepositoryBehaviorTest {
     when(searchClient.searchLineageByEntityCount(entityCountRequest)).thenReturn(lineageResult);
     when(searchClient.searchEntityRelationship("svc.db.orders", 1, 2, "{}", false))
         .thenReturn(response);
-    when(searchClient.searchDataQualityLineage("svc.db.orders", 1, "{}", false, null))
+    when(searchClient.searchDataQualityLineage(
+            "svc.db.orders",
+            1,
+            "{}",
+            false,
+            AccessScope.system(SystemReason.INTERNAL_QUALITY_LINEAGE)))
         .thenReturn(response);
     when(searchClient.searchSchemaEntityRelationship("svc.db.orders", 1, 2, "{}", false))
         .thenReturn(response);
@@ -4718,7 +4732,7 @@ class SearchRepositoryBehaviorTest {
   void reportingWrappersDelegateToSearchClient() throws IOException {
     SearchAggregation searchAggregation = mock(SearchAggregation.class);
     SearchListFilter filter = mock(SearchListFilter.class);
-    SubjectContext subjectContext = mock(SubjectContext.class);
+    SubjectContext subjectContext = reader();
     jakarta.json.JsonObject aggregationResult = mock(jakarta.json.JsonObject.class);
     DataQualityReport report = new DataQualityReport();
     Response response = Response.ok("chart").build();
@@ -4731,13 +4745,9 @@ class SearchRepositoryBehaviorTest {
                 .SearchSchemaEntityRelationshipResult();
 
     when(filter.getCondition(Entity.TABLE)).thenReturn("deleted = false");
-    when(searchClient.searchByField("name", "orders", "table", false, 0, 10, null))
-        .thenReturn(response);
-    when(searchClient.aggregate("query", Entity.TABLE, searchAggregation, "deleted = false"))
-        .thenReturn(aggregationResult);
-    when(searchClient.genericAggregation("query", "table", searchAggregation)).thenReturn(report);
-    when(searchClient.genericAggregation("query", "table", searchAggregation, subjectContext))
-        .thenReturn(report);
+    engine.answer(ReadOperation.FieldLookup.class, response);
+    engine.answer(ReadOperation.RawAggregate.class, aggregationResult);
+    engine.answer(ReadOperation.GenericAggregate.class, report);
     when(searchClient.listDataInsightChartResult(
             10L,
             20L,
@@ -4752,7 +4762,9 @@ class SearchRepositoryBehaviorTest {
     when(searchClient.getSchemaEntityRelationship("svc.db.schema", "{}", "*", 1, 2, 3, 4, false))
         .thenReturn(schemaResult);
 
-    assertSame(response, repository.searchByField("name", "orders", "table", false, 0, 10, null));
+    assertSame(
+        response,
+        repository.searchByField("name", "orders", "table", false, 0, 10, subjectContext));
     assertSame(
         aggregationResult, repository.aggregate("query", Entity.TABLE, searchAggregation, filter));
     assertSame(report, repository.genericAggregation("query", "table", searchAggregation));
@@ -4998,6 +5010,55 @@ class SearchRepositoryBehaviorTest {
     @Override
     public Map<String, Object> buildSearchIndexDocInternal(Map<String, Object> esDoc) {
       return document;
+    }
+  }
+
+  private static SubjectContext reader() {
+    return new SubjectContext(
+        new User().withId(UUID.randomUUID()).withName("reader").withIsAdmin(true), null);
+  }
+
+  /** Records every operation the gateway lets through and answers from canned results. */
+  private static final class RecordingEngine implements SearchEngine {
+    private final List<ReadOperation<?>> operations = new ArrayList<>();
+    private final List<ReadPolicy> policies = new ArrayList<>();
+    private final Map<Class<?>, Object> answers = new HashMap<>();
+
+    void answer(Class<?> operationType, Object result) {
+      answers.put(operationType, result);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <R> R execute(ReadOperation<R> operation, ReadPolicy policy) {
+      operations.add(operation);
+      policies.add(policy);
+      R result = (R) answers.get(operation.getClass());
+      return result != null ? result : empty(operation);
+    }
+
+    List<ReadPolicy> policies() {
+      return policies;
+    }
+
+    <T extends ReadOperation<?>> List<T> operations(Class<T> type) {
+      return operations.stream().filter(type::isInstance).map(type::cast).toList();
+    }
+
+    <T extends ReadOperation<?>> T onlyOperation(Class<T> type) {
+      List<T> matching = operations(type);
+      assertEquals(1, matching.size());
+      return matching.getFirst();
+    }
+
+    List<ReadPolicy> policiesFor(Class<? extends ReadOperation<?>> type) {
+      List<ReadPolicy> matching = new ArrayList<>();
+      for (int i = 0; i < operations.size(); i++) {
+        if (type.isInstance(operations.get(i))) {
+          matching.add(policies.get(i));
+        }
+      }
+      return matching;
     }
   }
 }
