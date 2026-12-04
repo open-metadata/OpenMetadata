@@ -24,12 +24,12 @@ import { ActivityEventType } from '../../../generated/entity/activity/activityEv
 import { TestCaseStatus } from '../../../generated/tests/testCase';
 import MyDataPage from '../../../pages/MyDataPage/MyDataPage.component';
 import {
-  closeToasts,
   PERSONA_USER,
   saveLayout,
   serveDocStore,
   switchToPersonaUser,
 } from '../customize-page/customizePage';
+import { closeToasts } from '../session';
 import { uid } from '../fixtures/entities';
 import { searchPage } from '../fixtures/paging';
 import { worker } from '../msw';

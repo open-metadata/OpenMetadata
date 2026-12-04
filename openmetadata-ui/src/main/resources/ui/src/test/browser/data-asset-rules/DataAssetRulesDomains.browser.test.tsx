@@ -26,7 +26,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { GlossaryTerm } from '../../../generated/entity/data/glossaryTerm';
 import { Table } from '../../../generated/entity/data/table';
-import { closeToasts } from '../customize-page/customizePage';
+import { closeToasts } from '../session';
 import {
   entityConfig,
   EntityLike,

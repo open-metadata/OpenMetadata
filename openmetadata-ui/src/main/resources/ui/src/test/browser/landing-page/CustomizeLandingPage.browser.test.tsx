@@ -22,7 +22,6 @@ import { PageType } from '../../../generated/system/ui/page';
 import { WidgetConfig } from '../../../interface/customization.interface';
 import { getMyDataWidgetBaseKey } from '../../../utils/CustomizeMyDataPageWidgetUtils';
 import {
-  closeToasts,
   DocStore,
   PERSONA_USER,
   savedPage,
@@ -30,6 +29,7 @@ import {
   serveDocStore,
   switchToPersonaUser,
 } from '../customize-page/customizePage';
+import { closeToasts } from '../session';
 import { currentUrl } from '../renderWithApp';
 import { suiteTimeout } from '../timeouts';
 import {
