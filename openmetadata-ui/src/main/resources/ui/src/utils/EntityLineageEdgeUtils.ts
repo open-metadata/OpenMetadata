@@ -433,11 +433,37 @@ const getEdgePath = (
     : edgePath;
 };
 
+const SIDE_LOOP_WIDTH = 40;
+
+// A column edge inside one node starts and ends on the node's right side, so it
+// loops out to the right and back in, instead of the node-level arc over the
+// header that would run behind the node body.
+const getSideLoopPathData = ({
+  sourceX,
+  sourceY,
+  targetY,
+}: EdgeAlignmentPathDataProps) => {
+  const loopX = sourceX + SIDE_LOOP_WIDTH;
+
+  return {
+    edgePath: `M ${sourceX} ${sourceY} C ${loopX} ${sourceY} ${loopX} ${targetY} ${sourceX} ${targetY}`,
+    edgeCenterX: sourceX + SIDE_LOOP_WIDTH * 0.75,
+    edgeCenterY: (sourceY + targetY) / 2,
+  };
+};
+
 export const getEdgePathData = (
   source: string,
   target: string,
   edgePathData: EdgeAlignmentPathDataProps
 ) => {
+  if (
+    isSelfConnectingEdge(source, target) &&
+    edgePathData.sourceX === edgePathData.targetX
+  ) {
+    return getSideLoopPathData(edgePathData);
+  }
+
   const { sourceX, sourceY, targetX, targetY } = getEdgePathAlignmentData(
     source,
     target,
