@@ -1415,6 +1415,56 @@ class RdfIndexAppTest {
       assertEquals(RdfProjectionState.DEGRADED, resolverAfter(partialOnPreUpgrade).resolve());
     }
 
+    @Test
+    @DisplayName(
+        "A run that indexed entities from stored data only never stamps or preserves the"
+            + " authorization projection version")
+    void storedDataOnlyRunLeavesTheAuthProjectionStale() throws Exception {
+      @SuppressWarnings("unchecked")
+      EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getEntityList).thenReturn(Set.of("table", "dashboard"));
+        entityMock.when(() -> Entity.getEntityRepository(anyString())).thenReturn(repository);
+        Set<String> all = Set.of("table", "dashboard");
+        Set<String> partial = Set.of("table");
+
+        // A full rebuild stamps the version unless an entity was indexed from stored data only.
+        assertTrue(appAfterRun(all, true, false, false).authProjectionCurrentAfterRun());
+        assertFalse(appAfterRun(all, true, false, true).authProjectionCurrentAfterRun());
+        // A non-destructive partial run over a current graph keeps it, on the same condition.
+        assertTrue(appAfterRun(partial, false, true, false).authProjectionCurrentAfterRun());
+        assertFalse(appAfterRun(partial, false, true, true).authProjectionCurrentAfterRun());
+        // A destructive partial run, or one over a pre-upgrade graph, never does.
+        assertFalse(appAfterRun(partial, true, true, false).authProjectionCurrentAfterRun());
+        assertFalse(appAfterRun(partial, false, false, false).authProjectionCurrentAfterRun());
+      }
+    }
+
+    private RdfIndexApp appAfterRun(
+        Set<String> entities,
+        boolean recreateIndex,
+        boolean priorProjectionCurrent,
+        boolean storedDataOnly)
+        throws Exception {
+      RdfIndexApp app = new TestableRdfIndexApp(collectionDAO, searchRepository);
+      setField(
+          app,
+          "jobData",
+          new EventPublisherJob()
+              .withEntities(entities)
+              .withRecreateIndex(recreateIndex)
+              .withStatus(EventPublisherJob.Status.COMPLETED));
+      setField(app, "priorAuthProjectionCurrent", priorProjectionCurrent);
+      setField(app, "authFieldsIncomplete", storedDataOnly);
+      return app;
+    }
+
+    private static void setField(RdfIndexApp app, String name, Object value) throws Exception {
+      var field = RdfIndexApp.class.getDeclaredField(name);
+      field.setAccessible(true);
+      field.set(app, value);
+    }
+
     private AppRunRecord runPartialReindex(
         EntityRepository<EntityInterface<?>> repository, boolean recreateIndex, long startTime)
         throws Exception {
