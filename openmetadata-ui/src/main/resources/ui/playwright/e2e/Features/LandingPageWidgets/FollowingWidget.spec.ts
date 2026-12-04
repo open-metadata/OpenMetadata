@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { ApiEndpointClass } from '../../../support/entity/ApiEndpointClass';
 import { ContainerClass } from '../../../support/entity/ContainerClass';
 import { DashboardClass } from '../../../support/entity/DashboardClass';
@@ -86,18 +87,23 @@ pickEntityMatrix(__filename, entities, [TableClass]).forEach((EntityClass) => {
       await afterAction();
     });
 
-    test('Check followed entity present in following widget', async ({
-      adminPage,
-    }) => {
-      await redirectToHomePage(adminPage);
+    test(
+      'Check followed entity present in following widget',
+      migratedTo.split(
+        'src/test/browser/landing-page/FollowingWidget.browser.test.tsx',
+        'EntityUpdateSearchDocIT#put_keepsFollowersAndVotesInSearchDoc'
+      ),
+      async ({ adminPage }) => {
+        await redirectToHomePage(adminPage);
 
-      await entity.visitEntityPage(adminPage);
+        await entity.visitEntityPage(adminPage);
 
-      const entityName =
-        entity.entityResponseData?.['displayName'] ?? entity.entity.name;
+        const entityName =
+          entity.entityResponseData?.['displayName'] ?? entity.entity.name;
 
-      await followEntity(adminPage, entity.endpoint);
-      await validateFollowedEntityToWidget(adminPage, entityName, true);
-    });
+        await followEntity(adminPage, entity.endpoint);
+        await validateFollowedEntityToWidget(adminPage, entityName, true);
+      }
+    );
   });
 });

@@ -14,6 +14,7 @@ import type { Operation } from 'fast-json-patch';
 import type { TestCaseFormType } from '../../components/DataQuality/AddDataQualityTest/AddDataQualityTest.interface';
 import type { TestCase } from '../../generated/tests/testCase';
 import {
+  aggregateTestResultsByEntity,
   createUpdatedTestCasePatch,
   getNotCoveredTablesQueryFilter,
 } from './DataQualityPureUtils';
@@ -88,6 +89,64 @@ describe('getNotCoveredTablesQueryFilter', () => {
           { prefix: { 'domains.fullyQualifiedName': 'Parent.' } },
         ],
       },
+    });
+  });
+});
+
+describe('aggregateTestResultsByEntity', () => {
+  const row = (entityFQN: string, status: string, count: number) => ({
+    entityFQN,
+    'testCaseResult.testCaseStatus': status,
+    document_count: String(count),
+  });
+
+  it('should include tests without results in both totals but not status counts', () => {
+    const table = 'service.db.schema.table';
+    const column = `${table}.column`;
+    const summary = aggregateTestResultsByEntity([
+      row(table, 'success', 2),
+      row(table, 'notrun', 3),
+      row(column, 'failed', 2),
+      row(column, 'aborted', 1),
+      row(column, 'notrun', 1),
+    ]);
+
+    expect(summary[table]).toEqual({
+      failed: 0,
+      success: 2,
+      aborted: 0,
+      total: 5,
+    });
+    expect(summary[column]).toEqual({
+      failed: 2,
+      success: 0,
+      aborted: 1,
+      total: 4,
+    });
+    expect(summary.total).toEqual({
+      failed: 2,
+      success: 2,
+      aborted: 1,
+      total: 9,
+    });
+  });
+
+  it('should include tests when none have execution results', () => {
+    const summary = aggregateTestResultsByEntity([
+      row('service.db.schema.table', 'notrun', 3),
+    ]);
+
+    expect(summary.total).toEqual({
+      failed: 0,
+      success: 0,
+      aborted: 0,
+      total: 3,
+    });
+  });
+
+  it('should return zero counts for an empty result', () => {
+    expect(aggregateTestResultsByEntity([])).toEqual({
+      total: { failed: 0, success: 0, aborted: 0, total: 0 },
     });
   });
 });

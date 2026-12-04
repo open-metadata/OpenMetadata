@@ -12,6 +12,7 @@
  */
 
 import { ComponentType, FC, ReactElement, ReactNode } from 'react';
+import type { NavigateFunction } from 'react-router-dom';
 import type { PagingHandlerParams } from '../components/common/NextPrevious/NextPrevious.interface';
 import {
   TaskDetailDescriptor,
@@ -527,6 +528,20 @@ export interface AppModeSlotContribution {
   key: string;
   /** Rendered with no props at the slot location. */
   component: ComponentType;
+}
+
+/**
+ * Row a plugin adds to the AI-mode profile menu (`app-mode.userMenu.items`).
+ * The menu draws the row itself, so contributed rows match the built-in ones.
+ */
+export interface AppModeUserMenuItemContribution {
+  /** Stable key, unique within the menu; also forms the row's test id. */
+  key: string;
+  /** i18n key of the row label. */
+  label: string;
+  icon: FC<{ className?: string }>;
+  /** Runs when the row is chosen; receives the router's navigate so the row can change the URL. */
+  onAction: (navigate: NavigateFunction) => void;
 }
 
 /**
