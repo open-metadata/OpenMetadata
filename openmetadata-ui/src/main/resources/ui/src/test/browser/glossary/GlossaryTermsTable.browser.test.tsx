@@ -405,6 +405,23 @@ describe('Glossary terms table', suiteTimeout(150_000), () => {
       );
     });
 
+    test('onto itself asks nothing and sends nothing', async () => {
+      const requests = await openGlossary([
+        { name: 'PW_Drag_Me' },
+        { name: 'PW_Other' },
+      ]);
+
+      await drag('PW_Drag_Me', 'PW_Drag_Me');
+      await networkIdle();
+
+      await expect
+        .element(page.getByTestId('confirmation-modal'))
+        .not.toBeInTheDocument();
+
+      expect(sent(requests, 'patch')).toEqual([]);
+      expect(shownTerms()).toEqual(['PW_Drag_Me', 'PW_Other']);
+    });
+
     test('cancelling the move confirmation sends nothing', async () => {
       const requests = await openGlossary([
         { name: 'PW_Drag_Me' },
