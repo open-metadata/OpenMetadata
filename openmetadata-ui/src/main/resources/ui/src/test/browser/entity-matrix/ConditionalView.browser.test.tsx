@@ -17,8 +17,8 @@
  * condition per entity and answers `allow` or `notAllow`; the resource-level
  * answer stays `conditionalAllow`, which the page must not treat as a grant.
  * Ownership stands in for every condition here: a tag condition reaches the
- * page the same way. Which entities a condition opens is
- * PolicyEnforcementIT's job.
+ * page the same way. Which entities a conditional allow opens on a real
+ * server stays with the Playwright spec.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';

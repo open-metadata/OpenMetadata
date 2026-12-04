@@ -34,7 +34,8 @@ export interface Persona {
   ifOwner?: Operation[];
   /** Allow rules with a `noOwner()` condition, by the resource they name. */
   ifNoOwnerOn?: Record<string, Operation[]>;
-  /** Unconditional deny rules on every resource; a deny beats any allow. */
+  /** Unconditional deny rules on every resource; a deny beats any allow and
+   *  covers what it subsumes (EditAll denies EditTier). */
   denied?: Operation[];
   /** Unconditional deny rules that name one resource (e.g. `ingestionPipeline`). */
   deniedOn?: Record<string, Operation[]>;
@@ -229,9 +230,13 @@ const accessFor = (
   if (persona.user.isAdmin) {
     return 'allow';
   }
+  // A deny on All, ViewAll or EditAll denies the operations it covers, as
+  // CompiledRule.matchesBySubsumption does for deny rules.
   if (
-    persona.denied?.includes(operation) ||
-    persona.deniedOn?.[resource]?.includes(operation)
+    isAllowed(
+      [...(persona.denied ?? []), ...(persona.deniedOn?.[resource] ?? [])],
+      operation
+    )
   ) {
     return 'deny';
   }

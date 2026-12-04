@@ -17,16 +17,31 @@ import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
-import { verifyGreetingBanner } from '../../utils/dataMarketplace';
+import {
+  navigateToMarketplace,
+  verifyGreetingBanner,
+} from '../../utils/dataMarketplace';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 
 const domain = new Domain();
 const dp = new DataProduct([domain]);
 const consumerUser = new UserClass();
 
+const MIGRATED = migratedTo.browser(
+  'src/pages/DataMarketplacePage/DataMarketplacePage.browser.test.tsx'
+);
+
 const test = base.extend<{
+  adminPage: Page;
   consumerPage: Page;
 }>({
+  adminPage: async ({ browser }, use) => {
+    const page = await browser.newPage({
+      storageState: 'playwright/.auth/admin.json',
+    });
+    await use(page);
+    await page.close();
+  },
   consumerPage: async ({ browser }, use) => {
     const page = await browser.newPage();
     await consumerUser.signIn(page);
@@ -60,10 +75,31 @@ test.describe(
     });
 
     test(
+      'Admin sees add buttons and customize button',
+      MIGRATED,
+      async ({ adminPage }) => {
+        test.slow();
+
+        await test.step('Navigate to marketplace as admin', async () => {
+          await navigateToMarketplace(adminPage);
+        });
+
+        await test.step('Verify admin action buttons', async () => {
+          await expect(
+            adminPage.getByTestId('add-data-product-btn')
+          ).toBeVisible();
+          await expect(adminPage.getByTestId('add-domain-btn')).toBeVisible();
+        });
+
+        await test.step('Verify greeting banner shows admin name', async () => {
+          await verifyGreetingBanner(adminPage, 'admin');
+        });
+      }
+    );
+
+    test(
       'Data consumer does NOT see add buttons',
-      migratedTo.browser(
-        'src/pages/DataMarketplacePage/DataMarketplacePage.browser.test.tsx'
-      ),
+      MIGRATED,
       async ({ consumerPage }) => {
         test.slow();
 

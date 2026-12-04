@@ -153,14 +153,15 @@ public class PolicyEnforcementIT {
   }
 
   /**
-   * OrganizationPolicy lets every user view everything, so "ViewAll only for owners" is modelled
-   * the way it takes effect on a seeded server: a ViewAll deny for everything the user does not
-   * own. The owner is set on every level the IT reads, table included, since owner inheritance
-   * differs by entity type. The user reads the owned service, database, schema and table, finds
-   * each one in its parent's children list as the page lists it, and is refused the other set.
+   * A ViewAll deny where `!isOwner()`: the user reads the owned service, database, schema and
+   * table, finds each child in its parent's children list as the page lists it, and is refused the
+   * other chain, whose children lists come back empty. This is the deny form of "ViewAll only for
+   * owners"; OrganizationPolicy grants every user ViewAll, so a conditional allow alone cannot be
+   * isolated on a shared server. The owner is set on every level the IT reads, table included,
+   * since owner inheritance differs by entity type.
    */
   @Test
-  void aViewAllForOwnersOpensOnlyTheOwnedServiceAndItsChildren(TestNamespace ns) {
+  void aViewAllDenyUnlessOwnerHidesEveryOtherServiceAndItsChildren(TestNamespace ns) {
     User user = createUser(ns, "viewowned", viewOnlyWhereRole(ns, "viewOwned", "isOwner()"), null);
     ServiceHierarchy owned = createServiceHierarchy(ns);
     ServiceHierarchy other = createServiceHierarchy(ns);
@@ -172,7 +173,7 @@ public class PolicyEnforcementIT {
 
   /** Same as the owner case, with the condition on a tag set on every level. */
   @Test
-  void aViewAllForATagOpensOnlyTheTaggedServiceAndItsChildren(TestNamespace ns) {
+  void aViewAllDenyUnlessTaggedHidesEveryOtherServiceAndItsChildren(TestNamespace ns) {
     User user =
         createUser(
             ns,
@@ -229,6 +230,12 @@ public class PolicyEnforcementIT {
     assertThrows(
         ForbiddenException.class, () -> asUser.databaseSchemas().get(hidden.schema().getId()));
     assertThrows(ForbiddenException.class, () -> asUser.tables().get(hidden.table().getId()));
+    assertEquals(
+        List.of(),
+        asUser
+            .databases()
+            .list(new ListParams().setService(hidden.service().getFullyQualifiedName()))
+            .getData());
   }
 
   /** Each level's children tab lists the next level by its parent, as the pages request it. */

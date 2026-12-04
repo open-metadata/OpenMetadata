@@ -26,9 +26,13 @@
  * `entityMatrix.ts`.
  */
 import { beforeEach, describe, expect, test } from 'vitest';
-import { page, userEvent } from 'vitest/browser';
+import { Locator, page, userEvent } from 'vitest/browser';
 import { customProperty, serveEntityType } from '../fixtures/customProperties';
-import { DATA_CONSUMER, DENIED_EVERY_OPERATION } from '../fixtures/personas';
+import {
+  ALLOWED_EVERY_OPERATION,
+  DATA_CONSUMER,
+  DENIED_EVERY_OPERATION,
+} from '../fixtures/personas';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
   addUpdateRemoveChildDescription,
@@ -53,56 +57,65 @@ import {
   USERS,
 } from './entityMatrix';
 
+/** Asserts `locator` is shown when `open`, and absent otherwise. */
+const expectShown = (locator: Locator, open: boolean) =>
+  open
+    ? expect.element(locator).toBeVisible()
+    : expect.element(locator).not.toBeInTheDocument();
+
 /**
- * The deny half of playwright/e2e/Features/Permissions/EntityPermissions.spec.ts:
- * a user whose role denies every entity operation finds every edit control on
- * the page closed. One custom property is served so its card is there to
- * offer no edit.
+ * The common checks of playwright/e2e/Features/Permissions/EntityPermissions.spec.ts:
+ * a user whose role allows, or denies, every entity operation finds every
+ * edit control on the page open, or closed. One custom property is served so
+ * its card is there to offer an edit or not. The page renders a loader until
+ * its permissions arrive, so the header `mountEntityPage` waits for means the
+ * controls below already reflect them.
+ *
+ * `manageMenuWhenDenied` is whether the page still renders the manage menu
+ * with everything denied (a table's export keeps it).
  */
-export const describeDeniedEveryOperation = (
+export const describeEveryOperation = (
   label: string,
   config: PageConfig,
-  entityType: string
+  entityType: string,
+  manageMenuWhenDenied = false
 ) => {
-  const property = customProperty('string', 'cp-denied');
+  const property = customProperty('string', 'cp-every-operation');
 
-  describe(`A ${label} denied every operation`, suiteTimeout(60_000), () => {
+  describe.each([
+    ['allowed', ALLOWED_EVERY_OPERATION],
+    ['denied', DENIED_EVERY_OPERATION],
+  ] as const)(`A ${label}, every operation %s`, (effect, persona) => {
+    const open = effect === 'allowed';
+
     beforeEach(async () => {
       serveEntityType(entityType, [property]);
-      await mountEntityPage(config, DENIED_EVERY_OPERATION);
+      await mountEntityPage(config, persona);
     }, scaled(90_000));
 
-    test('no edit control on the header, tags, glossary terms or custom properties', async () => {
+    test('edit controls on the header, tags, glossary terms, manage menu and custom properties', async () => {
       for (const panel of [
         'KnowledgePanel.Tags',
         'KnowledgePanel.GlossaryTerms',
       ]) {
         await expect.element(page.getByTestId(panel)).toBeVisible();
-        await expect
-          .element(page.getByTestId(panel).getByTestId('add-tag'))
-          .not.toBeInTheDocument();
+        await expectShown(page.getByTestId(panel).getByTestId('add-tag'), open);
       }
-      for (const control of [
-        'edit-description',
-        'edit-tier',
-        'edit-owner',
-        'edit-certification',
-      ]) {
-        await expect.element(page.getByTestId(control)).not.toBeInTheDocument();
+      for (const control of ['edit-description', 'edit-tier', 'edit-owner']) {
+        await expectShown(page.getByTestId(control), open);
       }
 
-      // The manage menu renders only when some action in it is allowed (a
-      // table's export); where it does, it must not offer rename or delete.
-      if (page.getByTestId('manage-button').query()) {
+      await expectShown(
+        page.getByTestId('manage-button'),
+        open || manageMenuWhenDenied
+      );
+      if (open || manageMenuWhenDenied) {
         await openPicker(
           page.getByTestId('manage-button'),
           page.getByRole('menu')
         );
-
         for (const action of ['rename-button', 'delete-button']) {
-          await expect
-            .element(page.getByRole('menu').getByTestId(action))
-            .not.toBeInTheDocument();
+          await expectShown(page.getByRole('menu').getByTestId(action), open);
         }
         await userEvent.keyboard('{Escape}');
 
@@ -113,12 +126,11 @@ export const describeDeniedEveryOperation = (
       const card = page.getByTestId(`custom-property-${property.name}-card`);
 
       await expect.element(card).toBeVisible();
-      await expect
-        .element(card.getByTestId('edit-icon'))
-        .not.toBeInTheDocument();
-      await expect
-        .element(card.getByTestId('add-value-button'))
-        .not.toBeInTheDocument();
+      // An empty property offers Add; one with a value offers its pencil.
+      await expectShown(
+        card.getByTestId('edit-icon').or(card.getByTestId('add-value-button')),
+        open
+      );
     });
   });
 };
@@ -234,5 +246,5 @@ export const describeDataConsumerFlows = (label: EntityLabel) => {
     });
   });
 
-  describeDeniedEveryOperation(label, config, ENTITY_TYPES[label]);
+  describeEveryOperation(label, config, ENTITY_TYPES[label], label === 'Table');
 };

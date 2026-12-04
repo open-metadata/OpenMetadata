@@ -31,6 +31,12 @@ const USAGE: Table['usageSummary'] = {
   weeklyStats: { count: 20, percentileRank: 75 },
 };
 
+const HEADER_FIELD_EDITS = [
+  Operation.EditTier,
+  Operation.EditOwners,
+  Operation.EditCertification,
+];
+
 const metadata = () => page.getByTestId('data-asset-header-metadata');
 const cell = (id: string) => metadata().getByTestId(`header-property-${id}`);
 
@@ -161,21 +167,35 @@ describe('Entity header properties', suiteTimeout(60_000), () => {
     });
   });
 
-  describe('EditAll allowed, tier, owner and certification edits denied', () => {
+  describe.each([
+    [
+      'EditAll allowed, tier, owner and certification edits denied',
+      { allowed: [Operation.EditAll], denied: HEADER_FIELD_EDITS },
+      true,
+    ],
+    [
+      'tier, owner and certification edits allowed, EditAll denied',
+      { allowed: HEADER_FIELD_EDITS, denied: [Operation.EditAll] },
+      false,
+    ],
+  ] as const)('%s', (_title, { allowed, denied }, editAllAllowed) => {
     beforeEach(async () => {
       await mountEntityPage(entityConfig('Table'), {
         user: DATA_CONSUMER.user,
-        allowed: [Operation.ViewAll, Operation.EditAll],
-        denied: [
-          Operation.EditTier,
-          Operation.EditOwners,
-          Operation.EditCertification,
-        ],
+        allowed: [Operation.ViewAll, ...allowed],
+        denied: [...denied],
       });
     }, scaled(90_000));
 
     test('offers no tier, owner or certification edit', async () => {
-      await expect.element(page.getByTestId('edit-description')).toBeVisible();
+      // The page renders its header only once permissions arrive; the
+      // description edit EditAll opens shows they did.
+      await (editAllAllowed
+        ? expect.element(page.getByTestId('edit-description')).toBeVisible()
+        : expect
+            .element(page.getByTestId('edit-description'))
+            .not.toBeInTheDocument());
+
       await expect
         .element(page.getByTestId('edit-tier'))
         .not.toBeInTheDocument();

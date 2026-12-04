@@ -105,7 +105,7 @@ const VIEW_PERMISSIONS = `${ENTITY_MATRIX}/EntityViewPermissions.browser.test.ts
 const HEADER_PROPERTIES = `${ENTITY_MATRIX}/EntityHeaderProperties.browser.test.tsx`;
 
 // Database is not in the entity matrix; its page is covered by the service contract.
-const deniedEveryOperationTest = (entityType: string) =>
+const everyOperationTest = (entityType: string) =>
   entityType === 'Database'
     ? `${ENTITY_MATRIX}/ServiceEntity.Database.browser.test.tsx`
     : `${ENTITY_MATRIX}/EntityDataConsumer.${entityType}.browser.test.tsx`;
@@ -244,7 +244,8 @@ headerPermTest.describe(
 
     headerPermTest(
       'EditTier, EditOwners, EditCertification allowed but EditAll denied – edit buttons not visible',
-      migratedTo.javaIT(
+      migratedTo.split(
+        HEADER_PROPERTIES,
         'PermissionsResourceIT#anEditAllDenyRefusesFieldEditsAllowedByName'
       ),
       async ({ specificEditsPage }) => {
@@ -293,6 +294,16 @@ Object.entries(entityConfig).forEach(([, config]) => {
         await page.close();
       });
 
+      test(
+        `${entityType} allow common operations permissions`,
+        migratedTo.browser(everyOperationTest(entityType)),
+        async ({ testUserPage }) => {
+          test.slow(true);
+
+          await runCommonPermissionTests(testUserPage, entity, 'allow');
+        }
+      );
+
       // Entity-specific tests
       if ('specificTest' in config && config.specificTest) {
         test(
@@ -336,7 +347,7 @@ Object.entries(entityConfig).forEach(([, config]) => {
 
       test(
         `${entityType} deny common operations permissions`,
-        migratedTo.browser(deniedEveryOperationTest(entityType)),
+        migratedTo.browser(everyOperationTest(entityType)),
         async ({ testUserPage }) => {
           test.slow(true);
 

@@ -17,8 +17,6 @@ import {
   userWithOwnerPermission,
   userWithTagPermission,
 } from '../../constant/conditionalPermissions';
-import { migratedTo } from '../../constant/migration';
-import { ServiceTypes } from '../../constant/settings';
 import { test as base } from '../../support/fixtures/base';
 import { performAdminLogin } from '../../utils/admin';
 import {
@@ -27,25 +25,6 @@ import {
   conditionalPermissionsPrerequisites,
   getEntityFQN,
 } from '../../utils/conditionalPermissions';
-
-const BROWSER_TEST =
-  'src/test/browser/entity-matrix/ConditionalView.browser.test.tsx';
-
-/**
- * PolicyEnforcementIT covers the database service, database and schema chain
- * only. Owner inheritance differs by repository, so the other pages' children
- * listings under a conditional rule stay checked here.
- */
-const IT_COVERED_ASSETS: string[] = [
-  ServiceTypes.DATABASE_SERVICES,
-  'database',
-  'databaseSchema',
-];
-
-const migratedWith = (asset: string, testRef: string) =>
-  IT_COVERED_ASSETS.includes(asset)
-    ? migratedTo.split(BROWSER_TEST, testRef)
-    : {};
 
 const test = base.extend<{
   user1Page: Page;
@@ -93,55 +72,43 @@ for (const serviceData of assetsData) {
     childTableId2,
   } = serviceData;
 
-  test(
-    `User with owner permission can only view owned ${startCase(asset)}`,
-    migratedWith(
-      asset,
-      'PolicyEnforcementIT#aViewAllForOwnersOpensOnlyTheOwnedServiceAndItsChildren'
-    ),
-    async ({ user1Page: page }) => {
-      // Get the FQNs of both assets
-      const ownerAssetName = getEntityFQN(asset, withOwner);
-      const tagAssetName = getEntityFQN(asset, withTag);
+  test(`User with owner permission can only view owned ${startCase(
+    asset
+  )}`, async ({ user1Page: page }) => {
+    // Get the FQNs of both assets
+    const ownerAssetName = getEntityFQN(asset, withOwner);
+    const tagAssetName = getEntityFQN(asset, withTag);
 
-      const ownerAssetURL = `${assetOwnerUrl}/${ownerAssetName}`;
-      const tagAssetURL = `${assetTagUrl}/${tagAssetName}`;
+    const ownerAssetURL = `${assetOwnerUrl}/${ownerAssetName}`;
+    const tagAssetURL = `${assetTagUrl}/${tagAssetName}`;
 
-      await checkViewAllPermission({
-        page,
-        url1: ownerAssetURL,
-        url2: tagAssetURL,
-        childTabId,
-        childTabId2,
-        childTableId2,
-      });
-    }
-  );
+    await checkViewAllPermission({
+      page,
+      url1: ownerAssetURL,
+      url2: tagAssetURL,
+      childTabId,
+      childTabId2,
+      childTableId2,
+    });
+  });
 
-  test(
-    `User with matchAnyTag permission can only view ${startCase(
-      asset
-    )} with the tag`,
-    migratedWith(
-      asset,
-      'PolicyEnforcementIT#aViewAllForATagOpensOnlyTheTaggedServiceAndItsChildren'
-    ),
-    async ({ user2Page: page }) => {
-      // Get the FQNs of both assets
-      const ownerAssetName = getEntityFQN(asset, withOwner);
-      const tagAssetName = getEntityFQN(asset, withTag);
+  test(`User with matchAnyTag permission can only view ${startCase(
+    asset
+  )} with the tag`, async ({ user2Page: page }) => {
+    // Get the FQNs of both assets
+    const ownerAssetName = getEntityFQN(asset, withOwner);
+    const tagAssetName = getEntityFQN(asset, withTag);
 
-      const ownerAssetURL = `${assetOwnerUrl}/${ownerAssetName}`;
-      const tagAssetURL = `${assetTagUrl}/${tagAssetName}`;
+    const ownerAssetURL = `${assetOwnerUrl}/${ownerAssetName}`;
+    const tagAssetURL = `${assetTagUrl}/${tagAssetName}`;
 
-      await checkViewAllPermission({
-        page,
-        url1: tagAssetURL,
-        url2: ownerAssetURL,
-        childTabId,
-        childTabId2,
-        childTableId2,
-      });
-    }
-  );
+    await checkViewAllPermission({
+      page,
+      url1: tagAssetURL,
+      url2: ownerAssetURL,
+      childTabId,
+      childTabId2,
+      childTableId2,
+    });
+  });
 }

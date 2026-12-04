@@ -807,6 +807,8 @@ public class PermissionsResourceIT {
         HEADER_FIELD_EDITS.forEach(
             operation ->
                 assertEquals(Permission.Access.DENY, access.get(operation), operation.value()));
+        // Not a blanket refusal: OrganizationPolicy still lets the user view the table.
+        assertEquals(Permission.Access.ALLOW, access.get(MetadataOperation.VIEW_ALL));
       } finally {
         cleanupPrincipal(adminClient, principal);
       }

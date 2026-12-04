@@ -250,6 +250,31 @@ const serveQueryAndTestCase = () => {
   return writes;
 };
 
+/** Opens the Lineage tab and checks the table's node offers no menu: EditLineage is never granted. */
+const expectLineageWithoutMenu = async () => {
+  const root = { ...entityConfig('Table').make(), type: 'table' } as LineageDoc;
+  serveLineage({ root });
+  await userEvent.click(page.getByTestId('lineage'));
+  const node = page.getByTestId(`lineage-node-${root.fullyQualifiedName}`);
+
+  await expect.element(node, { timeout: scaled(60_000) }).toBeVisible();
+  await expect
+    .element(node.getByTestId('lineage-node-menu'))
+    .not.toBeInTheDocument();
+};
+
+/** The header edits the step-by-step role never gets stay closed. */
+const expectHeaderEditsClosed = async () => {
+  for (const control of [
+    'add-domain',
+    'edit-owner',
+    'edit-description',
+    'edit-tier',
+  ]) {
+    await expect.element(page.getByTestId(control)).not.toBeInTheDocument();
+  }
+};
+
 /** Opens the profiler's Data Quality tab. */
 const openDataQuality = async () => {
   await userEvent.click(page.getByTestId('profiler'));
@@ -404,16 +429,12 @@ describe('Entity view permissions', suiteTimeout(90_000), () => {
       'ViewBasic opens the page with every edit and guarded tab closed',
       async () => {
         serveProfiler();
+        // The page renders its header only once permissions arrive, so these
+        // absences reflect the ViewBasic answer, not a page still loading.
         await mountEntityPage(entityConfig('Table'), viewBasicPlus([]));
 
-        for (const control of [
-          'add-domain',
-          'edit-owner',
-          'edit-description',
-          'edit-tier',
-          'edit-displayName-button',
-          'manage-button',
-        ]) {
+        await expectHeaderEditsClosed();
+        for (const control of ['edit-displayName-button', 'manage-button']) {
           await expect
             .element(page.getByTestId(control))
             .not.toBeInTheDocument();
@@ -426,6 +447,8 @@ describe('Entity view permissions', suiteTimeout(90_000), () => {
         await expect
           .element(placeholder())
           .toHaveTextContent(deniedMessage('View Data Observability'));
+
+        await expectLineageWithoutMenu();
       },
       scaled(90_000)
     );
@@ -448,6 +471,9 @@ describe('Entity view permissions', suiteTimeout(90_000), () => {
         await expect
           .element(placeholder())
           .toHaveTextContent(deniedMessage('View Data Observability'));
+
+        await expectHeaderEditsClosed();
+        await expectLineageWithoutMenu();
       },
       scaled(90_000)
     );
@@ -464,6 +490,9 @@ describe('Entity view permissions', suiteTimeout(90_000), () => {
           .element(page.getByTestId(`action-dropdown-${TEST_CASE.name}`))
           .toBeVisible();
         await expect.element(placeholder()).not.toBeInTheDocument();
+
+        await expectHeaderEditsClosed();
+        await expectLineageWithoutMenu();
       },
       scaled(90_000)
     );
@@ -475,6 +504,14 @@ describe('Entity view permissions', suiteTimeout(90_000), () => {
           entityConfig('Table'),
           viewBasicPlus(WITH_DISPLAY_NAME)
         );
+
+        await expect.element(page.getByTestId('manage-button')).toBeVisible();
+        expect(
+          document.querySelectorAll('[data-testid="manage-button"]')
+        ).toHaveLength(1);
+
+        await expectHeaderEditsClosed();
+
         await openPicker(
           page.getByTestId('manage-button'),
           page.getByTestId('rename-button')
@@ -493,6 +530,8 @@ describe('Entity view permissions', suiteTimeout(90_000), () => {
             value: 'Renamed orders',
           })
         );
+
+        await expectLineageWithoutMenu();
       },
       scaled(90_000)
     );
