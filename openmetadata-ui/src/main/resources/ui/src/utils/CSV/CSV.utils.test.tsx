@@ -1894,6 +1894,43 @@ describe('CSVUtils', () => {
       ).toBe('docs:https://example.com/docs|Payments documentation');
     });
 
+    it('should quote a hyperlink holding a separator, and read it back unchanged', () => {
+      const type = {
+        customProperties: [
+          { name: 'docs', propertyType: { name: 'hyperlink-cp' } },
+        ],
+      } as Type;
+      const docs = {
+        url: 'https://wiki.example.com/x;jsessionid=1',
+        displayText: 'Runbook; on-call',
+      };
+
+      const written = convertEntityExtensionToCustomPropertyString(
+        { docs },
+        type
+      );
+
+      expect(written).toBe(
+        '"docs:https://wiki.example.com/x;jsessionid=1|Runbook; on-call"'
+      );
+      expect(
+        convertCustomPropertyStringToEntityExtension(written ?? '', type).docs
+      ).toEqual(docs);
+    });
+
+    it('should write a typed hyperlink cell as it was typed', () => {
+      expect(
+        convertEntityExtensionToCustomPropertyString(
+          { docs: 'https://example.com/new|Docs' },
+          {
+            customProperties: [
+              { name: 'docs', propertyType: { name: 'hyperlink-cp' } },
+            ],
+          } as Type
+        )
+      ).toBe('docs:https://example.com/new|Docs');
+    });
+
     it('should convert table type with commas in values', () => {
       const mockCustomProperty = {
         name: 'tableProp',

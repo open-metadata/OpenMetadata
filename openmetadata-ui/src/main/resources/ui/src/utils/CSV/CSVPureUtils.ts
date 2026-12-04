@@ -197,7 +197,12 @@ const parseHyperlinkCell = (value: string): Hyperlink => {
   return displayText.trim() ? { url, displayText } : { url };
 };
 
-const formatHyperlinkCell = (value: ExtensionDataTypes) => {
+// A string is already a cell: the bulk-edit editor keeps what is typed, so a typed `|` survives.
+export const formatHyperlinkCell = (value: ExtensionDataTypes) => {
+  if (isString(value)) {
+    return value;
+  }
+
   const { url = '', displayText } = value as Hyperlink;
 
   return displayText?.trim() ? `${url}|${displayText}` : url;
@@ -454,9 +459,12 @@ export const convertEntityExtensionToCustomPropertyString = (
       const safeStringValue = String(stringValue);
 
       if (
-        ['markdown', 'sqlQuery', 'string'].includes(
-          customPropertiesMapByName[key]?.propertyType?.name ?? ''
-        ) &&
+        [
+          'markdown',
+          'sqlQuery',
+          'string',
+          HYPERLINK_TYPE_CUSTOM_PROPERTY,
+        ].includes(customPropertiesMapByName[key]?.propertyType?.name ?? '') &&
         hasSeparator
       ) {
         convertedString += `"${key}:${safeStringValue}"${endValue}`;

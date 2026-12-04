@@ -132,6 +132,7 @@ import { isSystemClassificationTagFqn } from './CSV.utils';
 import {
   convertCustomPropertyStringToEntityExtension,
   convertEntityExtensionToCustomPropertyString,
+  formatHyperlinkCell,
   getCustomPropertyEntityType,
 } from './CSVPureUtils';
 import entityBulkEditConfigClassBase from './EntityBulkEditConfigClassBase';
@@ -397,6 +398,11 @@ const getCustomPropertyValueAsString = (
   if (isRecord(value)) {
     if ('fullyQualifiedName' in value) {
       return String(value.fullyQualifiedName ?? '');
+    }
+
+    // A hyperlink is edited in its cell form, URL|display text, not as JSON.
+    if ('url' in value) {
+      return formatHyperlinkCell(value as ExtensionDataTypes);
     }
 
     return JSON.stringify(value);
