@@ -18,6 +18,8 @@ dependencies = [
     "apache-airflow-providers-fab>=1.0.0",
     "Flask==3.1.3",
     "packaging>=20.0",
+    # The fixes below need Python 3.11, so the Python 3.10 fork keeps the vulnerable releases.
+    'dnspython>=2.9.2; python_version >= "3.11"',  # GHSA-45c3-73f7-pv4m, GHSA-vvf4-9x63-8xvv
 ]
 
 [project.optional-dependencies]
@@ -34,6 +36,8 @@ test = [
     "pytest-cov",
     "pytest-timeout~=2.4",
     "openmetadata-ingestion[airflow,pii-processor]",
+    'filelock>=4.2.1; python_version >= "3.11"',  # GHSA-v4x8-3wr5-3wq8
+    'tornado>=6.6.1; python_version >= "3.11"',  # GHSA-pcg2-g6cj-q92c, GHSA-r4j5-9xpp-3985
 ]
 
 [tool.uv]
