@@ -128,6 +128,7 @@ import {
   getEncodedFqn,
   removeOuterEscapes,
 } from '../StringUtils';
+import { getUserRoleRefs } from '../UsersPureUtils';
 import { isSystemClassificationTagFqn } from './CSV.utils';
 import {
   convertCustomPropertyStringToEntityExtension,
@@ -710,7 +711,9 @@ const getFirstEntityName = (
 const getBulkEditUserDescription = (
   user: ReturnType<typeof formatUsersResponse>[number]
 ) => {
-  const role = getFirstEntityName(user.roles);
+  const role = getFirstEntityName(
+    getUserRoleRefs(user, t('label.admin-superuser'))
+  );
   const team = getFirstEntityName(user.teams);
 
   if (role && team) {
