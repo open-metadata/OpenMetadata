@@ -84,6 +84,27 @@ describe('FeedPanelBodyV1New', () => {
     expect(onFeedClick).toHaveBeenCalledWith(conversation);
   });
 
+  it('opens the activity from a click or Enter/Space on the card', () => {
+    const onActivityClick = jest.fn();
+    render(
+      <FeedPanelBodyV1New
+        activity={activity}
+        onActivityClick={onActivityClick}
+      />
+    );
+    const card = screen.getByTestId('message-container');
+
+    expect(card).toHaveAttribute('role', 'button');
+    expect(card).toHaveAttribute('tabindex', '0');
+
+    fireEvent.click(screen.getByTestId('card-content'));
+    fireEvent.keyDown(card, { key: 'Enter' });
+    fireEvent.keyDown(card, { key: ' ' });
+
+    expect(onActivityClick).toHaveBeenCalledTimes(3);
+    expect(onActivityClick).toHaveBeenCalledWith(activity);
+  });
+
   it('opens the conversation only from Reply in the thread panel', () => {
     const onFeedClick = jest.fn();
     render(
