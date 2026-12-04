@@ -1601,6 +1601,8 @@ public class UserRepository extends EntityRepository<User> {
     public static final List<CsvHeader> HEADERS = DOCUMENTATION.getHeaders();
     private static final String STORED_FIELDS = "roles,teams,personas,defaultPersona,domains";
     public final Team team;
+    // The importing team and every team under it, once an export has listed them.
+    private Set<UUID> exportedTeams;
 
     UserCsv(Team importingTeam, String updatedBy) {
       super(USER, HEADERS, updatedBy);
@@ -1624,6 +1626,7 @@ public class UserRepository extends EntityRepository<User> {
               .withTeams(getTeams(printer, csvRecord, csvRecord.get(0)))
               .withRoles(getEntityReferences(printer, csvRecord, 7, ROLE));
       User stored = processRecord ? storedUser(user) : null;
+      keepTeamsOutsideTheHierarchy(user, stored);
       rejectUserTheImporterMayNotWrite(printer, csvRecord, user, stored);
       if (processRecord) {
         rejectBlankedUpdate(printer, csvRecord, stored, user);
@@ -1656,15 +1659,6 @@ public class UserRepository extends EntityRepository<User> {
         if (!SubjectContext.getSubjectContext(importedBy).isAdmin()) {
           user.setRoles(stored.getRoles());
         }
-        // The teams column names only teams in the importing hierarchy; a membership outside it
-        // is one the file cannot express, and it stays.
-        List<EntityReference> teams = new ArrayList<>(listOrEmpty(user.getTeams()));
-        listOrEmpty(stored.getTeams()).stream()
-            .filter(storedTeam -> !inImportingHierarchy(storedTeam))
-            .filter(
-                storedTeam -> teams.stream().noneMatch(t -> t.getId().equals(storedTeam.getId())))
-            .forEach(teams::add);
-        user.setTeams(teams);
         user.setPersonas(stored.getPersonas());
         user.setDefaultPersona(stored.getDefaultPersona());
         user.setDomains(stored.getDomains());
@@ -1801,7 +1795,11 @@ public class UserRepository extends EntityRepository<User> {
       addField(
           recordList,
           listOrEmpty(entity.getTeams()).stream()
-              .filter(this::inImportingHierarchy)
+              .filter(
+                  teamRef ->
+                      exportedTeams == null
+                          ? inImportingHierarchy(teamRef)
+                          : exportedTeams.contains(teamRef.getId()))
               .map(EntityReference::getFullyQualifiedName)
               .collect(Collectors.joining(FIELD_SEPARATOR)));
       addEntityReferences(recordList, entity.getRoles());
@@ -1839,18 +1837,39 @@ public class UserRepository extends EntityRepository<User> {
       UserRepository userRepository = (UserRepository) Entity.getEntityRepository(USER);
       TeamRepository teamRepository = (TeamRepository) Entity.getEntityRepository(TEAM);
       final Fields fields = userRepository.getFields("roles,teams");
+      Set<UUID> visitedTeams = new HashSet<>();
       List<User> users =
           listUsers(
               teamRepository,
               userRepository,
               team.getName(),
               new ArrayList<>(),
-              new HashSet<>(),
+              visitedTeams,
               fields);
+      // The listing visited every team under the importing one; membership is read from it.
+      exportedTeams = new HashSet<>(visitedTeams);
+      exportedTeams.add(team.getId());
       // A user in several teams of the hierarchy is listed by each; the file has one row per user.
       Map<UUID, User> distinct = new LinkedHashMap<>();
       users.forEach(user -> distinct.putIfAbsent(user.getId(), user));
       return exportCsv(retainViewableForExport(new ArrayList<>(distinct.values()), importedBy));
+    }
+
+    /**
+     * The teams column names only teams in the importing hierarchy; a membership outside it is one
+     * the file cannot express, and it stays. Merged before the row's checks, which then see the
+     * teams the write will store.
+     */
+    private void keepTeamsOutsideTheHierarchy(User user, User stored) {
+      if (stored != null) {
+        List<EntityReference> teams = new ArrayList<>(listOrEmpty(user.getTeams()));
+        listOrEmpty(stored.getTeams()).stream()
+            .filter(storedTeam -> !inImportingHierarchy(storedTeam))
+            .filter(
+                storedTeam -> teams.stream().noneMatch(t -> t.getId().equals(storedTeam.getId())))
+            .forEach(teams::add);
+        user.setTeams(teams);
+      }
     }
 
     /** The importing team itself, or a team under it: one the teams column may name. */

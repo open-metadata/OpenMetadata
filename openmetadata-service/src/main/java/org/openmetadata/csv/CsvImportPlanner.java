@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -159,31 +160,64 @@ public final class CsvImportPlanner {
   }
 
   /**
-   * A layout that claims more of the file's columns than the import's own: the file was exported
-   * from that entity (a schema's recursive export, a metric file on a glossary), and read as this
-   * import's it would write its rows as the wrong kind. A tie is the import's.
+   * The layout the file was exported from, when it is not the import's own: one whose header the
+   * file's is exactly (a database service's export imported into one of its databases), or one that
+   * claims more of the file's columns than the import's layout does (a schema's recursive export,
+   * a metric file on a glossary). Read as this import's, its rows would be written as the wrong
+   * kind. A tie in columns is the import's: a partial file names few columns most layouts share.
    */
   private static String otherLayout(
       Request request, CsvHeaderMatcher.Match match, List<String> headerRow) {
-    long claimed = match.sourceColumns().stream().filter(c -> c != CsvHeaderMatcher.ABSENT).count();
+    String layout = exportedLayout(request, headerRow);
+    layout = layout == null ? betterLayout(request, match, headerRow) : layout;
+    return layout == null
+        ? null
+        : String.format(
+            "The file's header is %s CSV's, not this import's. Import it where it was exported"
+                + " from.",
+            layoutLabel(layout));
+  }
+
+  // The layout whose header the file's is exactly, when the import's own header is not it.
+  private static String exportedLayout(Request request, List<String> headerRow) {
+    List<String> fileHeader =
+        headerRow.subList(0, Math.min(headerRow.size(), lastNonEmpty(headerRow) + 1));
+    return fileHeader.equals(request.expectedHeaders())
+        ? null
+        : new TreeMap<>(request.layouts())
+            .entrySet().stream()
+                .filter(layout -> layout.getValue().equals(fileHeader))
+                .map(Map.Entry::getKey)
+                .findFirst()
+                .orElse(null);
+  }
+
+  private static String betterLayout(
+      Request request, CsvHeaderMatcher.Match match, List<String> headerRow) {
     String best = null;
-    long bestClaimed = claimed;
+    long bestClaimed = claimedColumns(match);
     for (Map.Entry<String, List<String>> layout : new TreeMap<>(request.layouts()).entrySet()) {
       long layoutClaimed =
-          CsvHeaderMatcher.match(List.of(headerRow), layout.getValue()).sourceColumns().stream()
-              .filter(c -> c != CsvHeaderMatcher.ABSENT)
-              .count();
+          claimedColumns(CsvHeaderMatcher.match(List.of(headerRow), layout.getValue()));
       if (layoutClaimed > bestClaimed) {
         best = layout.getKey();
         bestClaimed = layoutClaimed;
       }
     }
-    return best == null
-        ? null
-        : String.format(
-            "The file's header is a %s CSV's: that layout has %d of its columns, this import's %d."
-                + " Import it where it was exported from.",
-            best, bestClaimed, claimed);
+    return best;
+  }
+
+  private static long claimedColumns(CsvHeaderMatcher.Match match) {
+    return match.sourceColumns().stream().filter(c -> c != CsvHeaderMatcher.ABSENT).count();
+  }
+
+  // "databaseService" -> "a database service"; "entity" is the database hierarchy's layout.
+  static String layoutLabel(String layout) {
+    String words =
+        "entity".equals(layout)
+            ? "recursive database, schema or service"
+            : layout.replaceAll("([a-z])([A-Z])", "$1 $2").toLowerCase(Locale.ROOT);
+    return ("aeiou".indexOf(words.charAt(0)) >= 0 ? "an " : "a ") + words;
   }
 
   private static CsvImportPlan planMatched(

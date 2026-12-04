@@ -274,6 +274,13 @@ class CsvImportPlannerTest {
       assertTrue(plan.refusal().contains("more than 4096 values"), plan.refusal());
       assertFalse(plan.isPlanned());
     }
+    // A quote inside an unquoted value is a character: it opens nothing, and the count goes on.
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan =
+          plan(duckDb, "name*\nx\"" + ",".repeat(DuckDbCsv.MAX_COLUMNS) + "\n", null, false);
+
+      assertTrue(plan.refusal().contains("more than 4096 values"), plan.refusal());
+    }
   }
 
   @Test
@@ -296,7 +303,64 @@ class CsvImportPlannerTest {
                   new CsvImportPlanner.Importer(List.of("name")),
                   Map.of("databaseSchema", schemaHeaders, "entity", DATABASE_SERVICE_HEADERS)));
 
-      assertTrue(plan.refusal().contains("entity CSV"), plan.refusal());
+      assertTrue(
+          plan.refusal().contains("recursive database, schema or service CSV"), plan.refusal());
+    }
+  }
+
+  @Test
+  void aFileWithAnotherLayoutsExactHeaderIsRefusedEvenWhenItsColumnsTie() throws Exception {
+    // A database service's export carries 10 of a database's 12 columns, and no others.
+    List<String> serviceHeaders =
+        List.of(
+            "name*",
+            "displayName",
+            "description",
+            "owner",
+            "tags",
+            "glossaryTerms",
+            "tiers",
+            "certification",
+            "domains",
+            "extension");
+    List<String> databaseHeaders = DATABASE_SERVICE_HEADERS.subList(0, 12);
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      Path file = duckDb.newFile("upload");
+      duckDb.writeFile(file, String.join(",", serviceHeaders) + "\ndb,,,,,,,,,\n");
+      CsvImportPlan plan =
+          CsvImportPlanner.plan(
+              duckDb,
+              new CsvImportPlanner.Request(
+                  file,
+                  databaseHeaders,
+                  null,
+                  false,
+                  new CsvImportPlanner.Importer(List.of("name")),
+                  Map.of("database", databaseHeaders, "databaseService", serviceHeaders)));
+
+      assertTrue(plan.refusal().contains("a database service CSV"), plan.refusal());
+    }
+  }
+
+  @Test
+  void theImportsOwnHeaderIsPlannedWhenAnotherLayoutSharesIt() throws Exception {
+    // A database and a schema write the same header; each imports the other's file, as before.
+    List<String> schemaHeaders = DATABASE_SERVICE_HEADERS.subList(0, 12);
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      Path file = duckDb.newFile("upload");
+      duckDb.writeFile(file, String.join(",", schemaHeaders) + "\nt,,,,,,,,,,,\n");
+      CsvImportPlan plan =
+          CsvImportPlanner.plan(
+              duckDb,
+              new CsvImportPlanner.Request(
+                  file,
+                  schemaHeaders,
+                  null,
+                  false,
+                  new CsvImportPlanner.Importer(List.of("name")),
+                  Map.of("database", schemaHeaders, "databaseSchema", schemaHeaders)));
+
+      assertEquals(null, plan.refusal());
     }
   }
 

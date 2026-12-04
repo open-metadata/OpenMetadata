@@ -292,6 +292,10 @@ describe('CsvUpload utils', () => {
     expect(
       exceedsCsvColumnLimit(`a,b\n"${','.repeat(MAX_CSV_COLUMNS)}",c\n`, ',')
     ).toBe(false);
+    // A quote inside an unquoted value is a character, not the start of a quoted one.
+    expect(
+      exceedsCsvColumnLimit(`name*\nx"${','.repeat(MAX_CSV_COLUMNS)}\n`, ',')
+    ).toBe(true);
   });
 
   it('names a column whose header is blank but holds values', () => {

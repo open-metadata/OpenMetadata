@@ -27,9 +27,10 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    `csvImportExport.duckdbMemoryLimit`/`duckdbThreads`, default 2 GB / 2 threads). The delimiter is
    chosen by `CsvDelimiter` (DuckDB's sniffer reads a narrow `FQN;Description` file as one column);
    quotes are doubled, ragged rows padded, every value text. A record of more than 4,096 values
-   (`DuckDbCsv.MAX_COLUMNS`) refuses the file before any SQL is built, counted as the bytes stream
-   so a file of separators cannot exhaust the heap; the browser stops reading such a file and sends
-   it as read, for the server to refuse.
+   (`DuckDbCsv.MAX_COLUMNS`) refuses the file before any SQL is built, counted as the bytes stream,
+   with quotes read as a strict parser reads them (one opens a quoted value only as its first
+   character), so a file of separators cannot exhaust the heap; the same pass sizes DuckDB's
+   columns; the browser stops reading such a file and sends it as read, for the server to refuse.
 2. **The importer's own export is the header template.** Headers are matched by name
    (`CsvHeaderMatcher`: letters and digits only, a few aliases such as `FQN`, singular/plural), in
    any order, below a junk first row. An optional prefixed header may come without its prefix
@@ -37,14 +38,17 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    layout's file (a schema export's `name` on a table page) is still rejected. A column whose header
    matches none of the layout's is not imported, nor is one under a blank header, and an import
    job's message (and, before upload, the page) names it. A file is refused, before anything is
-   written, when another documented layout (`CsvLayouts`) claims more of its columns than the
-   import's own does (a tie is the import's): a schema's recursive export on a schema imported
-   without recursion, or a metric file on a glossary, would otherwise write its rows as the wrong
-   kind. So is a file without the column that identifies its rows. The export is used, not the
-   documentation type, because an importer validates the layout its export writes (a table import is
-   "recursive" in the UI but takes the table layout). With no export, the upload is only
-   re-delimited, never re-mapped. The export is read only for an importer who passes the export
-   endpoint's own check (`authorizeCsv` with `VIEW_ALL`; for users, access to the emails it carries,
+   written, when its header is exactly another documented layout's (`CsvLayouts`) and not the
+   import's own, or another layout claims more of its columns than the import's does (a tie is the
+   import's, as partial files share few columns): a schema's recursive export on a schema imported
+   without recursion, a database service's export imported into a database, or a metric file on a
+   glossary, would otherwise write its rows as the wrong kind. A database and a schema share one
+   header, and import each other's files as before. So is a file without the column that identifies
+   its rows. The export is used, not the documentation type, because an importer validates the
+   layout its export writes (a table import is "recursive" in the UI but takes the table layout).
+   With no export, the upload is only re-delimited, never re-mapped. The export is read only for an
+   importer who passes the export endpoint's own check (`authorizeCsv` with `VIEW_ALL`; for users,
+   access to the emails it carries,
    ADR:2026-10-30-a-users-csv-export-needs-access-to-the-emails-it-carries): an import fills absent
    columns from it and echoes them in its result. Anyone else's upload is imported as written, as
    before: exact headers, nothing filled, no row skipped. An asynchronous import records that check

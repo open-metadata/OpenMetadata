@@ -35,9 +35,6 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.csv.CSVFormat;
-import org.apache.commons.csv.CSVParser;
-import org.apache.commons.csv.CSVRecord;
 
 /**
  * An in-memory DuckDB for one CSV import. DuckDB's reader sniffs the delimiter, so a semicolon- or
@@ -145,7 +142,7 @@ public final class DuckDbCsv implements AutoCloseable {
    */
   public int loadCsv(String table, Path file) throws SQLException, IOException {
     char delimiter = CsvDelimiter.detect(readHead(file));
-    requireWidthWithinCap(file, delimiter);
+    Width width = measureWidth(file, delimiter);
     execute(
         String.format(
             "CREATE TABLE %s AS SELECT * FROM read_csv('%s', %s, delim='%s'%s)",
@@ -153,7 +150,7 @@ public final class DuckDbCsv implements AutoCloseable {
             quoteLiteral(file.toString()),
             READ_OPTIONS,
             quoteLiteral(String.valueOf(delimiter)),
-            columnsOption(widestRecord(file, delimiter))));
+            columnsOption(width.malformed() ? 0 : width.widest())));
     return renameColumnsByPosition(table);
   }
 
@@ -163,45 +160,89 @@ public final class DuckDbCsv implements AutoCloseable {
    * holds past that width; a value with an unquoted separator in it would be cut short unseen.
    */
   /**
-   * Counts each record's values as it streams the file's bytes, holding no record, and stops at the
-   * first one past {@link #MAX_COLUMNS}. The separator, quote and line breaks are ASCII, so the
-   * count needs no decoding.
+   * The widest record's number of values, and whether the file breaks the quoting rules (text after
+   * a closing quote, or no closing quote) that make a strict parser refuse it.
    */
-  static void requireWidthWithinCap(Path file, char delimiter) throws IOException {
+  record Width(int widest, boolean malformed) {}
+
+  /**
+   * Measures the file in one pass over its bytes, holding no record, the way RFC 4180 and Commons
+   * CSV read it: a quote opens a quoted value only as the value's first character, and inside one a
+   * doubled quote is a quote. It stops at the first record past {@link #MAX_COLUMNS}, so a file of
+   * separators cannot exhaust the heap. The separator, quote and line breaks are ASCII, so the count
+   * needs no decoding. A malformed file still has its records counted against the cap; DuckDB then
+   * sizes it, as for any file a strict parser would refuse.
+   */
+  static Width measureWidth(Path file, char delimiter) throws IOException {
     try (InputStream in = new BufferedInputStream(Files.newInputStream(file))) {
-      boolean quoted = false;
-      boolean afterCarriageReturn = false;
-      int values = 1;
-      long record = 1;
+      WidthScan scan = new WidthScan(delimiter);
       int next;
       while ((next = in.read()) != -1) {
-        char character = (char) next;
-        if (character == '"') {
-          quoted = !quoted;
-        } else if (!quoted && character == delimiter && ++values > MAX_COLUMNS) {
-          throw new TooWideException(record);
-        } else if (!quoted && (character == '\n' || character == '\r')) {
-          values = 1;
-          record += character == '\n' && afterCarriageReturn ? 0 : 1;
-        }
-        afterCarriageReturn = character == '\r';
+        scan.accept((char) next);
       }
+      return scan.finish();
     }
   }
 
-  static int widestRecord(Path file, char delimiter) {
-    int widest = 0;
-    CSVFormat format = CSVFormat.DEFAULT.builder().setDelimiter(delimiter).build();
-    try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
-        CSVParser parser = CSVParser.parse(reader, format)) {
-      for (CSVRecord csvRecord : parser) {
-        widest = Math.max(widest, csvRecord.size());
-      }
-    } catch (IOException | UncheckedIOException e) {
-      LOG.debug("CSV upload is not strict CSV; letting DuckDB size it", e);
-      widest = 0;
+  private static final class WidthScan {
+    private final char delimiter;
+    private int widest;
+    private int values = 1;
+    private long record = 1;
+    private boolean anyCharacter;
+    private boolean atValueStart = true;
+    private boolean quoted;
+    private boolean quoteInQuoted;
+    private boolean afterClosingQuote;
+    private boolean afterCarriageReturn;
+    private boolean malformed;
+
+    WidthScan(char delimiter) {
+      this.delimiter = delimiter;
     }
-    return widest;
+
+    void accept(char character) throws TooWideException {
+      anyCharacter = true;
+      // A quote seen inside a quoted value either doubles (a quote in the value) or closes it.
+      boolean doubledQuote = quoteInQuoted && character == '"';
+      if (quoteInQuoted && !doubledQuote) {
+        quoted = false;
+        afterClosingQuote = true;
+      }
+      quoteInQuoted = false;
+      if (doubledQuote) {
+        afterClosingQuote = false;
+      } else if (quoted) {
+        quoteInQuoted = character == '"';
+      } else if (character == '"' && atValueStart) {
+        quoted = true;
+        atValueStart = false;
+      } else if (character == delimiter) {
+        if (++values > MAX_COLUMNS) {
+          throw new TooWideException(record);
+        }
+        atValueStart = true;
+        afterClosingQuote = false;
+      } else if (character == '\n' || character == '\r') {
+        widest = Math.max(widest, values);
+        values = 1;
+        record += character == '\n' && afterCarriageReturn ? 0 : 1;
+        atValueStart = true;
+        afterClosingQuote = false;
+      } else {
+        malformed |= afterClosingQuote;
+        atValueStart = false;
+      }
+      afterCarriageReturn = character == '\r';
+    }
+
+    Width finish() {
+      malformed |= quoted && !quoteInQuoted;
+      if (!atValueStart || values > 1) {
+        widest = Math.max(widest, values);
+      }
+      return new Width(anyCharacter ? widest : 0, malformed);
+    }
   }
 
   private static String columnsOption(int width) {

@@ -395,28 +395,66 @@ export const MAX_CSV_COLUMNS = 4096;
 /**
  * Whether a record has more values than any import reads. It counts separators as it scans,
  * holding no record, so a file of separators alone cannot exhaust the page's memory; such a file
- * is sent as read, and the server refuses it with its reason.
+ * is sent as read, and the server refuses it with its reason. Quotes count as the server and
+ * papaparse read them: one opens a quoted value only as its first character, and inside one a
+ * doubled quote is a quote.
  */
+interface CsvWidthScan {
+  quoted: boolean;
+  atValueStart: boolean;
+  values: number;
+}
+
+// Inside a quoted value: a doubled quote is a quote, a single one closes it. Returns the
+// characters read.
+const scanQuotedCharacter = (
+  scan: CsvWidthScan,
+  text: string,
+  index: number
+): number => {
+  const doubled = text[index] === '"' && text[index + 1] === '"';
+  if (text[index] === '"' && !doubled) {
+    scan.quoted = false;
+  }
+
+  return doubled ? 2 : 1;
+};
+
+const scanUnquotedCharacter = (
+  scan: CsvWidthScan,
+  character: string,
+  delimiter: string
+) => {
+  if (character === '"' && scan.atValueStart) {
+    scan.quoted = true;
+    scan.atValueStart = false;
+  } else if (character === delimiter) {
+    scan.values++;
+    scan.atValueStart = true;
+  } else if (character === '\n' || character === '\r') {
+    scan.values = 1;
+    scan.atValueStart = true;
+  } else {
+    scan.atValueStart = false;
+  }
+};
+
 export const exceedsCsvColumnLimit = (
   text: string,
   delimiter: string
 ): boolean => {
-  let quoted = false;
-  let values = 1;
-  let exceeds = false;
-  for (let index = 0; !exceeds && index < text.length; index++) {
-    const character = text[index];
-    if (character === '"') {
-      quoted = !quoted;
-    } else if (!quoted && character === delimiter) {
-      values++;
-      exceeds = values > MAX_CSV_COLUMNS;
-    } else if (!quoted && (character === '\n' || character === '\r')) {
-      values = 1;
+  const scan: CsvWidthScan = { quoted: false, atValueStart: true, values: 1 };
+  let index = 0;
+  while (index < text.length && scan.values <= MAX_CSV_COLUMNS) {
+    if (scan.quoted) {
+      index += scanQuotedCharacter(scan, text, index);
+    } else {
+      scanUnquotedCharacter(scan, text[index], delimiter);
+      index++;
     }
   }
 
-  return exceeds;
+  return scan.values > MAX_CSV_COLUMNS;
 };
 
 export const duckDbColumnsOption = (width: number): string => {

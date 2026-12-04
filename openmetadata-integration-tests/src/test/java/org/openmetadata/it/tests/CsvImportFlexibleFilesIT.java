@@ -592,6 +592,30 @@ public class CsvImportFlexibleFilesIT {
   }
 
   @Test
+  void aServiceExportImportedIntoItsDatabaseIsRefused(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DatabaseService service = databaseService(ns);
+    DatabaseSchema schema = schema(ns, service);
+    EntityReference database = schema.getDatabase();
+    // The service's 10 columns are all a database's too; the header is still the service's.
+    String export = admin.databaseServices().exportCsv(service.getFullyQualifiedName(), false);
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            admin.databases().importCsv(database.getFullyQualifiedName(), export, false),
+            CsvImportResult.class);
+
+    assertEquals(ApiStatus.ABORTED, result.getStatus(), result.getAbortReason());
+    assertThrows(
+        Exception.class,
+        () ->
+            admin
+                .databaseSchemas()
+                .getByName(database.getFullyQualifiedName() + "." + database.getName()),
+        "no schema was made of the database's row");
+  }
+
+  @Test
   void aFileOfSeparatorsIsRefusedBeforeItIsRead(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Table table = constrainedTable(ns, databaseService(ns));

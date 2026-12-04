@@ -3042,9 +3042,9 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     boolean mismatched = false;
     if (!"column".equals(entityType) && !nullOrEmpty(fqn) && !nullOrEmpty(name)) {
       String[] parts = FullyQualifiedName.split(fqn);
+      // The name as the importer puts it in a fullyQualifiedName, quoted where it must be.
       mismatched =
-          parts.length == 0
-              || !name.equals(FullyQualifiedName.unquoteName(parts[parts.length - 1]));
+          parts.length == 0 || !FullyQualifiedName.quoteName(name).equals(parts[parts.length - 1]);
     }
     if (mismatched) {
       importFailure(
