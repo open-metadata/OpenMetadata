@@ -1,7 +1,7 @@
 # CLI E2E v2
 
 Real source → `metadata` subprocess → real OpenMetadata sink/server → persisted SDK observations.
-MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), and dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)). Dashboard authoring is design-validated only; this suite does not ship live Metabase coverage.
+MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)).
 
 | Connector | Source ownership | v1 path it replaces |
 |---|---|---|
@@ -13,6 +13,7 @@ MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is th
 | `mssql` | disposable testcontainers SQL Server + restricted login, one owned database, fresh schema per test | `cli_e2e/test_cli_mssql.py` |
 | `redshift` | fresh schema per test in one database of a shared real cluster | `cli_e2e/test_cli_redshift.py` |
 | `exasol` | disposable privileged Exasol container + restricted user, fresh schema per test | `cli_e2e/test_cli_exasol.py` |
+| `metabase` | disposable Metabase + Postgres per worker, read-only Metabase user, fresh collection/questions/dashboards and Postgres schema per test | `cli_e2e/test_cli_metabase.py` |
 | `dbt_redshift` | fresh Redshift schema per test, dbt artifacts rendered for it, owned users and tag classification | `cli_e2e/test_cli_dbt_redshift.py` |
 
 ## Run
@@ -64,6 +65,8 @@ version. PR and merge-queue unit runs exclude it. The live connector workflow ru
 cli_e2e_v2/
   runtime/             subprocess, typed status, polling
   features/database/   generated pipeline options, catalog/profile/sample/lineage checks
+  features/dashboard/  dashboard invocations, complete dashboard/chart/data-model catalog, exact lineage
+  features/dbt/        dbt artifact rendering, dbt invocation, data-model/test-case/lineage checks
   contracts/           coverage inventory, collection validation, required-result enforcement
   mysql/               owned source, context, expectations, checks, named feature tests
   postgres/            owned Postgres source, v1 migration inventory, named feature tests
@@ -73,8 +76,7 @@ cli_e2e_v2/
   mssql/               owned SQL Server database and one schema per test, same layout as postgres/
   redshift/            owned schemas in one database of a shared Redshift cluster, same layout as mssql/
   exasol/              owned Exasol container and one schema per test, same layout as mssql/; adds query-log usage
-
-  features/dbt/        dbt artifact rendering, dbt invocation, data-model/test-case/lineage checks
+  metabase/            owned Metabase + Postgres per worker, owned content per test, dashboard layout
   dbt_redshift/        owned Redshift schema plus a committed dbt project and its artifact templates
   meta/                offline runtime and framework behavior tests
   server.py            explicit OM configuration and authentication
@@ -93,7 +95,7 @@ Only checker `AssertionError` mismatches retry. SDK, transport, parsing, and che
 
 `CliRunner(work_dir: Path, *, command=("metadata",))` writes an isolated temporary `config.yaml` and requires the CLI to produce `status.json` for each invocation. It returns `RunResult(exit_code, status)` only after validating the expected exit code, typed status success, and exact total record-error count independently. Normal runs require zero errors, even when the workflow's success threshold accepts partial failures. Negative cases must explicitly set `expected_errors` as well as the expected exit and success. Missing or malformed status is a failure, even with exit code zero. CLI timeouts fail the test; on POSIX, process-group cleanup also terminates child processes after completion or cancellation.
 
-Read [CONNECTORS.md](CONNECTORS.md) for source ownership, complete SQL case wiring, custom scenarios, and an illustrative dashboard extension. New connectors do not need a runtime subclass, mutable fluent assertion object, or enforcer hierarchy.
+Read [CONNECTORS.md](CONNECTORS.md) for source ownership, complete SQL case wiring, custom scenarios, and dashboard connectors. New connectors do not need a runtime subclass, mutable fluent assertion object, or enforcer hierarchy.
 
 The MySQL and Postgres scenarios are grouped into `test_metadata.py`, `test_profiles.py`, and `test_samples.py`. Each `test_fixture_safety.py` checks isolation, read-only ingestion privileges, and failure-path cleanup against the real source without an OpenMetadata server. These safeguards are distinct from feature assertions: successful ingestion cannot prove that teardown removed a container. Run them independently with:
 
@@ -575,40 +577,78 @@ The `exasol` matrix job runs in the generic `Run CLI E2E v2 tests` step and keep
 `ci-nightly.yml` default connector entry only after this suite has passed for the agreed stability
 window.
 
-| vanilla Redshift ingestion, status floors | prerequisite of every scenario; each must also leave the dbt step with zero warnings |
-| dbt ingestion, ≤ 10 warnings, ≥ 72 sink records | every scenario: zero errors and zero warnings, then exact persisted state |
-| data model has columns, `rawSql`, `sql`, upstream, description, owners, tags | `dbt.data-model` — all six relations: exact raw and compiled SQL, upstream FQNs, declared columns with type, position, description and tags, owners, tags, path, project |
-| table description set | `dbt.descriptions` (dbt fills empty ones and keeps a source comment), `dbt.descriptions.override` (`dbtUpdateDescriptions` replaces model comments, never a source's, never with an undeclared one) |
-| table owners set | `dbt.owners` — `meta.openmetadata.owner` on the marts, the catalog's relation owner everywhere else |
-| table tags set | `dbt.tags` — exact table and column tags, and exactly the two tags created in the classification |
-| six dbt `TestDefinition`s exist server-wide | `dbt.tests` — every test case on every relation: FQN, column link, definition, parameters, and the latest result (one `Failed`) |
-| lineage (skipped for Redshift: "Lineage not configured") | `dbt.lineage` — exact upstream tables of every relation, recorded as `DbtLineage`, plus column lineage parsed from compiled SQL |
+## Metabase
 
-The v1 count of `TestDefinition`s is server-wide state other suites share, so it is replaced by the
-per-test-case assertions, which name the definition of each case. Data-model columns are the
-columns the project declares, not every catalog column, and carry `dataLength` 1 whatever the
-type; both are how the dbt parser has always built them and are not asserted beyond the declared set.
+`metabase/` boots a disposable Metabase (`metabase/metabase`, the v0.64 LTS line, digest-pinned,
+multi-arch so it runs natively on arm64) and a disposable Postgres per xdist worker. The connector
+lists every collection and question in the instance, so an exact inventory needs an instance that
+holds nothing but the test's objects: each test creates one collection with four questions and two
+dashboards on its own Postgres schema, checks before ingesting that the instance holds exactly
+those, and hard-deletes them afterwards (the collection is archived; Metabase cannot delete one).
+Leftovers from a failed cleanup fail the next setup instead of skewing its inventory. No secrets or
+hosted Metabase, so the `TEST_METABASE_*` and Redshift secrets v1 needed are gone.
 
-Fixed while migrating, found by a strict assertion here: a column the project declares without a
-description reached the data model as an empty description, and from there the table column as
-`""` instead of no description. Empty dbt descriptions are now treated as none.
+```bash
+python -m pytest ingestion/tests/cli_e2e_v2/metabase --e2e-contract-check -n 2 -v
+```
 
-**Reuse across dbt sources.** `features/dbt/` holds what does not depend on the warehouse or on
-where the artifacts come from: `artifacts.py` (render templates, create relations from compiled
-SQL, turn a real run into templates), `config.py` (the dbt workflow invocation) and `checks.py`
-(data model, descriptions, tags, owners, test cases and dbt lineage). Another warehouse needs
-its own project, templates and owned-source fixture; the compiled SQL is adapter-specific. The
-S3, GCS, Azure and HTTP config sources read the same files, so a suite for one of them uploads
-the rendered files and passes its own `dbtConfigSource`, which `dbt_invocation` would take
-instead of `artifacts.local_config()`. dbt Cloud (#8873) fetches the artifacts from the dbt Cloud
-API, so it cannot use the renderer at all, but its persisted state is the same and the
-invocation's options and every check in `checks.py` apply unchanged.
+Metabase reaches Postgres container to container through the bridge network; the CLI uses the
+published ports. Setup creates the admin, sets the root collection (and so every collection under
+it) to read-only for "All Users", and ingests as a separate non-admin user, which
+`test_fixture_safety.py` proves can read but not change any question or dashboard. That user cannot
+read other users or database connection details, so `includeOwners` stays off and lineage matches
+tables without a database name, which the `dbServicePrefixes` scope makes unambiguous.
 
-**Wired into CI.** `dbt_redshift` is in `py-cli-e2e-tests-v2.yml`'s dispatch default and runs in its
-own `Run dbt Redshift CLI E2E v2 tests` step with four workers. It receives the same three
-`E2E_REDSHIFT_*` secrets as the Redshift v2 step and `E2E_REDSHIFT_DB: dev`; v1's
-`E2E_REDSHIFT_DBT_*_HTTP_FILE_PATH` secrets reach no v2 step. Remove the v1 dbt Redshift test,
-its configs and those three secrets only after this suite has passed for the agreed stability window.
+Each Metabase holds about 1.3 GiB at `-Xmx768m`. CI runs four workers on a 16 GB runner beside the
+OpenMetadata stack; a laptop Docker VM of 8 GB that also runs a server fits two.
+
+**Lineage.** Dashboard lineage resolves tables through the search index, scoped by
+`lineageInformation.dbServicePrefixes`. Each lineage test ingests the owned schema into a database
+service it owns (`owned_service` in the root conftest), waits until search returns exactly those
+tables, and names that service in the prefix. The checks compare the exact direct neighbours of
+every dashboard and chart, tables and charts alike; `lineage.prefix-scope` ingests the same tables
+into a second service and requires that only the prefixed one is linked.
+
+v1 → v2 mapping (v1 asserted status-count floors only):
+
+| v1 behaviour | v2 contract |
+|---|---|
+| ingestion without tags and data models, ≥ 6 dashboards and charts | `dashboard.metadata` (complete dashboard and chart inventory, names, display names, descriptions, projects, URLs, chart types, exact membership including the `default` dashboard of unfiled questions) |
+| vanilla ingestion, ≥ 8 lineage records, 0 tags, 0 data models, nothing re-patched | `ingest.repeat` (complete catalog with no data models, stable UUIDs, changed descriptions updated), `lineage.dashboard`, `lineage.chart` |
+| dashboard/chart include and exclude filters (`filter_mix`, filtered-count floors) | `filter.dashboard.include-one`, `filter.dashboard.exclude-one`, `filter.chart.include`, `filter.chart.exclude`, `filter.mix` |
+| Redshift ingested first so lineage resolves | `lineage.prefix-scope` (owned Postgres service, decoy service ignored) |
+
+Added beyond v1: `deletion.dashboards` and `deletion.charts` (a question whose only dashboard is
+deleted moves to `default`). v1 had no tag or data-model assertions to migrate: Metabase has
+neither.
+
+**`default` dashboard.** The connector files questions that sit on no dashboard under a synthetic
+`default` dashboard. It is created only when at least one such question passes the chart filter, so
+a filter that drops them all leaves no empty `default` dashboard behind; the dashboard filter
+matches it by its name, `default`.
+
+Fixed while migrating, each found by a strict assertion here:
+
+- A question on a dashboard the dashboard filter excluded was treated as unfiled and surfaced under
+  `default`, and `default` was only built when the last dashboard Metabase listed passed the filter.
+  The connector now reads every listed dashboard's questions before filtering.
+- Writing a chart without naming its dashboards (every connector does) removed it from every
+  dashboard, through both `PUT /v1/charts` and `/v1/charts/bulk`, and the dashboard was only relinked
+  when its own source hash changed. A shared question vanished from one of its dashboards on
+  re-ingestion. The server now keeps a chart's dashboard links unless the request names them.
+
+**`features/dashboard/` for the next connectors.** Tableau, PowerBI, Redash and QuickSight reuse
+it as is: `dashboard_invocation` builds the workflow, `ExpectedDashboardCatalog` /
+`dashboard_catalog_matches` check the complete per-service inventory and exact chart and data-model
+links, `entity_query` / `is_deleted` read single entities, and `lineage_query` /
+`lineage_neighbors_are` compare exact lineage of any entity type. None of it talks to a source: the
+checked service is always owned by the test, so a pre-provisioned SaaS tenant that is only read can
+plug in a fixture that supplies anchored filters and declared expectations instead of creating
+content. The database side is unaffected; no database helper changed.
+
+**Wired into CI.** `metabase` is in `py-cli-e2e-tests-v2.yml`'s dispatch default and runs in the
+generic `Run CLI E2E v2 tests` step with no secrets. Remove the v1 Metabase test, its configs and its
+`ci-nightly.yml` entry only after this suite has passed for the agreed stability window.
 
 ## dbt on Redshift
 
@@ -647,3 +687,42 @@ own loader and parser, and fails when a model's raw SQL no longer matches the pr
 
 `orders.status` has an `accepted_values` test that fails on purpose (the fixture loads one
 returned order), so the run results carry a failure, not only passes.
+
+v1 → v2 mapping:
+
+| v1 behaviour | v2 contract |
+|---|---|
+| vanilla Redshift ingestion, status floors | prerequisite of every scenario; each must also leave the dbt step with zero warnings |
+| dbt ingestion, ≤ 10 warnings, ≥ 72 sink records | every scenario: zero errors and zero warnings, then exact persisted state |
+| data model has columns, `rawSql`, `sql`, upstream, description, owners, tags | `dbt.data-model` — all six relations: exact raw and compiled SQL, upstream FQNs, declared columns with type, position, description and tags, owners, tags, path, project |
+| table description set | `dbt.descriptions` (dbt fills empty ones and keeps a source comment), `dbt.descriptions.override` (`dbtUpdateDescriptions` replaces model comments, never a source's, never with an undeclared one) |
+| table owners set | `dbt.owners` — `meta.openmetadata.owner` on the marts, the catalog's relation owner everywhere else |
+| table tags set | `dbt.tags` — exact table and column tags, and exactly the two tags created in the classification |
+| six dbt `TestDefinition`s exist server-wide | `dbt.tests` — every test case on every relation: FQN, column link, definition, parameters, and the latest result (one `Failed`) |
+| lineage (skipped for Redshift: "Lineage not configured") | `dbt.lineage` — exact upstream tables of every relation, recorded as `DbtLineage`, plus column lineage parsed from compiled SQL |
+
+The v1 count of `TestDefinition`s is server-wide state other suites share, so it is replaced by the
+per-test-case assertions, which name the definition of each case. Data-model columns are the
+columns the project declares, not every catalog column, and carry `dataLength` 1 whatever the
+type; both are how the dbt parser has always built them and are not asserted beyond the declared set.
+
+Fixed while migrating, found by a strict assertion here: a column the project declares without a
+description reached the data model as an empty description, and from there the table column as
+`""` instead of no description. Empty dbt descriptions are now treated as none.
+
+**Reuse across dbt sources.** `features/dbt/` holds what does not depend on the warehouse or on
+where the artifacts come from: `artifacts.py` (render templates, create relations from compiled
+SQL, turn a real run into templates), `config.py` (the dbt workflow invocation) and `checks.py`
+(data model, descriptions, tags, owners, test cases and dbt lineage). Another warehouse needs
+its own project, templates and owned-source fixture; the compiled SQL is adapter-specific. The
+S3, GCS, Azure and HTTP config sources read the same files, so a suite for one of them uploads
+the rendered files and passes its own `dbtConfigSource`, which `dbt_invocation` would take
+instead of `artifacts.local_config()`. dbt Cloud (#8873) fetches the artifacts from the dbt Cloud
+API, so it cannot use the renderer at all, but its persisted state is the same and the
+invocation's options and every check in `checks.py` apply unchanged.
+
+**Wired into CI.** `dbt_redshift` is in `py-cli-e2e-tests-v2.yml`'s dispatch default and runs in its
+own `Run dbt Redshift CLI E2E v2 tests` step with four workers. It receives the same three
+`E2E_REDSHIFT_*` secrets as the Redshift v2 step and `E2E_REDSHIFT_DB: dev`; v1's
+`E2E_REDSHIFT_DBT_*_HTTP_FILE_PATH` secrets reach no v2 step. Remove the v1 dbt Redshift test,
+its configs and those three secrets only after this suite has passed for the agreed stability window.

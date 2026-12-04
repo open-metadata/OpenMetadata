@@ -1305,6 +1305,77 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
   // ===================================================================
 
   @Test
+  void test_dataQualityReportCountsWideTableAndUnexecutedTests(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    List<Column> columns =
+        IntStream.range(0, 12)
+            .mapToObj(i -> new Column().withName("col_" + i).withDataType(ColumnDataType.INT))
+            .toList();
+    Table table = createTableForBasicTestSuite(ns, "dq_summary_wide", columns);
+    TestSuite suite = createBasicTestSuiteForTable(table);
+
+    List<TestCase> executedTests = new ArrayList<>();
+    for (Column column : columns) {
+      CreateTestCase request =
+          new CreateTestCase()
+              .withName(ns.prefix("dq_summary_" + column.getName()))
+              .withEntityLink(
+                  "<#E::table::%s::columns::%s>"
+                      .formatted(table.getFullyQualifiedName(), column.getName()))
+              .withTestDefinition("columnValuesToBeNotNull");
+      executedTests.add(client.testCases().create(request));
+    }
+    TestCaseBuilder.create(client)
+        .name(ns.prefix("dq_summary_unexecuted"))
+        .forTable(table)
+        .testDefinition("tableRowCountToEqual")
+        .parameter("value", "100")
+        .create();
+    recordTestCaseResults(client, executedTests, 8, 4);
+
+    // Match fetchTestCaseResultByTestSuiteId in dataQualityDashboardAPI.ts.
+    String query =
+        """
+        {"query":{"bool":{"must":[
+          {"bool":{"should":[
+            {"nested":{"path":"testSuites","query":{"term":{"testSuites.id":"%s"}}}},
+            {"term":{"testSuite.id":"%s"}}
+          ]}},
+          {"term":{"deleted":false}}
+        ]}}}
+        """
+            .formatted(suite.getId(), suite.getId());
+    String aggregationQuery =
+        "bucketName=entityLinks:aggType=terms:field=entityFQN&size=10000,"
+            + "bucketName=status_counts:aggType=terms:field=testCaseResult.testCaseStatus&missing=notrun";
+
+    Awaitility.await("wide table summary includes all executed and unexecuted tests")
+        .atMost(SEARCH_CONVERGENCE_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () -> {
+              DataQualityReport report = getDataQualityReport(query, "testCase", aggregationQuery);
+              JsonNode rows = JsonUtils.valueToTree(report.getData());
+              assertTrue(rows.isArray(), "Expected flattened aggregation rows");
+              Map<String, Integer> counts = new HashMap<>();
+              for (JsonNode row : rows) {
+                JsonNode count = row.path("document_count");
+                assertFalse(count.isMissingNode(), "Missing document_count in " + row);
+                counts.merge(
+                    row.path("testCaseResult.testCaseStatus").asText(),
+                    Integer.parseInt(count.asText()),
+                    Integer::sum);
+              }
+              int total = counts.values().stream().mapToInt(Integer::intValue).sum();
+              assertAll(
+                  () -> assertEquals(executedTests.size() + 1, total),
+                  () -> assertEquals(8, counts.getOrDefault("success", 0).intValue()),
+                  () -> assertEquals(4, counts.getOrDefault("failed", 0).intValue()),
+                  () -> assertEquals(1, counts.getOrDefault("notrun", 0).intValue()));
+            });
+  }
+
+  @Test
   void test_dataQualityReportBatch_matchesSingleEndpoint(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -1442,6 +1513,19 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
   }
 
   private Table createTableForBasicTestSuite(TestNamespace ns, String suffix) {
+    return createTableForBasicTestSuite(
+        ns,
+        suffix,
+        List.of(
+            new Column().withName("id").withDataType(ColumnDataType.INT),
+            new Column()
+                .withName("name")
+                .withDataType(ColumnDataType.VARCHAR)
+                .withDataLength(255)));
+  }
+
+  private Table createTableForBasicTestSuite(
+      TestNamespace ns, String suffix, List<Column> columns) {
     OpenMetadataClient client = SdkClients.adminClient();
     String shortId = ns.shortPrefix();
 
@@ -1477,13 +1561,7 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName("t_" + shortId + "_" + suffix);
     tableRequest.setDatabaseSchema(schema.getFullyQualifiedName());
-    tableRequest.setColumns(
-        List.of(
-            new Column().withName("id").withDataType(ColumnDataType.INT),
-            new Column()
-                .withName("name")
-                .withDataType(ColumnDataType.VARCHAR)
-                .withDataLength(255)));
+    tableRequest.setColumns(columns);
 
     return client.tables().create(tableRequest);
   }
