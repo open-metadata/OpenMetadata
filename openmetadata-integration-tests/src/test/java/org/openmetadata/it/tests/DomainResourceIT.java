@@ -68,6 +68,7 @@ import org.openmetadata.schema.type.Votes;
 import org.openmetadata.schema.type.api.BulkAssets;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.Databases;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
@@ -2160,5 +2161,29 @@ public class DomainResourceIT extends BaseEntityIT<Domain, CreateDomain> {
                   explDomains.get(0).getId(),
                   "explicit-domain child keeps its own domain C");
             });
+  }
+
+  @Test
+  void post_aDuplicateDomainName_409(TestNamespace ns) {
+    CreateDomain create = createMinimalRequest(ns);
+    createEntity(create);
+
+    OpenMetadataException conflict =
+        assertThrows(OpenMetadataException.class, () -> createEntity(create));
+    assertEquals(409, conflict.getStatusCode());
+  }
+
+  /** The server refuses a rename onto a taken name with 400 (a create of one gets 409). */
+  @Test
+  void patch_renameToAnExistingDomainName_400(TestNamespace ns) {
+    Domain taken = createEntity(createRequest(ns.prefix("taken"), ns));
+    Domain renamed = createEntity(createRequest(ns.prefix("renamed"), ns));
+    renamed.setName(taken.getName());
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class, () -> patchEntity(renamed.getId().toString(), renamed));
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+    assertTrue(refused.getMessage().contains("already exists"), refused.getMessage());
   }
 }
