@@ -97,7 +97,8 @@ export const useEntityHoverCard = (
     (query): HoverCardFactState | undefined => {
       let state: HoverCardFactState | undefined;
 
-      if (query.isError) {
+      // A failed background refetch keeps the fact it already loaded.
+      if (query.isLoadingError) {
         state = {
           state: 'error',
           reason: isForbidden(query.error)
@@ -130,9 +131,13 @@ export const useEntityHoverCard = (
     view = { ...view, pills: LOADING_PILLS };
   }
 
+  // A failed background refetch keeps the stale card the ADR promises, so only
+  // a request that never loaded counts as a failure.
+  const entityFailed = entityQuery.isLoadingError;
+
   return {
     view,
-    isForbidden: isForbidden(entityQuery.error),
-    isUnavailable: entityQuery.isError && !isForbidden(entityQuery.error),
+    isForbidden: entityFailed && isForbidden(entityQuery.error),
+    isUnavailable: entityFailed && !isForbidden(entityQuery.error),
   };
 };

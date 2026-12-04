@@ -144,6 +144,41 @@ describe('useEntityHoverCard', () => {
     expect(missing.result.current.view.title).toBe('Missing');
   });
 
+  it('keeps the loaded card when a background refetch fails', async () => {
+    const { result } = renderHook(
+      () => useEntityHoverCard(EntityType.TABLE, TABLE_FQN),
+      { wrapper }
+    );
+
+    await waitFor(() =>
+      expect(result.current.view.pills.some((pill) => pill.isLoading)).toBe(
+        false
+      )
+    );
+    const loaded = result.current.view;
+
+    (getTableDetailsByFQN as jest.Mock).mockRejectedValue({
+      response: { status: 500 },
+    });
+    (getTestCaseExecutionSummary as jest.Mock).mockRejectedValue({
+      response: { status: 403 },
+    });
+    await queryClient.refetchQueries();
+
+    await waitFor(() =>
+      expect(
+        queryClient
+          .getQueryCache()
+          .findAll()
+          .filter((query) => query.state.status === 'error')
+      ).toHaveLength(2)
+    );
+
+    expect(result.current.isUnavailable).toBe(false);
+    expect(result.current.isForbidden).toBe(false);
+    expect(result.current.view).toEqual(loaded);
+  });
+
   it('does not load live facts until the entity has loaded', async () => {
     (getTableDetailsByFQN as jest.Mock).mockReturnValue(
       new Promise(() => undefined)
