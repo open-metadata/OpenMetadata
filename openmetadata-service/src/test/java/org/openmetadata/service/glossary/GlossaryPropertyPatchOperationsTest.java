@@ -45,6 +45,9 @@ class GlossaryPropertyPatchOperationsTest {
   private static final MetadataOperation EDIT_PROPERTY = MetadataOperation.EDIT_PROPERTY;
   private static final MetadataOperation DELETE_PROPERTY = MetadataOperation.DELETE_PROPERTY;
   private static final MetadataOperation EDIT_VALUES = MetadataOperation.EDIT_PROPERTY_VALUES;
+  // A write of the document root also writes its custom property values
+  // (ADR:2026-12-03-custom-property-values-need-view-custom-fields).
+  private static final MetadataOperation VIEW_CUSTOM_FIELDS = MetadataOperation.VIEW_CUSTOM_FIELDS;
 
   private static final String TEST_OF_A_VALUE =
       """
@@ -182,9 +185,9 @@ class GlossaryPropertyPatchOperationsTest {
   }
 
   @Test
-  void anOperationWithoutAPathNeedsEditAllBesideTheChangeThePatchMakes() {
+  void anOperationWithoutAPathNeedsEditAllAndViewCustomFieldsBesideTheChangeThePatchMakes() {
     assertEquals(
-        Set.of(EDIT_ALL, EDIT_VALUES),
+        Set.of(EDIT_ALL, EDIT_VALUES, VIEW_CUSTOM_FIELDS),
         required(
             """
             [{"op": "add", "value": "x"},
@@ -193,12 +196,12 @@ class GlossaryPropertyPatchOperationsTest {
   }
 
   @Test
-  void aReplaceOfTheDocumentNeedsEditAllBesideTheChangeItMakes() {
+  void aReplaceOfTheDocumentNeedsEditAllAndViewCustomFieldsBesideTheChangeItMakes() {
     final GlossaryTerm replacement = stored();
     replacement.getPropertyValues().put("tier", List.of("Silver"));
 
     assertEquals(
-        Set.of(EDIT_ALL, EDIT_VALUES),
+        Set.of(EDIT_ALL, EDIT_VALUES, VIEW_CUSTOM_FIELDS),
         required(
             """
             [{"op": "replace", "path": "", "value": %s}]
