@@ -34,7 +34,7 @@ import { LINEAGE_SOURCE } from '../../../constants/Lineage.constants';
 import { CSMode } from '../../../enums/codemirror.enum';
 import { EntityType } from '../../../enums/entity.enum';
 import { AddLineage } from '../../../generated/api/lineage/addLineage';
-import { ColumnLineage, Source } from '../../../generated/type/entityLineage';
+import { Source } from '../../../generated/type/entityLineage';
 import { getLineageDetailsObject } from '../../../utils/EntityLineageEdgeUtils';
 import { getColumnFunctionValue } from '../../../utils/EntityLineagePureUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
