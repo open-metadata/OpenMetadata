@@ -82,7 +82,7 @@ class TeradataSource(CommonDbSourceService):
             with self.engine.connect() as conn:
                 results = conn.execute(
                     text(TERADATA_GET_STORED_PROCEDURES),
-                    {"schema_name": self.context.get().database_schema},
+                    {"schema_name": self.context.get().database_schema},  # pyright: ignore[reportAttributeAccessIssue]
                 ).all()
             for row in results:
                 try:
@@ -110,7 +110,7 @@ class TeradataSource(CommonDbSourceService):
             res = conn.execute(
                 text(
                     TERADATA_SHOW_STORED_PROCEDURE.format(
-                        schema_name=quote(stored_procedure.database_schema),
+                        schema_name=quote(stored_procedure.database_schema),  # pyright: ignore[reportArgumentType]
                         procedure_name=quote(stored_procedure.procedure_name),
                     )
                 )

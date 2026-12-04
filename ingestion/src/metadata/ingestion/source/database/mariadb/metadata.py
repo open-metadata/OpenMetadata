@@ -79,7 +79,8 @@ class MariadbSource(CommonDbSourceService):
 
     def _get_stored_procedures_internal(self, query: str) -> Iterable[MariaDBStoredProcedure]:
         with self.engine.connect() as conn:
-            results = conn.execute(text(query), {"schema_name": self.context.get().database_schema}).all()
+            schema_name = self.context.get().database_schema  # pyright: ignore[reportAttributeAccessIssue]
+            results = conn.execute(text(query), {"schema_name": schema_name}).all()
         for row in results:
             try:
                 stored_procedure = MariaDBStoredProcedure.model_validate(dict(row._mapping))

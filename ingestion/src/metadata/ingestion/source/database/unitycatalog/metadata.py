@@ -757,8 +757,8 @@ class UnitycatalogSource(UnitycatalogMetricViewMixin, ExternalTableLineageMixin,
                 cursor = self.sql_connection.execute(
                     text(
                         UNITY_CATALOG_GET_TABLE_DDL.format(
-                            database=escape_identifier(self.context.get().database),
-                            schema=escape_identifier(self.context.get().database_schema),
+                            database=escape_identifier(self.context.get().database),  # pyright: ignore[reportAttributeAccessIssue]
+                            schema=escape_identifier(self.context.get().database_schema),  # pyright: ignore[reportAttributeAccessIssue]
                             table=escape_identifier(table_name),
                         )
                     )

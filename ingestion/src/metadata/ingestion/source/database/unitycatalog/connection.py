@@ -269,18 +269,18 @@ def read_tag_tables(engine: Engine, table_obj: DatabricksTable) -> None:
     Validate that the information_schema tag tables are readable for the resolved
     catalog and schema.
     """
-    _require_resolved_catalog_and_schema(table_obj)
+    catalog_name, schema_name = _require_resolved_catalog_and_schema(table_obj)
     with engine.connect() as connection:
         connection.execute(
             text(
-                UNITY_CATALOG_GET_CATALOGS_TAGS.format(database=escape_identifier(table_obj.catalog_name)).replace(
+                UNITY_CATALOG_GET_CATALOGS_TAGS.format(database=escape_identifier(catalog_name)).replace(
                     ";", " limit 1;"
                 )
             )
         )
         connection.execute(
             text(
-                UNITY_CATALOG_GET_ALL_SCHEMA_TAGS.format(database=escape_identifier(table_obj.catalog_name)).replace(
+                UNITY_CATALOG_GET_ALL_SCHEMA_TAGS.format(database=escape_identifier(catalog_name)).replace(
                     ";", " limit 1;"
                 )
             )
@@ -288,16 +288,16 @@ def read_tag_tables(engine: Engine, table_obj: DatabricksTable) -> None:
         connection.execute(
             text(
                 UNITY_CATALOG_GET_ALL_TABLE_TAGS.format(
-                    database=escape_identifier(table_obj.catalog_name),
-                    schema=escape_string_literal(table_obj.schema_name),
+                    database=escape_identifier(catalog_name),
+                    schema=escape_string_literal(schema_name),
                 ).replace(";", " limit 1;")
             )
         )
         connection.execute(
             text(
                 UNITY_CATALOG_GET_ALL_TABLE_COLUMNS_TAGS.format(
-                    database=escape_identifier(table_obj.catalog_name),
-                    schema=escape_string_literal(table_obj.schema_name),
+                    database=escape_identifier(catalog_name),
+                    schema=escape_string_literal(schema_name),
                 ).replace(";", " limit 1;")
             )
         )

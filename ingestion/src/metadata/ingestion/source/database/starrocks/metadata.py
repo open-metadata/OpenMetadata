@@ -281,7 +281,7 @@ class StarRocksSource(CommonDbSourceService):
     def _quote(self, identifier: str) -> str:
         return self.engine.dialect.identifier_preparer.quote_identifier(identifier)
 
-    def _get_columns(self, table_name, schema=None):
+    def _get_columns(self, table_name: str, schema: str):
         """Get column information and primary key columns of the specified table"""
         table_columns = []
         primary_columns = []
