@@ -888,7 +888,7 @@ describe('Test EntityPopoverCard component', () => {
     await waitFor(() =>
       expect(getSearchIndexDetailsByFQN).toHaveBeenCalledWith(
         mockSearchIndexFQN,
-        { fields: 'tags,owners' }
+        { fields: 'owners,tags' }
       )
     );
   });
@@ -993,7 +993,10 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     await waitFor(() =>
-      expect(getQueryByFqn).toHaveBeenCalledWith(mockQueryFQN)
+      // The query config sends its fields; the shared fetcher sent none.
+      expect(getQueryByFqn).toHaveBeenCalledWith(mockQueryFQN, {
+        fields: 'owners,tags',
+      })
     );
   });
 

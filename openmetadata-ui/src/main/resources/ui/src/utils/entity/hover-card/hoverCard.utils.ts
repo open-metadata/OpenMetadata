@@ -162,6 +162,55 @@ const getTagRows = (
   ];
 };
 
+/** What a data-asset card adds to the shared header, description and Tier pill. */
+export interface DataAssetViewParts {
+  status?: HoverCardStatus;
+  badges?: HoverCardBadge[];
+  visualText?: string;
+  code?: string;
+  pills?: ContextCardPill[];
+  /** Rows above the Owner row, such as a storage path. */
+  leadingRows?: HoverCardRow[];
+  /** Rows below the Owner row, such as related metrics or Modified by. */
+  trailingRows?: HoverCardRow[];
+}
+
+/**
+ * A data asset's card: the shared header, a Tier pill before the type's own
+ * pills, and the Owner row that data assets always show ("—" when empty).
+ * Deleted wins over the type's status.
+ */
+export const getDataAssetHoverCardView = (
+  entity: HoverCardEntityFields,
+  entityType: string,
+  fqn: string,
+  t: TFunction,
+  parts: DataAssetViewParts = {}
+): HoverCardView => {
+  const base = getBaseView(entity, entityType, fqn, t);
+
+  return {
+    ...base,
+    status: base.status ?? parts.status,
+    badges: parts.badges,
+    visualText: parts.visualText,
+    code: parts.code,
+    pills: [...base.pills, ...(parts.pills ?? [])],
+    rows: [
+      ...(parts.leadingRows ?? []),
+      getOwnerRow(entity, t, true),
+      ...(parts.trailingRows ?? []),
+    ],
+  };
+};
+
+/** A one-value row, or none when there is no value. */
+export const getTextRows = (
+  id: string,
+  label: string,
+  text?: string
+): HoverCardRow[] => (text?.trim() ? [{ kind: 'text', id, label, text }] : []);
+
 /**
  * The card for a type with no config: name, type and path, then whatever the
  * entity carries. It is never blank: the header always renders.
