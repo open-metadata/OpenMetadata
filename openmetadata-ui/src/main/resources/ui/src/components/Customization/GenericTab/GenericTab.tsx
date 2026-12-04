@@ -14,8 +14,10 @@ import classNames from 'classnames';
 import React, { useCallback, useMemo } from 'react';
 import RGL, { ReactGridLayoutProps, WidthProvider } from 'react-grid-layout';
 import {
+  CUSTOM_TAB_GRID_PADDING,
   GRID_ROW_HEIGHT,
   GRID_VERTICAL_MARGIN,
+  TAB_GRID_PADDING,
 } from '../../../constants/CustomizeWidgets.constants';
 import { DetailPageWidgetKeys } from '../../../enums/CustomizeDetailPage.enum';
 import { PageType } from '../../../generated/system/ui/page';
@@ -25,11 +27,6 @@ import { getWidgetsFromKey } from '../../../utils/CustomizePage/CustomizePageDis
 import { useGenericContext } from '../GenericProvider/GenericContext';
 import { DynamicHeightWidget } from './DynamicHeightWidget';
 import './generic-tab.less';
-
-// Inset of a custom tab's widgets from its frame. react-grid-layout counts it
-// when it sizes the grid to its rows; CSS padding it does not, so the last row
-// would overflow the frame.
-const CUSTOM_TAB_PADDING: [number, number] = [12, 12];
 
 const ReactGridLayout = WidthProvider(RGL) as React.ComponentType<
   ReactGridLayoutProps & { children?: React.ReactNode }
@@ -93,13 +90,9 @@ export const GenericTab = ({ type }: GenericTabProps) => {
         'height-auto': type === PageType.Glossary,
       })}
       cols={8}
-      // react-grid-layout rounds each item's `left` and `width` independently, so
-      // although the two exact values sum to the container width, each rounding
-      // can add just under half a pixel and the last column can land 1px past the
-      // container -- taking the widget card's right border with it. A 1px
-      // horizontal containerPadding pulls the exact right edge in to
-      // `width - 1`, which the rounding can never exceed.
-      containerPadding={leftSideWidgetPresent ? [1, 0] : CUSTOM_TAB_PADDING}
+      containerPadding={
+        leftSideWidgetPresent ? TAB_GRID_PADDING : CUSTOM_TAB_GRID_PADDING
+      }
       isDraggable={false}
       isResizable={false}
       margin={[GRID_VERTICAL_MARGIN, GRID_VERTICAL_MARGIN]}
