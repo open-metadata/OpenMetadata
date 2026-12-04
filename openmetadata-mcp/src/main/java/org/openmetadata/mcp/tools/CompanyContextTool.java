@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
@@ -19,6 +20,7 @@ import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemorySourceType;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -206,7 +208,7 @@ public class CompanyContextTool implements McpTool {
                   null,
                   DefaultAuthorizer.getSubjectContext(securityContext),
                   null));
-      result = buildResponse(query, response, size, from);
+      result = buildResponse(query, response, size, from, securityContext);
     } catch (Exception e) {
       LOG.error("Company context search failed: {}", e.getMessage(), e);
       result = errorResponse("Company context search failed: " + McpResponseTrim.safeMessage(e));
@@ -223,10 +225,16 @@ public class CompanyContextTool implements McpTool {
   }
 
   private static Map<String, Object> buildResponse(
-      String query, VectorSearchResponse response, int requestedSize, int from) {
+      String query,
+      VectorSearchResponse response,
+      int requestedSize,
+      int from,
+      CatalogSecurityContext securityContext) {
     List<Map<String, Object>> pills = new ArrayList<>();
     if (response.getHits() != null) {
-      response.getHits().forEach(hit -> pills.add(projectHit(hit)));
+      final UnaryOperator<EntityReference> redactFile =
+          ContextMemoryDocumentAccess.referenceRedaction(securityContext);
+      response.getHits().forEach(hit -> pills.add(projectHit(hit, redactFile)));
     }
     Map<String, Object> result = new HashMap<>();
     result.put(QUERY_PARAM, query);
@@ -274,7 +282,8 @@ public class CompanyContextTool implements McpTool {
   }
 
   /** A search hit carries the same fields as a stored pill, plus how well it matched. */
-  private static Map<String, Object> projectHit(Map<String, Object> hit) {
+  private static Map<String, Object> projectHit(
+      Map<String, Object> hit, UnaryOperator<EntityReference> redactFile) {
     Map<String, Object> pill = new HashMap<>();
     copy(hit, pill, "fullyQualifiedName");
     copy(hit, pill, "name");
@@ -282,11 +291,28 @@ public class CompanyContextTool implements McpTool {
     copy(hit, pill, "question");
     copy(hit, pill, "answer");
     copy(hit, pill, "summary");
-    copy(hit, pill, "sourceFile");
+    putIfPresent(pill, "sourceFile", projectSourceFile(hit.get("sourceFile"), redactFile));
     if (hit.containsKey("_score")) {
       pill.put("similarityScore", hit.get("_score"));
     }
     return pill;
+  }
+
+  private static EntityReference projectSourceFile(
+      Object value, UnaryOperator<EntityReference> redactFile) {
+    EntityReference source = null;
+    if (value instanceof Map<?, ?> fields) {
+      try {
+        final EntityReference file = JsonUtils.convertValueLenient(fields, EntityReference.class);
+        if (file.getId() != null && Entity.CONTEXT_FILE.equals(file.getType())) {
+          // The index has already redacted references that carry only id and type.
+          source = fields.size() == 2 ? file : redactFile.apply(file);
+        }
+      } catch (IllegalArgumentException invalidReference) {
+        LOG.debug("Ignoring an invalid Company Context source file reference");
+      }
+    }
+    return source;
   }
 
   /** Same rule as the by-name projection: a field the pill does not have is left out, not nulled. */

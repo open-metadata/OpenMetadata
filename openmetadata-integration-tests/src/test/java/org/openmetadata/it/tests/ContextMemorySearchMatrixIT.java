@@ -22,6 +22,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -155,19 +156,21 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
   }
 
   private EntityReference privateAnchor(String label, User fileOwner) throws Exception {
-    ContextFile file =
-        namespace.trackRoot(
-            Entity.CONTEXT_FILE,
-            RestClient.admin()
-                .create(
-                    FILES,
-                    new CreateContextFile()
-                        .withName(namespace.prefix(label))
-                        .withOwners(List.of(fileOwner.getEntityReference())),
-                    ContextFile.class));
-    ContextFile restricted = restrict(file);
+    ContextFile restricted = restrict(createFile(label, fileOwner));
     retainAnchorReference(label, restricted.getEntityReference());
     return restricted.getEntityReference();
+  }
+
+  private ContextFile createFile(String label, User fileOwner) throws Exception {
+    return namespace.trackRoot(
+        Entity.CONTEXT_FILE,
+        RestClient.admin()
+            .create(
+                FILES,
+                new CreateContextFile()
+                    .withName(namespace.prefix(label))
+                    .withOwners(List.of(fileOwner.getEntityReference())),
+                ContextFile.class));
   }
 
   private ContextFile restrict(ContextFile file) throws Exception {
@@ -286,28 +289,72 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
   }
 
   @Test
-  void companyContextQueryReturnsOnlyPillsWithReadableSourceFiles() throws Exception {
+  void companyContextQueryReturnsOnlyPillsWithReadableSourceFiles() throws Throwable {
     initAuth();
+    withFileMemorySearch(this::assertCompanyContextAnswers);
+  }
+
+  @Test
+  void companyContextQueryRedactsAFileItsPillOwnerCanNoLongerRead() throws Throwable {
+    final ContextFile file = createFile("source_redaction", reader);
+    final ContextMemory pill =
+        memory(
+                ContextMemoryStatus.APPROVED,
+                ContextMemoryScope.ENTITY_SCOPED,
+                MemoryVisibility.ENTITY,
+                stranger,
+                null)
+            .withSourceType(ContextMemorySourceType.FILE_EXTRACTION)
+            .withPrimaryEntity(file.getEntityReference())
+            .withSourceFile(file.getEntityReference());
+    final String documentPath = "/" + index + "/_doc/" + pill.getId();
+    indexMemory(pill);
+    search.get("/" + index + "/_refresh");
+    try {
+      withFileMemorySearch(() -> assertSourceRedaction(file, pill));
+    } finally {
+      search.delete(documentPath);
+      search.get("/" + index + "/_refresh");
+      memories.remove(pill);
+    }
+  }
+
+  private void assertSourceRedaction(ContextFile file, ContextMemory pill) throws Exception {
+    final String token = bearerToken(stranger);
+    final JsonNode readable = companyContextPills(token).path(0);
+    assertEquals(
+        file.getFullyQualifiedName(), readable.at("/sourceFile/fullyQualifiedName").asText());
+
+    // The private index retains the pre-change reference until an index refresh catches up.
+    restrict(file);
+    final JsonNode ownedPill = companyContextPills(token).path(0);
+    assertEquals(pill.getAnswer(), ownedPill.path("answer").asText());
+    final JsonNode reference = ownedPill.path("sourceFile");
+    assertEquals(
+        OBJECT_MAPPER.valueToTree(
+            Map.of("id", file.getId().toString(), "type", Entity.CONTEXT_FILE)),
+        reference);
+  }
+
+  private void withFileMemorySearch(Executable check) throws Throwable {
     final SearchRepository repository = Entity.getSearchRepository();
     final SearchRepository withEmbeddings = mock(SearchRepository.class, delegatesTo(repository));
     when(withEmbeddings.getVectorIndexService()).thenReturn(fileMemoryVectorService());
     when(withEmbeddings.isVectorEmbeddingEnabled()).thenReturn(true);
     Entity.setSearchRepository(withEmbeddings);
     try {
-      assertCompanyContextAnswers();
+      check.execute();
     } finally {
       Entity.setSearchRepository(repository);
     }
   }
 
   private void assertCompanyContextAnswers() throws Exception {
-    final Map<String, Object> call =
-        McpTestUtils.createToolCallRequest("company_context", Map.of("query", "Who qualifies?"));
     final String readable = filePills.getFirst().getAnswer();
     final String denied = filePills.getLast().getAnswer();
-    assertEquals(Set.of(readable, denied), companyContextAnswers(call, authToken));
-    assertEquals(Set.of(readable), companyContextAnswers(call, bearerToken(reader)));
-    assertEquals(Set.of(), companyContextAnswers(call, bearerToken(stranger)));
+    assertEquals(Set.of(readable, denied), companyContextAnswers(authToken));
+    assertEquals(Set.of(readable), companyContextAnswers(bearerToken(reader)));
+    assertEquals(Set.of(), companyContextAnswers(bearerToken(stranger)));
   }
 
   private static String bearerToken(User user) {
@@ -315,8 +362,15 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
     return "Bearer " + JwtAuthProvider.tokenFor(email, email, new String[0], 3600);
   }
 
-  private Set<String> companyContextAnswers(Map<String, Object> call, String token)
-      throws Exception {
+  private Set<String> companyContextAnswers(String token) throws Exception {
+    final Set<String> answers = new HashSet<>();
+    companyContextPills(token).forEach(pill -> answers.add(pill.path("answer").asText()));
+    return answers;
+  }
+
+  private JsonNode companyContextPills(String token) throws Exception {
+    final Map<String, Object> call =
+        McpTestUtils.createToolCallRequest("company_context", Map.of("query", "Who qualifies?"));
     final JsonNode response = executeMcpRequest(call, token);
     final JsonNode result = response.path("result");
     assertFalse(result.path("isError").asBoolean(), response::toString);
@@ -324,9 +378,7 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
         OBJECT_MAPPER.readTree(result.path("content").path(0).path("text").asText());
     final JsonNode pills = page.path("results");
     assertTrue(pills.isArray(), response::toString);
-    final Set<String> answers = new HashSet<>();
-    pills.forEach(pill -> answers.add(pill.path("answer").asText()));
-    return answers;
+    return pills;
   }
 
   private Set<String> fileMemorySearch(VectorIndexService vector, User user, int from, int k) {
