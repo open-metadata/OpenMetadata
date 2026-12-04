@@ -15,6 +15,7 @@ import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
 import {
   buildTagLabelFromFqn,
   buildTagLabelFromResult,
+  getTagClassificationLabel,
   getTagDisplayLabel,
   getTagStyle,
   RawTagResult,
@@ -46,6 +47,35 @@ describe('getTagDisplayLabel', () => {
     const result = makeResult({ data: {} });
 
     expect(getTagDisplayLabel(result)).toBe('fallback-label');
+  });
+});
+
+describe('getTagClassificationLabel', () => {
+  it('returns classification displayName when present', () => {
+    const result = makeResult({
+      data: {
+        classification: {
+          name: 'SecurityLevel',
+          displayName: 'Security Level',
+        },
+      },
+    });
+
+    expect(getTagClassificationLabel(result)).toBe('Security Level');
+  });
+
+  it('falls back to classification name when displayName is absent', () => {
+    const result = makeResult({
+      data: { classification: { name: 'SecurityLevel' } },
+    });
+
+    expect(getTagClassificationLabel(result)).toBe('SecurityLevel');
+  });
+
+  it('returns undefined when classification is absent', () => {
+    const result = makeResult({ data: { name: 'Confidential' } });
+
+    expect(getTagClassificationLabel(result)).toBeUndefined();
   });
 });
 

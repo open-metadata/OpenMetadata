@@ -204,10 +204,10 @@ export const TreeSelectTreeItemContent = <T,>({
             </span>
           )}
 
-          {node.description === undefined ? (
+          <span className="tw:flex tw:min-w-0 tw:grow tw:flex-col">
             <Typography
               className={cx(
-                'not-prose tw:grow tw:truncate',
+                'not-prose tw:truncate',
                 // Single-choice rows carry no checkbox, so weight is the only
                 // affordance telling the user which row is active.
                 isSelected && 'tw:font-medium tw:text-primary',
@@ -216,25 +216,15 @@ export const TreeSelectTreeItemContent = <T,>({
               title={node.title ?? node.label}>
               {node.label}
             </Typography>
-          ) : (
-            <span className="tw:flex tw:min-w-0 tw:grow tw:flex-col">
-              <Typography
-                className={cx(
-                  'not-prose tw:truncate',
-                  isSelected && 'tw:font-medium tw:text-primary',
-                  node.disabled && 'tw:text-disabled'
-                )}
-                title={node.title ?? node.label}>
-                {node.label}
-              </Typography>
+            {node.description !== undefined && (
               <Typography
                 className="not-prose tw:truncate tw:text-tertiary"
-                data-testid="tree-node-description"
+                data-testid="tree-select-node-description"
                 size="text-xs">
                 {node.description}
               </Typography>
-            </span>
-          )}
+            )}
+          </span>
 
           {node.count !== undefined && node.count > 0 && (
             <Typography

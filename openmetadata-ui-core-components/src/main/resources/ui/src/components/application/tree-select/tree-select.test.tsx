@@ -156,7 +156,12 @@ describe('TreeSelect', () => {
     );
 
     expect(await screen.findByText('SecurityLevel')).toBeInTheDocument();
-    expect(screen.getAllByTestId('tree-node-description')).toHaveLength(1);
+    expect(screen.getAllByTestId('tree-select-node-description')).toHaveLength(
+      1
+    );
+    expect(
+      document.querySelectorAll('[data-testid^="tree-node-"]')
+    ).toHaveLength(2);
     expect(screen.getByText('Confidential')).toHaveAttribute(
       'title',
       'SecurityLevel.Confidential'
