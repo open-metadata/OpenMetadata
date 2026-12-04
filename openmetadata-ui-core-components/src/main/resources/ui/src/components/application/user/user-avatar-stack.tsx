@@ -35,9 +35,9 @@ const VARIANT_ORDER: Record<UserVariant, number> = {
   deactivated: 2,
 };
 
-// Each mark sits 2px over the previous one, separated by a 2px ring in the surface colour.
+// Each mark sits 2px over the previous one, separated by a 2px ring in the page colour.
 const STACKED =
-  'tw:outline-2 tw:outline-solid tw:outline-[var(--tw-background-color-surface)]';
+  'tw:outline-2 tw:outline-solid tw:outline-[var(--tw-background-color-primary)]';
 
 /** Several users as overlapping 24px avatars: the first few, then a count of the rest. */
 export const UserAvatarStack = ({
