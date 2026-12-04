@@ -4,7 +4,8 @@
 - **Revisions:** v1 2026-12-04 (initial)
 - **Deciders:** harsh-vador
 - **Guard:** `src/components/ActivityFeed/Shared/ActivityFeedActions.test.tsx`, `ActivityFeedcardNew.utils.test.ts` and `InboxPage/components/ActivityThread.test.tsx` (openmetadata-ui)
-- **Related:** #39657, open-metadata/openmetadata-collate#9236
+- **Related:** #39657, open-metadata/openmetadata-collate#9236; amends the Delete rule of
+  ADR:2026-10-27-feed-post-actions-sit-in-a-menu-of-edit-and-delete (v2)
 
 ## Context
 The classic activity feed showed Delete to the author or an admin and never checked policy. AI mode
