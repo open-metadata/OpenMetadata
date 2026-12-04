@@ -127,6 +127,10 @@ export interface Check {
      */
     parameterValues: TestCaseParameterValue[];
     /**
+     * How the check stands as a test on its table.
+     */
+    proposal?: Proposal;
+    /**
      * Every table binding the check read: the identity table of the class, the table that holds
      * the property, and the identity table of the class a `class` part names. All revisions
      * come from one consistent read.
@@ -161,31 +165,69 @@ export interface TestCaseParameterValue {
 }
 
 /**
- * One table binding that a check was built from, with the binding revision of its class.
+ * How the check stands as a test on its table.
+ *
+ * How a check stands as a test on its table. A reference is left out when the caller may
+ * not view the task or the test case.
  */
-export interface ReadBinding {
+export interface Proposal {
     /**
-     * Id of the bound table.
+     * Status of the latest result of the test case. Absent when it has no result or the caller
+     * may not view the test case.
      */
-    assetId: string;
+    latestResultStatus?: TestCaseStatus;
     /**
-     * Id of the class that binds the table.
+     * Time of the latest result of the test case.
      */
-    conceptId: string;
+    latestResultTimestamp?: number;
+    state:                  ProposalState;
     /**
-     * Revision of the bindings of the class, as the bindings endpoint returns it.
+     * The suggestion task. Present for `proposed` and `rejected` when the caller may view it.
      */
-    revision: number;
+    task?: EntityReference;
+    /**
+     * The test case. Present for `accepted` when the caller may view it.
+     */
+    testCase?: EntityReference;
 }
 
 /**
- * The table the test belongs to: the one whose binding holds the property, which is a link
- * table when a link table holds a relation.
+ * Status of the latest result of the test case. Absent when it has no result or the caller
+ * may not view the test case.
+ *
+ * Status of Test Case run.
+ */
+export enum TestCaseStatus {
+    Aborted = "Aborted",
+    Failed = "Failed",
+    Queued = "Queued",
+    Success = "Success",
+}
+
+/**
+ * Whether a check has reached its table as a test case. `none`: no proposal exists.
+ * `proposed`: a suggestion task is open. `rejected`: a person rejected the suggestion of
+ * the current content. `accepted`: the test case exists.
+ */
+export enum ProposalState {
+    Accepted = "accepted",
+    None = "none",
+    Proposed = "proposed",
+    Rejected = "rejected",
+}
+
+/**
+ * The suggestion task. Present for `proposed` and `rejected` when the caller may view it.
  *
  * This schema defines the EntityReference type used for referencing an entity.
  * EntityReference is used for capturing relationships from one entity to another. For
  * example, a table has an attribute called database of type EntityReference that captures
  * the relationship of a table `belongs to a` database.
+ *
+ * The test case. Present for `accepted` when the caller may view it.
+ *
+ * The table the test belongs to: the one whose binding holds the property, which is a link
+ * table when a link table holds a relation.
  */
 export interface EntityReference {
     /**
@@ -228,6 +270,24 @@ export interface EntityReference {
      * `dashboardService`...
      */
     type: string;
+}
+
+/**
+ * One table binding that a check was built from, with the binding revision of its class.
+ */
+export interface ReadBinding {
+    /**
+     * Id of the bound table.
+     */
+    assetId: string;
+    /**
+     * Id of the class that binds the table.
+     */
+    conceptId: string;
+    /**
+     * Revision of the bindings of the class, as the bindings endpoint returns it.
+     */
+    revision: number;
 }
 
 /**
