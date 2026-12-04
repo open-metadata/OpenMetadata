@@ -35,6 +35,8 @@ concurrency:
 env:
   UI_DIR: openmetadata-ui/src/main/resources/ui
   CORE_DIR: openmetadata-ui-core-components/src/main/resources/ui
+  # Vite prints a config-loader notice twice per run; nothing to act on here.
+  VITE_CONFIG_NATIVE_IGNORE_WARNING: 'true'
   # At most this many runners; with ~1,070 tests three ran past 10 min each.
   SHARDS: 5
   # Test files per runner when only some run (130 files over 5 runners).
@@ -270,7 +272,7 @@ jobs:
             mapfile -t files < <(jq -r '.tests[]' selection.json)
           fi
           yarn test:ui:coverage --shard=${{ matrix.shard }}/${{ needs.select.outputs.shard-count }} \
-            --passWithNoTests --reporter=default --reporter=blob "${files[@]}"
+            --passWithNoTests --reporter=dot --reporter=blob "${files[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -336,13 +338,17 @@ jobs:
         working-directory: ${{ env.UI_DIR }}
         run: |
           npx vitest --config vitest.browser.config.ts --merge-reports --coverage \
-            --reporter=default --reporter=junit \
+            --reporter=dot --reporter=junit \
             --outputFile.junit=src/test/browser/junit.xml
+      # Every run reports its failed tests with their errors; a pull request
+      # also gets the coverage of the lines it changed (HEAD^1 is its base).
       - name: Write the report
-        if: always() && needs.select.result == 'success' && github.event_name == 'pull_request'
+        if: always() && needs.select.result == 'success'
         working-directory: ${{ env.UI_DIR }}
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: |
-          node scripts/browser-tests-report.mjs --base HEAD^1 --selection selection.json \
+          node scripts/browser-tests-report.mjs ${BASE:+--base "$BASE"} --selection selection.json \
             --junit src/test/browser/junit.xml \
             --coverage src/test/browser/coverage/coverage-final.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v8

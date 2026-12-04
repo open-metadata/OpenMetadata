@@ -115,6 +115,10 @@ export default defineConfig(async (env) => {
         // that page's module graph; on a busy CI runner that alone has taken
         // >15 s. test:ui:coverage raises this to 45 s for istanbul's overhead.
         testTimeout: 30_000,
+        // Print a test's console output only when it fails. Passing tests log
+        // tens of thousands of library warnings per run (React Aria labels,
+        // tiptap, i18next), which buried the failures in the CI log.
+        silent: 'passed-only',
         // expect.poll / expect.element default to 1 s, which a page's write
         // round trip can exceed on a busy runner; a condition that never comes
         // true still fails, just not early.
