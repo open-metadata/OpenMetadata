@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -209,6 +210,33 @@ public class DomainResourceIT extends BaseEntityIT<Domain, CreateDomain> {
       Domain domain = createEntity(create);
       assertEquals(type, domain.getDomainType());
     }
+  }
+
+  @Test
+  void test_createDomain_acceptsTheMarketplaceDrawerPayload(TestNamespace ns) throws Exception {
+    // The exact body the marketplace's add-domain drawer posts, empty collections included.
+    String name = ns.prefix("marketplace_domain");
+    Map<String, Object> drawerPayload =
+        Map.of(
+            "name", name,
+            "displayName", name,
+            "description", "<p>Marketplace domain</p>",
+            "extension", Map.of(),
+            "domainType", "Aggregate",
+            "experts", List.of(),
+            "owners", List.of(),
+            "style", Map.of(),
+            "tags", List.of());
+
+    HttpResponse<String> response =
+        ChangeRequestITSupport.sendAsAdmin(
+            "POST", "/v1/domains", "application/json", JsonUtils.pojoToJson(drawerPayload));
+    assertEquals(201, response.statusCode());
+    Domain created = JsonUtils.readValue(response.body(), Domain.class);
+
+    assertEquals(name, created.getFullyQualifiedName());
+    assertEquals(DomainType.AGGREGATE, created.getDomainType());
+    assertEquals("<p>Marketplace domain</p>", created.getDescription());
   }
 
   @Test
