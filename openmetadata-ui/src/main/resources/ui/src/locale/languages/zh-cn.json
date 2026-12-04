@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "无效的月份字段。必须是1-12、*、*/n或逗号分隔的值",
     "cron-less-than-hour-message": "Cron调度过于频繁。请选择至少1小时的间隔。",
     "csv-export-started": "CSV 导出已开始。",
+    "csv-upload-columns-ignored": "导入中没有这些表头对应的列，因此不会导入：{{columns}}",
     "csv-upload-columns-kept": "文件中没有这些列，因此保留现有值：{{columns}}",
     "csv-upload-converted-delimiter": "列原以“{{delimiter}}”分隔，已转换为逗号。",
     "csv-upload-issue-duplicate": "第 {{row}} 行：{{fqn}} 出现了多次",

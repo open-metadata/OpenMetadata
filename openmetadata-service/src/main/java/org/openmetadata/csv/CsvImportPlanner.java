@@ -34,6 +34,11 @@ import lombok.extern.slf4j.Slf4j;
  * row key: a column missing from the upload keeps the stored value instead of failing the row, and
  * a row whose values all equal the stored ones is marked unchanged and skipped. A file exported,
  * edited in a few places and imported back therefore only pays the per-row cost for the edits.
+ *
+ * <p>A row whose key the export does not hold gets blanks for the missing columns. The importer may
+ * still find an existing entity for it (a glossary term moved to another parent, a user outside the
+ * importing team), which the blanks would clear, so the plan names those rows and their importer
+ * fails such a row ({@link CsvImportProgressCallback#blankedColumns}).
  */
 @Slf4j
 public final class CsvImportPlanner {
@@ -46,6 +51,7 @@ public final class CsvImportPlanner {
   static final String UNCHANGED = "__unchanged";
   static final String AMBIGUOUS = "__ambiguous";
   static final String OVERFLOW = "__overflow";
+  static final String BLANKED = "__blanked";
   private static final String AMBIGUOUS_KEYS = "ambiguous_keys";
   private static final String MATCHED = "__matched";
   private static final String TABLE_COLUMN_SEARCH_TYPE = "tablecolumn";
@@ -108,18 +114,19 @@ public final class CsvImportPlanner {
     List<List<String>> head = duckDb.head(UPLOAD_RAW, CsvHeaderMatcher.HEADER_SEARCH_ROWS);
     CsvHeaderMatcher.Match match = CsvHeaderMatcher.match(head, request.expectedHeaders());
     return match.isFound()
-        ? planMatched(
-            duckDb,
-            request,
-            match,
-            new FileShape(lastNonEmpty(head.get(match.headerRowIndex())) + 1, columns))
+        ? planMatched(duckDb, request, match, head.get(match.headerRowIndex()), columns)
         : CsvImportPlan.passThrough(duckDb, rawRowsAsCsv(duckDb));
   }
 
   private static CsvImportPlan planMatched(
-      DuckDbCsv duckDb, Request request, CsvHeaderMatcher.Match match, FileShape shape)
+      DuckDbCsv duckDb,
+      Request request,
+      CsvHeaderMatcher.Match match,
+      List<String> headerRow,
+      int columns)
       throws IOException, SQLException {
     List<String> headers = request.expectedHeaders();
+    FileShape shape = new FileShape(lastNonEmpty(headerRow) + 1, columns);
     duckDb.execute(createUploadSql(match, headers, shape));
     List<Integer> allKeys = keyColumns(headers, request.importer().keyHeaders());
     List<Integer> keys = uploadedKeys(allKeys, headers, match);
@@ -136,7 +143,17 @@ public final class CsvImportPlanner {
             request.skipUnchanged() && hasCurrent,
             hasCurrent,
             ambiguity(headers, allKeys, keys),
-            shape.headerColumns()));
+            shape.headerColumns()),
+        new CsvImportPlan.Columns(
+            hasCurrent ? absentHeaders(headers, match) : List.of(),
+            match.unclaimedHeaders(headerRow)));
+  }
+
+  private static List<String> absentHeaders(List<String> headers, CsvHeaderMatcher.Match match) {
+    return IntStream.range(0, headers.size())
+        .filter(i -> !match.hasColumn(i))
+        .mapToObj(i -> headers.get(i).replace("*", ""))
+        .toList();
   }
 
   /** How a row whose key the catalog holds more than once is reported, and how to fix it. */
@@ -313,8 +330,12 @@ public final class CsvImportPlanner {
             ? joinOnKeys(CURRENT, "cur", keys) + joinOnKeys(AMBIGUOUS_KEYS, "amb", keys)
             : "";
     String ambiguous = hasCurrent ? "COALESCE(amb.n, 0)" : "0";
+    // Blanks fill the absent columns of a row the export does not hold.
+    boolean anyAbsent = match.sourceColumns().contains(CsvHeaderMatcher.ABSENT);
+    String blanked = hasCurrent && anyAbsent ? "(cur." + MATCHED + " IS NULL)" : "false";
     return String.format(
-        "CREATE TABLE %s AS SELECT u.%s AS %s, %s AS %s, %s AS %s, u.%s AS %s, %s FROM %s u%s",
+        "CREATE TABLE %s AS SELECT u.%s AS %s, %s AS %s, %s AS %s, u.%s AS %s, %s AS %s, %s"
+            + " FROM %s u%s",
         PLAN,
         ROW,
         ROW,
@@ -324,6 +345,8 @@ public final class CsvImportPlanner {
         AMBIGUOUS,
         OVERFLOW,
         OVERFLOW,
+        blanked,
+        BLANKED,
         String.join(", ", columns),
         UPLOAD,
         join);

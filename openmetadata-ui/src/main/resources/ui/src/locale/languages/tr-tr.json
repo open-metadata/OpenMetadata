@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "Geçersiz ay alanı. 1-12, *, */n veya virgülle ayrılmış değerler olmalıdır",
     "cron-less-than-hour-message": "Cron zamanlaması çok sık. Lütfen en az 1 saatlik aralıklar seçin.",
     "csv-export-started": "CSV dışa aktarımı başlatıldı.",
+    "csv-upload-columns-ignored": "İçe aktarılmıyor, çünkü içe aktarmada bu başlıklara sahip bir sütun yok: {{columns}}",
     "csv-upload-columns-kept": "Dosyada yok, bu yüzden mevcut değerler korunuyor: {{columns}}",
     "csv-upload-converted-delimiter": "Sütunlar “{{delimiter}}” ile ayrılmıştı ve virgüle dönüştürüldü.",
     "csv-upload-issue-duplicate": "Satır {{row}}: {{fqn}} birden fazla kez geçiyor",

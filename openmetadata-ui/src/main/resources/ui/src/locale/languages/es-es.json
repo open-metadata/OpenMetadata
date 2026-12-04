@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "Campo de mes inválido. Debe ser 1-12, *, */n, o valores separados por comas",
     "cron-less-than-hour-message": "Programación del Cron demasiado frecuente. Por favor, escoja como mínimo intervalos de 1 hora.",
     "csv-export-started": "Exportación CSV iniciada.",
+    "csv-upload-columns-ignored": "No se importan, porque la importación no tiene ninguna columna con estos encabezados: {{columns}}",
     "csv-upload-columns-kept": "No están en el archivo, así que se conservan los valores actuales: {{columns}}",
     "csv-upload-converted-delimiter": "Las columnas estaban separadas por «{{delimiter}}» y se convirtieron a comas.",
     "csv-upload-issue-duplicate": "Fila {{row}}: {{fqn}} aparece más de una vez",

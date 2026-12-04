@@ -66,6 +66,16 @@ class CsvHeaderMatcherTest {
   }
 
   @Test
+  void aPrefixedHeaderMatchesWithoutItsPrefixAndUnknownHeadersAreUnclaimed() {
+    List<String> headers = List.of("FQN", "Data Type", "Notes", "");
+
+    CsvHeaderMatcher.Match match = CsvHeaderMatcher.match(List.of(headers), EXPECTED);
+
+    assertEquals(1, match.sourceColumn(7), "'Data Type' is column.dataType");
+    assertEquals(List.of("Notes"), match.unclaimedHeaders(headers));
+  }
+
+  @Test
   void aFileWithNoKnownHeaderIsNotMatched() {
     CsvHeaderMatcher.Match match =
         CsvHeaderMatcher.match(List.of(List.of("Spalte A;Spalte B"), List.of("x;y")), EXPECTED);

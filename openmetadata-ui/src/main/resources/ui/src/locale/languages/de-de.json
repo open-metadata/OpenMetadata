@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "Ungültiges Monatsfeld. Muss 1-12, *, */n oder kommagetrennte Werte sein",
     "cron-less-than-hour-message": "Cron schedule zu hochfrequent. Bitte wählen Sie mindestens einen stündlichen Intervall.",
     "csv-export-started": "CSV-Export gestartet.",
+    "csv-upload-columns-ignored": "Nicht importiert, da der Import keine Spalte mit diesen Überschriften hat: {{columns}}",
     "csv-upload-columns-kept": "Nicht in der Datei, daher bleiben die vorhandenen Werte erhalten: {{columns}}",
     "csv-upload-converted-delimiter": "Die Spalten waren durch „{{delimiter}}“ getrennt und wurden in Kommas umgewandelt.",
     "csv-upload-issue-duplicate": "Zeile {{row}}: {{fqn}} kommt mehrfach vor",

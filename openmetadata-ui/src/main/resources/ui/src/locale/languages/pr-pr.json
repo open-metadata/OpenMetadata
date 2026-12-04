@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "فیلد ماه نامعتبر. باید 1-12، *، */n یا مقادیر جداشده با کاما باشد",
     "cron-less-than-hour-message": "زمان‌بندی cron بسیار مکرر است. لطفاً حداقل فاصله 1 ساعته را انتخاب کنید.",
     "csv-export-started": "برون‌بری CSV آغاز شد.",
+    "csv-upload-columns-ignored": "وارد نمی‌شوند، زیرا ورود داده ستونی با این سرعنوان‌ها ندارد: {{columns}}",
     "csv-upload-columns-kept": "در فایل وجود ندارند، بنابراین مقادیر فعلی حفظ می‌شوند: {{columns}}",
     "csv-upload-converted-delimiter": "ستون‌ها با «{{delimiter}}» جدا شده بودند و به کاما تبدیل شدند.",
     "csv-upload-issue-duplicate": "ردیف {{row}}: {{fqn}} بیش از یک بار آمده است",

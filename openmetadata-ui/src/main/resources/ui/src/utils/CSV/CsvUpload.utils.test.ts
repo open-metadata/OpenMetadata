@@ -80,12 +80,26 @@ describe('CsvUpload utils', () => {
       'skipped-header-rows',
       'renamed-headers',
       'columns-kept',
+      'columns-ignored',
       'blank-rows',
     ]);
     expect(upload.notes).toContainEqual({
       kind: 'columns-kept',
       headers: ['description', 'owner', 'column.dataType'],
     });
+    expect(upload.notes).toContainEqual({
+      kind: 'columns-ignored',
+      headers: ['Service Name'],
+    });
+  });
+
+  it('matches a prefixed header given without its prefix, as the server does', () => {
+    const { columns } = findHeaderRow(
+      [['FQN', 'Data Type', 'Notes']],
+      EXPECTATIONS.expectedHeaders
+    );
+
+    expect(columns).toEqual([-1, -1, -1, -1, -1, 0, 1]);
   });
 
   it('reports rows that will fail without blocking the others', () => {
@@ -272,5 +286,8 @@ describe('CsvUpload utils', () => {
     expect(
       getCsvUploadIssueText({ kind: 'required', row: 4, column: 'name*' }, t)
     ).toBe('message.csv-upload-issue-required:{"row":4,"column":"name*"}');
+    expect(
+      getCsvUploadNoteText({ kind: 'columns-ignored', headers: ['Notes'] }, t)
+    ).toBe('message.csv-upload-columns-ignored:{"columns":"Notes"}');
   });
 });

@@ -43,6 +43,8 @@ import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServic
 import org.openmetadata.schema.api.services.CreatePipelineService;
 import org.openmetadata.schema.api.services.CreatePipelineService.PipelineServiceType;
 import org.openmetadata.schema.api.services.DatabaseConnection;
+import org.openmetadata.schema.api.teams.CreateTeam;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Chart;
 import org.openmetadata.schema.entity.data.Dashboard;
 import org.openmetadata.schema.entity.data.DashboardDataModel;
@@ -55,6 +57,7 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DashboardService;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.PipelineService;
+import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.services.connections.dashboard.MetabaseConnection;
 import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.services.connections.pipeline.AirflowConnection;
@@ -71,6 +74,7 @@ import org.openmetadata.schema.type.Task;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.services.EntityServiceBase;
 import org.openmetadata.service.Entity;
 
@@ -413,6 +417,90 @@ public class CsvImportFlexibleFilesIT {
   }
 
   @Test
+  void aPartialGlossaryFileThatMovesATermFailsTheRowRatherThanClearingTheTerm(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Glossary glossary =
+        ns.trackRoot(
+            Entity.GLOSSARY,
+            admin
+                .glossaries()
+                .create(
+                    new CreateGlossary()
+                        .withName(ns.prefix("csv_moves"))
+                        .withDescription("CSV import test")));
+    GlossaryTerm finance = term(admin, glossary, "finance", null);
+    GlossaryTerm sales = term(admin, glossary, "sales", null);
+    GlossaryTerm revenue = term(admin, glossary, "revenue", finance.getFullyQualifiedName());
+    // The export has no row with this parent and name, yet the importer finds the term by name.
+    String upload = "parent,name\n" + sales.getFullyQualifiedName() + ",revenue\n";
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            admin.glossaries().importCsv(glossary.getName(), upload, false), CsvImportResult.class);
+
+    assertEquals(ApiStatus.FAILURE, result.getStatus(), result.getImportResultsCsv());
+    assertTrue(
+        result.getImportResultsCsv().contains("would clear the columns the file lacks"),
+        result.getImportResultsCsv());
+    GlossaryTerm reloaded = admin.glossaryTerms().getByName(revenue.getFullyQualifiedName());
+    assertEquals("Money in", reloaded.getDescription());
+    assertEquals(List.of("income"), reloaded.getSynonyms());
+  }
+
+  @Test
+  void aPartialUserFileNamingAUserOfAnotherTeamFailsTheRowRatherThanClearingTheUser(
+      TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Team home = groupTeam(admin, "csvhome" + ns.shortPrefix());
+    Team other = groupTeam(admin, "csvother" + ns.shortPrefix());
+    String name = "csvkept" + ns.shortPrefix();
+    admin
+        .users()
+        .create(
+            new CreateUser()
+                .withName(name)
+                .withEmail(name + "@test.com")
+                .withDescription("Keeps this")
+                .withTeams(List.of(home.getId())));
+    // The other team's export has no row for this user, yet the importer finds the user by name.
+    String upload =
+        "name,email,teams\n" + name + "," + name + "@test.com," + other.getName() + "\n";
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            admin
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.PUT,
+                    "/v1/users/import?team=" + other.getName() + "&dryRun=false",
+                    upload),
+            CsvImportResult.class);
+
+    assertEquals(ApiStatus.FAILURE, result.getStatus(), result.getImportResultsCsv());
+    assertTrue(
+        result.getImportResultsCsv().contains("would clear the columns the file lacks"),
+        result.getImportResultsCsv());
+    assertEquals("Keeps this", admin.users().getByName(name).getDescription());
+  }
+
+  @Test
+  void aTableFileMayNameItsColumnsWithoutTheColumnPrefix(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = constrainedTable(ns, databaseService(ns));
+    // "Notes" matches no column of the layout, so it is not imported.
+    String upload = "column.name,Description,Notes\nid,Order key,ignored\n";
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            admin.tables().importCsv(table.getFullyQualifiedName(), upload, false),
+            CsvImportResult.class);
+
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+    Table reloaded = admin.tables().getByName(table.getFullyQualifiedName(), "columns");
+    assertEquals("Order key", column(reloaded, "id").getDescription());
+  }
+
+  @Test
   void glossaryImportMatchesTermsByNameFromASpreadsheetFile(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Glossary glossary =
@@ -485,6 +573,25 @@ public class CsvImportFlexibleFilesIT {
                                 new MetabaseConnection()
                                     .withHostPort(URI.create("http://localhost:3000"))
                                     .withUsername("test")))));
+  }
+
+  private static GlossaryTerm term(
+      OpenMetadataClient admin, Glossary glossary, String name, String parent) {
+    return admin
+        .glossaryTerms()
+        .create(
+            new CreateGlossaryTerm()
+                .withName(name)
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withParent(parent)
+                .withDescription("revenue".equals(name) ? "Money in" : "A term")
+                .withSynonyms("revenue".equals(name) ? List.of("income") : null));
+  }
+
+  private static Team groupTeam(OpenMetadataClient admin, String name) {
+    return admin
+        .teams()
+        .create(new CreateTeam().withName(name).withTeamType(CreateTeam.TeamType.GROUP));
   }
 
   private static DatabaseSchema schema(TestNamespace ns, DatabaseService service) {

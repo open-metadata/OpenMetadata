@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "Ongeldig maandveld. Moet 1-12, *, */n, of door komma's gescheiden waarden zijn",
     "cron-less-than-hour-message": "Cron-planning te frequent. Kies minimaal 1-uurintervallen.",
     "csv-export-started": "CSV-export gestart.",
+    "csv-upload-columns-ignored": "Niet geïmporteerd, omdat de import geen kolom met deze kopteksten heeft: {{columns}}",
     "csv-upload-columns-kept": "Niet in het bestand, dus de bestaande waarden blijven behouden: {{columns}}",
     "csv-upload-converted-delimiter": "De kolommen waren gescheiden door “{{delimiter}}” en zijn omgezet naar komma's.",
     "csv-upload-issue-duplicate": "Rij {{row}}: {{fqn}} komt meer dan eens voor",

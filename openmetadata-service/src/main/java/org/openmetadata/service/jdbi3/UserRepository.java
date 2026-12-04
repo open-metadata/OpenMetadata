@@ -631,7 +631,7 @@ public class UserRepository extends EntityRepository<User> {
       throws IOException {
     Team team = daoCollection.teamDAO().findEntityByName(importingTeam);
     UserCsv userCsv = new UserCsv(team, user);
-    return userCsv.importCsv(csv, dryRun);
+    return userCsv.importCsv(csv, dryRun, callback);
   }
 
   @Override
@@ -1622,6 +1622,7 @@ public class UserRepository extends EntityRepository<User> {
               .withTeams(getTeams(printer, csvRecord, csvRecord.get(0)))
               .withRoles(getEntityReferences(printer, csvRecord, 7, ROLE));
       User stored = processRecord ? storedUser(user) : null;
+      rejectBlankedUpdate(printer, csvRecord, stored);
       rejectUserTheImporterMayNotWrite(printer, csvRecord, user, stored);
       rejectPrivilegedFieldsFromNonAdmin(printer, csvRecord, user, stored);
       rejectClosedTeamChangeFromNonAdmin(printer, csvRecord, user, stored);

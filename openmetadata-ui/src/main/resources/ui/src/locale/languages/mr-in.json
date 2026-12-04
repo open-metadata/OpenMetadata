@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "अवैध महिना फील्ड. 1-12, *, */n किंवा स्वल्पविरामाने विभक्त मूल्ये असणे आवश्यक",
     "cron-less-than-hour-message": "क्रॉन वेळापत्रक खूप वारंवार आहे. कृपया किमान 1-तास अंतर निवडा.",
     "csv-export-started": "CSV निर्यात सुरू झाले.",
+    "csv-upload-columns-ignored": "आयात केले नाही, कारण आयातमध्ये या शीर्षकांचा कोणताही स्तंभ नाही: {{columns}}",
     "csv-upload-columns-kept": "फाइलमध्ये नाहीत, म्हणून सध्याची मूल्ये ठेवली जातात: {{columns}}",
     "csv-upload-converted-delimiter": "स्तंभ “{{delimiter}}” ने विभक्त होते आणि ते स्वल्पविरामांमध्ये रूपांतरित केले.",
     "csv-upload-issue-duplicate": "ओळ {{row}}: {{fqn}} एकापेक्षा जास्त वेळा आले आहे",

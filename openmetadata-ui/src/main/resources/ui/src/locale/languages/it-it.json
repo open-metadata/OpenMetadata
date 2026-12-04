@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "Campo mese non valido. Deve essere 1-12, *, */n o valori separati da virgola",
     "cron-less-than-hour-message": "Pianificazione cron troppo frequente. Scegli intervalli di almeno 1 ora.",
     "csv-export-started": "Esportazione CSV avviata.",
+    "csv-upload-columns-ignored": "Non importate, perché l'importazione non ha colonne con queste intestazioni: {{columns}}",
     "csv-upload-columns-kept": "Non presenti nel file, quindi i valori esistenti vengono mantenuti: {{columns}}",
     "csv-upload-converted-delimiter": "Le colonne erano separate da «{{delimiter}}» e sono state convertite in virgole.",
     "csv-upload-issue-duplicate": "Riga {{row}}: {{fqn}} compare più di una volta",

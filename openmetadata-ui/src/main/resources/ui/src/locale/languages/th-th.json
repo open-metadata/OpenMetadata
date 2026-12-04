@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "ฟิลด์เดือนไม่ถูกต้อง ต้องเป็น 1-12, *, */n หรือค่าที่คั่นด้วยเครื่องหมายจุลภาค",
     "cron-less-than-hour-message": "กำหนดการ Cron บ่อยเกินไป กรุณาเลือกช่วงเวลาอย่างน้อย 1 ชั่วโมง",
     "csv-export-started": "เริ่มการส่งออก CSV แล้ว",
+    "csv-upload-columns-ignored": "ไม่ได้นำเข้า เนื่องจากการนำเข้าไม่มีคอลัมน์ที่มีหัวข้อเหล่านี้: {{columns}}",
     "csv-upload-columns-kept": "ไม่มีอยู่ในไฟล์ จึงคงค่าปัจจุบันไว้: {{columns}}",
     "csv-upload-converted-delimiter": "คอลัมน์ถูกคั่นด้วย “{{delimiter}}” และได้แปลงเป็นจุลภาคแล้ว",
     "csv-upload-issue-duplicate": "แถว {{row}}: {{fqn}} ปรากฏมากกว่าหนึ่งครั้ง",

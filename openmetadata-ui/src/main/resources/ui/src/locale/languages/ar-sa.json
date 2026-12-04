@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "حقل الشهر غير صالح. يجب أن يكون 1-12، *، */n، أو قيم مفصولة بفاصلة",
     "cron-less-than-hour-message": "جدولة Cron متكررة للغاية. يرجى اختيار فواصل زمنية لا تقل عن ساعة واحدة.",
     "csv-export-started": "بدأ تصدير CSV.",
+    "csv-upload-columns-ignored": "لم يتم استيرادها، لأن الاستيراد لا يحتوي على عمود بهذه العناوين: {{columns}}",
     "csv-upload-columns-kept": "غير موجودة في الملف، لذا يتم الإبقاء على القيم الحالية: {{columns}}",
     "csv-upload-converted-delimiter": "كانت الأعمدة مفصولة بـ «{{delimiter}}» وتم تحويلها إلى فواصل.",
     "csv-upload-issue-duplicate": "الصف {{row}}: {{fqn}} يظهر أكثر من مرة",

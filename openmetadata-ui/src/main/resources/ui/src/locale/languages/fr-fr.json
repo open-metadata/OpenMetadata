@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "Champ mois invalide. Doit être 1-12, *, */n, ou valeurs séparées par des virgules",
     "cron-less-than-hour-message": "Planification cron trop fréquente. Veuillez choisir des intervalles d'au moins 1 heure.",
     "csv-export-started": "Export CSV démarré.",
+    "csv-upload-columns-ignored": "Non importées, car l’import n’a aucune colonne avec ces en-têtes : {{columns}}",
     "csv-upload-columns-kept": "Absentes du fichier, les valeurs existantes sont donc conservées : {{columns}}",
     "csv-upload-converted-delimiter": "Les colonnes étaient séparées par « {{delimiter}} » et ont été converties en virgules.",
     "csv-upload-issue-duplicate": "Ligne {{row}} : {{fqn}} apparaît plusieurs fois",

@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "Invalid month field. Must be 1-12, *, */n, or comma-separated values",
     "cron-less-than-hour-message": "Cron schedule too frequent. Please choose at least 1-hour intervals.",
     "csv-export-started": "CSV export started.",
+    "csv-upload-columns-ignored": "Not imported, as the import has no column with these headers: {{columns}}",
     "csv-upload-columns-kept": "Not in the file, so existing values are kept: {{columns}}",
     "csv-upload-converted-delimiter": "Columns were separated by “{{delimiter}}” and were converted to commas.",
     "csv-upload-issue-duplicate": "Row {{row}}: {{fqn}} appears more than once",

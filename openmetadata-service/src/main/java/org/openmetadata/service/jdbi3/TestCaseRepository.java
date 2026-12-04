@@ -2516,7 +2516,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       CsvImportProgressCallback callback)
       throws IOException {
     // if we end up here it means we are importing test cases from the obs page
-    return new TestCaseCsv(user, null).importCsv(csv, dryRun);
+    return new TestCaseCsv(user, null).importCsv(csv, dryRun, callback);
   }
 
   @Override
@@ -2543,7 +2543,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       CsvImportProgressCallback callback)
       throws IOException {
     TestSuite targetBundleSuite = resolveTargetBundleSuite(name, targetEntityType, user);
-    return new TestCaseCsv(user, targetBundleSuite).importCsv(csv, dryRun);
+    return new TestCaseCsv(user, targetBundleSuite).importCsv(csv, dryRun, callback);
   }
 
   /**
@@ -2701,7 +2701,11 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
                   parsedLink.getFullyQualifiedFieldValue(), EntityInterfaceUtil.quoteName(name));
           testCase.setFullyQualifiedName(testCaseFqn);
           testCase.setEntityFQN(parsedLink.getFullyQualifiedFieldValue());
-          boolean isUpdate = repository.findByNameOrNull(testCaseFqn, Include.ALL) != null;
+          TestCase existing = repository.findByNameOrNull(testCaseFqn, Include.ALL);
+          if (rejectBlankedUpdate(printer, csvRecord, existing)) {
+            continue;
+          }
+          boolean isUpdate = existing != null;
 
           // A row can name any table, so it is checked as the matching REST write, before anything
           // is created for it (e.g. the table's test suite)

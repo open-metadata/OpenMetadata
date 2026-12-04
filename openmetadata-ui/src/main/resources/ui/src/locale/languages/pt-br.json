@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "Campo mês inválido. Deve ser 1-12, *, */n, ou valores separados por vírgulas",
     "cron-less-than-hour-message": "A programação do Cron é muito frequente. Escolha intervalos de pelo menos 1 hora.",
     "csv-export-started": "Exportação CSV iniciada.",
+    "csv-upload-columns-ignored": "Não importadas, pois a importação não tem coluna com estes cabeçalhos: {{columns}}",
     "csv-upload-columns-kept": "Ausentes do arquivo, então os valores atuais são mantidos: {{columns}}",
     "csv-upload-converted-delimiter": "As colunas estavam separadas por “{{delimiter}}” e foram convertidas em vírgulas.",
     "csv-upload-issue-duplicate": "Linha {{row}}: {{fqn}} aparece mais de uma vez",

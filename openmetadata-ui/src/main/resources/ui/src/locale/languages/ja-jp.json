@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "月（month）フィールドが無効です。1〜12、*、*/n、またはカンマ区切りの値を指定してください",
     "cron-less-than-hour-message": "Cron スケジュールが頻繁すぎます。最低 1 時間間隔を選択してください。",
     "csv-export-started": "CSV エクスポートを開始しました。",
+    "csv-upload-columns-ignored": "インポートにこれらの見出しの列がないため、取り込まれません: {{columns}}",
     "csv-upload-columns-kept": "ファイルにないため、既存の値を保持します: {{columns}}",
     "csv-upload-converted-delimiter": "列は「{{delimiter}}」で区切られていたため、カンマに変換しました。",
     "csv-upload-issue-duplicate": "{{row}} 行目: {{fqn}} が複数回出現しています",

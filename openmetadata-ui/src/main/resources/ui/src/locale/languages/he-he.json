@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "שדה חודש לא חוקי. חייב להיות 1-12, *, */n, או ערכים מופרדים בפסיקים",
     "cron-less-than-hour-message": "תזמון cron תכוף מדי. אנא בחר לפחות מרווחים של שעה.",
     "csv-export-started": "ייצוא CSV החל.",
+    "csv-upload-columns-ignored": "לא יובאו, כי בייבוא אין עמודה עם הכותרות האלה: {{columns}}",
     "csv-upload-columns-kept": "לא קיימות בקובץ, ולכן הערכים הקיימים נשמרים: {{columns}}",
     "csv-upload-converted-delimiter": "העמודות הופרדו ב-„{{delimiter}}” והומרו לפסיקים.",
     "csv-upload-issue-duplicate": "שורה {{row}}: {{fqn}} מופיע יותר מפעם אחת",

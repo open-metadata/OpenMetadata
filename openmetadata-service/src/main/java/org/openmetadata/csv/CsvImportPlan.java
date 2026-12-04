@@ -14,6 +14,7 @@
 package org.openmetadata.csv;
 
 import static org.openmetadata.csv.CsvImportPlanner.AMBIGUOUS;
+import static org.openmetadata.csv.CsvImportPlanner.BLANKED;
 import static org.openmetadata.csv.CsvImportPlanner.OVERFLOW;
 import static org.openmetadata.csv.CsvImportPlanner.PLAN;
 import static org.openmetadata.csv.CsvImportPlanner.ROW;
@@ -32,8 +33,10 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
@@ -51,12 +54,13 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
 public final class CsvImportPlan {
   private static final String CONTENT_SEPARATOR = "\u0000";
   private static final String PLAN_COLUMNS =
-      String.format("* EXCLUDE (%s, %s, %s, %s)", ROW, UNCHANGED, AMBIGUOUS, OVERFLOW);
+      String.format("* EXCLUDE (%s, %s, %s, %s, %s)", ROW, UNCHANGED, AMBIGUOUS, OVERFLOW, BLANKED);
 
   private final DuckDbCsv duckDb;
   private final List<String> headers;
   private final String passThroughCsv;
   private final Settings settings;
+  private final Columns columns;
 
   /**
    * How a row whose key the catalog holds more than once is reported: the 1-based field that
@@ -89,20 +93,40 @@ public final class CsvImportPlan {
     static final Settings PASS_THROUGH = new Settings(false, false, Ambiguity.NONE, 0);
   }
 
+  /**
+   * @param blanked the expected headers the file lacks, which the plan fills from the export, or
+   *     with blanks for a row the export does not hold; none without the export
+   * @param unclaimed the file's headers that no expected header claimed, so not imported
+   */
+  record Columns(List<String> blanked, List<String> unclaimed) {
+    static final Columns NONE = new Columns(List.of(), List.of());
+
+    Columns {
+      blanked = List.copyOf(blanked);
+      unclaimed = List.copyOf(unclaimed);
+    }
+  }
+
   private CsvImportPlan(
-      DuckDbCsv duckDb, List<String> headers, String passThroughCsv, Settings settings) {
+      DuckDbCsv duckDb,
+      List<String> headers,
+      String passThroughCsv,
+      Settings settings,
+      Columns columns) {
     this.duckDb = duckDb;
     this.headers = headers == null ? List.of() : List.copyOf(headers);
     this.passThroughCsv = passThroughCsv;
     this.settings = settings;
+    this.columns = columns;
   }
 
   static CsvImportPlan passThrough(DuckDbCsv duckDb, String csv) {
-    return new CsvImportPlan(duckDb, null, csv, Settings.PASS_THROUGH);
+    return new CsvImportPlan(duckDb, null, csv, Settings.PASS_THROUGH, Columns.NONE);
   }
 
-  static CsvImportPlan planned(DuckDbCsv duckDb, List<String> headers, Settings settings) {
-    return new CsvImportPlan(duckDb, headers, null, settings);
+  static CsvImportPlan planned(
+      DuckDbCsv duckDb, List<String> headers, Settings settings, Columns columns) {
+    return new CsvImportPlan(duckDb, headers, null, settings, columns);
   }
 
   public boolean isPlanned() {
@@ -116,16 +140,50 @@ public final class CsvImportPlan {
 
   /** The rows that change something, that the catalog matches at most once, and that fit. */
   public String csvToImport() throws IOException, SQLException {
-    String filter =
-        String.format(" WHERE %s = 0 AND %s = 0", AMBIGUOUS, OVERFLOW)
-            + (settings.skipUnchanged() ? " AND NOT " + UNCHANGED : "");
     return isPlanned()
         ? writeCsv(
             duckDb,
-            String.format("SELECT %s FROM %s%s ORDER BY %s", PLAN_COLUMNS, PLAN, filter, ROW),
+            String.format(
+                "SELECT %s FROM %s%s ORDER BY %s", PLAN_COLUMNS, PLAN, importFilter(), ROW),
             headers,
             headers.size())
         : passThroughCsv;
+  }
+
+  private String importFilter() {
+    return String.format(" WHERE %s = 0 AND %s = 0", AMBIGUOUS, OVERFLOW)
+        + (settings.skipUnchanged() ? " AND NOT " + UNCHANGED : "");
+  }
+
+  /** The columns the file lacks and the plan filled: from the export, or for some rows blanks. */
+  public List<String> blankedColumns() {
+    return columns.blanked();
+  }
+
+  /** The file's headers that match no column the import expects: their values are not imported. */
+  public List<String> unclaimedHeaders() {
+    return columns.unclaimed();
+  }
+
+  /**
+   * The record numbers, in {@link #csvToImport} with its header as record 1, of the rows the export
+   * does not hold and whose absent columns are therefore blank: such a row may create an entity,
+   * but would clear those columns of an existing one.
+   */
+  public Set<Long> blankedRecords() throws IOException, SQLException {
+    Set<Long> records = new HashSet<>();
+    if (isPlanned() && !columns.blanked().isEmpty()) {
+      long[] record = {1};
+      duckDb.forEachRow(
+          String.format("SELECT %s FROM %s%s ORDER BY %s", BLANKED, PLAN, importFilter(), ROW),
+          row -> {
+            record[0]++;
+            if (Boolean.parseBoolean(row.getFirst())) {
+              records.add(record[0]);
+            }
+          });
+    }
+    return records;
   }
 
   public int unchangedRows() throws SQLException {

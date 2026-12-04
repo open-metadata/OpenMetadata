@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVRecord;
@@ -126,8 +127,38 @@ public final class CsvImportRunner {
                     repository.getCsvUpdatableHeadersByRowType())));
     int skipped = plan.skippedRows();
     report(callback, 0, plan.totalRows() - skipped, planMessage(plan));
-    CsvImportResult result = importRows(plan.csvToImport(), callback);
+    CsvImportResult result = importRows(plan.csvToImport(), withBlankedRows(callback, plan));
     return new Outcome(plan.mergeResults(result), skipped);
+  }
+
+  /** Tells the importer which rows the plan left blank, so it fails one that names an entity. */
+  private static CsvImportProgressCallback withBlankedRows(
+      CsvImportProgressCallback callback, CsvImportPlan plan) throws IOException, SQLException {
+    Set<Long> records = plan.blankedRecords();
+    List<String> columns = plan.blankedColumns();
+    return records.isEmpty()
+        ? callback
+        : new CsvImportProgressCallback() {
+          @Override
+          public void onProgress(
+              int rowsProcessed, int totalRows, int batchNumber, String message) {
+            if (callback != null) {
+              callback.onProgress(rowsProcessed, totalRows, batchNumber, message);
+            }
+          }
+
+          @Override
+          public void checkpoint() {
+            if (callback != null) {
+              callback.checkpoint();
+            }
+          }
+
+          @Override
+          public List<String> blankedColumns(long recordNumber) {
+            return records.contains(recordNumber) ? columns : List.of();
+          }
+        };
   }
 
   // Without the export the import still runs, only without skipping or filling columns.
@@ -156,9 +187,20 @@ public final class CsvImportRunner {
                     + " the header has columns.",
                 failed)
             : "";
+    List<String> unclaimed = plan.unclaimedHeaders();
+    String unclaimedNote =
+        unclaimed.isEmpty()
+            ? ""
+            : String.format(
+                " Not imported, as the import has no column with these headers: %s.",
+                String.join(", ", unclaimed));
     return String.format(
-        "%d of %d rows already match the catalog and are skipped; importing %d.%s",
-        plan.unchangedRows(), plan.totalRows(), plan.totalRows() - plan.skippedRows(), failedNote);
+        "%d of %d rows already match the catalog and are skipped; importing %d.%s%s",
+        plan.unchangedRows(),
+        plan.totalRows(),
+        plan.totalRows() - plan.skippedRows(),
+        failedNote,
+        unclaimedNote);
   }
 
   private CsvImportResult importRows(String csv, CsvImportProgressCallback callback)

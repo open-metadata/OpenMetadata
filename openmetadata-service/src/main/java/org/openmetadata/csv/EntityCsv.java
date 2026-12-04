@@ -176,6 +176,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   private final CsvBatchBoundary batchBoundary;
   protected final CsvImportResult importResult = new CsvImportResult();
   protected boolean processRecord; // When set to false record processing is discontinued
+  private CsvImportProgressCallback importCallback;
   protected final Map<String, T> dryRunCreatedEntities = new HashMap<>();
   protected final String importedBy;
   // Whether a hook workflow gates each entity type, resolved once per import rather than per row.
@@ -250,6 +251,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   public final CsvImportResult importCsv(
       String csv, boolean dryRun, CsvImportProgressCallback callback) throws IOException {
     importResult.withDryRun(dryRun);
+    importCallback = callback;
     StringWriter writer = new StringWriter();
     CSVPrinter resultsPrinter = getResultsCsv(csvHeaders, writer);
     if (resultsPrinter == null) {
@@ -1290,6 +1292,9 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       repository.setFullyQualifiedName(entity);
       // In case of updating entity, prepareInternal as update=True
       T original = repository.findMatchForImport(entity);
+      if (rejectBlankedUpdate(resultsPrinter, csvRecord, original)) {
+        return;
+      }
       authorizeRow(original, entity);
       boolean isUpdate = original != null;
       authorizeRow(entityType, original, entity);
@@ -1391,6 +1396,9 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       repository.setFullyQualifiedName(entity);
       // In case of updating entity, prepareInternal as update=True
       T original = (T) repository.findMatchForImport(entity);
+      if (rejectBlankedUpdate(resultsPrinter, csvRecord, original)) {
+        return;
+      }
       authorizeRow(original, (T) entity);
       boolean isUpdate = original != null;
       authorizeRow(type, original, entity);
@@ -2979,6 +2987,33 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     processRecord = false;
   }
 
+  /**
+   * Fails a row whose absent columns the import planner left blank, because the current export
+   * holds no row with its key, when the importer found an existing entity for it anyway (a glossary
+   * term moved to another parent, a user outside the importing team, a name differing in case):
+   * importing it would clear columns the file never had. Returns whether the row failed.
+   * ADR:2026-12-03-csv-import-runs-through-duckdb
+   */
+  protected boolean rejectBlankedUpdate(
+      CSVPrinter printer, CSVRecord csvRecord, EntityInterface<?> existing) throws IOException {
+    List<String> blanked =
+        existing == null || importCallback == null
+            ? List.of()
+            : importCallback.blankedColumns(csvRecord.getRecordNumber());
+    if (!blanked.isEmpty()) {
+      EntityReference found = existing.getEntityReference();
+      importFailure(
+          printer,
+          String.format(
+              "No row of the current export has this row's key, yet it names the existing %s %s."
+                  + " Importing it would clear the columns the file lacks (%s); add them to the"
+                  + " file to change it.",
+              found.getType(), found.getFullyQualifiedName(), String.join(", ", blanked)),
+          csvRecord);
+    }
+    return !blanked.isEmpty();
+  }
+
   protected void importFailure(CSVPrinter printer, String failedReason, CSVRecord inputRecord)
       throws IOException {
     List<String> recordList = listOf(IMPORT_FAILED, failedReason);
@@ -3009,6 +3044,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       List<CSVRecord> records, boolean dryRun, CsvImportProgressCallback callback)
       throws IOException {
     importResult.withDryRun(dryRun);
+    importCallback = callback;
     StringWriter writer = new StringWriter();
     CSVPrinter resultsPrinter = getResultsCsv(csvHeaders, writer);
     if (resultsPrinter == null) {

@@ -233,6 +233,39 @@ class CsvImportPlannerTest {
   }
 
   @Test
+  void aRowAPartialFileAddsIsBlankedAndUnknownColumnsAreNamed() throws Exception {
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan =
+          plan(
+              duckDb,
+              "FQN,Description,Notes\nsvc.db.sch.t.A_BEZ,x,a\nsvc.db.sch.t.NEW,y,b\n",
+              () -> CURRENT_EXPORT,
+              true);
+
+      assertEquals(Set.of(3L), plan.blankedRecords(), "the export holds no row for the second");
+      assertEquals(
+          List.of("name", "displayName", "owner", "entityType", "column.dataType"),
+          plan.blankedColumns());
+      assertEquals(List.of("Notes"), plan.unclaimedHeaders());
+    }
+  }
+
+  @Test
+  void aFileWithEveryColumnBlanksNoRow() throws Exception {
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan =
+          plan(
+              duckDb,
+              String.join(",", HEADERS) + "\nNEW,,,,column,svc.db.sch.t.NEW,INT\n",
+              () -> CURRENT_EXPORT,
+              true);
+
+      assertTrue(plan.blankedRecords().isEmpty());
+      assertTrue(plan.unclaimedHeaders().isEmpty());
+    }
+  }
+
+  @Test
   void theFullTwentyColumnServiceLayoutIsDiffed() throws Exception {
     List<String> headers = DATABASE_SERVICE_HEADERS;
     String export =

@@ -28,6 +28,7 @@ import java.util.Set;
  * renames "entityType" to "Entity Type", drops the required-field "*", and a table created without
  * headers adds a "Column1..ColumnN" row above the real one. Headers are compared on their letters
  * and digits only, with a few common aliases, and the best-matching of the first rows is the header.
+ * A prefixed header may be given without its prefix ("Description" for "column.description").
  */
 public final class CsvHeaderMatcher {
   static final int HEADER_SEARCH_ROWS = 5;
@@ -62,6 +63,19 @@ public final class CsvHeaderMatcher {
 
     public int sourceColumn(int expectedIndex) {
       return sourceColumns.get(expectedIndex);
+    }
+
+    /** The named columns of the header row that no expected header claimed: not imported. */
+    public List<String> unclaimedHeaders(List<String> headerRow) {
+      Set<Integer> claimed = new HashSet<>(sourceColumns);
+      List<String> unclaimed = new ArrayList<>();
+      for (int column = 0; column < headerRow.size(); column++) {
+        String header = headerRow.get(column);
+        if (!claimed.contains(column) && header != null && !header.isBlank()) {
+          unclaimed.add(header.strip());
+        }
+      }
+      return unclaimed;
     }
 
     public boolean isExact(int sourceColumnCount) {
@@ -102,7 +116,7 @@ public final class CsvHeaderMatcher {
 
   private static List<Integer> matchRow(List<String> row, List<String> expectedHeaders) {
     List<String> uploaded = row.stream().map(CsvHeaderMatcher::normalize).toList();
-    List<String> expected = expectedHeaders.stream().map(CsvHeaderMatcher::normalize).toList();
+    List<Expected> expected = expectedHeaders.stream().map(Expected::of).toList();
     List<Integer> columns = absentColumns(expected.size());
     Set<Integer> used = new HashSet<>();
     for (HeaderComparison comparison : HeaderComparison.values()) {
@@ -118,7 +132,7 @@ public final class CsvHeaderMatcher {
   }
 
   private static int findColumn(
-      List<String> uploaded, String expected, HeaderComparison comparison, Set<Integer> used) {
+      List<String> uploaded, Expected expected, HeaderComparison comparison, Set<Integer> used) {
     int found = ABSENT;
     for (int column = 0; found == ABSENT && column < uploaded.size(); column++) {
       if (!used.contains(column) && comparison.matches(uploaded.get(column), expected)) {
@@ -134,28 +148,47 @@ public final class CsvHeaderMatcher {
     return new ArrayList<>(Arrays.asList(columns));
   }
 
+  /**
+   * An expected header, normalized whole and after its last '.': "column.description" is also
+   * "description".
+   */
+  private record Expected(String whole, String unprefixed) {
+    static Expected of(String header) {
+      String name = header == null ? "" : header;
+      return new Expected(normalize(name), normalize(name.substring(name.lastIndexOf('.') + 1)));
+    }
+  }
+
   /** Tried in order, so an exact match always wins over a looser one for the same column. */
   private enum HeaderComparison {
     EXACT {
       @Override
-      boolean matches(String uploaded, String expected) {
-        return !uploaded.isEmpty() && uploaded.equals(expected);
+      boolean matches(String uploaded, Expected expected) {
+        return !uploaded.isEmpty() && uploaded.equals(expected.whole());
       }
     },
     ALIAS {
       @Override
-      boolean matches(String uploaded, String expected) {
-        return expected.equals(ALIASES.get(uploaded));
+      boolean matches(String uploaded, Expected expected) {
+        return expected.whole().equals(ALIASES.get(uploaded));
       }
     },
     PLURAL {
       @Override
-      boolean matches(String uploaded, String expected) {
-        return !uploaded.isEmpty() && singular(uploaded).equals(singular(expected));
+      boolean matches(String uploaded, Expected expected) {
+        return !uploaded.isEmpty() && singular(uploaded).equals(singular(expected.whole()));
+      }
+    },
+    UNPREFIXED {
+      @Override
+      boolean matches(String uploaded, Expected expected) {
+        return !uploaded.isEmpty()
+            && !expected.unprefixed().equals(expected.whole())
+            && singular(uploaded).equals(singular(expected.unprefixed()));
       }
     };
 
-    abstract boolean matches(String uploaded, String expected);
+    abstract boolean matches(String uploaded, Expected expected);
 
     private static String singular(String header) {
       return header.endsWith("s") ? header.substring(0, header.length() - 1) : header;

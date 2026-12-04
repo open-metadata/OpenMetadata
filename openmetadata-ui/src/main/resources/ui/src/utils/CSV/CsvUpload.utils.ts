@@ -31,6 +31,7 @@ export type CsvUploadNote =
   | { kind: 'renamed-headers'; renames: Array<{ from: string; to: string }> }
   | { kind: 'blank-rows'; count: number }
   | { kind: 'columns-kept'; headers: string[] }
+  | { kind: 'columns-ignored'; headers: string[] }
   | { kind: 'missing-required-columns'; headers: string[] };
 
 export type CsvUploadIssue =
@@ -91,14 +92,32 @@ export const normalizeHeaderName = (header = ''): string =>
 const singular = (header: string) =>
   header.endsWith('s') ? header.slice(0, -1) : header;
 
-type HeaderComparison = (uploaded: string, expected: string) => boolean;
+/**
+ * An expected header, whole and after its last '.': "column.description" is also
+ * "description".
+ */
+interface ExpectedHeader {
+  whole: string;
+  unprefixed: string;
+}
+
+const toExpectedHeader = (header: string): ExpectedHeader => ({
+  whole: normalizeHeaderName(header),
+  unprefixed: normalizeHeaderName(header.slice(header.lastIndexOf('.') + 1)),
+});
+
+type HeaderComparison = (uploaded: string, expected: ExpectedHeader) => boolean;
 
 // Tried in order, so an exact match always wins over a looser one for the same column.
 const HEADER_COMPARISONS: HeaderComparison[] = [
-  (uploaded, expected) => uploaded !== '' && uploaded === expected,
-  (uploaded, expected) => HEADER_ALIASES[uploaded] === expected,
-  (uploaded, expected) =>
-    uploaded !== '' && singular(uploaded) === singular(expected),
+  (uploaded, { whole }) => uploaded !== '' && uploaded === whole,
+  (uploaded, { whole }) => HEADER_ALIASES[uploaded] === whole,
+  (uploaded, { whole }) =>
+    uploaded !== '' && singular(uploaded) === singular(whole),
+  (uploaded, { whole, unprefixed }) =>
+    uploaded !== '' &&
+    unprefixed !== whole &&
+    singular(uploaded) === singular(unprefixed),
 ];
 
 /** For each expected header, the uploaded column holding it, or -1. */
@@ -107,7 +126,7 @@ export const matchHeaderRow = (
   expectedHeaders: string[]
 ): number[] => {
   const uploaded = row.map(normalizeHeaderName);
-  const expected = expectedHeaders.map(normalizeHeaderName);
+  const expected = expectedHeaders.map(toExpectedHeader);
   const columns = expected.map(() => ABSENT);
   const used = new Set<number>();
 
@@ -465,12 +484,19 @@ const headerNotes = (
   const kept = absent.filter(
     (name) => !requiredNames.has(normalizeHeaderName(name))
   );
+  const claimed = new Set(columns);
+  const ignored = header.filter(
+    (name, index) => name.trim() !== '' && !claimed.has(index)
+  );
   const notes: CsvUploadNote[] = [];
   if (renames.length) {
     notes.push({ kind: 'renamed-headers', renames });
   }
   if (kept.length) {
     notes.push({ kind: 'columns-kept', headers: kept });
+  }
+  if (ignored.length) {
+    notes.push({ kind: 'columns-ignored', headers: ignored });
   }
   if (missingRequired.length) {
     notes.push({ kind: 'missing-required-columns', headers: missingRequired });
@@ -612,6 +638,10 @@ export const getCsvUploadNoteText = (
       return t('message.csv-upload-removed-blank-rows', { count: note.count });
     case 'columns-kept':
       return t('message.csv-upload-columns-kept', {
+        columns: note.headers.join(', '),
+      });
+    case 'columns-ignored':
+      return t('message.csv-upload-columns-ignored', {
         columns: note.headers.join(', '),
       });
     case 'missing-required-columns':

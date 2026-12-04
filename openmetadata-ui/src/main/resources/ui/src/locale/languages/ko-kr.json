@@ -4917,6 +4917,7 @@
     "cron-invalid-month-field": "잘못된 월 필드입니다. 1-12, *, */n 또는 쉼표로 구분된 값이어야 합니다",
     "cron-less-than-hour-message": "Cron 일정이 너무 빈번합니다. 최소 1시간 간격으로 선택해 주세요.",
     "csv-export-started": "CSV 내보내기가 시작되었습니다.",
+    "csv-upload-columns-ignored": "가져오기에 이 헤더의 열이 없으므로 가져오지 않습니다: {{columns}}",
     "csv-upload-columns-kept": "파일에 없으므로 기존 값을 유지합니다: {{columns}}",
     "csv-upload-converted-delimiter": "열이 “{{delimiter}}”(으)로 구분되어 있어 쉼표로 변환했습니다.",
     "csv-upload-issue-duplicate": "{{row}}행: {{fqn}}이(가) 두 번 이상 나타납니다",
