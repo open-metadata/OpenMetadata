@@ -21,7 +21,7 @@ import {
 import { UNTOUCHED } from '../../../test/browser/fixtures/dataAssets';
 import { ADMIN } from '../../../test/browser/fixtures/personas';
 import { makeTable } from '../../../test/browser/fixtures/table';
-import { person } from '../../../test/browser/fixtures/users';
+import { person, serveUsers } from '../../../test/browser/fixtures/users';
 import { worker } from '../../../test/browser/msw';
 import { currentUrl } from '../../../test/browser/renderWithApp';
 import { suiteTimeout } from '../../../test/browser/timeouts';
@@ -64,7 +64,6 @@ const IMPERSONATED: Table = {
 /** The table's version history and the users it names. */
 const serveHistory = () => {
   const versionLists: string[] = [];
-  const people = [USER, BOT];
   worker.use(
     http.get('/api/v1/tables/:id/versions', ({ params }) => {
       versionLists.push(String(params.id));
@@ -76,21 +75,9 @@ const serveHistory = () => {
     }),
     http.get('/api/v1/tables/:id/versions/:version', ({ params }) =>
       HttpResponse.json(params.version === '0.1' ? CREATED : IMPERSONATED)
-    ),
-    http.get('/api/v1/users/name/:name', ({ params }) => {
-      const found = people.find((p) => p.name === params.name);
-
-      return found
-        ? HttpResponse.json(found)
-        : HttpResponse.json(
-            {
-              code: 404,
-              message: `user instance for ${params.name} not found`,
-            },
-            { status: 404 }
-          );
-    })
+    )
   );
+  serveUsers([USER, BOT]);
 
   return versionLists;
 };

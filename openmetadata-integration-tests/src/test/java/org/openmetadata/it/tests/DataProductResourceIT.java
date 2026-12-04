@@ -14,6 +14,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -136,7 +137,7 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
   }
 
   @Test
-  void post_dataProductWithTheMarketplaceDrawerPayload_201(TestNamespace ns) {
+  void post_dataProductWithTheMarketplaceDrawerPayload_201(TestNamespace ns) throws Exception {
     // The exact body the marketplace's add-data-product drawer posts, empty collections included.
     Domain domain = getOrCreateDomain(ns);
     String name = ns.prefix("marketplace_dp");
@@ -152,13 +153,11 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
             "tags", List.of(),
             "domains", List.of(domain.getFullyQualifiedName()));
 
-    DataProduct created =
-        JsonUtils.readValue(
-            SdkClients.adminClient()
-                .getHttpClient()
-                .executeForString(
-                    HttpMethod.POST, "/v1/dataProducts", JsonUtils.pojoToJson(drawerPayload)),
-            DataProduct.class);
+    HttpResponse<String> response =
+        ChangeRequestITSupport.sendAsAdmin(
+            "POST", "/v1/dataProducts", "application/json", JsonUtils.pojoToJson(drawerPayload));
+    assertEquals(201, response.statusCode());
+    DataProduct created = JsonUtils.readValue(response.body(), DataProduct.class);
 
     assertEquals(name, created.getName());
     assertEquals(

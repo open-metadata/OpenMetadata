@@ -26,6 +26,7 @@ import {
   PipelineType,
 } from '../../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { queryClient } from '../../../../queryClient';
+import { uid } from '../../../../test/browser/fixtures/entities';
 import {
   ADMIN,
   DATA_CONSUMER,
@@ -44,6 +45,7 @@ const LANDING = '/my-data';
 const MINUTE = 60_000;
 
 interface SeededService {
+  index: number;
   summary: ServiceSummary;
   /** The latest run of the service's one ingestion pipeline, if it ran. */
   run?: { state: PipelineState; timestamp: number; error?: string };
@@ -56,8 +58,9 @@ const service = (
   entityType = 'databaseService',
   run?: SeededService['run']
 ): SeededService => ({
+  index,
   summary: {
-    id: `0a8f0c1e-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    id: uid('0a8f0c1e', index),
     name,
     displayName: name,
     fullyQualifiedName: name.includes('.') ? `"${name}"` : name,
@@ -68,11 +71,15 @@ const service = (
   run,
 });
 
-const pipelineOf = ({ summary, run }: SeededService): IngestionPipeline[] =>
+const pipelineOf = ({
+  index,
+  summary,
+  run,
+}: SeededService): IngestionPipeline[] =>
   run
     ? [
         {
-          id: `${summary.id.slice(0, -4)}ffff`.replace('0a8f', '1b9e'),
+          id: uid('1b9e0c1e', index),
           name: `${summary.name}_metadata`,
           fullyQualifiedName: `${summary.name}.${summary.name}_metadata`,
           pipelineType: PipelineType.Metadata,
