@@ -298,11 +298,20 @@ jest.mock(
     jest
       .fn()
       .mockImplementation(
-        ({ createPermission }: { createPermission?: boolean }) => (
+        ({
+          createPermission,
+          onClose,
+        }: {
+          createPermission?: boolean;
+          onClose: () => void;
+        }) => (
           <div
             data-create-permission={String(Boolean(createPermission))}
-            data-testid="announcement-drawer"
-          />
+            data-testid="announcement-drawer">
+            <button data-testid="close-announcement-drawer" onClick={onClose}>
+              close
+            </button>
+          </div>
         )
       )
 );
@@ -1549,6 +1558,23 @@ describe('DataAssetsHeader component', () => {
         'true'
       );
     });
+  });
+
+  it('reloads the announcement banner when the announcement drawer closes', async () => {
+    (getActiveAnnouncements as jest.Mock).mockResolvedValue({
+      data: [{ id: 'announcement-1' }],
+    });
+
+    render(<DataAssetsHeader {...mockProps} />);
+
+    fireEvent.click(await screen.findByTestId('announcements-widget-item'));
+    const callsBeforeClose = (getActiveAnnouncements as jest.Mock).mock.calls
+      .length;
+    fireEvent.click(await screen.findByTestId('close-announcement-drawer'));
+
+    await waitFor(() =>
+      expect(getActiveAnnouncements).toHaveBeenCalledTimes(callsBeforeClose + 1)
+    );
   });
 
   // Behavior parity with base commit 9cf866cd23: editDisplayNamePermission (ManageButton's

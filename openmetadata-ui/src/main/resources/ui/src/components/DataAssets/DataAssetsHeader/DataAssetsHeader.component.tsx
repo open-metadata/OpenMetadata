@@ -259,7 +259,10 @@ export const DataAssetsHeader = ({
 
   const [isAnnouncementDrawerOpen, setIsAnnouncementDrawerOpen] =
     useState<boolean>(false);
-  const { announcements: activeAnnouncements } = useActiveAnnouncements(
+  const {
+    announcements: activeAnnouncements,
+    refetch: refetchActiveAnnouncements,
+  } = useActiveAnnouncements(
     entityType,
     isCustomizedView ? undefined : dataAsset.fullyQualifiedName
   );
@@ -466,10 +469,10 @@ export const DataAssetsHeader = ({
     []
   );
 
-  const handleCloseAnnouncementDrawer = useCallback(
-    () => setIsAnnouncementDrawerOpen(false),
-    []
-  );
+  const handleCloseAnnouncementDrawer = useCallback(() => {
+    setIsAnnouncementDrawerOpen(false);
+    void refetchActiveAnnouncements();
+  }, [refetchActiveAnnouncements]);
 
   const handleFollowingClick = useCallback(async () => {
     setIsFollowingLoading(true);
