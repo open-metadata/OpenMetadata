@@ -166,7 +166,10 @@ export const TableProfilerProvider = ({
           entity: t('label.row'),
         }),
         key: 'row-count',
-        value: formatNumberWithComma(profile?.rowCount ?? 0),
+        value:
+          profile?.rowCount == null
+            ? '--'
+            : formatNumberWithComma(profile.rowCount),
         icon: RowCount,
       },
       {

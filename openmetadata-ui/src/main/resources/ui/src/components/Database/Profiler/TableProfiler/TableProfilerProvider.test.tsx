@@ -18,9 +18,13 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { useContext } from 'react';
+import { useParams } from 'react-router-dom';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
+import { Table, TableType } from '../../../../generated/entity/data/table';
 import { MOCK_TABLE } from '../../../../mocks/TableData.mock';
+import { getLatestTableProfileByFqn } from '../../../../rest/tableAPI';
 import { getListTestCaseBySearch } from '../../../../rest/testAPI';
+import { ProfilerTabPath } from '../ProfilerDashboard/profilerDashboard.interface';
 import {
   TableProfilerContext,
   TableProfilerProvider,
@@ -72,7 +76,7 @@ jest.mock('../../../../utils/TablePureUtils', () => ({
   generateEntityLink: jest.fn().mockReturnValue('entityLink'),
 }));
 jest.mock('../../../../hooks/useFqn', () => ({
-  useFqn: jest.fn().mockReturnValue('table1'),
+  useFqn: jest.fn().mockReturnValue({ fqn: 'table1' }),
 }));
 jest.mock('../../../../constants/profiler.constant', () => ({
   DEFAULT_RANGE_DATA: {
@@ -315,6 +319,87 @@ describe('TableProfilerProvider', () => {
         expect(screen.getByTestId('table-test-suite')).toBeInTheDocument();
       });
     });
+  });
+
+  describe('Overall summary', () => {
+    const Summary = () => {
+      const { overallSummary, isProfilerDataLoading } =
+        useContext(TableProfilerContext);
+
+      return (
+        <>
+          <span data-testid="profile-loading">
+            {String(isProfilerDataLoading)}
+          </span>
+          {overallSummary.map(({ key, value }) => (
+            <span data-testid={key} key={key}>
+              {value}
+            </span>
+          ))}
+        </>
+      );
+    };
+
+    beforeEach(() => {
+      jest.mocked(useParams).mockReturnValue({
+        subTab: ProfilerTabPath.TABLE_PROFILE,
+      });
+    });
+
+    afterEach(() => {
+      jest.mocked(useParams).mockReturnValue({ subTab: 'data-quality' });
+    });
+
+    it.each([
+      {
+        description: 'an unavailable semantic-view row count',
+        tableType: TableType.SemanticView,
+        rowCount: undefined,
+        expected: '--',
+      },
+      {
+        description: 'a genuine zero row count',
+        tableType: TableType.Regular,
+        rowCount: 0,
+        expected: '0',
+      },
+      {
+        description: 'a formatted positive regular-view row count',
+        tableType: TableType.View,
+        rowCount: 1234,
+        expected: '1,234',
+      },
+    ])(
+      'displays $description and the persisted column count',
+      async ({ tableType, rowCount, expected }) => {
+        const profiledTable: Table = {
+          ...MOCK_TABLE,
+          tableType,
+          columns: MOCK_TABLE.columns.slice(0, 2),
+          profile: { timestamp: 1710825218, columnCount: 3, rowCount },
+        };
+        jest
+          .mocked(getLatestTableProfileByFqn)
+          .mockResolvedValueOnce(profiledTable);
+
+        render(
+          <TableProfilerProvider
+            permissions={mockPermissions}
+            table={profiledTable}>
+            <Summary />
+          </TableProfilerProvider>
+        );
+
+        await waitFor(() =>
+          expect(screen.getByTestId('profile-loading')).toHaveTextContent(
+            'false'
+          )
+        );
+
+        expect(screen.getByTestId('row-count').textContent).toBe(expected);
+        expect(screen.getByTestId('column-count').textContent).toBe('3');
+      }
+    );
   });
 
   describe('Custom metric drawer', () => {
