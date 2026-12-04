@@ -27,8 +27,9 @@ defaulting to the subtree) costs a query fan-out inside the transaction.
 
 - A domain rename or delete drops every user context on the serving pod at once.
 - After commit it drops them again and publishes `CacheInvalidationPubSub.TYPE_USER_CONTEXTS` once,
-  so peers on Redis drop theirs; a rolled-back change publishes nothing, and a peer cannot reload
-  the old rows mid-transaction.
+  so peers on Redis drop theirs, and a peer cannot reload the old rows mid-transaction. A
+  rolled-back rename publishes nothing; a delete drops and publishes when it ends, even if it
+  failed, which costs one reload per active user and nothing else.
 - `TYPE_USER_CONTEXTS` is a non-entity signal (`CacheInvalidationPubSub.isSignal`): it evicts no
   entity cache.
 - Pub/sub delivery is fire-and-forget, so a peer whose subscriber disconnected may have missed the
