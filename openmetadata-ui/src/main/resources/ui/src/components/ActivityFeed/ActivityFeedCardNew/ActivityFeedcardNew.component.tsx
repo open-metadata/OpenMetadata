@@ -31,7 +31,6 @@ import {
   Conversation,
   ConversationReply,
 } from '../../../generated/entity/feed/conversation';
-import { EntityReference } from '../../../generated/entity/type';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useUserProfile } from '../../../hooks/user-profile/useUserProfile';
 import {
@@ -115,7 +114,7 @@ const getFeedCardWrapperClassName = (
 interface ThreadPanelEntityLinkProps {
   about: string;
   entityFQN: string;
-  entityRef?: EntityReference;
+  entityName?: string;
   entityType: EntityType;
   showField: boolean;
 }
@@ -125,7 +124,7 @@ interface ThreadPanelEntityLinkProps {
 const ThreadPanelEntityLink = ({
   about,
   entityFQN,
-  entityRef,
+  entityName,
   entityType,
   showField,
 }: ThreadPanelEntityLinkProps) => (
@@ -148,9 +147,7 @@ const ThreadPanelEntityLink = ({
             to={entityUtilClassBase.getEntityLink(entityType, entityFQN)}>
             {/* Truncated on the text: .header-link sets the link's wrapping. */}
             <Typography ellipsis color="brand">
-              {entityRef
-                ? getEntityName(entityRef)
-                : entityDisplayName(entityType, entityFQN)}
+              {entityName}
             </Typography>
           </Link>
         </Box>
@@ -233,6 +230,10 @@ const ActivityFeedCardNew = ({
     };
   }, [feed?.about, activity?.about, entityRef]);
 
+  const entityName = entityRef
+    ? getEntityName(entityRef)
+    : entityDisplayName(entityType, entityFQN);
+
   const createdBy = useMemo(() => {
     const feedCreator =
       feed?.createdBy?.name ?? feed?.createdBy?.fullyQualifiedName;
@@ -311,9 +312,7 @@ const ActivityFeedCardNew = ({
               className={classNames('text-sm', {
                 'tw:block tw:truncate': !isPanelLayout,
               })}>
-              {entityRef
-                ? getEntityName(entityRef)
-                : entityDisplayName(entityType, entityFQN)}
+              {entityName}
             </span>
           </Link>
         </UserPopOverCard>
@@ -324,7 +323,7 @@ const ActivityFeedCardNew = ({
           <ThreadPanelEntityLink
             about={about}
             entityFQN={entityFQN}
-            entityRef={entityRef}
+            entityName={entityName}
             entityType={entityType}
             showField={!isActivityEvent}
           />
@@ -372,11 +371,7 @@ const ActivityFeedCardNew = ({
                   })}
                   data-testid="entity-link"
                   to={entityUtilClassBase.getEntityLink(entityType, entityFQN)}>
-                  <span>
-                    {entityRef
-                      ? getEntityName(entityRef)
-                      : entityDisplayName(entityType, entityFQN)}
-                  </span>
+                  <span>{entityName}</span>
                 </Link>
               </Box>
             </EntityPopOverCard>
