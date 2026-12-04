@@ -681,6 +681,37 @@ describe('Test EntityTable Component', () => {
         'table-suite-id'
       );
     });
+
+    it('should request the new summary when the table switches test suite', async () => {
+      const withSuite = (id: string) => ({
+        ...mockGenericContextProps,
+        data: {
+          ...mockGenericContextProps.data,
+          testSuite: { id, type: 'testSuite' },
+        },
+      });
+      (useGenericContext as jest.Mock).mockImplementation(() =>
+        withSuite('first-suite-id')
+      );
+      const { rerender } = render(<SchemaTable />, { wrapper: MemoryRouter });
+
+      expect(await screen.findByTestId('entity-table')).toBeInTheDocument();
+
+      (useGenericContext as jest.Mock).mockImplementation(() =>
+        withSuite('second-suite-id')
+      );
+      await act(async () => {
+        rerender(<SchemaTable />);
+      });
+
+      expect(getTestCaseExecutionSummary).toHaveBeenNthCalledWith(
+        1,
+        'first-suite-id'
+      );
+      expect(getTestCaseExecutionSummary).toHaveBeenLastCalledWith(
+        'second-suite-id'
+      );
+    });
   });
 
   it('should render column name only if displayName is not present', async () => {
