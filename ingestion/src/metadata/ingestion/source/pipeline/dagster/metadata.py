@@ -230,7 +230,8 @@ class DagsterSource(PipelineServiceSource):
                     repository_location=self.context.get().repository_location,
                 )
                 for run in runs.solidHandle.stepStats.nodes or []:
-                    if cutoff_seconds is not None and run.startTime and run.startTime < cutoff_seconds:
+                    run_time = run.startTime or run.endTime
+                    if cutoff_seconds is not None and run_time and run_time < cutoff_seconds:
                         continue
                     yield from self._get_task_status(run=run, task_name=task.name)
             except Exception as exc:

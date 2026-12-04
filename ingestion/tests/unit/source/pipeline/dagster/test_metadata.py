@@ -58,6 +58,21 @@ def test_lookback_filters_out_old_runs():
     assert source._get_task_status.call_args.kwargs["run"] is recent_run
 
 
+def test_lookback_filters_out_old_skipped_steps_by_end_time():
+    """A skipped step has no startTime; the cutoff must apply to its endTime."""
+    source = _make_source(lookback=1)
+    recent_run, old_run = _wire_runs(source)
+    old_run.endTime = old_run.startTime
+    old_run.startTime = None
+    source._get_task_status = MagicMock(return_value=iter([]))
+
+    with patch(f"{METADATA_MODULE}.fqn.build"):
+        list(source.yield_pipeline_status(MagicMock()))
+
+    assert source._get_task_status.call_count == 1
+    assert source._get_task_status.call_args.kwargs["run"] is recent_run
+
+
 def test_no_lookback_keeps_all_runs():
     source = _make_source(lookback=None)
     _wire_runs(source)
