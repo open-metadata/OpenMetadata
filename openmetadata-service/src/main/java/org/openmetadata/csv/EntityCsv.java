@@ -135,6 +135,7 @@ import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.AsyncService.DatabaseOperation;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.RestUtil.PatchResponse;
 import org.openmetadata.service.util.RestUtil.PutResponse;
 import org.openmetadata.service.util.ValidatorUtil;
 
@@ -1526,6 +1527,20 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     }
   }
 
+  /**
+   * Queues the change event of a write the importer made with {@code patch}. The REST layer records
+   * one from its response, which an import does not have, so without this a CSV edit reaches no
+   * audit log, alert or activity feed. A write held for approval records nothing until it applies.
+   */
+  protected void recordPatchEvent(PatchResponse<? extends EntityInterface<?>> response) {
+    EventType changeType = response.changeType();
+    if (response.pendingChangeRequestId() == null
+        && changeType != null
+        && changeType != EventType.ENTITY_NO_CHANGE) {
+      createChangeEventForBatchedEntity(response.entity(), changeType);
+    }
+  }
+
   private void createChangeEventForBatchedEntity(EntityInterface<?> entity, EventType eventType) {
     ChangeEvent changeEvent =
         ChangeEvents.createChangeEventForEntity(importedBy, eventType, entity);
@@ -2563,15 +2578,15 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     try {
       JsonPatch jsonPatch = JsonUtils.getJsonPatch(context.originalTable, context.updatedTable);
       authorizeColumnPatch(context, () -> jsonPatch);
-      UUID pendingChangeRequestId =
-          searchBatch
-              .patch(
-                  context.updatedTable,
-                  () -> tableRepo.patch(null, context.updatedTable.getId(), importedBy, jsonPatch))
-              .pendingChangeRequestId();
+      PatchResponse<Table> response =
+          searchBatch.patch(
+              context.updatedTable,
+              () -> tableRepo.patch(null, context.updatedTable.getId(), importedBy, jsonPatch));
+      UUID pendingChangeRequestId = response.pendingChangeRequestId();
       if (pendingChangeRequestId != null) {
         markPendingApproval(context.csvRecords, pendingApprovalDetail(pendingChangeRequestId));
       }
+      recordPatchEvent(response);
       LOG.info(
           "Batch patched table {} with {} column updates", tableFQN, context.csvRecords.size());
     } catch (Exception ex) {

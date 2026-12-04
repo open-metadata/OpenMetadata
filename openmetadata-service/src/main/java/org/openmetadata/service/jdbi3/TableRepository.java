@@ -2816,11 +2816,13 @@ public class TableRepository extends EntityRepository<Table> {
       if (Boolean.FALSE.equals(importResult.getDryRun())) { // If not dry run, create the entity
         try {
           JsonPatch jsonPatch = JsonUtils.getJsonPatch(originalTable, table);
-          UUID pendingChangeRequestId =
-              repository.patch(null, table.getId(), importedBy, jsonPatch).pendingChangeRequestId();
+          RestUtil.PatchResponse<Table> response =
+              repository.patch(null, table.getId(), importedBy, jsonPatch);
+          UUID pendingChangeRequestId = response.pendingChangeRequestId();
           if (pendingChangeRequestId != null) {
             result = pendingApprovalDetail(pendingChangeRequestId);
           }
+          recordPatchEvent(response);
         } catch (Exception ex) {
           for (CSVRecord csvRecord : records) {
             importFailure(resultsPrinter, ex.getMessage(), csvRecord);

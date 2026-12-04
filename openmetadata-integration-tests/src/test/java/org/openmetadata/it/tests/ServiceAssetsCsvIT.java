@@ -30,6 +30,7 @@ import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.SearchServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
+import org.openmetadata.it.util.ChangeEventLog;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -101,6 +102,7 @@ public class ServiceAssetsCsvIT {
                     .withPartitions(1)
                     .withMessageSchema(schema));
     String field = topic.getFullyQualifiedName() + ".customer";
+    long since = System.currentTimeMillis();
 
     describeFromCsv(
         admin.messagingServices(),
@@ -113,6 +115,8 @@ public class ServiceAssetsCsvIT {
     assertEquals(
         described(field),
         reloaded.getMessageSchema().getSchemaFields().getFirst().getDescription());
+    // The edit is recorded as a change event, as a REST edit is, for audit, alerts and feeds.
+    ChangeEventLog.awaitUpdateAuthor(Entity.TOPIC, topic.getId(), "description", since);
   }
 
   @Test

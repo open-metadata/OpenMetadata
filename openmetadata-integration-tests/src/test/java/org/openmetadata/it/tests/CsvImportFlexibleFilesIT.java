@@ -23,6 +23,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.util.ChangeEventLog;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -95,6 +96,7 @@ public class CsvImportFlexibleFilesIT {
     DatabaseService service = databaseService(ns);
     Table table = constrainedTable(ns, service);
     String email = table.getFullyQualifiedName() + ".email";
+    long since = System.currentTimeMillis();
 
     // As Excel saves it: a generated row above the header, retitled headers in another order,
     // semicolons, no name, owner, tags or column.dataType.
@@ -124,6 +126,9 @@ public class CsvImportFlexibleFilesIT {
     assertEquals(ColumnConstraint.NOT_NULL, column(reloaded, "id").getConstraint());
     assertEquals(table.getTableConstraints(), reloaded.getTableConstraints());
     assertEquals("Order identifier", column(reloaded, "id").getDescription());
+    // The column edit, written as one patch of its table, is recorded as a change event.
+    ChangeEventLog.awaitUpdateAuthor(
+        Entity.TABLE, table.getId(), "columns.email.description", since);
   }
 
   @Test
@@ -489,6 +494,7 @@ public class CsvImportFlexibleFilesIT {
     Table table = constrainedTable(ns, databaseService(ns));
     // "Notes" matches no column of the layout, so it is not imported.
     String upload = "column.name,Description,Notes\nid,Order key,ignored\n";
+    long since = System.currentTimeMillis();
 
     CsvImportResult result =
         JsonUtils.readValue(
@@ -498,6 +504,7 @@ public class CsvImportFlexibleFilesIT {
     assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
     Table reloaded = admin.tables().getByName(table.getFullyQualifiedName(), "columns");
     assertEquals("Order key", column(reloaded, "id").getDescription());
+    ChangeEventLog.awaitUpdateAuthor(Entity.TABLE, table.getId(), "columns.id.description", since);
   }
 
   @Test

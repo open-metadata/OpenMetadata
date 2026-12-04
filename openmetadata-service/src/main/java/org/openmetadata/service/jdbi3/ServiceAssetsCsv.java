@@ -74,6 +74,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.RestUtil.PatchResponse;
 
 /**
  * CSV for the services whose assets are not a database hierarchy: dashboards, pipelines, topics,
@@ -419,13 +420,13 @@ public final class ServiceAssetsCsv extends EntityCsv<EntityInterface<?>> {
   private void writePatch(
       EntityRepository<EntityInterface<?>> repository, PendingAsset asset, JsonPatch patch) {
     if (!patch.toJsonArray().isEmpty()) {
-      UUID changeRequestId =
-          repository
-              .patch(null, asset.original().getId(), importedBy, patch)
-              .pendingChangeRequestId();
+      PatchResponse<EntityInterface<?>> response =
+          repository.patch(null, asset.original().getId(), importedBy, patch);
+      UUID changeRequestId = response.pendingChangeRequestId();
       if (changeRequestId != null) {
         markPendingApproval(asset.rows(), pendingApprovalDetail(changeRequestId));
       }
+      recordPatchEvent(response);
     }
   }
 
