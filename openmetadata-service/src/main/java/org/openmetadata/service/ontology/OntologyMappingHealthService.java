@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Stream;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.OntologyMappingHealth;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -63,10 +64,11 @@ public final class OntologyMappingHealthService {
       final List<BindingRow> scanned =
           store.tableRows(ontology.getId(), cursor.position(), limit + 1);
       final List<BindingRow> rows = scanned.subList(0, Math.min(limit, scanned.size()));
-      final List<BoundTable> tables = boundTables(access, rows);
+      final Loaded loaded = load(access, rows);
+      final List<BoundTable> tables = boundTables(access, rows, loaded);
       final var page =
           OntologyMappingHealthRules.check(
-              tables, context(access, ontology, tables), progress(access, cursor));
+              tables, context(access, ontology, tables, loaded), progress(access, cursor));
       return new OntologyMappingHealth()
           .withMappingSource(ontology.getMappingSource())
           .withEntries(page.entries())
@@ -75,8 +77,9 @@ public final class OntologyMappingHealthService {
   }
 
   /** The rows whose table and class are both live and viewable. Every other row says nothing. */
-  private List<BoundTable> boundTables(final Access access, final List<BindingRow> rows) {
-    final Map<UUID, Table> tables = viewableTables(access, rows, Set.of(Entity.FIELD_TAGS));
+  private List<BoundTable> boundTables(
+      final Access access, final List<BindingRow> rows, final Loaded loaded) {
+    final Map<UUID, Table> tables = loaded.tables();
     final var concepts =
         targets.viewable(
             access,
@@ -97,12 +100,15 @@ public final class OntologyMappingHealthService {
   }
 
   private Context context(
-      final Access access, final Ontology ontology, final List<BoundTable> tables) {
+      final Access access,
+      final Ontology ontology,
+      final List<BoundTable> tables,
+      final Loaded loaded) {
     final List<OntologyColumnBinding> columns =
         tables.stream().flatMap(bound -> listOrEmpty(bound.row().columns()).stream()).toList();
     return new Context(
         ontology.getMappingSource(),
-        identities(access, tables),
+        identities(loaded),
         typed(
             targets.viewable(
                 access,
@@ -122,34 +128,42 @@ public final class OntologyMappingHealthService {
   }
 
   /**
+   * The binding rows of a page and of the identity tables of their classes, with the live and
+   * viewable tables they name, read in one pass. {@code tables} carries tags and columns, which
+   * the sensitive key check reads, so no table is read again for its identity role.
+   */
+  private record Loaded(List<BindingRow> identityRows, Set<UUID> live, Map<UUID, Table> tables) {}
+
+  private Loaded load(final Access access, final List<BindingRow> rows) {
+    final List<BindingRow> identityRows =
+        store.identityRows(rows.stream().map(BindingRow::conceptId).toList());
+    final List<BindingRow> every = Stream.concat(rows.stream(), identityRows.stream()).toList();
+    final Set<UUID> live = store.liveAssets(every).keySet();
+    return new Loaded(
+        identityRows,
+        live,
+        typed(
+            targets.viewable(
+                access,
+                Entity.TABLE,
+                every.stream().map(BindingRow::assetId).filter(live::contains).toList(),
+                Set.of(Entity.FIELD_TAGS)),
+            Table.class));
+  }
+
+  /**
    * A class has an identity table when a live one is stored, whether or not the caller may view
    * it, so a hidden identity table never reads as a missing one.
    */
-  private Map<UUID, Identity> identities(final Access access, final List<BoundTable> tables) {
-    final List<BindingRow> rows =
-        store.identityRows(tables.stream().map(bound -> bound.row().conceptId()).toList());
-    final Set<UUID> live = store.liveAssets(rows).keySet();
-    final Map<UUID, Table> viewable = viewableTables(access, rows, Set.of());
+  private static Map<UUID, Identity> identities(final Loaded loaded) {
     final Map<UUID, Identity> identities = new HashMap<>();
-    rows.stream()
-        .filter(row -> live.contains(row.assetId()))
+    loaded.identityRows().stream()
+        .filter(row -> loaded.live().contains(row.assetId()))
         .forEach(
             row ->
                 identities.putIfAbsent(
-                    row.conceptId(), new Identity(row, viewable.get(row.assetId()))));
+                    row.conceptId(), new Identity(row, loaded.tables().get(row.assetId()))));
     return identities;
-  }
-
-  private Map<UUID, Table> viewableTables(
-      final Access access, final List<BindingRow> rows, final Set<String> extra) {
-    final Set<UUID> live = store.liveAssets(rows).keySet();
-    return typed(
-        targets.viewable(
-            access,
-            Entity.TABLE,
-            rows.stream().map(BindingRow::assetId).filter(live::contains).toList(),
-            extra),
-        Table.class);
   }
 
   /**
