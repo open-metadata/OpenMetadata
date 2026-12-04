@@ -17,7 +17,6 @@ import { Document } from '../../../generated/entity/docStore/document';
 import { Persona } from '../../../generated/entity/teams/persona';
 import { User } from '../../../generated/entity/teams/user';
 import { PERSONA } from '../customize-page/customizePage';
-import { renderWithToasts } from '../session';
 // Registers the `getByCSS` locator.
 import '../entity-matrix/entityMatrix';
 import { uid } from '../fixtures/entities';
@@ -26,6 +25,7 @@ import { ADMIN_USER } from '../fixtures/user';
 import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { RenderAppOptions } from '../renderWithApp';
+import { renderWithToasts } from '../session';
 import { scaled } from '../timeouts';
 
 /**
