@@ -110,7 +110,7 @@ export const DataAsset: Story = {
         pills={[
           { label: 'Rows', value: 14_200 },
           { label: 'Columns', value: 12 },
-          { label: 'Last profiled', value: 'Today' },
+          { label: 'Last profiled', value: ago(3 * HOUR) },
         ]}
       />
       <ContextCard.Rows
