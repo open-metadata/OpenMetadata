@@ -13,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.search.IndexAliasInspector;
 import org.openmetadata.it.search.ReindexEntitiesClient;
 import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.util.OssTestServer;
@@ -47,6 +48,7 @@ class SearchFacetSeparationIT {
 
   private static ReindexEntitiesClient reindex;
   private static SearchClient search;
+  private static IndexAliasInspector inspector;
 
   enum FacetAsset {
     TABLE(Entity.TABLE, "tables", "table", SearchAssetFixtures::createTable),
@@ -96,6 +98,7 @@ class SearchFacetSeparationIT {
   static void setup() {
     reindex = new ReindexEntitiesClient(OssTestServer.defaultHandle());
     search = new SearchClient(OssTestServer.defaultHandle());
+    inspector = new IndexAliasInspector(OssTestServer.defaultHandle());
   }
 
   @ParameterizedTest
@@ -117,7 +120,7 @@ class SearchFacetSeparationIT {
   }
 
   private static void deleteLiveDocument(Faceted faceted) {
-    String alias = faceted.asset().searchIndex;
+    String alias = inspector.aliasFor(faceted.asset().entityType);
     String byId = String.format(Locale.ROOT, BY_ID, faceted.entity().getId());
     search.post("/" + alias + "/_delete_by_query?refresh=true", byId);
     assertThat(search.search(alias, byId).path("hits").path("total").path("value").asInt())
