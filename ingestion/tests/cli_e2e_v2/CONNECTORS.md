@@ -131,10 +131,11 @@ def test_catalog(cli, metabase):
   references in the connection, as `metabase/connector.py` does.
 - `ExpectedDashboardCatalog(service_name, dashboards, charts, datamodels)` is the whole service:
   `ExpectedDashboard` names the exact chart and data-model names linked under it, and `None` on an
-  optional field (display name, description, project, URL, chart type) leaves it unchecked. Link
+  optional field (display name, description, project, URL, chart type, tags) leaves it unchecked;
+  `tags=frozenset()` requires an untagged dashboard. Link
   targets must be declared and names unique; violations raise before polling.
-- `dashboard_catalog_query(om, service)` reads every page of dashboards (with `charts` and
-  `dataModels`), charts and data models; `dashboard_catalog_matches(expected)` rejects missing,
+- `dashboard_catalog_query(om, service)` reads every page of dashboards (with `charts`,
+  `dataModels` and `tags`), charts and data models; `dashboard_catalog_matches(expected)` rejects missing,
   unexpected and duplicate FQNs, compares declared fields, and checks every link exactly: a
   reference must carry the right entity type and the UUID of the observed target, and `charts=None`
   fails when links are expected. `meta/test_dashboard_checks.py` proves each rejection offline,
