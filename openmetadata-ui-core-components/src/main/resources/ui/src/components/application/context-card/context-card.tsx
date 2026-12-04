@@ -56,6 +56,7 @@ import type {
   ContextCardStripProps,
   ContextCardTone,
   ContextCardVisualProps,
+  ContextCardCodeProps,
 } from './context-card.types';
 import {
   EMPTY_PEOPLE_VALUE,
@@ -660,6 +661,16 @@ const ContextCardVisual = ({
     </Box>
   ) : null;
 
+// Same surface as a pill. Line breaks collapse, so a multi-line query reads as one line.
+const ContextCardCode = ({ children }: ContextCardCodeProps) =>
+  children?.trim() ? (
+    <code
+      className="tw:box-border tw:block tw:min-w-0 tw:truncate tw:rounded-lg tw:border tw:border-secondary tw:bg-secondary tw:px-2.5 tw:py-2 tw:font-mono tw:text-xs tw:text-secondary"
+      data-testid="context-card-code">
+      {children}
+    </code>
+  ) : null;
+
 const ContextCardPager = ({
   page,
   total,
@@ -787,6 +798,7 @@ export const ContextCard = Object.assign(ContextCardRoot, {
   Description: ContextCardDescription,
   Pills: ContextCardPills,
   Visual: ContextCardVisual,
+  Code: ContextCardCode,
   Rows: ContextCardRows,
   Pager: ContextCardPager,
   NoAccess: ContextCardNoAccess,
