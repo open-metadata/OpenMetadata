@@ -23,6 +23,7 @@ import { servePickers } from '../entity-matrix/entityMatrix';
 import { uid } from '../fixtures/entities';
 import { EntityServer, serveEntity } from '../fixtures/entityPage';
 import { servePersona } from '../fixtures/personas';
+import { SearchCorpus } from '../fixtures/search';
 import { worker } from '../msw';
 import { renderApp } from '../renderWithApp';
 import { scaled } from '../timeouts';
@@ -67,19 +68,23 @@ export const tagOf = (
 export interface TagServer extends EntityServer<Tag> {
   /** Each hard delete (`DELETE /tags/{id}`) the page sent, by id. */
   hardDeletes: string[];
+  /** Every search the page sent. */
+  searches: URLSearchParams[];
 }
 
 /**
  * A tag's page against an in-memory tag: TagResource by name, PATCH and the
- * page's hard delete, its classification by name, and the asset count search
- * (none). Permissions come from `persona`'s seeded policies.
+ * page's hard delete, its classification by name, and its Assets tab, which
+ * searches every index and lists `assets`. Permissions come from `persona`'s
+ * seeded policies.
  */
 export const serveTagPage = (
   tag: Tag,
   classification: Classification,
-  persona: Persona
+  persona: Persona,
+  assets: SearchCorpus[string] = []
 ): TagServer => {
-  servePickers();
+  const searches = servePickers({ all: assets });
   const server = serveEntity('tags', tag) as TagServer;
   server.hardDeletes = [];
   servePersona(persona, () => server.current());
@@ -91,13 +96,9 @@ export const serveTagPage = (
     }),
     http.get('/api/v1/classifications/name/:fqn', () =>
       HttpResponse.json(classification)
-    ),
-    http.get('/api/v1/search/query', ({ request }) =>
-      new URL(request.url).searchParams.get('index') === 'all'
-        ? HttpResponse.json({ hits: { total: { value: 0 }, hits: [] } })
-        : undefined
     )
   );
+  server.searches = searches;
 
   return server;
 };
