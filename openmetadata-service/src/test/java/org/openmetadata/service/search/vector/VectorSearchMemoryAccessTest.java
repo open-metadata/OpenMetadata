@@ -3,21 +3,20 @@ package org.openmetadata.service.search.vector;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyCollection;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
@@ -29,62 +28,57 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 class VectorSearchMemoryAccessTest {
   private static final String INDEX = "memory-index";
   private static final String SEARCH_PATH = "/" + INDEX + "/_search";
+  private static final String PROBE = "{}";
   private static final SubjectContext READER =
       new SubjectContext(new User().withName("reader").withId(UUID.randomUUID()), null);
 
-  @Test
-  void fileMemorySearchUsesTheEngineCursorToFindReadableAnchorsOnTheNextPage() {
+  @ParameterizedTest
+  @ValueSource(ints = {1000, 5000})
+  void fileMemorySearchChecksOnlyTheFirstHundredRankedHits(int hitCount) {
     final VectorIndexService index = mock(VectorIndexService.class);
-    final List<String> firstPage =
-        IntStream.rangeClosed(1, 100).mapToObj(id -> new UUID(0, id).toString()).toList();
-    final String cursor = new UUID(0, 101).toString();
-    final String nextAnchor = new UUID(0, 102).toString();
-    final Set<String> readable = Set.of(firstPage.getFirst(), nextAnchor);
+    final List<String> anchors =
+        IntStream.range(0, hitCount).mapToObj(id -> new UUID(0, id).toString()).toList();
+    final Set<String> allowed = Set.of(anchors.get(99), anchors.get(100));
+    when(index.executeGenericRequest("POST", SEARCH_PATH, PROBE))
+        .thenReturn(JsonUtils.pojoToJson(Map.of("hits", hits(anchors))));
 
-    when(index.executeGenericRequest(eq("POST"), eq(SEARCH_PATH), anyString()))
-        .thenReturn(page(firstPage, cursor))
-        .thenAnswer(
-            request -> {
-              assertEquals(
-                  JsonUtils.valueToTree(Map.of("anchorId", cursor)),
-                  JsonUtils.readTree(request.getArgument(2)).at("/aggs/anchors/composite/after"));
-              return page(List.of(nextAnchor), null);
-            })
-        .thenThrow(new AssertionError("The search continued after the final anchor page"));
-
-    try (MockedStatic<ContextMemoryVisibility> access = fixtureFileAccess(readable)) {
+    try (MockedStatic<ContextMemoryVisibility> access = fixtureFileAccess(allowed)) {
       assertEquals(
-          readable, VectorSearchMemoryAccess.readableFileMemoryAnchors(index, INDEX, READER));
+          Set.of(anchors.get(99)),
+          VectorSearchMemoryAccess.readableFileMemoryAnchors(index, INDEX, READER, PROBE));
+      access.verify(
+          () ->
+              ContextMemoryVisibility.readableListingAnchorIds(
+                  "reader", Set.copyOf(anchors.subList(0, 100))));
+      access.verifyNoMoreInteractions();
     }
+    verify(index).executeGenericRequest("POST", SEARCH_PATH, PROBE);
+    verifyNoMoreInteractions(index);
   }
 
   @ParameterizedTest
   @ValueSource(strings = {"\"timed_out\": true", "\"_shards\": {\"failed\": 1}"})
-  void fileMemorySearchRejectsAnIncompletePageEvenAfterFindingAReadableAnchor(String failure) {
+  void fileMemorySearchRejectsIncompleteRankedHits(String failure) {
     final VectorIndexService index = mock(VectorIndexService.class);
     final String anchor = new UUID(0, 1).toString();
-    final String incompletePage =
+    final String incompleteResponse =
         """
-        {%s, "aggregations": {"anchors": {"buckets": []}}}
+        {%s, "hits": %s}
         """
-            .formatted(failure);
-    when(index.executeGenericRequest(eq("POST"), eq(SEARCH_PATH), anyString()))
-        .thenReturn(page(List.of(anchor), anchor), incompletePage);
+            .formatted(failure, JsonUtils.pojoToJson(hits(List.of(anchor))));
+    when(index.executeGenericRequest("POST", SEARCH_PATH, PROBE)).thenReturn(incompleteResponse);
 
     try (MockedStatic<ContextMemoryVisibility> access = fixtureFileAccess(Set.of(anchor))) {
       assertThrows(
           IllegalStateException.class,
-          () -> VectorSearchMemoryAccess.readableFileMemoryAnchors(index, INDEX, READER));
+          () -> VectorSearchMemoryAccess.readableFileMemoryAnchors(index, INDEX, READER, PROBE));
+      access.verifyNoInteractions();
     }
   }
 
-  private static String page(List<String> anchors, String cursor) {
-    final Map<String, Object> page = new HashMap<>();
-    page.put("buckets", anchors.stream().map(id -> Map.of("key", Map.of("anchorId", id))).toList());
-    if (cursor != null) {
-      page.put("after_key", Map.of("anchorId", cursor));
-    }
-    return JsonUtils.pojoToJson(Map.of("aggregations", Map.of("anchors", page)));
+  private static Map<String, Object> hits(List<String> anchors) {
+    return Map.of(
+        "hits", anchors.stream().map(id -> Map.of("_source", Map.of("anchorId", id))).toList());
   }
 
   private static MockedStatic<ContextMemoryVisibility> fixtureFileAccess(Set<String> readable) {

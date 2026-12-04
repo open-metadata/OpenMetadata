@@ -8,13 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.jayway.jsonpath.JsonPath;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.teams.User;
@@ -1461,31 +1458,40 @@ class VectorSearchQueryBuilderTest {
   }
 
   @Test
-  void testLargeReadableAnchorSetsStayCompleteWhenBatchedOnBothEngines() throws Exception {
-    final Set<String> readable =
-        IntStream.rangeClosed(1, 1025)
-            .mapToObj(id -> new UUID(0, id).toString())
-            .collect(Collectors.toSet());
+  void fileAnchorProbeRanksLiveFilePillsAndReturnsOnlyAnchorIdsOnBothEngines() throws Exception {
+    final String queryFilter = "{\"term\":{\"name\":\"policy\"}}";
+    final String rbacFilter = "{\"term\":{\"domains.id\":\"finance\"}}";
     final VectorSearchParameters parameters =
-        new VectorSearchParameters(null, Map.of(), 5, 0, 5, 0.0, null, nonAdminSubject(), null);
-    final float[] vector = {0.1f};
-    final List<JsonNode> filters =
-        List.of(
-            memoryVisibilityClause(
-                MAPPER
-                    .readTree(VectorSearchQueryBuilder.build(vector, parameters, readable))
-                    .path("query")),
-            memoryVisibilityClause(
-                MAPPER.readTree(
-                    VectorSearchQueryBuilder.buildNativeESQuery(vector, parameters, 2, readable))));
+        new VectorSearchParameters(
+            null, Map.of(), 5, 0, 5, 0.0, null, nonAdminSubject(), queryFilter);
+    final float[] vector = {0.125f, 0.75f};
+    final JsonNode openSearch =
+        MAPPER.readTree(
+            VectorSearchQueryBuilder.buildOpenSearchFileAnchorProbe(
+                vector, parameters, rbacFilter));
+    final JsonNode elasticSearch =
+        MAPPER.readTree(
+            VectorSearchQueryBuilder.buildElasticSearchFileAnchorProbe(
+                vector, parameters, rbacFilter, 2));
+    assertFileAnchorProbe(openSearch, openSearch.at("/query/knn/embedding"), "vector", vector);
+    assertFileAnchorProbe(elasticSearch, elasticSearch.path("knn"), "query_vector", vector);
+  }
 
-    for (JsonNode filter : filters) {
-      final List<List<String>> batches =
-          JsonPath.parse(filter.toString()).read("$..bool.should[*].terms.anchorId");
-      assertEquals(2, batches.size());
-      assertTrue(batches.stream().allMatch(batch -> batch.size() <= 1024));
-      assertEquals(readable, batches.stream().flatMap(List::stream).collect(Collectors.toSet()));
-    }
+  private static void assertFileAnchorProbe(
+      JsonNode request, JsonNode knn, String vectorField, float[] vector) {
+    assertEquals(100, request.path("size").asInt());
+    assertEquals(100, knn.path("k").asInt());
+    assertEquals(MAPPER.valueToTree(vector).toString(), knn.path(vectorField).toString());
+    assertEquals(MAPPER.valueToTree(List.of("anchorId")), request.path("_source"));
+    final JsonNode filter = knn.at("/filter/bool/filter");
+    assertTrue(termClauseExists(filter, "deleted", "false"));
+    assertTrue(termClauseExists(filter, "entityType", Entity.CONTEXT_MEMORY));
+    assertTrue(termClauseExists(filter, "sourceType", "FileExtraction"));
+    assertTrue(termClauseExists(filter, "visibility", MemoryVisibility.ENTITY.value()));
+    assertTrue(termClauseExists(filter, "entityStatus", EntityStatus.APPROVED.value()));
+    assertTrue(termClauseExists(filter, "name", "policy"), filter.toString());
+    assertTrue(termClauseExists(filter, "domains.id", "finance"));
+    assertTrue(termClauseExists(knn.at("/filter/bool/must_not"), "anchorId", "unanchored"));
   }
 
   @Test

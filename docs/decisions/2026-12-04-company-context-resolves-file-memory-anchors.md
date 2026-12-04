@@ -1,9 +1,9 @@
-# Company Context checks source access before ranking extracted memories
+# Company Context checks source access for ranked file memories
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-04 (initial)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `CompanyContextToolTest`, `ContextMemorySearchMatrixIT#fileMemorySearchFindsOnlyPillsWithReadableFileAnchors`
+- **Guard:** `VectorSearchMemoryAccessTest`, `ContextMemorySearchMatrixIT#companyContextQueryReturnsOnlyPillsWithReadableSourceFiles`
 - **Related:** #38205, ADR:2026-10-09-search-admits-memories-of-pinned-anchors, ADR:2026-11-12-context-center-authorizes-memory-anchors-before-paging
 
 ## Context
@@ -15,13 +15,16 @@ and had no anchor ID to pass to vector search.
 ## Decision
 
 Company Context queries search approved file extractions with `Entity` or `Shared` visibility.
-For an identified non-admin caller, the vector service pages through distinct anchors of embedded,
-approved `Entity` file extractions. It checks each anchor with the same live policy and file sharing
-rules as direct reads. The query uses those authorized anchors before vector ranking and pagination.
-The pinned-anchor rule applies to other vector searches.
+For an identified non-admin caller, the vector service searches the context-memory index for the
+100 nearest non-deleted, anchored, approved `Entity` file extractions. This search returns only
+source anchor IDs. The service deduplicates those IDs and checks them with the same live policy
+and file sharing rules as direct reads. The final vector search reuses the query embedding and
+applies that access decision before ranking and paging. The pinned-anchor rule applies to other
+vector searches.
 
 ## Consequences
 
-The access check runs once per matching anchor in batches of 100. Large sets of authorized anchors
-use the existing terms-clause batch size. A failed or partial anchor search fails the query, so
-callers can distinguish search failure from an empty result.
+The cap fits one anchor lookup batch and bounds the number of source access checks at 100 per
+query. Readable anchors outside the candidate window may be missed when higher-ranked memories
+fill it. The candidate search has a 30-second search engine timeout. A failure or partial response
+fails the query, so callers can distinguish search failure from an empty result.

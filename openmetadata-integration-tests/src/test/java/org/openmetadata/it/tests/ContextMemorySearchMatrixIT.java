@@ -1,7 +1,12 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import es.co.elastic.clients.json.jackson.JacksonJsonpMapper;
@@ -17,12 +22,14 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.search.SearchClient;
+import org.openmetadata.it.tests.mcp.McpTestBase;
+import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
@@ -44,6 +51,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.test.util.RestClient;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
+import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilder;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
@@ -63,16 +71,16 @@ import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /** Executes both production visibility renderers on the real engine, including nested owner queries. */
-@Execution(ExecutionMode.CONCURRENT)
+@Isolated("Temporarily wraps the shared search repository for the MCP query")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-public class ContextMemorySearchMatrixIT {
+public class ContextMemorySearchMatrixIT extends McpTestBase {
   private static final int LIMIT = 200;
   private static final String FILES = "v1/contextCenter/drive/files";
   private static final float[] VECTOR = {1.0f, 0.0f, 0.0f};
   private final String index = "memory_matrix_" + UUID.randomUUID().toString().replace("-", "");
   private final User owner = user("owner", false);
   private User reader;
-  private final User stranger = user("stranger", false);
+  private User stranger;
   private final User admin = user("admin", true);
   private final EntityReference team = reference(Entity.TEAM);
   private final EntityReference domain = reference(Entity.DOMAIN);
@@ -92,6 +100,7 @@ public class ContextMemorySearchMatrixIT {
     search = new SearchClient(OssTestServer.defaultHandle());
     openSearch = "opensearch".equalsIgnoreCase(System.getProperty("searchType"));
     reader = UserTestFactory.createUser(namespace, "memory_matrix_reader");
+    stranger = UserTestFactory.createUser(namespace, "memory_matrix_stranger");
     readableAnchor = privateAnchor("readable", reader);
     deniedAnchor =
         privateAnchor("denied", SdkClients.adminClient().users().getByName(Entity.ADMIN_USER_NAME));
@@ -114,7 +123,8 @@ public class ContextMemorySearchMatrixIT {
                   owner,
                   null)
               .withSourceType(ContextMemorySourceType.FILE_EXTRACTION)
-              .withPrimaryEntity(anchor);
+              .withPrimaryEntity(anchor)
+              .withAnswer("Answer from " + anchor.getName());
       indexMemory(pill, anchor.equals(readableAnchor) ? new float[] {0.0f, 1.0f, 0.0f} : VECTOR);
       filePills.add(pill);
     }
@@ -275,6 +285,50 @@ public class ContextMemorySearchMatrixIT {
     assertEquals(Set.of(), fileMemorySearch(vector, reader, 1, 2));
   }
 
+  @Test
+  void companyContextQueryReturnsOnlyPillsWithReadableSourceFiles() throws Exception {
+    initAuth();
+    final SearchRepository repository = Entity.getSearchRepository();
+    final SearchRepository withEmbeddings = mock(SearchRepository.class, delegatesTo(repository));
+    when(withEmbeddings.getVectorIndexService()).thenReturn(fileMemoryVectorService());
+    when(withEmbeddings.isVectorEmbeddingEnabled()).thenReturn(true);
+    Entity.setSearchRepository(withEmbeddings);
+    try {
+      assertCompanyContextAnswers();
+    } finally {
+      Entity.setSearchRepository(repository);
+    }
+  }
+
+  private void assertCompanyContextAnswers() throws Exception {
+    final Map<String, Object> call =
+        McpTestUtils.createToolCallRequest("company_context", Map.of("query", "Who qualifies?"));
+    final String readable = filePills.getFirst().getAnswer();
+    final String denied = filePills.getLast().getAnswer();
+    assertEquals(Set.of(readable, denied), companyContextAnswers(call, authToken));
+    assertEquals(Set.of(readable), companyContextAnswers(call, bearerToken(reader)));
+    assertEquals(Set.of(), companyContextAnswers(call, bearerToken(stranger)));
+  }
+
+  private static String bearerToken(User user) {
+    final String email = user.getEmail();
+    return "Bearer " + JwtAuthProvider.tokenFor(email, email, new String[0], 3600);
+  }
+
+  private Set<String> companyContextAnswers(Map<String, Object> call, String token)
+      throws Exception {
+    final JsonNode response = executeMcpRequest(call, token);
+    final JsonNode result = response.path("result");
+    assertFalse(result.path("isError").asBoolean(), response::toString);
+    final JsonNode page =
+        OBJECT_MAPPER.readTree(result.path("content").path(0).path("text").asText());
+    final JsonNode pills = page.path("results");
+    assertTrue(pills.isArray(), response::toString);
+    final Set<String> answers = new HashSet<>();
+    pills.forEach(pill -> answers.add(pill.path("answer").asText()));
+    return answers;
+  }
+
   private Set<String> fileMemorySearch(VectorIndexService vector, User user, int from, int k) {
     final Map<String, List<String>> filters =
         Map.of(
@@ -318,7 +372,7 @@ public class ContextMemorySearchMatrixIT {
       service =
           new ElasticSearchVectorService(elastic.getNewClient(), embedding) {
             @Override
-            public String getIndexAlias() {
+            protected String fileMemorySearchTarget() {
               return index;
             }
           };
@@ -326,7 +380,7 @@ public class ContextMemorySearchMatrixIT {
       service =
           new OpenSearchVectorService(((OpenSearchClient) client).getNewClient(), embedding) {
             @Override
-            public String getIndexAlias() {
+            protected String fileMemorySearchTarget() {
               return index;
             }
           };
