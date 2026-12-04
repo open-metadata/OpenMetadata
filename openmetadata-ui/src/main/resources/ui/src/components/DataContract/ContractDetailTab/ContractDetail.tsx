@@ -42,6 +42,7 @@ import { useTranslation } from 'react-i18next';
 import approvedIcon from '../../../assets/img/approved.png';
 import {
   ContractImportFormat,
+  CONTRACT_CARD_HEADER_CONTAINER_CLASS,
   DataContractMode,
   DATA_CONTRACT_ACTION_DROPDOWN_KEY,
 } from '../../../constants/DataContract.constants';
@@ -689,10 +690,12 @@ const ContractDetail: React.FC<{
   const renderDescriptionSection = (contractData: DataContract) =>
     !isDescriptionContentEmpty(contractData.description ?? '') && (
       <div className="contract-card-items tw:mb-8 tw:last:mb-0">
-        <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
+        <div className={CONTRACT_CARD_HEADER_CONTAINER_CLASS}>
           <Typography
             as="span"
-            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
+            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap"
+            size="text-sm"
+            weight="semibold">
             {t('label.description')}
           </Typography>
           <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
@@ -710,10 +713,12 @@ const ContractDetail: React.FC<{
       <div
         className="contract-card-items tw:mb-8 tw:last:mb-0"
         data-testid="schema-table-card">
-        <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
+        <div className={CONTRACT_CARD_HEADER_CONTAINER_CLASS}>
           <Typography
             as="span"
-            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
+            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap"
+            size="text-sm"
+            weight="semibold">
             {t('label.schema')}
           </Typography>
           <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
@@ -733,10 +738,12 @@ const ContractDetail: React.FC<{
       <div
         className="contract-card-items tw:mb-8 tw:last:mb-0"
         data-testid="semantics-card">
-        <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
+        <div className={CONTRACT_CARD_HEADER_CONTAINER_CLASS}>
           <Typography
             as="span"
-            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
+            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap"
+            size="text-sm"
+            weight="semibold">
             {t('label.semantic-plural')}
           </Typography>
           <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
@@ -756,10 +763,12 @@ const ContractDetail: React.FC<{
       <div
         className="contract-card-items tw:mb-8 tw:last:mb-0"
         data-testid="schema-table-card">
-        <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
+        <div className={CONTRACT_CARD_HEADER_CONTAINER_CLASS}>
           <Typography
             as="span"
-            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
+            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap"
+            size="text-sm"
+            weight="semibold">
             {t('label.execution-history')}
           </Typography>
           <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
@@ -832,11 +841,13 @@ const ContractDetail: React.FC<{
 
                 return (
                   <div className="contract-card-items tw:mb-8 tw:last:mb-0">
-                    <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
+                    <div className={CONTRACT_CARD_HEADER_CONTAINER_CLASS}>
                       <Box align="center" gap={1}>
                         <Typography
                           as="span"
-                          className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
+                          className="contract-card-header tw:min-w-fit tw:whitespace-nowrap"
+                          size="text-sm"
+                          weight="semibold">
                           {t('label.terms-of-service')}
                         </Typography>
                         {inheritedIcon}
@@ -876,11 +887,13 @@ const ContractDetail: React.FC<{
                     <div
                       className="contract-card-items tw:mb-8 tw:last:mb-0"
                       data-testid="security-card">
-                      <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
+                      <div className={CONTRACT_CARD_HEADER_CONTAINER_CLASS}>
                         <Box align="center" gap={1}>
                           <Typography
                             as="span"
-                            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
+                            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap"
+                            size="text-sm"
+                            weight="semibold">
                             {t('label.security')}
                           </Typography>
                           {inheritedIcon}
@@ -899,10 +912,12 @@ const ContractDetail: React.FC<{
                 <div
                   className="contract-card-items tw:mb-8 tw:last:mb-0"
                   data-testid="data-quality-card">
-                  <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
+                  <div className={CONTRACT_CARD_HEADER_CONTAINER_CLASS}>
                     <Typography
                       as="span"
-                      className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
+                      className="contract-card-header tw:min-w-fit tw:whitespace-nowrap"
+                      size="text-sm"
+                      weight="semibold">
                       {t('label.quality')}
                     </Typography>
                     <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />

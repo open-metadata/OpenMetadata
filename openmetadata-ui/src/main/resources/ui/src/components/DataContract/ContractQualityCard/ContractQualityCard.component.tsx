@@ -100,7 +100,7 @@ const ContractQualityCard: React.FC<{
 
     return (
       <StatusIcon
-        className="test-status-icon tw:[&_svg]:size-8"
+        className="test-status-icon"
         fill="currentColor"
         height="1em"
         width="1em"
@@ -126,7 +126,10 @@ const ContractQualityCard: React.FC<{
       <Grid.Item className="layout-column" span={12}>
         {showTestCaseSummaryChart && (
           <>
-            <Typography className="data-quality-total-test tw:text-sm tw:text-tertiary">
+            <Typography
+              className="data-quality-total-test"
+              color="secondary"
+              size="text-sm">
               {`${t('label.total-entity', {
                 entity: t('label.test'),
               })}:`}{' '}
@@ -159,7 +162,10 @@ const ContractQualityCard: React.FC<{
             <div className="data-quality-legends-container tw:flex tw:items-center tw:gap-8">
               <div className="data-quality-legends-item tw:flex tw:items-center tw:gap-2">
                 <div className="data-quality-legends-dot success tw:size-2 tw:rounded-full tw:bg-utility-success-500" />
-                <Typography className="data-quality-legends-label tw:text-sm tw:text-tertiary">
+                <Typography
+                  className="data-quality-legends-label"
+                  color="secondary"
+                  size="text-sm">
                   {`${t('label.success')}:`}{' '}
                   <span className="data-quality-legends-value tw:font-semibold tw:text-secondary">
                     {testCaseSummary?.success}
@@ -168,7 +174,10 @@ const ContractQualityCard: React.FC<{
               </div>
               <div className="data-quality-legends-item tw:flex tw:items-center tw:gap-2">
                 <div className="data-quality-legends-dot failed tw:size-2 tw:rounded-full tw:bg-utility-error-500" />
-                <Typography className="data-quality-legends-label tw:text-sm tw:text-tertiary">
+                <Typography
+                  className="data-quality-legends-label"
+                  color="secondary"
+                  size="text-sm">
                   {`${t('label.failed')}:`}{' '}
                   <span className="data-quality-legends-value tw:font-semibold tw:text-secondary">
                     {testCaseSummary?.failed}
@@ -177,7 +186,10 @@ const ContractQualityCard: React.FC<{
               </div>
               <div className="data-quality-legends-item tw:flex tw:items-center tw:gap-2">
                 <div className="data-quality-legends-dot aborted tw:size-2 tw:rounded-full tw:bg-utility-warning-500" />
-                <Typography className="data-quality-legends-label tw:text-sm tw:text-tertiary">
+                <Typography
+                  className="data-quality-legends-label"
+                  color="secondary"
+                  size="text-sm">
                   {`${t('label.aborted')}:`}{' '}
                   <span className="data-quality-legends-value tw:font-semibold tw:text-secondary">
                     {testCaseSummary?.aborted}
@@ -221,12 +233,13 @@ const ContractQualityCard: React.FC<{
             align="center"
             className="contract-status-container tw:self-start"
             gap={3}>
-            <Typography className="contract-status-label tw:text-sm tw:font-medium tw:text-secondary">{`${t(
-              'label.entity-status',
-              {
-                entity: t('label.quality'),
-              }
-            )} :`}</Typography>
+            <Typography
+              className="contract-status-label"
+              color="secondary"
+              size="text-sm"
+              weight="medium">{`${t('label.entity-status', {
+              entity: t('label.quality'),
+            })} :`}</Typography>
             <StatusBadgeV2
               dataTestId="contract-status-card-item-quality-status"
               label={contractStatus}

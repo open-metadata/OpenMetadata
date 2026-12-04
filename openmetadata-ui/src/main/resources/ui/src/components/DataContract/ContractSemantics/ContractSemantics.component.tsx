@@ -83,12 +83,18 @@ const ContractSemantics: React.FC<{
               />
               <div className="rule-item-content tw:flex tw:flex-col">
                 <div className="d-flex items-center gap-1">
-                  <Typography className="rule-name tw:text-sm tw:font-medium tw:text-primary">
+                  <Typography
+                    className="rule-name"
+                    size="text-sm"
+                    weight="medium">
                     {item.name}
                   </Typography>
                   {inheritedIcon}
                 </div>
-                <Typography className="rule-description tw:text-sm tw:text-tertiary">
+                <Typography
+                  className="rule-description"
+                  color="secondary"
+                  size="text-sm">
                   <RichTextEditorPreviewerNew
                     enableSeeMoreVariant
                     markdown={item.description}
@@ -105,12 +111,13 @@ const ContractSemantics: React.FC<{
           align="center"
           className="contract-status-container tw:flex-none tw:self-start"
           gap={3}>
-          <Typography className="contract-status-label tw:text-sm tw:font-medium tw:text-secondary">{`${t(
-            'label.entity-status',
-            {
-              entity: t('label.semantic-plural'),
-            }
-          )} :`}</Typography>
+          <Typography
+            className="contract-status-label"
+            color="secondary"
+            size="text-sm"
+            weight="medium">{`${t('label.entity-status', {
+            entity: t('label.semantic-plural'),
+          })} :`}</Typography>
           <StatusBadgeV2
             dataTestId="contract-status-card-item-semantics-status"
             label={contractStatus}

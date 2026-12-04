@@ -12,6 +12,7 @@
  */
 import {
   Box,
+  Card,
   FieldProp,
   FieldTypes,
   FormField,
@@ -20,11 +21,9 @@ import {
   getField,
   HookForm,
 } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
 import { useEffect, useMemo } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
-import { CONTRACT_FORM_PANEL_CLASS } from '../../../constants/DataContract.constants';
 import { EntityType } from '../../../enums/entity.enum';
 import {
   DataContract,
@@ -226,31 +225,29 @@ export const ContractDetailFormTab: React.FC<{
       nextLabel={nextLabel}
       title={t('label.contract-detail-plural')}
       onNext={onNext}>
-      <div
-        className={classNames(
-          'contract-form-content-container tw:flex tw:flex-col tw:gap-6',
-          CONTRACT_FORM_PANEL_CLASS
-        )}>
-        <HookForm
-          className="contract-detail-form tw:flex tw:flex-col tw:gap-5"
-          form={form}>
-          {fields.map((field) => (
-            <div key={field.id}>{getField(field)}</div>
-          ))}
-          <FormField control={form.control} name="description">
-            {({ field }) => (
-              <Box className="tw:gap-1.5" direction="col">
-                <FormItemLabel label={t('label.description')} />
-                <RichTextEditor
-                  className="contract-description new-form-style tw:[&_.om-block-editor]:h-40"
-                  initialValue={initialValues?.description ?? ''}
-                  onTextChange={field.onChange}
-                />
-              </Box>
-            )}
-          </FormField>
-        </HookForm>
-      </div>
+      <Card className="contract-form-content-container">
+        <Card.Content className="tw:flex tw:flex-col tw:gap-6">
+          <HookForm
+            className="contract-detail-form tw:flex tw:flex-col tw:gap-5"
+            form={form}>
+            {fields.map((field) => (
+              <div key={field.id}>{getField(field)}</div>
+            ))}
+            <FormField control={form.control} name="description">
+              {({ field }) => (
+                <Box className="tw:gap-1.5" direction="col">
+                  <FormItemLabel label={t('label.description')} />
+                  <RichTextEditor
+                    className="contract-description new-form-style"
+                    initialValue={initialValues?.description ?? ''}
+                    onTextChange={field.onChange}
+                  />
+                </Box>
+              )}
+            </FormField>
+          </HookForm>
+        </Card.Content>
+      </Card>
     </ContractFormStep>
   );
 };

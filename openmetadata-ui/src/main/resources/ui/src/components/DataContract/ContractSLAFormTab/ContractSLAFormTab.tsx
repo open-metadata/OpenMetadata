@@ -12,6 +12,7 @@
  */
 import {
   Box,
+  Card,
   FieldProp,
   FieldTypes,
   FormField,
@@ -25,14 +26,12 @@ import {
   TimePickerValue,
   Typography,
 } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
 import type { TFunction } from 'i18next';
 import { isEmpty, isNil } from 'lodash';
 import { ReactNode, useEffect, useMemo, useRef } from 'react';
 import { useForm, type UseFormReturn } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import {
-  CONTRACT_FORM_PANEL_CLASS,
   MAX_LATENCY_UNITS,
   REFRESH_FREQUENCY_UNITS,
   RETENTION_UNITS,
@@ -502,19 +501,24 @@ export const ContractSLAFormTab: React.FC<{
     description: string,
     children: ReactNode
   ) => (
-    <div
-      className={classNames(
-        'sla-form-card-container',
-        CONTRACT_FORM_PANEL_CLASS
-      )}>
-      <Typography className="sla-form-card-title tw:block tw:text-sm tw:font-semibold tw:text-secondary">
-        {title}
-      </Typography>
-      <Typography className="sla-form-card-description tw:mb-6 tw:block tw:text-sm tw:text-tertiary">
-        {description}
-      </Typography>
-      {children}
-    </div>
+    <Card className="sla-form-card-container">
+      <Card.Content>
+        <Typography
+          className="sla-form-card-title tw:block"
+          color="secondary"
+          size="text-sm"
+          weight="semibold">
+          {title}
+        </Typography>
+        <Typography
+          className="sla-form-card-description tw:mb-6 tw:block"
+          color="secondary"
+          size="text-sm">
+          {description}
+        </Typography>
+        {children}
+      </Card.Content>
+    </Card>
   );
 
   const renderPair = (left: ReactNode, right: ReactNode) => (

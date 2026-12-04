@@ -48,14 +48,6 @@ import QueryBuilder from '../../common/QueryBuilder/QueryBuilder';
 import { SearchOutputType } from '../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
 import { ContractFormStep } from '../ContractFormStep/ContractFormStep';
 
-// The read-only query builder keeps the editable inputs' framed look.
-const READ_ONLY_RULE_EDITOR_CLASS = [
-  'semantic-rule-editor-view-only',
-  'tw:[&_input[type=text]]:border tw:[&_input[type=text]]:border-primary',
-  'tw:[&_input[type=text]]:font-medium tw:[&_input[type=text]]:text-secondary',
-  'tw:[&_input[type=text]]:shadow-xs',
-].join(' ');
-
 interface ContractSemanticFormValues {
   semantics: SemanticsRule[];
 }
@@ -217,12 +209,17 @@ export const ContractSemanticFormTab: React.FC<{
           )}
         </FormField>
         <Box className="tw:min-w-0" direction="col">
-          <Typography className="semantic-form-item-title tw:text-md tw:leading-8 tw:font-semibold">
+          <Typography
+            className="semantic-form-item-title tw:leading-8"
+            size="text-md"
+            weight="semibold">
             {semantics?.[index]?.name || t('label.untitled')}
           </Typography>
           <Typography
             ellipsis
-            className="semantic-form-item-description tw:text-sm tw:text-tertiary">
+            className="semantic-form-item-description"
+            color="secondary"
+            size="text-sm">
             {semantics?.[index]?.description || t('label.no-description')}
           </Typography>
         </Box>
@@ -365,20 +362,21 @@ export const ContractSemanticFormTab: React.FC<{
       <HookForm form={form}>
         {fields.map((field, index) => (
           <ExpandableCard
+            bodyClassName={editingKey === index ? 'tw:p-0' : undefined}
             cardProps={{
               className: classNames('expandable-card m-t-md', {
-                'expanded-active-card tw:[&_.expandable-card-header]:hidden tw:[&_.expandable-card-body]:p-0':
-                  editingKey === index,
+                'expanded-active-card': editingKey === index,
               }),
               title: editingKey === index ? null : renderCardTitle(index),
             }}
             dataTestId={`contract-semantics-card-${index}`}
             defaultExpanded={editingKey === index}
+            hideHeader={editingKey === index}
             key={field.id}>
             {editingKey === index ? (
               renderEditor(index)
             ) : (
-              <div className={READ_ONLY_RULE_EDITOR_CLASS}>
+              <div className="semantic-rule-editor-view-only">
                 <QueryBuilder
                   readonly
                   entityType={EntityType.TABLE}

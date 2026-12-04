@@ -27,7 +27,10 @@ import {
 import { isEmpty, lowerCase } from 'lodash';
 import { ReactNode, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DATA_CONTRACT_SLA } from '../../../constants/DataContract.constants';
+import {
+  CONTRACT_CARD_HEADER_CONTAINER_CLASS,
+  DATA_CONTRACT_SLA,
+} from '../../../constants/DataContract.constants';
 import {
   DataContract,
   RefreshFrequencyUnit,
@@ -114,7 +117,7 @@ const ContractSLA: React.FC<{
         label: (
           <Transi18next
             i18nKey="message.freshness-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.freshness'),
               data: description,
@@ -130,7 +133,7 @@ const ContractSLA: React.FC<{
         label: (
           <Transi18next
             i18nKey="message.completeness-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.completeness'),
               data: `${contract.sla?.availabilityTime}`,
@@ -146,7 +149,7 @@ const ContractSLA: React.FC<{
         label: (
           <Transi18next
             i18nKey="message.latency-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.latency'),
               data: `${contract.sla?.maxLatency?.value} ${lowerCase(
@@ -164,7 +167,7 @@ const ContractSLA: React.FC<{
         label: (
           <Transi18next
             i18nKey="message.retention-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.retention'),
               data: `${contract.sla?.retention?.period} ${lowerCase(
@@ -182,7 +185,7 @@ const ContractSLA: React.FC<{
         label: (
           <Transi18next
             i18nKey="message.column-name-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.column'),
               data: tableColumnNameMap?.get(contract.sla?.columnName ?? ''),
@@ -264,9 +267,12 @@ const ContractSLA: React.FC<{
       className="layout-column contract-card-items tw:mb-8 tw:last:mb-0"
       data-testid="contract-sla-card"
       span={24}>
-      <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
+      <div className={CONTRACT_CARD_HEADER_CONTAINER_CLASS}>
         <div className="d-flex items-center gap-1">
-          <Typography className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
+          <Typography
+            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap"
+            size="text-sm"
+            weight="semibold">
             {t('label.service-level-agreement')}
           </Typography>
           {inheritedIcon}
@@ -280,7 +286,7 @@ const ContractSLA: React.FC<{
             className="sla-item tw:mb-3 tw:flex tw:items-center tw:gap-2"
             key={item.key}>
             {renderOutcomeIcon(item.key)}
-            <span className="sla-description tw:text-sm tw:text-tertiary tw:[&_strong]:text-primary">
+            <span className="sla-description tw:text-sm tw:text-tertiary">
               {item.label}
             </span>
           </div>

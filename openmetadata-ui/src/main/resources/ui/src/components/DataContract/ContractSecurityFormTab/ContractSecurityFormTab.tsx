@@ -14,6 +14,7 @@ import {
   Box,
   Button,
   ButtonUtility,
+  Card,
   Divider,
   FieldProp,
   FieldTypes,
@@ -40,10 +41,7 @@ import {
   useWatch,
 } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
-import {
-  CONTRACT_FORM_PANEL_CLASS,
-  SUPPORTED_ROW_FILTER_ENTITIES,
-} from '../../../constants/DataContract.constants';
+import { SUPPORTED_ROW_FILTER_ENTITIES } from '../../../constants/DataContract.constants';
 import { EntityType } from '../../../enums/entity.enum';
 import {
   ContractSecurity,
@@ -242,17 +240,20 @@ const ContractPolicyCard = ({
 
   return (
     <ExpandableCard
+      bodyClassName="tw:px-0 tw:py-5"
       cardProps={{
         className: classNames(
-          'contract-consumer-security-card tw:[&_.expandable-card-body]:px-0 tw:[&_.expandable-card-body]:py-5 expandable-card',
+          'contract-consumer-security-card expandable-card',
           {
-            'expanded-active-card tw:[&_.expandable-card-header]:hidden':
-              isEditing,
+            'expanded-active-card': isEditing,
           }
         ),
         title: isEditing ? null : (
           <div className="security-form-item-title-container tw:flex tw:w-full tw:items-center tw:justify-between tw:gap-3 tw:*:first:min-w-0 tw:*:first:flex-1 tw:*:first:overflow-hidden">
-            <Typography className="consumer-form-item-title tw:text-md tw:leading-8 tw:font-semibold">
+            <Typography
+              className="consumer-form-item-title tw:leading-8"
+              size="text-md"
+              weight="semibold">
               {accessPolicy || t('label.untitled')}
             </Typography>
             <Box align="center" gap={3}>
@@ -277,7 +278,8 @@ const ContractPolicyCard = ({
         ),
       }}
       dataTestId={`contract-policy-card-${policyIndex}`}
-      defaultExpanded={isEditing}>
+      defaultExpanded={isEditing}
+      hideHeader={isEditing}>
       {isEditing ? (
         <div className="security-form-item-content">
           <div className="contract-consumer-security-card-row tw:px-5 tw:pt-5 tw:flex tw:flex-col tw:gap-4">
@@ -305,7 +307,10 @@ const ContractPolicyCard = ({
             <>
               <Divider className="tw:my-6" />
               <div className="tw:flex tw:items-center tw:justify-between tw:pr-5">
-                <Typography className="row-filter-title tw:block tw:px-5 tw:pb-3 tw:text-sm tw:font-medium">
+                <Typography
+                  className="row-filter-title tw:block tw:px-5 tw:pb-3"
+                  size="text-sm"
+                  weight="medium">
                   {t('label.row-filter-plural')}
                 </Typography>
                 <Button
@@ -407,63 +412,66 @@ export const ContractSecurityFormTab: React.FC<{
       <HookForm
         className="contract-security-form tw:flex tw:flex-col tw:gap-5"
         form={form}>
-        <div
-          className={classNames(
-            'contract-form-content-container tw:flex tw:flex-col tw:gap-6',
-            CONTRACT_FORM_PANEL_CLASS
-          )}>
-          {getField({
-            id: 'dataClassification',
-            label: t('label.data-classification'),
-            name: 'dataClassification',
-            placeholder: t('label.please-enter-entity-name', {
-              entity: t('label.data-classification'),
-            }),
-            props: { 'data-testid': 'data-classification-input' },
-            type: FieldTypes.TEXT,
-          })}
-        </div>
+        <Card className="contract-form-content-container">
+          <Card.Content className="tw:flex tw:flex-col tw:gap-6">
+            {getField({
+              id: 'dataClassification',
+              label: t('label.data-classification'),
+              name: 'dataClassification',
+              placeholder: t('label.please-enter-entity-name', {
+                entity: t('label.data-classification'),
+              }),
+              props: { 'data-testid': 'data-classification-input' },
+              type: FieldTypes.TEXT,
+            })}
+          </Card.Content>
+        </Card>
 
-        <div
-          className={classNames(
-            'contract-form-content-container tw:flex tw:flex-col tw:gap-6',
-            CONTRACT_FORM_PANEL_CLASS
-          )}>
-          <div className="tw:flex tw:items-center tw:justify-between">
-            <div className="consumer-title-container">
-              <Typography className="consumer-title tw:text-md tw:font-medium tw:text-primary">
-                {t('label.policy-plural')}
-              </Typography>
-              <Typography
-                as="p"
-                className="consumer-description tw:mb-0 tw:text-sm tw:text-tertiary">
-                {t('message.contract-security-consume-description')}
-              </Typography>
+        <Card className="contract-form-content-container">
+          <Card.Content className="tw:flex tw:flex-col tw:gap-6">
+            <div className="tw:flex tw:items-center tw:justify-between">
+              <div className="consumer-title-container">
+                <Typography
+                  className="consumer-title"
+                  size="text-md"
+                  weight="medium">
+                  {t('label.policy-plural')}
+                </Typography>
+                <Typography
+                  as="p"
+                  className="consumer-description tw:mb-0"
+                  color="secondary"
+                  size="text-sm">
+                  {t('message.contract-security-consume-description')}
+                </Typography>
+              </div>
+
+              <Button
+                color="link-color"
+                data-testid="add-policy-button"
+                iconLeading={PlusIcon}
+                isDisabled={!isNull(editingKey)}
+                onPress={handleAddPolicy}>
+                {t('label.add-entity', { entity: t('label.policy') })}
+              </Button>
             </div>
 
-            <Button
-              color="link-color"
-              data-testid="add-policy-button"
-              iconLeading={PlusIcon}
-              isDisabled={!isNull(editingKey)}
-              onPress={handleAddPolicy}>
-              {t('label.add-entity', { entity: t('label.policy') })}
-            </Button>
-          </div>
-
-          {policyFields.map((policy, policyIndex) => (
-            <ContractPolicyCard
-              columnItems={columnItems}
-              control={form.control}
-              hasRowFilters={SUPPORTED_ROW_FILTER_ENTITIES.includes(entityType)}
-              isEditing={editingKey === policyIndex}
-              key={policy.id}
-              policyIndex={policyIndex}
-              onDelete={handleDeletePolicy}
-              onEdit={setEditingKey}
-            />
-          ))}
-        </div>
+            {policyFields.map((policy, policyIndex) => (
+              <ContractPolicyCard
+                columnItems={columnItems}
+                control={form.control}
+                hasRowFilters={SUPPORTED_ROW_FILTER_ENTITIES.includes(
+                  entityType
+                )}
+                isEditing={editingKey === policyIndex}
+                key={policy.id}
+                policyIndex={policyIndex}
+                onDelete={handleDeletePolicy}
+                onEdit={setEditingKey}
+              />
+            ))}
+          </Card.Content>
+        </Card>
       </HookForm>
     </ContractFormStep>
   );
