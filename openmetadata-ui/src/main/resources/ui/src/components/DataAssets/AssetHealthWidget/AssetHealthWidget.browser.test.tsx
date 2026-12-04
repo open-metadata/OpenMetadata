@@ -60,7 +60,12 @@ const serveHealth = () => {
       '/api/v1/dataQuality/testSuites/executionSummary',
       ({ request }) => {
         const url = new URL(request.url);
-        summaries.push(url);
+        // The widget only asks for a named test suite. The columns table
+        // (SchemaTable) also fetches a summary on mount, without one, and
+        // whether it lands before an assertion is timing.
+        if (url.searchParams.has('testSuiteId')) {
+          summaries.push(url);
+        }
 
         return HttpResponse.json(
           url.searchParams.get('testSuiteId') === TEST_SUITE_ID
