@@ -24,17 +24,24 @@ import {
   TagLabel,
   TagSource,
 } from '../../../generated/type/tagLabel';
+import {
+  Severities,
+  TestCaseResolutionStatus,
+  TestCaseResolutionStatusTypes,
+} from '../../../generated/tests/testCaseResolutionStatus';
 import type { HoverCardLiveFact, HoverCardView } from './hoverCard.types';
 import {
   applyHoverCardFacts,
   getColumnHoverCardView,
   getDeletedStatus,
+  getIncidentStripFact,
   getHoverCardFamily,
   getHoverCardViewFromFqn,
   getMinimalHoverCardView,
   getTableHoverCardView,
   getTableProfileFact,
   getTestSummaryFact,
+  getTierPills,
   splitTagsBySource,
 } from './hoverCard.utils';
 
@@ -107,6 +114,117 @@ describe('splitTagsBySource', () => {
       'PII.Sensitive',
     ]);
     expect(glossary.map((item) => item.tagFQN)).toEqual(['Business.Customer']);
+  });
+});
+
+describe('tier', () => {
+  const tags = [
+    tag('Tier.Tier1', TagSource.Classification),
+    tag('PII.Sensitive', TagSource.Classification),
+  ];
+
+  it('keeps the tier out of the classification tags', () => {
+    const { classification, tier } = splitTagsBySource(tags);
+
+    expect(classification.map((item) => item.tagFQN)).toEqual([
+      'PII.Sensitive',
+    ]);
+    expect(tier?.tagFQN).toBe('Tier.Tier1');
+  });
+
+  it('shows the tier as a pill, and no pill without one', () => {
+    expect(getTierPills(tags, t)).toEqual([
+      { id: 'tier', label: 'label.tier', value: 'Tier1' },
+    ]);
+    expect(getTierPills([tag('PII.Sensitive', TagSource.Classification)], t)).toEqual(
+      []
+    );
+    expect(getTierPills(undefined, t)).toEqual([]);
+  });
+
+  it('puts the tier pill on the table card and the tier outside its Tags row', () => {
+    const view = getTableHoverCardView(
+      { ...TABLE, tags: [...(TABLE.tags ?? []), tag('Tier.Tier2', TagSource.Classification)] },
+      TABLE_FQN,
+      t,
+      EntityType.TABLE
+    );
+    const tagsRow = view.rows.find((row) => row.id === 'tags');
+
+    expect(view.pills[0]).toEqual({ id: 'tier', label: 'label.tier', value: 'Tier2' });
+    expect(tagsRow?.kind === 'tags' && tagsRow.tags.map((item) => item.tagFQN)).toEqual([
+      'PII.Sensitive',
+    ]);
+  });
+});
+
+describe('getIncidentStripFact', () => {
+  const incident = (
+    status: TestCaseResolutionStatusTypes,
+    severity?: Severities,
+    timestamp = 1,
+    assignee?: string
+  ): TestCaseResolutionStatus => ({
+    stateId: `${status}-${severity}-${timestamp}`,
+    testCaseResolutionStatusType: status,
+    severity,
+    timestamp,
+    testCaseResolutionStatusDetails: assignee
+      ? { assignee: { id: assignee, type: 'user', name: assignee, displayName: assignee } }
+      : undefined,
+  });
+
+  it('shows the most severe open incident, ignoring resolved ones', () => {
+    expect(
+      getIncidentStripFact(
+        [
+          incident(TestCaseResolutionStatusTypes.New, Severities.Severity5),
+          incident(TestCaseResolutionStatusTypes.Resolved, Severities.Severity1),
+          incident(
+            TestCaseResolutionStatusTypes.Assigned,
+            Severities.Severity3,
+            1,
+            'Aaron Johnson'
+          ),
+        ],
+        t
+      ).strip
+    ).toEqual({
+      tone: 'error',
+      label:
+        'label.incident · label.assigned · label.severity 3 · Aaron Johnson',
+    });
+  });
+
+  it('breaks a severity tie by the most recent', () => {
+    expect(
+      getIncidentStripFact(
+        [
+          incident(TestCaseResolutionStatusTypes.New, Severities.Severity2, 1),
+          incident(TestCaseResolutionStatusTypes.ACK, Severities.Severity2, 9),
+        ],
+        t
+      ).strip?.label
+    ).toBe('label.incident · label.acknowledged · label.severity 2');
+  });
+
+  it('ranks an incident without a severity last and leaves out what it lacks', () => {
+    expect(
+      getIncidentStripFact(
+        [incident(TestCaseResolutionStatusTypes.New)],
+        t
+      ).strip?.label
+    ).toBe('label.incident · label.new');
+  });
+
+  it('shows no strip when every incident is resolved', () => {
+    expect(
+      getIncidentStripFact(
+        [incident(TestCaseResolutionStatusTypes.Resolved, Severities.Severity1)],
+        t
+      ).strip
+    ).toBeUndefined();
+    expect(getIncidentStripFact([], t).strip).toBeUndefined();
   });
 });
 
@@ -358,6 +476,22 @@ describe('applyHoverCardFacts', () => {
     expect(applyHoverCardFacts(base, [profileFact], [undefined], t)).toEqual(
       base
     );
+  });
+
+  it('adds the strip of a loaded fact', () => {
+    const view = applyHoverCardFacts(
+      base,
+      [testsFact],
+      [
+        {
+          state: 'success',
+          result: { strip: { tone: 'error', label: 'Incident · New' } },
+        },
+      ],
+      t
+    );
+
+    expect(view.strip).toEqual({ tone: 'error', label: 'Incident · New' });
   });
 
   it('keeps the deleted status over a fact status', () => {

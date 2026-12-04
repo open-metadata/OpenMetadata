@@ -151,6 +151,11 @@ export const EntityHoverCardBody = ({
           )}
           <ContextCard.Pills pills={view.pills} />
           <ContextCard.Rows rows={view.rows.map(toContextRow)} />
+          {view.strip && (
+            <ContextCard.Strip tone={view.strip.tone}>
+              {view.strip.label}
+            </ContextCard.Strip>
+          )}
         </>
       )}
     </>

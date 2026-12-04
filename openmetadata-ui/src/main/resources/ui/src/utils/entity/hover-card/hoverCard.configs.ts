@@ -17,14 +17,19 @@ import {
   getColumnByFQN,
   getLatestTableProfileByFqn,
 } from '../../../rest/tableAPI';
+import { getListTestCaseIncidentStatusFromSearch } from '../../../rest/incidentManagerAPI';
 import { getTestCaseExecutionSummary } from '../../../rest/testAPI';
 import type { HoverCardConfig } from './hoverCard.types';
 import {
   getColumnHoverCardView,
+  getIncidentStripFact,
   getTableHoverCardView,
   getTableProfileFact,
   getTestSummaryFact,
 } from './hoverCard.utils';
+
+// Enough to find the most severe open incident on a table's test cases.
+const INCIDENT_LOOKUP_LIMIT = 50;
 
 export const TABLE_HOVER_CARD_CONFIG: HoverCardConfig<Table> = {
   family: 'data',
@@ -45,6 +50,20 @@ export const TABLE_HOVER_CARD_CONFIG: HoverCardConfig<Table> = {
           ? getTestCaseExecutionSummary(table.testSuite.id).then((summary) =>
               getTestSummaryFact(summary, t)
             )
+          : null,
+    },
+    {
+      // The latest status of each test case's incident; the strip shows the
+      // most severe one still open. Only a table with tests can have one.
+      id: 'incidents',
+      pills: () => [],
+      load: (table, fqn, t) =>
+        table.testSuite?.id
+          ? getListTestCaseIncidentStatusFromSearch({
+              latest: true,
+              originEntityFQN: fqn,
+              limit: INCIDENT_LOOKUP_LIMIT,
+            }).then((response) => getIncidentStripFact(response.data, t))
           : null,
     },
     {

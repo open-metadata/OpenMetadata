@@ -43,6 +43,11 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
 - The card applies the slot limits itself (4 pills, 2 rows, 2 chips then `+N`), so list rows in
   priority order and let the card cut.
 
+- **Tier** is stored as a `Tier.*` classification tag; the card shows it as a "Tier" pill and
+  leaves it out of the Tags row, so it never takes a chip slot.
+- A live fact can return a `strip` (`{ tone, label }`); the card shows it below the card on a tinted
+  frame. The Table config uses it for the most severe open incident on the table's test cases.
+
 A type with no config still gets the **minimal card**: name, type and path, then the description,
 owners and tags the entity carries. It is never blank.
 

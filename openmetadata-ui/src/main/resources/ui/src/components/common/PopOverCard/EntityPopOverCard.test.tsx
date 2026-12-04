@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { ContextCard } from '@openmetadata/ui-core-components';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   act,
@@ -37,6 +38,7 @@ import {
   getGlossariesByName,
   getGlossaryTermByFQN,
 } from '../../../rest/glossaryAPI';
+import { getListTestCaseIncidentStatusFromSearch } from '../../../rest/incidentManagerAPI';
 import { getIngestionPipelineByFqn } from '../../../rest/ingestionPipelineAPI';
 import { getKPIByName } from '../../../rest/KpiAPI';
 import { getTypeByFQN } from '../../../rest/metadataTypeAPI';
@@ -207,6 +209,12 @@ jest.mock('../../../rest/serviceAPI', () => ({
   getServiceByFQN: jest.fn().mockImplementation(() => Promise.resolve({})),
 }));
 
+jest.mock('../../../rest/incidentManagerAPI', () => ({
+  getListTestCaseIncidentStatusFromSearch: jest
+    .fn()
+    .mockImplementation(() => Promise.resolve({ data: [] })),
+}));
+
 jest.mock('../../../rest/testAPI', () => ({
   getTestCaseByFqn: jest.fn().mockImplementation(() => Promise.resolve({})),
   getTestSuiteByName: jest.fn().mockImplementation(() => Promise.resolve({})),
@@ -352,9 +360,7 @@ describe('Test EntityPopoverCard component', () => {
     expect(
       await screen.findByText('message.hover-card-entity-unavailable')
     ).toBeInTheDocument();
-    expect(screen.getByTestId('context-card-title')).toHaveTextContent(
-      'Tag_1'
-    );
+    expect(screen.getByTestId('context-card-title')).toHaveTextContent('Tag_1');
     expect(screen.queryByTestId('context-card-no-access')).toBeNull();
   });
 
@@ -493,6 +499,47 @@ describe('Test EntityPopoverCard component', () => {
       ).toEqual(
         expect.arrayContaining([expect.stringContaining('label.row-plural')])
       );
+    });
+
+    it('shows the most severe open incident in a strip below the card', async () => {
+      (getTableDetailsByFQN as jest.Mock).mockResolvedValueOnce(TABLE);
+      (
+        getListTestCaseIncidentStatusFromSearch as jest.Mock
+      ).mockResolvedValueOnce({
+        data: [
+          {
+            testCaseResolutionStatusType: 'Assigned',
+            severity: 'Severity3',
+            timestamp: 1,
+            testCaseResolutionStatusDetails: {
+              assignee: {
+                id: 'u1',
+                type: 'user',
+                name: 'aaron',
+                displayName: 'Aaron',
+              },
+            },
+          },
+        ],
+      });
+
+      // The strip renders into the card's frame, so it needs the card root.
+      render(
+        <ContextCard family="data">
+          <PopoverContent entityFQN={TABLE_FQN} entityType={EntityType.TABLE} />
+        </ContextCard>
+      );
+
+      // getEntityName is mocked in this file, so the assignee's name is
+      // covered by hoverCard.utils.test.ts instead.
+      expect(await screen.findByTestId('context-card-strip')).toHaveTextContent(
+        'label.incident · label.assigned · label.severity 3'
+      );
+      expect(getListTestCaseIncidentStatusFromSearch).toHaveBeenCalledWith({
+        latest: true,
+        originEntityFQN: TABLE_FQN,
+        limit: 50,
+      });
     });
 
     it('shows -- for a live fact that fails, never 0', async () => {

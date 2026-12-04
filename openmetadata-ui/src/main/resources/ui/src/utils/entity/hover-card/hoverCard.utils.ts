@@ -19,12 +19,20 @@ import { startCase } from 'lodash';
 import type { Column, Table } from '../../../generated/entity/data/table';
 import { Constraint } from '../../../generated/entity/data/table';
 import type { EntityReference } from '../../../generated/entity/type';
+import {
+  Severities,
+  TestCaseResolutionStatus,
+  TestCaseResolutionStatusTypes,
+} from '../../../generated/tests/testCaseResolutionStatus';
 import type { TestSummary } from '../../../generated/tests/testSuite';
 import type { TagLabel } from '../../../generated/type/tagLabel';
 import { TagSource } from '../../../generated/type/tagLabel';
 import { getShortRelativeTime } from '../../date-time/DateTimeUtils';
 import { EntityTypeName } from '../../EntityNameUtils';
 import Fqn from '../../Fqn';
+import { getEntityName } from '../../EntityNameUtils';
+import { getSeverityLabel } from '../../../components/DataQuality/IncidentManager/Severity/Severity.utils';
+import { isTierTag } from '../../TablePureUtils';
 import {
   DEFAULT_HOVER_CARD_FAMILY,
   HOVER_CARD_FAMILY_BY_TYPE,
@@ -35,6 +43,7 @@ import type {
   HoverCardLiveFact,
   HoverCardRow,
   HoverCardStatus,
+  HoverCardStrip,
   HoverCardView,
 } from './hoverCard.types';
 
@@ -86,10 +95,36 @@ export const getHoverCardViewFromFqn = (
   };
 };
 
+/**
+ * Classification tags, glossary terms and the tier, apart. The tier is stored
+ * as a `Tier.*` classification tag, but the card shows it as its own pill, so
+ * it never takes a chip slot in the Tags row.
+ */
 export const splitTagsBySource = (tags: TagLabel[] = []) => ({
-  classification: tags.filter((tag) => tag.source !== TagSource.Glossary),
+  classification: tags.filter(
+    (tag) => tag.source !== TagSource.Glossary && !isTierTag(tag.tagFQN)
+  ),
   glossary: tags.filter((tag) => tag.source === TagSource.Glossary),
+  tier: tags.find((tag) => isTierTag(tag.tagFQN)),
 });
+
+/** "Tier: Tier1" as the first pill; no pill when the entity has no tier. */
+export const getTierPills = (
+  tags: TagLabel[] | undefined,
+  t: TFunction
+): ContextCardPill[] => {
+  const { tier } = splitTagsBySource(tags);
+
+  return tier
+    ? [
+        {
+          id: 'tier',
+          label: t('label.tier'),
+          value: tier.displayName || tier.name || tier.tagFQN,
+        },
+      ]
+    : [];
+};
 
 /** A soft-deleted entity shows "Deleted" with when it happened, over any other status. */
 export const getDeletedStatus = (
@@ -100,7 +135,8 @@ export const getDeletedStatus = (
 const getBaseView = (
   entity: HoverCardEntityFields,
   entityType: string,
-  fqn: string
+  fqn: string,
+  t: TFunction
 ): HoverCardView => ({
   ...getHoverCardViewFromFqn(entityType, fqn),
   title:
@@ -109,6 +145,7 @@ const getBaseView = (
     getHoverCardViewFromFqn(entityType, fqn).title,
   status: getDeletedStatus(entity),
   description: entity.description,
+  pills: getTierPills(entity.tags, t),
 });
 
 const getOwnerRow = (
@@ -155,7 +192,7 @@ export const getMinimalHoverCardView = (
   fqn: string,
   t: TFunction
 ): HoverCardView => ({
-  ...getBaseView(entity, entityType, fqn),
+  ...getBaseView(entity, entityType, fqn, t),
   rows: [getOwnerRow(entity, t, false), ...getTagRows(entity, t)],
 });
 
@@ -165,7 +202,7 @@ export const getTableHoverCardView = (
   t: TFunction,
   entityType: string
 ): HoverCardView => ({
-  ...getBaseView(table, entityType, fqn),
+  ...getBaseView(table, entityType, fqn, t),
   rows: [
     getOwnerRow(table, t, true),
     ...getTagRows(table, t),
@@ -232,9 +269,12 @@ export const getColumnHoverCardView = (
   t: TFunction,
   entityType: string
 ): HoverCardView => ({
-  ...getBaseView(column, entityType, fqn),
+  ...getBaseView(column, entityType, fqn, t),
   badges: getColumnBadges(column, t),
-  pills: getColumnProfilePills(column, t),
+  pills: [
+    ...getTierPills(column.tags, t),
+    ...getColumnProfilePills(column, t),
+  ],
   rows: getTagRows(column, t),
 });
 
@@ -290,6 +330,60 @@ export const getTestSummaryFact = (
   return { status };
 };
 
+const INCIDENT_STATUS_LABEL_KEY: Partial<
+  Record<TestCaseResolutionStatusTypes, string>
+> = {
+  [TestCaseResolutionStatusTypes.New]: 'label.new',
+  [TestCaseResolutionStatusTypes.ACK]: 'label.acknowledged',
+  [TestCaseResolutionStatusTypes.Assigned]: 'label.assigned',
+};
+
+// Severity1 is the most severe; an incident without one sorts last.
+const severityRank = (severity?: Severities) =>
+  severity ? Number(severity.replace(/\D/g, '')) : Number.MAX_SAFE_INTEGER;
+
+/**
+ * The strip below the card: the most severe open incident (then the most
+ * recent), e.g. "Incident · Assigned · Severity 3 · Aaron Johnson". No strip
+ * when every incident is resolved.
+ */
+export const getIncidentStripFact = (
+  incidents: TestCaseResolutionStatus[],
+  t: TFunction
+): HoverCardFactResult => {
+  const [incident] = incidents
+    .filter(
+      (item) =>
+        item.testCaseResolutionStatusType !==
+        TestCaseResolutionStatusTypes.Resolved
+    )
+    .sort(
+      (a, b) =>
+        severityRank(a.severity) - severityRank(b.severity) ||
+        (b.timestamp ?? 0) - (a.timestamp ?? 0)
+    );
+  let strip: HoverCardStrip | undefined;
+
+  if (incident) {
+    const statusKey =
+      INCIDENT_STATUS_LABEL_KEY[incident.testCaseResolutionStatusType];
+    const assignee = incident.testCaseResolutionStatusDetails?.assignee;
+    strip = {
+      tone: 'error',
+      label: [
+        t('label.incident'),
+        statusKey ? t(statusKey) : undefined,
+        incident.severity ? getSeverityLabel(incident.severity, t) : undefined,
+        assignee ? getEntityName(assignee) : undefined,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    };
+  }
+
+  return { strip };
+};
+
 /**
  * Merges the live facts into the card: a loading fact shows its pills as
  * skeletons, a failed one as "--" with the reason, a loaded one as its result.
@@ -305,10 +399,12 @@ export const applyHoverCardFacts = (
     const state = states[index];
     let pills: ContextCardPill[] = [];
     let status = current.status;
+    let strip = current.strip;
 
     if (state?.state === 'success') {
       pills = state.result.pills ?? [];
       status = current.status ?? state.result.status;
+      strip = current.strip ?? state.result.strip;
     } else if (state?.state === 'error') {
       pills = fact
         .pills(t)
@@ -317,5 +413,5 @@ export const applyHoverCardFacts = (
       pills = fact.pills(t).map((pill) => ({ ...pill, isLoading: true }));
     }
 
-    return { ...current, status, pills: [...current.pills, ...pills] };
+    return { ...current, status, strip, pills: [...current.pills, ...pills] };
   }, view);

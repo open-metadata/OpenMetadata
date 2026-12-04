@@ -26,6 +26,12 @@ export interface HoverCardStatus {
   time?: number;
 }
 
+/** A one-line notice below the card, such as the most severe open incident. */
+export interface HoverCardStrip {
+  tone: ContextCardTone;
+  label: string;
+}
+
 export interface HoverCardBadge {
   id: string;
   label: string;
@@ -70,12 +76,14 @@ export interface HoverCardView {
   badges?: HoverCardBadge[];
   pills: ContextCardPill[];
   rows: HoverCardRow[];
+  strip?: HoverCardStrip;
 }
 
 /** What a live fact adds to the card once its request succeeds. */
 export interface HoverCardFactResult {
   status?: HoverCardStatus;
   pills?: ContextCardPill[];
+  strip?: HoverCardStrip;
 }
 
 /**

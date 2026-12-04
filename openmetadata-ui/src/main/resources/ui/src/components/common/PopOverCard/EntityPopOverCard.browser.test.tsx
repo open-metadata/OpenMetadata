@@ -53,6 +53,7 @@ const TABLE = {
 };
 
 interface Requests {
+  incidentTables: string[];
   tableFields: string[];
   summarySuites: string[];
   profiles: number;
@@ -64,13 +65,16 @@ const serveTable = ({
   tableStatus = 200,
   profileStatus = 200,
   failed = 2,
+  incidents = [],
 }: {
   table?: typeof TABLE & { deleted?: boolean; updatedAt?: number };
   tableStatus?: number;
   profileStatus?: number;
   failed?: number;
+  incidents?: Array<Record<string, unknown>>;
 } = {}): Requests => {
   const requests: Requests = {
+    incidentTables: [],
     tableFields: [],
     summarySuites: [],
     profiles: 0,
@@ -100,6 +104,19 @@ const serveTable = ({
           })
         : HttpResponse.json({ message: 'failed' }, { status: profileStatus });
     }),
+    http.get(
+      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/search/list',
+      ({ request }) => {
+        requests.incidentTables.push(
+          new URL(request.url).searchParams.get('originEntityFQN') ?? ''
+        );
+
+        return HttpResponse.json({
+          data: incidents,
+          paging: { total: incidents.length },
+        });
+      }
+    ),
     http.get(
       '/api/v1/dataQuality/testSuites/executionSummary',
       ({ request }) => {
@@ -220,6 +237,72 @@ describe('EntityPopOverCard', () => {
     await expect
       .poll(currentUrl)
       .toContain('/table/sample_data.ecommerce_db.shopify.dim_address');
+  });
+
+  test('shows the tier as a pill, not a tag, and an open incident in a strip below the card', async () => {
+    const requests = serveTable({
+      table: {
+        ...TABLE,
+        tags: [
+          ...TABLE.tags,
+          {
+            tagFQN: 'Tier.Tier1',
+            name: 'Tier1',
+            source: 'Classification',
+            labelType: 'Manual',
+            state: 'Confirmed',
+          },
+        ],
+      },
+      incidents: [
+        {
+          stateId: '6a1f0c2e-4b0e-4c55-9a51-1f0a8c2f0010',
+          testCaseResolutionStatusType: 'Resolved',
+          severity: 'Severity1',
+          timestamp: 2,
+        },
+        {
+          stateId: '6a1f0c2e-4b0e-4c55-9a51-1f0a8c2f0011',
+          testCaseResolutionStatusType: 'Assigned',
+          severity: 'Severity3',
+          timestamp: 1,
+          testCaseResolutionStatusDetails: {
+            assignee: {
+              id: '6a1f0c2e-4b0e-4c55-9a51-1f0a8c2f0002',
+              type: 'user',
+              name: 'aaron',
+              displayName: 'Aaron Johnson',
+            },
+          },
+        },
+      ],
+    });
+    renderCard(EntityType.TABLE, TABLE_FQN);
+    await openByHover(TABLE_FQN);
+
+    await expect
+      .element(page.getByTestId('context-card-pills'))
+      .toHaveTextContent('Tier:Tier1');
+    await expect
+      .element(page.getByTestId('context-card-row-tags'))
+      .not.toHaveTextContent('Tier');
+    await expect
+      .element(page.getByTestId('context-card-strip'))
+      .toHaveTextContent('Incident · Assigned · Severity 3 · Aaron Johnson');
+
+    const frame = page.getByTestId('context-card-frame').element();
+
+    // The strip sits on the tinted frame below the card, not inside it.
+    expect(
+      page
+        .getByTestId('context-card')
+        .element()
+        .contains(page.getByTestId('context-card-strip').element())
+    ).toBe(false);
+    expect(getComputedStyle(frame).backgroundColor).not.toBe(
+      'rgba(0, 0, 0, 0)'
+    );
+    expect(requests.incidentTables).toEqual([TABLE_FQN]);
   });
 
   test('a live fact that fails shows --, never 0, and the rest of the card stays', async () => {

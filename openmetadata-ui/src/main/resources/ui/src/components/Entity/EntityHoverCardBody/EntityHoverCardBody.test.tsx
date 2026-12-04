@@ -99,6 +99,28 @@ describe('EntityHoverCardBody', () => {
     expect(tags).not.toHaveTextContent('Business.Customer');
   });
 
+  it('shows the strip below the card', () => {
+    renderBody({
+      view: {
+        ...VIEW,
+        strip: { tone: 'error', label: 'Incident · Assigned · Severity 3' },
+      },
+    });
+
+    expect(screen.getByTestId('context-card-strip')).toHaveTextContent(
+      'Incident · Assigned · Severity 3'
+    );
+  });
+
+  it('shows no strip for a forbidden entity', () => {
+    renderBody({
+      isForbidden: true,
+      view: { ...VIEW, strip: { tone: 'error', label: 'Incident' } },
+    });
+
+    expect(screen.queryByTestId('context-card-strip')).toBeNull();
+  });
+
   it('shows the extra info beside the type visuals', () => {
     renderBody({
       view: { ...VIEW, badges: [] },

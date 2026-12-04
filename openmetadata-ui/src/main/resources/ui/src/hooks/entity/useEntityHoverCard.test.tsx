@@ -28,6 +28,12 @@ jest.mock('../../rest/tableAPI', () => ({
   getColumnByFQN: jest.fn(),
 }));
 
+jest.mock('../../rest/incidentManagerAPI', () => ({
+  getListTestCaseIncidentStatusFromSearch: jest
+    .fn()
+    .mockResolvedValue({ data: [] }),
+}));
+
 jest.mock('../../rest/testAPI', () => ({
   getTestCaseExecutionSummary: jest.fn(),
 }));
@@ -94,7 +100,7 @@ describe('useEntityHoverCard', () => {
       ])
     ).toEqual(expect.objectContaining({ staleTime: 300_000, gcTime: 600_000 }));
 
-    for (const factId of ['tests', 'profile']) {
+    for (const factId of ['tests', 'incidents', 'profile']) {
       expect(
         cachedOptions([
           'entity-hover-card',
