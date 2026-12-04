@@ -45,12 +45,15 @@ def test_data_diff_modules_are_registered() -> None:
     from smartmetadata_ingestion.datadiff import datadiff_binding
 
     load_builtin_sources()
+    # Exactly the seven pin data_diff service specs; mysql/postgres have
+    # no data_diff spec upstream and are unbound.
     stems = (
+        "azuresql",
+        "clickzetta",
         "databricks",
         "mssql",
-        "mysql",
-        "postgres",
         "snowflake",
+        "trino",
         "unitycatalog",
     )
     for stem in stems:
@@ -66,6 +69,8 @@ def test_data_diff_modules_are_registered() -> None:
     assert datadiff_binding("kafka") is None
     assert datadiff_binding("redshift") is None
     assert datadiff_binding("static") is None
+    assert datadiff_binding("mysql") is None
+    assert datadiff_binding("postgres") is None
 
 
 def test_profiler_quality_modules_are_registered() -> None:

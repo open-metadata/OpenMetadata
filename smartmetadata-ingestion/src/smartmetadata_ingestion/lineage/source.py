@@ -278,10 +278,22 @@ class LineageSource:
             yield from self._produce_query_channel(resolver, processor)
         if config.process_cross_database_lineage:
             self._produce_cross_database_channel()
+        yield from self._produce_extra_channels(client, resolver, processor)
         yield from self._flush_temp_graph()
         if self._resolver is not None:
             self._summary.binding_counts = self._resolver.binding_counts
         self._summary.log()
+
+    def _produce_extra_channels(
+        self, client: RestClient, resolver: LineageBindingResolver, processor: QueryLineageProcessor
+    ) -> Iterable[WorkflowRecord]:
+        """Engine-specific lineage channels beyond the four shared ones.
+
+        No-op by default; an engine overrides it to append its own
+        producers (e.g. Snowflake semantic view lineage) after the
+        shared channels, before the temp graph flushes.
+        """
+        yield from ()
 
     def _require_client(self) -> RestClient:
         if self._client is None:

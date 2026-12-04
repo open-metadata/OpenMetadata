@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from smartmetadata_ingestion.connectors.constraints import ConstraintRow, nullable_flag
+from smartmetadata_ingestion.connectors.mssql_synonyms import SynonymRow
 from smartmetadata_ingestion.connectors.procedures import ProcedureRow
 from smartmetadata_ingestion.connectors.profile_sql import (
     MSSQL_TABLE_STATS_SQL,
@@ -132,6 +133,8 @@ class CatalogReader(Protocol):
 
     def list_columns(self, database: str, schema: str, table: str) -> Sequence[ColumnRow]: ...
 
+    def list_synonyms(self, database: str) -> Sequence[SynonymRow]: ...
+
 
 class ProfileReader(Protocol):
     def profile_table(
@@ -160,6 +163,7 @@ class SequenceCatalogReader:
         columns: Sequence[ColumnRow] = (),
         procedures: Sequence[ProcedureRow] = (),
         constraints: Sequence[ConstraintRow] = (),
+        synonyms: Sequence[SynonymRow] = (),
     ) -> None:
         self._databases = list(databases)
         self._schemas = list(schemas)
@@ -167,6 +171,7 @@ class SequenceCatalogReader:
         self._columns = list(columns)
         self._procedures = list(procedures)
         self._constraints = list(constraints)
+        self._synonyms = list(synonyms)
 
     def list_databases(self) -> Sequence[DatabaseRow]:
         return self._databases
@@ -202,6 +207,13 @@ class SequenceCatalogReader:
             row
             for row in self._constraints
             if row.database_name == database and row.schema_name == schema
+        ]
+
+    def list_synonyms(self, database: str) -> Sequence[SynonymRow]:
+        return [
+            row
+            for row in self._synonyms
+            if not row.database_name or row.database_name == database
         ]
 
 
@@ -503,6 +515,26 @@ class CursorCatalogReader:
                 referred_schema=row[6],
                 referred_table=row[7],
                 referred_column=row[8],
+            )
+            for row in rows
+        ]
+
+    def list_synonyms(self, database: str) -> Sequence[SynonymRow]:
+        # The database name is an identifier, not a value: it is
+        # interpolated, with `]` escaped, like the official query.
+        escaped_database = database.replace("]", "]]")
+        rows = self._fetch(
+            "SELECT sch.name, syn.name, syn.base_object_name "
+            f"FROM [{escaped_database}].sys.synonyms syn "
+            f"JOIN [{escaped_database}].sys.schemas sch "
+            "ON syn.schema_id = sch.schema_id"
+        )
+        return [
+            SynonymRow(
+                synonym_schema=row[0],
+                synonym_name=row[1],
+                base_object_name=row[2],
+                database_name=database,
             )
             for row in rows
         ]

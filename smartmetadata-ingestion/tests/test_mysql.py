@@ -555,7 +555,6 @@ from smartmetadata_ingestion.connectors.mysql_common import (
 from smartmetadata_ingestion.connectors.mysql_profiler import MysqlProfilerInterface, MysqlSampler
 from smartmetadata_ingestion.connectors.mysql_quality import MysqlTestSuiteInterface
 from smartmetadata_ingestion.connectors.mysql_usage import MysqlUsageSource
-from smartmetadata_ingestion.connectors.mysql_data_diff import MysqlDataDiff, MysqlTableParameter
 from smartmetadata_ingestion.records import ProfileRecord, TableQueryRecord
 
 
@@ -573,7 +572,7 @@ def test_mysql_common_connection_test_requires_fields() -> None:
     assert "CheckHostPort" in steps
 
 
-def test_mysql_profiler_sampler_quality_usage_data_diff(tmp_path) -> None:
+def test_mysql_profiler_sampler_quality_usage(tmp_path) -> None:
     # ProfileReader signature from mariadb: profile_table(schema, table) without database
     reader = MySequenceProfileReader(
         stats=[MyProfileStatRow(None, row_count=5), MyProfileStatRow("id", null_count=0, distinct_count=5)],
@@ -606,10 +605,6 @@ def test_mysql_profiler_sampler_quality_usage_data_diff(tmp_path) -> None:
     assert len(events) == 1
     assert isinstance(events[0], TableQueryRecord)
     assert events[0].query == "SELECT * FROM shop.orders"
-    param = MysqlTableParameter.build(_my_conn(), database="shop", schema="shop", table="orders", key_columns=["id"])
-    assert param["dialect"] == "mysql"
-    diff = MysqlDataDiff(fetch_keys=lambda side: [1] if side["table"] == "orders" else [1, 2])
-    assert diff.compare(param, {**param, "table": "other"})["extraRight"] == 1
 
 
 def test_mysql_source_holds_foreign_keys_back_from_create_requests() -> None:

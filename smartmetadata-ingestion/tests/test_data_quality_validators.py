@@ -13,6 +13,9 @@ from typing import Any
 import pytest
 
 from smartmetadata_ingestion.data_quality.builder import ValidatorBuilder
+from smartmetadata_ingestion.data_quality.location_shapes import (
+    LOCATION_SHAPES_ENV_VAR,
+)
 from smartmetadata_ingestion.data_quality.models import (
     PulledTestCase,
     TableColumnInfo,
@@ -21,10 +24,11 @@ from smartmetadata_ingestion.data_quality.models import (
     TestCaseParameter,
 )
 from smartmetadata_ingestion.data_quality.validators import (
-    KNOWN_NEXT_BATCH,
     VALIDATORS,
+    is_safe_sql_query,
     parse_set_param,
     parse_threshold,
+    render_sql_template,
     row_within,
     widen_bounds,
 )
@@ -51,6 +55,9 @@ def _case(
     column: str | None = "email",
     params: dict[str, str] | None = None,
     name: str = "case",
+    validator_class: str | None = None,
+    definition_sql_expression: str | None = None,
+    declares_threshold_unit: bool = False,
 ) -> PulledTestCase:
     link = f"<#E::table::{TABLE.fqn}"
     if column is not None:
@@ -65,6 +72,9 @@ def _case(
         parameter_values=tuple(
             TestCaseParameter(name=key, value=value) for key, value in (params or {}).items()
         ),
+        validator_class=validator_class,
+        definition_sql_expression=definition_sql_expression,
+        definition_declares_threshold_unit=declares_threshold_unit,
     )
 
 
@@ -91,11 +101,28 @@ def _run(
     params: dict[str, str] | None = None,
     dialect: str = "postgres",
     table: TableContext | None = None,
+    validator_class: str | None = None,
+    definition_sql_expression: str | None = None,
+    declares_threshold_unit: bool = False,
+    fetch_all: Any | None = None,
+    location_shapes: Any | None = None,
 ) -> tuple[TestCaseResultRecord, _FakeExecute]:
     execute = _FakeExecute(answers)
-    builder = ValidatorBuilder(dialect=dialect, execute=execute)
+    builder = ValidatorBuilder(
+        dialect=dialect,
+        execute=execute,
+        fetch_all=fetch_all,
+        location_shapes=location_shapes,
+    )
     validator = builder.build(
-        _case(definition, column=column, params=params),
+        _case(
+            definition,
+            column=column,
+            params=params,
+            validator_class=validator_class,
+            definition_sql_expression=definition_sql_expression,
+            declares_threshold_unit=declares_threshold_unit,
+        ),
         table or _table(),
         timestamp=1000,
     )
@@ -128,6 +155,14 @@ def test_threshold_parsing_and_bounds() -> None:
     pct = parse_threshold(_case("x", params={"threshold": "2", "thresholdUnit": "PERCENTAGE"}))
     assert row_within(2, 100, pct)
     assert not row_within(3, 100, pct)
+    # A count sitting exactly on a percentage threshold must pass: the
+    # float division 7 / 100 * 100 is 7.000000000000001, so the official
+    # helper compares in Decimal.
+    pct7 = parse_threshold(
+        _case("x", params={"threshold": "7", "thresholdUnit": "PERCENTAGE"})
+    )
+    assert row_within(7, 100, pct7)
+    assert not row_within(8, 100, pct7)
     t5 = parse_threshold(_case("x", params={"threshold": "5"}))
     assert widen_bounds(10.0, 20.0, t5) == (5.0, 25.0)
     pct10 = parse_threshold(_case("x", params={"threshold": "10", "thresholdUnit": "PERCENTAGE"}))
@@ -773,28 +808,29 @@ def test_registry_covers_the_batch_set() -> None:
         "columnValuesToNotMatchRegex",
         "columnValueLengthsToBeBetween",
         "columnValuesMissingCount",
+        "columnValuesToBeAtExpectedLocation",
         "tableRowCountToBeBetween",
         "tableRowCountToEqual",
         "tableColumnCountToBeBetween",
         "tableColumnCountToEqual",
-    }
-    assert "columnValuesToBeAtExpectedLocation" not in VALIDATORS
-    assert "tableDiff" not in VALIDATORS  # built by the tableDiff path
-    assert KNOWN_NEXT_BATCH >= {
-        "columnValuesToBeAtExpectedLocation",
         "tableColumnNameToExist",
+        "tableColumnToMatchSet",
         "tableCustomSQLQuery",
+        "tableRowInsertedCountToBeBetween",
     }
+    assert "tableDiff" not in VALIDATORS  # built by the tableDiff path
+    # Rule-library validators are routed by validatorClass, not by name.
+    assert "ColumnRuleLibrarySqlExpressionValidator" not in VALIDATORS
+    assert "TableRuleLibrarySqlExpressionValidator" not in VALIDATORS
 
 
 def test_builder_unknown_definition_fails_closed() -> None:
     builder = ValidatorBuilder(dialect="postgres", execute=lambda sql: 1)
-    with pytest.raises(WorkflowError, match="next validator batch"):
-        builder.build(
-            _case("columnValuesToBeAtExpectedLocation"),
-            _table(),
-            timestamp=1,
-        )
+    # The former next-batch definitions now build.
+    assert (
+        builder.build(_case("columnValuesToBeAtExpectedLocation"), _table(), timestamp=1)
+        is not None
+    )
     with pytest.raises(WorkflowError, match="not a known test definition"):
         builder.build(_case("columnValuesToBeMadeUp"), _table(), timestamp=1)
 
@@ -806,3 +842,585 @@ def test_mysql_two_part_table_reference() -> None:
         dialect="mysql",
     )
     assert execute.seen[0] == ("SELECT COUNT(*) FROM `analytics`.`orders` WHERE `email` IS NULL")
+
+# -- P0: next-batch validators ------------------------------------------------
+
+
+class _FakeFetchAll:
+    """Answer a row-fetch SQL with canned rows, in insertion order."""
+
+    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+        self._rows = rows
+        self.seen: list[str] = []
+
+    def __call__(self, sql: str) -> list[tuple[Any, ...]]:
+        self.seen.append(sql)
+        return list(self._rows)
+
+
+# One square city around (lon 2, lat 48), side 2 degrees: the point
+# (2, 48) is inside, (10, 48) is outside, (3.5, 48) is 0.5 degrees
+# outside the eastern edge.
+_CITY_SHAPES = {
+    "CITY": {
+        "paris": ((((1.0, 47.0), (3.0, 47.0), (3.0, 49.0), (1.0, 49.0)),),),
+    },
+    "POSTAL_CODE": {
+        "75001": ((((1.0, 47.0), (3.0, 47.0), (3.0, 49.0), (1.0, 49.0)),),),
+    },
+}
+
+
+def _location_case(
+    rows: list[tuple[Any, ...]],
+    *,
+    params: dict[str, str] | None = None,
+    shapes: Any = _CITY_SHAPES,
+    column: str = "email",
+) -> tuple[TestCaseResultRecord, _FakeFetchAll]:
+    fetch_all = _FakeFetchAll(rows)
+    record, _ = _run(
+        "columnValuesToBeAtExpectedLocation",
+        {},
+        column=column,
+        params={
+            "locationReferenceType": "CITY",
+            "longitudeColumnName": "id",
+            "latitudeColumnName": "age",
+            "radius": "1000",
+            **(params or {}),
+        },
+        fetch_all=fetch_all,
+        location_shapes=shapes,
+    )
+    return record, fetch_all
+
+
+def test_expected_location_counts_valid_invalid_unknown() -> None:
+    # (ref, lon, lat): inside, outside, unknown city, zero coords.
+    record, fetch_all = _location_case(
+        [
+            ("Paris", 2, 48),
+            ("Paris", 10, 48),
+            ("Nowhere", 2, 48),
+            ("Paris", 0, 0),
+        ]
+    )
+    assert record.test_case_status == "Failed"  # one invalid row fails
+    assert _value(record, "validLocation") == "1"
+    assert _value(record, "invalidLocation") == "1"
+    assert _value(record, "unknownLocation") == "2"
+    assert record.passed_rows == 1 and record.failed_rows == 1
+    assert '"email", "id", "age"' in fetch_all.seen[0]
+
+    record, _ = _location_case([("Paris", 2, 48), ("Nowhere", 2, 48)])
+    assert record.test_case_status == "Success"  # unknown rows do not fail
+
+    # Radius buffer: 0.5 degrees outside the edge is within a 100 km radius.
+    record, _ = _location_case(
+        [("Paris", 3.5, 48)],
+        params={"radius": "100000"},
+    )
+    assert record.test_case_status == "Success"
+
+    # Comma decimal separators and postal-code references.
+    record, _ = _location_case(
+        [("75001", "2,0", "48,0")],
+        params={"locationReferenceType": "POSTAL_CODE"},
+    )
+    assert record.test_case_status == "Success"
+
+    # A threshold does not tolerate invalid rows (official verdict).
+    record, _ = _location_case(
+        [("Paris", 10, 48)],
+        params={"threshold": "5"},
+    )
+    assert record.test_case_status == "Failed"
+
+
+def test_expected_location_fails_closed_without_shapes_or_fetch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    # Pin the dataset path to a missing file: the fail-closed behaviour
+    # must not depend on whether the image's dataset happens to exist.
+    monkeypatch.setenv(LOCATION_SHAPES_ENV_VAR, str(tmp_path / "missing.json"))
+    with pytest.raises(WorkflowError, match="reference shapes"):
+        _location_case([("Paris", 2, 48)], shapes=None)
+    with pytest.raises(WorkflowError, match="row-fetch callback"):
+        _run(
+            "columnValuesToBeAtExpectedLocation",
+            {},
+            params={
+                "locationReferenceType": "CITY",
+                "longitudeColumnName": "id",
+                "latitudeColumnName": "age",
+                "radius": "1000",
+            },
+            location_shapes=_CITY_SHAPES,
+        )
+    with pytest.raises(WorkflowError, match="locationReferenceType"):
+        _location_case([("Paris", 2, 48)], params={"locationReferenceType": "STATE"})
+    with pytest.raises(WorkflowError, match="unreadable coordinate"):
+        _location_case([("Paris", "not-a-number", 48)])
+
+
+def test_expected_location_loads_packaged_dataset_when_not_injected(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    # The validator falls back to the reference dataset file when no
+    # shapes are injected (the image build provisions it; the path is
+    # overridable for local runs).
+    dataset = tmp_path / "cities.json"
+    dataset.write_text(
+        '{"type": "FeatureCollection", "features": [{"type": "Feature", '
+        '"properties": {"libgeo": "Paris", "codgeo": "75056"}, '
+        '"geometry": {"type": "Polygon", "coordinates": '
+        '[[[1, 47], [3, 47], [3, 49], [1, 49], [1, 47]]]}}]}',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(LOCATION_SHAPES_ENV_VAR, str(dataset))
+    record, _ = _location_case([("Paris", 2, 48)], shapes=None)
+    assert record.test_case_status == "Success"
+
+
+def test_column_name_to_exist_and_match_set() -> None:
+    record, _ = _run(
+        "tableColumnNameToExist",
+        {},
+        column=None,
+        params={"columnName": "email"},
+    )
+    assert record.test_case_status == "Success"
+    assert _value(record, "columnNameExits") == "1"
+
+    record, _ = _run(
+        "tableColumnNameToExist",
+        {},
+        column=None,
+        params={"columnName": "missing"},
+    )
+    assert record.test_case_status == "Failed"
+    assert _value(record, "columnNameExits") == "0"
+
+    with pytest.raises(WorkflowError, match="missing required parameter"):
+        _run("tableColumnNameToExist", {}, column=None, params={})
+
+    record, _ = _run(
+        "tableColumnToMatchSet",
+        {},
+        column=None,
+        params={"columnNames": "score, id, email, age, active"},
+    )
+    assert record.test_case_status == "Success"  # unordered by default
+    assert _value(record, "columnNames") == "1"
+
+    record, _ = _run(
+        "tableColumnToMatchSet",
+        {},
+        column=None,
+        params={"columnNames": "id, email, age, active, score", "ordered": "true"},
+    )
+    assert record.test_case_status == "Success"
+
+    record, _ = _run(
+        "tableColumnToMatchSet",
+        {},
+        column=None,
+        params={"columnNames": "id, email, age, active", "ordered": "true"},
+    )
+    assert record.test_case_status == "Failed"
+
+    # Duplicated expected names break the multiset comparison.
+    record, _ = _run(
+        "tableColumnToMatchSet",
+        {},
+        column=None,
+        params={"columnNames": "id, email, age, active, score, score"},
+    )
+    assert record.test_case_status == "Failed"
+
+
+def test_custom_sql_rows_and_count_strategies() -> None:
+    record, execute = _run(
+        "tableCustomSQLQuery",
+        {"COUNT(*) FROM (SELECT": 0, "COUNT(*)": 10},
+        column=None,
+        params={"sqlExpression": "SELECT * FROM orders WHERE amount < 0"},
+    )
+    assert record.test_case_status == "Success"
+    assert _value(record, "resultRowCount") == "0"
+    assert "COUNT(*) FROM (SELECT * FROM orders WHERE amount < 0)" in execute.seen[0]
+    assert record.passed_rows == 10 and record.failed_rows == 0
+
+    record, _ = _run(
+        "tableCustomSQLQuery",
+        {"COUNT(*) FROM (SELECT": 2, "COUNT(*)": 10},
+        column=None,
+        params={"sqlExpression": "SELECT * FROM orders WHERE amount < 0"},
+    )
+    assert record.test_case_status == "Failed"
+    assert record.passed_rows == 8 and record.failed_rows == 2
+
+    # COUNT strategy runs the query as written and reads its integer.
+    record, execute = _run(
+        "tableCustomSQLQuery",
+        {"SELECT COUNT(*) FROM orders WHERE": 0, "COUNT(*)": 10},
+        column=None,
+        params={
+            "sqlExpression": "SELECT COUNT(*) FROM orders WHERE amount < 0",
+            "strategy": "COUNT",
+        },
+    )
+    assert record.test_case_status == "Success"
+    assert execute.seen[0] == "SELECT COUNT(*) FROM orders WHERE amount < 0"
+
+    with pytest.raises(WorkflowError, match="did not return an integer"):
+        _run(
+            "tableCustomSQLQuery",
+            {"SELECT COUNT(*) FROM orders WHERE": "not-a-count"},
+            column=None,
+            params={
+                "sqlExpression": "SELECT COUNT(*) FROM orders WHERE amount < 0",
+                "strategy": "COUNT",
+            },
+        )
+
+    # Operator ">" inverts the comparison.
+    record, _ = _run(
+        "tableCustomSQLQuery",
+        {"COUNT(*) FROM (SELECT": 5, "COUNT(*)": 10},
+        column=None,
+        params={
+            "sqlExpression": "SELECT * FROM orders WHERE amount > 0",
+            "operator": ">",
+            "threshold": "3",
+        },
+    )
+    assert record.test_case_status == "Success"
+
+    # Percentage threshold divides by the table row count.
+    record, _ = _run(
+        "tableCustomSQLQuery",
+        {"COUNT(*) FROM (SELECT": 1, "COUNT(*)": 100},
+        column=None,
+        params={
+            "sqlExpression": "SELECT * FROM orders WHERE amount < 0",
+            "threshold": "1",
+            "thresholdUnit": "PERCENTAGE",
+        },
+    )
+    assert record.test_case_status == "Success"
+
+    record, _ = _run(
+        "tableCustomSQLQuery",
+        {"COUNT(*) FROM (SELECT": 2, "COUNT(*)": 100},
+        column=None,
+        params={
+            "sqlExpression": "SELECT * FROM orders WHERE amount < 0",
+            "threshold": "1",
+            "thresholdUnit": "PERCENTAGE",
+        },
+    )
+    assert record.test_case_status == "Failed"
+
+
+def test_custom_sql_safety_and_strategy() -> None:
+    with pytest.raises(WorkflowError, match="unsafe sqlExpression"):
+        _run(
+            "tableCustomSQLQuery",
+            {},
+            column=None,
+            params={"sqlExpression": "DROP TABLE orders"},
+        )
+    with pytest.raises(WorkflowError, match="unsafe sqlExpression"):
+        _run(
+            "tableCustomSQLQuery",
+            {},
+            column=None,
+            params={"sqlExpression": "SELECT * FROM orders INTO OUTFILE '/tmp/x'"},
+        )
+    with pytest.raises(WorkflowError, match="unsupported strategy"):
+        _run(
+            "tableCustomSQLQuery",
+            {},
+            column=None,
+            params={"sqlExpression": "SELECT 1", "strategy": "SUM"},
+        )
+    with pytest.raises(WorkflowError, match="missing required parameter"):
+        _run("tableCustomSQLQuery", {}, column=None, params={})
+
+
+def test_custom_sql_percentage_without_row_count_aborts() -> None:
+    # An aggregate query can return rows from an empty table; a
+    # percentage of nothing cannot be computed.
+    with pytest.raises(WorkflowError, match="no row count"):
+        _run(
+            "tableCustomSQLQuery",
+            {"COUNT(*) FROM (SELECT": 1, "COUNT(*)": 0},
+            column=None,
+            params={
+                "sqlExpression": "SELECT COUNT(*) FROM orders",
+                "threshold": "1",
+                "thresholdUnit": "PERCENTAGE",
+            },
+        )
+
+
+def test_inserted_count_between() -> None:
+    record, execute = _run(
+        "tableRowInsertedCountToBeBetween",
+        {"COUNT(*)": 5},
+        column=None,
+        params={
+            "columnName": "id",
+            "rangeType": "DAY",
+            "rangeInterval": "1",
+            "min": "1",
+            "max": "10",
+        },
+    )
+    assert record.test_case_status == "Success"
+    assert _value(record, "rowCount") == "5"
+    assert "NOW() - INTERVAL '1 DAY'" in execute.seen[0]
+
+    record, _ = _run(
+        "tableRowInsertedCountToBeBetween",
+        {"COUNT(*)": 0},
+        column=None,
+        params={
+            "columnName": "id",
+            "rangeType": "DAY",
+            "rangeInterval": "1",
+            "min": "1",
+            "max": "10",
+        },
+    )
+    assert record.test_case_status == "Failed"
+
+    _, execute = _run(
+        "tableRowInsertedCountToBeBetween",
+        {"COUNT(*)": 5},
+        column=None,
+        params={
+            "columnName": "id",
+            "rangeType": "HOUR",
+            "rangeInterval": "2",
+            "min": "1",
+        },
+        dialect="mysql",
+    )
+    assert "NOW() - INTERVAL 2 HOUR" in execute.seen[0]
+
+    _, execute = _run(
+        "tableRowInsertedCountToBeBetween",
+        {"COUNT(*)": 5},
+        column=None,
+        params={
+            "columnName": "id",
+            "rangeType": "MONTH",
+            "rangeInterval": "1",
+        },
+        dialect="mssql",
+    )
+    assert "DATEADD(MONTH, -1, GETDATE())" in execute.seen[0]
+
+    _, execute = _run(
+        "tableRowInsertedCountToBeBetween",
+        {"COUNT(*)": 5},
+        column=None,
+        params={
+            "columnName": "id",
+            "rangeType": "YEAR",
+            "rangeInterval": "1",
+        },
+        dialect="snowflake",
+    )
+    assert "DATEADD(YEAR, -1, CURRENT_TIMESTAMP())" in execute.seen[0]
+
+    # A DATE column counts against a date cutoff (official
+    # dispatch_to_date_or_datetime -> DateAddFn), not a timestamp one:
+    # a DATE value reads as midnight, so the timestamp cutoff would
+    # drop the cutoff day's rows.
+    _, execute = _run(
+        "tableRowInsertedCountToBeBetween",
+        {"COUNT(*)": 5},
+        column=None,
+        params={
+            "columnName": "id",
+            "rangeType": "DAY",
+            "rangeInterval": "1",
+            "min": "1",
+        },
+        table=_table(columns=(TableColumnInfo(name="id", data_type="DATE"),)),
+    )
+    assert "CAST(CURRENT_DATE - INTERVAL '1 DAY' AS DATE)" in execute.seen[0]
+
+    _, execute = _run(
+        "tableRowInsertedCountToBeBetween",
+        {"COUNT(*)": 5},
+        column=None,
+        params={
+            "columnName": "id",
+            "rangeType": "DAY",
+            "rangeInterval": "1",
+            "min": "1",
+        },
+        dialect="mssql",
+        table=_table(columns=(TableColumnInfo(name="id", data_type="date"),)),
+    )
+    assert "CAST(DATEADD(DAY, -1, GETDATE()) AS DATE)" in execute.seen[0]
+
+    with pytest.raises(WorkflowError, match="unsupported rangeType"):
+        _run(
+            "tableRowInsertedCountToBeBetween",
+            {"COUNT(*)": 5},
+            column=None,
+            params={"columnName": "id", "rangeType": "WEEK", "rangeInterval": "1"},
+        )
+    with pytest.raises(WorkflowError, match="is not in table"):
+        _run(
+            "tableRowInsertedCountToBeBetween",
+            {"COUNT(*)": 5},
+            column=None,
+            params={"columnName": "missing", "rangeType": "DAY", "rangeInterval": "1"},
+        )
+
+# -- rule-library validators ------------------------------------------------
+
+
+_RULE_TEMPLATE = (
+    "SELECT * FROM {{ table_name }} WHERE {{ column_name }} = '{{ wanted }}'"
+)
+
+
+def _rule_case(
+    validator_class: str,
+    *,
+    params: dict[str, str] | None = None,
+    definition_sql_expression: str | None = _RULE_TEMPLATE,
+    declares_threshold_unit: bool = False,
+    dialect: str = "postgres",
+) -> tuple[TestCaseResultRecord, _FakeExecute]:
+    return _run(
+        "custom-rule",
+        {"COUNT(*) FROM (SELECT": 0, "COUNT(*)": 10},
+        params=params or {"wanted": "x"},
+        validator_class=validator_class,
+        definition_sql_expression=definition_sql_expression,
+        declares_threshold_unit=declares_threshold_unit,
+        dialect=dialect,
+    )
+
+
+def test_rule_library_column_validator() -> None:
+    record, execute = _rule_case("ColumnRuleLibrarySqlExpressionValidator")
+    assert record.test_case_status == "Success"
+    assert _value(record, "Row Count") == "0"
+    assert record.passed_rows == 10 and record.failed_rows == 0
+    assert "COUNT(*) FROM (SELECT * FROM analytics.public.orders" in execute.seen[0]
+    assert "WHERE email = 'x'" in execute.seen[0]
+
+    record, _ = _rule_case(
+        "ColumnRuleLibrarySqlExpressionValidator",
+        params={"wanted": "x"},
+        definition_sql_expression="SELECT 1",
+    )
+    # A template without placeholders still renders; 0 violations pass.
+    assert record.test_case_status == "Success"
+
+
+def test_rule_library_table_validator_and_mysql_table_name() -> None:
+    record, execute = _rule_case(
+        "TableRuleLibrarySqlExpressionValidator",
+        definition_sql_expression="SELECT * FROM {{ table_name }} WHERE amount < 0",
+    )
+    assert record.test_case_status == "Success"
+    assert "FROM analytics.public.orders WHERE amount < 0" in execute.seen[0]
+
+    # MySQL drops the database segment from the template table path
+    # (schema.table, like the official parts[2:] rule).
+    record, execute = _rule_case(
+        "TableRuleLibrarySqlExpressionValidator",
+        definition_sql_expression="SELECT * FROM {{ table_name }} WHERE amount < 0",
+        dialect="mysql",
+    )
+    assert "FROM public.orders WHERE amount < 0" in execute.seen[0]
+
+    # Without a threshold opt-in, any violation fails.
+    record, _ = _run(
+        "custom-rule",
+        {"COUNT(*) FROM (SELECT": 1, "COUNT(*)": 10},
+        params={},
+        validator_class="TableRuleLibrarySqlExpressionValidator",
+        definition_sql_expression="SELECT * FROM {{ table_name }}",
+    )
+    assert record.test_case_status == "Failed"
+
+    # With the definition declaring thresholdUnit, the threshold tolerates.
+    record, _ = _run(
+        "custom-rule",
+        {"COUNT(*) FROM (SELECT": 1, "COUNT(*)": 100},
+        params={"threshold": "1", "thresholdUnit": "PERCENTAGE"},
+        validator_class="TableRuleLibrarySqlExpressionValidator",
+        definition_sql_expression="SELECT * FROM {{ table_name }}",
+        declares_threshold_unit=True,
+    )
+    assert record.test_case_status == "Success"
+
+    # A fanned-out rule (more violations than table rows) reports no split.
+    record, _ = _run(
+        "custom-rule",
+        {"COUNT(*) FROM (SELECT": 12, "COUNT(*)": 10},
+        params={},
+        validator_class="TableRuleLibrarySqlExpressionValidator",
+        definition_sql_expression="SELECT * FROM {{ table_name }}",
+    )
+    assert record.test_case_status == "Failed"
+    assert record.passed_rows is None and record.failed_rows is None
+
+
+def test_rule_library_template_and_safety() -> None:
+    assert (
+        render_sql_template(
+            "SELECT * FROM {{ table_name }} WHERE {{ column_name }} = 'x'",
+            {"table_name": "db.schema.t", "column_name": "email"},
+        )
+        == "SELECT * FROM db.schema.t WHERE email = 'x'"
+    )
+    with pytest.raises(WorkflowError, match="undefined parameters"):
+        render_sql_template("{{ missing }}", {"table_name": "t"})
+    with pytest.raises(WorkflowError, match="no sqlExpression"):
+        _rule_case(
+            "ColumnRuleLibrarySqlExpressionValidator",
+            params={},
+            definition_sql_expression=None,
+        )
+    # A sqlExpression carried only by the test-case parameters is not a
+    # template: the official validator reads the definition only.
+    with pytest.raises(WorkflowError, match="no sqlExpression"):
+        _rule_case(
+            "TableRuleLibrarySqlExpressionValidator",
+            params={"sqlExpression": "SELECT 1"},
+            definition_sql_expression=None,
+        )
+    with pytest.raises(WorkflowError, match="unsafe sqlExpression"):
+        _rule_case(
+            "TableRuleLibrarySqlExpressionValidator",
+            definition_sql_expression="DELETE FROM {{ table_name }}",
+        )
+    # A validatorClass the builder does not know fails closed as unknown.
+    with pytest.raises(WorkflowError, match="not a known test definition"):
+        _run(
+            "custom-rule",
+            {},
+            validator_class="SomeOtherValidator",
+        )
+
+
+def test_is_safe_sql_query() -> None:
+    assert is_safe_sql_query("SELECT * FROM t WHERE x = 1")
+    assert is_safe_sql_query("WITH c AS (SELECT 1) SELECT * FROM c")
+    assert not is_safe_sql_query("SELECT 1; DROP TABLE t")
+    assert not is_safe_sql_query("UPDATE t SET x = 1")
+    assert not is_safe_sql_query("SELECT LOAD_FILE('/etc/passwd')")
+    assert not is_safe_sql_query("SELECT * FROM (DELETE FROM t) AS x")

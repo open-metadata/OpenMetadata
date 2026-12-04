@@ -33,10 +33,11 @@ from smartmetadata_ingestion.data_quality.table_diff import (
     TableDiffValidator,
 )
 from smartmetadata_ingestion.data_quality.validators import (
-    KNOWN_NEXT_BATCH,
-    KNOWN_RULE_LIBRARY,
+    RULE_LIBRARY_VALIDATORS,
     VALIDATORS,
     ExecuteFn,
+    FetchAllFn,
+    LocationShapes,
     Validator,
 )
 from smartmetadata_ingestion.errors import WorkflowError
@@ -55,6 +56,8 @@ class ValidatorBuilder:
         fetch_keys: (Callable[[dict[str, Any]], Iterable[tuple[Any, ...]]] | None) = None,
         fetch_rows: (Callable[[dict[str, Any]], Iterable[tuple[Any, ...]]] | None) = None,
         service_resolver: Callable[[str], dict[str, Any]] | None = None,
+        fetch_all: FetchAllFn | None = None,
+        location_shapes: LocationShapes | None = None,
     ) -> None:
         self.dialect = dialect
         self._execute = execute
@@ -63,6 +66,8 @@ class ValidatorBuilder:
         self._fetch_keys = fetch_keys
         self._fetch_rows = fetch_rows
         self._service_resolver = service_resolver
+        self._fetch_all = fetch_all
+        self._location_shapes = location_shapes
 
     def build(
         self,
@@ -74,23 +79,34 @@ class ValidatorBuilder:
         name = test_case.test_definition_name
         if name == TableDiffValidator.definition_name:
             return self._build_table_diff(test_case, table, timestamp)
+        # Rule-library definitions are addressed by the definition's
+        # validatorClass, not by a seeded definition name.
+        rule_library_cls = RULE_LIBRARY_VALIDATORS.get(test_case.validator_class or "")
+        if rule_library_cls is not None:
+            return self._build_validator(rule_library_cls, test_case, table, timestamp)
         validator_cls = VALIDATORS.get(name)
         if validator_cls is None:
             raise WorkflowError(
-                f"test definition {name!r} has no validator in this batch "
-                f"(test case {test_case.fully_qualified_name!r}); "
-                + (
-                    "it is scheduled for the next validator batch"
-                    if name in KNOWN_NEXT_BATCH or name in KNOWN_RULE_LIBRARY
-                    else "it is not a known test definition"
-                )
+                f"test definition {name!r} is not a known test definition "
+                f"(test case {test_case.fully_qualified_name!r})"
             )
+        return self._build_validator(validator_cls, test_case, table, timestamp)
+
+    def _build_validator(
+        self,
+        validator_cls: type[Validator],
+        test_case: PulledTestCase,
+        table: TableContext,
+        timestamp: int,
+    ) -> Validator:
         return validator_cls(
             test_case=test_case,
             table=table,
             dialect=self.dialect,
             execute=self._execute,
             timestamp=timestamp,
+            fetch_all=self._fetch_all,
+            location_shapes=self._location_shapes,
         )
 
     def _build_table_diff(

@@ -37,6 +37,7 @@ from smartmetadata_ingestion.records import (
     LifeCycleRecord,
     LineageRecord,
     MessagingServiceRecord,
+    MetricRecord,
     PipelineRecord,
     PipelineServiceRecord,
     ProfileRecord,
@@ -369,6 +370,10 @@ class MetadataRestSink:
             result = self._client.upsert_tag(_tag_payload(record))
         elif isinstance(record, AppRecord):
             result = self._client.upsert_app(_app_payload(record))
+        elif isinstance(record, MetricRecord):
+            result = self._client.upsert_metric(
+                _metric_payload(record, self._client)
+            )
         else:
             raise WorkflowError(f"sink cannot write {type(record).__name__}")
         self.written.append(record.label())
@@ -712,6 +717,105 @@ def _tag_payload(record: TagRecord) -> dict[str, Any]:
         payload["provider"] = record.provider
     if record.mutually_exclusive is not None:
         payload["mutuallyExclusive"] = record.mutually_exclusive
+    return payload
+
+
+def _metric_payload(record: MetricRecord, client: Any) -> dict[str, Any]:
+    """CreateMetricRequest for a semantic-layer Metric.
+
+    Assets carry the server id: pin's ``_semantic_view_reference`` looks
+    the view table up by FQN before building the request, and a bare-FQN
+    reference is rejected by the server. An asset the catalog does not
+    know is dropped with a warning — the metric itself is still valid —
+    rather than failing the run over a back-reference.
+    """
+    payload: dict[str, Any] = {"name": record.name}
+    if record.display_name is not None:
+        payload["displayName"] = record.display_name
+    if record.description is not None:
+        payload["description"] = record.description
+    payload["metricType"] = record.metric_type
+    if record.metric_expression is not None:
+        payload["metricExpression"] = {
+            "language": record.metric_expression.language,
+            "code": record.metric_expression.code,
+        }
+    if record.dimensions:
+        payload["dimensions"] = [
+            {
+                "name": dimension.name,
+                **({"type": dimension.type} if dimension.type is not None else {}),
+                **(
+                    {"description": dimension.description}
+                    if dimension.description is not None
+                    else {}
+                ),
+                **(
+                    {"expression": dimension.expression}
+                    if dimension.expression is not None
+                    else {}
+                ),
+            }
+            for dimension in record.dimensions
+        ]
+    if record.measures:
+        payload["measures"] = [
+            {
+                "name": measure.name,
+                **(
+                    {"aggregation": measure.aggregation}
+                    if measure.aggregation is not None
+                    else {}
+                ),
+                **(
+                    {"description": measure.description}
+                    if measure.description is not None
+                    else {}
+                ),
+                **(
+                    {"expression": measure.expression}
+                    if measure.expression is not None
+                    else {}
+                ),
+            }
+            for measure in record.measures
+        ]
+    assets: list[dict[str, Any]] = []
+    for asset in record.assets:
+        fqn = asset.fully_qualified_name or ""
+        if not fqn:
+            continue
+        try:
+            entity = client.get_table_by_name(fqn)
+        except RestError as exc:
+            if exc.status_code == 404:
+                logger.warning(
+                    "metric %r: asset table %r not in the catalog; "
+                    "writing the metric without it",
+                    record.name,
+                    fqn,
+                )
+                continue
+            raise
+        entity_id = entity.get("id") if isinstance(entity, dict) else None
+        if not entity_id:
+            logger.warning(
+                "metric %r: asset table %r lookup returned no id; "
+                "writing the metric without it",
+                record.name,
+                fqn,
+            )
+            continue
+        assets.append(
+            {
+                "id": entity_id,
+                "type": asset.type,
+                "name": entity.get("name") or fqn.rsplit(".", 1)[-1],
+                "fullyQualifiedName": entity.get("fullyQualifiedName") or fqn,
+            }
+        )
+    if assets:
+        payload["assets"] = assets
     return payload
 
 
@@ -1164,6 +1268,8 @@ def _table_payload(
         payload["tableConstraints"] = [
             _table_constraint_payload(item) for item in record.table_constraints
         ]
+    if record.aliases:
+        payload["aliases"] = list(record.aliases)
     if record.life_cycle is not None:
         payload["lifeCycle"] = _life_cycle_payload(record.life_cycle)
     if record.extension is not None:

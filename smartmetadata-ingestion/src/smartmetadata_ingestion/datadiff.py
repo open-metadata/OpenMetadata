@@ -11,10 +11,12 @@
 Maps a ``source.type`` to the connector's table-parameter builder, key-set
 differ, live connect factory and live key fetcher. A type with no entry here
 has no data-diff implementation and the workflow rejects it explicitly
-instead of silently running a metadata pass. Nine types are bound
-(databricks / mssql / mysql / postgres / snowflake / unitycatalog +
-trino / azuresql / clickzetta, P2-5); redshift is still unbound by design —
-it gets its own connector item, it never reuses the postgres binding.
+instead of silently running a metadata pass. Seven types are bound
+(databricks / mssql / snowflake / unitycatalog + trino / azuresql /
+clickzetta, P2-5) — the pin's data_diff service specs, exactly;
+mysql/postgres have no data_diff spec upstream, so they are unbound and
+fail closed. Redshift is still unbound by design — it gets its own
+connector item, it never reuses the postgres binding.
 
 Clean-room: no collate-data-diff dependency. The official engine
 (``data_diff.diff_tables``) compares full row values; this module compares
@@ -49,10 +51,6 @@ from smartmetadata_ingestion.connectors import (
     databricks_data_diff,
     mssql_common,
     mssql_data_diff,
-    mysql_common,
-    mysql_data_diff,
-    postgres_common,
-    postgres_data_diff,
     snowflake_common,
     snowflake_data_diff,
     trino_common,
@@ -63,7 +61,6 @@ from smartmetadata_ingestion.connectors.profile_sql import (
     quote_ansi,
     quote_clickzetta,
     quote_mssql,
-    quote_mysql,
 )
 from smartmetadata_ingestion.data_quality.sampling import (
     StaticSampleConfig,
@@ -90,9 +87,8 @@ SQL_SERVER_SERVICE_TYPES = frozenset({"mssql", "azuresql"})
 SQL_SERVER_SAMPLING_KEY_TYPES = frozenset({"TINYINT", "SMALLINT", "INT", "BIGINT"})
 
 # Per-dialect CAST target for the sample-where key rendering (ruling §4.2):
-# MySQL has no VARCHAR cast target, Spark SQL uses STRING.
+# Spark SQL uses STRING.
 _SAMPLE_CAST_TARGET: dict[str, str] = {
-    "mysql": "CHAR",
     "databricks": "STRING",
     "unitycatalog": "STRING",
 }
@@ -294,8 +290,8 @@ class DataDiffBinding:
     # ("database" everywhere except Databricks / Unity Catalog, where the
     # builder calls it "catalog").
     database_kwarg: Literal["database", "catalog"] = "database"
-    # DB-API parameter marker the chunked row SQL uses: postgres / mysql /
-    # snowflake drivers take ``%s`` (format); mssql / databricks /
+    # DB-API parameter marker the chunked row SQL uses: snowflake
+    # drivers take ``%s`` (format); mssql / databricks /
     # unitycatalog / trino / azuresql / clickzetta take ``?`` (qmark).
     # Every binding sets this explicitly; the default exists only so the
     # field can sit after ``database_kwarg``.
@@ -319,22 +315,6 @@ DATA_DIFF_BINDINGS: dict[str, DataDiffBinding] = {
         quote_mssql,
         "three",
         paramstyle="qmark",
-    ),
-    "mysql": DataDiffBinding(
-        mysql_data_diff.MysqlTableParameter,
-        mysql_data_diff.MysqlDataDiff,
-        mysql_common.mysql_connect,
-        quote_mysql,
-        "two",
-        paramstyle="format",
-    ),
-    "postgres": DataDiffBinding(
-        postgres_data_diff.PostgresTableParameter,
-        postgres_data_diff.PostgresDataDiff,
-        postgres_common.postgres_connect,
-        quote_ansi,
-        "three",
-        paramstyle="format",
     ),
     "snowflake": DataDiffBinding(
         snowflake_data_diff.SnowflakeTableParameter,
@@ -1139,17 +1119,14 @@ def build_sample_where_clause(
         return f"SUBSTRING({hex_digest}, 1, 8) < '{hex_nonce}'"
     cast_target = _SAMPLE_CAST_TARGET.get(source_type, "VARCHAR")
     casts = [f"CAST({quote(column)} AS {cast_target})" for column in key_columns]
-    if source_type == "mysql":
-        concat = f"CONCAT({', '.join([*casts, salt_literal])})"
-    else:
-        concat = " || ".join([*casts, salt_literal])
+    concat = " || ".join([*casts, salt_literal])
     if source_type == "trino":
         # §4.4.1: md5 takes varbinary only, and SUBSTRING on varbinary
         # returns varbinary — wrap the digest in to_hex first.
         return f"substr(to_hex(md5(CAST({concat} AS VARBINARY))), 1, 8) < '{hex_nonce}'"
     if source_type in ("databricks", "unitycatalog"):
         return f"substring(md5({concat}), 1, 8) < '{hex_nonce}'"
-    if source_type in ("mysql", "snowflake"):
+    if source_type == "snowflake":
         return f"SUBSTR(MD5({concat}), 1, 8) < '{hex_nonce}'"
     return f"SUBSTRING(MD5({concat}) FROM 1 FOR 8) < '{hex_nonce}'"
 

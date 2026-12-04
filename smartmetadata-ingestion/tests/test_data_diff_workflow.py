@@ -72,7 +72,7 @@ def _config(
     *,
     type: str,
     data_diffs: list[DataDiffSpec] | None = None,
-    source_type: str = "postgres",
+    source_type: str = "snowflake",
     connection: dict[str, Any] | None = None,
     profiles: list[ProfileSpec] | None = None,
     test_case_results: list[TestCaseResultSpec] | None = None,
@@ -88,9 +88,10 @@ def _config(
             service_name="warehouse",
             connection=connection
             or {
-                "hostPort": "localhost:5432",
+                "account": "xy12345",
                 "username": "ingest",
                 "password": "secret",
+                "warehouse": "COMPUTE_WH",
                 "database": "analytics",
             },
             include_schemas=["public"],
@@ -181,12 +182,13 @@ def _run_row_spec(
 ) -> TestCaseResultRecord:
     return run_data_diff_spec(
         spec,
-        left_binding=datadiff_binding("postgres"),
-        right_binding=datadiff_binding("postgres"),
+        left_binding=datadiff_binding("snowflake"),
+        right_binding=datadiff_binding("snowflake"),
         default_connection={
-            "hostPort": "localhost:5432",
+            "account": "xy12345",
             "username": "ingest",
             "password": "secret",
+            "warehouse": "COMPUTE_WH",
             "database": "analytics",
         },
         fetch_rows=_fetch_rows(mapping),
@@ -339,9 +341,9 @@ def test_data_diff_cross_service_sides_use_per_side_bindings() -> None:
                 left=_side("orders"),
                 right=_side(
                     "orders_copy",
-                    source_type="mysql",
+                    source_type="mssql",
                     connection={
-                        "hostPort": "localhost:3306",
+                        "hostPort": "localhost:1433",
                         "username": "ingest",
                         "password": "secret",
                         "database": "warehouse",
@@ -359,9 +361,9 @@ def test_data_diff_cross_service_sides_use_per_side_bindings() -> None:
     )
     assert report.ok()
     assert len(sink.written) == 1
-    assert seen["orders"]["type"] == "Postgres"
-    assert seen["orders_copy"]["type"] == "Mysql"
-    assert seen["orders_copy"]["dialect"] == "mysql"
+    assert seen["orders"]["type"] == "Snowflake"
+    assert seen["orders_copy"]["type"] == "Mssql"
+    assert seen["orders_copy"]["dialect"] == "mssql"
 
 
 def test_data_diff_ignores_static_lists() -> None:
@@ -641,12 +643,13 @@ def test_row_engine_unexpected_error_aborts_without_traceback() -> None:
 
     record = run_data_diff_spec(
         _row_spec("svc.db.public.orders.row_diff"),
-        left_binding=datadiff_binding("postgres"),
-        right_binding=datadiff_binding("postgres"),
+        left_binding=datadiff_binding("snowflake"),
+        right_binding=datadiff_binding("snowflake"),
         default_connection={
-            "hostPort": "localhost:5432",
+            "account": "xy12345",
             "username": "ingest",
             "password": "secret",
+            "warehouse": "COMPUTE_WH",
             "database": "analytics",
         },
         fetch_rows=_boom,
@@ -662,7 +665,7 @@ def test_row_engine_unbound_dialect_aborts() -> None:
     record = run_data_diff_spec(
         _row_spec("svc.db.public.orders.row_diff"),
         left_binding=None,
-        right_binding=datadiff_binding("postgres"),
+        right_binding=datadiff_binding("snowflake"),
         default_connection={},
         fetch_rows=_fetch_rows({"orders": [(1, "a")], "orders_v2": [(1, "a")]}),
         left_source_type="redshift",
@@ -690,12 +693,13 @@ def test_row_engine_key_set_mode_preserved_without_extra_columns() -> None:
     spec = _row_spec("svc.db.public.orders.row_diff", extra_columns=[])
     record = run_data_diff_spec(
         spec,
-        left_binding=datadiff_binding("postgres"),
-        right_binding=datadiff_binding("postgres"),
+        left_binding=datadiff_binding("snowflake"),
+        right_binding=datadiff_binding("snowflake"),
         default_connection={
-            "hostPort": "localhost:5432",
+            "account": "xy12345",
             "username": "ingest",
             "password": "secret",
+            "warehouse": "COMPUTE_WH",
             "database": "analytics",
         },
         fetch_keys=_fetch_keys({"orders": [(1,), (2,)], "orders_v2": [(2,), (3,)]}),
@@ -873,13 +877,14 @@ def _run_sampled_spec(
 ) -> TestCaseResultRecord:
     return run_data_diff_spec(
         spec,
-        left_binding=left_binding or datadiff_binding("postgres"),
-        right_binding=right_binding or datadiff_binding("postgres"),
+        left_binding=left_binding or datadiff_binding("snowflake"),
+        right_binding=right_binding or datadiff_binding("snowflake"),
         default_connection=default_connection
         or {
-            "hostPort": "localhost:5432",
+            "account": "xy12345",
             "username": "ingest",
             "password": "secret",
+            "warehouse": "COMPUTE_WH",
             "database": "analytics",
         },
         fetch_rows=_fetch_rows(mapping),
@@ -892,24 +897,6 @@ def _run_sampled_spec(
 def test_sample_where_per_dialect() -> None:
     from smartmetadata_ingestion.datadiff import build_sample_where_clause
 
-    postgres = datadiff_binding("postgres")
-    assert postgres is not None
-    assert build_sample_where_clause(
-        "postgres", postgres, key_columns=["id"], salt="Ab3x9", hex_nonce="7fffffff"
-    ) == (
-        'SUBSTRING(MD5(CAST("id" AS VARCHAR) || \'Ab3x9\') FROM 1 FOR 8) < \'7fffffff\''
-    )
-    assert build_sample_where_clause(
-        "postgres", postgres, key_columns=["id", "code"], salt="Ab3x9", hex_nonce="7fffffff"
-    ) == (
-        'SUBSTRING(MD5(CAST("id" AS VARCHAR) || CAST("code" AS VARCHAR) || \'Ab3x9\') '
-        "FROM 1 FOR 8) < '7fffffff'"
-    )
-    mysql = datadiff_binding("mysql")
-    assert mysql is not None
-    assert build_sample_where_clause(
-        "mysql", mysql, key_columns=["id"], salt="Ab3x9", hex_nonce="7fffffff"
-    ) == "SUBSTR(MD5(CONCAT(CAST(`id` AS CHAR), 'Ab3x9')), 1, 8) < '7fffffff'"
     snowflake = datadiff_binding("snowflake")
     assert snowflake is not None
     assert build_sample_where_clause(
@@ -1051,12 +1038,12 @@ def test_sampling_same_salt_and_nonce_both_sides(monkeypatch) -> None:
     record = _run_sampled_spec(
         _sampled_spec(profile_sample_config=_static_sample_config(50)),
         {"orders": [(1, "a"), (2, "b")], "orders_v2": [(1, "a"), (2, "b")]},
-        left_source_type="postgres",
-        right_source_type="postgres",
+        left_source_type="snowflake",
+        right_source_type="snowflake",
     )
     assert record.test_case_status == "Success"
     assert len(calls) == 2
-    assert calls[0][0] == "postgres" and calls[1][0] == "postgres"
+    assert calls[0][0] == "snowflake" and calls[1][0] == "snowflake"
     assert calls[0][1] == calls[1][1]  # same salt
     assert calls[0][2] == calls[1][2] == "7fffffff"  # 50% nonce, deterministic
     assert len(calls[0][1]) == 5 and calls[0][1].isalnum()
@@ -1069,14 +1056,14 @@ def test_sampling_sql_server_non_integer_key_warns_and_compares_all(
         _sampled_spec(
             profile_sample_config=_static_sample_config(50),
             left_source_type="mssql",
-            right_source_type="postgres",
+            right_source_type="snowflake",
             left_key_types={"id": "VARCHAR"},
             left_connection={"database": "analytics"},
         ),
         {"orders": [(1, "a")], "orders_v2": [(1, "a")]},
         left_binding=datadiff_binding("mssql"),
         left_source_type="mssql",
-        right_source_type="postgres",
+        right_source_type="snowflake",
     )
     assert record.test_case_status == "Success"
     assert "Sampled comparison" not in (record.result or "")
@@ -1095,14 +1082,14 @@ def test_sampling_sql_server_missing_key_type_warns_and_compares_all(
         _sampled_spec(
             profile_sample_config=_static_sample_config(50),
             left_source_type="mssql",
-            right_source_type="postgres",
+            right_source_type="snowflake",
             left_key_types={},
             left_connection={"database": "analytics"},
         ),
         {"orders": [(1, "a")], "orders_v2": [(1, "a")]},
         left_binding=datadiff_binding("mssql"),
         left_source_type="mssql",
-        right_source_type="postgres",
+        right_source_type="snowflake",
     )
     assert "Sampled comparison" not in (record.result or "")
     assert "Not supported: id (unknown)" in caplog.text
@@ -1133,7 +1120,7 @@ def test_sampling_clickzetta_warns_and_compares_all(
         _sampled_spec(
             profile_sample_config=_static_sample_config(50),
             left_source_type="clickzetta",
-            right_source_type="postgres",
+            right_source_type="snowflake",
             left_connection={
                 "hostPort": "https://ws.clickzetta.test:443",
                 "username": "ingest",
@@ -1144,7 +1131,7 @@ def test_sampling_clickzetta_warns_and_compares_all(
         {"orders": [(1, "a")], "orders_v2": [(1, "a")]},
         left_binding=datadiff_binding("clickzetta"),
         left_source_type="clickzetta",
-        right_source_type="postgres",
+        right_source_type="snowflake",
     )
     assert record.test_case_status == "Success"
     assert "Sampled comparison" not in (record.result or "")

@@ -177,6 +177,9 @@ class TableRecord(Record):
     schema_definition: str | None = None
     table_constraints: list[TableConstraintRecord] = Field(default_factory=list)
     life_cycle: LifeCycleRecord | None = None
+    # Alternate fully qualified names that resolve to this table
+    # (MSSQL synonyms); source-managed, recomputed on every run.
+    aliases: list[str] = Field(default_factory=list)
     # Custom properties (entity extension); no current source exposes any.
     extension: dict[str, Any] | None = None
 
@@ -634,6 +637,55 @@ class AppRecord(Record):
         return f"app:{self.name}"
 
 
+class MetricDimensionRecord(BaseModel):
+    """One dimension of a semantic-layer Metric (pin MetricDimension)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    type: str | None = None
+    description: str | None = None
+    expression: str | None = None
+
+
+class MetricMeasureRecord(BaseModel):
+    """One measure of a semantic-layer Metric (pin MetricMeasure)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    aggregation: str | None = None
+    description: str | None = None
+    expression: str | None = None
+
+
+class MetricExpressionRecord(BaseModel):
+    """The defining expression of a Metric (pin MetricExpression)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    language: str = "SQL"
+    code: str
+
+
+class MetricRecord(Record):
+    """Apache CreateMetric → PUT /v1/metrics (Snowflake semantic views)."""
+
+    kind: Literal["metric"] = "metric"
+    name: str
+    display_name: str | None = None
+    description: str | None = None
+    metric_type: str = "OTHER"
+    metric_expression: MetricExpressionRecord | None = None
+    dimensions: list[MetricDimensionRecord] = Field(default_factory=list)
+    measures: list[MetricMeasureRecord] = Field(default_factory=list)
+    # Entities the metric is computed over (the semantic view table).
+    assets: list[EntityRef] = Field(default_factory=list)
+
+    def label(self) -> str:
+        return f"metric:{self.name}"
+
+
 WorkflowRecord = (
     DatabaseServiceRecord
     | DatabaseRecord
@@ -658,4 +710,5 @@ WorkflowRecord = (
     | ClassificationRecord
     | TagRecord
     | AppRecord
+    | MetricRecord
 )

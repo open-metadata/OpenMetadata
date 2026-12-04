@@ -76,9 +76,10 @@ def _case(
 
 
 _CONNECTION: dict[str, Any] = {
-    "hostPort": "localhost:5432",
+    "account": "xy12345",
     "username": "ingest",
     "password": "secret",
+    "warehouse": "COMPUTE_WH",
     "database": "analytics",
 }
 
@@ -101,7 +102,7 @@ def _side(table: str, **extra: Any) -> DataDiffSideSpec:
 
 def _schema_table(table: str, columns: list[dict[str, Any]]) -> SchemaDiffTable:
     return SchemaDiffTable(
-        service_type="Postgres",
+        service_type="Snowflake",
         fully_qualified_table_name=f"warehouse.analytics.public.{table}",
         schema={
             column["name"]: {
@@ -162,7 +163,7 @@ def _resolver_key_type_mismatch(fqn: str, *, fields: str | None = None) -> dict[
 
 
 def _service_resolver(
-    service_type: str = "Mysql",
+    service_type: str = "Mssql",
     config: dict[str, Any] | None = None,
 ):
     def _resolve(name: str) -> dict[str, Any]:
@@ -170,14 +171,14 @@ def _service_resolver(
             "id": f"svc-{name}",
             "name": name,
             "serviceType": service_type,
-            "connection": {"config": config if config is not None else _MYSQL_CONNECTION},
+            "connection": {"config": config if config is not None else _REMOTE_CONNECTION},
         }
 
     return _resolve
 
 
-_MYSQL_CONNECTION: dict[str, Any] = {
-    "hostPort": "localhost:3306",
+_REMOTE_CONNECTION: dict[str, Any] = {
+    "hostPort": "localhost:1433",
     "username": "ingest",
     "password": "secret",
     "database": "analytics",
@@ -187,7 +188,7 @@ _MYSQL_CONNECTION: dict[str, Any] = {
 def _setter(
     service_resolver=None,
     table_resolver=None,
-    dialect: str = "postgres",
+    dialect: str = "snowflake",
 ) -> TableDiffParamsSetter:
     return TableDiffParamsSetter(
         table_resolver=table_resolver or _resolver,
@@ -220,7 +221,7 @@ def _run_validator(
     fetch_keys=None,
     fetch_rows=None,
     table_resolver=None,
-    dialect: str = "postgres",
+    dialect: str = "snowflake",
 ) -> TestCaseResultRecord:
     spec = _setter(table_resolver=table_resolver, dialect=dialect).compile(case, table or _table())
     validator = TableDiffValidator(
@@ -324,14 +325,26 @@ def test_setter_cross_service_resolves_connection_from_service_entity() -> None:
         _case(table2="lakehouse.analytics.public.orders_v2"),
         _table(),
     )
-    assert spec.right.source_type == "mysql"
-    assert spec.right.connection == _MYSQL_CONNECTION
+    assert spec.right.source_type == "mssql"
+    assert spec.right.connection == _REMOTE_CONNECTION
     assert spec.right.service == "lakehouse"
     assert spec.left.connection == _CONNECTION
     assert spec.left.source_type is None
     assert spec.schema_diff is not None
-    assert spec.schema_diff.schema_table_2.service_type == "Mysql"
-    assert spec.schema_diff.schema_table_1.service_type == "Postgres"
+    assert spec.schema_diff.schema_table_2.service_type == "Mssql"
+    assert spec.schema_diff.schema_table_1.service_type == "Snowflake"
+
+
+@pytest.mark.parametrize("service_type", ["Mysql", "Postgres"])
+def test_setter_cross_service_mysql_postgres_fails_closed(service_type: str) -> None:
+    """Mysql/Postgres have no data_diff spec upstream (pin: exactly the
+    seven bound types), so a cross-service tableDiff to either fails
+    closed at compile time instead of running on the left connection."""
+    with pytest.raises(WorkflowError, match="no data-diff binding"):
+        _setter(service_resolver=_service_resolver(service_type=service_type)).compile(
+            _case(table2="lakehouse.analytics.public.orders_v2"),
+            _table(),
+        )
 
 
 def test_setter_cross_service_unmapped_type_fails_closed() -> None:
@@ -416,7 +429,7 @@ def test_setter_extra_columns_use_columns_and_per_side_overrides() -> None:
     setter = TableDiffParamsSetter(
         table_resolver=_same_columns,
         source_connection=dict(_CONNECTION),
-        dialect="postgres",
+        dialect="snowflake",
     )
     table = _table(columns=columns)
     # No schema diff here, so the determined lists survive as-is.
@@ -454,7 +467,7 @@ def test_setter_schema_diff_changed_type_narrows_extra_columns() -> None:
     setter = TableDiffParamsSetter(
         table_resolver=_int_email,
         source_connection=dict(_CONNECTION),
-        dialect="postgres",
+        dialect="snowflake",
     )
     spec = setter.compile(_case(), _table())
     assert spec.schema_diff is not None
@@ -475,7 +488,7 @@ def test_setter_table2_resolution_requests_columns_field() -> None:
     setter = TableDiffParamsSetter(
         table_resolver=_recording,
         source_connection=dict(_CONNECTION),
-        dialect="postgres",
+        dialect="snowflake",
     )
     setter.compile(_case(), _table())
     assert seen["fields"] == "columns"
@@ -530,7 +543,7 @@ def test_setter_output_is_a_plain_data_diff_spec() -> None:
 
 def test_builder_routes_table_diff_through_the_setter() -> None:
     builder = ValidatorBuilder(
-        dialect="postgres",
+        dialect="snowflake",
         execute=lambda sql: 1,
         table_resolver=_resolver_same_columns,
         source_connection=dict(_CONNECTION),
@@ -546,7 +559,7 @@ def test_builder_routes_table_diff_through_the_setter() -> None:
 
 
 def test_builder_table_diff_without_resolver_fails_closed() -> None:
-    builder = ValidatorBuilder(dialect="postgres", execute=lambda sql: 1)
+    builder = ValidatorBuilder(dialect="snowflake", execute=lambda sql: 1)
     with pytest.raises(WorkflowError, match="need a table resolver"):
         builder.build(_case(), _table(), timestamp=1000)
 

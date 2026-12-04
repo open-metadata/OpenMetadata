@@ -70,15 +70,7 @@ def _fetcher(stem: str, connect: Any) -> SqlKeyFetcher:
     "stem,database,schema,table,key,expected",
     [
         (
-            "postgres",
-            "warehouse",
-            "public",
-            "orders",
-            "id",
-            'SELECT DISTINCT "id" FROM "warehouse"."public"."orders"',
-        ),
-        (
-            "mysql",
+            "clickzetta",
             "warehouse",
             "public",
             "orders",
@@ -127,7 +119,7 @@ def test_keys_sql_per_dialect(
 
 
 def test_keys_sql_multi_column_and_where_clause() -> None:
-    fetcher = _fetcher("postgres", FakeConnect([]))
+    fetcher = _fetcher("snowflake", FakeConnect([]))
     assert fetcher.keys_sql(
         "warehouse", "public", "orders", ["id", "tenant"], where_clause="id > 0"
     ) == ('SELECT DISTINCT "id", "tenant" FROM "warehouse"."public"."orders" WHERE id > 0')
@@ -135,25 +127,25 @@ def test_keys_sql_multi_column_and_where_clause() -> None:
 
 def test_fetch_keys_returns_tuples_and_records_sql() -> None:
     connect = FakeConnect([(1,), (2,)])
-    fetcher = _fetcher("postgres", connect)
+    fetcher = _fetcher("snowflake", connect)
     assert fetcher.fetch_keys("warehouse", "public", "orders", ["id"]) == [(1,), (2,)]
     assert connect.executed == ['SELECT DISTINCT "id" FROM "warehouse"."public"."orders"']
 
 
 def test_keys_sql_rejects_missing_database_for_three_part() -> None:
-    fetcher = _fetcher("postgres", FakeConnect([]))
+    fetcher = _fetcher("snowflake", FakeConnect([]))
     with pytest.raises(WorkflowError, match="database is required"):
         fetcher.keys_sql(None, "public", "orders", ["id"])
 
 
 def test_keys_sql_rejects_empty_key_columns() -> None:
-    fetcher = _fetcher("postgres", FakeConnect([]))
+    fetcher = _fetcher("snowflake", FakeConnect([]))
     with pytest.raises(WorkflowError, match="key_columns are required"):
         fetcher.keys_sql("warehouse", "public", "orders", [])
 
 
 def test_keys_sql_rejects_unsafe_identifier() -> None:
-    fetcher = _fetcher("postgres", FakeConnect([]))
+    fetcher = _fetcher("snowflake", FakeConnect([]))
     with pytest.raises(WorkflowError, match="unsafe identifier"):
         fetcher.keys_sql("warehouse", "public", "orders", ["id; DROP TABLE orders"])
 
@@ -161,23 +153,40 @@ def test_keys_sql_rejects_unsafe_identifier() -> None:
 def test_build_side_per_connector() -> None:
     cases = [
         (
-            "postgres",
+            "trino",
             {
-                "hostPort": "localhost:5432",
+                "hostPort": "trino.test:8080",
                 "username": "ingest",
+                "password": "secret",
+                "catalog": "sales",
+            },
+            "sales",
+            "Trino",
+            "trino",
+        ),
+        (
+            "azuresql",
+            {
+                "hostPort": "localhost:1433",
+                "username": "sa",
                 "password": "secret",
                 "database": "warehouse",
             },
             "warehouse",
-            "Postgres",
-            "postgres",
+            "AzureSQL",
+            "mssql",
         ),
         (
-            "mysql",
-            {"hostPort": "localhost:3306", "username": "ingest", "password": "secret"},
-            "warehouse",
-            "Mysql",
-            "mysql",
+            "clickzetta",
+            {
+                "hostPort": "https://ws.clickzetta.test:443",
+                "username": "ingest",
+                "databaseName": "workspace",
+                "virtualCluster": "vc",
+            },
+            "workspace",
+            "ClickZetta",
+            "clickzetta",
         ),
         (
             "mssql",
@@ -244,6 +253,8 @@ def test_build_side_per_connector() -> None:
             assert side["dialect"] == expected_dialect
         if stem in {"databricks", "unitycatalog"}:
             assert side["catalog"] == "main"
+        if stem == "trino":
+            assert side["catalog"] == database
 
 
 def test_compare_key_sets() -> None:

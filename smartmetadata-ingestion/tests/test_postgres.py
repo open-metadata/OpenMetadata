@@ -155,10 +155,6 @@ from smartmetadata_ingestion.connectors.postgres_profiler import (
 )
 from smartmetadata_ingestion.connectors.postgres_quality import PostgresTestSuiteInterface
 from smartmetadata_ingestion.connectors.postgres_usage import PostgresUsageSource
-from smartmetadata_ingestion.connectors.postgres_data_diff import (
-    PostgresDataDiff,
-    PostgresTableParameter,
-)
 from smartmetadata_ingestion.records import ProfileRecord, TableQueryRecord
 
 
@@ -205,7 +201,7 @@ def test_postgres_live_connection_uses_auth_type_password(monkeypatch) -> None:
     assert calls[0]["password"] == "from-auth-type"
 
 
-def test_postgres_profiler_sampler_quality_usage_data_diff(tmp_path) -> None:
+def test_postgres_profiler_sampler_quality_usage(tmp_path) -> None:
     reader = PgSequenceProfileReader(
         stats=[
             PgProfileStatRow(None, row_count=10),
@@ -242,11 +238,3 @@ def test_postgres_profiler_sampler_quality_usage_data_diff(tmp_path) -> None:
     assert len(events) == 1
     assert isinstance(events[0], TableQueryRecord)
     assert events[0].query == "SELECT * FROM warehouse.public.orders"
-
-    param = PostgresTableParameter.build(
-        _pg_conn(), database="warehouse", schema="public", table="orders", key_columns=["id"]
-    )
-    assert param["dialect"] == "postgres" and param["type"] == "Postgres"
-    diff = PostgresDataDiff(fetch_keys=lambda side: [1, 2] if side["table"] == "orders" else [2, 3])
-    result = diff.compare(param, {**param, "table": "orders_copy"})
-    assert result["rowDiffCount"] == 2

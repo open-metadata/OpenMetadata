@@ -46,6 +46,16 @@ from smartmetadata_ingestion.connectors.procedures import (
 )
 from smartmetadata_ingestion.connectors.registry import register_source
 from smartmetadata_ingestion.connectors.select import is_selected, is_selected_table
+from smartmetadata_ingestion.connectors.snowflake_semantic import (
+    SEMANTIC_CATALOG_VIEWS,
+    SEMANTIC_DIMENSIONS,
+    SEMANTIC_FACTS,
+    SEMANTIC_METRICS,
+    SEMANTIC_VIEW_COLUMN_KINDS,
+    SemanticObjectRow,
+    build_metric_record,
+    merge_semantic_view_column,
+)
 from smartmetadata_ingestion.connectors.table_types import map_table_type
 from smartmetadata_ingestion.connectors.tags import (
     TagCollector,
@@ -58,6 +68,7 @@ from smartmetadata_ingestion.records import (
     ColumnRecord,
     DatabaseRecord,
     DatabaseServiceRecord,
+    MetricRecord,
     SchemaRecord,
     TableRecord,
     WorkflowRecord,
@@ -189,6 +200,25 @@ class CatalogReader(Protocol):
 
     def list_columns(self, database: str, schema: str, table: str) -> Sequence[ColumnRow]: ...
 
+    def list_semantic_view_names(self, database: str, schema: str) -> Sequence[str]:
+        """Semantic view names in a schema (pin ``get_semantic_view_names``).
+
+        Reads ``INFORMATION_SCHEMA.SEMANTIC_VIEWS`` — an Enterprise-only
+        catalog view, so a reader may raise on accounts without it; the
+        caller treats that as "no semantic views" and continues.
+        """
+        ...
+
+    def list_semantic_view_objects(
+        self, database: str, schema: str, view: str
+    ) -> Mapping[str, Sequence[SemanticObjectRow]]:
+        """Semantic objects of one view, keyed by catalog view name.
+
+        One entry per ``SEMANTIC_CATALOG_VIEWS`` view (dimensions, facts,
+        metrics), each a list of ``SemanticObjectRow`` in pin row layout.
+        """
+        ...
+
     def list_incremental_tables(
         self,
         database: str,
@@ -222,6 +252,11 @@ class SequenceCatalogReader:
         table_tags: Sequence[TagRow] = (),
         schema_tags: Sequence[TagRow] = (),
         database_tags: Sequence[TagRow] = (),
+        semantic_views: Sequence[tuple[str, str, str]] = (),
+        semantic_objects: (
+            Mapping[tuple[str, str, str], Mapping[str, Sequence[SemanticObjectRow]]]
+            | None
+        ) = None,
     ) -> None:
         self._databases = list(databases)
         self._schemas = list(schemas)
@@ -235,6 +270,8 @@ class SequenceCatalogReader:
         self._table_tags = list(table_tags)
         self._schema_tags = list(schema_tags)
         self._database_tags = list(database_tags)
+        self._semantic_views = list(semantic_views)
+        self._semantic_objects = dict(semantic_objects or {})
 
     def list_databases(self) -> Sequence[DatabaseRow]:
         return self._databases
@@ -268,6 +305,18 @@ class SequenceCatalogReader:
             and row.schema_name == schema
             and row.table_name == table
         ]
+
+    def list_semantic_view_names(self, database: str, schema: str) -> Sequence[str]:
+        return [
+            view
+            for db, sch, view in self._semantic_views
+            if db == database and sch == schema
+        ]
+
+    def list_semantic_view_objects(
+        self, database: str, schema: str, view: str
+    ) -> Mapping[str, Sequence[SemanticObjectRow]]:
+        return dict(self._semantic_objects.get((database, schema, view), {}))
 
     def list_table_tags(self, database: str, schema: str) -> Sequence[TagRow]:
         return [
@@ -400,6 +449,52 @@ class CursorCatalogReader:
             )
             for row in rows
         ]
+
+    def list_semantic_view_names(self, database: str, schema: str) -> Sequence[str]:
+        ident = quote_snowflake_ident(database)
+        rows = self._fetch(
+            f"""
+            SELECT NAME FROM {ident}.INFORMATION_SCHEMA.SEMANTIC_VIEWS
+            WHERE SCHEMA = %s
+            ORDER BY NAME
+            """,
+            (schema,),
+        )
+        return [row[0] for row in rows]
+
+    def list_semantic_view_objects(
+        self, database: str, schema: str, view: str
+    ) -> Mapping[str, Sequence[SemanticObjectRow]]:
+        """One per-view query per catalog view (pin's 90030 fallback shape).
+
+        The schema-wide batch is a pin optimization; the product fetches
+        per table everywhere else, so per-view queries keep the reader
+        uniform. The catalog view name is interpolated from the module
+        constant only — never from caller input.
+        """
+        ident = quote_snowflake_ident(database)
+        objects: dict[str, list[SemanticObjectRow]] = {}
+        for catalog_view in SEMANTIC_CATALOG_VIEWS:
+            rows = self._fetch(
+                f"""
+                SELECT TABLE_NAME, NAME, DATA_TYPE, EXPRESSION, COMMENT, SYNONYMS
+                FROM {ident}.INFORMATION_SCHEMA.{catalog_view}
+                WHERE SEMANTIC_VIEW_SCHEMA = %s AND SEMANTIC_VIEW_NAME = %s
+                """,
+                (schema, view),
+            )
+            objects[catalog_view] = [
+                SemanticObjectRow(
+                    table_name=row[0],
+                    name=row[1],
+                    data_type=row[2],
+                    expression=row[3],
+                    comment=row[4],
+                    synonyms=row[5],
+                )
+                for row in rows
+            ]
+        return objects
 
     def _table_comments(self, database: str, schema: str) -> Mapping[str, str]:
         """COMMENT per table in one schema.
@@ -699,8 +794,11 @@ class SnowflakeSource:
                     service_name=self._config.service_name,
                     schema_name=schema.name,
                 )
+                tables = self._tables_for_schema(
+                    reader, database.name, schema.name, schema_fqn
+                )
                 for record in map_ordered(
-                    self._tables_for_schema(reader, database.name, schema.name, schema_fqn),
+                    tables,
                     partial(
                         self._table_record,
                         reader=reader,
@@ -714,6 +812,9 @@ class SnowflakeSource:
                 ):
                     if record is not None:
                         yield record
+                yield from self._semantic_view_metrics(
+                    reader, database.name, schema, schema_fqn, tables
+                )
                 yield from procedures_for_database_schema(
                     reader,
                     database.name,
@@ -931,7 +1032,28 @@ class SnowflakeSource:
                     )
                 )
             return tables
-        return list(reader.list_tables(database, schema))
+        tables = list(reader.list_tables(database, schema))
+        if self._include_semantic_views():
+            try:
+                for name in reader.list_semantic_view_names(database, schema):
+                    tables.append(
+                        TableRow(
+                            database_name=database,
+                            schema_name=schema,
+                            name=name,
+                            table_type="SEMANTIC_VIEW",
+                        )
+                    )
+            except Exception as exc:
+                # Non-Enterprise accounts have no SEMANTIC_VIEWS catalog
+                # view: warn and continue without semantic views.
+                logger.warning(
+                    "skipping Snowflake semantic views for %s.%s: %s",
+                    database,
+                    schema,
+                    exc,
+                )
+        return tables
 
     def _include_databases(self) -> list[str]:
         if self._config.include_databases:
@@ -967,7 +1089,106 @@ class SnowflakeSource:
             )
         ]
 
+    def _include_semantic_views(self) -> bool:
+        """The includeSemanticViews connection flag (pin default false)."""
+        return bool((self._config.connection or {}).get("includeSemanticViews"))
+
+    def _semantic_view_metrics(
+        self,
+        reader: CatalogReader,
+        database_name: str,
+        schema: SchemaRow,
+        schema_fqn: str,
+        tables: list[TableRow],
+    ) -> Iterable[MetricRecord]:
+        """One MetricRecord per metric on each semantic view in the schema.
+
+        Pin ``yield_table_metrics``: a separate stage that re-reads the
+        semantic catalog for the view, so it runs after the view's
+        TableRecord has been yielded (the sink flushes buffered tables
+        before writing a metric, so the assets back-reference resolves).
+        Failures are swallowed per view (warn + continue) so an
+        unsupported account never fails ingestion of the other views.
+        """
+        if not self._include_semantic_views():
+            return
+        for table in tables:
+            if table.table_type != "SEMANTIC_VIEW":
+                continue
+            try:
+                objects = reader.list_semantic_view_objects(
+                    database_name, schema.name, table.name
+                )
+            except Exception as exc:
+                logger.warning(
+                    "skipping Snowflake semantic view metrics for %s.%s.%s: %s",
+                    database_name,
+                    schema.name,
+                    table.name,
+                    exc,
+                )
+                continue
+            metric_rows = objects.get(SEMANTIC_METRICS, ())
+            if not metric_rows:
+                continue
+            view_fqn = build_fqn(
+                self._config.service_name, database_name, schema.name, table.name
+            )
+            for metric_row in metric_rows:
+                yield build_metric_record(
+                    service=self._config.service_name,
+                    database=database_name,
+                    schema=schema.name,
+                    view=table.name,
+                    view_fqn=view_fqn,
+                    metric_row=metric_row,
+                    dimension_rows=list(
+                        objects.get(SEMANTIC_DIMENSIONS, ())
+                    ),
+                    fact_rows=list(objects.get(SEMANTIC_FACTS, ())),
+                )
+
+    def _semantic_view_columns(
+        self, reader: CatalogReader, table: TableRow
+    ) -> list[ColumnRecord]:
+        """Dimensions/facts of a semantic view as columns (pin
+        ``_fetch_semantic_view_columns``).
+
+        Failures are swallowed (warn + empty columns) so an unsupported
+        account or missing catalog view never fails ingestion of the
+        semantic view itself. Names deduplicate first-wins across the
+        dimension and fact catalogs.
+        """
+        try:
+            objects = reader.list_semantic_view_objects(
+                table.database_name, table.schema_name, table.name
+            )
+        except Exception as exc:
+            logger.warning(
+                "failed to fetch semantic view columns for [%s.%s]: %s",
+                table.schema_name,
+                table.name,
+                exc,
+            )
+            return []
+        merged: dict[str, SemanticObjectRow] = {}
+        for _kind, catalog_view in SEMANTIC_VIEW_COLUMN_KINDS:
+            for row in objects.get(catalog_view, ()):
+                merge_semantic_view_column(merged, row)
+        return [
+            ColumnRecord(
+                name=row.name,
+                data_type=map_snowflake_type(row.data_type),
+                data_type_display=row.data_type,
+                description=row.comment,
+                ordinal_position=index,
+            )
+            for index, row in enumerate(merged.values())
+        ]
+
     def _columns(self, reader: CatalogReader, table: TableRow) -> list[ColumnRecord]:
+        if table.table_type == "SEMANTIC_VIEW":
+            return self._semantic_view_columns(reader, table)
         columns = []
         for column in reader.list_columns(table.database_name, table.schema_name, table.name):
             data_type = map_snowflake_type(column.data_type)

@@ -441,8 +441,8 @@ def test_workflow_pulled_unknown_definition_aborts_case_not_run() -> None:
                 json={
                     "data": [
                         _case_payload(
-                            name="geo_case",
-                            definition="columnValuesToBeAtExpectedLocation",
+                            name="made_up_case",
+                            definition="columnValuesToBeMadeUp",
                         )
                     ]
                 },
@@ -464,7 +464,7 @@ def test_workflow_pulled_unknown_definition_aborts_case_not_run() -> None:
     assert report.failed == 0
     assert len(sink.written) == 1
     assert sink.written[0].test_case_status == "Aborted"
-    assert "columnValuesToBeAtExpectedLocation" in (sink.written[0].result or "")
+    assert "columnValuesToBeMadeUp" in (sink.written[0].result or "")
     client.close()
 
 

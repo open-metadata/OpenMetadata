@@ -19,4 +19,6 @@ def map_table_type(table_type: str) -> str:
         return "View"
     if kind in {"MATERIALIZED_VIEW", "MATERIALIZED VIEW"}:
         return "MaterializedView"
+    if kind == "SEMANTIC_VIEW":
+        return "SemanticView"
     return "Regular"

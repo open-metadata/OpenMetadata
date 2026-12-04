@@ -20,6 +20,8 @@ from smartmetadata_ingestion.records import (
     DashboardRecord,
     DatabaseRecord,
     DatabaseServiceRecord,
+    EntityRef,
+    MetricRecord,
     PipelineRecord,
     SchemaRecord,
     StoredProcedureRecord,
@@ -36,6 +38,7 @@ from smartmetadata_ingestion.sinks.metadata_rest import (
 class FakeClient:
     def __init__(self) -> None:
         self.calls: list[tuple[str, object]] = []
+        self.missing_tables: set[str] = set()
 
     def upsert_database_service(self, payload):
         self.calls.append(("svc", payload))
@@ -81,6 +84,20 @@ class FakeClient:
     def put_lineage(self, *args, **kwargs):
         self.calls.append(("lineage", args, kwargs))
         return {"ok": True}
+
+    def upsert_metric(self, payload):
+        self.calls.append(("metric", payload))
+        return payload
+
+    def get_table_by_name(self, fqn, *, fields=None):
+        self.calls.append(("get_table", fqn))
+        if fqn in self.missing_tables:
+            raise RestError(f"no table {fqn}", status_code=404)
+        return {
+            "id": "table-1",
+            "name": fqn.rsplit(".", 1)[-1],
+            "fullyQualifiedName": fqn,
+        }
 
 
 def _bulk_result(payloads: list[dict]) -> dict:
@@ -965,3 +982,51 @@ def test_patch_handles_composite_and_cross_schema_keys() -> None:
             ],
         }
     ]
+
+
+def _metric_record() -> MetricRecord:
+    return MetricRecord(
+        name="warehouse-abc123",
+        display_name="revenue",
+        description="Total revenue",
+        metric_type="SUM",
+        metric_expression={"language": "SQL", "code": "SUM(orders.total)"},
+        dimensions=[{"name": "customers.region", "type": "CATEGORICAL"}],
+        measures=[{"name": "orders.total", "aggregation": "SUM"}],
+        assets=[EntityRef(type="table", fully_qualified_name="warehouse.ANALYTICS.PUBLIC.SALES")],
+    )
+
+
+def test_bulk_sink_flushes_before_metric() -> None:
+    client = FakeClient()
+    sink = BulkMetadataRestSink(client, batch_size=50)
+    sink.write(TableRecord(name="SALES", database_schema="warehouse.ANALYTICS.PUBLIC", columns=[]))
+    assert client.calls == []
+    sink.write(_metric_record())
+    kinds = [c[0] for c in client.calls]
+    assert kinds.index("bulk_table") < kinds.index("metric")
+    _, payload = client.calls[kinds.index("metric")]
+    assert payload["name"] == "warehouse-abc123"
+    assert payload["metricType"] == "SUM"
+    assert payload["metricExpression"] == {"language": "SQL", "code": "SUM(orders.total)"}
+    assert payload["dimensions"] == [{"name": "customers.region", "type": "CATEGORICAL"}]
+    assert payload["measures"] == [{"name": "orders.total", "aggregation": "SUM"}]
+    assert payload["assets"] == [
+        {
+            "id": "table-1",
+            "type": "table",
+            "name": "SALES",
+            "fullyQualifiedName": "warehouse.ANALYTICS.PUBLIC.SALES",
+        }
+    ]
+
+
+def test_metric_without_known_asset_still_writes() -> None:
+    client = FakeClient()
+    client.missing_tables.add("warehouse.ANALYTICS.PUBLIC.SALES")
+    sink = BulkMetadataRestSink(client, batch_size=50)
+    sink.write(_metric_record())
+    kinds = [c[0] for c in client.calls]
+    assert "metric" in kinds
+    _, payload = client.calls[kinds.index("metric")]
+    assert "assets" not in payload

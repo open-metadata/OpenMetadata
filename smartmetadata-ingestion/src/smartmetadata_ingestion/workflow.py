@@ -1185,11 +1185,13 @@ class TestSuiteWorkflow(MetadataWorkflow):
         execute: Any | None = None,
         fetch_keys: Any | None = None,
         fetch_rows: Any | None = None,
+        fetch_all: Any | None = None,
         run_id: str | None = None,
     ) -> None:
         self._injected_execute = execute
         self._injected_fetch_keys = fetch_keys
         self._injected_fetch_rows = fetch_rows
+        self._injected_fetch_all = fetch_all
         self._pulled_suites: list[PulledSuite] | None = None
         self._validator_builder: ValidatorBuilder | None = None
         super().__init__(
@@ -1231,6 +1233,7 @@ class TestSuiteWorkflow(MetadataWorkflow):
                 fetch_keys=self._injected_fetch_keys,
                 fetch_rows=self._injected_fetch_rows,
                 service_resolver=self._client.get_database_service_by_name,
+                fetch_all=self._injected_fetch_all or self._fetch_all,
             )
 
     def _execute_scalar(self, sql: str) -> Any:
@@ -1245,6 +1248,18 @@ class TestSuiteWorkflow(MetadataWorkflow):
         if row is None:
             raise WorkflowError(f"test case query returned no rows: {sql}")
         return row[0]
+
+    def _fetch_all(self, sql: str) -> list[tuple[Any, ...]]:
+        # Row fetching for validators that classify rows in Python
+        # (expected-location); the scalar callback above cannot serve them.
+        connect = self._quality_binding.connect(self.config.source.connection or {})
+        with connect() as connection:
+            cursor = connection.cursor()
+            try:
+                cursor.execute(sql)
+                return [tuple(row) for row in cursor.fetchall()]
+            finally:
+                cursor.close()
 
     def _execute_records(self) -> None:
         timestamp = now_ms()

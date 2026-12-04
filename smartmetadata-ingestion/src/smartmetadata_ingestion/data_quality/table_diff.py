@@ -69,8 +69,6 @@ logger = logging.getLogger(__name__)
 # SapHana, unknown — has no product data-diff binding and fails closed at
 # compile time instead of silently running on the left connection.
 SERVICE_TYPE_TO_SOURCE_TYPE: dict[str, str] = {
-    "postgres": "postgres",
-    "mysql": "mysql",
     "mssql": "mssql",
     "azuresql": "azuresql",
     "snowflake": "snowflake",
@@ -83,8 +81,6 @@ SERVICE_TYPE_TO_SOURCE_TYPE: dict[str, str] = {
 # Workflow dialect (lowercase) -> pin ``DatabaseServiceType`` display name,
 # for the schema tables' ``serviceType`` (pin ``SchemaDiffResult``).
 _SERVICE_TYPE_DISPLAY: dict[str, str] = {
-    "postgres": "Postgres",
-    "mysql": "Mysql",
     "mssql": "Mssql",
     "azuresql": "AzureSQL",
     "snowflake": "Snowflake",

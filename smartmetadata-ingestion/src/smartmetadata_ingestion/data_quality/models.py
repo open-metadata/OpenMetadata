@@ -176,6 +176,17 @@ class PulledTestCase:
     parameter_values: tuple[TestCaseParameter, ...] = field(default_factory=tuple)
     test_suite_id: str | None = None
     compute_passed_failed_row_count: bool = True
+    # The pulled test definition, when the server expands it (the pull
+    # requests ``fields=testDefinition``): ``validatorClass`` routes
+    # rule-library definitions, ``sqlExpression`` is the rule-library
+    # template, and ``definition_declares_threshold_unit`` records
+    # whether the definition declares ``thresholdUnit`` (only then does
+    # a rule-library case read a failure threshold — official
+    # ``RuleLibraryThresholdMixin``). A reference-only definition leaves
+    # all three at their defaults.
+    validator_class: str | None = None
+    definition_sql_expression: str | None = None
+    definition_declares_threshold_unit: bool = False
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> PulledTestCase:
@@ -194,6 +205,21 @@ class PulledTestCase:
         )
         if not isinstance(definition_fqn, str) or not definition_fqn:
             raise WorkflowError(f"test case {fqn!r} without a testDefinition reference")
+        validator_class = (
+            definition.get("validatorClass") if isinstance(definition, dict) else None
+        )
+        sql_expression = (
+            definition.get("sqlExpression") if isinstance(definition, dict) else None
+        )
+        if isinstance(sql_expression, dict):
+            sql_expression = sql_expression.get("root")
+        parameter_definition = (
+            definition.get("parameterDefinition") if isinstance(definition, dict) else None
+        )
+        declares_threshold_unit = any(
+            isinstance(item, dict) and item.get("name") == "thresholdUnit"
+            for item in (parameter_definition or [])
+        )
         parameters: list[TestCaseParameter] = []
         for item in payload.get("parameterValues") or []:
             if not isinstance(item, dict):
@@ -221,6 +247,13 @@ class PulledTestCase:
             compute_passed_failed_row_count=(
                 True if compute_counts is None else bool(compute_counts)
             ),
+            validator_class=(
+                validator_class if isinstance(validator_class, str) else None
+            ),
+            definition_sql_expression=(
+                sql_expression if isinstance(sql_expression, str) else None
+            ),
+            definition_declares_threshold_unit=declares_threshold_unit,
         )
 
     def param(self, name: str, default: str | None = None) -> str | None:

@@ -56,6 +56,7 @@ SYSTEM_SETTINGS_PATH = "/v1/system/settings"
 INGESTION_PIPELINES_PATH = "/v1/services/ingestionPipelines"
 CLASSIFICATIONS_PATH = "/v1/classifications"
 TAGS_PATH = "/v1/tags"
+METRICS_PATH = "/v1/metrics"
 APPS_PATH = "/v1/apps"
 TEAMS_PATH = "/v1/teams"
 
@@ -951,6 +952,17 @@ class RestClient:
 
     def upsert_app(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._as_object(self.request("PUT", APPS_PATH, json=payload))
+
+    def upsert_metric(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._as_object(self.request("PUT", METRICS_PATH, json=payload))
+
+    def get_metric_by_name(self, name: str) -> dict[str, Any]:
+        """GET /v1/metrics/name/{name} (raises RestError on 404 — the
+        caller decides whether absence is data or failure)."""
+        if not name or not str(name).strip():
+            raise WorkflowError("metric name is required")
+        path = f"{METRICS_PATH}/name/{encode_path_segment(str(name).strip())}"
+        return self._as_object(self.request("GET", path))
 
     @staticmethod
     def _as_object(payload: Any) -> dict[str, Any]:
