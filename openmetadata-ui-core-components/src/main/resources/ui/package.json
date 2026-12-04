@@ -208,7 +208,8 @@
     "esbuild": "^0.28.1",
     "ws": "8.23.0",
     "js-yaml": "^5.4.1",
-    "vite": "7.3.7"
+    "vite": "7.3.7",
+    "tar": "^8.1.2"
   },
   "publishConfig": {
     "access": "restricted",

@@ -357,6 +357,7 @@
     "follow-redirects": "^1.16.2",
     "@codemirror/state": "^6",
     "@codemirror/view": "^6",
-    "i18next": "26.7.1"
+    "i18next": "26.7.1",
+    "tar": "^8.1.2"
   }
 }
