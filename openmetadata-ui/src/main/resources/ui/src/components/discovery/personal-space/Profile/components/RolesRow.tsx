@@ -19,15 +19,13 @@ import type { Key } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { TERM_ADMIN } from '../../../../../constants/constants';
 import { Role } from '../../../../../generated/entity/teams/role';
-import {
-  EntityReference,
-  User,
-} from '../../../../../generated/entity/teams/user';
+import { User } from '../../../../../generated/entity/teams/user';
 import { useAuth } from '../../../../../hooks/authHooks';
 import { useProfileCopy } from '../../../../../hooks/discovery/personal-space/useUserProfile';
 import { searchRoles } from '../../../../../rest/rolesAPIV1';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
+import { getUserRoleRefs } from '../../../../../utils/UsersPureUtils';
 import ChipBadgeList from './ChipBadgeList';
 import InlineEditCard from './InlineEditCard';
 
@@ -126,21 +124,10 @@ const RolesRow: React.FC<RolesRowProps> = ({
     );
   };
 
-  // Admin is stored as `isAdmin`, not as a role entity, so surface it as a
-  // synthetic chip — otherwise an admin-only user reads as "No roles assigned".
-  const roleChips = useMemo(() => {
-    const chips: EntityReference[] = [...(userData.roles ?? [])];
-    if (userData.isAdmin) {
-      chips.push({
-        id: TERM_ADMIN,
-        type: 'role',
-        name: t('label.admin-superuser'),
-        displayName: t('label.admin-superuser'),
-      });
-    }
-
-    return chips;
-  }, [userData.roles, userData.isAdmin, t]);
+  const roleChips = useMemo(
+    () => getUserRoleRefs(userData, t('label.admin-superuser')),
+    [userData, t]
+  );
 
   return (
     <InlineEditCard

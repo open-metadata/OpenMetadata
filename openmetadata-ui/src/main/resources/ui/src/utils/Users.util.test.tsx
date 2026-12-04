@@ -12,12 +12,17 @@
  */
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { TERM_ADMIN } from '../constants/constants';
 import { MASKED_EMAIL } from '../constants/User.constants';
 import { User } from '../generated/entity/teams/user';
 import { useApplicationStore } from '../hooks/useApplicationStore';
 import { getUserByName } from '../rest/userAPI';
 import { userCellRenderer } from './Users.util';
-import { getUserIdentifier, isMaskedEmail } from './UsersPureUtils';
+import {
+  getUserIdentifier,
+  getUserRoleRefs,
+  isMaskedEmail,
+} from './UsersPureUtils';
 
 jest.mock('../rest/userAPI', () => ({
   getUserByName: jest.fn(),
@@ -91,5 +96,29 @@ describe('User Utils -- isMaskedEmail', () => {
     const result = isMaskedEmail(email);
 
     expect(result).toBe(false);
+  });
+});
+
+describe('User Utils -- getUserRoleRefs', () => {
+  const role = { id: 'r1', type: 'role', name: 'DataSteward' };
+
+  it('returns the role entities of a non-admin', () => {
+    expect(getUserRoleRefs({ roles: [role] }, 'Admin')).toEqual([role]);
+    expect(getUserRoleRefs({}, 'Admin')).toEqual([]);
+  });
+
+  it('adds Admin first for an admin, with or without role entities', () => {
+    const admin = {
+      id: TERM_ADMIN,
+      type: 'role',
+      name: 'Admin',
+      displayName: 'Admin',
+    };
+
+    expect(getUserRoleRefs({ isAdmin: true }, 'Admin')).toEqual([admin]);
+    expect(getUserRoleRefs({ isAdmin: true, roles: [role] }, 'Admin')).toEqual([
+      admin,
+      role,
+    ]);
   });
 });

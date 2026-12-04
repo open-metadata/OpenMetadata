@@ -25,7 +25,10 @@ import { Team, TeamType } from '../../../../../../generated/entity/teams/team';
 import { User } from '../../../../../../generated/entity/teams/user';
 import { EntityReference } from '../../../../../../generated/entity/type';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
-import { getUserIdentifier } from '../../../../../../utils/UsersPureUtils';
+import {
+  getUserIdentifier,
+  getUserRoleRefs,
+} from '../../../../../../utils/UsersPureUtils';
 import RichTextEditorPreviewerV1 from '../../../../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import type { ColumnsType } from '../../../../../common/Table/Table.interface';
 import type { MembersView } from './Members.types';
@@ -250,7 +253,7 @@ export const getUserColumns = (
       <EntityLinksCell
         emptyLabel={t('label.no-entity', { entity: t('label.role') })}
         goTo={goTo}
-        items={record.roles}
+        items={getUserRoleRefs(record, t('label.admin-superuser'))}
         targetFn={profileHash.role}
       />
     ),

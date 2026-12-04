@@ -25,13 +25,27 @@ import { Button as AriaButton } from 'react-aria-components';
 import { Link } from 'react-router-dom';
 import UserPopOverCard from '../components/common/PopOverCard/UserPopOverCard';
 import { ColumnsType } from '../components/common/Table/Table.interface';
+import { TERM_ADMIN } from '../constants/constants';
 import { EntityReference, User } from '../generated/entity/teams/user';
 import { getEntityName } from './EntityNameUtils';
 import { t } from './i18next/LocalUtil';
 import { LIST_CAP } from './PermissionsUtils';
 import { getRoleWithFqnPath, getTeamsWithFqnPath } from './RouterUtils';
 import { getSettingsLink } from './SettingsModalLinkUtils';
-import { getUserIdentifier } from './UsersPureUtils';
+import { getUserIdentifier, getUserRoleRefs } from './UsersPureUtils';
+
+// The synthetic Admin role has no role page to link to.
+const renderRole = (role: EntityReference) =>
+  role.id === TERM_ADMIN ? (
+    <span key={role.id}>{getEntityName(role)}</span>
+  ) : (
+    <Link
+      className="cursor-pointer"
+      key={role.id}
+      to={getSettingsLink(getRoleWithFqnPath(role.fullyQualifiedName ?? ''))}>
+      {getEntityName(role)}
+    </Link>
+  );
 
 export const userCellRenderer = (user: EntityReference | User) => {
   return user.name ? (
@@ -163,14 +177,15 @@ export const commonUserDetailColumns = (
     dataIndex: 'roles',
     key: 'roles',
     render: (_, record) => {
-      const listLength = record.roles?.length ?? 0;
+      const roles = getUserRoleRefs(record, t('label.admin-superuser'));
+      const listLength = roles.length;
       const hasMore = listLength > LIST_CAP;
 
       if (isLoading) {
         return <Skeleton height={16} />;
       }
 
-      if (isUndefined(record.roles) || isEmpty(record.roles)) {
+      if (isEmpty(roles)) {
         return <>{t('label.no-entity', { entity: t('label.role') })}</>;
       } else {
         return (
@@ -182,16 +197,7 @@ export const commonUserDetailColumns = (
             gap={1}
             itemClassName="layout-space-item"
             wrap="wrap">
-            {record.roles.slice(0, LIST_CAP).map((role) => (
-              <Link
-                className="cursor-pointer"
-                key={uniqueId()}
-                to={getSettingsLink(
-                  getRoleWithFqnPath(role.fullyQualifiedName ?? '')
-                )}>
-                {getEntityName(role)}
-              </Link>
-            ))}
+            {roles.slice(0, LIST_CAP).map(renderRole)}
             {hasMore && (
               <PopoverTrigger>
                 <AriaButton
@@ -214,16 +220,7 @@ export const commonUserDetailColumns = (
                     gap={1}
                     itemClassName="layout-space-item"
                     wrap="wrap">
-                    {record.roles.slice(LIST_CAP).map((role) => (
-                      <Link
-                        className="cursor-pointer"
-                        key={uniqueId()}
-                        to={getSettingsLink(
-                          getRoleWithFqnPath(role.fullyQualifiedName ?? '')
-                        )}>
-                        {getEntityName(role)}
-                      </Link>
-                    ))}
+                    {roles.slice(LIST_CAP).map(renderRole)}
                   </Box>
                 </Popover>
               </PopoverTrigger>
