@@ -1522,7 +1522,7 @@ test.describe('Domains', () => {
     'Verify duplicate domain creation',
     migratedTo.split(
       'src/test/browser/domains/AddDomainForm.browser.test.tsx',
-      'DomainResourceIT#post_entityAlreadyExists_409_conflict'
+      'DomainResourceIT#post_aDuplicateDomainName_409'
     ),
     async ({ page }) => {
       const { afterAction, apiContext } = await getApiContext(page);
@@ -2841,8 +2841,9 @@ test.describe('Domain Rename Comprehensive Tests', () => {
 
   test(
     'Rename to existing domain name shows appropriate error',
-    migratedTo.browser(
-      'src/test/browser/domains/DomainDetailsHeader.browser.test.tsx'
+    migratedTo.split(
+      'src/test/browser/domains/DomainDetailsHeader.browser.test.tsx',
+      'DomainResourceIT#patch_renameToAnExistingDomainName_400'
     ),
     async ({ page }) => {
       const { afterAction, apiContext } = await getApiContext(page);

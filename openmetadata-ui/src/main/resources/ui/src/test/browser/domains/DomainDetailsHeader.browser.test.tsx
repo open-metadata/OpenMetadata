@@ -17,9 +17,8 @@
  * its owner editing the description.
  * That the server applies the rename to its children is DomainResourceIT's job.
  */
-import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
 import { http, HttpResponse } from 'msw';
-import { afterEach, describe, expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { Domain } from '../../../generated/entity/domains/domain';
 import { User } from '../../../generated/entity/teams/user';
@@ -30,7 +29,7 @@ import { serveEntity } from '../fixtures/entityPage';
 import { DATA_CONSUMER, servePersona } from '../fixtures/personas';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
-import { renderApp } from '../renderWithApp';
+import { closeToastsAfterEach, renderWithToasts } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 
 const [DOMAIN] = DOMAINS;
@@ -43,15 +42,7 @@ const openDomain = async (domain: Domain = DOMAIN, user?: User) => {
       HttpResponse.json({ hits: { total: { value: 0 }, hits: [] } })
     )
   );
-  // The app's toast host (AppContainer) is outside the router renderApp mounts.
-  await renderApp(`/domain/${domain.fullyQualifiedName}`, user, {
-    wrap: (app) => (
-      <>
-        <ToastProvider />
-        {app}
-      </>
-    ),
-  });
+  await renderWithToasts(`/domain/${domain.fullyQualifiedName}`, user);
 
   await expect
     .element(page.getByTestId('entity-header-name'), {
@@ -77,9 +68,7 @@ const openRename = async () => {
 };
 
 describe('Domain details header', suiteTimeout(150_000), () => {
-  afterEach(() => {
-    toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
-  });
+  closeToastsAfterEach();
 
   test('renaming the display name sends it and shows it in the header', async () => {
     const server = await openDomain();

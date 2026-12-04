@@ -17,16 +17,16 @@
  * lands on the data products list. That the server inherits them is
  * DataProductResourceIT's job.
  */
-import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
 import { http, HttpResponse } from 'msw';
-import { afterEach, describe, expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DataProduct } from '../../../generated/entity/domains/dataProduct';
 import { DATA_PRODUCTS } from '../fixtures/domains';
 import { serveEntity } from '../fixtures/entityPage';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
-import { currentUrl, renderApp } from '../renderWithApp';
+import { currentUrl } from '../renderWithApp';
+import { closeToastsAfterEach, renderWithToasts } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 
 const [DATA_PRODUCT] = DATA_PRODUCTS;
@@ -47,15 +47,7 @@ const openDataProduct = async (dataProduct: DataProduct = DATA_PRODUCT) => {
       })
     )
   );
-  // The app's toast host (AppContainer) is outside the router renderApp mounts.
-  await renderApp(`/dataProduct/${dataProduct.fullyQualifiedName}`, undefined, {
-    wrap: (app) => (
-      <>
-        <ToastProvider />
-        {app}
-      </>
-    ),
-  });
+  await renderWithToasts(`/dataProduct/${dataProduct.fullyQualifiedName}`);
 
   await expect
     .element(page.getByTestId('entity-header-display-name'), {
@@ -69,9 +61,7 @@ const openDataProduct = async (dataProduct: DataProduct = DATA_PRODUCT) => {
 };
 
 describe('Data product details page', suiteTimeout(150_000), () => {
-  afterEach(() => {
-    toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
-  });
+  closeToastsAfterEach();
 
   test('a data product without a description opens', async () => {
     const { description: _description, ...dataProduct } = DATA_PRODUCT;
@@ -107,7 +97,7 @@ describe('Data product details page', suiteTimeout(150_000), () => {
     await expect.element(page.getByTestId('add-entity-button')).toBeVisible();
 
     expect(deletes).toEqual([`/api/v1/dataProducts/${DATA_PRODUCT.id}`]);
-    expect(currentUrl()).toMatch(/^\/dataProduct/);
+    expect(currentUrl()).toBe('/dataProduct');
   });
 
   test('owners and experts inherited from its domain are shown, the owner marked inherited', async () => {

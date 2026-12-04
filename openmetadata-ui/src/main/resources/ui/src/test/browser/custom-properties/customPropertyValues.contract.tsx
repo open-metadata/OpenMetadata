@@ -25,7 +25,6 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { APICollection } from '../../../generated/entity/data/apiCollection';
-import { APIServiceType } from '../../../generated/entity/services/apiService';
 import {
   entityConfig,
   EntityLabel,
@@ -42,7 +41,7 @@ import {
 } from '../fixtures/customProperties';
 import { UNTOUCHED } from '../fixtures/dataAssets';
 import { EntityServer, serveEntity } from '../fixtures/entityPage';
-import { serveEmptyLists } from '../fixtures/hierarchy';
+import { API_COLLECTION, serveEmptyLists } from '../fixtures/hierarchy';
 import { ADMIN } from '../fixtures/personas';
 import { serveSearch } from '../fixtures/search';
 import { EMPTY_LIST, worker } from '../msw';
@@ -57,33 +56,17 @@ type ValuesLabel =
   | 'DatabaseSchema'
   | 'ApiCollection';
 
-const makeApiCollection = (): APICollection => ({
-  ...UNTOUCHED,
-  id: '3d4b5c6e-0000-4000-8000-000000000102',
-  name: 'pw_collection',
-  fullyQualifiedName: 'pw_api_service.pw_collection',
-  service: {
-    id: '3d4b5c6e-0000-4000-8000-000000000101',
-    type: 'apiService',
-    name: 'pw_api_service',
-    fullyQualifiedName: 'pw_api_service',
-  },
-  serviceType: APIServiceType.REST,
-  domains: [],
-  dataProducts: [],
-});
-
 /** An API collection's page; it lists its endpoints, none here. */
-const API_COLLECTION: PageConfig = {
-  url: `/apiCollection/${makeApiCollection().fullyQualifiedName}`,
+const API_COLLECTION_PAGE: PageConfig = {
+  url: `/apiCollection/${API_COLLECTION.fullyQualifiedName}`,
   endpoint: 'apiCollections',
-  make: makeApiCollection,
+  make: () => ({ ...UNTOUCHED, ...API_COLLECTION } as APICollection),
   serveExtras: () => serveEmptyLists(['/api/v1/apiEndpoints']),
 };
 
 const configOf = (label: ValuesLabel): PageConfig => {
   if (label === 'ApiCollection') {
-    return API_COLLECTION;
+    return API_COLLECTION_PAGE;
   }
 
   return label === 'Database' || label === 'DatabaseSchema'
