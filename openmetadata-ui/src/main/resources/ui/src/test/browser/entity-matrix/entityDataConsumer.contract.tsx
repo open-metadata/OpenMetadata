@@ -85,54 +85,63 @@ export const describeEveryOperation = (
   describe.each([
     ['allowed', ALLOWED_EVERY_OPERATION],
     ['denied', DENIED_EVERY_OPERATION],
-  ] as const)(`A ${label}, every operation %s`, (effect, persona) => {
-    const open = effect === 'allowed';
+  ] as const)(
+    `A ${label}, every operation %s`,
+    suiteTimeout(60_000),
+    (effect, persona) => {
+      const open = effect === 'allowed';
 
-    beforeEach(async () => {
-      serveEntityType(entityType, [property]);
-      await mountEntityPage(config, persona);
-    }, scaled(90_000));
+      beforeEach(async () => {
+        serveEntityType(entityType, [property]);
+        await mountEntityPage(config, persona);
+      }, scaled(90_000));
 
-    test('edit controls on the header, tags, glossary terms, manage menu and custom properties', async () => {
-      for (const panel of [
-        'KnowledgePanel.Tags',
-        'KnowledgePanel.GlossaryTerms',
-      ]) {
-        await expect.element(page.getByTestId(panel)).toBeVisible();
-        await expectShown(page.getByTestId(panel).getByTestId('add-tag'), open);
-      }
-      for (const control of ['edit-description', 'edit-tier', 'edit-owner']) {
-        await expectShown(page.getByTestId(control), open);
-      }
-
-      await expectShown(
-        page.getByTestId('manage-button'),
-        open || manageMenuWhenDenied
-      );
-      if (open || manageMenuWhenDenied) {
-        await openPicker(
-          page.getByTestId('manage-button'),
-          page.getByRole('menu')
-        );
-        for (const action of ['rename-button', 'delete-button']) {
-          await expectShown(page.getByRole('menu').getByTestId(action), open);
+      test('edit controls on the header, tags, glossary terms, manage menu and custom properties', async () => {
+        for (const panel of [
+          'KnowledgePanel.Tags',
+          'KnowledgePanel.GlossaryTerms',
+        ]) {
+          await expect.element(page.getByTestId(panel)).toBeVisible();
+          await expectShown(
+            page.getByTestId(panel).getByTestId('add-tag'),
+            open
+          );
         }
-        await userEvent.keyboard('{Escape}');
+        for (const control of ['edit-description', 'edit-tier', 'edit-owner']) {
+          await expectShown(page.getByTestId(control), open);
+        }
 
-        await expect.element(page.getByRole('menu')).not.toBeInTheDocument();
-      }
+        await expectShown(
+          page.getByTestId('manage-button'),
+          open || manageMenuWhenDenied
+        );
+        if (open || manageMenuWhenDenied) {
+          await openPicker(
+            page.getByTestId('manage-button'),
+            page.getByRole('menu')
+          );
+          for (const action of ['rename-button', 'delete-button']) {
+            await expectShown(page.getByRole('menu').getByTestId(action), open);
+          }
+          await userEvent.keyboard('{Escape}');
 
-      await userEvent.click(page.getByTestId('custom_properties'));
-      const card = page.getByTestId(`custom-property-${property.name}-card`);
+          await expect.element(page.getByRole('menu')).not.toBeInTheDocument();
+        }
 
-      await expect.element(card).toBeVisible();
-      // An empty property offers Add; one with a value offers its pencil.
-      await expectShown(
-        card.getByTestId('edit-icon').or(card.getByTestId('add-value-button')),
-        open
-      );
-    });
-  });
+        await userEvent.click(page.getByTestId('custom_properties'));
+        const card = page.getByTestId(`custom-property-${property.name}-card`);
+
+        await expect.element(card).toBeVisible();
+        // An empty property offers Add; one with a value offers its pencil.
+        await expectShown(
+          card
+            .getByTestId('edit-icon')
+            .or(card.getByTestId('add-value-button')),
+          open
+        );
+      });
+    }
+  );
 };
 
 /** The entity type a label's custom properties and permissions belong to. */
