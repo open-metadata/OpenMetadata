@@ -131,10 +131,11 @@ def test_catalog(cli, metabase):
   references in the connection, as `metabase/connector.py` does.
 - `ExpectedDashboardCatalog(service_name, dashboards, charts, datamodels)` is the whole service:
   `ExpectedDashboard` names the exact chart and data-model names linked under it, and `None` on an
-  optional field (display name, description, project, URL, chart type) leaves it unchecked. Link
+  optional field (display name, description, project, URL, chart type, tags) leaves it unchecked;
+  `tags=frozenset()` requires an untagged dashboard. Link
   targets must be declared and names unique; violations raise before polling.
-- `dashboard_catalog_query(om, service)` reads every page of dashboards (with `charts` and
-  `dataModels`), charts and data models; `dashboard_catalog_matches(expected)` rejects missing,
+- `dashboard_catalog_query(om, service)` reads every page of dashboards (with `charts`,
+  `dataModels` and `tags`), charts and data models; `dashboard_catalog_matches(expected)` rejects missing,
   unexpected and duplicate FQNs, compares declared fields, and checks every link exactly: a
   reference must carry the right entity type and the UUID of the observed target, and `charts=None`
   fails when links are expected. `meta/test_dashboard_checks.py` proves each rejection offline,
@@ -151,7 +152,12 @@ connector: Metabase names dashboards and charts by their numeric IDs, and the UR
 types are written out by hand in `metabase/baseline.py` and `metabase/expected.py`. Account for
 synthetic entities explicitly, as Metabase's `default` dashboard of unfiled questions is.
 
-A connector whose source cannot be seeded, such as a shared Tableau or PowerBI tenant, still owns
+A shared SaaS tenant can often still be owned: `powerbi/` copies a reviewed fixture into a workspace
+each test creates and deletes, and `tableau/` combines both: a checked, read-only template for what
+the connector reads from Tableau's lagging Metadata API, and published copies in a per-test project
+for mutations.
+
+A connector whose source cannot be seeded at all still owns
 its OM service. Its fixture supplies anchored dashboard/chart filters for the pre-provisioned assets
 and declares their expected catalog; nothing in `features/dashboard/` creates or reads source
 content, so the same checks apply. Mutation contracts (deletion, repeat with changes) need an owned
