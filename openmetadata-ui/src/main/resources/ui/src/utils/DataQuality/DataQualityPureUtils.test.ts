@@ -16,6 +16,7 @@ import type { TestCase } from '../../generated/tests/testCase';
 import {
   aggregateTestResultsByEntity,
   createUpdatedTestCasePatch,
+  getNotCoveredTablesQueryFilter,
 } from './DataQualityPureUtils';
 
 const baseTestCase = {
@@ -72,6 +73,23 @@ describe('createUpdatedTestCasePatch description branch', () => {
     });
 
     expect(findDescriptionOp(ops)?.op).toBe('remove');
+  });
+});
+
+describe('getNotCoveredTablesQueryFilter', () => {
+  it('scopes a domain to its sub-domains, matching the coverage count', () => {
+    const { must } = getNotCoveredTablesQueryFilter({
+      domainFqn: 'Parent',
+    }).query.bool;
+
+    expect(must).toContainEqual({
+      bool: {
+        should: [
+          { term: { 'domains.fullyQualifiedName': 'Parent' } },
+          { prefix: { 'domains.fullyQualifiedName': 'Parent.' } },
+        ],
+      },
+    });
   });
 });
 

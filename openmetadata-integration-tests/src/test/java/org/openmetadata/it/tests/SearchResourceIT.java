@@ -2172,6 +2172,48 @@ public class SearchResourceIT {
         path + " returned " + response.body());
   }
 
+  /**
+   * The navbar's search scope picker sends each option's index alias as {@code index}
+   * (searchClassBase.getGlobalSearchOptions() in the UI, "All" as {@code dataAsset}); an alias the
+   * server does not know is a 400, so every option must answer 200.
+   */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "dataAsset",
+        "database",
+        "databaseSchema",
+        "table",
+        "tableColumn",
+        "topic",
+        "dashboard",
+        "chart",
+        "pipeline",
+        "mlmodel",
+        "container",
+        "storedProcedure",
+        "dashboardDataModel",
+        "glossaryTerm",
+        "tag",
+        "searchIndex",
+        "dataProduct",
+        "apiEndpoint",
+        "apiCollection",
+        "metric",
+        "directory",
+        "file",
+        "spreadsheet",
+        "worksheet",
+        "page"
+      })
+  void testGlobalSearchScopesAreKnownIndexes(String index) throws Exception {
+    HttpResponse<String> response =
+        httpGetSearch("/v1/search/query?q=dim&from=0&size=5&index=" + index);
+
+    assertEquals(200, response.statusCode(), index + " returned " + response.body());
+    assertTrue(OBJECT_MAPPER.readTree(response.body()).has("hits"), response.body());
+  }
+
   @Test
   void testMissingDocumentInAKnownIndexIsNotFound() throws Exception {
     HttpResponse<String> response =

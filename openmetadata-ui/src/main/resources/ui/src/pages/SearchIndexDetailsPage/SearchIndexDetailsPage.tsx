@@ -640,7 +640,7 @@ function SearchIndexDetailsPage() {
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={afterDomainUpdateAction}
+            afterEntityUpdateAction={afterDomainUpdateAction}
             dataAsset={searchIndexDetails}
             entityType={EntityType.SEARCH_INDEX}
             openTaskCount={feedCount.openTaskCount}

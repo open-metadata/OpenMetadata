@@ -27,7 +27,7 @@ _CALLERS = {
     "legacy": ("ci-nightly.yml", "python-cli-e2e", "plan"),
     "v2": ("py-cli-e2e-tests-v2.yml", "py-cli-e2e-tests-v2", "prepare-classification-models"),
 }
-_TEST_STEP_IDS = ("tests", "e2e-v2-test", "e2e-v2-bigquery-test", "e2e-v2-snowflake-test")
+_TEST_STEP_IDS = ("tests", "e2e-v2-test", "e2e-v2-bigquery-test", "e2e-v2-snowflake-test", "e2e-v2-redshift-test")
 _SECRET_REFERENCE = re.compile(r"secrets\.([A-Za-z0-9_]+)")
 
 
@@ -128,6 +128,8 @@ def _run_workflow(tmp_path, connector, command_exit=0, caller="v2", workload="")
         ("v2", "mysql", 1, "v2", False),
         ("v2", "bigquery", 0, "v2", False),
         ("v2", "snowflake", 0, "v2", False),
+        ("v2", "redshift", 0, "v2", False),
+        ("v2", "exasol", 0, "v2", False),
     ],
 )
 def test_ci_forwards_caller_inputs_and_command_status(
@@ -189,12 +191,23 @@ def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
             "E2E_SNOWFLAKE_WAREHOUSE": "TEST_SNOWFLAKE_WAREHOUSE",
             "E2E_SNOWFLAKE_DATABASE": "TEST_SNOWFLAKE_DATABASE_E2E",
         },
+        "e2e-v2-redshift-test": {
+            "E2E_REDSHIFT_HOST_PORT": "E2E_REDSHIFT_HOST_PORT",
+            "E2E_REDSHIFT_USERNAME": "E2E_REDSHIFT_USERNAME",
+            "E2E_REDSHIFT_PASSWORD": "E2E_REDSHIFT_PASSWORD",
+        },
     }
     for owner, secrets in secrets_by_step.items():
         for key, secret in secrets.items():
             assert key not in job["env"]
             assert steps[owner]["env"][key] == f"${{{{ secrets.{secret} }}}}"
-    owners = {"TEST_BQ_": "e2e-v2-bigquery-test", "TEST_SNOWFLAKE_": "e2e-v2-snowflake-test"}
+    assert "E2E_REDSHIFT_DB" not in job["env"]
+    assert steps["e2e-v2-redshift-test"]["env"]["E2E_REDSHIFT_DB"] == "dev"
+    owners = {
+        "TEST_BQ_": "e2e-v2-bigquery-test",
+        "TEST_SNOWFLAKE_": "e2e-v2-snowflake-test",
+        "E2E_REDSHIFT_": "e2e-v2-redshift-test",
+    }
     scopes = [("the job", {key: value for key, value in job.items() if key != "steps"})]
     scopes += [
         (step.get("id", step.get("name", step.get("uses"))), step) for step in job["steps"] if step.get("id") != "tests"
@@ -223,3 +236,15 @@ def test_ci_queues_the_v1_and_v2_snowflake_jobs_in_one_group():
         assert _condition_holds(condition, "snowflake", suite)
         assert not _condition_holds(condition, "mysql", suite)
         assert ast.literal_eval(group.strip()) == "cli-e2e-snowflake-database"
+
+
+def test_ci_reclaims_runner_disk_before_either_exasol_suite():
+    """The Exasol image needs the reclaimed disk whichever suite runs it, and no other connector pays for it."""
+    _, _, reusable, _ = _workflows("v2")
+    steps = reusable["jobs"]["py-cli-e2e-tests"]["steps"]
+    reclaim = next(step for step in steps if step.get("name") == "Reclaim unused disk for Exasol")
+    test_steps = [step.get("id") for step in steps if step.get("id") in _TEST_STEP_IDS]
+    assert steps.index(reclaim) < min(index for index, step in enumerate(steps) if step.get("id") in test_steps)
+    for suite in ("legacy", "v2"):
+        assert _condition_holds(reclaim["if"], "exasol", suite)
+        assert not _condition_holds(reclaim["if"], "mysql", suite)
