@@ -35,10 +35,11 @@
     }
   }
 
+  // The grid's own containerPadding spaces the widgets from this frame (see
+  // GenericTab): CSS padding here would push them past the height it sets.
   &.custom-tab {
     background: var(--om-color-bg-surface);
     border-radius: @border-rad-sm;
-    padding: @padding-sm;
   }
 
   // No frame around the left panel: its widgets are cards themselves and must

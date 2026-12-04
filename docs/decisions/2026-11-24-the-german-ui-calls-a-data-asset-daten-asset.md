@@ -1,10 +1,10 @@
 # The German UI calls a data asset "Daten-Asset" and an asset "Asset"
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance") · v9 2026-11-30 (an @mention is "erwähnen") · v10 2026-11-30 (alert, topic, edge, conversation, health, insight and application)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance") · v9 2026-11-30 (an @mention is "erwähnen") · v10 2026-11-30 (alert, topic, edge, conversation, health, insight and application) · v11 2026-12-01 (clear, assignee, stage and words that keep their product meaning) · v12 2026-12-02 (formal address, capitalization in `-lowercase` keys, quotation marks, final punctuation) · v13 2026-12-03 (ontology release, capture, binding and roll back)
 - **Deciders:** Sascha Halm (proposal), the reviewers of the linked PR
 - **Guard:** reviewer
-- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281, open-metadata/OpenMetadata#39301, open-metadata/OpenMetadata#39383
+- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281, open-metadata/OpenMetadata#39301, open-metadata/OpenMetadata#39383, open-metadata/OpenMetadata#39484, open-metadata/OpenMetadata#39551, open-metadata/OpenMetadata#39633
 
 ## Context
 `de-de.json` rendered the English "data asset" with seven different words: "Daten-Asset",
@@ -166,3 +166,78 @@ words, some with a different meaning.
 - "Data Insight(s)" is the name of a feature and stays English; compounds are hyphenated
   ("Data-Insight-Bericht"). Otherwise "insight" is "Erkenntnis", not "Einblick" or "Datenüberblick".
 - "application" is "Anwendung", not "Applikation". "app" stays "App".
+
+
+## Amendment — 2026-12-01: clear, assignee, stage and words that keep their product meaning
+
+Follow-up to #38630, tracked in #39484. Several base labels were translated with the everyday
+meaning of the English word instead of its meaning in the product.
+
+- "clear" (a search field, a filter, a selection, a date range) is "zurücksetzen" ("Alle
+  zurücksetzen", "Domäne zurücksetzen"), not "löschen". "Löschen" stays reserved for "delete" and
+  "entfernen" for "remove"; clearing finished jobs or formatting removes them ("entfernen").
+- "assignee" is "Zuständig" as a field name, plural "Zuständige"; in a sentence "zuständige Person".
+  Not "Zuweiser" (the person who assigns) or "Beauftragte".
+- "stage" (lifecycle, workflow, search ranking) is "Phase". "Stufe" stays reserved for "tier" (v6).
+  Snowflake's "stage" is a product name and stays "Stage".
+- These stay English, as German software uses them: "Port", "Boost" ("Begriffs-Boost"),
+  "Messaging" ("Messaging-Dienst"), "Drive" ("Drive-Dienst"), "Thread", "Tab", "Limit",
+  "Details" (not "Einzelheiten"), "Standard" (not "Norm") and "Operation" (not "Betrieb").
+  "ML model" is "ML-Modell", not "KI-Modell".
+- "layer" is "Schicht" ("Lineage-Schicht", "Knoten pro Schicht", "Datenschicht", "API-Schicht"),
+  so that it stays distinct from "level", which is "Ebene" (v6). In the lineage map, "Dienst" is a
+  layer and "Dienst-Ebene" a level. The Shift and Return keys are "Umschalt" and "Eingabe", not
+  "Schicht" and "Zurück".
+- SKOS "broader" and "narrower" are "Oberbegriff" and "Unterbegriff", the terms of German thesaurus
+  practice (DIN 1463).
+
+## Amendment — 2026-12-02: address, capitalization, quotation marks and final punctuation
+
+Follow-up to #38630, tracked in #39551. These rules are about style, not terms; each one was
+applied inconsistently in `de-de.json`.
+
+- The UI addresses the user formally: "Sie", "Ihr", imperatives such as "Wählen Sie …". Not "du",
+  "dein" or the informal imperative ("Wähle …", "Sieh dir … an"). Exception: example text that the
+  user writes to the AI assistant (`message.persona-context-prompt-placeholder`) keeps "du", as
+  German prompts usually do.
+- `*-lowercase` keys exist because English inserts them mid-sentence. German capitalizes nouns
+  everywhere, so a noun in such a key starts with a capital letter ("Tabelle", "Domäne",
+  "Erinnerung"). Only words that German writes in lower case stay lower case: verbs, adjectives,
+  participles, prepositions and conjunctions ("entfernen", "dauerhaft", "gelöscht", "von").
+  A verb that the code inserts into "Fehler beim {{operation}} …" is used as a noun and is
+  capitalized ("Erstellen", "Bereitstellen").
+- Quotations in running text use German quotation marks: „…“, also around placeholders
+  („{{name}}“). Code, field names and values the user types keep ASCII quotes ('tag:TagName',
+  "entries", 'PnYnMnDTnHnMnS'). A quoted button or field name uses the label exactly as the UI
+  shows it.
+- Final punctuation follows what the text is, not the English source. Descriptions (subtitles,
+  help texts, field descriptions, hints) end with a period, also without a verb, so that a family
+  of subtitles looks the same. Toasts, error and validation messages end with a period when they
+  are full sentences. Titles and headings, timeline entries ("{{user}} hat diese Aufgabe
+  genehmigt"), counters and status lines ("{{count}} Prüfungen bestanden"), options and buttons
+  take none. Placeholders in input fields, texts the UI continues ("Aufgabe für …") and values
+  that end in a space are left as they are.
+- Not decided here: "..." versus "…". `de-de` follows `en-us`, which mixes both.
+
+## Amendment — 2026-12-03: ontology release, capture, binding and roll back
+
+Follow-up to #38630, tracked in #39633. The ontology screens used "Version" and "Release" for the
+same thing, "erfassen" for capturing a release, and "verknüpfen" for both linking and binding.
+
+- An ontology "release" is "das Release", plural "Releases" ("Release aktivieren", "Release-Verlauf",
+  "Ontologie-Release"). "Version" stays for "version" (a version number, "Versionsverlauf", "die
+  Version {{version}}"). A release of OpenMetadata itself is not covered here: "in einer kommenden
+  Version" and "Versionshinweise" stay.
+- "capture a release" is "ein Release erstellen", "captured" is "erstellt". "Erfassen" stays reserved
+  for "ingest" (v2).
+- "bind" and "binding" (a property bound to a column, an asset bound to a concept) are "binden" and
+  "Bindung" ("An Spalte binden", "Spaltenbindung", "gebundene Assets"). "Verknüpfen" stays reserved for
+  "link" (a table linked to a concept, "Verknüpfung aufheben" for "unlink").
+- "roll back to" a version is "zurückkehren zu" ("Zu {{version}} zurückkehren?"). "Zurücksetzen" stays
+  for "clear" (v11). Exception: the status `label.rolled-back` stays "Zurückgesetzt", because
+  "Zurückgekehrt" does not work as a status.
+- Highlighted is "hervorgehoben", not "markiert" ("Markieren" stays reserved for "mark" and "check",
+  v9). Validation is "Validierung" where "Prüfung" already means a review in the same flow.
+- Where the role of a key in the UI cannot be seen (most ontology keys have no call site in this
+  repository), final punctuation follows `en-us` and the sibling keys. The v12 rule applies wherever
+  the role is visible.

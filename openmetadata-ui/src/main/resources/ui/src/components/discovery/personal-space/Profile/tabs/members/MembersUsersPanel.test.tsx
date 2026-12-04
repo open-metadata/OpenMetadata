@@ -371,6 +371,21 @@ describe('MembersUsersPanel', () => {
     });
   });
 
+  it('shows Admin in the roles column for an admin with no role entities', async () => {
+    mockGetUsers.mockResolvedValue({
+      data: [{ ...usersPage({}).data[0], isAdmin: true, roles: [] }],
+      paging: { total: 1 },
+    });
+    renderComponent();
+
+    expect(await screen.findByTestId('role-link')).toHaveTextContent(
+      'label.admin-superuser'
+    );
+    expect(
+      screen.queryByText('label.no-entity{"entity":"label.role"}')
+    ).not.toBeInTheDocument();
+  });
+
   it('shows the display name in the name column and the email beside it', async () => {
     renderComponent();
 

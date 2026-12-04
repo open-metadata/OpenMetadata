@@ -636,6 +636,48 @@ public class QueryVisibilityPolicyIT {
         "the tagged table must be denied by the tag policy on the bulk path");
   }
 
+  /** Bulk authorization loads the same policy fields a single PUT does, certification included. */
+  @Test
+  void test_certificationDenyPolicy_enforcedOnBulkUpdate(TestNamespace ns) throws Exception {
+    DatabaseSchema schema = fieldPolicySchema(ns);
+    String p = ns.shortPrefix();
+    long now = System.currentTimeMillis();
+    AssetCertification gold =
+        new AssetCertification()
+            .withTagLabel(tagLabel(GOLD_CERTIFICATION))
+            .withAppliedDate(now)
+            .withExpiryDate(now + Duration.ofDays(30).toMillis());
+
+    tableWith(schema, p + "_bulkcertified", c -> c.setCertification(gold));
+    tableWith(schema, p + "_bulkuncertified", c -> {});
+
+    Rule allowEdit =
+        new Rule()
+            .withName(p + "bulkCertAllow")
+            .withResources(List.of("All"))
+            .withOperations(List.of(MetadataOperation.EDIT_ALL, MetadataOperation.VIEW_ALL))
+            .withEffect(Rule.Effect.ALLOW);
+    Rule denyCertified =
+        new Rule()
+            .withName(p + "bulkCertDeny")
+            .withResources(List.of("All"))
+            .withOperations(List.of(MetadataOperation.EDIT_ALL))
+            .withEffect(Rule.Effect.DENY)
+            .withCondition("matchAnyCertification('" + GOLD_CERTIFICATION + "')");
+    String email = principalWithRules("bulkcert", List.of(allowEdit, denyCertified), ns);
+    String token = JwtAuthProvider.tokenFor(email, email, new String[] {}, 86400L);
+
+    BulkOperationResult result =
+        bulkUpdateTables(
+            List.of(
+                updateRequest(schema, p + "_bulkcertified"),
+                updateRequest(schema, p + "_bulkuncertified")),
+            token);
+
+    assertEquals(1, result.getNumberOfRowsPassed(), "the uncertified table must pass");
+    assertEquals(1, result.getNumberOfRowsFailed(), "the certified table must be denied");
+  }
+
   private CreateTable updateRequest(DatabaseSchema schema, String name) {
     CreateTable create = new CreateTable();
     create.setName(name);

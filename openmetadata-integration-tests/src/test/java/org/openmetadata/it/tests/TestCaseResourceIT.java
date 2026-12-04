@@ -8366,6 +8366,50 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         "A single status must keep filtering on that status only");
   }
 
+  /**
+   * The landing page's Data Quality card, scoped to "My data", lists failing tests with {@code
+   * owner=<user>&testCaseStatus=Failed}. A test inherits its table's owner, so a failing test on a
+   * table the user owns is listed, and one on a table they do not own is not.
+   */
+  @Test
+  void test_searchListByOwnerAndFailedStatus_listsFailingTestsOnOwnedTables(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    Table owned = createTable(ns);
+    Table fetched = client.tables().get(owned.getId().toString(), "owners");
+    fetched.setOwners(List.of(shared.USER1_REF));
+    client.tables().update(fetched.getId().toString(), fetched);
+    Table unowned = createTable(ns);
+
+    TestCase ownedFailure =
+        createTestCaseWithStatus(client, ns, owned, "owned_failed", TestCaseStatus.Failed);
+    TestCase unownedFailure =
+        createTestCaseWithStatus(client, ns, unowned, "unowned_failed", TestCaseStatus.Failed);
+    String mine = "owner=" + shared.USER1.getName() + "&testCaseStatus=Failed";
+
+    String ownedLink = String.format("<#E::table::%s>", owned.getFullyQualifiedName());
+    String unownedLink = String.format("<#E::table::%s>", unowned.getFullyQualifiedName());
+
+    Awaitility.await("search/list scoped to an owner lists the failing test on their table")
+        .atMost(120, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofSeconds(2))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertTrue(
+                  searchListTestCaseNames(client, ownedLink, mine)
+                      .contains(ownedFailure.getName()));
+              // Indexed: without the owner filter the other table's failure is listed.
+              assertTrue(
+                  searchListTestCaseNames(client, unownedLink, "testCaseStatus=Failed")
+                      .contains(unownedFailure.getName()));
+            });
+
+    assertFalse(
+        searchListTestCaseNames(client, unownedLink, mine).contains(unownedFailure.getName()),
+        "a failing test on a table the user does not own is not theirs");
+  }
+
   @Test
   void test_searchListByUnknownTestCaseStatus_returnsBadRequest(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
