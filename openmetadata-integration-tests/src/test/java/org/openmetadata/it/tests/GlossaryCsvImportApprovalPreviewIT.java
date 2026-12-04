@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.listTasks;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.openTaskFilters;
@@ -42,8 +43,8 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.service.Entity;
 
 /**
- * A glossary CSV import that changes a term's reviewers is an edit like any other: the stored
- * version names the fields it changed, and the approval task it opens previews them.
+ * A glossary CSV import that changes a term's reviewers opens an approval task that previews the
+ * change. The stored import version keeps the change description the import records.
  */
 @ExtendWith(TestNamespaceExtension.class)
 class GlossaryCsvImportApprovalPreviewIT {
@@ -94,8 +95,10 @@ class GlossaryCsvImportApprovalPreviewIT {
             .glossaryTerms()
             .getVersion(term.getId().toString(), stored.getVersion())
             .getChangeDescription();
-    assertTrue(namesField(change.getFieldsAdded(), "reviewers"), JsonUtils.pojoToJson(change));
-    assertTrue(namesField(change.getFieldsDeleted(), "reviewers"), JsonUtils.pojoToJson(change));
+    // The stored import version records what main records; only the approval cycle reads its
+    // changes against the version before it.
+    assertFalse(namesField(change.getFieldsAdded(), "reviewers"), JsonUtils.pojoToJson(change));
+    assertFalse(namesField(change.getFieldsDeleted(), "reviewers"), JsonUtils.pojoToJson(change));
   }
 
   private static Task awaitOpenTask(GlossaryTerm term, String previewing) {

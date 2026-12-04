@@ -1322,7 +1322,7 @@ class CreateTaskTest {
     Mockito.doReturn(term).when(repository).find(termId, Include.ALL, false);
     Mockito.doReturn(term).when(repository).getVersion(termId, "0.3");
     WorkflowHandler workflowHandler = Mockito.mock(WorkflowHandler.class);
-    when(workflowHandler.reviewedApprovalRange(prior.getId(), termId))
+    when(workflowHandler.priorApprovalBase(prior.getId(), term))
         .thenThrow(new FlowableException("Prior task completed before its range could be read"));
 
     try (MockedStatic<Entity> entity = mockStatic(Entity.class);

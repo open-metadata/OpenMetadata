@@ -1,7 +1,7 @@
 # Approval rejection restores the reviewed edit
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-27 (initial)
+- **Revisions:** v1 2026-11-27 (initial); v2 2026-12-04 (a prior task without a recorded interval carries its triggering edit, a CSV import version is read against its predecessor, the prior decision lookup shares the read cap)
 - **Deciders:** Vamsi-klu, yan-3005
 - **Guard:** `ApprovalTaskPreviewIT`, `ApprovalCycleHistoryTest`
 - **Related:** #35456, #38857, ADR:2026-11-26-an-approval-preview-lists-the-change-since-its-cycle-began
@@ -26,7 +26,9 @@ automation did outside review.
    workflow's bot bypass rule to skip changes written outside review by bots or workflow
    automation. Edits by bots listed in the workflow's `triggeringBots` count as reviewed
    (ADR:2026-11-26-a-workflow-lists-the-bots-whose-changes-start-it). Preserve edits
-   consolidated in one version, and cancel changes taken back within the cycle.
+   consolidated in one version, and cancel changes taken back within the cycle. A version stored
+   without field changes, as a CSV import row stores it, is read against the version before it;
+   the stored row is left as it is.
 3. The reject step uses the interval the task previewed. Undo reviewed changes newest first,
    leaving later writes in place. On a shared field, a later bot write survives, and a later user
    edit restores the bot's value when rejected. Independent properties and named list elements
@@ -42,18 +44,23 @@ automation did outside review.
    field the base and the end of the gap disagree on is previewed and, on rejection, restored to
    the base, as a whole snapshot rollback would; a later edit to the same field still wins, and an
    edit by automation that ends the gap is kept. Without a readable base, only the reached changes
-   are previewed and undone. If a prior task's recorded interval
-   cannot be read, open the task with any carried preview and mark it incomplete without
-   recording a new interval.
+   are previewed and undone. A prior task whose run recorded no interval, one opened before the
+   upgrade, carries the predecessor of its run's triggering edit, read from the run's variables.
+   If a prior task's recorded interval cannot be read, open the task with any carried preview and
+   mark it incomplete without recording a new interval.
 
 ## Consequences
 
 - The task payload keeps its existing shape, including `proposedChangesBaseVersion` and
   `proposedChangesIncomplete`. The matching workflow step stores the reviewed interval internally.
 - Rollback steps outside this approval flow keep their existing behavior.
-- Reading the history is bounded. An incomplete history with a readable base restores the fields
-  behind the gap even when automation changed them, because the gap cannot show who did. Only a
-  cycle whose base version is also gone can leave unreviewed content after a rejection.
+- Reading the history is bounded. The prior decision is looked up within the same cap, so a
+  rejection whose last recorded approval or rejection is more than 200 versions back sets
+  Rejected, as when no decision is recorded. An incomplete history with a readable base restores
+  the fields behind the gap even when automation changed them, because the gap cannot show who
+  did. Only a cycle whose base version is also gone can leave unreviewed content after a
+  rejection.
 - A task already open before the upgrade has no recorded runtime interval and falls back to its
-  triggering edit's predecessor (`legacyReviewedRange`). For a chain of superseded tasks already
-  open at upgrade time, rejecting that task undoes only the last triggering edit.
+  triggering edit's predecessor (`legacyReviewedRange`). When a later edit supersedes it, the new
+  task's cycle starts before the old task's triggering edit, so the preview shows both edits and a
+  rejection undoes both.

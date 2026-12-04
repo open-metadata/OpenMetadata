@@ -222,9 +222,9 @@ public final class ApprovalGate {
   }
 
   /**
-   * What a CSV import row changed on {@code original}, recorded as an entity update records it, so
-   * the stored version, its change event and an approval preview name the fields the import set.
-   * The plan runs on a copy because planning fills an omitted status from the stored one.
+   * What a CSV import row changed on {@code original}, as an entity update records it. The import
+   * stores its version without field changes, so an approval cycle reads them from here. The plan
+   * runs on a copy because planning fills an omitted status from the stored one.
    */
   public static ChangeDescription importChangeDescription(
       EntityInterface original, EntityInterface updated) {

@@ -1,11 +1,11 @@
 # A suspended workflow finishes the runs it already started
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial); v2 2026-12-03 (no run recorded for a suspended trigger start, manual start refused)
+- **Revisions:** v1 2026-12-03 (initial); v2 2026-12-03 (no run recorded for a suspended trigger start, manual start refused); v3 2026-12-04 (signal delivery skips a suspended workflow, soft delete with no open run undeploys, change request runs end on soft delete)
 - **Deciders:** yan-3005
 - **Guard:** `WorkflowSuspendOpenTasksIT`
-- **Related:** ADR:2026-10-29-a-workflow-redeploy-deploys-before-it-drains, `WorkflowHandler.suspendWorkflow`, `FilterEntityImpl`, `FetchEntitiesImpl`,
-  `WorkflowDefinitionRepository.postDelete`, `WorkflowDefinitionRepository.postRestore`
+- **Related:** ADR:2026-10-29-a-workflow-redeploy-deploys-before-it-drains, `WorkflowHandler.suspendWorkflow`, `WorkflowSignalDispatcher`, `FilterEntityImpl`,
+  `FetchEntitiesImpl`, `ChangeRequestDelivery`, `WorkflowDefinitionRepository.postDelete`, `WorkflowDefinitionRepository.postRestore`
 
 ## Context
 
@@ -27,12 +27,17 @@ workflow in this state.
    open keeps going, so its tasks can be approved or rejected and the run finishes as the workflow
    defines. A trigger run that starts while the workflow is suspended starts nothing and is not
    recorded as a run of the workflow, and a manual start (`triggerWorkflow`, `triggerByKey`) is
-   refused. Suspending or resuming also reactivates trigger definitions and runs an earlier server
-   suspended.
-2. A soft delete suspends the workflow the same way and keeps its deployment, so its open runs can
-   finish. Only a hard delete removes the deployment and its runs.
+   refused. Signal delivery treats a start event of a suspended workflow's trigger as suspended: an
+   entity event starts no trigger run, and a change request finds no listener, so its delivery is
+   retried and the resume requeues it. Suspending or resuming also reactivates trigger definitions
+   and runs an earlier server suspended.
+2. A soft delete with open runs suspends the workflow the same way and keeps its deployment, so
+   those runs can finish. With no open run it removes the deployment, as before. Only a hard delete
+   removes open runs. A soft delete still cancels the workflow's change requests and ends their
+   review runs: a request cannot be applied by a workflow that no longer exists.
 3. Restoring a soft-deleted workflow resumes it unless it was suspended before the delete. A
-   workflow soft-deleted by an earlier server has no deployment left and is deployed again.
+   workflow with no deployment left (no open run at the delete, or deleted by an earlier server) is
+   deployed again.
 
 ## Consequences
 

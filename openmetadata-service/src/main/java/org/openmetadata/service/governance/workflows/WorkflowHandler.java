@@ -8,6 +8,7 @@ import static org.openmetadata.service.governance.workflows.Workflow.LEGACY_APPR
 import static org.openmetadata.service.governance.workflows.Workflow.LEGACY_REJECT_CONDITION;
 import static org.openmetadata.service.governance.workflows.Workflow.REJECT_CONDITION;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_ID_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_VERSION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_INSTANCE_EXECUTION_ID_VARIABLE;
 import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
 import static org.openmetadata.service.governance.workflows.elements.TriggerFactory.getMainWorkflowDefinitionNameFromTriggerProcess;
@@ -28,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.UUID;
@@ -75,6 +77,7 @@ import org.flowable.job.service.impl.asyncexecutor.AsyncExecutor;
 import org.flowable.task.api.Task;
 import org.flowable.task.api.TaskQuery;
 import org.jdbi.v3.core.JdbiException;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.configuration.WorkflowSettings;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
@@ -1015,7 +1018,7 @@ public class WorkflowHandler {
   }
 
   // A suspended workflow keeps its start subscription but starts nothing from it, so only
-  // subscriptions of active process definitions can take the signal.
+  // subscriptions that take the signal count, and a request sent meanwhile is retried until resume.
   private long activeSignalListeners(String signal) {
     RepositoryService repositoryService = processEngine.getRepositoryService();
     return processEngine
@@ -1026,13 +1029,16 @@ public class WorkflowHandler {
         .list()
         .stream()
         .filter(
-            subscription ->
-                repositoryService
-                        .createProcessDefinitionQuery()
-                        .processDefinitionId(subscription.getProcessDefinitionId())
-                        .active()
-                        .count()
-                    > 0)
+            subscription -> {
+              ProcessDefinition definition =
+                  repositoryService
+                      .createProcessDefinitionQuery()
+                      .processDefinitionId(subscription.getProcessDefinitionId())
+                      .singleResult();
+              return definition != null
+                  && WorkflowSignalDispatcher.takesSignal(
+                      repositoryService, subscription, definition);
+            })
         .count();
   }
 
@@ -1325,18 +1331,34 @@ public class WorkflowHandler {
   public record ApprovalTaskContext(
       String processInstanceId, String nodeName, List<String> voters) {}
 
-  public Optional<ReviewedRange> reviewedApprovalRange(UUID customTaskId, UUID entityId) {
+  /**
+   * The version a prior approval task's cycle began at, from its run's runtime state: the range it
+   * recorded, or, for a task opened by a server that recorded none, the version before its run's
+   * triggering edit, so that edit stays in the new task's cycle.
+   */
+  public OptionalDouble priorApprovalBase(UUID customTaskId, EntityInterface<?> entity) {
     final Task task = getTaskFromCustomTaskId(customTaskId);
-    Optional<ReviewedRange> range = Optional.empty();
+    OptionalDouble base = OptionalDouble.empty();
     if (task != null) {
+      TaskService taskService = processEngine.getTaskService();
       String node = getParentActivityId(task.getExecutionId());
       String variable = getNamespacedVariableName(node, ApprovalCycle.REVIEWED_RANGE_VARIABLE);
-      if (variable != null) {
-        Object value = processEngine.getTaskService().getVariable(task.getId(), variable);
-        range = ApprovalCycle.rangeFor(value, entityId);
+      Object recorded = variable == null ? null : taskService.getVariable(task.getId(), variable);
+      if (recorded != null) {
+        base =
+            ApprovalCycle.rangeFor(recorded, entity.getId()).stream()
+                .mapToDouble(ReviewedRange::base)
+                .findFirst();
+      } else {
+        base =
+            TriggeringChange.baseVersion(
+                entity,
+                taskService.getVariable(
+                    task.getId(),
+                    getNamespacedVariableName(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE)));
       }
     }
-    return range;
+    return base;
   }
 
   public ApprovalTaskContext approvalTaskContext(UUID customTaskId) {
@@ -2485,14 +2507,7 @@ public class WorkflowHandler {
 
   /** Whether new runs of the workflow are stopped: its latest main definition is suspended. */
   public boolean isMainWorkflowSuspended(String workflowName) {
-    ProcessDefinition main =
-        processEngine
-            .getRepositoryService()
-            .createProcessDefinitionQuery()
-            .processDefinitionKey(workflowName)
-            .latestVersion()
-            .singleResult();
-    return main != null && main.isSuspended();
+    return WorkflowSignalDispatcher.isSuspended(processEngine.getRepositoryService(), workflowName);
   }
 
   /**
@@ -2538,6 +2553,18 @@ public class WorkflowHandler {
     activateTriggers(triggers);
     activateSuspendedRuns(workflowName);
     LOG.info("Successfully resumed workflow '{}'", workflowName);
+  }
+
+  /** Whether the workflow has a run in progress, in its main process or in one of its triggers. */
+  public boolean hasOpenRuns(String workflowName) {
+    RuntimeService runtimeService = processEngine.getRuntimeService();
+    return runtimeService.createProcessInstanceQuery().processDefinitionKey(workflowName).count()
+            > 0
+        || runtimeService
+                .createProcessInstanceQuery()
+                .processDefinitionKeyLike(getTriggerWorkflowId(workflowName) + "%")
+                .count()
+            > 0;
   }
 
   private List<ProcessDefinition> triggerDefinitions(String workflowName) {

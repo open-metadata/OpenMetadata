@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -1373,7 +1374,7 @@ public class CreateTask implements TaskListener {
       double base =
           ApprovalCycle.baseVersion(
               TriggeringChange.baseVersion(current, triggeringVersion),
-              carriedApprovalBases(ownRange, priors, entity.getId()),
+              carriedApprovalBases(ownRange, priors, current),
               () -> ApprovalCycleHistory.previousVersion(current));
       CycleChanges changes = history.changesSince(current, base);
       ApprovalCycle.recordReviewedRange(
@@ -1394,16 +1395,15 @@ public class CreateTask implements TaskListener {
 
   // Only runtime state may widen the rollback interval. Task payloads can be edited through REST.
   private static List<Double> carriedApprovalBases(
-      Optional<ReviewedRange> ownRange, List<Task> priors, UUID entityId) {
+      Optional<ReviewedRange> ownRange, List<Task> priors, EntityInterface<?> current) {
     return Stream.concat(
-            ownRange.stream(),
+            ownRange.stream().map(ReviewedRange::base),
             priors.stream()
                 .map(
                     prior ->
-                        WorkflowHandler.getInstance()
-                            .reviewedApprovalRange(prior.getId(), entityId))
-                .flatMap(Optional::stream))
-        .map(ReviewedRange::base)
+                        WorkflowHandler.getInstance().priorApprovalBase(prior.getId(), current))
+                .filter(OptionalDouble::isPresent)
+                .map(OptionalDouble::getAsDouble))
         .toList();
   }
 

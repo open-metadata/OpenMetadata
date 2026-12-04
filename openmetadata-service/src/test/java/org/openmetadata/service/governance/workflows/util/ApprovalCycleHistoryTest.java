@@ -46,6 +46,7 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
@@ -315,6 +316,38 @@ class ApprovalCycleHistoryTest {
             .asText());
   }
 
+  // A CSV import row stores its version without field changes. The cycle reads them against the
+  // version before it and leaves the stored row as it is.
+  @Test
+  void anImportRowIsReadAgainstTheVersionBeforeIt() {
+    GlossaryTerm before = store(described(0.2, 0.1, "D0", "D1"));
+    GlossaryTerm imported = term(0.3, 0.2, new ChangeDescription()).withDescription("D2");
+    ChangeDescription read = description("D1", "D2").withPreviousVersion(0.2);
+
+    CycleChanges changes;
+    try (MockedStatic<ApprovalGate> gate = mockStatic(ApprovalGate.class)) {
+      gate.when(() -> ApprovalGate.importChangeDescription(before, imported)).thenReturn(read);
+      changes = history.changesSince(imported, 0.2);
+    }
+
+    assertEquals(new CycleChanges(List.of(read), true), changes);
+    assertEquals(new ChangeDescription().withPreviousVersion(0.2), imported.getChangeDescription());
+  }
+
+  @Test
+  void aVersionThatNamesItsFieldsIsNotReadAgain() {
+    store(described(0.2, 0.1, "D0", "D1"));
+    GlossaryTerm current = described(0.3, 0.2, "D1", "D2");
+
+    CycleChanges changes;
+    try (MockedStatic<ApprovalGate> gate = mockStatic(ApprovalGate.class)) {
+      changes = history.changesSince(current, 0.2);
+      gate.verifyNoInteractions();
+    }
+
+    assertEquals(new CycleChanges(changesOf(current), true), changes);
+  }
+
   @Test
   void priorDecision_findsAnApprovalTransitionBeforeAnInheritedApproval() {
     store(reviewedTerm(0.2, 0.1, REVIEWER, status(EntityStatus.IN_REVIEW, EntityStatus.APPROVED)));
@@ -324,6 +357,19 @@ class ApprovalCycleHistoryTest {
             .withEntityStatus(EntityStatus.IN_REVIEW);
 
     assertEquals(Optional.of(EntityStatus.APPROVED.value()), history.priorDecision(current, 0.3));
+  }
+
+  // The walk stops at the most recent recorded decision, so a reject reads only the versions
+  // between that decision and the cycle's base, not the whole capped history.
+  @Test
+  void priorDecision_readsBackOnlyToTheMostRecentDecision() {
+    store(reviewedTerm(0.2, 0.1, REVIEWER, status(EntityStatus.IN_REVIEW, EntityStatus.APPROVED)));
+    store(reviewedTerm(0.3, 0.2, BOT, description("D0", "D1")));
+    store(reviewedTerm(0.4, 0.3, BOT, description("D1", "D2")));
+    GlossaryTerm current = reviewedTerm(0.5, 0.4, AUTHOR, description("D2", "D3"));
+
+    assertEquals(Optional.of(EntityStatus.APPROVED.value()), history.priorDecision(current, 0.4));
+    assertEquals(List.of(0.4, 0.3, 0.2), reads);
   }
 
   @Test

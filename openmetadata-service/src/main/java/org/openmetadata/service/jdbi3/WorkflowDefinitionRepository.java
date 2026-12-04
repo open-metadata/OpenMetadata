@@ -175,14 +175,20 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     }
   }
 
-  // A soft delete keeps the deployed workflow so the runs it already started can still finish;
-  // only a hard delete removes them
+  // A soft delete keeps the deployed workflow while runs it already started are open, so they can
+  // still finish; with none open it undeploys, as before, and a restore deploys it again. Only a
+  // hard delete removes open runs
   // (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
   private static void stopNewRuns(WorkflowDefinition entity) {
-    try {
-      WorkflowHandler.getInstance().suspendWorkflow(entity.getName());
-    } catch (IllegalArgumentException notDeployed) {
-      LOG.debug("Workflow '{}' was never deployed; nothing to suspend", entity.getName());
+    WorkflowHandler handler = WorkflowHandler.getInstance();
+    if (handler.hasOpenRuns(entity.getName())) {
+      try {
+        handler.suspendWorkflow(entity.getName());
+      } catch (IllegalArgumentException notDeployed) {
+        LOG.debug("Workflow '{}' was never deployed; nothing to suspend", entity.getName());
+      }
+    } else {
+      handler.deleteWorkflowDefinition(entity);
     }
   }
 

@@ -84,7 +84,9 @@ public class FilterEntityImpl implements JavaDelegate {
 
     ChangeRequestRun changeRequest = ChangeRequestRun.from(varHandler).orElse(null);
     boolean passesFilter;
-    if (isTagFeedbackCreation(varHandler)) {
+    if (startsNoRun(execution)) {
+      passesFilter = false;
+    } else if (isTagFeedbackCreation(varHandler)) {
       // We skip the entity filtering for this special case
       passesFilter = true;
     } else if (changeRequest != null) {
@@ -110,19 +112,20 @@ public class FilterEntityImpl implements JavaDelegate {
     // entity filter but creates no task would still kill a valid pending approval. The supersede
     // now happens at task-creation time in CreateTask, where the run has genuinely produced a new
     // approval task. See CreateTask#supersedePriorApprovalTask.
-    // A suspended workflow starts no new run; the runs it already started keep going
-    // (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
-    // A run its start listener marked as a suspended start stays stopped even if the workflow was
-    // resumed before this asynchronous step.
-    passesFilter =
-        passesFilter
-            && !Boolean.TRUE.equals(
-                execution.getVariable(WorkflowInstanceListener.SUSPENDED_START_VARIABLE))
-            && !WorkflowHandler.stopsNewRuns(mainWorkflowName(execution));
     String workflowKey =
         WorkflowHandler.getProcessDefinitionKeyFromId(execution.getProcessDefinitionId());
     log.debug("Trigger {} - Entity {} passes filter: {}", workflowKey, entityLinkStr, passesFilter);
     execution.setVariable(PASSES_FILTER_VARIABLE, passesFilter);
+  }
+
+  // A suspended workflow starts no new run; the runs it already started keep going
+  // (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started). A run its start
+  // listener marked as a suspended start stays stopped even if the workflow was resumed before this
+  // asynchronous step. Checked before any entity is read, so a suspended workflow costs no load.
+  private boolean startsNoRun(DelegateExecution execution) {
+    return Boolean.TRUE.equals(
+            execution.getVariable(WorkflowInstanceListener.SUSPENDED_START_VARIABLE))
+        || WorkflowHandler.stopsNewRuns(mainWorkflowName(execution));
   }
 
   private boolean isTagFeedbackCreation(WorkflowVariableHandler varHandler) {

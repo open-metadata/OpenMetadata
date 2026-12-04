@@ -14,8 +14,10 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.assertNoOpenApprovalTask;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.awaitDescription;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.awaitOpenApprovalTask;
@@ -208,8 +210,10 @@ public class WorkflowSuspendOpenTasksIT {
                     Map.of()));
   }
 
-  // While suspended, the active trigger still receives the entity's events but starts nothing, so
-  // no run of the workflow is recorded for them.
+  // While suspended, the workflow's trigger takes none of the entity's events, so no run of the
+  // workflow is recorded for them. A second, active workflow on the same events is the sync point:
+  // each event is delivered to both, so once the active one has a run for the last edit the
+  // suspended one has had both events too.
   @Test
   void aSuspendedWorkflowRecordsNoRunForTheEventsItIgnores(TestNamespace ns) {
     Glossary glossary = gatedGlossary(ns);
@@ -217,16 +221,42 @@ public class WorkflowSuspendOpenTasksIT {
     approveCycle(glossary, APPROVED_EDIT);
     suspendWorkflow(workflow);
     int runs = recordedRuns(workflow);
+    WorkflowDefinition witness = deploy(ns, glossary, List.of("Review"));
+    int witnessRuns = recordedRuns(witness);
 
     patchDescription(glossary.getId(), "first edit while suspended");
     patchDescription(glossary.getId(), "second edit while suspended");
 
+    Awaitility.await("runs of " + witness.getName() + " for both edits")
+        .atMost(TIMEOUT)
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> recordedRuns(witness) >= witnessRuns + 2);
     Awaitility.await("no run recorded while " + workflow.getName() + " is suspended")
-        .during(Duration.ofSeconds(10))
-        .atMost(Duration.ofSeconds(20))
+        .during(Duration.ofSeconds(3))
+        .atMost(Duration.ofSeconds(10))
         .pollInterval(Duration.ofSeconds(1))
         .until(() -> recordedRuns(workflow) == runs);
-    assertNoOpenApprovalTask(glossary.getFullyQualifiedName());
+  }
+
+  // With no run open a soft delete removes the deployment, as before; a restore deploys it again
+  // and it takes new runs.
+  @Test
+  void aSoftDeleteWithNoOpenRunUndeploysAndARestoreDeploysAgain(TestNamespace ns) {
+    Glossary glossary = gatedGlossary(ns);
+    WorkflowDefinition workflow = deploy(ns, glossary, List.of("Review"));
+    approveCycle(glossary, APPROVED_EDIT);
+    Awaitility.await("the approved run of " + workflow.getName() + " to end")
+        .atMost(TIMEOUT)
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> !WorkflowHandler.getInstance().hasOpenRuns(workflow.getName()));
+
+    softDelete(workflow);
+    assertFalse(WorkflowHandler.getInstance().isDeployed(workflow));
+
+    restore(workflow);
+    assertTrue(WorkflowHandler.getInstance().isDeployed(workflow));
+    patchDescription(glossary.getId(), "edited after restore");
+    awaitOpenApprovalTask(glossary.getFullyQualifiedName());
   }
 
   // A periodic trigger keeps its timer while its workflow is suspended; a tick fetches nothing, so

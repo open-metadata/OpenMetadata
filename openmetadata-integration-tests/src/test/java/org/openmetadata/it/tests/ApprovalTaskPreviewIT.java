@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+import org.flowable.engine.RuntimeService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -73,6 +74,8 @@ import org.openmetadata.sdk.exceptions.ConflictException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityExtensionDAO;
 import org.openmetadata.service.util.EntityUtil;
@@ -164,6 +167,31 @@ public class ApprovalTaskPreviewIT {
                 added("Alias")));
     assertNotEquals(opened.getId(), superseding.getId());
     assertNotEquals(superseding.getId(), last.getId());
+  }
+
+  // A task opened by a server that recorded no reviewed range keeps its edit in the next task's
+  // cycle: the cycle starts before the old run's triggering edit, read from its runtime state.
+  @Test
+  void aPriorTaskWithoutARecordedRangeStillCarriesItsEditIntoTheNextTask(TestNamespace ns)
+      throws Exception {
+    GlossaryTerm term = approvedTerm(ns, "norange", "Original definition");
+
+    editDescription(SdkClients.adminClient(), term, "Edited definition");
+    Task opened =
+        awaitPreview(
+            term, Map.of(DESCRIPTION, replaced("Edited definition", "Original definition")));
+    forgetReviewedRange(opened);
+    addSynonym(SdkClients.adminClient(), term, "Alias");
+
+    Task superseding =
+        awaitPreview(
+            term,
+            Map.of(
+                DESCRIPTION,
+                replaced("Edited definition", "Original definition"),
+                SYNONYMS,
+                added("Alias")));
+    assertNotEquals(opened.getId(), superseding.getId());
   }
 
   // Task payloads can carry stale display data, including a start from an earlier approval cycle.
@@ -667,6 +695,23 @@ public class ApprovalTaskPreviewIT {
               shown.set(open.getFirst());
             });
     return shown.get();
+  }
+
+  // Earlier servers recorded no reviewed range on the run, so this removes it from every execution.
+  private static void forgetReviewedRange(Task task) {
+    RuntimeService runtime = WorkflowHandler.getInstance().getRuntimeService();
+    String root =
+        runtime
+            .createProcessInstanceQuery()
+            .variableValueEquals("customTaskId", task.getId().toString())
+            .singleResult()
+            .getRootProcessInstanceId();
+    for (org.flowable.engine.runtime.Execution execution :
+        runtime.createExecutionQuery().rootProcessInstanceId(root).list()) {
+      runtime.getVariablesLocal(execution.getId()).keySet().stream()
+          .filter(name -> name.endsWith(ApprovalCycle.REVIEWED_RANGE_VARIABLE))
+          .forEach(name -> runtime.removeVariableLocal(execution.getId(), name));
+    }
   }
 
   private static List<Task> openApprovals(String aboutFqn) {

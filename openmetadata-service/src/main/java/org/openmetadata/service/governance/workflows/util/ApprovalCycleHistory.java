@@ -12,10 +12,12 @@
  */
 package org.openmetadata.service.governance.workflows.util;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.governance.workflows.Workflow.CHANGED_BY_BOT_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -29,9 +31,11 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
@@ -177,9 +181,42 @@ public final class ApprovalCycleHistory {
       predecessor = storedVersions.read(current.getId(), previous);
     }
     return new HistoryWindow(
-        versions,
+        withImportedChanges(versions, predecessor),
         predecessor,
         reached && (previous <= FIRST_VERSION_BASE || predecessor.isPresent()));
+  }
+
+  // A CSV import row stores its version without naming the fields it set
+  // (EntityRepository#updateManyEntitiesForImport), so the cycle reads that version's change
+  // against the version before it, as an entity update records it. The stored row is unchanged.
+  private static List<EntityInterface<?>> withImportedChanges(
+      List<EntityInterface<?>> newestFirst, Optional<EntityInterface<?>> oldestPredecessor) {
+    List<EntityInterface<?>> read = new ArrayList<>(newestFirst.size());
+    for (int i = 0; i < newestFirst.size(); i++) {
+      Optional<EntityInterface<?>> previous =
+          i + 1 < newestFirst.size() ? Optional.of(newestFirst.get(i + 1)) : oldestPredecessor;
+      read.add(withImportedChange(newestFirst.get(i), previous));
+    }
+    return read;
+  }
+
+  private static EntityInterface<?> withImportedChange(
+      EntityInterface<?> version, Optional<EntityInterface<?>> previous) {
+    EntityInterface<?> read = version;
+    ChangeDescription change = version.getChangeDescription();
+    if (change != null && namesNoField(change) && previous.isPresent()) {
+      read = JsonUtils.deepCopy(version, version.getClass());
+      read.setChangeDescription(
+          ApprovalGate.importChangeDescription(previous.get(), version)
+              .withChangeSummary(change.getChangeSummary()));
+    }
+    return read;
+  }
+
+  private static boolean namesNoField(ChangeDescription change) {
+    return listOrEmpty(change.getFieldsAdded()).isEmpty()
+        && listOrEmpty(change.getFieldsUpdated()).isEmpty()
+        && listOrEmpty(change.getFieldsDeleted()).isEmpty();
   }
 
   /** The most recent recorded approval or rejection at the start of the cycle. */
