@@ -94,10 +94,7 @@ afterEach(async () => {
     queryClient.clear();
     // Toasts queue as module state whether or not a ToastProvider is mounted;
     // left over, they show in the next test that mounts one, over its rows.
-    // Closing a visible toast promotes a queued one past the visible cap.
-    while (toastQueue.visibleToasts.length > 0) {
-      toastQueue.close(toastQueue.visibleToasts[0].key);
-    }
+    toastQueue.clear();
 
     expect(unhandled, 'API calls without an MSW handler').toEqual([]);
   }

@@ -11,13 +11,14 @@
  *  limitations under the License.
  */
 import { http, HttpResponse } from 'msw';
-import { beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import { ServiceSummary } from '../../../generated/api/services/servicesOverview';
 import { DataQualityReportBatchRequest } from '../../../generated/tests/dataQualityReportBatchRequest';
 import { many, uid } from '../fixtures/entities';
 import { EMPTY_LIST, worker } from '../msw';
+import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import { mountApp, serveShellChrome } from './appMode';
@@ -164,6 +165,8 @@ describe(
       const held = new Promise<void>((resolve) => {
         release = resolve;
       });
+      // A failed assertion must not leave the request pending for later tests.
+      onTestFinished(release);
       serveObservability();
       worker.use(
         http.get('/api/v1/apps/installed', async () => {
@@ -304,6 +307,7 @@ describe(
     test('a backgrounded route does not fetch when another route changes the URL', async () => {
       const { reportRequests, definitionQueries } =
         await openDataQualityThenTestLibrary();
+      await networkIdle();
       const reportsBefore = reportRequests.length;
 
       await userEvent.click(
@@ -318,13 +322,15 @@ describe(
         .toBe(true);
       await expect.poll(currentUrl).toContain('testPlatforms=Deequ');
 
-      // A regressed page refetches from the effect reacting to the URL, which
-      // runs before the Test Library's own request resolves.
+      // The batcher sends a regressed refetch late; count only once it would have landed.
+      await networkIdle();
+
       expect(reportRequests).toHaveLength(reportsBefore);
     });
 
     test('returning to a backgrounded route revalidates it', async () => {
       const { reportRequests } = await openDataQualityThenTestLibrary();
+      await networkIdle();
       const reportsBefore = reportRequests.length;
 
       await userEvent.click(page.getByRole('link', { name: 'Data Quality' }));

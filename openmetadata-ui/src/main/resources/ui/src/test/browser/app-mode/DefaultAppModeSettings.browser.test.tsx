@@ -10,12 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { applyPatch, deepClone, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
-import { afterEach, describe, expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import { User } from '../../../generated/entity/teams/user';
-import { queryClient } from '../../../queryClient';
 import { DATA_CONSUMER, servePersona } from '../fixtures/personas';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
@@ -26,8 +26,6 @@ const PREFERENCES_URL = '/settings/preferences';
 const APP_MODE_SETTINGS_URL = '/settings/preferences/appMode';
 const MENU_ENTRY = 'preferences.appMode';
 
-type JsonPatchOp = { op: string; path: string; value?: unknown };
-
 /**
  * The tenant-wide `appConfiguration` row as SystemResource serves it: GET
  * returns it, PATCH applies the JSON patch and returns the result.
@@ -35,7 +33,7 @@ type JsonPatchOp = { op: string; path: string; value?: unknown };
 const serveAppConfiguration = (defaultAppMode: string | null) => {
   const state = {
     value: { defaultAppMode } as Record<string, unknown>,
-    patches: [] as JsonPatchOp[][],
+    patches: [] as Operation[][],
   };
   const settings = () => ({
     config_type: 'appConfiguration',
@@ -52,13 +50,9 @@ const serveAppConfiguration = (defaultAppMode: string | null) => {
     http.patch(
       '/api/v1/system/settings/appConfiguration',
       async ({ request }) => {
-        const ops = (await request.json()) as JsonPatchOp[];
+        const ops = (await request.json()) as Operation[];
         state.patches.push(ops);
-        ops.forEach(({ op, path, value }) => {
-          if (op === 'add' || op === 'replace') {
-            state.value = { ...state.value, [path.slice(1)]: value };
-          }
-        });
+        state.value = applyPatch(deepClone(state.value), ops).newDocument;
 
         return HttpResponse.json(settings());
       }
@@ -102,11 +96,6 @@ describe(
   'Settings › Preferences › Default App Mode',
   suiteTimeout(120_000),
   () => {
-    afterEach(() => {
-      // Permissions are cached in the app-wide query client across tests.
-      queryClient.clear();
-    });
-
     test('an admin sees the App Mode entry under Preferences', async () => {
       await renderApp(PREFERENCES_URL);
 
