@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { APIRequestContext } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
@@ -57,6 +58,13 @@ const createImpersonatingBot = async (
 
   return { id: bot.id, displayName, token: JWTToken };
 };
+
+// The page in a browser test; the version authors the server records for a
+// bot's table edit on behalf of a regular user in a Java IT.
+const MIGRATED = migratedTo.split(
+  'src/components/Entity/EntityVersionTimeLine/ImpersonatedVersionAuthor.browser.test.tsx',
+  'BotImpersonationIT#test_impersonatedTableEdit_isCreditedToTheTargetAndNamesTheBot'
+);
 
 const versionEntryTestId = (version?: number) =>
   `version-entry-v${Number(version).toFixed(1)}`;
@@ -125,30 +133,32 @@ test.describe('Version history of a change made through impersonation', () => {
     await afterAction();
   });
 
-  test('names the bot that made the change for its author', async ({
-    page,
-  }) => {
-    await redirectToHomePage(page);
-    await table.visitEntityPage(page);
-    const versionHistory = waitForResponseWithStatus(
-      page,
-      (response) =>
-        response.request().method() === 'GET' &&
-        response.url().includes('/versions'),
-      200
-    );
-    await page.getByTestId('version-button').click();
-    await versionHistory;
+  test(
+    'names the bot that made the change for its author',
+    MIGRATED,
+    async ({ page }) => {
+      await redirectToHomePage(page);
+      await table.visitEntityPage(page);
+      const versionHistory = waitForResponseWithStatus(
+        page,
+        (response) =>
+          response.request().method() === 'GET' &&
+          response.url().includes('/versions'),
+        200
+      );
+      await page.getByTestId('version-button').click();
+      await versionHistory;
 
-    await expect(
-      page
-        .getByTestId(versionEntryTestId(impersonatedVersion))
-        .getByTestId('version-impersonated-by')
-    ).toContainText(bot.displayName);
-    const createdEntry = page.getByTestId(versionEntryTestId(createdVersion));
-    await expect(createdEntry).toBeVisible();
-    await expect(
-      createdEntry.getByTestId('version-impersonated-by')
-    ).toHaveCount(0);
-  });
+      await expect(
+        page
+          .getByTestId(versionEntryTestId(impersonatedVersion))
+          .getByTestId('version-impersonated-by')
+      ).toContainText(bot.displayName);
+      const createdEntry = page.getByTestId(versionEntryTestId(createdVersion));
+      await expect(createdEntry).toBeVisible();
+      await expect(
+        createdEntry.getByTestId('version-impersonated-by')
+      ).toHaveCount(0);
+    }
+  );
 });

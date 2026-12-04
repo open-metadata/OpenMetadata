@@ -11,10 +11,15 @@
  *  limitations under the License.
  */
 import { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { performAdminLogin } from '../../utils/admin';
 import { redirectToHomePage } from '../../utils/common';
 import { test } from '../fixtures/pages';
+
+const BROWSER_TEST = migratedTo.browser(
+  'src/components/DataAssets/AssetHealthWidget/AssetHealthWidget.browser.test.tsx'
+);
 
 const emptyTable = new TableClass();
 const testSuiteTable = new TableClass();
@@ -48,75 +53,95 @@ test.describe('Asset Health widget', () => {
     await redirectToHomePage(page);
   });
 
-  test('renders the widget with all four category rows', async ({ page }) => {
-    await testSuiteTable.visitEntityPage(page);
+  test(
+    'renders the widget with all four category rows',
+    BROWSER_TEST,
+    async ({ page }) => {
+      await testSuiteTable.visitEntityPage(page);
 
-    await expect(page.getByTestId('asset-health-widget')).toBeVisible();
-    await expect(page.getByTestId('asset-health-row-pipeline')).toBeVisible();
-    await expect(
-      page.getByTestId('asset-health-row-dataQuality')
-    ).toBeVisible();
-    await expect(
-      page.getByTestId('asset-health-row-dataObservability')
-    ).toBeVisible();
-    await expect(page.getByTestId('asset-health-row-contract')).toBeVisible();
-  });
+      await expect(page.getByTestId('asset-health-widget')).toBeVisible();
+      await expect(page.getByTestId('asset-health-row-pipeline')).toBeVisible();
+      await expect(
+        page.getByTestId('asset-health-row-dataQuality')
+      ).toBeVisible();
+      await expect(
+        page.getByTestId('asset-health-row-dataObservability')
+      ).toBeVisible();
+      await expect(page.getByTestId('asset-health-row-contract')).toBeVisible();
+    }
+  );
 
-  test('shows setup CTAs for unconfigured categories', async ({ page }) => {
-    await emptyTable.visitEntityPage(page);
+  test(
+    'shows setup CTAs for unconfigured categories',
+    BROWSER_TEST,
+    async ({ page }) => {
+      await emptyTable.visitEntityPage(page);
 
-    await expect(page.getByTestId('asset-health-widget')).toBeVisible();
-    await expect(
-      page.getByTestId('asset-health-cta-dataQuality')
-    ).toBeVisible();
-    await expect(
-      page.getByTestId('asset-health-cta-dataObservability')
-    ).toBeVisible();
-    await expect(page.getByTestId('asset-health-cta-contract')).toBeVisible();
-  });
+      await expect(page.getByTestId('asset-health-widget')).toBeVisible();
+      await expect(
+        page.getByTestId('asset-health-cta-dataQuality')
+      ).toBeVisible();
+      await expect(
+        page.getByTestId('asset-health-cta-dataObservability')
+      ).toBeVisible();
+      await expect(page.getByTestId('asset-health-cta-contract')).toBeVisible();
+    }
+  );
 
-  test('Add tests CTA navigates to the Profiler tab', async ({ page }) => {
-    await emptyTable.visitEntityPage(page);
+  test(
+    'Add tests CTA navigates to the Profiler tab',
+    BROWSER_TEST,
+    async ({ page }) => {
+      await emptyTable.visitEntityPage(page);
 
-    await page.getByTestId('asset-health-cta-dataQuality').click();
+      await page.getByTestId('asset-health-cta-dataQuality').click();
 
-    await expect(page).toHaveURL(/\/table\/.*\/profiler/);
-  });
+      await expect(page).toHaveURL(/\/table\/.*\/profiler/);
+    }
+  );
 
-  test('Enable observability CTA navigates to the Profiler tab', async ({
-    page,
-  }) => {
-    await emptyTable.visitEntityPage(page);
+  test(
+    'Enable observability CTA navigates to the Profiler tab',
+    BROWSER_TEST,
+    async ({ page }) => {
+      await emptyTable.visitEntityPage(page);
 
-    await page.getByTestId('asset-health-cta-dataObservability').click();
+      await page.getByTestId('asset-health-cta-dataObservability').click();
 
-    await expect(page).toHaveURL(/\/table\/.*\/profiler/);
-  });
+      await expect(page).toHaveURL(/\/table\/.*\/profiler/);
+    }
+  );
 
-  test('Create contract CTA navigates to the Contract tab', async ({
-    page,
-  }) => {
-    await emptyTable.visitEntityPage(page);
+  test(
+    'Create contract CTA navigates to the Contract tab',
+    BROWSER_TEST,
+    async ({ page }) => {
+      await emptyTable.visitEntityPage(page);
 
-    await page.getByTestId('asset-health-cta-contract').click();
+      await page.getByTestId('asset-health-cta-contract').click();
 
-    await expect(page).toHaveURL(/\/table\/.*\/contract/);
-  });
+      await expect(page).toHaveURL(/\/table\/.*\/contract/);
+    }
+  );
 
-  test('replaces the setup CTAs with status badges once tests are configured', async ({
-    page,
-  }) => {
-    await testSuiteTable.visitEntityPage(page);
+  test(
+    'replaces the setup CTAs with status badges once tests are configured',
+    BROWSER_TEST,
+    async ({ page }) => {
+      await testSuiteTable.visitEntityPage(page);
 
-    await expect(
-      page.getByTestId('asset-health-row-dataObservability')
-    ).toBeVisible();
-    await expect(
-      page.getByTestId('asset-health-row-dataQuality')
-    ).toBeVisible();
-    await expect(
-      page.getByTestId('asset-health-cta-dataObservability')
-    ).toBeHidden();
-    await expect(page.getByTestId('asset-health-cta-dataQuality')).toBeHidden();
-  });
+      await expect(
+        page.getByTestId('asset-health-row-dataObservability')
+      ).toBeVisible();
+      await expect(
+        page.getByTestId('asset-health-row-dataQuality')
+      ).toBeVisible();
+      await expect(
+        page.getByTestId('asset-health-cta-dataObservability')
+      ).toBeHidden();
+      await expect(
+        page.getByTestId('asset-health-cta-dataQuality')
+      ).toBeHidden();
+    }
+  );
 });
