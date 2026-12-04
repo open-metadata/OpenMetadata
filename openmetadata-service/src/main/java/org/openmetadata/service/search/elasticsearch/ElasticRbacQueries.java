@@ -7,6 +7,7 @@ import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilder
 import org.openmetadata.service.search.queries.OMQueryBuilder;
 import org.openmetadata.service.search.security.AuditReportSearchVisibility;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.PolicyPushdownCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /** Narrows an Elasticsearch query to the documents a caller's search access policies allow. */
@@ -30,18 +31,35 @@ final class ElasticRbacQueries {
         query == null
             ? reportFilter
             : Query.of(q -> q.bool(b -> b.must(query).filter(reportFilter)));
+    Query result;
     if (subjectContext == null
         || !SearchUtils.shouldApplyRbacConditions(subjectContext, rbacConditionEvaluator)) {
-      return scoped;
+      result = scoped;
+    } else {
+      Query rbacQuery = cachedRbacQuery(subjectContext, rbacConditionEvaluator);
+      if (rbacQuery == null) {
+        // Fail closed: policies had to be applied for this caller (access control on, not admin)
+        // but produced no query. Returning the unfiltered query would leak; match nothing instead.
+        result = Query.of(qb -> qb.matchNone(m -> m));
+      } else {
+        result = Query.of(qb -> qb.bool(b -> b.must(scoped).filter(rbacQuery)));
+      }
     }
-    OMQueryBuilder rbacQueryBuilder = rbacConditionEvaluator.evaluateConditions(subjectContext);
-    if (rbacQueryBuilder == null) {
-      // Fail closed: policies had to be applied for this caller (access control on, not admin/bot)
-      // but produced no query. Returning the unfiltered query would leak; match nothing instead.
-      return Query.of(qb -> qb.matchNone(m -> m));
-    }
-    Query rbacQuery = ((ElasticQueryBuilder) rbacQueryBuilder).buildV2();
-    final Query existingQuery = scoped;
-    return Query.of(qb -> qb.bool(b -> b.must(existingQuery).filter(rbacQuery)));
+    return result;
+  }
+
+  static Query cachedRbacQuery(
+      SubjectContext subjectContext, RBACConditionEvaluator rbacConditionEvaluator) {
+    String cacheScope = "elasticsearch:" + System.identityHashCode(rbacConditionEvaluator);
+    return PolicyPushdownCache.get(
+        cacheScope,
+        subjectContext,
+        () -> {
+          OMQueryBuilder rbacQueryBuilder =
+              rbacConditionEvaluator.evaluateConditions(subjectContext);
+          return rbacQueryBuilder == null
+              ? null
+              : ((ElasticQueryBuilder) rbacQueryBuilder).buildV2();
+        });
   }
 }

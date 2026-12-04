@@ -12,6 +12,7 @@
  */
 
 import { Browser, Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import {
   getApiContext,
   getDefaultAdminAPIContext,
@@ -152,53 +153,65 @@ const stubSettingsRoundTrip = async (
 };
 
 test.describe('AppMode — Admin Settings page', { tag: ['@Platform'] }, () => {
-  test('Admin sees the "App Mode" entry under Settings → Preferences', async ({
-    page,
-  }) => {
-    await page.goto(APP_MODE_PREFERENCES_URL, {
-      waitUntil: 'domcontentloaded',
-    });
-    await waitForAllLoadersToDisappear(page);
-    const menuEntry = page.getByTestId(APP_MODE_MENU_TESTID);
-    await expect(menuEntry).toBeVisible();
-    // Match the entry's label only, not the description below it — an exact
-    // match on the OSS label ("Default App Mode") resolves to the single label
-    // node, never the description string, keeping Playwright's strict-mode
-    // single-match invariant.
-    await expect(
-      menuEntry.getByText('Default App Mode', { exact: true })
-    ).toBeVisible();
-  });
+  test(
+    'Admin sees the "App Mode" entry under Settings → Preferences',
+    migratedTo.browser(
+      'src/test/browser/app-mode/DefaultAppModeSettings.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await page.goto(APP_MODE_PREFERENCES_URL, {
+        waitUntil: 'domcontentloaded',
+      });
+      await waitForAllLoadersToDisappear(page);
+      const menuEntry = page.getByTestId(APP_MODE_MENU_TESTID);
+      await expect(menuEntry).toBeVisible();
+      // Match the entry's label only, not the description below it — an exact
+      // match on the OSS label ("Default App Mode") resolves to the single label
+      // node, never the description string, keeping Playwright's strict-mode
+      // single-match invariant.
+      await expect(
+        menuEntry.getByText('Default App Mode', { exact: true })
+      ).toBeVisible();
+    }
+  );
 
-  test('Non-admin does not see the "App Mode" entry under Settings → Preferences', async ({
-    dataConsumerPage,
-  }) => {
-    await dataConsumerPage.goto(APP_MODE_PREFERENCES_URL, {
-      waitUntil: 'domcontentloaded',
-    });
-    await waitForAllLoadersToDisappear(dataConsumerPage);
-    await expect(
-      dataConsumerPage.getByTestId(APP_MODE_MENU_TESTID)
-    ).toHaveCount(0);
-  });
+  test(
+    'Non-admin does not see the "App Mode" entry under Settings → Preferences',
+    migratedTo.browser(
+      'src/test/browser/app-mode/DefaultAppModeSettings.browser.test.tsx'
+    ),
+    async ({ dataConsumerPage }) => {
+      await dataConsumerPage.goto(APP_MODE_PREFERENCES_URL, {
+        waitUntil: 'domcontentloaded',
+      });
+      await waitForAllLoadersToDisappear(dataConsumerPage);
+      await expect(
+        dataConsumerPage.getByTestId(APP_MODE_MENU_TESTID)
+      ).toHaveCount(0);
+    }
+  );
 
-  test('Non-admin hitting the App Mode route directly is blocked', async ({
-    dataConsumerPage,
-  }) => {
-    await dataConsumerPage.goto(APP_MODE_SETTINGS_URL, {
-      waitUntil: 'domcontentloaded',
-    });
-    await waitForAllLoadersToDisappear(dataConsumerPage);
-    // `AdminProtectedRoute` wraps `DefaultAppModePage` with no `hasPermission`
-    // prop, so a non-admin falls into the `PermissionErrorPlaceholder` branch
-    // (403-equivalent view), not a redirect to sign-in.
-    await expect(
-      dataConsumerPage.getByTestId('permission-error-placeholder')
-    ).toBeVisible();
-    await expect(
-      dataConsumerPage.getByTestId('app-mode-radio-group')
-    ).toHaveCount(0);
-  });
+  test(
+    'Non-admin hitting the App Mode route directly is blocked',
+    migratedTo.browser(
+      'src/test/browser/app-mode/DefaultAppModeSettings.browser.test.tsx'
+    ),
+    async ({ dataConsumerPage }) => {
+      await dataConsumerPage.goto(APP_MODE_SETTINGS_URL, {
+        waitUntil: 'domcontentloaded',
+      });
+      await waitForAllLoadersToDisappear(dataConsumerPage);
+      // `AdminProtectedRoute` wraps `DefaultAppModePage` with no `hasPermission`
+      // prop, so a non-admin falls into the `PermissionErrorPlaceholder` branch
+      // (403-equivalent view), not a redirect to sign-in.
+      await expect(
+        dataConsumerPage.getByTestId('permission-error-placeholder')
+      ).toBeVisible();
+      await expect(
+        dataConsumerPage.getByTestId('app-mode-radio-group')
+      ).toHaveCount(0);
+    }
+  );
 
   test.describe('as admin', () => {
     test.afterEach(async ({ page }) => {
@@ -211,71 +224,78 @@ test.describe('AppMode — Admin Settings page', { tag: ['@Platform'] }, () => {
     // with sibling workers. Hold the cross-worker mutex for the whole test
     // body so load-then-verify-then-click-save is atomic against sibling
     // flips.
-    test('Save is disabled until the selection changes, then enables', async ({
-      browser,
-      page,
-    }) => {
-      await withAppConfigLock(async () => {
-        // Reset inside the lock so the "initial radio = null" assertion below
-        // is against a value no sibling worker can flip.
-        await resetAppConfigurationToNoDefaultViaBrowser(browser);
+    test(
+      'Save is disabled until the selection changes, then enables',
+      migratedTo.browser(
+        'src/test/browser/app-mode/DefaultAppModeSettings.browser.test.tsx'
+      ),
+      async ({ browser, page }) => {
+        await withAppConfigLock(async () => {
+          // Reset inside the lock so the "initial radio = null" assertion below
+          // is against a value no sibling worker can flip.
+          await resetAppConfigurationToNoDefaultViaBrowser(browser);
 
-        await page.goto(APP_MODE_SETTINGS_URL, {
-          waitUntil: 'domcontentloaded',
+          await page.goto(APP_MODE_SETTINGS_URL, {
+            waitUntil: 'domcontentloaded',
+          });
+          await waitForAllLoadersToDisappear(page);
+          const radioGroup = page.getByTestId('app-mode-radio-group');
+          const saveButton = page.getByTestId('save-app-mode-settings');
+          await expect(radioGroup).toBeVisible();
+          await expect(
+            page.getByTestId('app-mode-option-null').getByRole('radio')
+          ).toBeChecked();
+          await expect(saveButton).toBeDisabled();
+          await page.getByTestId('app-mode-option-ai').click();
+          await expect(
+            page.getByTestId('app-mode-option-ai').getByRole('radio')
+          ).toBeChecked();
+          await expect(saveButton).toBeEnabled();
         });
-        await waitForAllLoadersToDisappear(page);
-        const radioGroup = page.getByTestId('app-mode-radio-group');
-        const saveButton = page.getByTestId('save-app-mode-settings');
-        await expect(radioGroup).toBeVisible();
-        await expect(
-          page.getByTestId('app-mode-option-null').getByRole('radio')
-        ).toBeChecked();
-        await expect(saveButton).toBeDisabled();
-        await page.getByTestId('app-mode-option-ai').click();
-        await expect(
-          page.getByTestId('app-mode-option-ai').getByRole('radio')
-        ).toBeChecked();
-        await expect(saveButton).toBeEnabled();
-      });
-    });
+      }
+    );
 
     // Fully stubbed — no real PATCH, so no global mutation and no mutex. See
     // `stubSettingsRoundTrip`. Because the stub owns the starting value, this
     // test no longer depends on a reset landing before it, and 'ai' is safe to
     // save here: it never leaves this browser context.
-    test('Saving fires the settings PATCH and the selection persists on reload', async ({
-      page,
-    }) => {
-      const settings = await stubSettingsRoundTrip(page, null);
-      // Saving 'ai' makes it the tenant default, and with no preference of its
-      // own the reloaded session would boot into AI mode, which serves no
-      // `/settings/*` page. The user's own preference outranks the tenant
-      // default, so pinning it to classic keeps this page on reload.
-      await stubUserPreferencesAppMode(page, 'classic');
-      await page.goto(APP_MODE_SETTINGS_URL, {
-        waitUntil: 'domcontentloaded',
-      });
-      await waitForAllLoadersToDisappear(page);
-      await page.getByTestId('app-mode-option-ai').click();
+    test(
+      'Saving fires the settings PATCH and the selection persists on reload',
+      migratedTo.browser(
+        'src/test/browser/app-mode/DefaultAppModeSettings.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const settings = await stubSettingsRoundTrip(page, null);
+        // Saving 'ai' makes it the tenant default, and with no preference of its
+        // own the reloaded session would boot into AI mode, which serves no
+        // `/settings/*` page. The user's own preference outranks the tenant
+        // default, so pinning it to classic keeps this page on reload.
+        await stubUserPreferencesAppMode(page, 'classic');
+        await page.goto(APP_MODE_SETTINGS_URL, {
+          waitUntil: 'domcontentloaded',
+        });
+        await waitForAllLoadersToDisappear(page);
+        await page.getByTestId('app-mode-option-ai').click();
 
-      await clickAndWaitFor(
-        page,
-        page.getByTestId('save-app-mode-settings'),
-        SYSTEM_SETTINGS_PATCH_URL
-      );
+        await clickAndWaitFor(
+          page,
+          page.getByTestId('save-app-mode-settings'),
+          SYSTEM_SETTINGS_PATCH_URL
+        );
 
-      // Stronger than asserting a PATCH merely happened: pin the payload.
-      expect(settings.patches).toHaveLength(1);
-      expect(settings.patches[0]).toMatchObject([
-        { op: 'add', path: '/defaultAppMode', value: 'ai' },
-      ]);
+        // Stronger than asserting a PATCH merely happened: pin the payload.
+        expect(settings.patches).toHaveLength(1);
+        expect(settings.patches[0]).toMatchObject([
+          { op: 'add', path: '/defaultAppMode', value: 'ai' },
+        ]);
 
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
-      await expect(
-        page.getByTestId('app-mode-option-ai').getByRole('radio')
-      ).toBeChecked();
-    });
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+        await expect(
+          page.getByTestId('app-mode-option-ai').getByRole('radio')
+        ).toBeChecked();
+      }
+    );
 
     test('"No default" clears the tenant-wide app mode default', async ({
       browser,
