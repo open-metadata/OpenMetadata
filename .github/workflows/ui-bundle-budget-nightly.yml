@@ -1,0 +1,108 @@
+#  Copyright 2026 Collate
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#  http://www.apache.org/licenses/LICENSE-2.0
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+
+# Nightly: builds main and runs the bundle budgets (`yarn bundle:check`): the bootstrap, first-view
+# and per-route byte budgets, banned heavy-library reach and the boot-package list. A breach posts
+# the failing checks and their import chains to Slack. Budgets do not run on pull requests: a
+# release is not cut every night, so a regression has time to be fixed before it ships.
+# ADR:2026-12-02-ui-routes-carry-a-byte-budget-and-heavy-libraries-a-reach-allowlist
+name: UI Bundle Budget Nightly
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * *' # off the hour, where GitHub drops scheduled runs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-bundle-budget-nightly
+  cancel-in-progress: true
+
+env:
+  BRANCH_NAME: main
+  UI_WORKING_DIRECTORY: openmetadata-ui/src/main/resources/ui
+
+jobs:
+  bundle-budget:
+    name: Bundle budget
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    outputs:
+      failures: ${{ steps.check.outputs.failures }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BRANCH_NAME }}
+          persist-credentials: false
+
+      - name: Install UI dependencies
+        uses: ./.github/actions/setup-ui
+
+      - name: Build
+        working-directory: ${{ env.UI_WORKING_DIRECTORY }}
+        run: yarn build
+
+      # The full output goes to the log and the job summary; the breach lines (with their import
+      # chains) also go to the Slack message.
+      - name: Check bundle budgets
+        id: check
+        shell: bash
+        working-directory: ${{ env.UI_WORKING_DIRECTORY }}
+        run: |
+          set -o pipefail
+          status=0
+          yarn bundle:check 2>&1 | tee /tmp/bundle-check.out || status=$?
+          {
+            echo '### Bundle budget'
+            echo '```'
+            sed 's/\x1b\[[0-9;]*m//g' /tmp/bundle-check.out | grep -v '^    at '
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            {
+              echo 'failures<<EOF'
+              sed 's/\x1b\[[0-9;]*m//g' /tmp/bundle-check.out \
+                | sed -n '/Bundle budget exceeded/,$p' | grep -v '^    at ' | head -40 || true
+              echo 'EOF'
+            } >> "$GITHUB_OUTPUT"
+          fi
+          exit "$status"
+
+  notify:
+    needs: [bundle-budget]
+    if: ${{ always() && needs.bundle-budget.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Build Slack message
+        env:
+          FAILURES: ${{ needs.bundle-budget.outputs.failures }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          details="${FAILURES:-The build or the check failed before measuring; see the run.}"
+          jq -n \
+            --arg channel 'C03DGRKFH1D' \
+            --arg text "📦 *UI bundle budget* exceeded on \`${BRANCH_NAME}\`. A route, the bootstrap or a heavy-library allowlist moved past its budget; the chain names the import to make lazy. Fix before the next release.
+          \`\`\`${details}\`\`\`
+          Run: ${RUN_URL}" \
+            '{channel: $channel, text: $text}' > slack.json
+
+      - name: Post to Slack
+        continue-on-error: true
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+        with:
+          method: chat.postMessage
+          token: ${{ secrets.SLACK_BOT_TOKEN }}
+          errors: true
+          payload-file-path: slack.json
