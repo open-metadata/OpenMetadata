@@ -398,8 +398,10 @@ describe('User profile › My Data', suiteTimeout(150_000), () => {
     await expect
       .element(page.getByTestId(`table-data-card_${owned.fullyQualifiedName}`))
       .not.toBeInTheDocument();
-    expect(
-      page.getByTestId('entity-summary-panel-container').query()
-    ).toBeNull();
+    // The summary panel closes a render after the empty state appears, so wait
+    // for it rather than reading the DOM once.
+    await expect
+      .element(page.getByTestId('entity-summary-panel-container'))
+      .not.toBeInTheDocument();
   });
 });
