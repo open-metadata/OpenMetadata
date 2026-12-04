@@ -74,6 +74,7 @@ export enum EntityType {
   DOC_STORE = 'docStore',
   PAGE = 'Page',
   KNOWLEDGE_PAGE = 'page',
+  CONTEXT_FILE = 'contextFile',
   knowledgePanels = 'KnowLedgePanels',
   GOVERN = 'govern',
   ALL = 'all',

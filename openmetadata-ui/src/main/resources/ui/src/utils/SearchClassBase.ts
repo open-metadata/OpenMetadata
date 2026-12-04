@@ -126,6 +126,12 @@ const ENTITY_LINK_HANDLERS: Partial<
   [EntityType.CHART]: getChartEntityLink,
   [EntityType.TABLE_COLUMN]: getColumnEntityLink,
   [EntityType.KNOWLEDGE_PAGE]: getKnowledgePageEntityLink,
+  [EntityType.CONTEXT_FILE]: (entity) =>
+    getEntityLinkFromType(
+      entity.fullyQualifiedName ?? '',
+      EntityType.CONTEXT_FILE,
+      entity
+    ),
 };
 
 class SearchClassBase {
