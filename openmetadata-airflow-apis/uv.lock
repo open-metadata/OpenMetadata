@@ -6295,6 +6295,7 @@ dependencies = [
     { name = "apache-airflow" },
     { name = "apache-airflow-providers-fab", version = "3.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "apache-airflow-providers-fab", version = "3.11.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "dnspython", version = "2.9.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "flask" },
     { name = "packaging" },
     { name = "pendulum" },
@@ -6309,17 +6310,20 @@ dev = [
 
 [package.dev-dependencies]
 test = [
+    { name = "filelock", version = "4.3.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "nox" },
     { name = "openmetadata-ingestion", extra = ["airflow", "pii-processor"] },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-timeout" },
+    { name = "tornado", version = "6.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "apache-airflow", specifier = ">=2.2.2" },
     { name = "apache-airflow-providers-fab", specifier = ">=1.0.0" },
+    { name = "dnspython", marker = "python_full_version >= '3.11'", specifier = ">=2.9.2" },
     { name = "flask", specifier = "==3.1.3" },
     { name = "packaging", specifier = ">=20.0" },
     { name = "pendulum", specifier = "~=3.0" },
@@ -6331,11 +6335,13 @@ provides-extras = ["dev"]
 
 [package.metadata.requires-dev]
 test = [
+    { name = "filelock", marker = "python_full_version >= '3.11'", specifier = ">=4.2.1" },
     { name = "nox" },
     { name = "openmetadata-ingestion", extras = ["airflow", "pii-processor"], editable = "../ingestion" },
     { name = "pytest", specifier = "==9.0.3" },
     { name = "pytest-cov" },
     { name = "pytest-timeout", specifier = "~=2.4" },
+    { name = "tornado", marker = "python_full_version >= '3.11'", specifier = ">=6.6.1" },
 ]
 
 [[package]]
