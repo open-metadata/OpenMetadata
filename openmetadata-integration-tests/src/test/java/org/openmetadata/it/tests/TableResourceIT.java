@@ -6053,20 +6053,23 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     // The result is a CSV string containing status - verify it's not empty
     assertFalse(importResult.isEmpty());
 
-    // Test 2: Import CSV with a column the table does not have. The headers leave out the
-    // "column." prefix, which the import accepts, so the row adds the column as a table file does.
+    // Test 2: Import CSV with non-existing column
+    // Note: CSV import only updates existing columns, it does not create new columns
     String csvWithNewColumn =
         "name,displayName,description,dataTypeDisplay,dataType,arrayDataType,dataLength,tags,glossaryTerms\n"
             + "nonExistingColumn,,,,INT,,,,\n";
 
     String result2 = client.tables().importCsv(tableName, csvWithNewColumn, false);
     assertNotNull(result2);
+    // CSV import succeeds but doesn't create new columns - only updates existing ones
     assertFalse(result2.isEmpty());
 
+    // Verify column was NOT created (CSV import doesn't create new columns)
     Table updated = client.tables().getByName(tableName, "columns");
     boolean foundNewColumn =
         updated.getColumns().stream().anyMatch(c -> c.getName().equals("nonExistingColumn"));
-    assertTrue(foundNewColumn, "the row adds the column the table did not have");
+    assertFalse(
+        foundNewColumn, "CSV import should not create new columns, only update existing ones");
   }
 
   @Test

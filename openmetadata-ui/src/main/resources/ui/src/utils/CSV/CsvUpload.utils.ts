@@ -94,17 +94,25 @@ const singular = (header: string) =>
 
 /**
  * An expected header, whole and after its last '.': "column.description" is also
- * "description".
+ * "description". A required header, marked "*", has no shorter form, so another
+ * layout's file ("name" in a schema export) is not read as this one.
  */
 interface ExpectedHeader {
   whole: string;
   unprefixed: string;
 }
 
-const toExpectedHeader = (header: string): ExpectedHeader => ({
-  whole: normalizeHeaderName(header),
-  unprefixed: normalizeHeaderName(header.slice(header.lastIndexOf('.') + 1)),
-});
+const toExpectedHeader = (header: string): ExpectedHeader => {
+  const name = header.trim();
+  const whole = normalizeHeaderName(name);
+
+  return {
+    whole,
+    unprefixed: name.endsWith('*')
+      ? whole
+      : normalizeHeaderName(name.slice(name.lastIndexOf('.') + 1)),
+  };
+};
 
 type HeaderComparison = (uploaded: string, expected: ExpectedHeader) => boolean;
 

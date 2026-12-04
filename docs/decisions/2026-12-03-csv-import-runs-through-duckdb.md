@@ -29,12 +29,13 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    quotes are doubled, ragged rows padded, every value text.
 2. **The importer's own export is the header template.** Headers are matched by name
    (`CsvHeaderMatcher`: letters and digits only, a few aliases such as `FQN`, singular/plural), in
-   any order, below a junk first row. A prefixed header may come without its prefix (`Description`
-   for `column.description`). A column whose header matches none of the layout's is not imported,
-   and the import's message (and, before upload, the page) names it. The export is used, not the
-   documentation type, because an importer validates the layout its export writes (a table import is
-   "recursive" in the UI but takes the table layout). With no export, the upload is only
-   re-delimited, never re-mapped.
+   any order, below a junk first row. An optional prefixed header may come without its prefix
+   (`Description` for `column.description`); a required one must be named in full, so another
+   layout's file (a schema export's `name` on a table page) is still rejected. A column whose header
+   matches none of the layout's is not imported, and an import job's message (and, before upload,
+   the page) names it. The export is used, not the documentation type, because an importer validates
+   the layout its export writes (a table import is "recursive" in the UI but takes the table
+   layout). With no export, the upload is only re-delimited, never re-mapped.
 3. **Rows join the export on the key their importer declares**
    (`EntityRepository.getCsvKeyHeaders`): entityType + fullyQualifiedName for a hierarchy's
    recursive CSV, parent + name for glossary terms, entityFQN + name for test cases, name where it

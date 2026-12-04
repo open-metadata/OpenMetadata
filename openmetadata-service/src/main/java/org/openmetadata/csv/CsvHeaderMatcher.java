@@ -28,7 +28,9 @@ import java.util.Set;
  * renames "entityType" to "Entity Type", drops the required-field "*", and a table created without
  * headers adds a "Column1..ColumnN" row above the real one. Headers are compared on their letters
  * and digits only, with a few common aliases, and the best-matching of the first rows is the header.
- * A prefixed header may be given without its prefix ("Description" for "column.description").
+ * An optional prefixed header may be given without its prefix ("Description" for
+ * "column.description"); a required one, which identifies the layout's rows, must be named in full,
+ * so another layout's file ("name" in a schema export) is not read as this one.
  */
 public final class CsvHeaderMatcher {
   static final int HEADER_SEARCH_ROWS = 5;
@@ -150,12 +152,14 @@ public final class CsvHeaderMatcher {
 
   /**
    * An expected header, normalized whole and after its last '.': "column.description" is also
-   * "description".
+   * "description". A required header, marked "*", has no shorter form.
    */
   private record Expected(String whole, String unprefixed) {
     static Expected of(String header) {
-      String name = header == null ? "" : header;
-      return new Expected(normalize(name), normalize(name.substring(name.lastIndexOf('.') + 1)));
+      String name = header == null ? "" : header.strip();
+      String whole = normalize(name);
+      return new Expected(
+          whole, name.endsWith("*") ? whole : normalize(name.substring(name.lastIndexOf('.') + 1)));
     }
   }
 

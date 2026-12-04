@@ -274,6 +274,15 @@ describe('CsvUpload utils', () => {
     );
   });
 
+  it('does not read a required header from its unprefixed form', () => {
+    const { columns } = findHeaderRow(
+      [['name*', 'description', 'column.dataType', 'entityType*']],
+      ['column.name*', 'column.description', 'column.dataType*']
+    );
+
+    expect(columns).toEqual([-1, 1, 2]);
+  });
+
   it('describes notes and issues through translation keys', () => {
     const t = jest.fn(
       (key: string, options?: Record<string, unknown>) =>

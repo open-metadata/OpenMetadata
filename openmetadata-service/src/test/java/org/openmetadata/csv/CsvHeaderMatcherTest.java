@@ -76,6 +76,17 @@ class CsvHeaderMatcherTest {
   }
 
   @Test
+  void aRequiredHeaderMustBeNamedInFull() {
+    List<String> table = List.of("column.name*", "column.description", "column.dataType*");
+    // A schema export's headers, imported where a table file is expected.
+    List<String> headers = List.of("name*", "description", "column.dataType", "entityType*");
+
+    CsvHeaderMatcher.Match match = CsvHeaderMatcher.match(List.of(headers), table);
+
+    assertEquals(List.of(ABSENT, 1, 2), match.sourceColumns(), "'name' is not column.name");
+  }
+
+  @Test
   void aFileWithNoKnownHeaderIsNotMatched() {
     CsvHeaderMatcher.Match match =
         CsvHeaderMatcher.match(List.of(List.of("Spalte A;Spalte B"), List.of("x;y")), EXPECTED);

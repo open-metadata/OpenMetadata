@@ -501,6 +501,35 @@ public class CsvImportFlexibleFilesIT {
   }
 
   @Test
+  void aSchemaFileImportedOnATableIsRejectedAndLeavesItsColumns(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = constrainedTable(ns, databaseService(ns));
+    String schemaFqn = table.getDatabaseSchema().getFullyQualifiedName();
+    // A schema export: its "name" must not be read as the table file's column.name.
+    String upload =
+        String.join(
+            "\n",
+            "name*,displayName,description,owner,tags,glossaryTerms,tiers,certification,"
+                + "retentionPeriod,sourceUrl,domains,extension,entityType*,fullyQualifiedName,"
+                + "column.dataTypeDisplay,column.dataType,column.arrayDataType,column.dataLength,"
+                + "storedProcedure.code,storedProcedure.language",
+            "other,,,,,,,,,,,,table," + schemaFqn + ".other,,,,,,",
+            "id,,Another table's key,,,,,,,,,,column," + schemaFqn + ".other.id,,INT,,,,",
+            "extra,,Another table's column,,,,,,,,,,column," + schemaFqn + ".other.extra,,INT,,,,",
+            "");
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            admin.tables().importCsv(table.getFullyQualifiedName(), upload, false),
+            CsvImportResult.class);
+
+    assertEquals(ApiStatus.ABORTED, result.getStatus(), result.getAbortReason());
+    Table reloaded = admin.tables().getByName(table.getFullyQualifiedName(), "columns");
+    assertEquals(2, reloaded.getColumns().size(), "no column was added");
+    assertEquals(column(table, "id").getDescription(), column(reloaded, "id").getDescription());
+  }
+
+  @Test
   void glossaryImportMatchesTermsByNameFromASpreadsheetFile(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Glossary glossary =
