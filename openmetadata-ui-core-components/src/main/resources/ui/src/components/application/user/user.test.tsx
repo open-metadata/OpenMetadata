@@ -14,7 +14,7 @@ import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setOwnerRenderer } from '../owner/owner-renderer';
 import { UserAvatar } from './user-avatar';
-import { UserChip } from './user-chip';
+import { UserBadge } from './user-badge';
 import { getAvatarColorClasses, getInitials } from '../../base/avatar/utils';
 
 describe('getInitials', () => {
@@ -91,11 +91,11 @@ describe('UserAvatar', () => {
   });
 });
 
-describe('UserChip', () => {
+describe('UserBadge', () => {
   afterEach(() => setOwnerRenderer(undefined));
 
   it("shows a person's initials and full name", () => {
-    render(<UserChip data-testid="chip" name="Karthick Sharan" />);
+    render(<UserBadge data-testid="chip" name="Karthick Sharan" />);
 
     const chip = screen.getByTestId('chip');
 
@@ -111,7 +111,7 @@ describe('UserChip', () => {
   ] as const)(
     'uses the matching avatar for the %s size',
     (size, avatarClass) => {
-      render(<UserChip data-testid="chip" name="Keya" size={size} />);
+      render(<UserBadge data-testid="chip" name="Keya" size={size} />);
 
       expect(
         screen.getByTestId('chip').querySelector(`.${CSS.escape(avatarClass)}`)
@@ -123,7 +123,7 @@ describe('UserChip', () => {
     setOwnerRenderer((owner, chip) => (
       <div data-testid={`card-${owner.name}`}>{chip}</div>
     ));
-    render(<UserChip name="Karthick Sharan" userName="karthick.sharan" />);
+    render(<UserBadge name="Karthick Sharan" userName="karthick.sharan" />);
 
     expect(screen.getByTestId('card-karthick.sharan')).toHaveTextContent(
       'Karthick Sharan'
@@ -136,7 +136,7 @@ describe('UserChip', () => {
     ['a non-interactive chip', { interactive: false }],
   ])('opens no user card for %s', (_, props) => {
     setOwnerRenderer((owner, chip) => <div data-testid="card">{chip}</div>);
-    render(<UserChip name="Someone" userName="someone" {...props} />);
+    render(<UserBadge name="Someone" userName="someone" {...props} />);
 
     expect(screen.queryByTestId('card')).not.toBeInTheDocument();
   });

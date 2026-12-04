@@ -15,15 +15,15 @@ import { getOwnerRenderer } from '../owner/owner-renderer';
 import type { UserAvatarSize, UserVariant } from './user-avatar';
 import { UserAvatar } from './user-avatar';
 
-export type UserChipSize = 'sm' | 'md' | 'lg';
+export type UserBadgeSize = 'sm' | 'md' | 'lg';
 
-export interface UserChipProps {
+export interface UserBadgeProps {
   /** Display name shown in the chip; also the source of a person's initials. */
   name: string;
   /** @default 'person' */
   variant?: UserVariant;
   /** `sm` is the 26px chip with a 20px avatar. @default 'sm' */
-  size?: UserChipSize;
+  size?: UserBadgeSize;
   /** Stable key (e.g. the user's id) that picks the colour; falls back to `name`. */
   colorKey?: string;
   /**
@@ -41,7 +41,7 @@ export interface UserChipProps {
 }
 
 const sizeStyles: Record<
-  UserChipSize,
+  UserBadgeSize,
   { root: string; avatar: UserAvatarSize }
 > = {
   sm: {
@@ -59,7 +59,7 @@ const sizeStyles: Record<
 };
 
 /** Who did something: a person, an agent or a deactivated account, as avatar and name in a pill. */
-export const UserChip = ({
+export const UserBadge = ({
   name,
   variant = 'person',
   size = 'sm',
@@ -68,7 +68,7 @@ export const UserChip = ({
   interactive = true,
   className,
   'data-testid': dataTestId,
-}: UserChipProps) => {
+}: UserBadgeProps) => {
   const isDeactivated = variant === 'deactivated';
   const { root, avatar } = sizeStyles[size] ?? sizeStyles.sm;
 

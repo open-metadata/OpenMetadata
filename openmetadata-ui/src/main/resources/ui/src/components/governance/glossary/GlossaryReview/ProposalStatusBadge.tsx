@@ -14,7 +14,7 @@ import {
   BadgeWithDot,
   Box,
   Typography,
-  UserChip,
+  UserBadge,
 } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { MemoryDerivation } from '../../../../generated/entity/context/memoryDerivation';
@@ -57,7 +57,7 @@ const ProposalStatusBadge = ({
               {null}
             </BadgeWithDot>,
             // The whole cell already opens the workflow history on hover.
-            <UserChip
+            <UserBadge
               data-testid={isAi ? 'proposer-agent' : 'proposer-person'}
               interactive={false}
               key="proposer"

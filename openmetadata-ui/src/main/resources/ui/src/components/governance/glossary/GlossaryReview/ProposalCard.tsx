@@ -16,7 +16,7 @@ import {
   ProgressBarBase,
   TextArea,
   Typography,
-  UserChip,
+  UserBadge,
 } from '@openmetadata/ui-core-components';
 import { Check } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
@@ -52,7 +52,7 @@ const ProposedBy = ({ proposal }: { proposal: GlossaryProposal }) => {
 
   return (
     <Box align="center" gap={2} wrap="wrap">
-      <UserChip
+      <UserBadge
         data-testid={isAi ? 'proposer-agent' : 'proposer-person'}
         name={
           isAi

@@ -12,11 +12,11 @@
  */
 import type { Meta, StoryObj } from '@storybook/react';
 import { UserAvatar } from '../components/application/user/user-avatar';
-import { UserChip } from '../components/application/user/user-chip';
+import { UserBadge } from '../components/application/user/user-badge';
 
 const meta = {
   title: 'Application/User',
-  component: UserChip,
+  component: UserBadge,
   parameters: {
     layout: 'centered',
   },
@@ -31,7 +31,7 @@ const meta = {
     },
     size: { control: 'inline-radio', options: ['sm', 'md', 'lg'] },
   },
-} satisfies Meta<typeof UserChip>;
+} satisfies Meta<typeof UserBadge>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -59,9 +59,9 @@ export const ChipSizes: Story = {
     <div className="tw:flex tw:flex-col tw:items-start tw:gap-3">
       {(['sm', 'md', 'lg'] as const).map((size) => (
         <div className="tw:flex tw:items-center tw:gap-2" key={size}>
-          <UserChip name="Karthick Sharan" size={size} />
-          <UserChip name="Glossary Agent" size={size} variant="agent" />
-          <UserChip name="Former Member" size={size} variant="deactivated" />
+          <UserBadge name="Karthick Sharan" size={size} />
+          <UserBadge name="Glossary Agent" size={size} variant="agent" />
+          <UserBadge name="Former Member" size={size} variant="deactivated" />
         </div>
       ))}
     </div>
@@ -100,7 +100,7 @@ export const Colours: Story = {
         'Shrabanti Paul',
         'Mira Fox',
       ].map((name) => (
-        <UserChip key={name} name={name} />
+        <UserBadge key={name} name={name} />
       ))}
     </div>
   ),
