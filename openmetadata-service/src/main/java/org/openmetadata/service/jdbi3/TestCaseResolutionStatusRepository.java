@@ -353,7 +353,7 @@ public class TestCaseResolutionStatusRepository
     TestCaseResolutionStatus updated = JsonUtils.applyPatch(original, patch, entityClass);
 
     updated.setUpdatedAt(System.currentTimeMillis());
-    updated.setUpdatedBy(EntityUtil.getEntityReference("User", user));
+    updated.setUpdatedBy(getEntityReferenceByName(Entity.USER, user, Include.ALL));
     validatePatchFields(updated, original);
 
     timeSeriesDao.update(JsonUtils.pojoToJson(updated), id);
@@ -429,7 +429,7 @@ public class TestCaseResolutionStatusRepository
   @Override
   protected void setUpdatedFields(TestCaseResolutionStatus updated, String user) {
     updated.setUpdatedAt(System.currentTimeMillis());
-    updated.setUpdatedBy(EntityUtil.getEntityReference("User", user));
+    updated.setUpdatedBy(getEntityReferenceByName(Entity.USER, user, Include.ALL));
   }
 
   @SneakyThrows
