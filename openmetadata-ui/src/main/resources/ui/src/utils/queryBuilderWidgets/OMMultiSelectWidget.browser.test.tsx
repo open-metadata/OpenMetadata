@@ -19,6 +19,7 @@ import type {
   AsyncFetchListValuesResult,
   MultiSelectWidgetProps,
 } from '@react-awesome-query-builder/ui';
+import { useState } from 'react';
 import { describe, expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
@@ -43,6 +44,24 @@ const fetchPage = async (
     hasMore: offset + PAGE_SIZE < matches.length,
   };
 };
+
+// More than the 500 labels the widget caches, so the first pages leave the cache by the end of the list.
+const NAMED_TOTAL = 600;
+
+const fetchNamed = async (
+  _search: string | null,
+  offset = 0
+): Promise<AsyncFetchListValuesResult> => ({
+  values: Array.from(
+    { length: Math.min(PAGE_SIZE, NAMED_TOTAL - offset) },
+    (_, i) => {
+      const n = String(offset + i).padStart(3, '0');
+
+      return { value: `id-${n}`, title: `Name ${n}` };
+    }
+  ),
+  hasMore: offset + PAGE_SIZE < NAMED_TOTAL,
+});
 
 const pagedOffsets = (asyncFetch: ReturnType<typeof vi.fn>) =>
   asyncFetch.mock.calls.flatMap(([, offset]) => (offset ? [offset] : []));
@@ -78,6 +97,25 @@ const holdLaterPages = () => {
   return { asyncFetch, releasePages: () => releasePages() };
 };
 
+// A pick has to reach `value`, so this holds it the way the query builder does.
+const StatefulMultiSelect = ({
+  asyncFetch,
+}: {
+  asyncFetch: ReturnType<typeof vi.fn>;
+}) => {
+  const [value, setValue] = useState<string[] | null>([]);
+  const props = {
+    value,
+    setValue,
+    placeholder: 'Select names',
+    readonly: false,
+    useAsyncSearch: true,
+    asyncFetch,
+  } as unknown as MultiSelectWidgetProps;
+
+  return <OMMultiSelectWidget {...props} />;
+};
+
 const renderAsyncMultiSelect = async (
   asyncFetch: ReturnType<typeof vi.fn> = vi.fn(fetchPage),
   value: string[] = []
@@ -107,9 +145,14 @@ describe('OMMultiSelectWidget async paging', () => {
       .toBeInTheDocument();
 
     for (const offset of [50, 100, 150]) {
-      scrollOptionsToEnd();
+      // Scroll on every poll: a scroll that lands while the previous page is still in flight is ignored.
+      await expect
+        .poll(() => {
+          scrollOptionsToEnd();
 
-      await expect.poll(() => pagedOffsets(asyncFetch).at(-1)).toBe(offset);
+          return pagedOffsets(asyncFetch).at(-1);
+        })
+        .toBe(offset);
     }
 
     scrollOptionsToEnd();
@@ -178,21 +221,6 @@ describe('OMMultiSelectWidget async paging', () => {
   });
 
   test('a picked value keeps its name after scrolling past the label cache', async () => {
-    const total = 600;
-    const fetchNamed = async (
-      _search: string | null,
-      offset = 0
-    ): Promise<AsyncFetchListValuesResult> => ({
-      values: Array.from(
-        { length: Math.min(PAGE_SIZE, total - offset) },
-        (_, i) => {
-          const n = String(offset + i).padStart(3, '0');
-
-          return { value: `id-${n}`, title: `Name ${n}` };
-        }
-      ),
-      hasMore: offset + PAGE_SIZE < total,
-    });
     const asyncFetch = vi.fn(fetchNamed);
     await renderAsyncMultiSelect(asyncFetch, ['id-000']);
 
@@ -202,10 +230,15 @@ describe('OMMultiSelectWidget async paging', () => {
       .element(page.getByTestId('autocomplete-selected-item'))
       .toHaveTextContent('Name 000');
 
-    for (let offset = PAGE_SIZE; offset < total; offset += PAGE_SIZE) {
-      scrollOptionsToEnd();
+    for (let offset = PAGE_SIZE; offset < NAMED_TOTAL; offset += PAGE_SIZE) {
+      // Scroll on every poll: a scroll that lands while the previous page is still in flight is ignored.
+      await expect
+        .poll(() => {
+          scrollOptionsToEnd();
 
-      await expect.poll(() => pagedOffsets(asyncFetch).at(-1)).toBe(offset);
+          return pagedOffsets(asyncFetch).at(-1);
+        })
+        .toBe(offset);
     }
 
     await expect
@@ -214,5 +247,44 @@ describe('OMMultiSelectWidget async paging', () => {
     await expect
       .element(page.getByTestId('autocomplete-selected-item'))
       .toHaveTextContent('Name 000');
+  });
+
+  test('a value picked from an evicted page keeps its name', async () => {
+    const asyncFetch = vi.fn(fetchNamed);
+    await render(<StatefulMultiSelect asyncFetch={asyncFetch} />);
+
+    await userEvent.click(page.getByRole('combobox'));
+
+    await expect
+      .element(page.getByRole('option', { name: 'Name 049' }))
+      .toBeInTheDocument();
+
+    for (let offset = PAGE_SIZE; offset < NAMED_TOTAL; offset += PAGE_SIZE) {
+      // Scroll on every poll: a scroll that lands while the previous page is still in flight is ignored.
+      await expect
+        .poll(() => {
+          scrollOptionsToEnd();
+
+          return pagedOffsets(asyncFetch).at(-1);
+        })
+        .toBe(offset);
+    }
+
+    await expect
+      .element(page.getByRole('option', { name: 'Name 599' }))
+      .toBeInTheDocument();
+
+    // Back up to page 2, whose labels left the cache while the later pages loaded.
+    const rowHeight = (
+      page.getByRole('option').first().element() as HTMLElement
+    ).getBoundingClientRect().height;
+    scrollerOf(page.getByRole('listbox').element() as HTMLElement).scrollTop =
+      rowHeight * 58;
+
+    await userEvent.click(page.getByRole('option', { name: 'Name 060' }));
+
+    await expect
+      .element(page.getByTestId('autocomplete-selected-item'))
+      .toHaveTextContent('Name 060');
   });
 });

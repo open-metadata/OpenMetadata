@@ -198,11 +198,20 @@ const OMMultiSelectWidget = ({
       // Picking clears the input without reporting a search, so restore the
       // unfiltered catalogue — otherwise a second value means typing again.
       if (isAsync) {
+        // The cache may have evicted this label while it was unpicked, and the reload brings back only the first page.
+        rememberLabels(results.items.filter((item) => item.id === String(key)));
         loadAsync('');
       }
     },
 
-    [valueArray.join(','), setValue, isAsync, loadAsync]
+    [
+      valueArray.join(','),
+      setValue,
+      isAsync,
+      loadAsync,
+      rememberLabels,
+      results.items,
+    ]
   );
 
   const handleItemCleared = useCallback(
