@@ -77,6 +77,12 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     supportsListHistoryByTimestamp = true;
   }
 
+  /** The tag picker searches this index, so a deleted tag must leave it. */
+  @Test
+  void test_hardDeletedTag_leavesTheTagSearchIndex(TestNamespace ns) {
+    assertHardDeleteRemovesSearchDocument(ns);
+  }
+
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================

@@ -92,6 +92,10 @@ export default defineConfig(async (env) => {
       },
       optimizeDeps: {
         include: [
+          // Bundled together so msw and msw/browser share one copy of msw's
+          // core: a `ws.link` handler from a second copy fails the worker's
+          // symbol checks.
+          'msw',
           'msw/browser',
           'vite-plugin-node-polyfills/shims/process',
           'vite-plugin-node-polyfills/shims/buffer',
@@ -125,6 +129,14 @@ export default defineConfig(async (env) => {
           enabled: true,
           headless,
           provider: playwright({
+            // A click whose element never becomes actionable otherwise waits
+            // for the test's own limit (300 s under coverage) and reports only
+            // "Test timed out". This fails it with Playwright's call log, which
+            // names the locator and what it was waiting for. Cold page loads
+            // are awaited with expect.element first, so 60 s is generous.
+            // ADR:2026-12-04-browser-test-actions-fail-after-60-seconds
+            actionTimeout:
+              (process.argv.includes('--coverage') ? 2 : 1) * 60_000,
             launchOptions: process.env.PW_CHROMIUM_PATH
               ? { executablePath: process.env.PW_CHROMIUM_PATH }
               : {},
@@ -145,8 +157,8 @@ export default defineConfig(async (env) => {
           provider: 'istanbul',
           // A failing test must not drop the whole report.
           reportOnFailure: true,
-          // Report only files the browser actually loaded. Sonar does not read
-          // this report yet; it shows in the CI job summary.
+          // Report only files the browser actually loaded. The nightly
+          // SonarCloud scan reads lcov.info alongside Jest's.
           exclude: [
             'src/**/*.test.*',
             'src/test/**',

@@ -14,6 +14,7 @@ import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.policyevaluator.ServiceAttributeResolver;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -29,6 +30,7 @@ class OpenSearchRbacCacheKeyTest {
   private static final UUID ROLE_ID = UUID.randomUUID();
   private static final long GENERATION = 7L;
   private static final long POLICY_GENERATION = 3L;
+  private static final long MEMBERSHIP_GENERATION = 5L;
 
   @Test
   @DisplayName("Two subjects sharing roles but not domains do not share a cached query")
@@ -71,7 +73,8 @@ class OpenSearchRbacCacheKeyTest {
     SubjectContext bareSubject = subject(null, null, null);
 
     assertEquals(
-        GENERATION + ":" + POLICY_GENERATION + ":" + USER_ID + ":::", pinnedKey(bareSubject));
+        GENERATION + ":" + POLICY_GENERATION + ":" + MEMBERSHIP_GENERATION + ":" + USER_ID + ":::",
+        pinnedKey(bareSubject));
   }
 
   /**
@@ -122,6 +125,67 @@ class OpenSearchRbacCacheKeyTest {
     assertNotEquals(beforeKey, afterKey);
   }
 
+  @Test
+  @DisplayName("Direct and impersonated requests for the same user do not share a cached query")
+  void testImpersonationChangesTheKey() {
+    SubjectContext subjectContext = subject(List.of(ROLE_ID), List.of(UUID.randomUUID()));
+    String directKey = pinnedKey(subjectContext);
+    String impersonatedKey;
+    try {
+      ImpersonationContext.setImpersonatedBy("McpApplicationBot");
+      impersonatedKey = pinnedKey(subjectContext);
+    } finally {
+      ImpersonationContext.clear();
+    }
+
+    assertNotEquals(directKey, impersonatedKey);
+  }
+
+  @Test
+  @DisplayName("A team-membership generation change produces a different key")
+  void testMembershipGenerationChangeChangesTheKey() {
+    SubjectContext subjectContext = subject(List.of(ROLE_ID), List.of(UUID.randomUUID()));
+
+    String beforeKey;
+    String afterKey;
+    try (MockedStatic<ServiceAttributeResolver> resolver =
+            mockStatic(ServiceAttributeResolver.class);
+        MockedStatic<SubjectCache> subjectCache = mockStatic(SubjectCache.class)) {
+      resolver.when(ServiceAttributeResolver::generation).thenReturn(GENERATION);
+      subjectCache.when(SubjectCache::policyGeneration).thenReturn(POLICY_GENERATION);
+      subjectCache.when(SubjectCache::membershipGeneration).thenReturn(1L);
+      beforeKey = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      subjectCache.when(SubjectCache::membershipGeneration).thenReturn(2L);
+      afterKey = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+    }
+
+    assertNotEquals(beforeKey, afterKey);
+  }
+
+  @Test
+  @DisplayName(
+      "User login/profile invalidation keeps key stable; team membership invalidation changes it")
+  void testMembershipInvalidationBumpsKeyWithoutThrashingOnUserLogin() {
+    SubjectContext subjectContext = subject(List.of(ROLE_ID), List.of(UUID.randomUUID()));
+
+    String before;
+    String afterUserLogin;
+    String afterMembershipChange;
+    try (MockedStatic<ServiceAttributeResolver> resolver =
+        mockStatic(ServiceAttributeResolver.class)) {
+      resolver.when(ServiceAttributeResolver::generation).thenReturn(GENERATION);
+      before = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      SubjectCache.invalidateUser("alice");
+      afterUserLogin = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      SubjectCache.invalidateTeamMembership();
+      afterMembershipChange = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+    }
+
+    assertEquals(before, afterUserLogin, "Login invalidation must not thrash global search cache");
+    assertNotEquals(
+        before, afterMembershipChange, "Team membership change must invalidate search cache");
+  }
+
   /**
    * The generation is the signature of a process-wide snapshot that refreshes in the background
    * once it is a minute old, so two unpinned reads in one test can straddle a reload and differ for
@@ -133,6 +197,7 @@ class OpenSearchRbacCacheKeyTest {
         MockedStatic<SubjectCache> subjectCache = mockStatic(SubjectCache.class)) {
       resolver.when(ServiceAttributeResolver::generation).thenReturn(GENERATION);
       subjectCache.when(SubjectCache::policyGeneration).thenReturn(POLICY_GENERATION);
+      subjectCache.when(SubjectCache::membershipGeneration).thenReturn(MEMBERSHIP_GENERATION);
       return OpenSearchSearchManager.rbacCacheKey(subjectContext);
     }
   }

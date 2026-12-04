@@ -40,47 +40,48 @@ export const openAdvancedSearch = async () => {
   await expect.element(modal()).toBeVisible();
 };
 
-/** The listbox a combobox controls, once its popup is open. */
-const listboxOf = (input: Locator) => {
-  const id = input.query()?.getAttribute('aria-controls');
+/**
+ * Whether the combobox's popup is open. Options are always looked up afresh
+ * rather than inside the listbox the popup had a moment ago: it can re-open
+ * under a click with a new id, and a locator pinned to the old id never
+ * matches again.
+ */
+const isOpen = (input: Locator) =>
+  input.element().getAttribute('aria-expanded') === 'true';
 
-  return id ? page.getByCSS(`[role="listbox"][id="${id}"]`) : undefined;
-};
+/** The modal's title: clicking it commits a combobox and closes its popup. */
+const modalTitle = () =>
+  modal().getByRole('heading', { includeHidden: true }).first();
 
 /** One attempt of `pickOption`: choose `label`, then leave the box. */
 const chooseOption = async (
   control: Locator,
   label: string,
-  filter: boolean
+  filter: boolean,
+  leave: () => Locator
 ) => {
   const input = control.getByRole('combobox');
 
   if (filter) {
     await userEvent.fill(input, label);
+  } else {
+    await userEvent.click(input);
   }
-  if (!listboxOf(input)?.query()) {
-    await userEvent.click(
-      control.getByRole('button', { name: 'Show options' })
-    );
-  }
+  // ArrowDown opens the popup, or moves focus inside it when it is already
+  // open; unlike the "Show options" toggle it can never close it.
+  await userEvent.keyboard('{ArrowDown}');
 
-  await expect.poll(() => Boolean(listboxOf(input)?.query())).toBe(true);
+  await expect.poll(() => isOpen(input)).toBe(true);
 
-  await userEvent.click(
-    (listboxOf(input) as Locator).getByRole('option', {
-      name: label,
-      exact: true,
-    })
-  );
+  // Resolved at click time, so a popup that re-opens mid-click is followed.
+  await userEvent.click(page.getByRole('option', { name: label, exact: true }));
 
   // Leave the box (click the dialog title): it then commits, showing the
   // option the rule holds rather than the text typed to filter the list, and
   // its popup can no longer cover the next control.
-  await userEvent.click(
-    modal().getByRole('heading', { includeHidden: true }).first()
-  );
+  await userEvent.click(leave());
 
-  await expect.poll(() => Boolean(listboxOf(input)?.query())).toBe(false);
+  await expect.poll(() => isOpen(input)).toBe(false);
 };
 
 /**
@@ -97,12 +98,19 @@ const chooseOption = async (
 export const pickOption = async (
   control: Locator,
   label: string,
-  { filter = true }: { filter?: boolean } = {}
+  {
+    filter = true,
+    leave = modalTitle,
+  }: {
+    filter?: boolean;
+    /** Somewhere outside the box to click; the modal's title by default. */
+    leave?: () => Locator;
+  } = {}
 ) => {
   const input = control.getByRole('combobox');
 
   for (let attempt = 1; attempt <= 3; attempt++) {
-    await chooseOption(control, label, filter);
+    await chooseOption(control, label, filter, leave);
     if ((input.element() as HTMLInputElement).value === label) {
       break;
     }
@@ -218,9 +226,6 @@ export const serveExplore = ({
     http.get('/api/v1/lineage/getPaginationInfo', () =>
       HttpResponse.json({ upstreamDepthInfo: [], downstreamDepthInfo: [] })
     ),
-    http.get('/api/v1/dataQuality/testCases', () =>
-      HttpResponse.json(EMPTY_LIST)
-    ),
     http.get('/api/v1/dataQuality/testCases/testCaseIncidentStatus', () =>
       HttpResponse.json(EMPTY_LIST)
     )
@@ -250,12 +255,11 @@ const pickSuggestion = async (scope: Locator, value: string) => {
   const input = scope.getByRole('combobox');
   await userEvent.fill(input, value);
 
-  await expect.poll(() => Boolean(listboxOf(input)?.query())).toBe(true);
+  await expect.poll(() => isOpen(input)).toBe(true);
 
-  const option = (listboxOf(input) as Locator).getByCSS(
-    `[role="option"][data-key="${value}"]`
-  );
-  await userEvent.click(option, { timeout: 10_000 });
+  await userEvent.click(page.getByCSS(`[role="option"][data-key="${value}"]`), {
+    timeout: 10_000,
+  });
 };
 
 /**

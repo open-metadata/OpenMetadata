@@ -32,19 +32,22 @@ from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.models.ometa_lineage import OMetaLineageRequest
 from metadata.ingestion.models.topology import TopologyContextManager
 from metadata.ingestion.source.dashboard.dashboard_service import (
+    DashboardServiceSource,
     DashboardServiceTopology,
 )
+from metadata.ingestion.source.dashboard.looker.metadata import LookerSource
+from metadata.ingestion.source.dashboard.metabase.metadata import MetabaseSource
 from metadata.ingestion.source.dashboard.ssrs.metadata import SsrsSource
 
 SERVICE = "dashboard_svc"
 CHARTS = ("revenue", "orders", "customers")
 
 
-def _dashboard(charts: tuple[str, ...]) -> Dashboard:
+def _dashboard(charts: tuple[str, ...], name: str = "sales") -> Dashboard:
     return Dashboard(
         id=uuid.uuid4(),
-        name="sales",
-        fullyQualifiedName=f"{SERVICE}.sales",
+        name=name,
+        fullyQualifiedName=f"{SERVICE}.{name}",
         service=EntityReference(id=uuid.uuid4(), type="dashboardService"),
         charts=EntityReferenceList(
             [
@@ -81,18 +84,22 @@ def _source(
     server: FakeServer,
     dashboard: str | None = "sales",
     override_lineage: bool = False,
-    source_class: type[SsrsSource] = SsrsSource,
-) -> SsrsSource:
+    source_class: type[DashboardServiceSource] = SsrsSource,
+    include_direct_chart_lineage: bool = True,
+) -> DashboardServiceSource:
     source = source_class.__new__(source_class)
     source.metadata = server
-    source.source_config = DashboardServiceMetadataPipeline(overrideLineage=override_lineage)
+    source.source_config = DashboardServiceMetadataPipeline(
+        overrideLineage=override_lineage,
+        includeDirectChartLineage=include_direct_chart_lineage,
+    )
     source.context = TopologyContextManager(DashboardServiceTopology())
     source.context.get().upsert("dashboard_service", SERVICE)
     source.context.get().upsert("dashboard", dashboard)
     return source
 
 
-def _drain(source: SsrsSource) -> list:
+def _drain(source: DashboardServiceSource) -> list:
     records = []
     for record in source.yield_dashboard_chart_lineage(None):
         if isinstance(record.right, Barrier):
@@ -124,6 +131,16 @@ class TestDashboardChartLineage:
         records = _drain(_source(FakeServer(_dashboard(CHARTS))))
 
         assert isinstance(records[0].right, Barrier)
+        assert _edges(records) == [
+            (f"{SERVICE}.sales", f"{SERVICE}.{chart}", LineageSource.DashboardLineage, False) for chart in CHARTS
+        ]
+
+    @pytest.mark.parametrize("source_class", [LookerSource, MetabaseSource], ids=["looker", "metabase"])
+    def test_disabling_direct_chart_lineage_keeps_every_dashboard_to_chart_edge(self, source_class):
+        records = _drain(
+            _source(FakeServer(_dashboard(CHARTS)), source_class=source_class, include_direct_chart_lineage=False)
+        )
+
         assert _edges(records) == [
             (f"{SERVICE}.sales", f"{SERVICE}.{chart}", LineageSource.DashboardLineage, False) for chart in CHARTS
         ]
@@ -193,3 +210,36 @@ class TestDashboardChartLineage:
 
         assert [to_fqn for _, to_fqn, *_ in _edges(records)] == [f"{SERVICE}.{chart}" for chart in CHARTS]
         assert [record.left.name for record in records if record.left] == ["broken"]
+
+
+class TestPowerBIDashboardChartLineage:
+    """PowerBI yields every report and dashboard of a workspace in one `yield_dashboard` call, so
+    the context names only the last one; each of them still needs its Dashboard -> Chart edges."""
+
+    def test_every_report_and_dashboard_of_the_workspace_gets_its_edges(self):
+        from metadata.ingestion.source.dashboard.powerbi.metadata import PowerbiSource
+        from metadata.ingestion.source.dashboard.powerbi.models import Group, PowerBIDashboard, PowerBIReport
+        from metadata.ingestion.source.dashboard.powerbi.workspace_state import WorkspaceState
+
+        report = _dashboard(("report_page1", "report_page2"), name="report")
+        tiles = _dashboard(("tile",), name="tiles")
+
+        class Server(FakeServer):
+            def get_by_name(self, entity, fqn, fields=None):
+                found = {item.fullyQualifiedName.root: item for item in (report, tiles)}.get(fqn)
+                return found if self.flushed and "charts" in (fields or []) else None
+
+        source = _source(Server(), dashboard="tiles", source_class=PowerbiSource)
+        source.state = WorkspaceState()
+        source.state.enter(Group(id="ws", name="ws"))
+        source.state.add_filtered_dashboard(PowerBIReport(id="report", name="Report"))
+        source.state.add_filtered_dashboard(PowerBIDashboard(id="tiles", displayName="Tiles"))
+
+        records = _drain(source)
+
+        assert isinstance(records[0].right, Barrier)
+        assert [(from_fqn, to_fqn) for from_fqn, to_fqn, *_ in _edges(records)] == [
+            (f"{SERVICE}.report", f"{SERVICE}.report_page1"),
+            (f"{SERVICE}.report", f"{SERVICE}.report_page2"),
+            (f"{SERVICE}.tiles", f"{SERVICE}.tile"),
+        ]

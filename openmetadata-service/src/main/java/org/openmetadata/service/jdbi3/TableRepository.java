@@ -146,6 +146,10 @@ import org.openmetadata.service.util.ValidatorUtil;
 
 @Slf4j
 public class TableRepository extends EntityRepository<Table> {
+  private static final List<StoredParentReference<Table>> STORED_PARENT_REFERENCES =
+      List.of(
+          new StoredParentReference<>(Table::getDatabaseSchema, Table::setDatabaseSchema),
+          new StoredParentReference<>(Table::getDatabase, Table::setDatabase));
 
   // Table fields that can be patched in a PATCH request
   public static final String PATCH_FIELDS =
@@ -238,7 +242,9 @@ public class TableRepository extends EntityRepository<Table> {
   @Override
   public void setFieldsInBulk(Fields fields, List<Table> entities) {
     // Bulk fetch and set default fields for all tables
+    // The page's schemas are already loaded, so only the database copy still needs a query.
     fetchAndSetDefaultFields(entities);
+    refreshStoredReferences(entities, Table::getDatabase, Table::setDatabase);
 
     fetchAndSetFields(entities, fields);
     setInheritedFields(entities, fields);
@@ -517,7 +523,12 @@ public class TableRepository extends EntityRepository<Table> {
             serviceRef = servicesByDatabase.get(databaseRef.getId());
           }
 
-          table.withDatabaseSchema(schemaRef).withDatabase(databaseRef).withService(serviceRef);
+          // Every stored row reaches this path because service is stripped from storage
+          // (hasDefaultFields is false), which is what keeps the schema reference current on lists.
+          table
+              .withDatabaseSchema(schema.getEntityReference())
+              .withDatabase(databaseRef)
+              .withService(serviceRef);
           if (table.getServiceType() == null) {
             table.withServiceType(schema.getServiceType());
           }
@@ -1703,6 +1714,11 @@ public class TableRepository extends EntityRepository<Table> {
   }
 
   @Override
+  protected List<StoredParentReference<Table>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
+  }
+
+  @Override
   protected ObjectNode storageJsonNode(Table table) {
     ObjectNode node = super.storageJsonNode(table);
     stripColumnTags(node.get("columns"));
@@ -2616,7 +2632,7 @@ public class TableRepository extends EntityRepository<Table> {
 
       // manage table ER relationship based on table constraints
       addConstraintRelationship(origTable, added);
-      deleteConstraintRelationship(origTable, deleted);
+      deleteConstraintRelationship(origTable, deleted, referredTables(updatedConstraints));
     }
 
     /**
@@ -2691,12 +2707,28 @@ public class TableRepository extends EntityRepository<Table> {
     }
   }
 
-  private void deleteConstraintRelationship(Table table, List<TableConstraint> constraints) {
+  // Tables the constraints refer to. A constraint replaced by one that still refers to the same
+  // table, such as a foreign key whose column pairing was corrected, keeps the link to it.
+  private static Set<String> referredTables(List<TableConstraint> constraints) {
+    Set<String> tables = new HashSet<>();
+    for (TableConstraint constraint : listOrEmpty(constraints)) {
+      for (String column : listOrEmpty(constraint.getReferredColumns())) {
+        tables.add(FullyQualifiedName.getParentFQN(column));
+      }
+    }
+    return tables;
+  }
+
+  private void deleteConstraintRelationship(
+      Table table, List<TableConstraint> constraints, Set<String> stillReferredTables) {
     if (!nullOrEmpty(constraints)) {
       for (TableConstraint constraint : constraints) {
         if (!nullOrEmpty(constraint.getReferredColumns())) {
           for (String column : constraint.getReferredColumns()) {
             String toParent = FullyQualifiedName.getParentFQN(column);
+            if (stillReferredTables.contains(toParent)) {
+              continue;
+            }
             try {
               EntityReference toTable = Entity.getEntityReferenceByName(TABLE, toParent, ALL);
               deleteRelationship(
@@ -3607,6 +3639,8 @@ public class TableRepository extends EntityRepository<Table> {
     return nameMatches || displayNameMatches;
   }
 
+  // The UI mirrors this order to find a deep-linked column's page (getColumnPageForFqn); change
+  // both together. ADR:2026-11-24-column-deep-link-page-mirrors-server-column-sort
   private Comparator<Column> columnComparator(String sortBy, String sortOrder) {
     Comparator<Column> comparator;
     if ("ordinalPosition".equals(sortBy)) {

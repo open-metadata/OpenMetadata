@@ -19,6 +19,7 @@ import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -31,7 +32,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.auth.oauth2.GoogleCredentials;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
@@ -73,6 +79,8 @@ import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.configuration.LLMConfiguration;
 import org.openmetadata.schema.configuration.LLMEmbeddingsConfig;
 import org.openmetadata.schema.configuration.LLMEmbeddingsConfig.Provider;
+import org.openmetadata.schema.configuration.LLMGoogleConfig;
+import org.openmetadata.schema.configuration.LLMGoogleEmbeddingConfig;
 import org.openmetadata.schema.dataInsight.DataInsightChartResult;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.context.ContextMemory;
@@ -130,9 +138,15 @@ import org.openmetadata.service.search.vector.VectorEmbeddingHandler;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorSearchQueryBuilder;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
+import org.openmetadata.service.search.vector.client.GoogleEmbeddingClient;
+import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.slf4j.LoggerFactory;
+import os.org.opensearch.client.opensearch._types.ErrorResponse;
+import os.org.opensearch.client.opensearch._types.OpenSearchException;
 
 class SearchRepositoryBehaviorTest {
+  private static final String VERSION_CONFLICT = "version_conflict_engine_exception";
 
   private static final IndexMapping TABLE_MAPPING =
       IndexMapping.builder()
@@ -3690,6 +3704,125 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
+  void aConflictedCreateIsQueuedAndLoggedAsAWarning() throws Exception {
+    EntityInterface<?> entity = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+    when(searchIndexFactory.buildIndex(Entity.TABLE, entity))
+        .thenReturn(new MapBackedSearchIndex(entity, Map.of("name", "orders")));
+    doThrow(searchFailure(409, VERSION_CONFLICT))
+        .when(searchClient)
+        .createEntity(anyString(), anyString(), anyString());
+
+    try (MockedStatic<SearchIndexRetryQueue> queue = mockStatic(SearchIndexRetryQueue.class)) {
+      List<ILoggingEvent> logged = repositoryLogsOf(() -> repository.createEntityIndex(entity));
+
+      queue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueue(
+                  eq(entity.getId().toString()), anyString(), eq(Entity.TABLE), any()));
+      assertWarnedWithoutErrors(logged);
+    }
+  }
+
+  @Test
+  void aRejectedCreateIsStillLoggedAsAnError() throws Exception {
+    EntityInterface<?> entity = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+    when(searchIndexFactory.buildIndex(Entity.TABLE, entity))
+        .thenReturn(new MapBackedSearchIndex(entity, Map.of("name", "orders")));
+    doThrow(searchFailure(400, "mapper_parsing_exception"))
+        .when(searchClient)
+        .createEntity(anyString(), anyString(), anyString());
+
+    try (MockedStatic<SearchIndexRetryQueue> ignored = mockStatic(SearchIndexRetryQueue.class)) {
+      List<ILoggingEvent> logged = repositoryLogsOf(() -> repository.createEntityIndex(entity));
+
+      assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.ERROR));
+    }
+  }
+
+  @Test
+  void aTimeSeriesConflictThatOutlastsTheRetryStaysAnError() throws Exception {
+    // The retry queue cannot rebuild a time-series record, so nothing repairs it.
+    EntityTimeSeriesInterface entity =
+        mockTimeSeriesEntity(Entity.TABLE, UUID.randomUUID(), "orders_ts");
+    when(searchIndexFactory.buildIndex(Entity.TABLE, entity))
+        .thenReturn(new MapBackedSearchIndex(entity, Map.of("timestamp", 42)));
+    doThrow(searchFailure(409, VERSION_CONFLICT))
+        .when(searchClient)
+        .createTimeSeriesEntity(anyString(), anyString(), anyString());
+
+    try (MockedStatic<SearchIndexRetryQueue> ignored = mockStatic(SearchIndexRetryQueue.class)) {
+      List<ILoggingEvent> logged =
+          repositoryLogsOf(() -> repository.createTimeSeriesEntity(entity));
+
+      assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.ERROR));
+    }
+  }
+
+  @Test
+  void aConflictedSoftDeleteIsQueuedAndLoggedAsAWarning() throws Exception {
+    EntityInterface<?> service = mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "service");
+    doThrow(searchFailure(409, VERSION_CONFLICT))
+        .when(searchClient)
+        .softDeleteOrRestoreEntity(anyString(), anyString(), anyString());
+
+    try (MockedStatic<SearchIndexRetryQueue> queue = mockStatic(SearchIndexRetryQueue.class)) {
+      List<ILoggingEvent> logged =
+          repositoryLogsOf(() -> repository.softDeleteOrRestoreEntityIndex(service, true));
+
+      queue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueue(
+                  eq(service.getId().toString()), anyString(), nullable(String.class)));
+      assertWarnedWithoutErrors(logged);
+    }
+  }
+
+  @Test
+  void aRejectedSoftDeleteIsStillLoggedAsAnError() throws Exception {
+    EntityInterface<?> service = mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "service");
+    doThrow(searchFailure(400, "illegal_argument_exception"))
+        .when(searchClient)
+        .softDeleteOrRestoreEntity(anyString(), anyString(), anyString());
+
+    try (MockedStatic<SearchIndexRetryQueue> ignored = mockStatic(SearchIndexRetryQueue.class)) {
+      List<ILoggingEvent> logged =
+          repositoryLogsOf(() -> repository.softDeleteOrRestoreEntityIndex(service, true));
+
+      assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.ERROR));
+    }
+  }
+
+  private static OpenSearchException searchFailure(int status, String type) {
+    return new OpenSearchException(
+        ErrorResponse.of(r -> r.status(status).error(e -> e.type(type).reason("held"))));
+  }
+
+  /** Only this test's thread: other test classes may log through SearchRepository concurrently. */
+  private static List<ILoggingEvent> repositoryLogsOf(Runnable write) {
+    Logger log = (Logger) LoggerFactory.getLogger(SearchRepository.class);
+    String thread = Thread.currentThread().getName();
+    ListAppender<ILoggingEvent> logged = new ListAppender<>();
+    logged.start();
+    log.addAppender(logged);
+    try {
+      write.run();
+    } finally {
+      log.detachAppender(logged);
+    }
+    return logged.list.stream().filter(e -> thread.equals(e.getThreadName())).toList();
+  }
+
+  private static void assertWarnedWithoutErrors(List<ILoggingEvent> logged) {
+    assertTrue(logged.stream().noneMatch(e -> e.getLevel().isGreaterOrEqual(Level.ERROR)));
+    assertTrue(
+        logged.stream()
+            .anyMatch(
+                e ->
+                    e.getLevel() == Level.WARN
+                        && e.getFormattedMessage().contains("queued for retry")));
+  }
+
+  @Test
   void softDeleteOrRestoreEntityIndexPropagatesServiceDeletionToChildren() throws Exception {
     EntityInterface<?> service = mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "service");
     String scriptTxt =
@@ -4038,6 +4171,27 @@ class SearchRepositoryBehaviorTest {
         () -> repository.createEmbeddingClient(embeddingConfigWithProvider(Provider.DJL)));
   }
 
+  @Test
+  void googleEmbeddingsUseVertexOnlyWhenProjectIsSet() throws Exception {
+    LLMConfiguration config = embeddingConfigWithProvider(Provider.GOOGLE);
+    config.getEmbeddings().setGoogle(new LLMGoogleEmbeddingConfig());
+    config.setGoogle(new LLMGoogleConfig().withApiKey("fixture").withVertexProject("   "));
+    try (var adc = mockStatic(GoogleCredentials.class)) {
+      assertInstanceOf(GoogleEmbeddingClient.class, repository.createEmbeddingClient(config));
+      adc.verifyNoInteractions();
+      GoogleCredentials credentials = mock(GoogleCredentials.class);
+      adc.when(GoogleCredentials::getApplicationDefault).thenReturn(credentials);
+      config.getGoogle().withVertexProject("test-project");
+      assertInstanceOf(
+          VertexAIEmbeddingClient.class,
+          repository.createEmbeddingClient(config),
+          "Setting vertexProject selects Vertex AI embeddings even when apiKey is set for chat");
+      config.getGoogle().withApiKey(null);
+      assertInstanceOf(VertexAIEmbeddingClient.class, repository.createEmbeddingClient(config));
+      adc.verify(GoogleCredentials::getApplicationDefault, times(2));
+    }
+  }
+
   private LLMConfiguration embeddingConfigWithProvider(Provider provider) {
     return new LLMConfiguration().withEmbeddings(new LLMEmbeddingsConfig().withProvider(provider));
   }
@@ -4098,7 +4252,6 @@ class SearchRepositoryBehaviorTest {
     assertSame(embeddingClient, spyRepository.getEmbeddingClient());
     assertSame(vectorService, spyRepository.getVectorIndexService());
     assertNotNull(spyRepository.getVectorEmbeddingHandler());
-    verify(vectorService).ensureHybridSearchPipeline(0.6, 0.4);
   }
 
   @Test
@@ -4159,29 +4312,13 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void updateHybridSearchPipelineDelegatesOnlyForOpenSearchVectorService() throws Exception {
-    OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
-    setPrivateField(repository, "vectorIndexService", vectorService);
-
-    repository.updateHybridSearchPipeline(0.7, 0.3);
-
-    verify(vectorService).ensureHybridSearchPipeline(0.7, 0.3);
-
-    setPrivateField(repository, "vectorIndexService", mock(VectorIndexService.class));
-    repository.updateHybridSearchPipeline(0.8, 0.2);
-  }
-
-  @Test
-  void checkHybridSearchPipelineChecksTheWeightsSearchWillSend() throws Exception {
+  void getHybridWeightsReadsTheAdminWeightsOfTheSearchSettings() throws Exception {
     SearchRepository openSearchRepository =
         newRepository(
             Map.of(Entity.TABLE, TABLE_MAPPING),
             "cluster",
             ElasticSearchConfiguration.SearchType.OPENSEARCH,
             new NaturalLanguageSearchConfiguration().withSemanticSearchEnabled(true));
-    OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
-    when(vectorService.checkHybridSearchPipeline(0.7, 0.7)).thenReturn(Optional.of("rejected"));
-    setPrivateField(openSearchRepository, "vectorIndexService", vectorService);
     SearchSettings adminWeights =
         new SearchSettings()
             .withGlobalSettings(
@@ -4192,11 +4329,28 @@ class SearchRepositoryBehaviorTest {
           .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
           .thenReturn(adminWeights);
 
-      assertEquals(Optional.of("rejected"), openSearchRepository.checkHybridSearchPipeline());
+      assertEquals(
+          new SearchRepository.HybridWeights(0.7, 0.7), openSearchRepository.getHybridWeights());
     }
+  }
 
-    setPrivateField(openSearchRepository, "vectorIndexService", mock(VectorIndexService.class));
-    assertEquals(Optional.empty(), openSearchRepository.checkHybridSearchPipeline());
+  @Test
+  void getHybridWeightsFallsBackToTheDefaultsWithoutNaturalLanguageSearchConfiguration() {
+    SearchRepository unconfiguredRepository =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING),
+            "cluster",
+            ElasticSearchConfiguration.SearchType.ELASTICSEARCH,
+            null);
+
+    try (MockedStatic<SettingsCache> settingsCacheMock = mockStatic(SettingsCache.class)) {
+      settingsCacheMock
+          .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
+          .thenReturn(null);
+
+      assertEquals(
+          new SearchRepository.HybridWeights(0.6, 0.4), unconfiguredRepository.getHybridWeights());
+    }
   }
 
   @Test

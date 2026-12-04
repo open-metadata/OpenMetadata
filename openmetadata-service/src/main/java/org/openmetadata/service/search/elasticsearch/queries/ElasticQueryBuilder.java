@@ -146,6 +146,16 @@ public class ElasticQueryBuilder implements OMQueryBuilder {
     return this;
   }
 
+  public ElasticQueryBuilder termQuery(String field, boolean value) {
+    this.query = Query.of(q -> q.term(t -> t.field(field).value(value)));
+    return this;
+  }
+
+  public ElasticQueryBuilder prefixQuery(String field, String value) {
+    this.query = Query.of(q -> q.prefix(p -> p.field(field).value(value)));
+    return this;
+  }
+
   public ElasticQueryBuilder termsQuery(String field, List<String> values) {
     this.query =
         Query.of(

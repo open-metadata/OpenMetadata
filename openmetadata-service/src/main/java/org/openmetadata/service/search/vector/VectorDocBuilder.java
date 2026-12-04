@@ -39,10 +39,13 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.clients.llm.LlmConfigHolder;
 import org.openmetadata.service.search.OntologyTermSearch;
+import org.openmetadata.service.search.SearchIndexUtils;
 import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.client.EmbeddingUnavailableException;
+import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
 import org.openmetadata.service.search.vector.utils.TextChunkManager;
 import org.openmetadata.service.util.FullyQualifiedName;
 
@@ -54,11 +57,13 @@ public class VectorDocBuilder {
    * Schema version of the denormalized chunk document (issue #862/#858). Stamped on every chunk doc
    * as {@code docVersion} and mirrored on the chunk index mapping as {@code _meta.chunkDocVersion}.
    * Bump this whenever {@link #buildDenormalizedFields} materializes a new field or changes an existing one
-   * so {@code OpenSearchVectorService} triggers an additive {@code PUT _mapping} and an
+   * so {@code AbstractVectorIndexService} triggers an additive {@code PUT _mapping} and an
    * embedding-reuse backfill on the next Search Reindex — without forcing a re-embed (the
    * fingerprint is deliberately left untouched, see {@link #computeFingerprintForEntity}).
    */
-  public static final int CHUNK_DOC_VERSION = 8;
+  public static final int CHUNK_DOC_VERSION = 9;
+
+  public static final String ACCESS_FINGERPRINT_FIELD = "accessFingerprint";
 
   /**
    * Upper bound on the denormalized {@code description} copied onto each chunk doc. The full body
@@ -301,6 +306,8 @@ public class VectorDocBuilder {
     int chunkCount = ctx.chunks().size();
     String semanticChunk = semanticChunkFor(ctx.chunks(), ctx.semanticChunks(), index);
     String textToEmbed = joinSemanticParts(ctx.semanticMetaLight(), semanticChunk);
+    // PageBodyTextContributor uses this footer and the metadata separator to locate article text.
+    // ADR:2026-11-26-mcp-article-passages-match-indexed-chunks
     String textToLLMContext =
         String.format(
             "%s%s | chunk %d/%d", ctx.metaLight(), ctx.chunks().get(index), index + 1, chunkCount);
@@ -398,6 +405,15 @@ public class VectorDocBuilder {
     if (!owners.isEmpty()) {
       fields.put("owners", owners);
     }
+    List<Map<String, Object>> reviewers = reviewerIdObjects(entity);
+    if (!reviewers.isEmpty()) {
+      fields.put("reviewers", reviewers);
+    }
+    List<String> policyTags = SearchIndexUtils.policyTagFqns(entity);
+    if (!policyTags.isEmpty()) {
+      fields.put("policyTags", policyTags);
+    }
+    fields.put(ACCESS_FINGERPRINT_FIELD, computeAccessFingerprint(entity));
     addReferenceField(fields, entity, "service", "getService");
     addReferenceField(fields, entity, "database", "getDatabase");
     addReferenceField(fields, entity, "databaseSchema", "getDatabaseSchema");
@@ -505,9 +521,9 @@ public class VectorDocBuilder {
   }
 
   /**
-   * Owners as {@code {name, id}}. The id is required because the context memory visibility filter
-   * matches an owner on nested {@code owners.id}, the same field the entity indices carry; name
-   * alone would make an owner unable to find their own restricted memory.
+   * Owners as {@code {name, id, type}}. {@code id} and {@code type} are required so RBAC policy
+   * pushdown and context memory visibility match owners on nested {@code owners.id} and {@code
+   * owners.type} identically to the entity indices.
    */
   private static List<Map<String, Object>> ownerNameObjects(EntityInterface<?> entity) {
     List<Map<String, Object>> owners = new ArrayList<>();
@@ -519,6 +535,7 @@ public class VectorDocBuilder {
       if (owner.getId() != null) {
         ownerFields.put("id", owner.getId().toString());
       }
+      putIfPresent(ownerFields, "type", owner.getType());
       if (!ownerFields.isEmpty()) {
         owners.add(ownerFields);
       }
@@ -526,11 +543,23 @@ public class VectorDocBuilder {
     return owners;
   }
 
+  private static List<Map<String, Object>> reviewerIdObjects(EntityInterface<?> entity) {
+    List<Map<String, Object>> reviewers = new ArrayList<>();
+    List<EntityReference> reviewerRefs =
+        entity.getReviewers() != null ? entity.getReviewers() : Collections.emptyList();
+    for (EntityReference reviewer : reviewerRefs) {
+      if (reviewer.getId() != null) {
+        reviewers.add(Map.of("id", reviewer.getId().toString()));
+      }
+    }
+    return reviewers;
+  }
+
   /**
    * Reflectively read a container reference ({@code getService}/{@code getDatabase}/
-   * {@code getDatabaseSchema}) and copy its {@code name}/{@code displayName} onto the chunk doc, so
-   * NLQ service/database/schema filters match. The getter is only present on the entity types that
-   * have it; absence is a no-op.
+   * {@code getDatabaseSchema}) and copy its {@code id}/{@code name}/{@code displayName} onto the
+   * chunk doc, so NLQ and RBAC service/database/schema filters match. The getter is only present on
+   * the entity types that have it; absence is a no-op.
    */
   private static void addReferenceField(
       Map<String, Object> fields, EntityInterface<?> entity, String key, String getter) {
@@ -539,6 +568,9 @@ public class VectorDocBuilder {
       Object result = method.invoke(entity);
       if (result instanceof EntityReference ref) {
         Map<String, Object> value = new HashMap<>();
+        if (ref.getId() != null) {
+          value.put("id", ref.getId().toString());
+        }
         putIfPresent(value, "name", ref.getName());
         putIfPresent(value, "displayName", ref.getDisplayName());
         if (!value.isEmpty()) {
@@ -576,8 +608,14 @@ public class VectorDocBuilder {
     List<EntityReference> domainRefs =
         entity.getDomains() != null ? entity.getDomains() : Collections.emptyList();
     for (EntityReference domain : domainRefs) {
-      if (domain.getName() != null) {
-        domains.add(Map.of("name", domain.getName()));
+      Map<String, Object> domainFields = new HashMap<>();
+      if (domain.getId() != null) {
+        domainFields.put("id", domain.getId().toString());
+      }
+      putIfPresent(domainFields, "name", domain.getName());
+      putIfPresent(domainFields, "fullyQualifiedName", domain.getFullyQualifiedName());
+      if (!domainFields.isEmpty()) {
+        domains.add(domainFields);
       }
     }
     return domains;
@@ -633,6 +671,33 @@ public class VectorDocBuilder {
     return fields;
   }
 
+  /** The embedding fields an entity document carries; the {@code _source} a reindex reuses. */
+  static final List<String> EMBEDDING_SOURCE_FIELDS =
+      List.of(
+          "fingerprint",
+          "embedding",
+          "textToLLMContext",
+          "textToEmbed",
+          "chunkIndex",
+          "chunkCount",
+          "parentId");
+
+  /**
+   * The legacy entity-doc embedding payload extracted from a chunk document: only the embedding
+   * fields, never the chunk doc's trimmed filter fields (tags/domains/tier), which would clobber
+   * the entity doc's rich versions of those fields on partial update.
+   */
+  public static Map<String, Object> legacyEmbeddingFields(Map<String, Object> chunkDoc) {
+    Map<String, Object> fields = new HashMap<>();
+    for (String key : EMBEDDING_SOURCE_FIELDS) {
+      Object value = chunkDoc.get(key);
+      if (value != null) {
+        fields.put(key, value);
+      }
+    }
+    return fields;
+  }
+
   public static String computeFingerprintForEntity(EntityInterface<?> entity) {
     String entityType = entity.getEntityReference().getType();
     return computeFingerprintForEntity(entity, buildBodyText(entity, entityType));
@@ -640,7 +705,102 @@ public class VectorDocBuilder {
 
   public static String computeFingerprintForEntity(EntityInterface<?> entity, String body) {
     String metaLight = buildMetaLightText(entity, entity.getEntityReference().getType());
-    return TextChunkManager.computeFingerprint(metaLight + "|" + body + shareConfigPart(entity));
+    // Live writers, staged rebuilds and ontology release checks share the process's embedding
+    // configuration.
+    String prefix = VertexAIEmbeddingClient.fingerprintPrefix(LlmConfigHolder.get());
+    return TextChunkManager.computeFingerprint(
+        prefix + metaLight + "|" + body + shareConfigPart(entity));
+  }
+
+  /**
+   * Hash of every RBAC-relevant metadata field materialized onto a chunk document, tracked
+   * separately from the text embedding {@code fingerprint} so revoking a reviewer, changing an
+   * owner/domain, or tagging a child column/task/schema field triggers a zero-embedding {@code
+   * RESTAMP} instead of leaving stale authorization metadata on v9 chunks.
+   */
+  public static String computeAccessFingerprint(EntityInterface<?> entity) {
+    EntityReference ref = entity.getEntityReference();
+    StringBuilder sb = new StringBuilder(256);
+    sb.append(ref == null ? "" : stringOrEmpty(ref.getType()))
+        .append('|')
+        .append(Boolean.TRUE.equals(entity.getDeleted()))
+        .append('|')
+        .append(stringOrEmpty(extractServiceType(entity)))
+        .append('|')
+        .append(stringOrEmpty(extractServiceId(entity)))
+        .append('|')
+        .append(stringOrEmpty(extractTierLabel(entity)))
+        .append('|')
+        .append(stringOrEmpty(extractCertificationLabel(entity)))
+        .append('|')
+        .append(sortedOwnerTuples(entity))
+        .append('|')
+        .append(sortedDomainTuples(entity))
+        .append('|')
+        .append(sortedReviewerIds(entity))
+        .append('|')
+        .append(sortedPolicyTagFqns(entity));
+    return TextChunkManager.computeFingerprint(sb.toString());
+  }
+
+  private static String extractServiceId(EntityInterface<?> entity) {
+    String id = null;
+    try {
+      Method method = entity.getClass().getMethod("getService");
+      Object result = method.invoke(entity);
+      if (result instanceof EntityReference ref && ref.getId() != null) {
+        id = ref.getId().toString();
+      }
+    } catch (ReflectiveOperationException ignored) {
+      // Expected for entity types without a parent service reference.
+    }
+    return id;
+  }
+
+  private static String sortedOwnerTuples(EntityInterface<?> entity) {
+    List<EntityReference> owners =
+        entity.getOwners() != null ? entity.getOwners() : Collections.emptyList();
+    return owners.stream()
+        .map(
+            owner ->
+                (owner.getId() == null ? "" : owner.getId().toString())
+                    + ":"
+                    + stringOrEmpty(owner.getType())
+                    + ":"
+                    + stringOrEmpty(owner.getName()))
+        .sorted()
+        .collect(Collectors.joining(","));
+  }
+
+  private static String sortedDomainTuples(EntityInterface<?> entity) {
+    List<EntityReference> domains =
+        entity.getDomains() != null ? entity.getDomains() : Collections.emptyList();
+    return domains.stream()
+        .map(
+            domain ->
+                (domain.getId() == null ? "" : domain.getId().toString())
+                    + ":"
+                    + stringOrEmpty(domain.getFullyQualifiedName())
+                    + ":"
+                    + stringOrEmpty(domain.getName()))
+        .sorted()
+        .collect(Collectors.joining(","));
+  }
+
+  private static String sortedReviewerIds(EntityInterface<?> entity) {
+    List<EntityReference> reviewers =
+        entity.getReviewers() != null ? entity.getReviewers() : Collections.emptyList();
+    return reviewers.stream()
+        .map(reviewer -> reviewer.getId() == null ? "" : reviewer.getId().toString())
+        .filter(id -> !id.isEmpty())
+        .sorted()
+        .collect(Collectors.joining(","));
+  }
+
+  private static String sortedPolicyTagFqns(EntityInterface<?> entity) {
+    return SearchIndexUtils.policyTagFqns(entity).stream()
+        .sorted()
+        .collect(Collectors.joining(","));
   }
 
   /**
@@ -769,6 +929,8 @@ public class VectorDocBuilder {
 
     parts.add("customProperties: " + customPropertiesText(entity.getExtension()));
 
+    // The article reader matches this separator as part of the stored chunk suffix.
+    // ADR:2026-11-26-mcp-article-passages-match-indexed-chunks
     return String.join("; ", parts) + " | ";
   }
 

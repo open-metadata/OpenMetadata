@@ -37,7 +37,7 @@
     {
       "name": "tags",
       "required": false,
-      "description": "Fully qualified classification tag names associated with the database schema separated by ';'.. These tags are automatically applied along with the glossary term, when it is used to label an entity.",
+      "description": "Fully qualified classification tag names associated with the database schema separated by ';'. Tags derived from a glossary term are not exported: re-importing them would store them as manual tags that outlive their source.",
       "examples": [
         "`PII.Sensitive`",
         "`PII.Sensitive;PersonalData.Personal`"
