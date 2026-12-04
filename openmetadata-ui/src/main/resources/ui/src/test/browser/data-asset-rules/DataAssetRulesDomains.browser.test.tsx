@@ -26,7 +26,6 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { GlossaryTerm } from '../../../generated/entity/data/glossaryTerm';
 import { Table } from '../../../generated/entity/data/table';
-import { closeToasts } from '../customize-page/customizePage';
 import {
   entityConfig,
   EntityLike,
@@ -50,6 +49,7 @@ import { glossaryOf, serveGlossaryPage } from '../glossary/glossaryPage';
 import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { renderApp, RenderAppOptions } from '../renderWithApp';
+import { closeToasts } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 import { ALL_RULES_OFF, ALL_RULES_ON } from './dataAssetRules.contract';
 
