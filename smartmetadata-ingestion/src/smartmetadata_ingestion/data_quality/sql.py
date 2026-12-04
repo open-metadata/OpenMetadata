@@ -32,9 +32,18 @@ from smartmetadata_ingestion.connectors.profile_sql import (
 from smartmetadata_ingestion.data_quality.models import TableRef
 from smartmetadata_ingestion.errors import WorkflowError
 
-# Dialects whose tables are addressed as ``database.table`` (two parts);
-# every other dialect takes ``database.schema.table``.
-TWO_PART_DIALECTS = frozenset({"mysql", "mariadb", "doris"})
+# Dialects whose tables carry no database segment: pin
+# ``column|tableRuleLibrarySqlExpressionValidator.DATABASES_WITHOUT_DATABASE_CONCEPT``
+# (Athena, Mysql, MariaDB, SQLite, Cockroach) renders ``schema.table``;
+# every other dialect takes ``database.schema.table``. Doris is the
+# product's addition to pin's set: like MySQL it has no database concept
+# in the OM model (the platform stores its tables as
+# ``service.default.<database>.<table>``), and the profiler already
+# renders it two-part (``connectors/profile_sql.py`` ``_ident`` with
+# ``ident_style="two"``).
+NO_DATABASE_CONCEPT_DIALECTS = frozenset(
+    {"athena", "cockroach", "doris", "mariadb", "mysql", "sqlite"}
+)
 
 # Dialect aliases for the shared percentile renderer in
 # ``connectors/profile_sql.py`` (the single shared source for the profiler
@@ -62,8 +71,8 @@ def quote_ident(dialect: str, name: str) -> str:
 
 def table_sql(dialect: str, table: TableRef) -> str:
     """Render a fully qualified table reference for the dialect."""
-    if dialect in TWO_PART_DIALECTS:
-        return f"{quote_ident(dialect, table.database)}.{quote_ident(dialect, table.table)}"
+    if dialect in NO_DATABASE_CONCEPT_DIALECTS:
+        return f"{quote_ident(dialect, table.schema)}.{quote_ident(dialect, table.table)}"
     return (
         f"{quote_ident(dialect, table.database)}"
         f".{quote_ident(dialect, table.schema)}"

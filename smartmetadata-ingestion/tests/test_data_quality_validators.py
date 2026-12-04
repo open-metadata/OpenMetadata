@@ -23,6 +23,10 @@ from smartmetadata_ingestion.data_quality.models import (
     TableRef,
     TestCaseParameter,
 )
+from smartmetadata_ingestion.data_quality.sql import (
+    NO_DATABASE_CONCEPT_DIALECTS,
+    table_sql,
+)
 from smartmetadata_ingestion.data_quality.validators import (
     VALIDATORS,
     is_safe_sql_query,
@@ -386,7 +390,8 @@ def test_median_sql_per_dialect_mysql_renders_and_mariadb_fails_closed() -> None
         dialect="mssql",
     )
     assert "OVER()" in execute.seen[0]
-    # MySQL renders the official ROW_NUMBER subquery against the table.
+    # MySQL renders the official ROW_NUMBER subquery against the table
+    # (schema.table: no database concept, pin's rule).
     _, execute = _run(
         "columnValueMedianToBeBetween",
         {"ROW_NUMBER()": 5.0},
@@ -397,9 +402,9 @@ def test_median_sql_per_dialect_mysql_renders_and_mariadb_fails_closed() -> None
     assert execute.seen[0] == (
         "SELECT (SELECT _pct_col FROM (SELECT `age` AS _pct_col, "
         "ROW_NUMBER() OVER (ORDER BY `age`) AS row_num, "
-        "COUNT(*) OVER () AS total_count FROM `analytics`.`orders`) temp "
+        "COUNT(*) OVER () AS total_count FROM `public`.`orders`) temp "
         "WHERE temp.row_num = ROUND(0.50 * temp.total_count)) "
-        "FROM `analytics`.`orders`"
+        "FROM `public`.`orders`"
     )
     # Doris renders percentile_approx.
     _, execute = _run(
@@ -835,13 +840,47 @@ def test_builder_unknown_definition_fails_closed() -> None:
         builder.build(_case("columnValuesToBeMadeUp"), _table(), timestamp=1)
 
 
-def test_mysql_two_part_table_reference() -> None:
+def test_mysql_table_reference_uses_schema() -> None:
+    # Live-377: the platform run aborted with MySQL 1049 because table_sql
+    # rendered ``default.dim_station``; pin renders schema.table for
+    # databases without a database concept.
     _, execute = _run(
         "columnValuesToBeNotNull",
         {"IS NULL": 0, "COUNT(*)": 1},
         dialect="mysql",
     )
-    assert execute.seen[0] == ("SELECT COUNT(*) FROM `analytics`.`orders` WHERE `email` IS NULL")
+    assert execute.seen[0] == ("SELECT COUNT(*) FROM `public`.`orders` WHERE `email` IS NULL")
+
+
+def test_table_sql_renders_schema_for_no_database_concept_dialects() -> None:
+    # The shared set is pin's DATABASES_WITHOUT_DATABASE_CONCEPT plus
+    # Doris (same OM model as MySQL: database is the "default" placeholder).
+    assert NO_DATABASE_CONCEPT_DIALECTS == {
+        "athena",
+        "cockroach",
+        "doris",
+        "mariadb",
+        "mysql",
+        "sqlite",
+    }
+    mysql_table = TableRef(
+        service="ismart-demo-mysql",
+        database="default",
+        schema="aetherforge",
+        table="dim_station",
+    )
+    assert table_sql("mysql", mysql_table) == "`aetherforge`.`dim_station`"
+    assert table_sql("mariadb", mysql_table) == "`aetherforge`.`dim_station`"
+    doris_table = TableRef(
+        service="ismart-demo-doris",
+        database="default",
+        schema="sales",
+        table="chg_demo_dms_flow_detail",
+    )
+    assert table_sql("doris", doris_table) == "`sales`.`chg_demo_dms_flow_detail`"
+    assert table_sql("postgres", TABLE) == '"analytics"."public"."orders"'
+    assert table_sql("mssql", TABLE) == "[analytics].[public].[orders]"
+    assert table_sql("snowflake", TABLE) == '"analytics"."public"."orders"'
 
 # -- P0: next-batch validators ------------------------------------------------
 

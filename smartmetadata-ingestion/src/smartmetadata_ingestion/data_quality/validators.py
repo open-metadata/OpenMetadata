@@ -64,12 +64,8 @@ from smartmetadata_ingestion.records import TestCaseResultRecord
 ExecuteFn = Callable[[str], Any]
 FetchAllFn = Callable[[str], list[tuple[Any, ...]]]
 
-# Dialects whose tables carry no database segment in a rule-library
-# template's table path (official
-# ``column|tableRuleLibrarySqlExpressionValidator.DATABASES_WITHOUT_DATABASE_CONCEPT``).
-_NO_DATABASE_CONCEPT_DIALECTS = frozenset(
-    {"athena", "mysql", "mariadb", "sqlite", "cockroach"}
-)
+# The no-database-concept set lives in ``dq_sql`` (shared with
+# ``table_sql``) so the two table renderers cannot drift apart.
 
 @dataclass(frozen=True)
 class FailureThreshold:
@@ -1558,7 +1554,7 @@ class _RuleLibraryValidator(Validator):
 
     def _table_name(self) -> str:
         table = self.table.table
-        if self.dialect in _NO_DATABASE_CONCEPT_DIALECTS:
+        if self.dialect in dq_sql.NO_DATABASE_CONCEPT_DIALECTS:
             return f"{table.schema}.{table.table}"
         return f"{table.database}.{table.schema}.{table.table}"
 
