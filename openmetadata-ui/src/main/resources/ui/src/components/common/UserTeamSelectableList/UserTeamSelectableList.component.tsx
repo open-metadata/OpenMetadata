@@ -500,7 +500,7 @@ export const UserTeamSelectableList = ({
           data-testid="select-owner-tabs"
           selectedKey={activeTab}
           onSelectionChange={(key) => setActiveTab(key as 'teams' | 'users')}>
-          <Tabs.List className="tw:px-2 tw:pt-2" size="sm" type="underline">
+          <Tabs.List className="tw:px-3 tw:pt-3" size="sm" type="underline">
             <Tabs.Item badge={tabCounts.team} id="teams">
               {t('label.team-plural')}
             </Tabs.Item>
@@ -530,7 +530,7 @@ export const UserTeamSelectableList = ({
           </Tabs.Panel>
         </Tabs>
       ) : (
-        <div className="tw:p-2" data-testid="owner-select-users-panel">
+        <div className="tw:pt-1" data-testid="owner-select-users-panel">
           {usersList}
         </div>
       )}
