@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { http, HttpResponse } from 'msw';
+import { http, HttpResponse, JsonBodyType } from 'msw';
 import { worker } from '../msw';
 
 /**
@@ -18,6 +18,8 @@ import { worker } from '../msw';
  * way they do against a real backend:
  * - list endpoints: EntityRepository cursor paging, paging.after / paging.before
  *   are opaque strings and either is absent at the matching end;
+ * - search-backed list endpoints (`.../search/list`): ResultList offset paging,
+ *   paging.offset / paging.limit / paging.total;
  * - /search/query: Elasticsearch hits with from/size and hits.total.value.
  */
 
@@ -40,6 +42,16 @@ export const cursorPage = <T>(items: T[], url: URL) => {
       ...(start > 0 ? { before: encodeCursor(start) } : {}),
       ...(end < items.length ? { after: encodeCursor(end) } : {}),
     },
+  };
+};
+
+export const offsetPage = <T>(items: T[], url: URL) => {
+  const offset = Number(url.searchParams.get('offset') ?? 0);
+  const limit = Number(url.searchParams.get('limit') ?? 10);
+
+  return {
+    data: items.slice(offset, offset + limit),
+    paging: { offset, limit, total: items.length },
   };
 };
 
@@ -75,11 +87,12 @@ export const searchPage = <T>(items: T[], url: URL) => {
 
 export type RecordedCall = URL;
 
-/** GET handler that serves a cursor-paged list and records every request. */
+/** GET handler that serves a paged list (cursor by default) and records every request. */
 export const serveList = <T>(
   path: string,
   items: T[],
-  isPageRequest: (url: URL) => boolean = () => true
+  isPageRequest: (url: URL) => boolean = () => true,
+  page: (items: T[], url: URL) => JsonBodyType = cursorPage
 ) => {
   const calls: RecordedCall[] = [];
   worker.use(
@@ -89,7 +102,7 @@ export const serveList = <T>(
         calls.push(url);
       }
 
-      return HttpResponse.json(cursorPage(items, url));
+      return HttpResponse.json(page(items, url));
     })
   );
 

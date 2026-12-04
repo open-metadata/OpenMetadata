@@ -1,0 +1,411 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { http, HttpResponse } from 'msw';
+import { ResourceEntity } from '../../../enums/permissions.enum';
+import { Operation } from '../../../generated/entity/policies/policy';
+import { DataQualityReport } from '../../../generated/tests/dataQualityReport';
+import {
+  DataQualityReportBatchRequest,
+  DataQualityReportRequest,
+} from '../../../generated/tests/dataQualityReportBatchRequest';
+import {
+  TestCase,
+  TestCaseResult,
+  TestCaseStatus,
+} from '../../../generated/tests/testCase';
+import {
+  Severities,
+  TestCaseResolutionStatus,
+  TestCaseResolutionStatusTypes,
+} from '../../../generated/tests/testCaseResolutionStatus';
+import { TestSuite } from '../../../generated/tests/testSuite';
+import { EntityReference } from '../../../generated/type/entityReference';
+import { worker } from '../msw';
+import { named, uid } from './entities';
+import { isListPage, offsetPage } from './paging';
+import { Persona } from './personas';
+import { makeTable, TABLE_FQN } from './table';
+
+/**
+ * Data Quality pages read three search-backed lists (test cases, test suites,
+ * incidents). The server pages them by offset (ResultList), not by cursor, so
+ * they are served with `offsetPage`.
+ */
+
+const RESULT_TIMESTAMP = 1_700_000_000_000;
+
+const reference = (
+  entity: { id?: string; name: string; fullyQualifiedName?: string },
+  type: string
+): EntityReference => ({
+  id: entity.id ?? '',
+  type,
+  name: entity.name,
+  fullyQualifiedName: entity.fullyQualifiedName,
+});
+
+export const makeTestCaseResult = (
+  timestamp: number,
+  testCaseStatus: TestCaseStatus,
+  overrides: Partial<TestCaseResult> = {}
+): TestCaseResult => ({
+  timestamp,
+  testCaseStatus,
+  result: `${testCaseStatus} at ${timestamp}`,
+  ...overrides,
+});
+
+export const makeBasicTestSuite = (
+  table = makeTable(),
+  overrides: Partial<TestSuite> = {}
+): TestSuite => ({
+  id: uid('7e570000', 0),
+  name: `${table.fullyQualifiedName}.testSuite`,
+  fullyQualifiedName: `${table.fullyQualifiedName}.testSuite`,
+  basic: true,
+  basicEntityReference: reference(table, 'table'),
+  ...overrides,
+});
+
+/**
+ * A table-level test case on `TABLE_FQN` by default; pass `column` for a
+ * column-level one. Carries its latest result, as `fields=testCaseResult` does.
+ */
+export const makeTestCase = (
+  i: number,
+  {
+    column,
+    status = TestCaseStatus.Success,
+    ...overrides
+  }: Partial<TestCase> & { column?: string; status?: TestCaseStatus } = {}
+): TestCase => {
+  const entity = named('test_case', i, TABLE_FQN);
+  const entityLink = column
+    ? `<#E::table::${TABLE_FQN}::columns::${column}>`
+    : `<#E::table::${TABLE_FQN}>`;
+
+  return {
+    ...entity,
+    entityLink,
+    entityFQN: column ? `${TABLE_FQN}.${column}` : TABLE_FQN,
+    testDefinition: {
+      id: uid('7e5d0000', 1),
+      type: 'testDefinition',
+      name: 'tableRowCountToBeBetween',
+      fullyQualifiedName: 'tableRowCountToBeBetween',
+    },
+    testSuite: reference(makeBasicTestSuite(), 'testSuite'),
+    testCaseStatus: status,
+    testCaseResult: makeTestCaseResult(RESULT_TIMESTAMP - i, status),
+    deleted: false,
+    ...overrides,
+  };
+};
+
+export const makeLogicalTestSuite = (
+  i: number,
+  testCases: TestCase[] = [],
+  overrides: Partial<TestSuite> = {}
+): TestSuite => ({
+  ...named('test_suite', i),
+  basic: false,
+  tests: testCases.map((testCase) => reference(testCase, 'testCase')),
+  ...overrides,
+});
+
+/** One status of an incident; statuses of the same incident share `stateId`. */
+export const makeIncident = (
+  testCase: TestCase,
+  testCaseResolutionStatusType = TestCaseResolutionStatusTypes.New,
+  overrides: Partial<TestCaseResolutionStatus> = {}
+): TestCaseResolutionStatus => ({
+  id: testCase.id?.replace(/^[^-]+/, '1ac1de00'),
+  stateId: testCase.id,
+  timestamp: RESULT_TIMESTAMP,
+  updatedAt: RESULT_TIMESTAMP,
+  severity: Severities.Severity1,
+  testCaseResolutionStatusType,
+  testCaseReference: reference(testCase, 'testCase'),
+  ...overrides,
+});
+
+const csv = (url: URL, key: string) =>
+  url.searchParams.get(key)?.split(',').filter(Boolean) ?? [];
+
+const nameMatches = (
+  entity: { name: string; displayName?: string },
+  q: string
+) => {
+  const term = q.replaceAll('*', '').toLowerCase();
+
+  return (
+    !term ||
+    entity.name.toLowerCase().includes(term) ||
+    (entity.displayName ?? '').toLowerCase().includes(term)
+  );
+};
+
+/**
+ * GET /dataQuality/testCases/search/list. Filters on the parameters that change
+ * which rows are visible (`q`, `testCaseStatus`, `entityLink`, `testSuiteId`,
+ * `include`); other parameters are only recorded. The server ignores
+ * `includePermissions` on this list, so no `entityPermissions` come back.
+ * Records page requests only (`limit=0` count requests are skipped).
+ */
+export const serveTestCases = (testCases: TestCase[]) => {
+  const calls: URL[] = [];
+  worker.use(
+    http.get('/api/v1/dataQuality/testCases/search/list', ({ request }) => {
+      const url = new URL(request.url);
+      if (isListPage(url)) {
+        calls.push(url);
+      }
+      const statuses = csv(url, 'testCaseStatus');
+      const entityLink = url.searchParams.get('entityLink')?.replace(/>$/, '');
+      const testSuiteId = url.searchParams.get('testSuiteId');
+      const include = url.searchParams.get('include') ?? 'non-deleted';
+      const keep: ((testCase: TestCase) => boolean)[] = [
+        (testCase) => nameMatches(testCase, url.searchParams.get('q') ?? ''),
+        (testCase) =>
+          !statuses.length || statuses.includes(testCase.testCaseStatus ?? ''),
+        (testCase) => !entityLink || testCase.entityLink.startsWith(entityLink),
+        (testCase) => !testSuiteId || testCase.testSuite.id === testSuiteId,
+        (testCase) =>
+          include === 'all' ||
+          Boolean(testCase.deleted) === (include === 'deleted'),
+      ];
+      const rows = testCases.filter((testCase) =>
+        keep.every((test) => test(testCase))
+      );
+
+      return HttpResponse.json(offsetPage(rows, url));
+    })
+  );
+
+  return calls;
+};
+
+/**
+ * GET /dataQuality/testSuites/search/list. `testSuiteType=basic|logical`
+ * filters on `basic`; `includeEmptyTestSuites=false` drops suites with no tests.
+ */
+export const serveTestSuites = (testSuites: TestSuite[]) => {
+  const calls: URL[] = [];
+  worker.use(
+    http.get('/api/v1/dataQuality/testSuites/search/list', ({ request }) => {
+      const url = new URL(request.url);
+      if (isListPage(url)) {
+        calls.push(url);
+      }
+      const type = url.searchParams.get('testSuiteType');
+      const keepEmpty =
+        url.searchParams.get('includeEmptyTestSuites') !== 'false';
+      const keep: ((suite: TestSuite) => boolean)[] = [
+        (suite) => nameMatches(suite, url.searchParams.get('q') ?? ''),
+        (suite) => !type || Boolean(suite.basic) === (type === 'basic'),
+        (suite) => keepEmpty || Boolean(suite.tests?.length),
+      ];
+      const rows = testSuites.filter((suite) =>
+        keep.every((test) => test(suite))
+      );
+
+      return HttpResponse.json(offsetPage(rows, url));
+    })
+  );
+
+  return calls;
+};
+
+/**
+ * GET /dataQuality/testCases/testCaseIncidentStatus/search/list. `latest=true`
+ * keeps the newest status of each incident (`stateId`); status and test case
+ * filters apply. Records every request.
+ */
+export const serveIncidents = (statuses: TestCaseResolutionStatus[]) => {
+  const calls: URL[] = [];
+  worker.use(
+    http.get(
+      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/search/list',
+      ({ request }) => {
+        const url = new URL(request.url);
+        calls.push(url);
+        const type = url.searchParams.get('testCaseResolutionStatusType');
+        const testCaseFqn = url.searchParams.get('testCaseFQN');
+        const newest = new Map<string, TestCaseResolutionStatus>();
+        for (const status of statuses) {
+          const current = newest.get(status.stateId ?? '');
+          if (!current || (status.timestamp ?? 0) > (current.timestamp ?? 0)) {
+            newest.set(status.stateId ?? '', status);
+          }
+        }
+        const candidates =
+          url.searchParams.get('latest') === 'true'
+            ? [...newest.values()]
+            : statuses;
+        const rows = candidates.filter(
+          (status) =>
+            (!type || status.testCaseResolutionStatusType === type) &&
+            (!testCaseFqn ||
+              status.testCaseReference?.fullyQualifiedName === testCaseFqn)
+        );
+
+        return HttpResponse.json(offsetPage(rows, url));
+      }
+    )
+  );
+
+  return calls;
+};
+
+const EMPTY_REPORT: DataQualityReport = { data: [], metadata: {} };
+
+/**
+ * GET /dataQuality/testSuites/dataQualityReport and its POST `/batch` form,
+ * which the Data Quality pages use for their summary counts
+ * (`src/rest/dataQualityReportBatcher.ts`). `answer` returns the report for one
+ * request (`index`, `q`, `aggregationQuery`); by default every report is empty.
+ * Records every request.
+ */
+export const serveDataQualityReport = (
+  answer: (request: DataQualityReportRequest) => DataQualityReport = () =>
+    EMPTY_REPORT
+) => {
+  const requests: DataQualityReportRequest[] = [];
+  worker.use(
+    http.get(
+      '/api/v1/dataQuality/testSuites/dataQualityReport',
+      ({ request }) => {
+        const url = new URL(request.url);
+        const one: DataQualityReportRequest = {
+          key: '',
+          q: url.searchParams.get('q') ?? '',
+          index: url.searchParams.get('index') ?? '',
+          aggregationQuery: url.searchParams.get('aggregationQuery') ?? '',
+        };
+        requests.push(one);
+
+        return HttpResponse.json(answer(one));
+      }
+    ),
+    http.post(
+      '/api/v1/dataQuality/testSuites/dataQualityReport/batch',
+      async ({ request }) => {
+        const body = (await request.json()) as DataQualityReportBatchRequest;
+        requests.push(...body.requests);
+
+        return HttpResponse.json({
+          results: body.requests.map((one) => ({
+            key: one.key,
+            report: answer(one),
+          })),
+        });
+      }
+    )
+  );
+
+  return requests;
+};
+
+/**
+ * Personas with exact grants, served with `servePersona`. Unlike the
+ * Playwright policies, none inherits DataConsumer's ViewAll on every resource,
+ * so each grants only what its name says plus the view grants its page needs.
+ * The UI checks two separate paths to add a test case
+ * (`TabFilters.tsx`: `permissions.CreateTests || globalPermissions.testCase.Create`):
+ * `TEST_CASE_CREATOR` reaches only the second, `TABLE_TESTS_CREATOR` only the first.
+ * The `/data-quality/*` routes are guarded by test suite view
+ * (`AuthenticatedAppRouter.tsx`), so a test that opens them with a test case
+ * persona adds `testSuite: [ViewBasic]`.
+ */
+const persona = (
+  name: string,
+  i: number,
+  allowedOn: Persona['allowedOn']
+): Persona => ({
+  user: {
+    id: uid('0a8f0c1e', 0xd0 + i),
+    name: `pw_${name}`,
+    displayName: `PW ${name}`,
+    fullyQualifiedName: `pw_${name}`,
+    email: `pw_${name}@open-metadata.org`,
+    isAdmin: false,
+    isBot: false,
+    teams: [],
+    roles: [],
+  },
+  allowed: [],
+  allowedOn,
+});
+
+const TABLE_TESTS_VIEW = [
+  Operation.ViewBasic,
+  Operation.ViewTests,
+] satisfies Operation[];
+
+export const TEST_CASE_CREATOR = persona('test_case_creator', 1, {
+  [ResourceEntity.TEST_CASE]: [Operation.Create, Operation.ViewBasic],
+  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+});
+
+export const TABLE_TESTS_CREATOR = persona('table_tests_creator', 2, {
+  [ResourceEntity.TABLE]: [...TABLE_TESTS_VIEW, Operation.CreateTests],
+});
+
+export const TEST_CASE_EDITOR = persona('test_case_editor', 3, {
+  [ResourceEntity.TEST_CASE]: [Operation.EditAll, Operation.ViewBasic],
+  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+});
+
+export const TABLE_TESTS_EDITOR = persona('table_tests_editor', 4, {
+  [ResourceEntity.TABLE]: [...TABLE_TESTS_VIEW, Operation.EditTests],
+});
+
+export const TEST_CASE_DELETER = persona('test_case_deleter', 5, {
+  [ResourceEntity.TEST_CASE]: [Operation.Delete, Operation.ViewBasic],
+  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+});
+
+export const TEST_CASE_VIEWER = persona('test_case_viewer', 6, {
+  [ResourceEntity.TEST_CASE]: [Operation.ViewBasic],
+  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+});
+
+export const TABLE_TESTS_VIEWER = persona('table_tests_viewer', 7, {
+  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+});
+
+export const TEST_SUITE_MANAGER = persona('test_suite_manager', 8, {
+  [ResourceEntity.TEST_SUITE]: [
+    Operation.Create,
+    Operation.Delete,
+    Operation.EditAll,
+    Operation.ViewAll,
+  ],
+});
+
+export const FAILED_ROWS_SAMPLE_DELETER = persona(
+  'failed_rows_sample_deleter',
+  9,
+  {
+    [ResourceEntity.TEST_CASE]: [
+      Operation.ViewBasic,
+      Operation.ViewTestCaseFailedRowsSample,
+      Operation.DeleteTestCaseFailedRowsSample,
+    ],
+    [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+  }
+);
+
+export const TEST_DEFINITION_EDITOR = persona('test_definition_editor', 10, {
+  [ResourceEntity.TEST_DEFINITION]: [Operation.ViewAll, Operation.EditAll],
+});
