@@ -10,9 +10,11 @@ Hovering or keyboard-focusing an entity link (`EntityPopOverCard`) opens a hover
 |---|---|
 | Config and view types | `src/utils/entity/hover-card/hoverCard.types.ts` |
 | OpenMetadata's configs (Table, Column) and the registry | `src/utils/entity/hover-card/hoverCard.configs.ts` |
-| Entity → card mapping, family map, live-fact merging | `src/utils/entity/hover-card/hoverCard.utils.ts` |
+| Entity → card mapping, live-fact merging | `src/utils/entity/hover-card/hoverCard.utils.ts` |
+| Family colour per type (read synchronously by `getHoverCardFamily`) | `src/utils/entity/hover-card/hoverCard.constants.ts` |
 | Live-fact loaders and builders (tests, incidents, profile), imported lazily | `src/utils/entity/hover-card/hoverCard.facts.ts` |
 | Fetching and caching | `src/hooks/entity/useEntityHoverCard.ts` |
+| Where View more leads | `src/utils/entity/hover-card/hoverCardViewMore.utils.ts` |
 | The card's slots | `src/components/Entity/EntityHoverCardBody/EntityHoverCardBody.tsx` |
 | The trigger and overlay (unchanged props) | `src/components/common/PopOverCard/EntityPopOverCard.tsx` |
 | Cache lifetimes | ADR:2026-12-03-hover-card-data-lives-in-react-query |
@@ -23,7 +25,6 @@ Hovering or keyboard-focusing an entity link (`EntityPopOverCard`) opens a hover
 
 ```ts
 const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
-  family: 'data',                         // the wash and icon-tile colour
   fields: 'owners,tags,domains',          // what the GET-by-FQN asks for
   toCard: (topic, fqn, t) => ({ ... }),   // entity → HoverCardView (data, no JSX)
   liveFacts: [                            // optional: facts that need another request
@@ -42,7 +43,8 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
   somewhere else (a column opens its table's schema tab), or return `undefined` for none.
 - Set `fetch` only when `entityUtilClassBase.getEntityByFqn` has no handler for the type (a column
   uses `/columns/name/{fqn}`).
-- Only quality types set `tone`; every other family keeps its colour whatever the status.
+- The family colour (wash and icon tile) is not in the config: add the type to
+  `HOVER_CARD_FAMILY_BY_TYPE`, which the card reads before the config has loaded.
 - The card applies the slot limits itself (4 pills, 2 rows, 2 chips then `+N`), so list rows in
   priority order and let the card cut.
 
@@ -56,13 +58,21 @@ owners and tags the entity carries. It is never blank.
 
 ## Registering a type
 
-Add the config to `HOVER_CARD_CONFIGS` in `hoverCard.configs.ts`.
+Add the config to `HOVER_CARD_CONFIGS` in `hoverCard.configs.ts`. That module is loaded with
+`import()` the first time a session opens a card, so no route carries the configs; keep helpers
+that only a live fact needs behind that fact's own `import()` (see `hoverCard.facts.ts`).
 
-**Collate** registers its own types by overriding `getHoverCardConfig` in
+**Collate** registers its own types by overriding `getHoverCardConfig` and `getHoverCardFamily` in
 `collate-ui/.../overrides/EntityUtilClassCollate.ts`, falling back to the base class:
 
 ```ts
-public getHoverCardConfig(entityType: string) {
+public async getHoverCardConfig(entityType: string) {
+  const { COLLATE_HOVER_CARD_CONFIGS } = await import('./collateHoverCard.configs');
+
   return COLLATE_HOVER_CARD_CONFIGS[entityType] ?? super.getHoverCardConfig(entityType);
+}
+
+public getHoverCardFamily(entityType: string) {
+  return COLLATE_HOVER_CARD_FAMILIES[entityType] ?? super.getHoverCardFamily(entityType);
 }
 ```

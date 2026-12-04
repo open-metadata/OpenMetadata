@@ -29,6 +29,11 @@ import {
   TagLabel,
   TagSource,
 } from '../../../generated/type/tagLabel';
+import entityUtilClassBase from '../../EntityUtilClassBase';
+import {
+  COLUMN_HOVER_CARD_CONFIG,
+  TABLE_HOVER_CARD_CONFIG,
+} from './hoverCard.configs';
 import {
   getIncidentStripFact,
   getTableProfileFact,
@@ -39,7 +44,6 @@ import {
   applyHoverCardFacts,
   getColumnHoverCardView,
   getDeletedStatus,
-  getHoverCardFamily,
   getHoverCardViewFromFqn,
   getMinimalHoverCardView,
   getTableHoverCardView,
@@ -74,6 +78,32 @@ const TABLE: Table = {
   domains: [{ id: 'd1', type: 'domain', name: 'Sales' }],
 };
 
+describe('the hover-card registry', () => {
+  it.each([
+    [EntityType.TABLE, TABLE_HOVER_CARD_CONFIG],
+    [EntityType.TABLE_COLUMN, COLUMN_HOVER_CARD_CONFIG],
+  ])('loads the %s config', async (entityType, config) => {
+    await expect(
+      entityUtilClassBase.getHoverCardConfig(entityType)
+    ).resolves.toBe(config);
+  });
+
+  it.each(['notAnEntityType', 'constructor', 'toString'])(
+    'has no config for %s, so it gets the minimal card',
+    async (entityType) => {
+      await expect(
+        entityUtilClassBase.getHoverCardConfig(entityType)
+      ).resolves.toBeUndefined();
+    }
+  );
+
+  it('gives an unlisted type, including an Object prototype key, the service family', () => {
+    expect(entityUtilClassBase.getHoverCardFamily('constructor')).toBe(
+      'service'
+    );
+  });
+});
+
 describe('getHoverCardFamily', () => {
   it.each([
     [EntityType.TABLE, 'data'],
@@ -84,7 +114,7 @@ describe('getHoverCardFamily', () => {
     [EntityType.APPLICATION, 'app'],
     [EntityType.DATABASE_SERVICE, 'service'],
   ])('gives %s the %s family', (entityType, family) => {
-    expect(getHoverCardFamily(entityType)).toBe(family);
+    expect(entityUtilClassBase.getHoverCardFamily(entityType)).toBe(family);
   });
 });
 
