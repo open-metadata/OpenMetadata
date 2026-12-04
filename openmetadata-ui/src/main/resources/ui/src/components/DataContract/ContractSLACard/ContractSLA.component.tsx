@@ -44,7 +44,6 @@ import { getEntityName } from '../../../utils/EntityNameUtils';
 import { Transi18next } from '../../../utils/i18next/LocalUtil';
 import StatusBadgeV2 from '../../common/StatusBadge/StatusBadgeV2.component';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
-import './contract-sla.less';
 
 const SLA_ICON_SIZE = 16;
 
@@ -199,7 +198,12 @@ const ContractSLA: React.FC<{
   const renderOutcomeIcon = (key: string): ReactNode => {
     const outcomeOf = SLA_CHECK_OUTCOME[key];
     if (!slaValidation || !outcomeOf) {
-      return <TotalOccurrences className="sla-icon" size={SLA_ICON_SIZE} />;
+      return (
+        <TotalOccurrences
+          className="sla-icon tw:text-fg-quaternary"
+          size={SLA_ICON_SIZE}
+        />
+      );
     }
     const met = outcomeOf(slaValidation);
     if (met === true) {
@@ -257,12 +261,12 @@ const ContractSLA: React.FC<{
 
   return (
     <Grid.Item
-      className="layout-column contract-card-items"
+      className="layout-column contract-card-items tw:mb-8 tw:last:mb-0"
       data-testid="contract-sla-card"
       span={24}>
-      <div className="contract-card-header-container">
+      <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
         <div className="d-flex items-center gap-1">
-          <Typography className="contract-card-header">
+          <Typography className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
             {t('label.service-level-agreement')}
           </Typography>
           {inheritedIcon}
@@ -272,9 +276,13 @@ const ContractSLA: React.FC<{
 
       <div className="sla-item-container">
         {renderSLAData.map((item) => (
-          <div className="sla-item" key={item.key}>
+          <div
+            className="sla-item tw:mb-3 tw:flex tw:items-center tw:gap-2"
+            key={item.key}>
             {renderOutcomeIcon(item.key)}
-            <span className="sla-description">{item.label}</span>
+            <span className="sla-description tw:text-sm tw:text-tertiary tw:[&_strong]:text-primary">
+              {item.label}
+            </span>
           </div>
         ))}
       </div>

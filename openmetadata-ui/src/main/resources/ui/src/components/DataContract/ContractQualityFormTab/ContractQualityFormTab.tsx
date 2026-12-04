@@ -19,10 +19,12 @@ import {
   Plus as PlusIcon,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
+import classNames from 'classnames';
 import { toLower } from 'lodash';
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { INITIAL_PAGING_VALUE } from '../../../constants/constants';
+import { CONTRACT_FORM_PANEL_CLASS } from '../../../constants/DataContract.constants';
 import {
   DEFAULT_SORT_ORDER,
   TEST_CASE_STATUS_LABELS,
@@ -275,7 +277,11 @@ export const ContractQualityFormTab: React.FC<{
       title={t('label.quality')}
       onNext={onNext}
       onPrev={onPrev}>
-      <div className="contract-form-content-container">
+      <div
+        className={classNames(
+          'contract-form-content-container tw:flex tw:flex-col tw:gap-6',
+          CONTRACT_FORM_PANEL_CLASS
+        )}>
         <Table
           columns={columns}
           customPaginationProps={paginationProps}

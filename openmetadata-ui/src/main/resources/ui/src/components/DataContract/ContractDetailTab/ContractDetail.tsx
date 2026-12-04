@@ -77,7 +77,6 @@ import ContractSLA from '../ContractSLACard/ContractSLA.component';
 import ContractStatusAlert from '../ContractStatusAlert/ContractStatusAlert';
 import ContractViewSwitchTab from '../ContractViewSwitchTab/ContractViewSwitchTab.component';
 import ContractYaml from '../ContractYaml/ContractYaml.component';
-import './contract-detail.less';
 const ContractSecurityCard = withSuspenseFallback(
   lazy(() => import('../ContractSecurity/ContractSecurityCard.component'))
 );
@@ -689,9 +688,11 @@ const ContractDetail: React.FC<{
 
   const renderDescriptionSection = (contractData: DataContract) =>
     !isDescriptionContentEmpty(contractData.description ?? '') && (
-      <div className="contract-card-items">
-        <div className="contract-card-header-container">
-          <Typography as="span" className="contract-card-header">
+      <div className="contract-card-items tw:mb-8 tw:last:mb-0">
+        <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
+          <Typography
+            as="span"
+            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
             {t('label.description')}
           </Typography>
           <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
@@ -706,9 +707,13 @@ const ContractDetail: React.FC<{
 
   const renderSchemaSection = () =>
     !isEmpty(schemaDetail) && (
-      <div className="contract-card-items" data-testid="schema-table-card">
-        <div className="contract-card-header-container">
-          <Typography as="span" className="contract-card-header">
+      <div
+        className="contract-card-items tw:mb-8 tw:last:mb-0"
+        data-testid="schema-table-card">
+        <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
+          <Typography
+            as="span"
+            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
             {t('label.schema')}
           </Typography>
           <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
@@ -725,9 +730,13 @@ const ContractDetail: React.FC<{
   const renderSemanticsSection = (contractData: DataContract) =>
     contractData?.semantics &&
     contractData?.semantics.length > 0 && (
-      <div className="contract-card-items" data-testid="semantics-card">
-        <div className="contract-card-header-container">
-          <Typography as="span" className="contract-card-header">
+      <div
+        className="contract-card-items tw:mb-8 tw:last:mb-0"
+        data-testid="semantics-card">
+        <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
+          <Typography
+            as="span"
+            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
             {t('label.semantic-plural')}
           </Typography>
           <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
@@ -744,9 +753,13 @@ const ContractDetail: React.FC<{
   const renderExecutionHistorySection = (contractData: DataContract) =>
     contractData.id &&
     contractData.latestResult?.resultId && (
-      <div className="contract-card-items" data-testid="schema-table-card">
-        <div className="contract-card-header-container">
-          <Typography as="span" className="contract-card-header">
+      <div
+        className="contract-card-items tw:mb-8 tw:last:mb-0"
+        data-testid="schema-table-card">
+        <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
+          <Typography
+            as="span"
+            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
             {t('label.execution-history')}
           </Typography>
           <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />
@@ -781,9 +794,9 @@ const ContractDetail: React.FC<{
           {mode === DataContractMode.YAML ? (
             <ContractYaml contract={contract} />
           ) : (
-            <div className="contract-detail-container">
+            <div className="contract-detail-container tw:w-19/20 tw:pl-4">
               {showContractStatusAlert && (
-                <div className="contract-card-items">
+                <div className="contract-card-items tw:mb-8 tw:last:mb-0">
                   <ContractStatusAlert
                     message={latestContractResults?.result ?? ''}
                   />
@@ -818,10 +831,12 @@ const ContractDetail: React.FC<{
                 ) : null;
 
                 return (
-                  <div className="contract-card-items">
-                    <div className="contract-card-header-container">
+                  <div className="contract-card-items tw:mb-8 tw:last:mb-0">
+                    <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
                       <Box align="center" gap={1}>
-                        <Typography as="span" className="contract-card-header">
+                        <Typography
+                          as="span"
+                          className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
                           {t('label.terms-of-service')}
                         </Typography>
                         {inheritedIcon}
@@ -859,13 +874,13 @@ const ContractDetail: React.FC<{
 
                   return (
                     <div
-                      className="contract-card-items"
+                      className="contract-card-items tw:mb-8 tw:last:mb-0"
                       data-testid="security-card">
-                      <div className="contract-card-header-container">
+                      <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
                         <Box align="center" gap={1}>
                           <Typography
                             as="span"
-                            className="contract-card-header">
+                            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
                             {t('label.security')}
                           </Typography>
                           {inheritedIcon}
@@ -882,10 +897,12 @@ const ContractDetail: React.FC<{
 
               {contract?.testSuite?.id && (
                 <div
-                  className="contract-card-items"
+                  className="contract-card-items tw:mb-8 tw:last:mb-0"
                   data-testid="data-quality-card">
-                  <div className="contract-card-header-container">
-                    <Typography as="span" className="contract-card-header">
+                  <div className="contract-card-header-container tw:mb-4 tw:flex tw:items-center tw:gap-3 tw:overflow-hidden tw:*:first:shrink-0 tw:*:first:whitespace-nowrap">
+                    <Typography
+                      as="span"
+                      className="contract-card-header tw:min-w-fit tw:whitespace-nowrap tw:text-sm tw:font-semibold tw:text-primary">
                       {t('label.quality')}
                     </Typography>
                     <Divider className="tw:border-b-2 tw:border-dotted tw:border-gray-200 tw:bg-transparent" />

@@ -24,7 +24,6 @@ import { DataContractResult } from '../../../generated/entity/datacontract/dataC
 import { getContractStatusType } from '../../../utils/DataContract/DataContractUtils';
 import RichTextEditorPreviewerNew from '../../common/RichTextEditor/RichTextEditorPreviewNew';
 import StatusBadgeV2 from '../../common/StatusBadge/StatusBadgeV2.component';
-import './contract-semantics.less';
 
 const ContractSemantics: React.FC<{
   semantics: SemanticsRule[];
@@ -47,8 +46,8 @@ const ContractSemantics: React.FC<{
   };
 
   return (
-    <div className="contract-semantic-component-container">
-      <div className="rule-item-container">
+    <div className="contract-semantic-component-container tw:flex tw:items-start tw:justify-between tw:gap-30">
+      <div className="rule-item-container tw:flex tw:flex-col tw:gap-2">
         {semantics.map((item) => {
           const inheritedIcon = item.inherited ? (
             <Tooltip
@@ -67,7 +66,9 @@ const ContractSemantics: React.FC<{
           const RuleIcon = getSemanticIconPerLastExecution(item);
 
           return (
-            <div className="rule-item" key={item.rule}>
+            <div
+              className="rule-item tw:flex tw:items-start tw:gap-3"
+              key={item.rule}>
               {/* One size for every status; 20px matches the rule name's line height. */}
               <RuleIcon
                 className={classNames(
@@ -80,12 +81,14 @@ const ContractSemantics: React.FC<{
                   }
                 )}
               />
-              <div className="rule-item-content">
+              <div className="rule-item-content tw:flex tw:flex-col">
                 <div className="d-flex items-center gap-1">
-                  <Typography className="rule-name">{item.name}</Typography>
+                  <Typography className="rule-name tw:text-sm tw:font-medium tw:text-primary">
+                    {item.name}
+                  </Typography>
                   {inheritedIcon}
                 </div>
-                <Typography className="rule-description">
+                <Typography className="rule-description tw:text-sm tw:text-tertiary">
                   <RichTextEditorPreviewerNew
                     enableSeeMoreVariant
                     markdown={item.description}
@@ -100,9 +103,9 @@ const ContractSemantics: React.FC<{
       {contractStatus && (
         <Box
           align="center"
-          className="contract-status-container tw:self-start"
+          className="contract-status-container tw:flex-none tw:self-start"
           gap={3}>
-          <Typography className="contract-status-label">{`${t(
+          <Typography className="contract-status-label tw:text-sm tw:font-medium tw:text-secondary">{`${t(
             'label.entity-status',
             {
               entity: t('label.semantic-plural'),

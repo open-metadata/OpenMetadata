@@ -155,3 +155,11 @@ export const CONTRACT_RESULT_BUTTON_CLASS: Partial<
   [ContractExecutionStatus.Running]:
     'tw:bg-utility-brand-50! tw:text-utility-brand-700! tw:after:outline-utility-brand-200!',
 };
+
+/** Bordered panel that frames each section of the data contract forms. */
+export const CONTRACT_FORM_PANEL_CLASS =
+  'tw:rounded-lg tw:border tw:border-subtle tw:bg-surface tw:p-5 tw:shadow-xs';
+
+/** Section label and help text shared by the contract cards and forms. */
+export const CONTRACT_SECTION_LABEL_CLASS =
+  'tw:mb-2 tw:block tw:text-sm tw:font-semibold tw:text-secondary';

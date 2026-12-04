@@ -40,7 +40,10 @@ import {
   useWatch,
 } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
-import { SUPPORTED_ROW_FILTER_ENTITIES } from '../../../constants/DataContract.constants';
+import {
+  CONTRACT_FORM_PANEL_CLASS,
+  SUPPORTED_ROW_FILTER_ENTITIES,
+} from '../../../constants/DataContract.constants';
 import { EntityType } from '../../../enums/entity.enum';
 import {
   ContractSecurity,
@@ -53,7 +56,6 @@ import { useRequiredParams } from '../../../utils/useRequiredParams';
 import ExpandableCard from '../../common/ExpandableCard/ExpandableCard';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import { ContractFormStep } from '../ContractFormStep/ContractFormStep';
-import './contract-security-form-tab.less';
 
 interface RowFilterFormValues {
   columnName: FormSelectItem | null;
@@ -178,7 +180,7 @@ const ContractPolicyCard = ({
   });
 
   const renderRowFilters = (isDisabled: boolean) => (
-    <div className="contract-consumer-security-card-rule-container">
+    <div className="contract-consumer-security-card-rule-container tw:px-5">
       {rowFilterFields.map((rowFilter, rowFilterIndex) => {
         const name = `${prefix}.rowFilters.${rowFilterIndex}`;
 
@@ -225,7 +227,7 @@ const ContractPolicyCard = ({
   );
 
   const actions = (
-    <div className="contract-consumer-security-card-form-actions-items tw:gap-3">
+    <div className="contract-consumer-security-card-form-actions-items tw:flex tw:items-center tw:justify-end tw:border-t tw:border-secondary tw:px-4 tw:py-6 tw:gap-3">
       <Button
         color="secondary"
         data-testid="cancel-policy-button"
@@ -242,12 +244,15 @@ const ContractPolicyCard = ({
     <ExpandableCard
       cardProps={{
         className: classNames(
-          'contract-consumer-security-card expandable-card',
-          { 'expanded-active-card': isEditing }
+          'contract-consumer-security-card tw:[&_.expandable-card-body]:px-0 tw:[&_.expandable-card-body]:py-5 expandable-card',
+          {
+            'expanded-active-card tw:[&_.expandable-card-header]:hidden':
+              isEditing,
+          }
         ),
         title: isEditing ? null : (
-          <div className="security-form-item-title-container">
-            <Typography className="consumer-form-item-title">
+          <div className="security-form-item-title-container tw:flex tw:w-full tw:items-center tw:justify-between tw:gap-3 tw:*:first:min-w-0 tw:*:first:flex-1 tw:*:first:overflow-hidden">
+            <Typography className="consumer-form-item-title tw:text-md tw:leading-8 tw:font-semibold">
               {accessPolicy || t('label.untitled')}
             </Typography>
             <Box align="center" gap={3}>
@@ -275,7 +280,7 @@ const ContractPolicyCard = ({
       defaultExpanded={isEditing}>
       {isEditing ? (
         <div className="security-form-item-content">
-          <div className="contract-consumer-security-card-row tw:flex tw:flex-col tw:gap-4">
+          <div className="contract-consumer-security-card-row tw:px-5 tw:pt-5 tw:flex tw:flex-col tw:gap-4">
             {getField({
               id: `access-policy-input-${policyIndex}`,
               label: t('label.access-policy'),
@@ -300,7 +305,7 @@ const ContractPolicyCard = ({
             <>
               <Divider className="tw:my-6" />
               <div className="tw:flex tw:items-center tw:justify-between tw:pr-5">
-                <Typography className="row-filter-title">
+                <Typography className="row-filter-title tw:block tw:px-5 tw:pb-3 tw:text-sm tw:font-medium">
                   {t('label.row-filter-plural')}
                 </Typography>
                 <Button
@@ -402,7 +407,11 @@ export const ContractSecurityFormTab: React.FC<{
       <HookForm
         className="contract-security-form tw:flex tw:flex-col tw:gap-5"
         form={form}>
-        <div className="contract-form-content-container">
+        <div
+          className={classNames(
+            'contract-form-content-container tw:flex tw:flex-col tw:gap-6',
+            CONTRACT_FORM_PANEL_CLASS
+          )}>
           {getField({
             id: 'dataClassification',
             label: t('label.data-classification'),
@@ -415,13 +424,19 @@ export const ContractSecurityFormTab: React.FC<{
           })}
         </div>
 
-        <div className="contract-form-content-container">
+        <div
+          className={classNames(
+            'contract-form-content-container tw:flex tw:flex-col tw:gap-6',
+            CONTRACT_FORM_PANEL_CLASS
+          )}>
           <div className="tw:flex tw:items-center tw:justify-between">
             <div className="consumer-title-container">
-              <Typography className="consumer-title">
+              <Typography className="consumer-title tw:text-md tw:font-medium tw:text-primary">
                 {t('label.policy-plural')}
               </Typography>
-              <Typography as="p" className="consumer-description">
+              <Typography
+                as="p"
+                className="consumer-description tw:mb-0 tw:text-sm tw:text-tertiary">
                 {t('message.contract-security-consume-description')}
               </Typography>
             </div>

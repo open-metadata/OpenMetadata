@@ -10,8 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import classNames from 'classnames';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { CONTRACT_FORM_PANEL_CLASS } from '../../../constants/DataContract.constants';
 import { EntityType } from '../../../enums/entity.enum';
 import {
   DataContract,
@@ -61,7 +63,11 @@ export const ContractTermsOfService: React.FC<{
       title={t('label.terms-of-service')}
       onNext={onNext}
       onPrev={onPrev}>
-      <div className="contract-form-content-container">
+      <div
+        className={classNames(
+          'contract-form-content-container tw:flex tw:flex-col tw:gap-6',
+          CONTRACT_FORM_PANEL_CLASS
+        )}>
         <div className="p-l-xl">
           <EntityAttachmentProvider
             allowFileUpload

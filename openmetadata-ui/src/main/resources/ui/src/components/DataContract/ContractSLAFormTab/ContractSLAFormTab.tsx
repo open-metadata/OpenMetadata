@@ -25,12 +25,14 @@ import {
   TimePickerValue,
   Typography,
 } from '@openmetadata/ui-core-components';
+import classNames from 'classnames';
 import type { TFunction } from 'i18next';
 import { isEmpty, isNil } from 'lodash';
 import { ReactNode, useEffect, useMemo, useRef } from 'react';
 import { useForm, type UseFormReturn } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import {
+  CONTRACT_FORM_PANEL_CLASS,
   MAX_LATENCY_UNITS,
   REFRESH_FREQUENCY_UNITS,
   RETENTION_UNITS,
@@ -45,7 +47,6 @@ import { generateSelectOptionsFromString } from '../../../utils/DataContract/Dat
 import { getColumnOptionsFromTableColumn } from '../../../utils/TablePureUtils';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import { ContractFormStep } from '../ContractFormStep/ContractFormStep';
-import './contract-sla-form-tab.less';
 
 // Number inputs hold strings: the core Input trims its value on blur.
 interface ContractSLAFormValues {
@@ -501,9 +502,15 @@ export const ContractSLAFormTab: React.FC<{
     description: string,
     children: ReactNode
   ) => (
-    <div className="sla-form-card-container">
-      <Typography className="sla-form-card-title">{title}</Typography>
-      <Typography className="sla-form-card-description">
+    <div
+      className={classNames(
+        'sla-form-card-container',
+        CONTRACT_FORM_PANEL_CLASS
+      )}>
+      <Typography className="sla-form-card-title tw:block tw:text-sm tw:font-semibold tw:text-secondary">
+        {title}
+      </Typography>
+      <Typography className="sla-form-card-description tw:mb-6 tw:block tw:text-sm tw:text-tertiary">
         {description}
       </Typography>
       {children}
