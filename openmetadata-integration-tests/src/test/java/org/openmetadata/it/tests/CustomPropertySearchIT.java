@@ -48,8 +48,9 @@ import org.openmetadata.service.Entity;
  * dashboard carrying the value, or leaves it out.
  *
  * <p>{@code custom-property-search/operator-queries.json} holds those filters exactly as the UI
- * sent them: {@code CustomPropertyAdvancedSearch.Operators.browser.test.tsx} builds them on the
- * real query builder against the same values. The property is named {@code cpSearch} there and
+ * sends them: the {@code CustomPropertyAdvancedSearch.Operators.<Group>.browser.test.tsx} files
+ * build them on the real query builder against the same values and fail when the page's filter
+ * differs from the recorded one. The property is named {@code cpSearch} there and
  * renamed per run here; {@code $topic1}/{@code $topic2} stand for the referenced topics, whose
  * display names the filters search for.
  */

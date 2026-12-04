@@ -18,15 +18,19 @@
  * The page builds the query; a fake search server evaluates it (searchDsl.ts)
  * against the dashboard indexed as SearchIndexUtils.buildTypedPropertyEntries
  * writes it. That Elasticsearch answers the same queries the same way is
- * CustomPropertySearchIT's job; its operator-queries.json holds the queries
- * these steps send.
+ * CustomPropertySearchIT's job: it replays operator-queries.json, and each
+ * step here asserts the page sent exactly the recorded query, so the two
+ * cannot drift. When the query builder changes on purpose, copy the filter a
+ * failing step prints into that step's `queryFilter` in the JSON.
  *
  * One `CustomPropertyAdvancedSearch.Operators.<Group>.browser.test.tsx` per
  * group of types calls `describeOperators`, so Vitest runs them in parallel.
  */
 import { http, HttpResponse } from 'msw';
+// The queries CustomPropertySearchIT replays against Elasticsearch.
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import recorded from '../../../../../../../../../openmetadata-integration-tests/src/test/resources/custom-property-search/operator-queries.json';
 import {
   applyAdvancedSearch,
   clearAdvancedSearch,
@@ -497,7 +501,25 @@ export const describeOperators = (titles: string[]) =>
           const explore = serve(c);
           await openExplore();
 
-          for (const step of c.steps) {
+          const recordedSteps =
+            recorded.find((r) => r.title === c.title)?.steps ?? [];
+
+          expect(
+            recordedSteps.map(({ operator, value, found }) => ({
+              operator,
+              value: value ?? null,
+              found,
+            })),
+            `operator-queries.json steps for ${c.title}`
+          ).toEqual(
+            c.steps.map(({ operator, value, found }) => ({
+              operator,
+              value: value ?? null,
+              found,
+            }))
+          );
+
+          for (const [i, step] of c.steps.entries()) {
             await openAdvancedSearch();
             await pickField(0, [
               'Custom Properties',
@@ -518,9 +540,10 @@ export const describeOperators = (titles: string[]) =>
               ).toBeNull();
             }
 
-            expect(JSON.stringify(filter)).toContain(
-              `"customPropertiesTyped.name"`
-            );
+            expect(
+              filter,
+              `${c.title} ${step.operator}: the query CustomPropertySearchIT replays`
+            ).toEqual(recordedSteps[i].queryFilter);
 
             await clearAdvancedSearch();
           }
