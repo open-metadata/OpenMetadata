@@ -17,8 +17,10 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -4372,6 +4374,77 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
     ResultList<Map<String, Object>> inputPorts = getInputPorts(dataProduct.getId(), 10, 0);
     assertEquals(1, inputPorts.getPaging().getTotal());
+  }
+
+  /**
+   * The output port picker lists data assets with the query filter
+   * getQueryFilterForDataProductPorts builds: the data product's assets, minus its input ports
+   * by id. That only works once adding an asset has written the data product into its search
+   * document.
+   */
+  @Test
+  void test_outputPortPickerSearchListsOnlyDataProductAssets(TestNamespace ns) throws Exception {
+    Domain domain = getOrCreateDomain(ns);
+    DataProduct dataProduct =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_output_picker"))
+                .withDescription("Data product for the output port picker search")
+                .withDomains(List.of(domain.getFullyQualifiedName())));
+    Table member = createTestTable(ns, "picker_member", domain);
+    Table inputPort = createTestTable(ns, "picker_input_port", domain);
+    // In the same domain, but not in the data product.
+    createTestTable(ns, "picker_outsider", domain);
+
+    bulkAddAssets(
+        dataProduct.getFullyQualifiedName(),
+        new BulkAssets()
+            .withAssets(List.of(member.getEntityReference(), inputPort.getEntityReference())));
+    bulkAddInputPorts(
+        dataProduct.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(inputPort.getEntityReference())));
+
+    String queryFilter =
+        JsonUtils.pojoToJson(
+            Map.of(
+                "query",
+                Map.of(
+                    "bool",
+                    Map.of(
+                        "must",
+                        List.of(
+                            Map.of(
+                                "term",
+                                Map.of(
+                                    "dataProducts.fullyQualifiedName",
+                                    dataProduct.getFullyQualifiedName()))),
+                        "must_not",
+                        List.of(
+                            Map.of("ids", Map.of("values", List.of(inputPort.getId().toString()))),
+                            Map.of("term", Map.of("entityType", "tableColumn")))))));
+
+    Awaitility.await("Output port picker lists the data product's assets")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              String response =
+                  SdkClients.adminClient()
+                      .search()
+                      .query("*")
+                      .index("dataAsset")
+                      .queryFilter(queryFilter)
+                      .size(50)
+                      .execute();
+              Set<String> ids = new HashSet<>();
+              JsonUtils.readTree(response)
+                  .path("hits")
+                  .path("hits")
+                  .forEach(hit -> ids.add(hit.path("_source").path("id").asText()));
+              // Neither the input port nor the asset outside the data product is offered.
+              assertEquals(Set.of(member.getId().toString()), ids);
+            });
   }
 
   @Test
