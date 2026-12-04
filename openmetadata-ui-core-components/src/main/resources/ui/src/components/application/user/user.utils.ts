@@ -19,9 +19,9 @@ const USER_COLORS = [
   'tw:bg-utility-indigo-100 tw:text-utility-indigo-700 tw:dark:border tw:dark:border-utility-indigo-200',
   'tw:bg-utility-blue-100 tw:text-utility-blue-700 tw:dark:border tw:dark:border-utility-blue-200',
   'tw:bg-utility-blue-light-100 tw:text-utility-blue-light-700 tw:dark:border tw:dark:border-utility-blue-light-200',
-  'tw:bg-utility-teal-100 tw:text-utility-teal-700 tw:dark:border tw:dark:border-utility-teal-200',
+  'tw:bg-utility-purple-100 tw:text-utility-purple-700 tw:dark:border tw:dark:border-utility-purple-200',
   'tw:bg-utility-success-100 tw:text-utility-success-700 tw:dark:border tw:dark:border-utility-success-200',
-  'tw:bg-utility-moss-100 tw:text-utility-moss-700 tw:dark:border tw:dark:border-utility-moss-200',
+  'tw:bg-utility-gray-blue-100 tw:text-utility-gray-blue-700 tw:dark:border tw:dark:border-utility-gray-blue-200',
 ];
 
 // Reserved for deactivated accounts, so they never share a colour with an active user.
