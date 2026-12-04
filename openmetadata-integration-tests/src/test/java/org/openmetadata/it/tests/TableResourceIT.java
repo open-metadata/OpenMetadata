@@ -86,6 +86,7 @@ import org.openmetadata.schema.type.DmlOperationType;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.JoinedWith;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.PartitionColumnDetails;
@@ -1595,6 +1596,128 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     assertTrue(
         updated.getTableConstraints() == null || updated.getTableConstraints().isEmpty(),
         "FOREIGN_KEY constraint should be removed when referenced column is removed");
+  }
+
+  private static final String PARENT_KEY_COLUMN = "pos_id";
+
+  private record ForeignKeyFixture(Table parent, Table child, DatabaseSchema childSchema) {}
+
+  /** A child table whose foreign key points at a column of a parent table in another schema. */
+  private ForeignKeyFixture createForeignKeyAcrossSchemas(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema parentSchema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    DatabaseSchema childSchema =
+        DatabaseSchemaTestFactory.create(
+            parentSchema.getDatabase().getFullyQualifiedName(), ns.prefix("child_schema"));
+
+    CreateTable parentRequest = new CreateTable();
+    parentRequest.setName(ns.prefix("fk_parent"));
+    parentRequest.setDatabaseSchema(parentSchema.getFullyQualifiedName());
+    parentRequest.setColumns(
+        List.of(
+            ColumnBuilder.of("id", "BIGINT").build(),
+            ColumnBuilder.of(PARENT_KEY_COLUMN, "BIGINT").build()));
+    Table parent = client.tables().create(parentRequest);
+
+    CreateTable childRequest = new CreateTable();
+    childRequest.setName(ns.prefix("fk_child"));
+    childRequest.setDatabaseSchema(childSchema.getFullyQualifiedName());
+    childRequest.setColumns(
+        List.of(
+            ColumnBuilder.of("id", "BIGINT").build(),
+            ColumnBuilder.of("parent_pos_id", "BIGINT").build()));
+    childRequest.setTableConstraints(
+        List.of(
+            new TableConstraint()
+                .withConstraintType(TableConstraint.ConstraintType.PRIMARY_KEY)
+                .withColumns(List.of("id")),
+            new TableConstraint()
+                .withConstraintType(TableConstraint.ConstraintType.FOREIGN_KEY)
+                .withColumns(List.of("parent_pos_id"))
+                .withReferredColumns(
+                    List.of(parent.getFullyQualifiedName() + "." + PARENT_KEY_COLUMN))));
+    Table child = client.tables().create(childRequest);
+    return new ForeignKeyFixture(parent, child, childSchema);
+  }
+
+  private void removeParentKeyColumn(Table parent) {
+    Table current =
+        SdkClients.adminClient()
+            .tables()
+            .getByName(parent.getFullyQualifiedName(), "columns,tableConstraints");
+    current.setColumns(
+        current.getColumns().stream()
+            .filter(column -> !PARENT_KEY_COLUMN.equals(column.getName()))
+            .toList());
+    patchEntity(current.getId().toString(), current);
+  }
+
+  private List<TableConstraint.ConstraintType> storedConstraintTypes(Table table) {
+    Table stored =
+        SdkClients.adminClient()
+            .tables()
+            .get(table.getId().toString(), "tableConstraints", Include.ALL.value());
+    return stored.getTableConstraints() == null
+        ? List.of()
+        : stored.getTableConstraints().stream().map(TableConstraint::getConstraintType).toList();
+  }
+
+  private void softDeleteSchema(DatabaseSchema schema) {
+    SdkClients.adminClient()
+        .databaseSchemas()
+        .delete(schema.getId().toString(), Map.of("recursive", "true"));
+  }
+
+  private void assertTableRestored(Table table) {
+    Table restored =
+        SdkClients.adminClient()
+            .tables()
+            .get(table.getId().toString(), "deleted", Include.ALL.value());
+    assertFalse(Boolean.TRUE.equals(restored.getDeleted()), "the table was not restored");
+  }
+
+  /** Foreign keys left stale by older versions must not block the table from being written. */
+  @Test
+  void restore_keepsStoredForeignKeyWhoseReferredColumnIsGone(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+    removeParentKeyColumn(fixture.parent());
+    assertEquals(
+        List.of(
+            TableConstraint.ConstraintType.PRIMARY_KEY, TableConstraint.ConstraintType.FOREIGN_KEY),
+        storedConstraintTypes(fixture.child()).stream().sorted().toList(),
+        "removing the column leaves the foreign key on the child");
+
+    softDeleteSchema(fixture.childSchema());
+    SdkClients.adminClient().databaseSchemas().restore(fixture.childSchema().getId());
+
+    assertTableRestored(fixture.child());
+    assertEquals(2, storedConstraintTypes(fixture.child()).size(), "the stale key is kept");
+  }
+
+  @Test
+  void put_newForeignKeyToMissingColumn_400_namesTheTable(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+    Table child =
+        SdkClients.adminClient()
+            .tables()
+            .getByName(fixture.child().getFullyQualifiedName(), "columns,tableConstraints");
+    child.setTableConstraints(
+        List.of(
+            new TableConstraint()
+                .withConstraintType(TableConstraint.ConstraintType.FOREIGN_KEY)
+                .withColumns(List.of("parent_pos_id"))
+                .withReferredColumns(
+                    List.of(fixture.parent().getFullyQualifiedName() + ".no_such_column"))));
+
+    OpenMetadataException failure =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> patchEntity(child.getId().toString(), child),
+            "a new foreign key must refer to an existing column");
+
+    assertTrue(failure.getMessage().contains("Invalid column name no_such_column"));
+    assertTrue(failure.getMessage().contains(fixture.parent().getFullyQualifiedName()));
   }
 
   @Test
