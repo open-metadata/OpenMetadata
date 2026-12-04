@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-03T03:37:51Z",
+  "generatedAt": "2026-12-04T03:23:46Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "45313589314",
-      "sourceSha": "3cdf00c82c293eed3ad2aa5dc5dd4a16eb65399c",
-      "recordedAt": "2026-11-24T03:11:11Z"
-    },
     {
       "runId": "45592637810",
       "sourceSha": "41ce2357df7cffc82dddd8ecab27530374a8f075",
@@ -53,6 +48,11 @@
       "runId": "47022470483",
       "sourceSha": "456e505ba0e3f8df83f1a2fd326fb6958ccccc66",
       "recordedAt": "2026-12-03T03:37:51Z"
+    },
+    {
+      "runId": "47253068359",
+      "sourceSha": "49979d8177c705651b09b0b218db804f748ee110",
+      "recordedAt": "2026-12-04T03:23:46Z"
     }
   ],
   "entries": {
@@ -117,15 +117,15 @@
       "lastSeenSha": "730a1e0c7ed613732e4d7515285afd8d39eeb650",
       "hardFailure": true
     },
-    "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case": {
+    "ImportExport :: Pages/ODCSImportExport.spec.ts :: ODCS Import/Export \u203a Import ODCS with markdown description and verify proper rendering": {
       "observations": [
-        "45313589314"
+        "47253068359"
       ],
-      "project": "Ingestion",
-      "file": "Features/DataQuality/AddTestCaseNewFlow.spec.ts",
-      "title": "Add TestCase New Flow \u203a Add Column Test Case",
-      "lastSeenSha": "3cdf00c82c293eed3ad2aa5dc5dd4a16eb65399c",
-      "hardFailure": false
+      "project": "ImportExport",
+      "file": "Pages/ODCSImportExport.spec.ts",
+      "title": "ODCS Import/Export \u203a Import ODCS with markdown description and verify proper rendering",
+      "lastSeenSha": "49979d8177c705651b09b0b218db804f748ee110",
+      "hardFailure": true
     },
     "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add multiple test case from table details page and validate pipeline": {
       "observations": [
@@ -216,6 +216,16 @@
       "file": "Features/AIMode/PersonaSettings.spec.ts",
       "title": "Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved",
       "lastSeenSha": "f7c8801b26e2a154ac53b89a5d8c82bbaac07e45",
+      "hardFailure": false
+    },
+    "chromium :: Features/CuratedAssets.spec.ts :: Curated Assets Widget \u203a Complex nested groups": {
+      "observations": [
+        "47253068359"
+      ],
+      "project": "chromium",
+      "file": "Features/CuratedAssets.spec.ts",
+      "title": "Curated Assets Widget \u203a Complex nested groups",
+      "lastSeenSha": "49979d8177c705651b09b0b218db804f748ee110",
       "hardFailure": false
     },
     "chromium :: Features/ServiceAgentsRefresh.spec.ts :: Service Agents refresh \u203a should refetch the agents list and nothing else": {
