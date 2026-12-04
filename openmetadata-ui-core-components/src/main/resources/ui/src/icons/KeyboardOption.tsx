@@ -29,11 +29,11 @@ export const KeyboardOption: FC<Props> = ({
     height={size}
     strokeLinecap="round"
     strokeLinejoin="round"
-    viewBox="0 -0.55 20 20"
+    viewBox="0 0 20 20"
     width={size}
     {...props}>
     <path
-      d="M11.15 2.91h6.123v1.655h-6.124zM2.135 4.564V2.909h5.172l5.778 11.436h4.187V16h-5.171L6.33 4.565z"
+      d="M10.938 5.75h3.976v1.075h-3.976zM5.086 6.825V5.75h3.358l3.752 7.425h2.718v1.075h-3.358L7.81 6.825z"
       fill="currentColor"
     />
   </svg>

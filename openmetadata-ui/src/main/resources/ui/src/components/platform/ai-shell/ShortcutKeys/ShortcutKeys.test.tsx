@@ -10,25 +10,27 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { KeyboardCommand } from '@openmetadata/ui-core-components/icons';
+import {
+  KeyboardAlt,
+  KeyboardCommand,
+  KeyboardK,
+} from '@openmetadata/ui-core-components/icons';
 import { render } from '@testing-library/react';
 import ShortcutKeys from './ShortcutKeys';
 
 describe('ShortcutKeys', () => {
-  it('draws symbol keys as icons and letters as text, in order', () => {
+  it('draws every key as an icon, in order, at one scale', () => {
     const { container } = render(
-      <ShortcutKeys keys={[KeyboardCommand, 'K']} />
+      <ShortcutKeys keys={[KeyboardAlt, KeyboardCommand, KeyboardK]} />
     );
-    const kbd = container.querySelector('kbd');
+    const icons = container.querySelectorAll('kbd svg');
 
-    expect(kbd?.children[0].tagName).toBe('svg');
-    expect(kbd?.children[1]).toHaveTextContent('K');
-  });
+    expect(icons).toHaveLength(3);
+    expect(icons[0]).toHaveAttribute('viewBox', '0 0 20 17');
 
-  it('renders named keys as text', () => {
-    const { container } = render(<ShortcutKeys keys={['ctrl', 'alt', 'A']} />);
-
-    expect(container.querySelector('svg')).toBeNull();
-    expect(container.querySelector('kbd')).toHaveTextContent('ctrlaltA');
+    icons.forEach((icon) => {
+      expect(icon).toHaveAttribute('width', '12');
+      expect(icon).not.toHaveAttribute('height');
+    });
   });
 });

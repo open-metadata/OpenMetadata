@@ -11,33 +11,30 @@
  *  limitations under the License.
  */
 import classNames from 'classnames';
-import { FC } from 'react';
+import { FC, SVGProps } from 'react';
 
-/** A key glyph: symbol keys (⌘, ⌥) are icons, letters and named keys are text. */
-export type ShortcutKey = string | FC<{ size?: number }>;
+/** A key glyph from the core keyboard icon set (KeyboardCommand, KeyboardK, …). */
+export type ShortcutKey = FC<SVGProps<SVGSVGElement>>;
 
 interface ShortcutKeysProps {
   keys: ShortcutKey[];
   className?: string;
 }
 
-// Browsers render <kbd> in a monospace font; font-body keeps the letters in the
-// app font so they match the icons beside them. Hidden from assistive tech: the
-// glyphs read badly ("ctrlaltA"), so the caller names the shortcut in text.
+// Every key glyph is drawn on a 20-unit-wide canvas at one scale; the word keys
+// (Ctrl, Alt) are just shorter canvases. A fixed width keeps that scale, so all
+// letters come out the same size; a fixed height would enlarge the words.
+// Hidden from assistive tech; the caller names the shortcut in text.
 const ShortcutKeys = ({ keys, className }: ShortcutKeysProps) => (
   <kbd
     aria-hidden
     className={classNames(
-      'tw:flex tw:items-center tw:gap-0.5 tw:font-body tw:text-[10px] tw:font-medium tw:leading-4 tw:text-fg-quaternary',
+      'tw:flex tw:items-center tw:gap-0.5 tw:text-fg-quaternary',
       className
     )}>
-    {keys.map((Key) =>
-      typeof Key === 'string' ? (
-        <span key={Key}>{Key}</span>
-      ) : (
-        <Key key={Key.displayName} size={12} />
-      )
-    )}
+    {keys.map((Key) => (
+      <Key height={undefined} key={Key.displayName} width={12} />
+    ))}
   </kbd>
 );
 
