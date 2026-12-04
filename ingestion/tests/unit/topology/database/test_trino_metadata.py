@@ -352,6 +352,15 @@ class TestTrinoTableCommentsFilter:
         assert "\"catalog_name\" = 'cat''x'" in compiled
         assert "\"schema_name\" = 'o''neil'" in compiled
 
+    def test_default_schema_is_used_when_none_is_passed(self):
+        dialect = self._dialect({})
+        dialect._get_default_schema_name.return_value = "default_schema"
+
+        get_table_comment(dialect, Mock(), "orders", None)
+
+        compiled = str(text(dialect.queries[0]).compile(dialect=TrinoDialect()))
+        assert "\"schema_name\" = 'default_schema'" in compiled
+
     def test_query_unrestricted_without_recorded_tables(self):
         dialect = self._dialect({})
 

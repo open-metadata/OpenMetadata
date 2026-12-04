@@ -283,7 +283,7 @@ def get_table_comment(  # pylint: disable=unused-argument
         ):
             self.processed_schema.add(schema)
             query = TRINO_TABLE_COMMENTS.format(
-                catalog_name=_sql_literal(catalog_name), schema_name=_sql_literal(schema)
+                catalog_name=_sql_literal(catalog_name), schema_name=_sql_literal(schema_name)
             )
             # Restrict the schema-wide scan to the tables the source kept after applying
             # tableFilterPattern (recorded by TrinoSource.get_tables_name_and_type). Without
