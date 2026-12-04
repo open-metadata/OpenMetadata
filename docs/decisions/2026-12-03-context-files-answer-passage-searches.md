@@ -29,6 +29,15 @@ text beyond the 200,000-character copy on the drive file.
 
 ## Consequences
 
-Existing files get chunks on the next reindex with embeddings. As with pages,
-`TextChunkManager` drops whitespace-free runs of 600 characters or more, so unspaced Chinese
-and Japanese text can lose chunks.
+Existing files get chunks on the next reindex with embeddings.
+
+### Known limits
+
+- **Unspaced text.** Because `TextChunkManager` allows up to 380 whitespace-separated words per
+  chunk, unspaced text such as Chinese or Japanese can produce oversized chunks that Bedrock
+  truncates to the first 2,048 to 16,384 characters, depending on the model. The chunker also
+  drops runs of 600 or more characters without whitespace, and both issues should be fixed in
+  the chunker that files and pages share.
+- **KNN only.** Passage search has no lexical ranking, so an exact code or identifier can rank
+  below a paraphrase.
+- **No line breaks.** The chunker joins words with single spaces, so passages lose their line breaks.
