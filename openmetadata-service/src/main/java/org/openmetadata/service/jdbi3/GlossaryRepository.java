@@ -84,6 +84,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.ResourceRegistry;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryPropertyContainers;
 import org.openmetadata.service.glossary.GlossaryPropertyGuard;
 import org.openmetadata.service.glossary.GlossaryPropertyPatchOperations;
 import org.openmetadata.service.glossary.GlossaryTermPropertyCsv;
@@ -132,6 +133,12 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     quoteFqn = true;
     supportsSearch = true;
     renameAllowed = true;
+  }
+
+  @Override
+  protected JsonPatch patchAsShownTo(
+      final Glossary original, final JsonPatch patch, final ChangeActor actor) {
+    return GlossaryPropertyContainers.forGlossary(original, patch);
   }
 
   /**

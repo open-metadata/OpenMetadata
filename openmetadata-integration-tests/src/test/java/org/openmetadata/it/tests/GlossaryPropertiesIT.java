@@ -95,6 +95,29 @@ class GlossaryPropertiesIT {
   }
 
   @Test
+  void twoEditorsWhoReadAGlossaryWithNoPropertiesBothKeepTheirDefinition(TestNamespace ns) {
+    Glossary glossary = glossary(ns, "stale");
+
+    for (String name : List.of("owner", "steward")) {
+      admin
+          .glossaries()
+          .patch(
+              glossary.getId().toString(),
+              patchDocument(
+                  op(
+                      "add",
+                      "/propertyDefinitions/-",
+                      "{\"name\":\"%s\",\"datatype\":\"string\"}".formatted(name))));
+    }
+
+    assertEquals(
+        List.of("owner", "steward"),
+        storedGlossary(glossary).getPropertyDefinitions().stream()
+            .map(GlossaryTermProperty::getName)
+            .toList());
+  }
+
+  @Test
   void glossaryPropertiesApplyToEveryTermAndValuesAreNeverInherited(TestNamespace ns) {
     Glossary glossary =
         glossary(ns, "scope", property("owner", GlossaryTermPropertyDatatype.STRING));

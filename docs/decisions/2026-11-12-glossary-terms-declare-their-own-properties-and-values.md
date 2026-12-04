@@ -1,7 +1,7 @@
 # Glossaries and glossary terms declare properties, and each term holds its own values
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-30 (glossaries declare properties, values are not inherited, generic property operations, `markdown` and `entityReference` datatypes, required properties) · v3 2026-12-03 (a PATCH is authorized by the change it makes and applied to the term as its author was shown it, in the repository; change descriptions and versions name only viewable references) · v4 2026-12-03 (Data Steward grant, CSV `properties` column, vote and delete responses show only viewable references)
+- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-30 (glossaries declare properties, values are not inherited, generic property operations, `markdown` and `entityReference` datatypes, required properties) · v3 2026-12-03 (a PATCH is authorized by the change it makes and applied to the term as its author was shown it, in the repository; change descriptions and versions name only viewable references) · v4 2026-12-03 (Data Steward grant, CSV `properties` column, vote and delete responses show only viewable references) · v5 2026-12-03 (an absent property container is patched as empty, so a first write appends)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `reviewer`
 - **Related:** `docs/plans/2026-11-12-glossary-term-properties.md`, #37819,
@@ -71,6 +71,11 @@ generic shape.
   error of a patch that cannot be applied then mean what the author saw. The repository stores the
   difference between the stored term and the result, so the write names only what changed. An
   admin, and any author shown every value the term names, has the patch applied as sent.
+- A glossary or term stores no empty property container, and a PATCH treats an absent
+  `propertyDefinitions` or `propertyValues` as empty when it writes inside it. The UI therefore
+  appends a definition with `/propertyDefinitions/-` and sets a value at `/propertyValues/<name>`,
+  never by writing the whole list or map. Two editors who both read a term without properties then
+  both keep what they save, where a whole-container `add` from the second would replace the first.
 - A create or update of a term whose effective properties include a required property with no value
   returns 400 naming the missing properties. Deleting, restoring, following and voting are exempt,
   because they do not edit the term's content.
@@ -177,6 +182,12 @@ delete and restore responses carry the term, or a change event that carries it, 
 a read does: a reference the caller may not view is left out of the values and of their changes.
 A term without definitions, values or properties in scope now reads with no `effectiveProperties`
 instead of an empty list.
+
+v5, 2026-12-03. The UI wrote the first definition or value of a term as the whole
+`propertyDefinitions` list or `propertyValues` map, because the term had neither. JSON Patch `add`
+replaces an existing member, so a second editor working from the same empty copy erased the first
+editor's definition or value, and no `test` caught it. The server now patches an absent container
+as empty, and the UI always appends or sets one key.
 
 Known limits, not fixed in v4.
 - Change events are built from the response body of the write, so the event, the activity feed
