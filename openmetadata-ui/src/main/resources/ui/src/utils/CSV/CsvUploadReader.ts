@@ -17,8 +17,10 @@ import {
   CsvUploadExpectations,
   decodeCsvBytes,
   detectCsvDelimiter,
+  duckDbColumnsOption,
   normalizeCsvUpload,
   NormalizedCsvUpload,
+  widestCsvRecord,
 } from './CsvUpload.utils';
 
 export interface CsvRows {
@@ -117,14 +119,15 @@ const readWithDuckDb = async (
   await db.registerFileText(fileName, text);
   const connection = await db.connect();
   try {
+    const columns = duckDbColumnsOption(widestCsvRecord(text, delimiter));
     const table = await connection.query(
-      `SELECT * FROM read_csv('${fileName}', ${READ_OPTIONS}, delim='${delimiter}')`
+      `SELECT * FROM read_csv('${fileName}', ${READ_OPTIONS}, delim='${delimiter}'${columns})`
     );
-    const columns = table.schema.fields.map((_field, index) =>
+    const vectors = table.schema.fields.map((_field, index) =>
       table.getChildAt(index)
     );
     const rows = Array.from({ length: table.numRows }, (_row, rowIndex) =>
-      columns.map((column) => String(column?.get(rowIndex) ?? ''))
+      vectors.map((vector) => String(vector?.get(rowIndex) ?? ''))
     );
 
     return { rows, delimiter };

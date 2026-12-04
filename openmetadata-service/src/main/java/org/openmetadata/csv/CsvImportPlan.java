@@ -280,8 +280,14 @@ public final class CsvImportPlan {
     return writer.toString();
   }
 
+  // Cells past the width go only when empty: a value there stays, so a pass-through row the
+  // pipeline cannot place fails there instead of losing it.
   private static List<String> fitToWidth(List<String> row, int width) {
-    List<String> fitted = new ArrayList<>(row.subList(0, Math.min(width, row.size())));
+    int end = row.size();
+    while (end > width && row.get(end - 1).isEmpty()) {
+      end--;
+    }
+    List<String> fitted = new ArrayList<>(row.subList(0, end));
     while (fitted.size() < width) {
       fitted.add("");
     }

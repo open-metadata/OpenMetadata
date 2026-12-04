@@ -222,6 +222,17 @@ class CsvImportPlannerTest {
   }
 
   @Test
+  void aPassedThroughRowKeepsTheValuesPastItsHeader() throws Exception {
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan =
+          plan(duckDb, "Spalte A;Spalte B\nx;y;z\nu;v;\n", () -> CURRENT_EXPORT, true);
+
+      assertFalse(plan.isPlanned());
+      assertEquals("Spalte A,Spalte B\r\nx,y,z\r\nu,v\r\n", plan.csvToImport());
+    }
+  }
+
+  @Test
   void theFullTwentyColumnServiceLayoutIsDiffed() throws Exception {
     List<String> headers = DATABASE_SERVICE_HEADERS;
     String export =

@@ -19,6 +19,8 @@
  * columns — so nothing the user uploaded is dropped here.
  */
 
+import { parse } from 'papaparse';
+
 export type CsvEncoding = 'utf-8' | 'windows-1252';
 
 export type CsvUploadNote =
@@ -334,6 +336,44 @@ export const detectCsvDelimiter = (text: string): string => {
   });
 
   return best;
+};
+
+/**
+ * The number of values in the file's widest record, or 0 when its quotes do not parse. DuckDB sizes
+ * its table from the records it samples and, read leniently, drops what a wider record holds past
+ * that width, as the server's reader does.
+ */
+export const widestCsvRecord = (text: string, delimiter: string): number => {
+  let widest = 0;
+  let malformed = false;
+  parse<string[]>(text, {
+    delimiter,
+    skipEmptyLines: false,
+    step: ({ data, errors }, parser) => {
+      if (errors.length > 0) {
+        malformed = true;
+        parser.abort();
+      }
+      widest = Math.max(widest, data.length);
+    },
+  });
+
+  return malformed ? 0 : widest;
+};
+
+/** The read_csv options that give DuckDB the file's width rather than letting it sample one. */
+export const duckDbColumnsOption = (width: number): string => {
+  if (width <= 0) {
+    return '';
+  }
+  const columns = Array.from(
+    { length: width },
+    (_value, index) => `'column${index}': 'VARCHAR'`
+  ).join(', ');
+
+  // With the delimiter, quote and width given, nothing is left to detect, and the sniffer would
+  // refuse a width that only a few records have.
+  return `, auto_detect=false, columns={${columns}}`;
 };
 
 export const toCsv = (rows: string[][]): string =>

@@ -13,13 +13,15 @@
 import { TextDecoder as NodeTextDecoder } from 'util';
 import {
   decodeCsvBytes,
-  repairMojibake,
   detectCsvDelimiter,
+  duckDbColumnsOption,
   findHeaderRow,
   getCsvUploadIssueText,
   getCsvUploadNoteText,
   normalizeCsvUpload,
+  repairMojibake,
   toCsv,
+  widestCsvRecord,
 } from './CsvUpload.utils';
 
 const EXPECTATIONS = {
@@ -33,17 +35,17 @@ const EXPECTATIONS = {
     'column.dataType',
   ],
   requiredHeaders: ['name', 'entityType'],
-  targetFqn: 'infor_win',
+  targetFqn: 'erp_svc',
 };
 
 // As a German Excel saves it: a generated header row, renamed headers, trailing separators.
 const SPREADSHEET_ROWS = [
   ['Column1', 'Column2', 'Column3', 'Column4', 'Column5', ''],
   ['Entity Type', 'FQN', 'Name', 'Display Name', 'Service Name', ''],
-  ['column', 'infor_win.db.s.t.A_BEZ', 'A_BEZ', 'Bezugsquelle', 'x', ''],
+  ['column', 'erp_svc.db.s.t.A_BEZ', 'A_BEZ', 'Bezugsquelle', 'x', ''],
   ['', '', '', '', '', ''],
   ['column', 'other_service.db.s.t.B', 'B', '', 'x', ''],
-  ['column', 'infor_win.db.s.t.A_BEZ', '', 'Doppelt', 'x', ''],
+  ['column', 'erp_svc.db.s.t.A_BEZ', '', 'Doppelt', 'x', ''],
 ];
 
 describe('CsvUpload utils', () => {
@@ -98,10 +100,10 @@ describe('CsvUpload utils', () => {
         kind: 'outside-target',
         row: 2,
         fqn: 'other_service.db.s.t.B',
-        target: 'infor_win',
+        target: 'erp_svc',
       },
       { kind: 'required', row: 3, column: 'name*' },
-      { kind: 'duplicate', row: 3, fqn: 'infor_win.db.s.t.A_BEZ' },
+      { kind: 'duplicate', row: 3, fqn: 'erp_svc.db.s.t.A_BEZ' },
     ]);
   });
 
@@ -145,11 +147,40 @@ describe('CsvUpload utils', () => {
     expect(detectCsvDelimiter('fullyQualifiedName\na.b\n')).toBe(',');
   });
 
+  it('counts a wide record past the rows DuckDB samples', () => {
+    // DuckDB sizes a lenient read from its first 20,480 rows and drops what later rows hold past
+    // that width.
+    const narrow = Array.from({ length: 25_000 }, (_row, i) => `t${i};d`);
+    const text = [
+      'name;description',
+      ...narrow,
+      't;d;unquoted; value',
+      '',
+    ].join('\n');
+
+    expect(widestCsvRecord(text, ';')).toBe(4);
+  });
+
+  it('does not count delimiters or line breaks inside quotes', () => {
+    expect(widestCsvRecord('a,b\n"x, y","multi\nline, z"\n', ',')).toBe(2);
+  });
+
+  it('leaves the width to DuckDB when the quotes do not parse', () => {
+    expect(widestCsvRecord('a,b\n"open,b\n', ',')).toBe(0);
+    expect(duckDbColumnsOption(0)).toBe('');
+  });
+
+  it('names every column of the width for DuckDB', () => {
+    expect(duckDbColumnsOption(3)).toBe(
+      ", auto_detect=false, columns={'column0': 'VARCHAR', 'column1': 'VARCHAR', 'column2': 'VARCHAR'}"
+    );
+  });
+
   it('does not ask for required columns when rows are matched on their fully qualified name', () => {
     const upload = normalizeCsvUpload(
       [
         ['Description', 'FQN'],
-        ['Neu', 'infor_win.db.s.t.A'],
+        ['Neu', 'erp_svc.db.s.t.A'],
       ],
       EXPECTATIONS,
       { delimiter: ';', encoding: 'utf-8' }
@@ -200,13 +231,13 @@ describe('CsvUpload utils', () => {
     const upload = normalizeCsvUpload(
       [
         ['FQN', 'Description'],
-        ['infor_win.db.s.prÃ¤ferenz.a', 'Wird soweit ich weiß nicht genutzt'],
+        ['erp_svc.db.s.prÃ¤ferenz.a', 'Wird soweit ich weiß nicht genutzt'],
       ],
       EXPECTATIONS,
       { delimiter: ';', encoding: 'windows-1252' }
     );
 
-    expect(upload.csv).toContain('infor_win.db.s.präferenz.a');
+    expect(upload.csv).toContain('erp_svc.db.s.präferenz.a');
     expect(upload.csv).toContain('weiß');
     expect(upload.notes).toContainEqual({ kind: 'repaired-text', count: 1 });
   });

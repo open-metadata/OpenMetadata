@@ -51,7 +51,9 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    skipped row is reported unchanged; any other row reports what the pipeline did with it. An import
    in which no more than one row changes records no bulk-import version. A row with more values
    than the file's header has columns (a separator inside an unquoted value) fails, rather than
-   importing with its last value cut short; this holds for every importer.
+   importing with its last value cut short; this holds for every importer. A file whose header
+   matches no layout goes to the pipeline with such values kept, for its header check to fail.
+   Both readers take the width from the file's widest record, not from the rows DuckDB samples.
 4. **A row that throws fails alone** (`EntityCsv.processRecord`); cancellation and a lost database
    connection still stop the job. An importer that takes several rows in one call (the table
    import, which writes its columns as one patch) checks each row before applying it and fails its
