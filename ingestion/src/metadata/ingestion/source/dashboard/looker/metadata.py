@@ -292,7 +292,9 @@ class LookerSource(DashboardServiceSource):
         self._view_data_model: DashboardDataModel | None = None
 
         self._parsed_views: dict[str, str] | None = {}
-        self._unparsed_views: dict[str, str] | None = {}
+        self._unparsed_views: dict[str, str] = {}
+        # The view and data model each unparsed view's lineage goes to, once its references are parsed
+        self._unparsed_view_targets: dict[str, tuple[LookMlView, DashboardDataModel | None]] = {}
         self._derived_dependencies = nx.DiGraph()
 
         # Data models yielded by the bulk stage but not yet written by the sink. They are
@@ -1228,8 +1230,8 @@ class LookerSource(DashboardServiceSource):
         try:
             # Doing a reversed topological sort to process the views in the right order
             for view_name in reversed(list(nx.topological_sort(self._derived_dependencies))):
-                if view_name in self._parsed_views:
-                    # Skip if already processed
+                if view_name in self._parsed_views or view_name not in self._unparsed_views:
+                    # Skip if already processed, or if it is a referenced view not seen yet
                     continue
                 sql_query = self.replace_derived_references(self._unparsed_views[view_name])
                 if view_references := find_derived_references(sql_query):
@@ -1238,7 +1240,14 @@ class LookerSource(DashboardServiceSource):
                     continue
                 self._parsed_views[view_name] = sql_query
                 del self._unparsed_views[view_name]
-                yield from self._build_lineage_for_view(view_name, sql_query)
+                view, data_model = self._unparsed_view_targets.pop(view_name, (None, self._view_data_model))
+                # The lineage goes to the waiting view's data model, not to the one being processed now
+                current_data_model = self._view_data_model
+                self._view_data_model = data_model
+                try:
+                    yield from self._build_lineage_for_view(view_name, sql_query, view)
+                finally:
+                    self._view_data_model = current_data_model
 
         except Exception as err:
             yield Either(
@@ -1248,6 +1257,14 @@ class LookerSource(DashboardServiceSource):
                     stackTrace=traceback.format_exc(),
                 )
             )
+
+    def _defer_view(self, view: LookMlView, sql_query: str, view_references: list[str]) -> None:
+        """
+        Keep a view whose SQL reads views not parsed yet, to build its lineage once they are
+        """
+        self._add_dependency_edge(view.name, view_references)
+        self._unparsed_views[view.name] = sql_query
+        self._unparsed_view_targets[view.name] = (view, self._view_data_model)
 
     def _add_dependency_edge(self, view_name: str, view_references: list[str]):
         """
@@ -1451,15 +1468,16 @@ class LookerSource(DashboardServiceSource):
                 if find_derived_references(sql_query):
                     sql_query = self.replace_derived_references(sql_query)
                     if view_references := find_derived_references(sql_query):
-                        self._add_dependency_edge(view.name, view_references)
+                        self._defer_view(view, sql_query, view_references)
                         logger.warning(
                             f"Not all references are replaced for standalone view [{view.name}]. Parsing it later."
                         )
                         return
                 logger.debug(f"Processing standalone view [{view.name}] with SQL: \n[{sql_query}]")
                 yield from self._build_lineage_for_view(view.name, sql_query, view)
-                if self._unparsed_views:
-                    self.build_lineage_for_unparsed_views()
+
+            if self._unparsed_views:
+                yield from self.build_lineage_for_unparsed_views()
 
         except Exception as err:
             yield Either(
@@ -1592,13 +1610,14 @@ class LookerSource(DashboardServiceSource):
                     sql_query = self.replace_derived_references(sql_query)
                     # If we still have derived references, we cannot process the view
                     if view_references := find_derived_references(sql_query):
-                        self._add_dependency_edge(view.name, view_references)
+                        self._defer_view(view, sql_query, view_references)
                         logger.warning(f"Not all references are replaced for view [{view.name}]. Parsing it later.")
                         return
                 logger.debug(f"Processing view [{view.name}] with SQL: \n[{sql_query}]")
                 yield from self._build_lineage_for_view(view.name, sql_query, view)
-                if self._unparsed_views:
-                    self.build_lineage_for_unparsed_views()
+
+            if self._unparsed_views:
+                yield from self.build_lineage_for_unparsed_views()
 
         except Exception as err:
             yield Either(

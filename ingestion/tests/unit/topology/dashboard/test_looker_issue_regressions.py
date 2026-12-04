@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import lkml
+import networkx as nx
 import pytest
 
 from metadata.generated.schema.entity.data.dashboardDataModel import (
@@ -68,6 +69,7 @@ def _view_lineage_source() -> LookerSource:
     source._views_cache = {}
     source._parsed_views = {}
     source._unparsed_views = {}
+    source._unparsed_view_targets = {}
     source._lookml_constants_map = {}
     source._view_data_model = _view_data_model(LookMlView(name="table_details"))
     source._added_lineage = {}
@@ -601,3 +603,43 @@ def test_chained_derived_view_maps_the_upstream_sql_columns_to_its_own_fields(re
 
     assert len(results) == 1 and results[0].left is None
     assert _column_pairs(results) == _qualified({("id", "summary_order_id")})
+
+
+WAITING_VIEWS = """
+view: daily {
+  derived_table: { sql: SELECT a FROM ${base.SQL_TABLE_NAME} ;; }
+  dimension: a { sql: ${TABLE}.a ;; }
+}
+
+view: base {
+  sql_table_name: schema_prod.table_name ;;
+  dimension: a { sql: ${TABLE}.a ;; }
+}
+"""
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+def test_view_waiting_on_a_later_view_gets_its_lineage_once_that_view_is_parsed(tmp_path, standalone) -> None:
+    """`daily` reads `base`, which is processed after it: `daily` gets its lineage, to its own data model,
+    once `base` is parsed (#38325)."""
+    source = _view_lineage_source()
+    source._derived_dependencies = nx.DiGraph()
+    with _lookml_project(tmp_path, WAITING_VIEWS) as parser, _stubbed_db_services(source) as catalog:
+        lineage = []
+        for name in ("daily", "base"):
+            view = parser.find_view(name)
+            source._view_data_model = _view_data_model(view)
+            if name == "daily":
+                daily_model = source._view_data_model
+            if standalone:
+                lineage += source._add_standalone_view_lineage(view, "finance_project", "finance_reports")
+            else:
+                lineage += _explore_lineage(source, view)
+
+    assert all(result.left is None for result in lineage), [r.left.error for r in lineage if r.left]
+    table = model_str(catalog.tables["trino_service"].id)
+    edges = {
+        (model_str(result.right.edge.fromEntity.id), model_str(result.right.edge.toEntity.id)) for result in lineage
+    }
+    assert (table, model_str(daily_model.id)) in edges
+    assert source._unparsed_views == {}
