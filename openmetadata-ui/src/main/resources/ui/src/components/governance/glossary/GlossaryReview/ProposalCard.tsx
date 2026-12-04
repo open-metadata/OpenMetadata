@@ -46,6 +46,10 @@ export interface ProposalCardProps {
   onDecide: (decision: ProposalDecision, comment?: string) => Promise<void>;
 }
 
+/** The request author's id and login, which the user card needs; nothing without both. */
+const toUserReference = (ref?: { id?: string; name?: string }) =>
+  ref?.id && ref.name ? { id: ref.id, name: ref.name } : undefined;
+
 const ProposedBy = ({ proposal }: { proposal: GlossaryProposal }) => {
   const { t } = useTranslation();
   const isAi = proposal.source === 'ai';
@@ -57,12 +61,10 @@ const ProposedBy = ({ proposal }: { proposal: GlossaryProposal }) => {
         name={
           isAi
             ? proposal.derivation?.evidence?.agent || t('label.ai-agent')
-            : getProposalAuthor(proposal) ?? ''
+            : getProposalAuthor(proposal) || t('label.unknown')
         }
-        userName={
-          isAi
-            ? undefined
-            : proposal.approvalTask?.createdBy?.name ?? proposal.term.updatedBy
+        user={
+          isAi ? undefined : toUserReference(proposal.approvalTask?.createdBy)
         }
         variant={isAi ? 'agent' : 'person'}
       />

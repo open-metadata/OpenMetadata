@@ -12,26 +12,14 @@
  */
 import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { OwnerChip } from '../owner/owner-chip';
 import { setOwnerRenderer } from '../owner/owner-renderer';
+import { USER_AVATAR_CLASSES } from '../owner/owner-utils';
 import { UserAvatar } from './user-avatar';
 import { UserBadge } from './user-badge';
-import { getAvatarColorClasses, getInitials } from '../../base/avatar/utils';
 
-describe('getInitials', () => {
-  it('takes the first letters of the first and last word', () => {
-    expect(getInitials('Pere Miquel Brull')).toBe('PB');
-    expect(getInitials('Karthick Sharan')).toBe('KS');
-  });
-
-  it('takes one letter from a one-word name, in capitals', () => {
-    expect(getInitials('Keya')).toBe('K');
-    expect(getInitials('admin')).toBe('A');
-  });
-
-  it('returns nothing for a blank name', () => {
-    expect(getInitials('  ')).toBe('');
-  });
-});
+const avatarHue = (element: Element | null) =>
+  (element as HTMLElement | null)?.style.getPropertyValue('--avatar-hue');
 
 describe('UserAvatar', () => {
   it.each([
@@ -44,35 +32,51 @@ describe('UserAvatar', () => {
     expect(screen.getByTestId('avatar')).toHaveClass(sizeClass);
   });
 
-  it('names the user on hover', () => {
+  it('names the user on hover and shows their initial', () => {
     render(<UserAvatar name="Karthick Sharan" />);
 
     const avatar = screen.getByRole('img', { name: 'Karthick Sharan' });
 
     expect(avatar).toHaveAttribute('title', 'Karthick Sharan');
-    expect(avatar).toHaveTextContent('KS');
+    expect(avatar).toHaveTextContent(/^K$/);
   });
 
-  it('shows the agent icon instead of initials', () => {
+  it('gives a person the same colour and initial as their OwnerChip', () => {
+    render(
+      <>
+        <UserAvatar data-testid="avatar" name="Karthick Sharan" />
+        <OwnerChip
+          interactive={false}
+          owner={{
+            id: 'u1',
+            name: 'karthick',
+            displayName: 'Karthick Sharan',
+            type: 'user',
+          }}
+        />
+      </>
+    );
+
+    const avatar = screen.getByTestId('avatar');
+    const ownerAvatar = screen
+      .getByTestId('Karthick Sharan')
+      .querySelector('[style]');
+
+    expect(avatar).toHaveClass(...USER_AVATAR_CLASSES.split(' '));
+    expect(avatarHue(avatar)).toBe(avatarHue(ownerAvatar));
+    expect(avatar).toHaveTextContent('K');
+    expect(ownerAvatar).toHaveTextContent('K');
+  });
+
+  it('shows the agent icon instead of an initial', () => {
     render(
       <UserAvatar data-testid="avatar" name="Glossary Agent" variant="agent" />
     );
 
     const avatar = screen.getByTestId('avatar');
 
-    expect(avatar).not.toHaveTextContent('GA');
+    expect(avatar).not.toHaveTextContent('G');
     expect(avatar.querySelector('svg')).toBeInTheDocument();
-  });
-
-  it('uses the core Avatar colour for the same name', () => {
-    render(<UserAvatar data-testid="avatar" name="Karthick Sharan" />);
-
-    const { container, text } = getAvatarColorClasses('Karthick Sharan');
-
-    expect(screen.getByTestId('avatar')).toHaveClass(
-      ...container.split(' '),
-      text
-    );
   });
 
   it('keeps a deactivated account grey', () => {
@@ -84,24 +88,26 @@ describe('UserAvatar', () => {
       />
     );
 
-    expect(screen.getByTestId('avatar')).toHaveClass(
+    const avatar = screen.getByTestId('avatar');
+
+    expect(avatar).toHaveClass(
       'tw:bg-utility-gray-100',
       'tw:text-utility-gray-600'
     );
+    expect(avatarHue(avatar)).toBe('');
   });
 });
 
 describe('UserBadge', () => {
   afterEach(() => setOwnerRenderer(undefined));
 
-  it("shows a person's initials and full name", () => {
-    render(<UserBadge data-testid="chip" name="Karthick Sharan" />);
+  it("shows a person's initial and full name, with no native tooltip", () => {
+    render(<UserBadge data-testid="badge" name="Karthick Sharan" />);
 
-    const chip = screen.getByTestId('chip');
+    const badge = screen.getByTestId('badge');
 
-    expect(chip).toHaveTextContent('KS');
-    expect(chip).toHaveTextContent('Karthick Sharan');
-    expect(chip).toHaveAttribute('title', 'Karthick Sharan');
+    expect(badge).toHaveTextContent('KKarthick Sharan');
+    expect(badge).not.toHaveAttribute('title');
   });
 
   it.each([
@@ -111,21 +117,26 @@ describe('UserBadge', () => {
   ] as const)(
     'uses the matching avatar for the %s size',
     (size, avatarClass) => {
-      render(<UserBadge data-testid="chip" name="Keya" size={size} />);
+      render(<UserBadge data-testid="badge" name="Keya" size={size} />);
 
       expect(
-        screen.getByTestId('chip').querySelector(`.${CSS.escape(avatarClass)}`)
+        screen.getByTestId('badge').querySelector(`.${CSS.escape(avatarClass)}`)
       ).toBeInTheDocument();
     }
   );
 
-  it('opens the registered user card for a person with a user name', () => {
+  it('opens the registered user card for a person with a user reference', () => {
     setOwnerRenderer((owner, chip) => (
-      <div data-testid={`card-${owner.name}`}>{chip}</div>
+      <div data-testid={`card-${owner.id}-${owner.name}`}>{chip}</div>
     ));
-    render(<UserBadge name="Karthick Sharan" userName="karthick.sharan" />);
+    render(
+      <UserBadge
+        name="Karthick Sharan"
+        user={{ id: 'u1', name: 'karthick.sharan' }}
+      />
+    );
 
-    expect(screen.getByTestId('card-karthick.sharan')).toHaveTextContent(
+    expect(screen.getByTestId('card-u1-karthick.sharan')).toHaveTextContent(
       'Karthick Sharan'
     );
   });
@@ -133,10 +144,17 @@ describe('UserBadge', () => {
   it.each([
     ['an agent', { variant: 'agent' as const }],
     ['a deactivated account', { variant: 'deactivated' as const }],
-    ['a non-interactive chip', { interactive: false }],
+    ['a non-interactive badge', { interactive: false }],
+    ['a badge without a user reference', { user: undefined }],
   ])('opens no user card for %s', (_, props) => {
-    setOwnerRenderer((owner, chip) => <div data-testid="card">{chip}</div>);
-    render(<UserBadge name="Someone" userName="someone" {...props} />);
+    setOwnerRenderer((_owner, chip) => <div data-testid="card">{chip}</div>);
+    render(
+      <UserBadge
+        name="Someone"
+        user={{ id: 'u2', name: 'someone' }}
+        {...props}
+      />
+    );
 
     expect(screen.queryByTestId('card')).not.toBeInTheDocument();
   });

@@ -6,13 +6,10 @@
  *          it returns the first character of that word. If the name contains two words,
  *          it returns the first character of each word.
  */
-/** At most two capitals: the first letters of the first and last word ("Pere Miquel Brull" → "PB"). */
 export const getInitials = (name: string) => {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  const first = words[0]?.charAt(0) ?? '';
-  const last = words.length > 1 ? words[words.length - 1].charAt(0) : '';
+  const [firstName, lastName] = name.split(' ');
 
-  return (first + last).toUpperCase();
+  return firstName.charAt(0) + (lastName ? lastName.charAt(0) : '');
 };
 
 /** Returns the first alphanumeric character of `name`, or '?' if none found. */

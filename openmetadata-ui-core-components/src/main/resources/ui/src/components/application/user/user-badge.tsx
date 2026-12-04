@@ -18,19 +18,17 @@ import { UserAvatar } from './user-avatar';
 export type UserBadgeSize = 'sm' | 'md' | 'lg';
 
 export interface UserBadgeProps {
-  /** Display name shown in the chip; also the source of a person's initials. */
+  /** Display name shown in the badge; also the source of a person's initial and colour. */
   name: string;
   /** @default 'person' */
   variant?: UserVariant;
   /** `sm` is the 26px chip with a 20px avatar. @default 'sm' */
   size?: UserBadgeSize;
-  /** Stable key (e.g. the user's id) that picks the colour; falls back to `name`. */
-  colorKey?: string;
   /**
-   * The person's login name. With it, hovering the chip opens the app's user card
+   * The person's reference. With it, hovering the badge opens the app's user card
    * (registered through `setOwnerRenderer`).
    */
-  userName?: string;
+  user?: { id: string; name: string };
   /**
    * Set false where the chip sits inside another hover or press target, so it
    * opens nothing of its own. @default true
@@ -63,14 +61,13 @@ export const UserBadge = ({
   name,
   variant = 'person',
   size = 'sm',
-  colorKey,
-  userName,
+  user,
   interactive = true,
   className,
   'data-testid': dataTestId,
 }: UserBadgeProps) => {
   const isDeactivated = variant === 'deactivated';
-  const { root, avatar } = sizeStyles[size] ?? sizeStyles.sm;
+  const { root, avatar } = sizeStyles[size];
 
   const chip = (
     <span
@@ -82,10 +79,8 @@ export const UserBadge = ({
         root,
         className
       )}
-      data-testid={dataTestId}
-      title={name}>
+      data-testid={dataTestId}>
       <UserAvatar
-        colorKey={colorKey}
         name={name}
         showTitle={false}
         size={avatar}
@@ -97,11 +92,9 @@ export const UserBadge = ({
 
   // Only an active person has a user card to show; agents and deactivated accounts stay flat.
   const render =
-    interactive && userName && variant === 'person'
-      ? getOwnerRenderer()
-      : undefined;
+    interactive && variant === 'person' ? getOwnerRenderer() : undefined;
 
-  return render && userName
-    ? render({ id: userName, name: userName, type: 'user' }, chip)
+  return render && user
+    ? render({ id: user.id, name: user.name, type: 'user' }, chip)
     : chip;
 };

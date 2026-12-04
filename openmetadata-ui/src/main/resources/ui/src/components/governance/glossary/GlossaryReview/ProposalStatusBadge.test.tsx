@@ -40,6 +40,14 @@ describe('ProposalStatusBadge', () => {
     );
   });
 
+  it('names the proposer generically when no author is known', () => {
+    render(<ProposalStatusBadge source="person" />);
+
+    expect(screen.getByTestId('proposer-person')).toHaveTextContent(
+      'label.unknown'
+    );
+  });
+
   it("shows no confidence for a person's proposal", () => {
     render(<ProposalStatusBadge author="Karthick Sharan" source="person" />);
 

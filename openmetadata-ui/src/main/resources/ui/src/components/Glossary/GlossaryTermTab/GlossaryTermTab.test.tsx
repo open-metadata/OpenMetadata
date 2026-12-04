@@ -584,7 +584,7 @@ describe('Test GlossaryTermTab component', () => {
       expect(proposedRow).toHaveClass('glossary-person-proposal-row');
 
       const workflowTrigger = within(proposedRow).getByRole('button', {
-        name: /label.proposed/,
+        name: /label\.proposed-by-proposer/,
       });
 
       expect(

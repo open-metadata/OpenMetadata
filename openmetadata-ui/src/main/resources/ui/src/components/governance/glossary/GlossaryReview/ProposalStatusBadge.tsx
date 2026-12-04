@@ -44,10 +44,15 @@ const ProposalStatusBadge = ({
   const relativeTime = getShortRelativeTime(updatedAt);
 
   return (
-    <Box align="center" data-testid="proposal-status-badge" gap={2}>
+    // Two lines, so the cell fits the narrow Status column: who proposed it, then how sure and when.
+    <Box
+      align="start"
+      data-testid="proposal-status-badge"
+      direction="col"
+      gap={1}>
       {/* One key carries the whole phrase so each locale orders status and proposer itself. */}
       <Typography
-        className="tw:inline-flex tw:items-center tw:gap-2"
+        className="tw:flex tw:max-w-full tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1"
         color="secondary"
         size="text-xs">
         <Transi18next
@@ -58,39 +63,30 @@ const ProposalStatusBadge = ({
             </BadgeWithDot>,
             // The whole cell already opens the workflow history on hover.
             <UserBadge
+              className="tw:max-w-full"
               data-testid={isAi ? 'proposer-agent' : 'proposer-person'}
               interactive={false}
               key="proposer"
               name={
                 isAi
                   ? derivation?.evidence?.agent || t('label.ai-agent')
-                  : author ?? ''
+                  : author || t('label.unknown')
               }
               variant={isAi ? 'agent' : 'person'}
             />,
           ]}
         />
       </Typography>
-      {confidence !== undefined && (
-        <Typography
-          className="tw:whitespace-nowrap"
-          color="secondary"
-          size="text-xs"
-          weight="medium">
-          {t('label.percent-confidence', { percent: confidence })}
-        </Typography>
-      )}
-      {confidence !== undefined && relativeTime && (
-        <Typography aria-hidden color="quaternary" size="text-xs">
-          ·
-        </Typography>
-      )}
-      {relativeTime && (
-        <Typography
-          className="tw:whitespace-nowrap"
-          color="secondary"
-          size="text-xs">
-          {relativeTime}
+      {(confidence !== undefined || relativeTime) && (
+        <Typography color="secondary" size="text-xs">
+          {[
+            confidence === undefined
+              ? undefined
+              : t('label.percent-confidence', { percent: confidence }),
+            relativeTime,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </Typography>
       )}
     </Box>

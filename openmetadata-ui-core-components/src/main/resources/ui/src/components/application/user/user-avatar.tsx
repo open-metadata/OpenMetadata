@@ -12,7 +12,11 @@
  */
 import { AiAgent } from '@/icons/AiAgent';
 import { cx } from '@/utils/cx';
-import { getAvatarColorClasses, getInitials } from '../../base/avatar/utils';
+import {
+  getUserAvatarInitial,
+  getUserAvatarStyle,
+  USER_AVATAR_CLASSES,
+} from '../owner/owner-utils';
 
 // Deactivated accounts are always grey, so they never share a colour with an active user.
 const DEACTIVATED_USER_COLOR =
@@ -22,15 +26,13 @@ export type UserVariant = 'person' | 'agent' | 'deactivated';
 export type UserAvatarSize = 20 | 24 | 32;
 
 export interface UserAvatarProps {
-  /** Display name; the source of a person's initials and the hover title. */
+  /** Display name; the source of the initial, the colour and the hover title. */
   name: string;
-  /** A person or deactivated account shows initials; an agent shows the agent icon. @default 'person' */
+  /** A person or deactivated account shows an initial; an agent shows the agent icon. @default 'person' */
   variant?: UserVariant;
   /** @default 20 */
   size?: UserAvatarSize;
-  /** Stable key (e.g. the user's id) that picks the colour; falls back to `name`. */
-  colorKey?: string;
-  /** Show the name on hover. Off inside a chip, which already shows the name. @default true */
+  /** Show the name on hover. Off inside a badge, which already shows the name. @default true */
   showTitle?: boolean;
   className?: string;
   'data-testid'?: string;
@@ -42,20 +44,20 @@ const sizeStyles: Record<UserAvatarSize, { root: string; icon: number }> = {
   32: { root: 'tw:size-8 tw:text-xs', icon: 20 },
 };
 
-/** A user's avatar alone: initials, or the agent icon, in the user's colour. */
+/**
+ * A user's avatar alone: an initial, or the agent icon. A person gets the same
+ * colour and initial as in an OwnerChip, so they look the same everywhere.
+ */
 export const UserAvatar = ({
   name,
   variant = 'person',
   size = 20,
-  colorKey,
   showTitle = true,
   className,
   'data-testid': dataTestId,
 }: UserAvatarProps) => {
-  const { root, icon } = sizeStyles[size] ?? sizeStyles[20];
-  // The core Avatar palette, so a user has the same colour here as in every other avatar.
-  const { container, text } = getAvatarColorClasses(colorKey || name);
-  const colors = cx(container, text);
+  const { root, icon } = sizeStyles[size];
+  const isDeactivated = variant === 'deactivated';
 
   return (
     <span
@@ -64,16 +66,17 @@ export const UserAvatar = ({
       className={cx(
         'tw:flex tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:leading-none tw:font-semibold',
         root,
-        variant === 'deactivated' ? DEACTIVATED_USER_COLOR : colors,
+        isDeactivated ? DEACTIVATED_USER_COLOR : USER_AVATAR_CLASSES,
         className
       )}
       data-testid={dataTestId}
       role={showTitle ? 'img' : undefined}
+      style={isDeactivated ? undefined : getUserAvatarStyle(name)}
       title={showTitle ? name : undefined}>
       {variant === 'agent' ? (
         <AiAgent aria-hidden size={icon} />
       ) : (
-        getInitials(name)
+        getUserAvatarInitial(name)
       )}
     </span>
   );

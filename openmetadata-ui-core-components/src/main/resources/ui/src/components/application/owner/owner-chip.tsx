@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { CSSProperties, ReactElement, ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { Link as AriaLink } from 'react-aria-components';
 import { User01 as OwnersIcon } from '../../../icons/User01';
 import { Teams as TeamsIcon } from '../../../icons/Teams';
@@ -19,27 +19,12 @@ import { Avatar } from '../../base/avatar/avatar';
 import type { AvatarProps } from '../../base/avatar/avatar';
 import { OwnerInheritedBadge } from './owner-inherited-badge';
 import { getOwnerRenderer, resolveOwnerHref } from './owner-renderer';
+import {
+  getUserAvatarInitial,
+  getUserAvatarStyle,
+  USER_AVATAR_CLASSES,
+} from './owner-utils';
 import type { OwnerChipProps } from './owner.types';
-
-/** Hash a display name to a stable hue in [0, 360). */
-const nameToHue = (name: string): number => {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
-
-  return Math.abs(hash) % 360;
-};
-
-// Light reproduces the original 92%/40% HSL tint exactly; dark uses a deep
-// tint with a light glyph, and a ring in the same hue.
-const USER_AVATAR_CLASSES = [
-  'tw:bg-[hsl(var(--avatar-hue)_100%_92%)]',
-  'tw:text-[hsl(var(--avatar-hue)_70%_40%)]',
-  'tw:dark:bg-[hsl(var(--avatar-hue)_40%_22%)]',
-  'tw:dark:text-[hsl(var(--avatar-hue)_85%_78%)]',
-  'tw:dark:border-[hsl(var(--avatar-hue)_45%_38%)]',
-].join(' ');
 
 const avatarSizeMap: Record<number, AvatarProps['size']> = {
   16: 'xxs',
@@ -71,14 +56,11 @@ export const OwnerChip = ({
   const PlaceholderIcon = owner.icon ?? (isTeam ? TeamsIcon : OwnersIcon);
   const nameStr =
     typeof displayName === 'string' ? displayName : owner.name ?? '';
-  const hue = nameToHue(nameStr);
-  // Inline colours cannot follow the theme, so a user's hue travels as a CSS
-  // variable and USER_AVATAR_CLASSES pick the lightness per theme.
   const avatarStyle = isTeam
     ? {
         backgroundColor: 'var(--tw-color-utility-gray-200)',
       }
-    : ({ '--avatar-hue': hue } as CSSProperties);
+    : getUserAvatarStyle(nameStr);
 
   const avatar = (
     <Avatar
@@ -92,7 +74,7 @@ export const OwnerChip = ({
       contrastBorder={!isTeam}
       initials={
         typeof displayName === 'string' && !isTeam
-          ? displayName.slice(0, 1).toUpperCase()
+          ? getUserAvatarInitial(displayName)
           : undefined
       }
       placeholderIcon={PlaceholderIcon}
