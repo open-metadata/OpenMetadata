@@ -20,6 +20,7 @@ from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.pii.algorithms.presidio_utils import (
     load_nlp_engine_for_language,
     normalize_spacy_model_name,
+    validate_spacy_model_for_language,
 )
 from metadata.pii.algorithms.tag_scoring import ScoreTagsForColumnService
 from metadata.pii.base_processor import AutoClassificationProcessor
@@ -73,6 +74,7 @@ class TagProcessor(AutoClassificationProcessor):
         self.spacy_model: str | None = (
             normalize_spacy_model_name(raw_spacy_model) if isinstance(raw_spacy_model, str) else None
         )
+        validate_spacy_model_for_language(self.classification_language, self.spacy_model)
 
         # Initialize new components
         if classification_manager is None:

@@ -28,6 +28,7 @@ import {
   cleanWorkFlowData,
   getMetadataSchemaByServiceCategory,
   getSchemaByWorkflowType,
+  isAnyClassificationLanguage,
   validateIngestionWorkflowData,
   validateOwnerConfigMaps,
   validateSpacyModel,
@@ -292,14 +293,25 @@ describe('spacyModel workflow data helpers', () => {
       )
     );
 
-  it('cleanWorkFlowData trims spacyModel and drops blank values', () => {
+  it('isAnyClassificationLanguage recognizes any case-insensitively with whitespace', () => {
+    expect(isAnyClassificationLanguage('any')).toBe(true);
+    expect(isAnyClassificationLanguage(' ANY ')).toBe(true);
+    expect(isAnyClassificationLanguage('en')).toBe(false);
+    expect(isAnyClassificationLanguage('fr')).toBe(false);
+    expect(isAnyClassificationLanguage('')).toBe(false);
+    expect(isAnyClassificationLanguage(undefined)).toBe(false);
+  });
+
+  it('cleanWorkFlowData trims spacyModel, drops blank values, and strips overrides under any', () => {
     expect(
       cleanWorkFlowData({
         type: 'AutoClassification',
+        classificationLanguage: 'fr',
         spacyModel: '  en_core_web_trf  ',
       } as Pipeline)
     ).toStrictEqual({
       type: 'AutoClassification',
+      classificationLanguage: 'fr',
       spacyModel: 'en_core_web_trf',
     });
 
@@ -311,9 +323,27 @@ describe('spacyModel workflow data helpers', () => {
     ).toStrictEqual({
       type: 'AutoClassification',
     });
+
+    expect(
+      cleanWorkFlowData({
+        type: 'AutoClassification',
+        classificationLanguage: 'any',
+        spacyModel: 'en_core_web_trf',
+      } as Pipeline)
+    ).toStrictEqual({
+      type: 'AutoClassification',
+      classificationLanguage: 'any',
+    });
   });
 
-  it('validateSpacyModel accepts omitted or valid package names and rejects invalid values', () => {
+  it('validateSpacyModel ignores spacyModel under any and validates specific or defaulted languages', () => {
+    expect(
+      validate({
+        type: 'AutoClassification',
+        classificationLanguage: 'any',
+        spacyModel: '../evil',
+      })
+    ).toEqual([]);
     expect(validate({ type: 'AutoClassification' })).toEqual([]);
     expect(
       validate({ type: 'AutoClassification', spacyModel: 'en_core_web_trf' })

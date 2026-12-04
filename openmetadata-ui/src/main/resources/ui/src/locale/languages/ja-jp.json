@@ -6867,6 +6867,8 @@
     "something-went-wrong": "問題が発生しました。",
     "sorted-by-field-order": "{{field}}で並べ替え ({{order}})",
     "source-aligned-domain-type-description": "オンラインサービスやトランザクションデータベースに近いドメインで、イベントやトランザクションデータを含みます。",
+    "spacy-model-disabled-for-any-language": "spaCy モデルを選択するには、特定の分類言語を選択してください。Any を選択した場合、各言語のデフォルトモデルが使用されます。",
+    "spacy-model-disabled-will-clear-on-save": "spaCy モデルを選択するには、特定の分類言語を選択してください。Any を選択した場合、各言語のデフォルトモデルが使用されます。保存すると、設定された spaCy モデルのオーバーライドはクリアされます。",
     "sparql-empty-query-error": "クエリが空です。実行する前に SPARQL の SELECT、ASK、CONSTRUCT、または DESCRIBE クエリを入力してください。",
     "sparql-no-rows": "クエリの結果は0件です。",
     "sparql-no-saved-queries": "保存済みのクエリはありません。［クエリを保存］を使用して現在のクエリをこの一覧に追加できます。",

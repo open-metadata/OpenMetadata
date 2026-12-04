@@ -6867,6 +6867,8 @@
     "something-went-wrong": "Bir şeyler ters gitti",
     "sorted-by-field-order": "{{field}} ölçütüne göre sıralandı ({{order}})",
     "source-aligned-domain-type-description": "Olayları ve işlemsel verileri içeren çevrimiçi servislere ve işlemsel veritabanlarına daha yakın alan adları.",
+    "spacy-model-disabled-for-any-language": "Bir spaCy modeli seçmek için belirli bir sınıflandırma dili seçin. Any seçildiğinde her dil kendi varsayılan modelini kullanır.",
+    "spacy-model-disabled-will-clear-on-save": "Bir spaCy modeli seçmek için belirli bir sınıflandırma dili seçin. Any seçildiğinde her dil kendi varsayılan modelini kullanır. Kaydetme işlemi yapılandırılmış spaCy modeli geçersiz kılmasını temizleyecektir.",
     "sparql-empty-query-error": "Sorgu boş. Çalıştırmadan önce SPARQL SELECT, ASK, CONSTRUCT veya DESCRIBE sorgusu girin.",
     "sparql-no-rows": "Sorgu satır döndürmedi.",
     "sparql-no-saved-queries": "Henüz kaydedilmiş sorgu yok. Geçerli sorguyu bu listeye eklemek için Sorguyu kaydet seçeneğini kullanın.",

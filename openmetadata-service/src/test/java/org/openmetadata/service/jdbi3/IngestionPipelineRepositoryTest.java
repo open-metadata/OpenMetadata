@@ -59,6 +59,7 @@ import org.openmetadata.schema.security.secrets.SecretsManagerProvider;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.ClassificationLanguage;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
@@ -1213,6 +1214,85 @@ class IngestionPipelineRepositoryTest {
             IngestionPipelineRepository.validateAutoClassificationConfig(
                 pipelineWithConfig(Map.of("type", "DatabaseMetadata", "spacyModel", "../ignored"))
                     .withPipelineType(PipelineType.METADATA)));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("spacyModelWithAnyLanguageConfigs")
+  void validateAutoClassificationConfigRejectsSpacyModelWhenClassificationLanguageIsAny(
+      String testCase, Object config) {
+    IngestionPipeline pipeline =
+        pipelineWithConfig(config).withPipelineType(PipelineType.AUTO_CLASSIFICATION);
+
+    BadRequestException exception =
+        assertThrows(
+            BadRequestException.class,
+            () -> IngestionPipelineRepository.validateAutoClassificationConfig(pipeline));
+
+    assertTrue(exception.getMessage().contains("sourceConfig.config.spacyModel"));
+    assertTrue(exception.getMessage().contains("classificationLanguage"));
+    assertTrue(exception.getMessage().contains("'any'"));
+  }
+
+  @Test
+  void validateAutoClassificationConfigAllowsAnyLanguageWithoutSpacyModelOrWithNull() {
+    Map<String, Object> rawNullWithAny = new HashMap<>();
+    rawNullWithAny.put("type", "AutoClassification");
+    rawNullWithAny.put("classificationLanguage", "any");
+    rawNullWithAny.put("spacyModel", null);
+    IngestionPipeline rawNullPipeline =
+        pipelineWithConfig(Collections.unmodifiableMap(rawNullWithAny))
+            .withPipelineType(PipelineType.AUTO_CLASSIFICATION);
+
+    assertDoesNotThrow(
+        () ->
+            IngestionPipelineRepository.validateAutoClassificationConfig(
+                pipelineWithConfig(
+                        new DatabaseServiceAutoClassificationPipeline()
+                            .withClassificationLanguage(ClassificationLanguage.ANY))
+                    .withPipelineType(PipelineType.AUTO_CLASSIFICATION)));
+    assertDoesNotThrow(
+        () ->
+            IngestionPipelineRepository.validateAutoClassificationConfig(
+                pipelineWithConfig(
+                        Map.of("type", "AutoClassification", "classificationLanguage", "ANY"))
+                    .withPipelineType(PipelineType.AUTO_CLASSIFICATION)));
+    assertDoesNotThrow(
+        () -> IngestionPipelineRepository.validateAutoClassificationConfig(rawNullPipeline));
+    Map<?, ?> normalizedConfig = (Map<?, ?>) rawNullPipeline.getSourceConfig().getConfig();
+    assertFalse(normalizedConfig.containsKey("spacyModel"));
+    assertEquals("any", normalizedConfig.get("classificationLanguage"));
+  }
+
+  private static Stream<Arguments> spacyModelWithAnyLanguageConfigs() {
+    return Stream.of(
+        Arguments.of(
+            "database typed ANY",
+            new DatabaseServiceAutoClassificationPipeline()
+                .withClassificationLanguage(ClassificationLanguage.ANY)
+                .withSpacyModel("en_core_web_trf")),
+        Arguments.of(
+            "storage typed ANY",
+            new StorageServiceAutoClassificationPipeline()
+                .withClassificationLanguage(ClassificationLanguage.ANY)
+                .withSpacyModel("en_core_web_trf")),
+        Arguments.of(
+            "messaging typed ANY",
+            new MessagingServiceAutoClassificationPipeline()
+                .withClassificationLanguage(ClassificationLanguage.ANY)
+                .withSpacyModel("en_core_web_trf")),
+        Arguments.of(
+            "raw map ANY case-insensitive with override",
+            Map.of(
+                "type",
+                "AutoClassification",
+                "classificationLanguage",
+                " ANY ",
+                "spacyModel",
+                "en_core_web_trf")),
+        Arguments.of(
+            "raw map any with empty spacyModel string",
+            Map.of(
+                "type", "AutoClassification", "classificationLanguage", "any", "spacyModel", "")));
   }
 
   private static Stream<Arguments> invalidAutoClassificationSpacyModels() {

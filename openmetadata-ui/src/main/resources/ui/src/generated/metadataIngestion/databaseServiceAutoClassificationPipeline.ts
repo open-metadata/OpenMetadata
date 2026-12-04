@@ -21,8 +21,9 @@ export interface DatabaseServiceAutoClassificationPipeline {
     classificationFilterPattern?: FilterPattern;
     /**
      * Language to use for auto classification recognizers. Use 'any' to run all recognizers
-     * regardless of their configured language. For specific languages, only recognizers that
-     * support that language will be used.
+     * regardless of their configured language, using each language's default model. For
+     * specific languages, only recognizers that support that language will be used, and an
+     * optional spaCy model override may be configured.
      */
     classificationLanguage?: ClassificationLanguage;
     /**
@@ -55,7 +56,8 @@ export interface DatabaseServiceAutoClassificationPipeline {
     /**
      * Optional installed spaCy model package name to use instead of the default model for the
      * selected classification language (for example, en_core_web_trf). Leave blank to use the
-     * language default. The model must already be installed in the ingestion environment.
+     * language default. The model must already be installed in the ingestion environment. Not
+     * supported when classificationLanguage is 'any'.
      */
     spacyModel?: string;
     /**
@@ -103,8 +105,9 @@ export interface FilterPattern {
 
 /**
  * Language to use for auto classification recognizers. Use 'any' to run all recognizers
- * regardless of their configured language. For specific languages, only recognizers that
- * support that language will be used.
+ * regardless of their configured language, using each language's default model. For
+ * specific languages, only recognizers that support that language will be used, and an
+ * optional spaCy model override may be configured.
  *
  * Supported languages for auto classification recognizers (ISO 639-1 codes). Use 'any' to
  * apply all recognizers regardless of their configured language.

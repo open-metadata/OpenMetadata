@@ -840,7 +840,7 @@
                   "title": "Sample Data Count"
                 },
                 "classificationLanguage": {
-                  "description": "Language used for classification. Supported languages include: en (English).",
+                  "description": "Language used for auto classification recognizers. Use 'any' to run all recognizers regardless of their configured language, using each language's default model. For specific languages, only recognizers that support that language will be used, and an optional spaCy model override may be configured.",
                   "default": "en",
                   "title": "ClassificationLanguage",
                   "type": "string",
@@ -931,7 +931,7 @@
                   ]
                 },
                 "spacyModel": {
-                  "description": "Optional installed spaCy model package name to use instead of the default model for the selected classification language (for example, en_core_web_trf). Leave blank to use the language default. The model must already be installed in the ingestion environment.",
+                  "description": "Optional installed spaCy model package name to use instead of the default model for the selected classification language (for example, en_core_web_trf). Leave blank to use the language default. The model must already be installed in the ingestion environment. Not supported when classificationLanguage is 'any'.",
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
                   "maxLength": 128,
@@ -1367,13 +1367,13 @@
                   "title": "Sample Data Rows Count"
                 },
                 "classificationLanguage": {
-                  "description": "Language to use for auto classification recognizers. Use 'any' to run all recognizers regardless of their configured language. For specific languages, only recognizers that support that language will be used.",
+                  "description": "Language to use for auto classification recognizers. Use 'any' to run all recognizers regardless of their configured language, using each language's default model. For specific languages, only recognizers that support that language will be used, and an optional spaCy model override may be configured.",
                   "$ref": "#/definitions/sourceConfig/properties/config/oneOf/5/properties/classificationLanguage",
                   "default": "en",
                   "title": "Classification Language"
                 },
                 "spacyModel": {
-                  "description": "Optional installed spaCy model package name to use instead of the default model for the selected classification language (for example, en_core_web_trf). Leave blank to use the language default. The model must already be installed in the ingestion environment.",
+                  "description": "Optional installed spaCy model package name to use instead of the default model for the selected classification language (for example, en_core_web_trf). Leave blank to use the language default. The model must already be installed in the ingestion environment. Not supported when classificationLanguage is 'any'.",
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
                   "maxLength": 128,
@@ -1833,13 +1833,13 @@
                   "title": "Sample Data Rows Count"
                 },
                 "classificationLanguage": {
-                  "description": "Language to use for auto classification recognizers. Use 'any' to run all recognizers regardless of their configured language. For specific languages, only recognizers that support that language will be used.",
+                  "description": "Language to use for auto classification recognizers. Use 'any' to run all recognizers regardless of their configured language, using each language's default model. For specific languages, only recognizers that support that language will be used, and an optional spaCy model override may be configured.",
                   "$ref": "#/definitions/sourceConfig/properties/config/oneOf/5/properties/classificationLanguage",
                   "default": "en",
                   "title": "Classification Language"
                 },
                 "spacyModel": {
-                  "description": "Optional installed spaCy model package name to use instead of the default model for the selected classification language (for example, en_core_web_trf). Leave blank to use the language default. The model must already be installed in the ingestion environment.",
+                  "description": "Optional installed spaCy model package name to use instead of the default model for the selected classification language (for example, en_core_web_trf). Leave blank to use the language default. The model must already be installed in the ingestion environment. Not supported when classificationLanguage is 'any'.",
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
                   "maxLength": 128,

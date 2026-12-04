@@ -102,7 +102,7 @@ Before adding support for a new entity type (e.g., Topic, Dashboard, SearchIndex
       "default": "en"
     },
     "spacyModel": {
-      "description": "Optional installed spaCy model package name to use instead of the default model for the selected classification language (for example, en_core_web_trf). Leave blank to use the language default. The model must already be installed in the ingestion environment.",
+      "description": "Optional installed spaCy model package name to use instead of the default model for the selected classification language (for example, en_core_web_trf). Leave blank to use the language default. The model must already be installed in the ingestion environment. Not supported when classificationLanguage is 'any'.",
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
       "maxLength": 128,

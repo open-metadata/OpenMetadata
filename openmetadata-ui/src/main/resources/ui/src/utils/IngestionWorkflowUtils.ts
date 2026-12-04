@@ -174,6 +174,9 @@ export const getSchemaByWorkflowType = (
   } as RJSFSchema;
 };
 
+export const isAnyClassificationLanguage = (value: unknown): boolean =>
+  typeof value === 'string' && value.trim().toLowerCase() === 'any';
+
 /**
  *
  * @param workFlowData Pipeline
@@ -204,15 +207,19 @@ export const cleanWorkFlowData = (workFlowData: Pipeline): Pipeline => {
     }
   });
 
-  if (
-    'spacyModel' in cleanedWorkFlowData &&
-    typeof cleanedWorkFlowData.spacyModel === 'string'
-  ) {
-    const trimmedSpacyModel = cleanedWorkFlowData.spacyModel.trim();
-    if (trimmedSpacyModel === '') {
+  if ('spacyModel' in cleanedWorkFlowData) {
+    if (
+      'classificationLanguage' in cleanedWorkFlowData &&
+      isAnyClassificationLanguage(cleanedWorkFlowData.classificationLanguage)
+    ) {
       delete cleanedWorkFlowData.spacyModel;
-    } else {
-      cleanedWorkFlowData.spacyModel = trimmedSpacyModel;
+    } else if (typeof cleanedWorkFlowData.spacyModel === 'string') {
+      const trimmedSpacyModel = cleanedWorkFlowData.spacyModel.trim();
+      if (trimmedSpacyModel === '') {
+        delete cleanedWorkFlowData.spacyModel;
+      } else {
+        cleanedWorkFlowData.spacyModel = trimmedSpacyModel;
+      }
     }
   }
 
@@ -237,6 +244,15 @@ export const validateSpacyModel = (
   formData: Pipeline | undefined,
   errors: FormValidation<Pipeline>
 ): FormValidation<Pipeline> => {
+  const classificationLanguage =
+    formData && 'classificationLanguage' in formData
+      ? formData.classificationLanguage
+      : undefined;
+
+  if (isAnyClassificationLanguage(classificationLanguage)) {
+    return errors;
+  }
+
   const spacyModel =
     formData && 'spacyModel' in formData ? formData.spacyModel : undefined;
 

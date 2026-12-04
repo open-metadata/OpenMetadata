@@ -185,7 +185,6 @@ def _install_fake_spacy_entry_points(monkeypatch, entry_points: list[_FakeModelE
     [
         (ClassificationLanguage.en, "en"),
         (ClassificationLanguage.fr, "fr"),
-        (ClassificationLanguage.any, "en"),
     ],
 )
 def test_configured_model_override_loads_installed_spacy_package_once_without_download(
@@ -212,6 +211,35 @@ def test_configured_model_override_loads_installed_spacy_package_once_without_do
     assert engine.get_nlp(expected_lang_code) is loaded_nlp
     load_mock.assert_called_once_with()
     download.assert_not_called()
+
+
+def test_configured_model_override_rejects_any_language_without_downloading_or_loading(monkeypatch):
+    import spacy
+
+    download = Mock(side_effect=AssertionError("must not download"))
+    spacy_load = Mock(side_effect=AssertionError("must not load"))
+    entry_points = Mock(side_effect=AssertionError("must not look up entry points"))
+    monkeypatch.setattr(presidio_utils, "download", download)
+    monkeypatch.setattr(spacy.cli, "download", download)
+    monkeypatch.setattr(presidio_utils.spacy, "load", spacy_load)
+    monkeypatch.setattr(presidio_utils.importlib.metadata, "entry_points", entry_points)
+    presidio_utils.load_nlp_engine.cache_clear()
+
+    with pytest.raises(ValueError, match=r"spacyModel.*any"):
+        presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.any, model_name="en_core_web_trf")
+
+    for allow_download in (False, True):
+        with pytest.raises(ValueError, match=r"spacyModel.*any"):
+            presidio_utils.load_nlp_engine(
+                model_name="en_core_web_trf",
+                supported_language="en",
+                classification_language=ClassificationLanguage.any,
+                allow_model_download=allow_download,
+            )
+
+    download.assert_not_called()
+    spacy_load.assert_not_called()
+    entry_points.assert_not_called()
 
 
 def test_configured_model_override_loads_real_installed_en_model_for_french_workflow(monkeypatch):

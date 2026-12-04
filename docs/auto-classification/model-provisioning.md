@@ -70,9 +70,9 @@ The status file and pipeline state report failure even when the CLI's explicit `
 
 ## Use a preinstalled custom spaCy model for a workflow
 
-To override the default spaCy NER model for a specific Auto Classification pipeline without changing other workflows, set the optional **spaCy Model** (`spacyModel`) field alongside **Classification Language** (`classificationLanguage`) in the Auto Classification UI or pipeline YAML. For example, a French workflow handling uppercase names can set `classificationLanguage: fr` and `spacyModel: en_core_web_trf`.
+To override the default spaCy NER model for a specific Auto Classification pipeline without changing other workflows, select a specific **Classification Language** (for example, `en` or `fr`, not `any`) and set the optional **spaCy Model** (`spacyModel`) field alongside it in the Auto Classification UI or pipeline YAML. For example, a French workflow handling uppercase names can set `classificationLanguage: fr` and `spacyModel: en_core_web_trf`.
 
-Leave `spacyModel` blank to keep the release-pinned default model for the selected language.
+Leave `spacyModel` blank to keep the release-pinned default model for the selected language. When **Classification Language** is set to `any`, each recognizer language uses its own default model and `spacyModel` cannot be set: the UI keeps the field visible and disabled (warning before save if an existing override will be cleared), while the API and YAML parser reject non-null `spacyModel` values under `any`.
 
 Overrides affect runtime loading for that workflow only:
 

@@ -27,6 +27,7 @@ from metadata.pii.algorithms.presidio_utils import (
     load_nlp_engine_for_language,
     normalize_spacy_model_name,
     set_presidio_logger_level,
+    validate_spacy_model_for_language,
 )
 from metadata.pii.models import ScoredTag
 from metadata.pii.tag_analyzer import TARGET_MAP, TagAnalysis, TagAnalyzer
@@ -166,6 +167,7 @@ class ScoreTagsForColumnService:
         language: ClassificationLanguage = ClassificationLanguage.en,
         spacy_model: str | None = None,
     ):
+        validate_spacy_model_for_language(language, spacy_model)
         normalized_model = normalize_spacy_model_name(spacy_model)
         if nlp_engine is None:
             nlp_engine = load_nlp_engine_for_language(language, model_name=normalized_model)

@@ -948,3 +948,42 @@ class TestPerWorkflowSpacyModelOverride:
 
         legacy_processor = create_pii_processor(metadata, workflow_without_override)
         assert isinstance(legacy_processor, PIIProcessor)
+
+    def test_any_language_rejects_spacy_model_across_tag_processor_and_factory(self, pii_classification, monkeypatch):
+        from metadata.ingestion.api.parser import ParsingConfigurationError
+        from metadata.pii.algorithms import presidio_utils
+        from metadata.pii.processor_factory import create_pii_processor
+
+        presidio_utils.load_nlp_engine.cache_clear()
+        load_mock = Mock(side_effect=AssertionError("must not load models"))
+        monkeypatch.setattr("metadata.pii.tag_processor.load_nlp_engine_for_language", load_mock)
+        monkeypatch.setattr(presidio_utils, "download", Mock(side_effect=AssertionError("must not download")))
+
+        server_config = OpenMetadataConnection(
+            hostPort="http://localhost:8585/api",
+            authProvider="openmetadata",
+            securityConfig=OpenMetadataJWTClientConfig(jwtToken="test_token"),
+        )
+        manager = FakeClassificationManager((pii_classification, []))
+        metadata = Mock(spec=OpenMetadata)
+        workflow = OpenMetadataWorkflowConfig(
+            source=Source(
+                type="mysql",
+                serviceName="any_with_override",
+                sourceConfig=SourceConfig(
+                    config=DatabaseServiceAutoClassificationPipeline(
+                        classificationLanguage=ClassificationLanguage.any,
+                        spacyModel="en_core_web_trf",
+                    )
+                ),
+            ),
+            workflowConfig=WorkflowConfig(openMetadataServerConfig=server_config),
+        )
+
+        with pytest.raises(ValueError, match=r"spacyModel.*any"):
+            TagProcessor(config=workflow, metadata=metadata, classification_manager=manager)
+
+        with pytest.raises(ParsingConfigurationError, match=r"spacyModel.*any"):
+            create_pii_processor(metadata, workflow)
+
+        load_mock.assert_not_called()

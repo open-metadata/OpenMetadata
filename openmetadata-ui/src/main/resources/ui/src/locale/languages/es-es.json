@@ -6867,6 +6867,8 @@
     "something-went-wrong": "Algo salió mal",
     "sorted-by-field-order": "Ordenado por {{field}} ({{order}})",
     "source-aligned-domain-type-description": "Dominios más cercanos a los servicios en línea y las bases de datos transaccionales que incluyen eventos y datos transaccionales.",
+    "spacy-model-disabled-for-any-language": "Seleccione un idioma de clasificación específico para elegir un modelo de spaCy. Con Any, cada idioma usa su modelo predeterminado.",
+    "spacy-model-disabled-will-clear-on-save": "Seleccione un idioma de clasificación específico para elegir un modelo de spaCy. Con Any, cada idioma usa su modelo predeterminado. Al guardar se borrará la anulación del modelo de spaCy configurada.",
     "sparql-empty-query-error": "La consulta está vacía. Escribe una consulta SPARQL SELECT, ASK, CONSTRUCT o DESCRIBE antes de ejecutarla.",
     "sparql-no-rows": "La consulta no devolvió filas.",
     "sparql-no-saved-queries": "Aún no hay consultas guardadas. Usa Guardar consulta para añadir la consulta actual a esta lista.",

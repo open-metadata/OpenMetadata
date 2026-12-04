@@ -139,6 +139,10 @@ def context_matches(recognizer_context: Iterable[str], context: list[str]) -> bo
 
 _SPACY_PACKAGE_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _MAX_SPACY_MODEL_NAME_LENGTH = 128
+_SPACY_MODEL_ANY_LANGUAGE_ERROR = (
+    "'spacyModel' cannot be set when 'classificationLanguage' is 'any'. "
+    "Select a specific classification language or omit 'spacyModel' so each language uses its default model."
+)
 
 
 def normalize_spacy_model_name(model_name: str | None) -> str | None:
@@ -147,6 +151,15 @@ def normalize_spacy_model_name(model_name: str | None) -> str | None:
         return None
     normalized = model_name.strip()
     return normalized or None
+
+
+def validate_spacy_model_for_language(
+    language: ClassificationLanguage | None,
+    model_name: str | None,
+) -> None:
+    """Reject explicit spaCy model overrides when classificationLanguage is 'any'."""
+    if language is ClassificationLanguage.any and normalize_spacy_model_name(model_name) is not None:
+        raise ValueError(_SPACY_MODEL_ANY_LANGUAGE_ERROR)
 
 
 class _PreloadedSpacyNlpEngine(SpacyNlpEngine):
@@ -167,6 +180,7 @@ def load_nlp_engine(
     classification_language: ClassificationLanguage | None = None,
     allow_model_download: bool = True,
 ) -> SpacyNlpEngine:
+    validate_spacy_model_for_language(classification_language, model_name)
     if classification_language:
         model_name = model_name or get_model_for_language(classification_language)
         supported_language = supported_language or classification_language.value
@@ -230,6 +244,7 @@ def load_nlp_engine_for_language(
     model_name: str | None = None,
 ) -> SpacyNlpEngine:
     """Load a language model while keeping configured overrides out of provisioning and download paths."""
+    validate_spacy_model_for_language(language, model_name)
     # Presidio needs a concrete language code even for language-independent recognizers.
     supported_language = ClassificationLanguage.en if language is ClassificationLanguage.any else language
     override = normalize_spacy_model_name(model_name)

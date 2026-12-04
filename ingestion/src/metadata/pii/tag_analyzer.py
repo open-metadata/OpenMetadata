@@ -38,6 +38,7 @@ from metadata.pii.algorithms.presidio_utils import (
     explain_recognition_results,
     load_nlp_engine_for_language,
     normalize_spacy_model_name,
+    validate_spacy_model_for_language,
 )
 from metadata.utils.fqn import FQN_SEPARATOR
 
@@ -151,6 +152,7 @@ class TagAnalyzer:
         nlp_artifacts_memo: dict[tuple[str, str], NlpArtifacts] | None = None,
         spacy_model: str | None = None,
     ):
+        validate_spacy_model_for_language(language, spacy_model)
         self.tag = tag
         self._column = column
         self._nlp_engine = nlp_engine
@@ -216,15 +218,14 @@ class TagAnalyzer:
         return self._column.name.root
 
     def _normalize_recognizer_language(
-        self, recognizer_obj: EntityRecognizer, effective_language: str, *, force: bool = False
+        self, recognizer_obj: EntityRecognizer, effective_language: str
     ) -> EntityRecognizer:
         """Normalize recognizer language to effective_language for Presidio registry lookup.
 
         Presidio's RecognizerRegistry uses strict equality on supported_language,
-        so 'any' will not match specific language codes like 'en'. When a workflow configures
-        one spaCy model override for an 'any' workflow, all recognizers share that loaded engine.
+        so 'any' will not match specific language codes like 'en'.
         """
-        if not force and recognizer_obj.supported_language != ClassificationLanguage.any.value:
+        if recognizer_obj.supported_language != ClassificationLanguage.any.value:
             return recognizer_obj
         if recognizer_obj.supported_language == effective_language:
             return recognizer_obj
@@ -244,10 +245,7 @@ class TagAnalyzer:
                 "build_analyzer_with requires a concrete language when the analyzer language is 'any'. "
                 "Pass effective_language explicitly."
             )
-        force_normalize = self._spacy_model is not None and self._language is ClassificationLanguage.any
-        normalized_recs = [
-            self._normalize_recognizer_language(rec, effective_lang, force=force_normalize) for rec in recognizers
-        ]
+        normalized_recs = [self._normalize_recognizer_language(rec, effective_lang) for rec in recognizers]
         supported_languages = list(dict.fromkeys(rec.supported_language for rec in normalized_recs))
         recognizer_registry = RecognizerRegistry(recognizers=normalized_recs, supported_languages=supported_languages)
         effective_nlp = nlp_engine if nlp_engine is not None else self._nlp_engine
@@ -284,11 +282,7 @@ class TagAnalyzer:
         sorted_recs = sorted(recognizers, key=lambda r: r.supported_language)
         for lang, group in groupby(sorted_recs, key=lambda r: r.supported_language):
             lang_recognizers = list(group)
-            effective_nlp = (
-                self._nlp_engine
-                if self._spacy_model is not None
-                else load_nlp_engine_for_language(ClassificationLanguage(lang))
-            )
+            effective_nlp = load_nlp_engine_for_language(ClassificationLanguage(lang))
             effective_lang = effective_nlp.get_supported_languages()[0]
 
             analyzer = self.build_analyzer_with(

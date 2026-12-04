@@ -548,80 +548,53 @@ def test_french_workflow_with_spacy_model_override_runs_configured_model(pii_cla
     download.assert_not_called()
 
 
-def test_any_language_with_spacy_model_override_reuses_single_engine_and_memo(pii_classification, column, monkeypatch):
-    samples = ["Tarin Vosson", "Serel Merrow"]
-    custom_model = spacy.blank("en")
-    ruler = custom_model.add_pipe("entity_ruler")
-    ruler.add_patterns([{"label": "PERSON", "pattern": sample} for sample in samples])
-    _register_fake_spacy_model(monkeypatch, "en_core_web_trf", custom_model)
-    download = MagicMock(side_effect=AssertionError("Configured models must be loaded locally"))
+def test_any_language_rejects_spacy_model_override_across_loader_scoring_and_analyzer(
+    pii_classification, column, monkeypatch
+):
+    download = MagicMock(side_effect=AssertionError("must not download"))
     monkeypatch.setattr(presidio_utils, "download", download)
     monkeypatch.setattr(spacy.cli, "download", download)
     presidio_utils.load_nlp_engine.cache_clear()
 
-    def _spacy_person_tag(tag_name: str, recognizer_language: ClassificationLanguage):
-        return TagFactory.create(
-            tag_name=tag_name,
-            tag_classification=pii_classification,
-            autoClassificationEnabled=True,
-            recognizers=[
-                RecognizerFactory.create(
-                    name="SpacyRecognizer",
-                    recognizerConfig=PredefinedRecognizerFactory.create(
-                        name=Name.SpacyRecognizer,
-                        supportedLanguage=recognizer_language,
-                    ),
-                    target=recognizer.Target.content,
-                )
-            ],
-        )
+    with pytest.raises(ValueError, match=r"spacyModel.*any"):
+        presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.any, model_name="en_core_web_trf")
 
-    tags = [
-        _spacy_person_tag("FrPerson", ClassificationLanguage.fr),
-        _spacy_person_tag("EnPerson", ClassificationLanguage.en),
-        _spacy_person_tag("AnyPerson", ClassificationLanguage.any),
-    ]
-
-    try:
-        nlp_engine = presidio_utils.load_nlp_engine_for_language(
-            ClassificationLanguage.any, model_name="en_core_web_trf"
-        )
-        process_calls = 0
-        original_process = nlp_engine.process_text
-
-        def counting_process(text: str, language: str):
-            nonlocal process_calls
-            process_calls += 1
-            return original_process(text, language)
-
-        monkeypatch.setattr(nlp_engine, "process_text", counting_process)
-        # Fail if TagAnalyzer tries to load separate per-language models while spacy_model is configured.
-        monkeypatch.setattr(
-            "metadata.pii.tag_analyzer.load_nlp_engine_for_language",
-            MagicMock(side_effect=AssertionError("must reuse workflow override engine")),
-        )
-
-        scored = ScoreTagsForColumnService(
-            nlp_engine=nlp_engine,
+    with pytest.raises(ValueError, match=r"spacyModel.*any"):
+        ScoreTagsForColumnService(
+            nlp_engine=_make_presidio_nlp_mock_for("en"),
             language=ClassificationLanguage.any,
             spacy_model="en_core_web_trf",
-        )(column, samples, tags)
-    finally:
-        presidio_utils.load_nlp_engine.cache_clear()
+        )
 
-    assert {result.tag.name.root for result in scored} == {"FrPerson", "EnPerson", "AnyPerson"}
-    assert process_calls == len(samples)
+    tag = TagFactory.create(
+        tag_name="UserEmail",
+        tag_classification=pii_classification,
+        autoClassificationEnabled=True,
+        recognizers=[
+            RecognizerFactory.create(
+                name="EnColumnRegex",
+                recognizerConfig=PatternRecognizerFactory.create(
+                    patterns=[PatternFactory.create(name="en_col", regex=r"user_email", score=0.8)],
+                    context=[],
+                    supportedLanguage=ClassificationLanguage.en,
+                ),
+                target=recognizer.Target.column_name,
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match=r"spacyModel.*any"):
+        TagAnalyzer(
+            tag=tag,
+            column=column,
+            nlp_engine=_make_presidio_nlp_mock_for("en"),
+            language=ClassificationLanguage.any,
+            spacy_model="en_core_web_trf",
+        )
+
     download.assert_not_called()
 
 
-def test_any_language_with_spacy_model_override_preserves_per_language_regex_scoring(
-    pii_classification, column, monkeypatch
-):
-    custom_model = spacy.blank("en")
-    custom_model.add_pipe("entity_ruler")
-    _register_fake_spacy_model(monkeypatch, "en_core_web_trf", custom_model)
-    presidio_utils.load_nlp_engine.cache_clear()
-
+def test_any_language_allows_blank_spacy_model_and_uses_per_language_defaults(pii_classification, monkeypatch):
     tag = TagFactory.create(
         tag_name="UserEmail",
         tag_classification=pii_classification,
@@ -652,37 +625,23 @@ def test_any_language_with_spacy_model_override_preserves_per_language_regex_sco
         dataType=DataType.STRING,
         fullyQualifiedName="svc.db.schema.tbl.user_email",
     )
+    loaded_languages: list[ClassificationLanguage] = []
 
-    try:
-        override_engine = presidio_utils.load_nlp_engine_for_language(
-            ClassificationLanguage.any, model_name="en_core_web_trf"
-        )
-        process_calls = 0
-        original_process = override_engine.process_text
+    def fake_load_for_lang(lang: ClassificationLanguage, model_name: str | None = None):
+        loaded_languages.append(lang)
+        return _make_presidio_nlp_mock_for(lang.value)
 
-        def counting_process(text: str, language: str):
-            nonlocal process_calls
-            process_calls += 1
-            return original_process(text, language)
+    monkeypatch.setattr("metadata.pii.tag_analyzer.load_nlp_engine_for_language", fake_load_for_lang)
 
-        monkeypatch.setattr(override_engine, "process_text", counting_process)
-        monkeypatch.setattr(
-            "metadata.pii.tag_analyzer.load_nlp_engine_for_language",
-            MagicMock(side_effect=AssertionError("must reuse workflow override engine")),
-        )
+    scored = ScoreTagsForColumnService(
+        nlp_engine=_make_presidio_nlp_mock_for("en"),
+        language=ClassificationLanguage.any,
+        spacy_model="   ",
+    )(email_column, [], [tag])
 
-        override_scored = ScoreTagsForColumnService(
-            nlp_engine=override_engine,
-            language=ClassificationLanguage.any,
-            spacy_model="en_core_web_trf",
-        )(email_column, [], [tag])
-    finally:
-        presidio_utils.load_nlp_engine.cache_clear()
-
-    assert len(override_scored) == 1
-    assert override_scored[0].score == pytest.approx(1.0)
-    assert override_scored[0].score >= 0.9
-    assert process_calls == 1
+    assert len(scored) == 1
+    assert scored[0].score == pytest.approx(1.0)
+    assert loaded_languages == [ClassificationLanguage.en, ClassificationLanguage.fr]
 
 
 def test_secondary_language_model_failure_propagates_after_healthy_language(

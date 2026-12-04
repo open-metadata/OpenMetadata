@@ -6867,6 +6867,8 @@
     "something-went-wrong": "Something went wrong",
     "sorted-by-field-order": "Sorted by {{field}} ({{order}})",
     "source-aligned-domain-type-description": "Domains closer to online services and transactional databases that include events, and transactional data.",
+    "spacy-model-disabled-for-any-language": "Select a specific classification language to choose a spaCy model. With Any, each language uses its default model.",
+    "spacy-model-disabled-will-clear-on-save": "Select a specific classification language to choose a spaCy model. With Any, each language uses its default model. Saving will clear the configured spaCy model override.",
     "sparql-empty-query-error": "Query body is empty. Type a SPARQL SELECT, ASK, CONSTRUCT, or DESCRIBE query before running.",
     "sparql-no-rows": "Query returned no rows.",
     "sparql-no-saved-queries": "No saved queries yet. Use Save query to add the current query to this list.",

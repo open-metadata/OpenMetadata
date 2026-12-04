@@ -89,6 +89,7 @@ import org.openmetadata.schema.security.ssl.VerifySSL;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
 import org.openmetadata.schema.tests.TestSuite;
+import org.openmetadata.schema.type.ClassificationLanguage;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.ProviderType;
@@ -299,6 +300,132 @@ public class IngestionPipelineResourceIT
                 getEntityByName(
                     request.getService().getFullyQualifiedName() + "." + request.getName()));
     assertEquals(404, notFound.getStatusCode());
+  }
+
+  @Test
+  void autoClassificationRejectsSpacyModelForAnyLanguageAndAllowsClearingOnPatch(TestNamespace ns)
+      throws Exception {
+    CreateIngestionPipeline anyWithModel =
+        createAutoClassificationRequest(
+            ns, ns.prefix("anySpacyCreate"), ClassificationLanguage.ANY, "en_core_web_trf");
+
+    HttpResponse<String> anyCreateResponse =
+        sendRawRequest(
+            "POST", IngestionPipelineResource.COLLECTION_PATH, anyWithModel, "application/json");
+
+    assertEquals(400, anyCreateResponse.statusCode());
+    assertTrue(anyCreateResponse.body().contains("sourceConfig.config.spacyModel"));
+    assertTrue(anyCreateResponse.body().contains("classificationLanguage"));
+    OpenMetadataException notFound =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                getEntityByName(
+                    anyWithModel.getService().getFullyQualifiedName()
+                        + "."
+                        + anyWithModel.getName()));
+    assertEquals(404, notFound.getStatusCode());
+
+    CreateIngestionPipeline anyWithoutModel =
+        createAutoClassificationRequest(
+            ns, ns.prefix("anyWithoutSpacy"), ClassificationLanguage.ANY, null);
+    IngestionPipeline anyCreated = createEntity(anyWithoutModel);
+    assertEquals(
+        "any", storedSourceConfigNode(anyCreated.getId()).get("classificationLanguage").asText());
+    assertFalse(storedSourceConfigNode(anyCreated.getId()).has("spacyModel"));
+
+    List<Map<String, Object>> addOnAnyPatch =
+        List.of(
+            Map.of(
+                "op",
+                "add",
+                "path",
+                "/sourceConfig/config/spacyModel",
+                "value",
+                "en_core_web_trf"));
+    HttpResponse<String> addOnAnyResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + anyCreated.getId(),
+            addOnAnyPatch,
+            "application/json-patch+json");
+
+    assertEquals(400, addOnAnyResponse.statusCode());
+    assertTrue(addOnAnyResponse.body().contains("classificationLanguage"));
+    assertFalse(storedSourceConfigNode(anyCreated.getId()).has("spacyModel"));
+
+    CreateIngestionPipeline frRequest =
+        createAutoClassificationRequest(
+            ns, ns.prefix("frToAnySpacy"), ClassificationLanguage.FR, "en_core_web_trf");
+    IngestionPipeline frCreated = createEntity(frRequest);
+    CreateIngestionPipeline invalidPutRequest =
+        createAutoClassificationRequest(
+            frRequest.getService(),
+            frRequest.getName(),
+            ClassificationLanguage.ANY,
+            "en_core_web_trf");
+
+    HttpResponse<String> invalidPutResponse =
+        sendRawRequest(
+            "PUT",
+            IngestionPipelineResource.COLLECTION_PATH,
+            invalidPutRequest,
+            "application/json");
+
+    assertEquals(400, invalidPutResponse.statusCode());
+    assertTrue(invalidPutResponse.body().contains("classificationLanguage"));
+    assertEquals(
+        "fr", storedSourceConfigNode(frCreated.getId()).get("classificationLanguage").asText());
+    assertEquals(
+        "en_core_web_trf", storedSourceConfigNode(frCreated.getId()).get("spacyModel").asText());
+
+    List<Map<String, Object>> switchToAnyWithoutClear =
+        List.of(
+            Map.of(
+                "op",
+                "replace",
+                "path",
+                "/sourceConfig/config/classificationLanguage",
+                "value",
+                "any"));
+    HttpResponse<String> patchWithoutClearResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + frCreated.getId(),
+            switchToAnyWithoutClear,
+            "application/json-patch+json");
+
+    assertEquals(400, patchWithoutClearResponse.statusCode());
+    assertTrue(patchWithoutClearResponse.body().contains("classificationLanguage"));
+    assertEquals(
+        "fr", storedSourceConfigNode(frCreated.getId()).get("classificationLanguage").asText());
+    assertEquals(
+        "en_core_web_trf", storedSourceConfigNode(frCreated.getId()).get("spacyModel").asText());
+
+    List<Map<String, Object>> switchToAnyAndRemove =
+        List.of(
+            Map.of(
+                "op",
+                "replace",
+                "path",
+                "/sourceConfig/config/classificationLanguage",
+                "value",
+                "any"),
+            Map.of("op", "remove", "path", "/sourceConfig/config/spacyModel"));
+    HttpResponse<String> patchAndClearResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + frCreated.getId(),
+            switchToAnyAndRemove,
+            "application/json-patch+json");
+
+    assertEquals(200, patchAndClearResponse.statusCode());
+    JsonNode patchedConfig = sourceConfigNodeFromBody(patchAndClearResponse.body());
+    assertEquals("any", patchedConfig.get("classificationLanguage").asText());
+    assertFalse(patchedConfig.has("spacyModel"));
+    assertEquals(
+        "any", storedSourceConfigNode(frCreated.getId()).get("classificationLanguage").asText());
+    assertFalse(storedSourceConfigNode(frCreated.getId()).has("spacyModel"));
   }
 
   @Test
@@ -3177,9 +3304,29 @@ public class IngestionPipelineResourceIT
 
   private CreateIngestionPipeline createAutoClassificationRequest(
       TestNamespace ns, String name, String spacyModel) {
+    return createAutoClassificationRequest(ns, name, null, spacyModel);
+  }
+
+  private CreateIngestionPipeline createAutoClassificationRequest(
+      TestNamespace ns,
+      String name,
+      ClassificationLanguage classificationLanguage,
+      String spacyModel) {
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    return createAutoClassificationRequest(
+        service.getEntityReference(), name, classificationLanguage, spacyModel);
+  }
+
+  private CreateIngestionPipeline createAutoClassificationRequest(
+      EntityReference serviceRef,
+      String name,
+      ClassificationLanguage classificationLanguage,
+      String spacyModel) {
     DatabaseServiceAutoClassificationPipeline config =
         new DatabaseServiceAutoClassificationPipeline();
+    if (classificationLanguage != null) {
+      config.withClassificationLanguage(classificationLanguage);
+    }
     if (spacyModel != null) {
       config.withSpacyModel(spacyModel);
     }
@@ -3187,7 +3334,7 @@ public class IngestionPipelineResourceIT
         .withName(name)
         .withDescription("Auto classification pipeline for spacyModel IT")
         .withPipelineType(PipelineType.AUTO_CLASSIFICATION)
-        .withService(service.getEntityReference())
+        .withService(serviceRef)
         .withSourceConfig(new SourceConfig().withConfig(config))
         .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
   }
