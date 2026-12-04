@@ -537,6 +537,40 @@ public class CsvImportFlexibleFilesIT {
   }
 
   @Test
+  void aPartialSchemaFileNamingAnotherSchemasColumnFailsTheRowRatherThanClearingIt(
+      TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = constrainedTable(ns, databaseService(ns));
+    DatabaseSchema target =
+        admin
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName(ns.shortPrefix("target"))
+                    .withDatabase(table.getDatabase().getFullyQualifiedName()));
+    String email = table.getFullyQualifiedName() + ".email";
+    // The target schema's export has no row for another schema's column, yet the importer finds it.
+    String upload =
+        "name,entityType,fullyQualifiedName,description\nemail,column," + email + ",Changed\n";
+
+    CsvImportResult result = importCsv(admin.databaseSchemas(), target, upload, true);
+
+    assertEquals(ApiStatus.FAILURE, result.getStatus(), result.getImportResultsCsv());
+    assertTrue(
+        result.getImportResultsCsv().contains("would clear the columns the file lacks"),
+        result.getImportResultsCsv());
+    Column kept =
+        column(admin.tables().getByName(table.getFullyQualifiedName(), "columns,tags"), "email");
+    assertTrue(
+        kept.getTags().stream()
+            .map(TagLabel::getTagFQN)
+            .anyMatch(SharedEntities.get().PERSONAL_DATA_TAG_LABEL.getTagFQN()::equals),
+        "the column keeps its tag");
+    assertEquals(255, kept.getDataLength());
+    assertEquals(null, kept.getDescription(), "the row changed nothing");
+  }
+
+  @Test
   void glossaryImportMatchesTermsByNameFromASpreadsheetFile(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Glossary glossary =

@@ -124,21 +124,32 @@ public final class CsvAsyncJobManager {
       boolean recursive,
       String csv,
       String versioningEntityType) {
+    CsvAsyncJob job;
     if (operation == CsvAsyncJob.Operation.IMPORT) {
       // Without the caller's export check, the import reads no export.
-      return createImportJob(
-          entityType, targetFqn, createdBy, dryRun, recursive, csv, versioningEntityType, false);
+      job =
+          createImportJob(
+              entityType,
+              targetFqn,
+              createdBy,
+              dryRun,
+              recursive,
+              csv,
+              versioningEntityType,
+              false);
+    } else {
+      CsvAsyncJobArgs args =
+          new CsvAsyncJobArgs()
+              .setOperation(operation)
+              .setEntityType(entityType)
+              .setTargetFqn(targetFqn)
+              .setDryRun(dryRun)
+              .setRecursive(recursive)
+              .setImpersonatedBy(ImpersonationContext.getImpersonatedBy())
+              .setVersioningEntityType(versioningEntityType);
+      job = insertJob(args, createdBy, jobTypeOf(operation), EXPORT_QUEUED_MESSAGE);
     }
-    CsvAsyncJobArgs args =
-        new CsvAsyncJobArgs()
-            .setOperation(operation)
-            .setEntityType(entityType)
-            .setTargetFqn(targetFqn)
-            .setDryRun(dryRun)
-            .setRecursive(recursive)
-            .setImpersonatedBy(ImpersonationContext.getImpersonatedBy())
-            .setVersioningEntityType(versioningEntityType);
-    return insertJob(args, createdBy, jobTypeOf(operation), EXPORT_QUEUED_MESSAGE);
+    return job;
   }
 
   /**

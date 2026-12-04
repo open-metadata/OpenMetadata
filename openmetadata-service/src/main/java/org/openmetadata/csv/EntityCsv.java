@@ -2710,6 +2710,14 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     // Everything that can reject the row is resolved before the column, which may belong to a
     // table other rows are still editing, is changed.
     Column stored = columnExists ? column : null;
+    // A table outside the target's export (another schema's, or one the importer cannot view) can
+    // still hold the column, which the row's blank cells would clear.
+    List<String> blanked = stored == null ? List.of() : blankedColumns(csvRecord);
+    if (!blanked.isEmpty()) {
+      deferredFailure(
+          csvRecord, blankedUpdateDetails("column", stored.getFullyQualifiedName(), blanked));
+      return;
+    }
     ColumnDataType dataType = columnDataType(csvRecord, csvRecord.get(15), stored);
     ColumnDataType arrayDataType =
         dataType == ColumnDataType.ARRAY
@@ -3011,22 +3019,30 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
    */
   protected boolean rejectBlankedUpdate(
       CSVPrinter printer, CSVRecord csvRecord, EntityInterface<?> existing) throws IOException {
-    List<String> blanked =
-        existing == null || importCallback == null
-            ? List.of()
-            : importCallback.blankedColumns(csvRecord.getRecordNumber());
+    List<String> blanked = existing == null ? List.of() : blankedColumns(csvRecord);
     if (!blanked.isEmpty()) {
       EntityReference found = existing.getEntityReference();
       importFailure(
           printer,
-          String.format(
-              "No row of the current export has this row's key, yet it names the existing %s %s."
-                  + " Importing it would clear the columns the file lacks (%s); add them to the"
-                  + " file to change it.",
-              found.getType(), found.getFullyQualifiedName(), String.join(", ", blanked)),
+          blankedUpdateDetails(found.getType(), found.getFullyQualifiedName(), blanked),
           csvRecord);
     }
     return !blanked.isEmpty();
+  }
+
+  /** The columns the planner left blank on this row; see {@link #rejectBlankedUpdate}. */
+  protected List<String> blankedColumns(CSVRecord csvRecord) {
+    return importCallback == null
+        ? List.of()
+        : importCallback.blankedColumns(csvRecord.getRecordNumber());
+  }
+
+  protected static String blankedUpdateDetails(String type, String fqn, List<String> blanked) {
+    return String.format(
+        "No row of the current export has this row's key, yet it names the existing %s %s."
+            + " Importing it would clear the columns the file lacks (%s); add them to the file to"
+            + " change it.",
+        type, fqn, String.join(", ", blanked));
   }
 
   protected void importFailure(CSVPrinter printer, String failedReason, CSVRecord inputRecord)

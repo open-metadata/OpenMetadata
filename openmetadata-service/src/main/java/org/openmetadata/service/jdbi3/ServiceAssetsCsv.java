@@ -290,8 +290,13 @@ public final class ServiceAssetsCsv extends EntityCsv<EntityInterface<?>> {
     boolean nested = ServiceAssetJson.isNestedRowType(rowType);
     PendingAsset asset = nested ? assetContaining(assetType, fqn) : pendingAsset(assetType, fqn);
     ObjectNode target = target(asset, assetType, fqn, nested);
+    // An asset outside the export the import read (one the importer cannot view) is still found,
+    // and the row's blank cells would clear it.
+    List<String> blanked = blankedColumns(csvRecord);
     if (target == null) {
       importFailure(printer, entityNotFound(FQN + 1, rowType, fqn), csvRecord);
+    } else if (!blanked.isEmpty()) {
+      importFailure(printer, blankedUpdateDetails(rowType, fqn, blanked), csvRecord);
     } else {
       RowValues values = parseValues(printer, csvRecord, nested, asset.original());
       if (processRecord) {
