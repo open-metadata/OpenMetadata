@@ -16,7 +16,6 @@ import {
   Box,
   ButtonUtility,
 } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
 import { noop } from 'lodash';
 import { MouseEvent, useCallback, useMemo } from 'react';
 import {
@@ -43,8 +42,6 @@ const MAX_VISIBLE_AVATARS = 3;
 function FeedCardFooterNew({
   conversation,
   conversationId,
-  reply,
-  isReply = false,
   componentsVisibility,
   onReplyPress,
   showReplyCount = false,
@@ -69,20 +66,18 @@ function FeedCardFooterNew({
 
   const onReactionUpdate = useCallback(
     async (reaction: ReactionType, operation: ReactionOperation) => {
-      const target = reply ?? conversation;
-
-      if (!target) {
+      if (!conversation) {
         return;
       }
       await updateReactions(
-        target,
+        conversation,
         conversationId,
-        !isReply,
+        true,
         reaction,
         operation
       );
     },
-    [updateReactions, reply, conversation, conversationId, isReply]
+    [updateReactions, conversation, conversationId]
   );
 
   const showReplies = useCallback(() => {
@@ -123,11 +118,11 @@ function FeedCardFooterNew({
   };
 
   return (
-    <Box align="start" className={classNames({ 'm-y-md': isReply })}>
+    <Box align="start">
       <Box className="tw:w-full" data-testid="feed-card-footer" direction="col">
         <div>
           <Box align="center" className="w-full rounded-8" gap={1}>
-            {postLength > 0 && !isReply && !showReplyCount && (
+            {postLength > 0 && !showReplyCount && (
               <AvatarStack
                 avatarSize={FEED_FOOTER_AVATAR_SIZE}
                 // The avatar fills its button while the icons sit inside padding, so the
@@ -153,7 +148,7 @@ function FeedCardFooterNew({
               />
             )}
 
-            {isReplyButtonShown(isReply, componentsVisibility) && (
+            {isReplyButtonShown(componentsVisibility) && (
               <FeedCardReplyButton
                 count={postLength}
                 pressProps={repliesPressProps}
@@ -161,7 +156,7 @@ function FeedCardFooterNew({
               />
             )}
             <Reactions
-              reactions={(reply ?? conversation)?.reactions ?? []}
+              reactions={conversation?.reactions ?? []}
               variant={ReactionsVariant.Pill}
               onReactionSelect={onReactionUpdate ?? noop}
             />

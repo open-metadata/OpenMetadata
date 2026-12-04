@@ -81,7 +81,6 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
   threadLink,
   onCancel,
   className,
-  showHeader = true,
   view,
 }) => {
   const { t } = useTranslation();
@@ -374,7 +373,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
   return (
     <Fragment>
       <div id="thread-panel-body">
-        {showHeader && isConversationType && (
+        {isConversationType && (
           <FeedPanelHeader
             hideCloseIcon
             onCancel={() => onCancel?.()}
