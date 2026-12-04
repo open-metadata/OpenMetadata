@@ -29,7 +29,7 @@ export const KeyboardK: FC<Props> = ({
     height={size}
     strokeLinecap="round"
     strokeLinejoin="round"
-    viewBox="0 0 20 20"
+    viewBox="0 -0.55 20 20"
     width={size}
     {...props}>
     <g filter="url(#keyboard-k_a)">
