@@ -1696,6 +1696,14 @@ class PowerbiSource(DashboardServiceSource):
             if isinstance(table_info_list, list):
                 return table_info_list
 
+            # DirectLake entity partitions expose the source table as a bare name, without its
+            # lakehouse, so the same schema.table can exist in several lakehouses
+            # (ADR:2026-12-03-powerbi-directlake-lineage-links-only-a-unique-source-table)
+            schema_name = table.source[0].schemaName
+            entity_name = source_expression.strip() if isinstance(source_expression, str) else ""
+            if schema_name and re.fullmatch(r"[\w-]+", entity_name):
+                return [{"schema": schema_name, "table": entity_name, "unique_match": True}]
+
             return None  # noqa: TRY300
         except Exception as exc:
             logger.debug(f"Error to parse table source: {exc}")
@@ -1771,7 +1779,13 @@ class PowerbiSource(DashboardServiceSource):
                     table_entity = self.metadata.search_in_any_service(
                         entity_type=Table,
                         fqn_search_string=fqn_search_string,
+                        fetch_multiple_entities=table_info.get("unique_match") is True,
                     )
+                    if isinstance(table_entity, list):
+                        if len(table_entity) > 1:
+                            logger.debug(f"Skipping lineage for {fqn_search_string}: {len(table_entity)} tables match")
+                            continue
+                        table_entity = table_entity[0]
                     if table_entity and datamodel_entity:
                         logger.debug(
                             "Creating lineage between db table=%s and datamodel=%s",

@@ -1525,6 +1525,59 @@ class PowerBIUnitTest(TestCase):
             self.assertIn("customers_clean", fqn_search_string)
             self.assertNotIn("powerbi_table_name", fqn_search_string)
 
+    def test_parse_table_info_from_directlake_entity_source(self):
+        cases = [
+            ("dim_customer", "silver", [{"schema": "silver", "table": "dim_customer", "unique_match": True}]),
+            ("dim_customer", None, None),
+            ('ROW ( "_Ordre", 0 )', "silver", None),
+            ("let Source = Foo.Bar(1) in Source", "silver", None),
+            (
+                MOCK_DATAFLOW_CATALOG_ACCESS_BLOCK,
+                "silver",
+                [{"database": "dw_datawarehouse", "schema": "dbo", "table": "DimAccounts"}],
+            ),
+        ]
+        for expression, schema_name, expected in cases:
+            with self.subTest(expression=expression, schema_name=schema_name):
+                table = PowerBiTable(
+                    name="Customer",
+                    source=[PowerBITableSource(expression=expression, schemaName=schema_name)],
+                )
+                result = self.powerbi._parse_table_info_from_source_exp(table, MOCK_DASHBOARD_DATA_MODEL)
+                assert result == expected
+
+    def test_directlake_renamed_table_lineage_searches_source_table(self):
+        table = PowerBiTable.model_validate(
+            {
+                "name": "Customer",
+                "storageMode": "DirectLake",
+                "columns": [{"name": "CustomerName", "dataType": "String", "isHidden": False, "columnType": "Data"}],
+                "measures": [],
+                "source": [{"expression": "dim_customer", "schemaName": "silver"}],
+            }
+        )
+
+        source_table = MagicMock()
+        cases = [([source_table], [source_table]), ([source_table, MagicMock()], [])]
+        for search_result, expected_sources in cases:
+            with (
+                self.subTest(matches=len(search_result)),
+                patch.object(self.powerbi.metadata, "search_in_any_service", return_value=search_result) as mock_search,
+                patch.object(self.powerbi, "_get_column_lineage", return_value=[]),
+                patch.object(self.powerbi, "_get_add_lineage_request") as mock_add_lineage,
+            ):
+                list(
+                    self.powerbi._get_table_and_datamodel_lineage(
+                        db_service_prefix=None,
+                        table=table,
+                        datamodel_entity=MOCK_DASHBOARD_DATA_MODEL,
+                    )
+                )
+
+                assert mock_search.call_args.kwargs["fqn_search_string"] == "*.*.silver.dim_customer"
+                assert mock_search.call_args.kwargs["fetch_multiple_entities"] is True
+                assert [c.kwargs["from_entity"] for c in mock_add_lineage.call_args_list] == expected_sources
+
     @pytest.mark.order(25)
     def test_get_dataflow_column_info(self):
         """
