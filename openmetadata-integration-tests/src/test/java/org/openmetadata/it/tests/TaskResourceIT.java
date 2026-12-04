@@ -1497,7 +1497,17 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
                     .withEmail(aboutName + "@test.om.org")
                     .withDomains(domains.stream().map(Domain::getFullyQualifiedName).toList()));
     List<String> reviewersCreated =
-        Stream.of("d", "c", "b", "a").map(letter -> "orderrev" + letter + suffix).toList();
+        Stream.of("f", "e", "d", "c", "b", "a")
+            .map(letter -> "orderrev" + letter + suffix)
+            .toList();
+    List<String> reviewersInOrder =
+        List.of(
+            "orderreva" + suffix,
+            "orderrevb" + suffix,
+            "orderrevc" + suffix,
+            "orderrevd" + suffix,
+            "orderreve" + suffix,
+            "orderrevf" + suffix);
     for (String name : reviewersCreated) {
       SdkClients.adminClient()
           .users()
@@ -1546,7 +1556,6 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
         SdkClients.user1Client().tasks().listOwned(null, "open", filter, "reviewers,domains");
 
     List<String> domainsOfUser = domains.reversed().stream().map(Domain::getName).toList();
-    List<String> reviewersInOrder = reviewersCreated.reversed();
     for (ListResponse<Task> listed : List.of(assigned, created)) {
       assertEquals(domainsOfUser, namesOf(taskIn(listed, aboutUser).getDomains()));
       assertEquals(reviewersInOrder, namesOf(taskIn(listed, twoReviewers).getReviewers()));
@@ -1588,10 +1597,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
             .tasks()
             .listWithFilters(
                 Map.of("aboutEntity", inDomainZ.getFullyQualifiedName(), "fields", "reviewers"));
-    assertEquals(
-        List.of(
-            "orderreva" + suffix, "orderrevb" + suffix, "orderrevc" + suffix, "orderrevd" + suffix),
-        namesOf(taskIn(reviewersOnly, twoReviewers).getReviewers()));
+    assertEquals(reviewersInOrder, namesOf(taskIn(reviewersOnly, twoReviewers).getReviewers()));
   }
 
   private static List<String> namesOf(List<EntityReference> references) {

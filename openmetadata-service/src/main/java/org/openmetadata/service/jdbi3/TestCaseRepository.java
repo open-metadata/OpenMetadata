@@ -902,8 +902,8 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
   }
 
   /**
-   * A stored test that comes from a shape keeps what the shape freezes. Both the real import and
-   * its dry run call this, so the dry run reports the rows the real import refuses.
+   * A stored test that comes from a shape keeps what the shape freezes. The real import and its
+   * dry run run this same check, so the dry run reports a row that changes what the shape freezes.
    */
   private void requireGeneratedScope(TestCase test, TestCase stored) {
     if (stored != null && stored.getGeneratedBy() != null) {
@@ -919,8 +919,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
 
   /**
    * Runs the checks {@link #prepareInternal} runs for a test case, minus the basic test suite, so a
-   * CSV dry run reports the rows the real import would and creates nothing. It takes the stored
-   * test the row names, or null when the row creates one.
+   * CSV dry run creates nothing. The dry run and the real import run the same check of what a
+   * shape freezes, so the dry run reports a row that changes it. It takes the stored test the row
+   * names, or null when the row creates one.
    */
   void checkForImport(TestCase test, TestCase stored) {
     final boolean isUpdate = stored != null;
