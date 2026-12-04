@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -1319,7 +1320,7 @@ class SearchRepositoryBehaviorTest {
         ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
         .updateChildren(
-            eq(SearchClient.GLOBAL_SEARCH_ALIAS), any(Pair.class), updateCaptor.capture());
+            eq(SearchRepository.ACCESS_FIELD_COPIES), any(Pair.class), updateCaptor.capture());
     @SuppressWarnings("unchecked")
     List<TagLabel> propagated = (List<TagLabel>) updateCaptor.getValue().getRight().get("tagAdded");
     assertEquals(TagLabel.LabelType.DERIVED, propagated.getFirst().getLabelType());
@@ -1348,10 +1349,27 @@ class SearchRepositoryBehaviorTest {
         ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
         .updateChildren(
-            eq(SearchClient.GLOBAL_SEARCH_ALIAS), any(Pair.class), updateCaptor.capture());
+            eq(SearchRepository.ACCESS_FIELD_COPIES), any(Pair.class), updateCaptor.capture());
     @SuppressWarnings("unchecked")
     List<TagLabel> deleted = (List<TagLabel>) updateCaptor.getValue().getRight().get("tagDeleted");
     assertEquals(TagLabel.LabelType.DERIVED, deleted.getFirst().getLabelType());
+  }
+
+  @Test
+  void propagateGlossaryTagsSendsNothingWhenTheTermsTagsDidNotChange() {
+    ChangeDescription changeDescription =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue("[]")),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_DISPLAY_NAME)
+                    .withOldValue("Term")
+                    .withNewValue("Renamed term")),
+            List.of());
+
+    repository.propagateGlossaryTags(Entity.GLOSSARY_TERM, "Glossary.Term", changeDescription);
+
+    verify(searchClient, never()).updateChildren(anyString(), any(Pair.class), any(Pair.class));
   }
 
   @Test
@@ -1619,7 +1637,7 @@ class SearchRepositoryBehaviorTest {
 
     verify(searchClient)
         .updateChildren(
-            SearchClient.GLOBAL_SEARCH_ALIAS,
+            SearchRepository.ACCESS_FIELD_COPIES,
             new org.apache.commons.lang3.tuple.ImmutablePair<>("tags.tagFQN", "Glossary.Revenue"),
             new org.apache.commons.lang3.tuple.ImmutablePair<>(
                 SearchClient.REMOVE_TAGS_CHILDREN_SCRIPT, Map.of("fqn", "Glossary.Revenue")));
@@ -2639,7 +2657,7 @@ class SearchRepositoryBehaviorTest {
     ArgumentCaptor<Pair<String, Map<String, Object>>> update = ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
         .updateChildren(
-            eq(SearchClient.GLOBAL_SEARCH_ALIAS),
+            eq(SearchRepository.ACCESS_FIELD_COPIES),
             eq(
                 new org.apache.commons.lang3.tuple.ImmutablePair<>(
                     "tags.tagFQN", "BusinessGlossary.Income")),
