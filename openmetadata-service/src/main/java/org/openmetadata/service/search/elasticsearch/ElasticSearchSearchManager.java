@@ -738,9 +738,8 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
       Collection<String> pinnedAnchorIds,
       Collection<String> matchingAnchorIds) {
     if (shouldApplyRbacConditions(subjectContext, rbacConditionEvaluator)) {
-      OMQueryBuilder rbacQueryBuilder = rbacConditionEvaluator.evaluateConditions(subjectContext);
-      if (rbacQueryBuilder != null) {
-        Query rbacQuery = ((ElasticQueryBuilder) rbacQueryBuilder).buildV2();
+      Query rbacQuery = ElasticRbacQueries.cachedRbacQuery(subjectContext, rbacConditionEvaluator);
+      if (rbacQuery != null) {
         Query existingQuery = requestBuilder.query();
         if (existingQuery != null) {
           Query combinedQuery =
@@ -1130,12 +1129,9 @@ public class ElasticSearchSearchManager implements SearchManagementClient {
 
       // Apply RBAC constraints
       if (SearchUtils.shouldApplyRbacConditions(subjectContext, rbacConditionEvaluator)) {
-        OMQueryBuilder rbacQueryBuilder = rbacConditionEvaluator.evaluateConditions(subjectContext);
-        if (rbacQueryBuilder != null) {
-          Query rbacQuery =
-              ((org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilder)
-                      rbacQueryBuilder)
-                  .buildV2();
+        Query rbacQuery =
+            ElasticRbacQueries.cachedRbacQuery(subjectContext, rbacConditionEvaluator);
+        if (rbacQuery != null) {
           Query existingQuery = requestBuilder.query();
           if (existingQuery != null) {
             Query combinedQuery =

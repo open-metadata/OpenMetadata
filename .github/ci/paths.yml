@@ -20,6 +20,7 @@ java-unit:
   - '.github/actions/java-backend-report/**'
   - '.github/actions/hydrate-maven-cache/**'
   - '.github/scripts/summarize_surefire.py'
+  - 'specs/tla/**'
   - 'openmetadata-service/**'
   - 'openmetadata-spec/**'
   - 'openmetadata-shaded-deps/**'
