@@ -67,6 +67,26 @@ const recordImpact: BrowserCommand<[used: string[]]> = (ctx, used) => {
   );
 };
 
+/**
+ * Console output that is library noise in tests, not a signal about them.
+ * Counts are from one CI shard.
+ */
+const CONSOLE_NOISE = [
+  // React Aria accessibility hints (~35,800): labels and headings the
+  // components get from context the tests do not render.
+  /If you do not provide a visible label, you must specify an aria-label/,
+  /If a Dialog does not contain a <Heading slot="title">/,
+  /A dialog must have a title for accessibility/,
+  /<Focusable> child must have an interactive ARIA role/,
+  /Draggable items in a Table must contain a <Button slot="drag">/,
+  // tiptap registers its core nodes once per editor instance (~700).
+  /\[tiptap warn\]: Duplicate extension names found/,
+  // Display text used as a translation key (~2,000).
+  /i18next: key not found/,
+  // The docs side panel resolves markdown URLs against the test runner.
+  /Error while fetching markdown file, using default baseURL/,
+];
+
 export default defineConfig(async (env) => {
   const base =
     typeof appViteConfig === 'function'
@@ -115,10 +135,10 @@ export default defineConfig(async (env) => {
         // that page's module graph; on a busy CI runner that alone has taken
         // >15 s. test:ui:coverage raises this to 45 s for istanbul's overhead.
         testTimeout: 30_000,
-        // Print a test's console output only when it fails. Passing tests log
-        // tens of thousands of library warnings per run (React Aria labels,
-        // tiptap, i18next), which buried the failures in the CI log.
-        silent: 'passed-only',
+        // Drop library warnings that say nothing about the test (tens of
+        // thousands of lines per CI shard); everything else, including a
+        // test's own logs and React's real warnings, still prints.
+        onConsoleLog: (log) => !CONSOLE_NOISE.some((noise) => noise.test(log)),
         // expect.poll / expect.element default to 1 s, which a page's write
         // round trip can exceed on a busy runner; a condition that never comes
         // true still fails, just not early.

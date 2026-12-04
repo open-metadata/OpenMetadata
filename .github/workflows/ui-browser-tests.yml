@@ -272,7 +272,7 @@ jobs:
             mapfile -t files < <(jq -r '.tests[]' selection.json)
           fi
           yarn test:ui:coverage --shard=${{ matrix.shard }}/${{ needs.select.outputs.shard-count }} \
-            --passWithNoTests --reporter=dot --reporter=blob "${files[@]}"
+            --passWithNoTests --reporter=default --reporter=blob "${files[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -338,7 +338,7 @@ jobs:
         working-directory: ${{ env.UI_DIR }}
         run: |
           npx vitest --config vitest.browser.config.ts --merge-reports --coverage \
-            --reporter=dot --reporter=junit \
+            --reporter=default --reporter=junit \
             --outputFile.junit=src/test/browser/junit.xml
       # Every run reports its failed tests with their errors; a pull request
       # also gets the coverage of the lines it changed (HEAD^1 is its base).
