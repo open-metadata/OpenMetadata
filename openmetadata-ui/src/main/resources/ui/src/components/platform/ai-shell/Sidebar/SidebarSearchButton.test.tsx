@@ -26,7 +26,7 @@ describe('SidebarSearchButton', () => {
       name: 'label.name-with-shortcut',
     });
 
-    expect(trigger.querySelectorAll('kbd svg')).toHaveLength(2);
+    expect(trigger.querySelector('kbd')).toHaveTextContent('ctrlK');
   });
 
   it('opens global search for everything when pressed', () => {

@@ -11,15 +11,16 @@
  *  limitations under the License.
  */
 import { Typography } from '@openmetadata/ui-core-components';
-import { KeyboardK, Search } from '@openmetadata/ui-core-components/icons';
+import { Search } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { Button as AriaButton } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import {
-  OpenSearchModIcon,
+  OPEN_SEARCH_KEYS,
   OPEN_SEARCH_SHORTCUT,
 } from '../GlobalSearch/GlobalSearch.constants';
 import { useGlobalSearchStore } from '../GlobalSearch/useGlobalSearchStore';
+import ShortcutKeys from '../ShortcutKeys/ShortcutKeys';
 
 // The prototype's search field: a button that only opens the global search.
 // Core Input is a text field (its border, radius and shortcut key differ), and
@@ -54,10 +55,10 @@ const SidebarSearchButton = () => {
         color="quaternary">
         {t('label.search')}
       </Typography>
-      <kbd className="tw:flex tw:h-4.5 tw:items-center tw:rounded-md tw:bg-tertiary tw:px-1 tw:text-fg-quaternary">
-        <OpenSearchModIcon size={12} />
-        <KeyboardK size={12} />
-      </kbd>
+      <ShortcutKeys
+        className="tw:h-4.5 tw:rounded-md tw:bg-tertiary tw:px-1"
+        keys={OPEN_SEARCH_KEYS}
+      />
     </AriaButton>
   );
 };
