@@ -22,6 +22,10 @@ roughly 200 characters of overlap. It returns up to five matches by default and 
 preferring earlier offsets in a tie and dropping overlap with higher-ranked results. Text reads
 default to 4,000 characters, allow up to 8,000 and clamp offsets beyond the end to EOF.
 
+Search folds compatibility variants and removes combining marks other than kana voicing marks. Runs
+of Han, kana (with the prolonged sound mark) and Hangul become overlapping code-point bigrams, so an
+unspaced query matches words that are not adjacent; a single-character run stays one term.
+
 ## Consequences
 
 Agents can quote passages and fetch surrounding text using the returned offsets. Search work is

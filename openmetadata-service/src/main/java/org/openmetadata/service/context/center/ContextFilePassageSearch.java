@@ -28,15 +28,28 @@ public final class ContextFilePassageSearch {
   private static final Pattern SENTENCE_END =
       Pattern.compile("[.!?。！？][\"'”’»)]{0,3}\\s", Pattern.UNICODE_CHARACTER_CLASS);
   private static final Pattern WHITESPACE = Pattern.compile("\\s", Pattern.UNICODE_CHARACTER_CLASS);
-  private static final Pattern ACCENTS = Pattern.compile("\\p{M}+");
-  private static final Pattern TERM = Pattern.compile("[\\p{L}\\p{N}]+");
+  // Kana voicing marks distinguish words.
+  private static final Pattern STRIPPED_MARKS = Pattern.compile("[\\p{M}&&[^\\x{3099}\\x{309A}]]+");
+  // The prolonged sound mark has script Common and belongs in kana runs.
+  private static final String CJK_RUN_CHARACTERS =
+      "\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHangul}\\x{30FC}";
+  private static final String CJK_GROUP = "cjk";
+  private static final Pattern TERM =
+      Pattern.compile(
+          "(?<"
+              + CJK_GROUP
+              + ">["
+              + CJK_RUN_CHARACTERS
+              + "]+)|[\\p{L}\\p{N}&&[^"
+              + CJK_RUN_CHARACTERS
+              + "]]+");
 
   private ContextFilePassageSearch() {}
 
   /** Ranks windows in extracted text. Offsets point into the original UTF-16 string. */
   public static List<ContextFilePassage> search(String text, String query, int limit) {
     final Set<String> queryTerms = new HashSet<>();
-    forEachTerm(query, queryTerms::add);
+    forEachTerm(foldForSearch(query == null ? "" : query), queryTerms::add);
     final List<ContextFilePassage> passages =
         nullOrEmpty(text) || queryTerms.isEmpty() || limit <= 0
             ? List.of()
@@ -62,7 +75,7 @@ public final class ContextFilePassageSearch {
     final Map<String, Integer> matches = new LinkedHashMap<>();
     final int wordCount =
         forEachTerm(
-            text.substring(start, end),
+            foldForSearch(text.substring(start, end)),
             term -> {
               if (queryTerms.contains(term)) {
                 matches.merge(term, 1, Integer::sum);
@@ -95,22 +108,39 @@ public final class ContextFilePassageSearch {
     return end;
   }
 
-  private static int forEachTerm(String text, Consumer<String> consumer) {
+  private static int forEachTerm(String folded, Consumer<String> consumer) {
     int count = 0;
-    if (!nullOrEmpty(text)) {
-      final String folded =
-          ACCENTS
-              .matcher(Normalizer.normalize(text, Normalizer.Form.NFD))
-              .replaceAll("")
-              .toLowerCase(Locale.ROOT);
-      final Matcher matcher = TERM.matcher(folded);
-      while (matcher.find()) {
-        if (folded.codePointCount(matcher.start(), matcher.end()) > 1) {
-          consumer.accept(matcher.group());
-          count++;
-        }
+    final Matcher matcher = TERM.matcher(folded);
+    while (matcher.find()) {
+      if (matcher.start(CJK_GROUP) >= 0) {
+        count += forEachCjkTerm(folded, matcher.start(), matcher.end(), consumer);
+      } else if (folded.codePointCount(matcher.start(), matcher.end()) > 1) {
+        consumer.accept(matcher.group());
+        count++;
       }
     }
+    return count;
+  }
+
+  private static String foldForSearch(String text) {
+    final String decomposed = Normalizer.normalize(text, Normalizer.Form.NFKD);
+    final String stripped = STRIPPED_MARKS.matcher(decomposed).replaceAll("");
+    // Recompose voiced kana and Hangul syllables before forming bigrams.
+    return Normalizer.normalize(stripped, Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
+  }
+
+  private static int forEachCjkTerm(String text, int start, int end, Consumer<String> consumer) {
+    int first = start;
+    int second = text.offsetByCodePoints(start, 1);
+    int count = 0;
+    // Overlapping pairs let queries match inside unspaced text.
+    do {
+      final int termEnd = second < end ? text.offsetByCodePoints(second, 1) : end;
+      consumer.accept(text.substring(first, termEnd));
+      count++;
+      first = second;
+      second = termEnd;
+    } while (second < end);
     return count;
   }
 
