@@ -466,32 +466,40 @@ class SsoOidcConfidentialLoginIT {
 
     User user = SdkClients.adminClient().users().getByName(mapped.subject());
     assertEquals(mapped.email(), user.getEmail());
+    assertNoAccountFor(mapped);
   }
 
   @Test
   @DisplayName("a login over the active-session cap revokes the least recently used session")
-  void sessionLimitEvictsTheOldestSsoSession(TestNamespace ns) throws Throwable {
+  void sessionLimitEvictsTheLeastRecentlyUsedSsoSession(TestNamespace ns) throws Throwable {
     signInAs(ns, "capped");
-    List<SsoBrowser> browsers = List.of(new SsoBrowser(), new SsoBrowser(), new SsoBrowser());
 
     securityConfig.withVariant(
         config -> {
           config.getAuthenticationConfiguration().withMaxActiveSessionsPerUser(2);
           return config;
         },
-        () -> {
-          browsers.forEach(browser -> idTokenFrom(login(browser)));
-          assertOnlyTheOldestSessionIsRevoked(browsers);
-        });
+        () ->
+            assertTheLeastRecentlyUsedSessionIsEvicted(
+                new SsoBrowser(), new SsoBrowser(), new SsoBrowser()));
   }
 
-  private static void assertOnlyTheOldestSessionIsRevoked(List<SsoBrowser> browsersInLoginOrder) {
-    String oldestSession =
-        browsersInLoginOrder.getFirst().cookies().value(SESSION_COOKIE).orElseThrow();
-    assertEquals(SessionStatus.REVOKED, StoredSessions.require(oldestSession).getStatus());
-    browsersInLoginOrder
-        .subList(1, browsersInLoginOrder.size())
-        .forEach(browser -> requireActiveSession(browser));
+  /**
+   * The first browser signs in first but is used again after the second signs in, so the session
+   * the third login evicts is the second one: least recently used, not oldest.
+   */
+  private static void assertTheLeastRecentlyUsedSessionIsEvicted(
+      SsoBrowser usedAgain, SsoBrowser idle, SsoBrowser latest) {
+    idTokenFrom(login(usedAgain));
+    idTokenFrom(login(idle));
+    String idleSession = idle.cookies().value(SESSION_COOKIE).orElseThrow();
+    assertEquals(200, usedAgain.get(SsoServer.url(SsoServer.REFRESH_PATH)).statusCode());
+
+    idTokenFrom(login(latest));
+
+    assertEquals(SessionStatus.REVOKED, StoredSessions.require(idleSession).getStatus());
+    requireActiveSession(usedAgain);
+    requireActiveSession(latest);
   }
 
   @Test

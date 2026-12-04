@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../constant/config';
-import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { expect, test } from '../../support/fixtures/base';
 import { redirectToHomePage } from '../../utils/common';
@@ -28,31 +27,27 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test(
-      'All 5 checks should be successful',
-      migratedTo.javaIT('SystemResourceIT#test_getSystemStatus'),
-      async ({ page }) => {
-        const healthResponse = page.waitForResponse('/api/v1/system/status');
-        await settingClick(page, GlobalSettingOptions.OM_HEALTH);
+    test('All 5 checks should be successful', async ({ page }) => {
+      const healthResponse = page.waitForResponse('/api/v1/system/status');
+      await settingClick(page, GlobalSettingOptions.OM_HEALTH);
 
-        await healthResponse;
+      await healthResponse;
 
-        await expect(
-          page.locator('[data-testid="database"] .success-status')
-        ).toHaveText('Success');
-        await expect(
-          page.locator('[data-testid="searchInstance"] .success-status')
-        ).toHaveText('Success');
-        await expect(
-          page.locator('[data-testid="pipelineServiceClient"] .success-status')
-        ).toHaveText('Success');
-        await expect(
-          page.locator('[data-testid="jwks"] .success-status')
-        ).toHaveText('Success');
-        await expect(
-          page.locator('[data-testid="migrations"] .success-status')
-        ).toHaveText('Success');
-      }
-    );
+      await expect(
+        page.locator('[data-testid="database"] .success-status')
+      ).toHaveText('Success');
+      await expect(
+        page.locator('[data-testid="searchInstance"] .success-status')
+      ).toHaveText('Success');
+      await expect(
+        page.locator('[data-testid="pipelineServiceClient"] .success-status')
+      ).toHaveText('Success');
+      await expect(
+        page.locator('[data-testid="jwks"] .success-status')
+      ).toHaveText('Success');
+      await expect(
+        page.locator('[data-testid="migrations"] .success-status')
+      ).toHaveText('Success');
+    });
   }
 );

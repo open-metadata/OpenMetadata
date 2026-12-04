@@ -74,7 +74,7 @@ test.describe('SSO Session Limit', { tag: SESSION_LIMIT_TAGS }, () => {
   test(
     'should evict the least-recently-used session once the cap is exceeded',
     migratedTo.javaIT(
-      'SsoOidcConfidentialLoginIT#sessionLimitEvictsTheOldestSsoSession'
+      'SsoOidcConfidentialLoginIT#sessionLimitEvictsTheLeastRecentlyUsedSsoSession'
     ),
     async ({ browser }) => {
       test.setTimeout(SSO_LOGIN_HOOK_TIMEOUT_MS * (MAX_ACTIVE_SESSIONS + 1));

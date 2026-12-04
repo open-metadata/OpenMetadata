@@ -358,6 +358,8 @@ describe('OktaAuthProvider', () => {
         </MemoryRouter>
       );
 
+      expect(capturedRestoreOriginalUri).toBeDefined();
+
       await capturedRestoreOriginalUri?.();
 
       expect(mockHandleSuccessfulLogin).toHaveBeenCalledWith(

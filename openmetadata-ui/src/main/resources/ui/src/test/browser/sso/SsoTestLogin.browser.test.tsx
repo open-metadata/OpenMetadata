@@ -176,14 +176,7 @@ describe('Settings › SSO › Test Login', suiteTimeout(180_000), () => {
       await expect
         .element(page.getByTestId('test-sso-configuration'))
         .not.toBeInTheDocument();
-      await expect
-        .element(
-          page.getByText(
-            'Saving a new SSO configuration will sign you out and redirect you to the login page.',
-            { exact: false }
-          )
-        )
-        .toBeVisible();
+      await expect.element(page.getByCSS('.sso-save-warning')).toBeVisible();
     }
   );
 
@@ -290,6 +283,7 @@ describe('Settings › SSO › Test Login', suiteTimeout(180_000), () => {
 
       await expect.element(details).toHaveTextContent('alice@example.com');
       await expect.element(details).toHaveTextContent('DataConsumer');
+      await expect.element(details).toHaveTextContent('Engineering');
 
       expect(testLogin.tokenValidations).toEqual([
         expect.objectContaining({ idToken: 'browser-test-id-token' }),
