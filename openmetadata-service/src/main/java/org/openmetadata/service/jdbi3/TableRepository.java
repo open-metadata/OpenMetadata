@@ -1569,7 +1569,7 @@ public class TableRepository extends EntityRepository<Table> {
     // where we have access to both original and updated entities to properly detect removed
     // columns.
     if (!update) {
-      validateTableConstraints(table, Collections.emptySet());
+      validateTableConstraints(table, Collections.emptySet(), Collections.emptyList());
     }
   }
 
@@ -2502,7 +2502,8 @@ public class TableRepository extends EntityRepository<Table> {
     return customMetrics;
   }
 
-  private void validateTableConstraints(Table table, Set<String> columnsBeingRemoved) {
+  private void validateTableConstraints(
+      Table table, Set<String> columnsBeingRemoved, List<TableConstraint> storedConstraints) {
     if (!nullOrEmpty(table.getTableConstraints())) {
       Set<TableConstraint> constraintSet = new HashSet<>();
       for (TableConstraint constraint : table.getTableConstraints()) {
@@ -2518,19 +2519,48 @@ public class TableRepository extends EntityRepository<Table> {
           }
           validateColumn(table, column);
         }
-        if (!nullOrEmpty(constraint.getReferredColumns())) {
-          for (String column : constraint.getReferredColumns()) {
-            String toParent = FullyQualifiedName.getParentFQN(column);
-            String columnName = getColumnName(column);
-            try {
-              Table toTable = findByName(toParent, ALL);
-              validateColumn(toTable, columnName);
-            } catch (EntityNotFoundException e) {
-              throw new EntitySpecViolationException("Table not found: " + toParent);
-            }
-          }
-        }
+        validateReferredColumns(table, constraint, storedConstraints);
       }
+    }
+  }
+
+  // A constraint the table already stores is not rejected when the column it refers to has since
+  // disappeared: that would block every later write to the table, a restore included. It is kept
+  // and logged. A new or changed constraint must still refer to an existing column.
+  private void validateReferredColumns(
+      Table table, TableConstraint constraint, List<TableConstraint> storedConstraints) {
+    boolean alreadyStored =
+        storedConstraints.stream()
+            .anyMatch(stored -> EntityUtil.tableConstraintMatch.test(stored, constraint));
+    for (String column : listOrEmpty(constraint.getReferredColumns())) {
+      try {
+        validateReferredColumn(column);
+      } catch (EntitySpecViolationException | IllegalArgumentException e) {
+        if (!alreadyStored) {
+          throw e;
+        }
+        LOG.warn(
+            "Keeping the stored {} constraint of table {} that refers to {}: {}",
+            constraint.getConstraintType(),
+            table.getFullyQualifiedName(),
+            column,
+            e.getMessage());
+      }
+    }
+  }
+
+  private void validateReferredColumn(String column) {
+    String toParent = FullyQualifiedName.getParentFQN(column);
+    Table toTable;
+    try {
+      toTable = findByName(toParent, ALL);
+    } catch (EntityNotFoundException e) {
+      throw new EntitySpecViolationException("Table not found: " + toParent);
+    }
+    try {
+      validateColumn(toTable, getColumnName(column));
+    } catch (IllegalArgumentException e) {
+      throw new IllegalArgumentException(e.getMessage() + " in table " + toParent, e);
     }
   }
 
@@ -2684,7 +2714,8 @@ public class TableRepository extends EntityRepository<Table> {
       }
 
       // Validate constraints, skipping validation for removed columns
-      validateTableConstraints(updatedTable, removedColumns);
+      validateTableConstraints(
+          updatedTable, removedColumns, listOrEmpty(origTable.getTableConstraints()));
       if (operation.isPatch()
           && !nullOrEmpty(updatedTable.getTableConstraints())
           && !nullOrEmpty(origTable.getTableConstraints())) {
