@@ -435,8 +435,10 @@ describe('Teams › team details permissions', suiteTimeout(150_000), () => {
       await expect.element(page.getByTestId(hidden)).not.toBeInTheDocument();
     }
 
-    // OrganizationPolicy lets anyone set the owner of an unowned team.
-    await expect.element(page.getByTestId('edit-owner')).toBeVisible();
+    // Only data assets can be claimed, so an unowned team offers no owner edit.
+    await expect
+      .element(page.getByTestId('edit-owner'))
+      .not.toBeInTheDocument();
     await expect.element(page.getByTestId('join-teams')).toBeVisible();
 
     await expect
@@ -508,7 +510,10 @@ describe('Teams › team details permissions', suiteTimeout(150_000), () => {
       childTeam('pw_not_owned', TeamType.BusinessUnit, undefined, 22)
     );
 
-    await expect.element(page.getByTestId('edit-owner')).toBeVisible();
+    // Only data assets can be claimed, so an unowned team offers no owner edit.
+    await expect
+      .element(page.getByTestId('edit-owner'))
+      .not.toBeInTheDocument();
     await expect
       .element(page.getByTestId('add-placeholder-button'))
       .toBeDisabled();
