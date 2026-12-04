@@ -12,13 +12,16 @@
  */
 
 /**
- * Adding a term under another term: from a row's + action on the glossary,
- * and from a term's own Terms tab. The form sends the parent, and the new
- * term is listed under it.
+ * Adding a term: under another term (from a row's + action and from a term's
+ * Terms tab), and with the optional fields filled in. The form sends what was
+ * entered, and the new term is listed.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { servePickers, USERS } from '../entity-matrix/entityMatrix';
+import { GLOSSARY_TERMS } from '../fixtures/glossary';
+import { PERSONAL_DATA_PERSONAL, PII_NONE } from '../fixtures/tags';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
@@ -120,5 +123,125 @@ describe('Adding a child glossary term', suiteTimeout(150_000), () => {
     );
 
     await expect.element(termLink('PW_Child')).toBeVisible();
+  });
+
+  test('synonyms entered in the form are sent with the term', async () => {
+    const requests = serve();
+    await renderApp(`/glossary/${GLOSSARY.fullyQualifiedName}`);
+    await openDrawer(
+      page.getByTestId('add-new-tag-button-header'),
+      'Add Glossary Term'
+    );
+    const form = page.getByTestId('add-glossary-term-form');
+    const synonyms = form.getByTestId('synonyms');
+    for (const synonym of ['PW_Syn_1', 'PW_Syn_2']) {
+      await userEvent.fill(synonyms.getByRole('combobox'), synonym);
+      await userEvent.keyboard('{Enter}');
+
+      await expect.element(synonyms).toHaveTextContent(synonym);
+    }
+    await fillAndSave();
+
+    expect(sent(requests, 'create')[0].body?.synonyms).toEqual([
+      'PW_Syn_1',
+      'PW_Syn_2',
+    ]);
+  });
+
+  test('references entered in the form are sent with the term', async () => {
+    const requests = serve();
+    await renderApp(`/glossary/${GLOSSARY.fullyQualifiedName}`);
+    await openDrawer(
+      page.getByTestId('add-new-tag-button-header'),
+      'Add Glossary Term'
+    );
+    const form = page.getByTestId('add-glossary-term-form');
+    const references = [
+      { name: 'PW_Ref_1', endpoint: 'https://example.com/ref-1' },
+      { name: 'PW_Ref_2', endpoint: 'https://example.com/ref-2' },
+    ];
+    for (const [i, reference] of references.entries()) {
+      await userEvent.click(form.getByTestId('add-reference'));
+      await userEvent.fill(form.getByCSS(`#name-${i}`), reference.name);
+      await userEvent.fill(form.getByCSS(`#url-${i}`), reference.endpoint);
+    }
+    await fillAndSave();
+
+    expect(sent(requests, 'create')[0].body?.references).toEqual(references);
+  });
+
+  test('related terms, tags and owners picked in the form are sent with the term', async () => {
+    servePickers();
+    const requests = serve();
+    await renderApp(`/glossary/${GLOSSARY.fullyQualifiedName}`);
+    await openDrawer(
+      page.getByTestId('add-new-tag-button-header'),
+      'Add Glossary Term'
+    );
+    const form = page.getByTestId('add-glossary-term-form');
+
+    await userEvent.click(form.getByTestId('tags-container'));
+    const menu = page.getByTestId('drop-down-menu');
+    await userEvent.fill(
+      menu.getByTestId('search-input'),
+      PERSONAL_DATA_PERSONAL.fullyQualifiedName ?? ''
+    );
+
+    // Each picker searches after a debounce and replaces its list: wait for
+    // the search to land (the other options leave) before picking.
+    await expect
+      .element(menu.getByTestId(PII_NONE.fullyQualifiedName ?? ''))
+      .not.toBeInTheDocument();
+
+    await userEvent.click(
+      menu.getByTestId(PERSONAL_DATA_PERSONAL.fullyQualifiedName ?? '')
+    );
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(menu).not.toBeInTheDocument();
+
+    const related = GLOSSARY_TERMS[0];
+    await userEvent.click(form.getByTestId('related-terms'));
+    await userEvent.fill(
+      page.getByPlaceholder('Search Glossary Terms'),
+      related.displayName ?? ''
+    );
+
+    await expect
+      .element(
+        page.getByTestId(`tree-node-${GLOSSARY_TERMS[1].fullyQualifiedName}`)
+      )
+      .not.toBeInTheDocument();
+
+    await userEvent.click(
+      page.getByTestId(`tree-node-${related.fullyQualifiedName}`)
+    );
+    await userEvent.keyboard('{Escape}');
+
+    const owner = USERS[0];
+    await userEvent.fill(
+      form.getByTestId('owners').getByRole('combobox'),
+      owner.displayName ?? ''
+    );
+
+    await expect
+      .element(page.getByRole('option', { name: USERS[1].displayName }))
+      .not.toBeInTheDocument();
+
+    await userEvent.click(
+      page.getByRole('option', { name: owner.displayName, exact: false })
+    );
+
+    await fillAndSave();
+
+    const body = sent(requests, 'create')[0].body;
+
+    expect(body?.tags?.map((t) => t.tagFQN)).toEqual([
+      PERSONAL_DATA_PERSONAL.fullyQualifiedName,
+    ]);
+    expect(body?.relatedTerms).toEqual([related.fullyQualifiedName]);
+    expect(body?.owners).toEqual([
+      expect.objectContaining({ id: owner.id, type: 'user' }),
+    ]);
   });
 });
