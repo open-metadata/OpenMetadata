@@ -339,13 +339,17 @@ jobs:
             --reporter=default --reporter=junit \
             --outputFile.junit=src/test/browser/junit.xml
       # The browser half of the daily UI coverage trend (ui-coverage-trend.yml).
-      # Only a full run measures the whole suite.
+      # Only a full run measures the whole suite. A failing run still uploads:
+      # reportOnFailure writes its coverage, and skipping it would leave the trend
+      # on an older run's figure. Kept 30 days, since a week with no UI change
+      # starts no full run.
       - uses: actions/upload-artifact@v7
-        if: needs.select.outputs.mode == 'all' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: always() && needs.select.outputs.mode == 'all' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         with:
           name: browser-coverage
           path: ${{ env.UI_DIR }}/src/test/browser/coverage/coverage-final.json
-          retention-days: 7
+          if-no-files-found: ignore
+          retention-days: 30
       - name: Write the report
         if: always() && needs.select.result == 'success' && github.event_name == 'pull_request'
         working-directory: ${{ env.UI_DIR }}

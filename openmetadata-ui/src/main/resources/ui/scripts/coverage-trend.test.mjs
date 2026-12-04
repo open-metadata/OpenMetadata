@@ -70,5 +70,9 @@ test('summary and Slack show the change against the previous figure', () => {
     /\| Browser \| 1 \/ 3 \| 33.33% \|/
   );
   assert.match(renderSlack(trend, previous), /Combined: 60% \(\+0 pp\)/);
+  assert.match(
+    renderSummary({ ...trend, browserSource: '2026-12-02 (run x)' }),
+    /Browser coverage from the full run of 2026-12-02 \(run x\)/
+  );
   assert.match(renderSlack(trend), /No figure from a week ago/);
 });

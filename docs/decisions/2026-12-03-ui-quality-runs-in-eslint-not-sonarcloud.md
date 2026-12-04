@@ -5,7 +5,9 @@
 - **Deciders:** chirag-madlani
 - **Guard:** `ui / lint` (ESLint with `eslint-suppressions.json`); `scripts/coverage-trend.test.mjs`
 - **Related:** #39558; open-metadata/openmetadata-collate#8350; #39535, #39536 (closed);
-  ADR:2026-11-10-pr-jobs-never-receive-credentials
+  ADR:2026-11-10-pr-jobs-never-receive-credentials;
+  ADR:2026-11-25-ui-sonar-coverage-is-jest-plus-the-browser-suite-from-one-nightly-run (superseded);
+  ADR:2026-11-26-ui-jest-runs-sharded-without-coverage-before-main (amended, v3)
 
 ## Context
 After PR Sonar scans were removed (ADR:2026-11-10-pr-jobs-never-receive-credentials), the UI
