@@ -25,6 +25,15 @@ import org.junit.jupiter.api.Test;
 class CsvImportPayloadLimitsTest {
 
   @Test
+  void aJobMessageIsCutToTheColumnItIsStoredIn() {
+    String message = "x".repeat(5000);
+
+    assertEquals(2048, CsvAsyncJobManager.fit(message, 2048).length());
+    assertTrue(CsvAsyncJobManager.fit(message, 2048).endsWith("\u2026"));
+    assertEquals("short", CsvAsyncJobManager.fit("short", 2048));
+  }
+
+  @Test
   void theColumnImportRefusesMoreThanTwentyMebibytes() {
     String oversized = "a".repeat(CsvAsyncJobManager.MAX_IMPORT_CSV_BYTES + 1);
 

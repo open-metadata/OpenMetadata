@@ -15,9 +15,11 @@ import {
   decodeCsvBytes,
   detectCsvDelimiter,
   duckDbColumnsOption,
+  exceedsCsvColumnLimit,
   findHeaderRow,
   getCsvUploadIssueText,
   getCsvUploadNoteText,
+  MAX_CSV_COLUMNS,
   normalizeCsvUpload,
   repairMojibake,
   toCsv,
@@ -281,6 +283,31 @@ describe('CsvUpload utils', () => {
     );
 
     expect(columns).toEqual([-1, 1, 2]);
+  });
+
+  it('stops counting a record past the widest any import reads', () => {
+    expect(
+      exceedsCsvColumnLimit(`name*\n${','.repeat(MAX_CSV_COLUMNS)}\n`, ',')
+    ).toBe(true);
+    expect(
+      exceedsCsvColumnLimit(`a,b\n"${','.repeat(MAX_CSV_COLUMNS)}",c\n`, ',')
+    ).toBe(false);
+  });
+
+  it('names a column whose header is blank but holds values', () => {
+    const upload = normalizeCsvUpload(
+      [
+        ['FQN', '', 'Description'],
+        ['erp_svc.db.s.t.A', 'lost edit', 'x'],
+      ],
+      EXPECTATIONS,
+      { delimiter: ',', encoding: 'utf-8' }
+    );
+
+    expect(upload.notes).toContainEqual({
+      kind: 'columns-ignored',
+      headers: ['column 2 (no header)'],
+    });
   });
 
   it('describes notes and issues through translation keys', () => {

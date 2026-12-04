@@ -266,6 +266,92 @@ class CsvImportPlannerTest {
   }
 
   @Test
+  void aRecordWiderThanAnyLayoutRefusesTheFileBeforeItIsRead() throws Exception {
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan =
+          plan(duckDb, "name*\n" + ",".repeat(DuckDbCsv.MAX_COLUMNS) + "\n", null, false);
+
+      assertTrue(plan.refusal().contains("more than 4096 values"), plan.refusal());
+      assertFalse(plan.isPlanned());
+    }
+  }
+
+  @Test
+  void aFileAnotherLayoutClaimsMoreOfIsRefused() throws Exception {
+    // A schema's recursive export carries every header of the schema's own layout, and more.
+    List<String> schemaHeaders = DATABASE_SERVICE_HEADERS.subList(0, 12);
+    String upload =
+        String.join(",", DATABASE_SERVICE_HEADERS) + "\nt,,,,,,,,,,,,table,svc.db.sch.t,,,,,,\n";
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      Path file = duckDb.newFile("upload");
+      duckDb.writeFile(file, upload);
+      CsvImportPlan plan =
+          CsvImportPlanner.plan(
+              duckDb,
+              new CsvImportPlanner.Request(
+                  file,
+                  schemaHeaders,
+                  null,
+                  false,
+                  new CsvImportPlanner.Importer(List.of("name")),
+                  Map.of("databaseSchema", schemaHeaders, "entity", DATABASE_SERVICE_HEADERS)));
+
+      assertTrue(plan.refusal().contains("entity CSV"), plan.refusal());
+    }
+  }
+
+  @Test
+  void aFileWithoutTheColumnThatIdentifiesItsRowsIsRefused() throws Exception {
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan = plan(duckDb, "name,description\nt,x\n", () -> CURRENT_EXPORT, true);
+
+      assertEquals(
+          "The file has no fullyQualifiedName column, which identifies each row.", plan.refusal());
+    }
+  }
+
+  @Test
+  void identicalExportRowsAreOneEntry() throws Exception {
+    // An export lists a user once for each team of the hierarchy the user is in.
+    String duplicated =
+        CURRENT_EXPORT.replace(
+            "C,'=SUM(A1),,,column,svc.db.sch.t.C,INT\r\n",
+            "C,'=SUM(A1),,,column,svc.db.sch.t.C,INT\r\nC,'=SUM(A1),,,column,svc.db.sch.t.C,INT\r\n");
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan =
+          plan(duckDb, "FQN,Description\nsvc.db.sch.t.C,changed\n", () -> duplicated, true);
+
+      assertEquals(0, plan.ambiguousRows());
+      assertTrue(plan.csvToImport().contains("changed"));
+    }
+  }
+
+  @Test
+  void valuesUnderABlankHeaderAreNamed() throws Exception {
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan =
+          plan(
+              duckDb,
+              "FQN,,Description,\nsvc.db.sch.t.C,lost edit,x,\n",
+              () -> CURRENT_EXPORT,
+              true);
+
+      assertEquals(List.of("column 2 (no header)"), plan.unclaimedHeaders());
+    }
+  }
+
+  @Test
+  void aRowBothAmbiguousAndTooWideFailsOnce() throws Exception {
+    String export = CURRENT_EXPORT + "C2,,,,column,svc.db.sch.t.C,BIGINT\r\n";
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan =
+          plan(duckDb, "FQN,Description\nsvc.db.sch.t.C,a,b\n", () -> export, true);
+
+      assertEquals(1, plan.failedRows());
+    }
+  }
+
+  @Test
   void theFullTwentyColumnServiceLayoutIsDiffed() throws Exception {
     List<String> headers = DATABASE_SERVICE_HEADERS;
     String export =

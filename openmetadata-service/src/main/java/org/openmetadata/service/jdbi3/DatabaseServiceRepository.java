@@ -323,7 +323,9 @@ public class DatabaseServiceRepository
       String entityFQN = csvRecord.size() > 13 ? csvRecord.get(13) : null;
       rowEntityType = entityType;
 
-      if (DATABASE.equals(entityType)) {
+      if (rejectNameOutsideFqn(printer, csvRecord, entityType, entityFQN)) {
+        LOG.debug("CSV row {} names two entities", csvRecord.getRecordNumber());
+      } else if (DATABASE.equals(entityType)) {
         createDatabaseEntity(printer, csvRecord, entityFQN);
       } else if (DATABASE_SCHEMA.equals(entityType)) {
         createSchemaEntity(printer, csvRecord, entityFQN);

@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
@@ -59,6 +60,7 @@ import org.openmetadata.schema.entity.services.DashboardService;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.PipelineService;
 import org.openmetadata.schema.entity.teams.Team;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.services.connections.dashboard.MetabaseConnection;
 import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.services.connections.pipeline.AirflowConnection;
@@ -68,6 +70,7 @@ import org.openmetadata.schema.type.ColumnConstraint;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.DashboardConnection;
 import org.openmetadata.schema.type.DataModelType;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.PipelineConnection;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TagLabel;
@@ -571,6 +574,182 @@ public class CsvImportFlexibleFilesIT {
   }
 
   @Test
+  void aSchemasRecursiveExportImportedWithoutRecursionIsRefused(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = constrainedTable(ns, databaseService(ns));
+    String schemaFqn = table.getDatabaseSchema().getFullyQualifiedName();
+    String export = admin.databaseSchemas().exportCsv(schemaFqn, true);
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            admin.databaseSchemas().importCsv(schemaFqn, export, false), CsvImportResult.class);
+
+    assertEquals(ApiStatus.ABORTED, result.getStatus(), result.getAbortReason());
+    assertThrows(
+        Exception.class,
+        () -> admin.tables().getByName(schemaFqn + ".email"),
+        "no table was made of a column row");
+  }
+
+  @Test
+  void aFileOfSeparatorsIsRefusedBeforeItIsRead(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = constrainedTable(ns, databaseService(ns));
+    String upload = "column.name*\n" + ",".repeat(5_000) + "\n";
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            admin.tables().importCsv(table.getFullyQualifiedName(), upload, true),
+            CsvImportResult.class);
+
+    assertEquals(ApiStatus.ABORTED, result.getStatus(), result.getAbortReason());
+    assertTrue(result.getAbortReason().contains("more than 4096 values"), result.getAbortReason());
+  }
+
+  @Test
+  void aHierarchyRowWhoseNameIsNotItsFqnFailsRatherThanMixingTwoTables(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DatabaseSchema schema = schema(ns, databaseService(ns));
+    Table first = describedTable(admin, schema, "first", "a");
+    Table second = describedTable(admin, schema, "second", "b");
+    // Matched on the first table's fullyQualifiedName, found by the second's name.
+    String upload =
+        "entityType,fullyQualifiedName,name,displayName\ntable,"
+            + first.getFullyQualifiedName()
+            + ","
+            + second.getName()
+            + ",Renamed\n";
+
+    CsvImportResult result = importCsv(admin.databaseSchemas(), schema, upload, true);
+
+    assertEquals(ApiStatus.FAILURE, result.getStatus(), result.getImportResultsCsv());
+    assertTrue(
+        result.getImportResultsCsv().contains("names two entities"), result.getImportResultsCsv());
+    Table kept = admin.tables().getByName(second.getFullyQualifiedName());
+    assertEquals("b", kept.getDescription());
+    assertEquals(null, kept.getDisplayName());
+  }
+
+  @Test
+  void aPartialFileLeavesAnInheritedOwnerInherited(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String ownerName = "csvowner" + ns.shortPrefix();
+    User owner =
+        admin
+            .users()
+            .create(new CreateUser().withName(ownerName).withEmail(ownerName + "@test.com"));
+    DatabaseService service = databaseService(ns);
+    Database database =
+        admin
+            .databases()
+            .create(
+                new CreateDatabase()
+                    .withName(ns.shortPrefix("db"))
+                    .withService(service.getFullyQualifiedName()));
+    DatabaseSchema schema =
+        admin
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName(ns.shortPrefix("schema"))
+                    .withDatabase(database.getFullyQualifiedName())
+                    .withOwners(List.of(owner.getEntityReference())));
+    Table table = describedTable(admin, schema, "orders", "before");
+    String upload =
+        "entityType,fullyQualifiedName,description\ntable,"
+            + table.getFullyQualifiedName()
+            + ",after\n";
+
+    CsvImportResult result = importCsv(admin.databaseSchemas(), schema, upload, true);
+
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+    Table reloaded = admin.tables().getByName(table.getFullyQualifiedName(), "owners");
+    assertEquals("after", reloaded.getDescription());
+    assertTrue(
+        reloaded.getOwners().stream().allMatch(o -> Boolean.TRUE.equals(o.getInherited())),
+        "the schema's owner is still inherited, not the table's own: " + reloaded.getOwners());
+  }
+
+  @Test
+  void anAdminTeamImportKeepsTheChildTeamsOfATeamItEdits(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Team top = team(admin, "csvtop" + ns.shortPrefix(), CreateTeam.TeamType.DEPARTMENT, null);
+    Team middle =
+        team(admin, "csvmid" + ns.shortPrefix(), CreateTeam.TeamType.DEPARTMENT, top.getId());
+    Team leaf =
+        team(admin, "csvleaf" + ns.shortPrefix(), CreateTeam.TeamType.GROUP, middle.getId());
+    String export = admin.teams().exportCsv(top.getName());
+    // Only the middle team's description changes; the leaf's row is skipped as unchanged.
+    String edited =
+        export
+            .lines()
+            .map(
+                line ->
+                    line.startsWith(middle.getName() + ",")
+                        ? withCell(line, 2, "Edited from the file")
+                        : line)
+            .collect(java.util.stream.Collectors.joining("\n"));
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            admin.teams().importCsv(top.getName(), edited, false), CsvImportResult.class);
+
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+    assertEquals(
+        "Edited from the file", admin.teams().getByName(middle.getName()).getDescription());
+    List<EntityReference> parents = admin.teams().getByName(leaf.getName(), "parents").getParents();
+    assertTrue(
+        parents.stream().anyMatch(p -> p.getId().equals(middle.getId())),
+        "the leaf team keeps its parent: " + parents);
+  }
+
+  @Test
+  void aUserInTwoTeamsRoundTripsAndKeepsATeamOutsideTheImport(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Team top = team(admin, "csvutop" + ns.shortPrefix(), CreateTeam.TeamType.DEPARTMENT, null);
+    Team first = team(admin, "csvua" + ns.shortPrefix(), CreateTeam.TeamType.GROUP, top.getId());
+    Team second = team(admin, "csvub" + ns.shortPrefix(), CreateTeam.TeamType.GROUP, top.getId());
+    Team outside = groupTeam(admin, "csvuout" + ns.shortPrefix());
+    String name = "csvtwoteams" + ns.shortPrefix();
+    admin
+        .users()
+        .create(
+            new CreateUser()
+                .withName(name)
+                .withEmail(name + "@test.com")
+                .withTeams(List.of(first.getId(), second.getId(), outside.getId())));
+    String export = userCsv(admin, HttpMethod.GET, "/v1/users/export?team=" + top.getName(), null);
+    assertEquals(1, export.lines().filter(line -> line.startsWith(name + ",")).count(), export);
+
+    CsvImportResult roundTrip =
+        JsonUtils.readValue(
+            userCsv(
+                admin,
+                HttpMethod.PUT,
+                "/v1/users/import?team=" + top.getName() + "&dryRun=false",
+                export),
+            CsvImportResult.class);
+    CsvImportResult partial =
+        JsonUtils.readValue(
+            userCsv(
+                admin,
+                HttpMethod.PUT,
+                "/v1/users/import?team=" + top.getName() + "&dryRun=false",
+                "name,description\n" + name + ",Described from the file\n"),
+            CsvImportResult.class);
+
+    assertEquals(ApiStatus.SUCCESS, roundTrip.getStatus(), roundTrip.getImportResultsCsv());
+    assertEquals(ApiStatus.SUCCESS, partial.getStatus(), partial.getImportResultsCsv());
+    User reloaded = admin.users().getByName(name, "teams");
+    assertEquals("Described from the file", reloaded.getDescription());
+    assertEquals(
+        java.util.Set.of(first.getId(), second.getId(), outside.getId()),
+        reloaded.getTeams().stream()
+            .map(EntityReference::getId)
+            .collect(java.util.stream.Collectors.toSet()));
+  }
+
+  @Test
   void glossaryImportMatchesTermsByNameFromASpreadsheetFile(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Glossary glossary =
@@ -656,6 +835,35 @@ public class CsvImportFlexibleFilesIT {
                 .withParent(parent)
                 .withDescription("revenue".equals(name) ? "Money in" : "A term")
                 .withSynonyms("revenue".equals(name) ? List.of("income") : null));
+  }
+
+  private static Table describedTable(
+      OpenMetadataClient admin, DatabaseSchema schema, String name, String description) {
+    return admin
+        .tables()
+        .create(
+            new CreateTable()
+                .withName(name)
+                .withDatabaseSchema(schema.getFullyQualifiedName())
+                .withDescription(description)
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.INT))));
+  }
+
+  private static Team team(
+      OpenMetadataClient admin, String name, CreateTeam.TeamType type, java.util.UUID parent) {
+    return admin
+        .teams()
+        .create(
+            new CreateTeam()
+                .withName(name)
+                .withTeamType(type)
+                .withParents(parent == null ? null : List.of(parent)));
+  }
+
+  private static String userCsv(
+      OpenMetadataClient admin, HttpMethod method, String path, String body) {
+    return admin.getHttpClient().executeForString(method, path, body);
   }
 
   private static Team groupTeam(OpenMetadataClient admin, String name) {

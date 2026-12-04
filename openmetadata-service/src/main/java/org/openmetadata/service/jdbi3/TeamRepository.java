@@ -790,7 +790,12 @@ public class TeamRepository extends EntityRepository<Team> {
     deleteFromMany(ids, Entity.TEAM, Relationship.HAS, Entity.ROLE);
     deleteFromMany(ids, Entity.TEAM, Relationship.HAS, Entity.PERSONA);
     deleteToMany(ids, Entity.TEAM, Relationship.PARENT_OF, Entity.TEAM);
-    deleteFromMany(ids, Entity.TEAM, Relationship.PARENT_OF, Entity.TEAM);
+    // A team's edges to its children are replaced only when it carries its children list. A CSV
+    // import has no children column and leaves the list null to mean "unchanged"; clearing those
+    // edges would orphan every child whose own row the import skips as unchanged.
+    List<UUID> childListIds =
+        entities.stream().filter(team -> team.getChildren() != null).map(Team::getId).toList();
+    deleteFromMany(childListIds, Entity.TEAM, Relationship.PARENT_OF, Entity.TEAM);
   }
 
   @Override

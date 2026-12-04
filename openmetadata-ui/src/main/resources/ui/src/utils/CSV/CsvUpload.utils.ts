@@ -389,6 +389,36 @@ export const widestCsvRecord = (text: string, delimiter: string): number => {
 };
 
 /** The read_csv options that give DuckDB the file's width rather than letting it sample one. */
+/** The most values a record may have, as on the server (DuckDbCsv.MAX_COLUMNS). */
+export const MAX_CSV_COLUMNS = 4096;
+
+/**
+ * Whether a record has more values than any import reads. It counts separators as it scans,
+ * holding no record, so a file of separators alone cannot exhaust the page's memory; such a file
+ * is sent as read, and the server refuses it with its reason.
+ */
+export const exceedsCsvColumnLimit = (
+  text: string,
+  delimiter: string
+): boolean => {
+  let quoted = false;
+  let values = 1;
+  let exceeds = false;
+  for (let index = 0; !exceeds && index < text.length; index++) {
+    const character = text[index];
+    if (character === '"') {
+      quoted = !quoted;
+    } else if (!quoted && character === delimiter) {
+      values++;
+      exceeds = values > MAX_CSV_COLUMNS;
+    } else if (!quoted && (character === '\n' || character === '\r')) {
+      values = 1;
+    }
+  }
+
+  return exceeds;
+};
+
 export const duckDbColumnsOption = (width: number): string => {
   if (width <= 0) {
     return '';
@@ -462,7 +492,8 @@ const rowIssues = (
 const headerNotes = (
   header: string[],
   columns: number[],
-  expectations: CsvUploadExpectations
+  expectations: CsvUploadExpectations,
+  body: { rows: string[][]; width: number }
 ): { renamedHeader: string[]; notes: CsvUploadNote[] } => {
   const renamedHeader = [...header];
   const renames: Array<{ from: string; to: string }> = [];
@@ -493,9 +524,22 @@ const headerNotes = (
     (name) => !requiredNames.has(normalizeHeaderName(name))
   );
   const claimed = new Set(columns);
-  const ignored = header.filter(
-    (name, index) => name.trim() !== '' && !claimed.has(index)
-  );
+  // A column whose header a spreadsheet lost still carries values the server cannot place.
+  const unnamedWithValues = header
+    .map((name, index) => ({ name, index }))
+    .filter(
+      ({ name, index }) =>
+        index < body.width &&
+        name.trim() === '' &&
+        body.rows.some((row) => (row[index] ?? '').trim() !== '')
+    )
+    .map(({ index }) => `column ${index + 1} (no header)`);
+  const ignored = [
+    ...header.filter(
+      (name, index) => name.trim() !== '' && !claimed.has(index)
+    ),
+    ...unnamedWithValues,
+  ];
   const notes: CsvUploadNote[] = [];
   if (renames.length) {
     notes.push({ kind: 'renamed-headers', renames });
@@ -572,13 +616,13 @@ export const normalizeCsvUpload = (
   }
   const header = rows[headerIndex] ?? [];
   const width = trimTrailingEmptyColumns(header);
+  const body = rows.slice(headerIndex + 1);
   const matched =
     index === ABSENT
       ? { renamedHeader: header, notes: [] }
-      : headerNotes(header, columns, expectations);
+      : headerNotes(header, columns, expectations, { rows: body, width });
   notes.push(...matched.notes);
 
-  const body = rows.slice(headerIndex + 1);
   const dataRows = body.filter((row) => !isBlankRow(row));
   if (body.length > dataRows.length) {
     notes.push({ kind: 'blank-rows', count: body.length - dataRows.length });

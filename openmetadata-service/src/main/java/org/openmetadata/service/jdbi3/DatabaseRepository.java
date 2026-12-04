@@ -773,7 +773,9 @@ public class DatabaseRepository extends EntityRepository<Database> {
           csvRecord.size() > 13 ? StringEscapeUtils.unescapeCsv(csvRecord.get(13)) : null;
       rowEntityType = entityType;
 
-      if (DATABASE_SCHEMA.equals(entityType)) {
+      if (rejectNameOutsideFqn(printer, csvRecord, entityType, entityFQN)) {
+        LOG.debug("CSV row {} names two entities", csvRecord.getRecordNumber());
+      } else if (DATABASE_SCHEMA.equals(entityType)) {
         createSchemaEntity(printer, csvRecord, entityFQN);
       } else if (TABLE.equals(entityType)) {
         createTableEntity(printer, csvRecord, entityFQN);

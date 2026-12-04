@@ -2702,9 +2702,6 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
           testCase.setFullyQualifiedName(testCaseFqn);
           testCase.setEntityFQN(parsedLink.getFullyQualifiedFieldValue());
           TestCase existing = repository.findByNameOrNull(testCaseFqn, Include.ALL);
-          if (rejectBlankedUpdate(printer, csvRecord, existing)) {
-            continue;
-          }
           boolean isUpdate = existing != null;
 
           // A row can name any table, so it is checked as the matching REST write, before anything
@@ -2714,6 +2711,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
                   isUpdate
                       ? TestCaseWriteAuthRequests.forUpdate(testCase)
                       : TestCaseWriteAuthRequests.forCreate(testCase));
+          if (rejectBlankedUpdate(printer, csvRecord, existing, testCase)) {
+            continue;
+          }
 
           if (testSuiteFqn != null && !testSuiteFqn.trim().isEmpty()) {
             TestSuite testSuite = resolveAccessibleTestSuite(printer, csvRecord, testSuiteFqn);

@@ -288,23 +288,42 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       throws IOException {
     int batchNumber = 0;
     int rowsInBatch = 0;
-    while (recordIndex < records.size()) {
-      checkpoint(callback);
-      processRecord(resultsPrinter, records);
-      rowsInBatch++;
-      if (batchBoundary.endsBatch(records, recordIndex, rowsInBatch)) {
+    try {
+      // The last row always ends a batch (CsvBatchBoundary), so every write is flushed in here.
+      while (recordIndex < records.size()) {
         checkpoint(callback);
-        flushBatch(resultsPrinter);
-        batchNumber++;
-        reportProgress(callback, records.size() - 1, batchNumber);
-        rowsInBatch = 0;
+        processRecord(resultsPrinter, records);
+        rowsInBatch++;
+        if (batchBoundary.endsBatch(records, recordIndex, rowsInBatch)) {
+          checkpoint(callback);
+          flushBatch(resultsPrinter);
+          batchNumber++;
+          reportProgress(callback, records.size() - 1, batchNumber);
+          rowsInBatch = 0;
+        }
       }
+    } catch (RuntimeException | IOException e) {
+      flushWrittenOnStop(e);
+      throw e;
     }
+  }
 
-    // Flush any remaining pending updates
-    flushPendingEntityOperations();
-    flushPendingTableUpdates(resultsPrinter);
-    flushPendingSearchIndexUpdates();
+  /**
+   * An import stopped mid-batch (cancelled, or the database lost) has already written the entities
+   * an early dependency flush wrote. Their search documents and change events are queued, and the
+   * queues hold only written entities, so they still go out.
+   */
+  private void flushWrittenOnStop(Exception stop) {
+    try {
+      flushPendingSearchIndexUpdates();
+    } catch (RuntimeException e) {
+      stop.addSuppressed(e);
+    }
+    try {
+      flushPendingChangeEvents();
+    } catch (RuntimeException e) {
+      stop.addSuppressed(e);
+    }
   }
 
   private void flushBatch(CSVPrinter resultsPrinter) throws IOException {
@@ -1293,12 +1312,12 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       repository.setFullyQualifiedName(entity);
       // In case of updating entity, prepareInternal as update=True
       T original = repository.findMatchForImport(entity);
-      if (rejectBlankedUpdate(resultsPrinter, csvRecord, original)) {
-        return;
-      }
       authorizeRow(original, entity);
       boolean isUpdate = original != null;
       authorizeRow(entityType, original, entity);
+      if (rejectBlankedUpdate(resultsPrinter, csvRecord, original, entity)) {
+        return;
+      }
 
       // Validate entity against platform rules (for BOTH dry run and actual import)
       if (isUpdate) {
@@ -1397,12 +1416,12 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       repository.setFullyQualifiedName(entity);
       // In case of updating entity, prepareInternal as update=True
       T original = (T) repository.findMatchForImport(entity);
-      if (rejectBlankedUpdate(resultsPrinter, csvRecord, original)) {
-        return;
-      }
       authorizeRow(original, (T) entity);
       boolean isUpdate = original != null;
       authorizeRow(type, original, entity);
+      if (rejectBlankedUpdate(resultsPrinter, csvRecord, original, entity)) {
+        return;
+      }
 
       // Validate entity against platform rules (for BOTH dry run and actual import)
       if (isUpdate) {
@@ -3011,20 +3030,54 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   }
 
   /**
+   * A hierarchy row names its entity twice: by fullyQualifiedName, on which the import matches it
+   * to the current export, and by name, with which the importer finds the entity. Fails a row
+   * whose two disagree, which would fill one entity's absent columns from another's export row. A
+   * column row is found by its fullyQualifiedName alone, and its name is its path in the table.
+   * Returns whether the row failed.
+   */
+  protected boolean rejectNameOutsideFqn(
+      CSVPrinter printer, CSVRecord csvRecord, String entityType, String fqn) throws IOException {
+    String name = csvRecord.get(0);
+    boolean mismatched = false;
+    if (!"column".equals(entityType) && !nullOrEmpty(fqn) && !nullOrEmpty(name)) {
+      String[] parts = FullyQualifiedName.split(fqn);
+      mismatched =
+          parts.length == 0
+              || !name.equals(FullyQualifiedName.unquoteName(parts[parts.length - 1]));
+    }
+    if (mismatched) {
+      importFailure(
+          printer,
+          invalidField(
+              1,
+              String.format(
+                  "%s is not the name its fullyQualifiedName %s ends with, so the row names two"
+                      + " entities",
+                  name, fqn)),
+          csvRecord);
+    }
+    return mismatched;
+  }
+
+  /**
    * Fails a row whose absent columns the import planner left blank, because the current export
    * holds no row with its key, when the importer found an existing entity for it anyway (a glossary
    * term moved to another parent, a user outside the importing team, a name differing in case):
-   * importing it would clear columns the file never had. Returns whether the row failed.
+   * importing it would clear columns the file never had. Returns whether the row failed. It runs
+   * after the row is authorized, and names the entity the row names, not the one found: the found
+   * one may be hidden from the importer.
    * ADR:2026-12-03-csv-import-runs-through-duckdb
    */
   protected boolean rejectBlankedUpdate(
-      CSVPrinter printer, CSVRecord csvRecord, EntityInterface<?> existing) throws IOException {
+      CSVPrinter printer, CSVRecord csvRecord, EntityInterface<?> existing, EntityInterface<?> row)
+      throws IOException {
     List<String> blanked = existing == null ? List.of() : blankedColumns(csvRecord);
     if (!blanked.isEmpty()) {
-      EntityReference found = existing.getEntityReference();
+      EntityReference named = row.getEntityReference();
       importFailure(
           printer,
-          blankedUpdateDetails(found.getType(), found.getFullyQualifiedName(), blanked),
+          blankedUpdateDetails(named.getType(), named.getFullyQualifiedName(), blanked),
           csvRecord);
     }
     return !blanked.isEmpty();
@@ -3039,9 +3092,9 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
 
   protected static String blankedUpdateDetails(String type, String fqn, List<String> blanked) {
     return String.format(
-        "No row of the current export has this row's key, yet it names the existing %s %s."
-            + " Importing it would clear the columns the file lacks (%s); add them to the file to"
-            + " change it.",
+        "No row of the current export has this row's key, yet the %s %s it names matches an"
+            + " existing one. Importing it would clear the columns the file lacks (%s); add them to"
+            + " the file to change it.",
         type, fqn, String.join(", ", blanked));
   }
 

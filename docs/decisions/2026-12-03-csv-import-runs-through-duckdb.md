@@ -26,18 +26,25 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
 1. **The upload is read by an embedded DuckDB** (`org.duckdb:duckdb_jdbc`, in memory, capped by
    `csvImportExport.duckdbMemoryLimit`/`duckdbThreads`, default 2 GB / 2 threads). The delimiter is
    chosen by `CsvDelimiter` (DuckDB's sniffer reads a narrow `FQN;Description` file as one column);
-   quotes are doubled, ragged rows padded, every value text.
+   quotes are doubled, ragged rows padded, every value text. A record of more than 4,096 values
+   (`DuckDbCsv.MAX_COLUMNS`) refuses the file before any SQL is built, counted as the bytes stream
+   so a file of separators cannot exhaust the heap; the browser stops reading such a file and sends
+   it as read, for the server to refuse.
 2. **The importer's own export is the header template.** Headers are matched by name
    (`CsvHeaderMatcher`: letters and digits only, a few aliases such as `FQN`, singular/plural), in
    any order, below a junk first row. An optional prefixed header may come without its prefix
    (`Description` for `column.description`); a required one must be named in full, so another
    layout's file (a schema export's `name` on a table page) is still rejected. A column whose header
-   matches none of the layout's is not imported, and an import job's message (and, before upload,
-   the page) names it. The export is used, not the documentation type, because an importer validates
-   the layout its export writes (a table import is "recursive" in the UI but takes the table
-   layout). With no export, the upload is only re-delimited, never re-mapped. The export is read
-   only for an importer who passes the export endpoint's own check (`authorizeCsv` with `VIEW_ALL`;
-   for users, access to the emails it carries,
+   matches none of the layout's is not imported, nor is one under a blank header, and an import
+   job's message (and, before upload, the page) names it. A file is refused, before anything is
+   written, when another documented layout (`CsvLayouts`) claims more of its columns than the
+   import's own does (a tie is the import's): a schema's recursive export on a schema imported
+   without recursion, or a metric file on a glossary, would otherwise write its rows as the wrong
+   kind. So is a file without the column that identifies its rows. The export is used, not the
+   documentation type, because an importer validates the layout its export writes (a table import is
+   "recursive" in the UI but takes the table layout). With no export, the upload is only
+   re-delimited, never re-mapped. The export is read only for an importer who passes the export
+   endpoint's own check (`authorizeCsv` with `VIEW_ALL`; for users, access to the emails it carries,
    ADR:2026-10-30-a-users-csv-export-needs-access-to-the-emails-it-carries): an import fills absent
    columns from it and echoes them in its result. Anyone else's upload is imported as written, as
    before: exact headers, nothing filled, no row skipped. An asynchronous import records that check
@@ -47,41 +54,50 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    recursive CSV, parent + name for glossary terms, entityFQN + name for test cases, name where it
    is unique. A qualifier may be left out of the file; the identifier may not. An importer that
    declares no key, or whose layout lacks one of its headers, is not compared at all: its rows go
-   through the pipeline as written. A row whose key the export holds more than once fails, naming
-   the key column that would choose between the entries ("add the parent column"): it is neither
-   merged with a guessed entry nor sent on with its absent columns empty. A column absent from the
-   file keeps the stored value; a present, empty cell still clears it. A row the export does not
-   hold gets the absent columns empty, so it may only create: when its importer finds an existing
-   entity for it anyway (a glossary term moved to another parent, a user outside the importing team,
-   a name differing only in case, a column of another schema's table, an asset the importer's export
-   left out), the row fails and names the columns the file lacks (`EntityCsv.rejectBlankedUpdate`).
-   A row equal to the stored one is skipped and reported as `Entity unchanged`; the pipeline sees
-   only changed and new rows, and the merged result keeps one row per uploaded row, in file order. A
-   row type that writes only part of its layout declares those headers
-   (`EntityRepository.getCsvUpdatableHeadersByRowType`): a column row of the database hierarchy,
-   whose owner, tier and domain cells an Explore export fills with its table's values, and a nested
-   service-asset row are compared on the cells they write. Rows are skipped only for an admin
-   importer: a skipped row is never authorized, and for anyone else "unchanged" against "refused"
-   would tell them which guesses match the catalog. Only a skipped row is reported unchanged; any
-   other row reports what the pipeline did with it. An import in which no more than one row changes
-   records no bulk-import version. A row with more values than the file's header has columns (a
-   separator inside an unquoted value) fails, rather than importing with its last value cut short,
-   in every file the planner reads; a file imported as uploaded (DuckDB unavailable) is still cut to
-   its header by a hierarchy importer, as before. A file whose header matches no layout goes to the
-   pipeline with such values kept, for its header check to fail. Both readers take the width from
-   the file's widest record, not from the rows DuckDB samples.
+   through the pipeline as written. Identical export rows are one entry (a user is listed once per
+   team). A row whose key the export holds more than once fails, naming the key column that would
+   choose between the entries ("add the parent column"): it is neither merged with a guessed entry
+   nor sent on with its absent columns empty. A column absent from the file keeps the stored value;
+   a present, empty cell still clears it. An export writes an entity's own owners, reviewers and
+   retention period, not those it inherits, which written back would become its own; and a user's
+   teams within the importing hierarchy, which an import keeps outside it. A hierarchy row whose
+   name is not the last part of its fullyQualifiedName fails: the import matches it on the one and
+   the importer finds it by the other. A row the export does not hold gets the absent columns empty,
+   so it may only create: when its importer finds an existing entity for it anyway (a glossary term
+   moved to another parent, a user outside the importing team, a name differing only in case, a
+   column of another schema's table, an asset the importer's export left out), the row fails and
+   names the columns the file lacks (`EntityCsv.rejectBlankedUpdate`), once the row is authorized
+   and naming what the row names, not the entity found. A row equal to the stored one is skipped and
+   reported as `Entity unchanged`; the pipeline sees only changed and new rows, and the merged
+   result keeps one row per uploaded row, in file order. A row type that writes only part of its
+   layout declares those headers (`EntityRepository.getCsvUpdatableHeadersByRowType`): a column row
+   of the database hierarchy, whose owner, tier and domain cells an Explore export fills with its
+   table's values, and a nested service-asset row are compared on the cells they write. Rows are
+   skipped only for an admin importer: a skipped row is never authorized, and for anyone else
+   "unchanged" against "refused" would tell them which guesses match the catalog. Only a skipped row
+   is reported unchanged; any other row reports what the pipeline did with it. An import in which no
+   more than one row changes records no bulk-import version. A row with more values than the file's
+   header has columns (a separator inside an unquoted value) fails, rather than importing with its
+   last value cut short, in every file the planner reads; a file imported as uploaded (DuckDB
+   unavailable) is still cut to its header by a hierarchy importer, as before. A file whose header
+   matches no layout goes to the pipeline with such values kept, for its header check to fail. Both
+   readers take the width from the file's widest record, not from the rows DuckDB samples.
 4. **A row that throws fails alone** (`EntityCsv.processRecord`); cancellation and a lost database
-   connection still stop the job. An importer that takes several rows in one call (the table import,
-   which writes its columns as one patch) checks each row before applying it and fails its own rows;
-   what still escapes such a call fails the import, since it cannot be pinned on a row. Every patch
-   an import writes (a table's columns, a service asset) records the change event a REST edit
-   records, unless it is held for approval. When the rows applied to a table together leave it
-   invalid, each of them fails. In a database or schema file, an existing column whose
-   `column.dataType` cell is empty keeps its type; a table file requires that cell, so such a row
-   fails alone, as does a row that adds a column from a table file without that header. An ARRAY
-   column's empty `column.arrayDataType` keeps its stored element type, and an ARRAY column a file
-   adds must name one. An existing column keeps its position: a row's place in a partial file says
-   nothing about it. A column the file adds goes after its siblings.
+   connection still stop the job, after the search documents and change events of what it wrote are
+   flushed. An importer that takes several rows in one call (the table import, which writes its
+   columns as one patch) checks each row before applying it and fails its own rows; what still
+   escapes such a call fails the import, since it cannot be pinned on a row. Every patch an import
+   writes (a table's columns, a service asset) records the change event a REST edit records, unless
+   it is held for approval; a service asset's dry run previews that patch. A batched update records
+   the owners, domains and tags it adds and removes, so search refreshes what children inherit even
+   when their own rows are skipped as unchanged. A team's edges to its child teams are kept: a team
+   file has no children column. When the rows applied to a table together leave it invalid, each of
+   them fails. In a database or schema file, an existing column whose `column.dataType` cell is
+   empty keeps its type; a table file requires that cell, so such a row fails alone, as does a row
+   that adds a column from a table file without that header. An ARRAY column's empty
+   `column.arrayDataType` keeps its stored element type, and an ARRAY column a file adds must name
+   one. An existing column keeps its position: a row's place in a partial file says nothing about
+   it. A column the file adds goes after its siblings.
 5. **Uploads and large import results live in `background_job_payload`**, gzip+base64 in 4 MB
    slices keyed by a payload id written before its job, so no statement nears MySQL's
    `max_allowed_packet` and any server can run the job. The size limit is

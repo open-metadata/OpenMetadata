@@ -16,6 +16,7 @@ package org.openmetadata.service.jdbi3;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmptyMutable;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.csv.CsvUtil.FIELD_SEPARATOR;
 import static org.openmetadata.csv.CsvUtil.addEntityReferences;
 import static org.openmetadata.csv.CsvUtil.addField;
 import static org.openmetadata.schema.type.Include.ALL;
@@ -44,6 +45,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -1622,8 +1624,10 @@ public class UserRepository extends EntityRepository<User> {
               .withTeams(getTeams(printer, csvRecord, csvRecord.get(0)))
               .withRoles(getEntityReferences(printer, csvRecord, 7, ROLE));
       User stored = processRecord ? storedUser(user) : null;
-      rejectBlankedUpdate(printer, csvRecord, stored);
       rejectUserTheImporterMayNotWrite(printer, csvRecord, user, stored);
+      if (processRecord) {
+        rejectBlankedUpdate(printer, csvRecord, stored, user);
+      }
       rejectPrivilegedFieldsFromNonAdmin(printer, csvRecord, user, stored);
       rejectClosedTeamChangeFromNonAdmin(printer, csvRecord, user, stored);
       rejectEmailOutsideSignInDomains(printer, csvRecord, user, stored);
@@ -1652,6 +1656,15 @@ public class UserRepository extends EntityRepository<User> {
         if (!SubjectContext.getSubjectContext(importedBy).isAdmin()) {
           user.setRoles(stored.getRoles());
         }
+        // The teams column names only teams in the importing hierarchy; a membership outside it
+        // is one the file cannot express, and it stays.
+        List<EntityReference> teams = new ArrayList<>(listOrEmpty(user.getTeams()));
+        listOrEmpty(stored.getTeams()).stream()
+            .filter(storedTeam -> !inImportingHierarchy(storedTeam))
+            .filter(
+                storedTeam -> teams.stream().noneMatch(t -> t.getId().equals(storedTeam.getId())))
+            .forEach(teams::add);
+        user.setTeams(teams);
         user.setPersonas(stored.getPersonas());
         user.setDefaultPersona(stored.getDefaultPersona());
         user.setDomains(stored.getDomains());
@@ -1783,7 +1796,14 @@ public class UserRepository extends EntityRepository<User> {
       addField(recordList, entity.getEmail());
       addField(recordList, entity.getTimezone());
       addField(recordList, entity.getIsAdmin());
-      addField(recordList, entity.getTeams().getFirst().getFullyQualifiedName());
+      // Every team of the user an import into this hierarchy can name: written back, the column
+      // replaces those memberships, and teams outside the hierarchy are kept on import.
+      addField(
+          recordList,
+          listOrEmpty(entity.getTeams()).stream()
+              .filter(this::inImportingHierarchy)
+              .map(EntityReference::getFullyQualifiedName)
+              .collect(Collectors.joining(FIELD_SEPARATOR)));
       addEntityReferences(recordList, entity.getRoles());
       addRecord(csvFile, recordList);
     }
@@ -1827,7 +1847,16 @@ public class UserRepository extends EntityRepository<User> {
               new ArrayList<>(),
               new HashSet<>(),
               fields);
-      return exportCsv(retainViewableForExport(users, importedBy));
+      // A user in several teams of the hierarchy is listed by each; the file has one row per user.
+      Map<UUID, User> distinct = new LinkedHashMap<>();
+      users.forEach(user -> distinct.putIfAbsent(user.getId(), user));
+      return exportCsv(retainViewableForExport(new ArrayList<>(distinct.values()), importedBy));
+    }
+
+    /** The importing team itself, or a team under it: one the teams column may name. */
+    private boolean inImportingHierarchy(EntityReference teamRef) {
+      return teamRef.getName().equals(team.getName())
+          || SubjectContext.isInTeam(team.getName(), teamRef);
     }
 
     private List<EntityReference> getTeams(CSVPrinter printer, CSVRecord csvRecord, String user)
@@ -1837,12 +1866,7 @@ public class UserRepository extends EntityRepository<User> {
       // Validate team being created is under the hierarchy of the team for which CSV is being
       // imported to
       for (EntityReference teamRef : listOrEmpty(teams)) {
-        if (teamRef.getName().equals(team.getName())) {
-          continue; // Team is same as the team to which CSV is being imported, then it is in the
-          // same hierarchy
-        }
-        // Else the parent should already exist
-        if (!SubjectContext.isInTeam(team.getName(), teamRef)) {
+        if (!inImportingHierarchy(teamRef)) {
           importFailure(
               printer, invalidTeam(6, team.getName(), user, teamRef.getName()), csvRecord);
           processRecord = false;

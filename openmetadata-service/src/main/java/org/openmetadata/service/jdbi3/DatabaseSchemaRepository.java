@@ -615,7 +615,9 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
     inheritOwners(entity, fields, parent);
     inheritDomains(entity, fields, parent);
     inheritTags(entity, fields, parent);
-    if (parent instanceof Database database) {
+    // As the single-entity path: only a caller that asks for retentionPeriod gets it inherited, so
+    // a CSV export writes the stored value and a re-import does not pin the parent's.
+    if (parent instanceof Database database && shouldResolveRetentionInheritance(fields)) {
       entity.withRetentionPeriod(
           entity.getRetentionPeriod() == null
               ? database.getRetentionPeriod()
@@ -1037,7 +1039,9 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
       String entityFQN = csvRecord.size() > 13 ? csvRecord.get(13) : null;
       rowEntityType = entityType;
 
-      if (TABLE.equals(entityType)) {
+      if (rejectNameOutsideFqn(printer, csvRecord, entityType, entityFQN)) {
+        LOG.debug("CSV row {} names two entities", csvRecord.getRecordNumber());
+      } else if (TABLE.equals(entityType)) {
         createTableEntity(printer, csvRecord, entityFQN);
       } else if (STORED_PROCEDURE.equals(entityType)) {
         createStoredProcedureEntity(printer, csvRecord, entityFQN);

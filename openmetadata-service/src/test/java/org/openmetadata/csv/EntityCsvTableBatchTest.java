@@ -123,6 +123,38 @@ class EntityCsvTableBatchTest {
     assertTrue(patchedTables.isEmpty());
   }
 
+  @Test
+  void aCancelledImportStillIndexesAndAnnouncesWhatItHadWritten() throws IOException {
+    Table orders = store("orders", 3);
+    WrittenThenCancelledCsv importer = new WrittenThenCancelledCsv(orders);
+    List<CSVRecord> records = importer.parse(csvEditing(orders));
+    CsvImportProgressCallback cancelOnSecondRow =
+        new CsvImportProgressCallback() {
+          private int checkpoints;
+
+          @Override
+          public void onProgress(int rowsProcessed, int totalRows, int batch, String message) {}
+
+          @Override
+          public void checkpoint() {
+            if (++checkpoints == 2) {
+              throw new CsvJobCancelledException("42");
+            }
+          }
+        };
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      stubCatalog(entity);
+      assertThrows(
+          CsvJobCancelledException.class,
+          () -> importer.importCsv(records, false, cancelOnSecondRow));
+    }
+
+    assertEquals(
+        List.of(orders.getId()), bulkIndexed.stream().map(EntityInterface::getId).toList());
+    assertTrue(importer.changeEventsLeft().isEmpty(), "the written entity's event went out");
+  }
+
   private void stubCatalog(MockedStatic<Entity> entity) {
     TableRepository tables = mock(TableRepository.class);
     when(tables.patch(isNull(), any(UUID.class), eq("admin"), any(JsonPatch.class)))
@@ -214,6 +246,40 @@ class EntityCsvTableBatchTest {
 
   private static String columnName(int index) {
     return String.format("col_%03d", index);
+  }
+
+  /**
+   * Its first row stands for an early dependency flush: an entity written mid-batch, whose search
+   * document and change event wait for the batch's end.
+   */
+  private static final class WrittenThenCancelledCsv extends EntityCsv<EntityInterface<?>> {
+    private final Table written;
+
+    WrittenThenCancelledCsv(Table written) {
+      super(Entity.DATABASE, RECURSIVE_LAYOUT, "admin");
+      this.written = written;
+    }
+
+    List<String> changeEventsLeft() {
+      return pendingChangeEvents;
+    }
+
+    @Override
+    protected boolean checksRowWrites() {
+      return false;
+    }
+
+    @Override
+    protected void createEntity(CSVPrinter printer, List<CSVRecord> records) throws IOException {
+      getNextRecord(printer, records);
+      pendingSearchIndexUpdates.add(written);
+      pendingChangeEvents.add("{}");
+    }
+
+    @Override
+    protected void addRecord(CsvFile csvFile, EntityInterface<?> entity) {
+      throw new UnsupportedOperationException("This importer only reads rows");
+    }
   }
 
   private static final class ColumnRowsCsv extends EntityCsv<EntityInterface<?>> {

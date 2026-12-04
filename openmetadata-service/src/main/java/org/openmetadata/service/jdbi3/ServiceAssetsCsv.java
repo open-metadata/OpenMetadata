@@ -410,7 +410,10 @@ public final class ServiceAssetsCsv extends EntityCsv<EntityInterface<?>> {
       EntityInterface<?> updated = JsonUtils.treeToValue(asset.json(), asset.original().getClass());
       authorizeRow(asset.type(), asset.original(), updated);
       if (Boolean.TRUE.equals(importResult.getDryRun())) {
-        if (wouldBeHeld(repository, asset.original(), updated)) {
+        // Every check the real patch runs, saving nothing: what it would refuse, the dry run fails.
+        JsonPatch patch = JsonUtils.getJsonPatch(asset.original(), updated);
+        if (!patch.toJsonArray().isEmpty()
+            && repository.previewPatch(asset.original().getId(), importedBy, patch).isPresent()) {
           markPendingApproval(asset.rows(), ENTITY_PENDING_APPROVAL);
         }
       } else {

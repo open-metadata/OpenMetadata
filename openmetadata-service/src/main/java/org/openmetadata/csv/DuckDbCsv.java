@@ -13,7 +13,9 @@
 
 package org.openmetadata.csv;
 
+import java.io.BufferedInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.Reader;
 import java.io.UncheckedIOException;
 import java.io.Writer;
@@ -98,6 +100,24 @@ public final class DuckDbCsv implements AutoCloseable {
     }
   }
 
+  /**
+   * The upload has a record with more values than any import's layout could use. It is refused
+   * before any SQL is built: DuckDB, and the column list given to it, would hold one entry per
+   * value, so a file of separators alone could exhaust the heap.
+   */
+  public static final class TooWideException extends IOException {
+    TooWideException(long record) {
+      super(
+          String.format(
+              "Record %d has more than %d values, more than any CSV import reads; check the"
+                  + " file's separator.",
+              record, MAX_COLUMNS));
+    }
+  }
+
+  /** The most values a record of an upload may have. */
+  public static final int MAX_COLUMNS = 4096;
+
   private static Connection connect(Path workDirectory) throws SQLException {
     Properties config = new Properties();
     config.setProperty("memory_limit", limits.memoryLimit());
@@ -125,6 +145,7 @@ public final class DuckDbCsv implements AutoCloseable {
    */
   public int loadCsv(String table, Path file) throws SQLException, IOException {
     char delimiter = CsvDelimiter.detect(readHead(file));
+    requireWidthWithinCap(file, delimiter);
     execute(
         String.format(
             "CREATE TABLE %s AS SELECT * FROM read_csv('%s', %s, delim='%s'%s)",
@@ -141,6 +162,33 @@ public final class DuckDbCsv implements AutoCloseable {
    * DuckDB sizes a table from the records it samples and, when lenient, drops what a wider record
    * holds past that width; a value with an unquoted separator in it would be cut short unseen.
    */
+  /**
+   * Counts each record's values as it streams the file's bytes, holding no record, and stops at the
+   * first one past {@link #MAX_COLUMNS}. The separator, quote and line breaks are ASCII, so the
+   * count needs no decoding.
+   */
+  static void requireWidthWithinCap(Path file, char delimiter) throws IOException {
+    try (InputStream in = new BufferedInputStream(Files.newInputStream(file))) {
+      boolean quoted = false;
+      boolean afterCarriageReturn = false;
+      int values = 1;
+      long record = 1;
+      int next;
+      while ((next = in.read()) != -1) {
+        char character = (char) next;
+        if (character == '"') {
+          quoted = !quoted;
+        } else if (!quoted && character == delimiter && ++values > MAX_COLUMNS) {
+          throw new TooWideException(record);
+        } else if (!quoted && (character == '\n' || character == '\r')) {
+          values = 1;
+          record += character == '\n' && afterCarriageReturn ? 0 : 1;
+        }
+        afterCarriageReturn = character == '\r';
+      }
+    }
+  }
+
   static int widestRecord(Path file, char delimiter) {
     int widest = 0;
     CSVFormat format = CSVFormat.DEFAULT.builder().setDelimiter(delimiter).build();

@@ -29,7 +29,9 @@ import org.apache.commons.csv.CSVRecord;
 import org.openmetadata.csv.CsvImportPlan;
 import org.openmetadata.csv.CsvImportPlanner;
 import org.openmetadata.csv.CsvImportProgressCallback;
+import org.openmetadata.csv.CsvLayouts;
 import org.openmetadata.csv.DuckDbCsv;
+import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.service.jdbi3.EntityRepository;
 
@@ -46,6 +48,8 @@ import org.openmetadata.service.jdbi3.EntityRepository;
  */
 @Slf4j
 public final class CsvImportRunner {
+  // The ignored headers a progress message lists; it is stored in a column of limited size.
+  private static final int MESSAGE_HEADERS = 10;
   private final EntityRepository<?> repository;
   private final Request request;
 
@@ -129,11 +133,29 @@ public final class CsvImportRunner {
                 request.skipUnchanged(),
                 new CsvImportPlanner.Importer(
                     repository.getCsvKeyHeaders(request.recursive()),
-                    repository.getCsvUpdatableHeadersByRowType())));
-    int skipped = plan.skippedRows();
-    report(callback, 0, plan.totalRows() - skipped, planMessage(plan));
-    CsvImportResult result = importRows(plan.csvToImport(), withBlankedRows(callback, plan));
-    return new Outcome(plan.mergeResults(result), skipped);
+                    repository.getCsvUpdatableHeadersByRowType()),
+                CsvLayouts.all()));
+    Outcome outcome;
+    if (plan.refusal() == null) {
+      int skipped = plan.skippedRows();
+      report(callback, 0, plan.totalRows() - skipped, planMessage(plan));
+      CsvImportResult result = importRows(plan.csvToImport(), withBlankedRows(callback, plan));
+      outcome = new Outcome(plan.mergeResults(result), skipped);
+    } else {
+      outcome = new Outcome(refused(plan.refusal()), 0);
+    }
+    return outcome;
+  }
+
+  // Counted as the pipeline counts a header it refuses: the header is the one row, and it failed.
+  private CsvImportResult refused(String reason) {
+    return new CsvImportResult()
+        .withDryRun(request.dryRun())
+        .withStatus(ApiStatus.ABORTED)
+        .withAbortReason(reason)
+        .withNumberOfRowsProcessed(1)
+        .withNumberOfRowsPassed(0)
+        .withNumberOfRowsFailed(1);
   }
 
   /** Tells the importer which rows the plan left blank, so it fails one that names an entity. */
@@ -196,12 +218,18 @@ public final class CsvImportRunner {
                 failed)
             : "";
     List<String> unclaimed = plan.unclaimedHeaders();
+    String more =
+        unclaimed.size() > MESSAGE_HEADERS
+            ? String.format(" and %d more", unclaimed.size() - MESSAGE_HEADERS)
+            : "";
     String unclaimedNote =
         unclaimed.isEmpty()
             ? ""
             : String.format(
-                " Not imported, as the import has no column with these headers: %s.",
-                String.join(", ", unclaimed));
+                " Not imported, as the import has no column with these headers: %s%s.",
+                String.join(
+                    ", ", unclaimed.subList(0, Math.min(MESSAGE_HEADERS, unclaimed.size()))),
+                more);
     return String.format(
         "%d of %d rows already match the catalog and are skipped; importing %d.%s%s",
         plan.unchangedRows(),

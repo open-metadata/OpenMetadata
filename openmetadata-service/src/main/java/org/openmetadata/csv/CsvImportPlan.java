@@ -61,6 +61,7 @@ public final class CsvImportPlan {
   private final String passThroughCsv;
   private final Settings settings;
   private final Columns columns;
+  private final String refusal;
 
   /**
    * How a row whose key the catalog holds more than once is reported: the 1-based field that
@@ -112,25 +113,37 @@ public final class CsvImportPlan {
       List<String> headers,
       String passThroughCsv,
       Settings settings,
-      Columns columns) {
+      Columns columns,
+      String refusal) {
     this.duckDb = duckDb;
     this.headers = headers == null ? List.of() : List.copyOf(headers);
     this.passThroughCsv = passThroughCsv;
     this.settings = settings;
     this.columns = columns;
+    this.refusal = refusal;
   }
 
   static CsvImportPlan passThrough(DuckDbCsv duckDb, String csv) {
-    return new CsvImportPlan(duckDb, null, csv, Settings.PASS_THROUGH, Columns.NONE);
+    return new CsvImportPlan(duckDb, null, csv, Settings.PASS_THROUGH, Columns.NONE, null);
   }
 
   static CsvImportPlan planned(
       DuckDbCsv duckDb, List<String> headers, Settings settings, Columns columns) {
-    return new CsvImportPlan(duckDb, headers, null, settings, columns);
+    return new CsvImportPlan(duckDb, headers, null, settings, columns, null);
+  }
+
+  /** A file the import cannot read as its own; nothing of it is imported. */
+  static CsvImportPlan refused(DuckDbCsv duckDb, String reason) {
+    return new CsvImportPlan(duckDb, null, null, Settings.PASS_THROUGH, Columns.NONE, reason);
+  }
+
+  /** Why the file is not imported at all, or null when it is. */
+  public String refusal() {
+    return refusal;
   }
 
   public boolean isPlanned() {
-    return passThroughCsv == null;
+    return passThroughCsv == null && refusal == null;
   }
 
   /** Whether absent columns were filled, and unchanged rows found, from the stored state. */
@@ -206,9 +219,13 @@ public final class CsvImportPlan {
         : 0;
   }
 
-  /** Rows failed before the pipeline: ambiguous, or longer than the header. */
+  /** Rows failed before the pipeline: ambiguous, or longer than the header, counted once. */
   public int failedRows() throws SQLException {
-    return ambiguousRows() + overflowingRows();
+    return isPlanned()
+        ? duckDb.queryInt(
+            String.format(
+                "SELECT count(*) FROM %s WHERE %s > 0 OR %s > 0", PLAN, AMBIGUOUS, OVERFLOW))
+        : 0;
   }
 
   /** Rows kept out of the pipeline: unchanged, or failed. */
@@ -222,13 +239,14 @@ public final class CsvImportPlan {
 
   /**
    * Adds the skipped rows back into {@code result}: unchanged rows as successful, the rows failed
-   * before the pipeline as failed.
+   * before the pipeline as failed. Every row's result is put back in file order, as the pipeline
+   * reports some rows when it reads them and others when their batch is written.
    */
   public CsvImportResult mergeResults(CsvImportResult result) throws IOException, SQLException {
     int unchanged = unchangedRows();
     int failed = failedRows();
     boolean mergeable =
-        unchanged + failed > 0
+        isPlanned()
             && result.getStatus() != ApiStatus.ABORTED
             && result.getImportResultsCsv() != null;
     if (mergeable) {

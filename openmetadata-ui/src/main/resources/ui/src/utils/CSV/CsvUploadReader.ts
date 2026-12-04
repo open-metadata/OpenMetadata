@@ -18,6 +18,8 @@ import {
   decodeCsvBytes,
   detectCsvDelimiter,
   duckDbColumnsOption,
+  exceedsCsvColumnLimit,
+  MAX_CSV_COLUMNS,
   normalizeCsvUpload,
   NormalizedCsvUpload,
   widestCsvRecord,
@@ -146,6 +148,9 @@ const readWithPapaparse = (text: string, delimiter: string): CsvRows => {
 
 export const readCsvRows = async (text: string): Promise<CsvRows> => {
   const delimiter = detectCsvDelimiter(text.slice(0, HEAD_CHARS));
+  if (exceedsCsvColumnLimit(text, delimiter)) {
+    throw new Error(`A record has more than ${MAX_CSV_COLUMNS} values`);
+  }
   try {
     const db = await getDuckDb();
 

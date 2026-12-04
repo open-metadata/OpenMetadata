@@ -365,13 +365,24 @@ public final class CsvUtil {
     return csvRecord;
   }
 
+  /**
+   * The entity's own owners: an inherited owner is the parent's, and written back by an import it
+   * would be stored as the entity's own, which then stops following its parent.
+   */
   public static void addOwners(List<String> csvRecord, List<EntityReference> owners) {
+    List<EntityReference> directOwners = direct(owners);
     csvRecord.add(
-        nullOrEmpty(owners)
+        nullOrEmpty(directOwners)
             ? null
-            : owners.stream()
+            : directOwners.stream()
                 .map(owner -> (owner.getType() + ENTITY_TYPE_SEPARATOR + owner.getName()))
                 .collect(Collectors.joining(FIELD_SEPARATOR)));
+  }
+
+  private static List<EntityReference> direct(List<EntityReference> references) {
+    return listOrEmpty(references).stream()
+        .filter(reference -> !Boolean.TRUE.equals(reference.getInherited()))
+        .toList();
   }
 
   public static void addDomains(List<String> csvRecord, List<EntityReference> domains) {
@@ -387,11 +398,13 @@ public final class CsvUtil {
                 .collect(Collectors.joining(FIELD_SEPARATOR)));
   }
 
+  /** The entity's own reviewers, as {@link #addOwners} writes its own owners. */
   public static void addReviewers(List<String> csvRecord, List<EntityReference> reviewers) {
+    List<EntityReference> directReviewers = direct(reviewers);
     csvRecord.add(
-        nullOrEmpty(reviewers)
+        nullOrEmpty(directReviewers)
             ? null
-            : reviewers.stream()
+            : directReviewers.stream()
                 .map(reviewer -> (reviewer.getType() + ENTITY_TYPE_SEPARATOR + reviewer.getName()))
                 .collect(Collectors.joining(FIELD_SEPARATOR)));
   }

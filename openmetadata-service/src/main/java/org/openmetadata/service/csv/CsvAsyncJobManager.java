@@ -66,6 +66,9 @@ public final class CsvAsyncJobManager {
   public static final int MAX_IMPORT_CSV_BYTES = 20 * 1024 * 1024;
   public static final int MAX_IMPORT_CSV_ROWS = 100_000;
   private static final int DEFAULT_LOG_LIMIT = 100;
+  // background_jobs.message is varchar(2048), background_job_logs.message varchar(4096).
+  private static final int JOB_MESSAGE_CHARS = 2048;
+  private static final int LOG_MESSAGE_CHARS = 4096;
 
   // Import results above this size are kept in background_job_payload; the job row holds a
   // reference so status polling never carries them.
@@ -332,8 +335,18 @@ public final class CsvAsyncJobManager {
 
   public void updateProgress(String jobId, int progress, int total, String message) {
     long id = parseJobId(jobId);
-    dao.updateJobProgress(id, progress, total, message, now());
+    dao.updateJobProgress(id, progress, total, fit(message, JOB_MESSAGE_CHARS), now());
     addLog(id, CsvAsyncJobLog.Level.INFO, message);
+  }
+
+  /**
+   * A message cut to the column it is stored in (background_jobs.message, background_job_logs
+   * .message): a longer one would fail the write, and with it the job.
+   */
+  static String fit(String message, int chars) {
+    return message == null || message.length() <= chars
+        ? message
+        : message.substring(0, chars - 1) + "\u2026";
   }
 
   public void completeImportJob(String jobId, CsvImportResult result, String message) {
@@ -382,14 +395,16 @@ public final class CsvAsyncJobManager {
   public void failJob(String jobId, String error) {
     long id = parseJobId(jobId);
     long now = now();
-    dao.failJob(id, BackgroundJob.Status.FAILED.name(), error, error, now, now);
+    dao.failJob(
+        id, BackgroundJob.Status.FAILED.name(), error, fit(error, JOB_MESSAGE_CHARS), now, now);
     addLog(id, CsvAsyncJobLog.Level.ERROR, error);
   }
 
   public void markCancelled(String jobId, String message) {
     long id = parseJobId(jobId);
     long now = now();
-    dao.failJob(id, BackgroundJob.Status.CANCELLED.name(), null, message, now, now);
+    dao.failJob(
+        id, BackgroundJob.Status.CANCELLED.name(), null, fit(message, JOB_MESSAGE_CHARS), now, now);
     addLog(id, CsvAsyncJobLog.Level.WARN, message);
   }
 
@@ -412,7 +427,14 @@ public final class CsvAsyncJobManager {
     long id = parseJobId(jobId);
     long now = now();
     dao.completeJob(
-        id, BackgroundJob.Status.COMPLETED.name(), result, message, progress, total, now, now);
+        id,
+        BackgroundJob.Status.COMPLETED.name(),
+        result,
+        fit(message, JOB_MESSAGE_CHARS),
+        progress,
+        total,
+        now,
+        now);
     addLog(id, CsvAsyncJobLog.Level.INFO, message);
   }
 
@@ -527,7 +549,8 @@ public final class CsvAsyncJobManager {
   }
 
   private void addLog(long jobId, CsvAsyncJobLog.Level level, String message) {
-    dao.insertLog(UUID.randomUUID().toString(), jobId, now(), level.name(), message);
+    dao.insertLog(
+        UUID.randomUUID().toString(), jobId, now(), level.name(), fit(message, LOG_MESSAGE_CHARS));
   }
 
   /**
