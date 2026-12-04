@@ -9,7 +9,8 @@ Hovering or keyboard-focusing an entity link (`EntityPopOverCard`) opens a hover
 | What | File |
 |---|---|
 | Config and view types | `src/utils/entity/hover-card/hoverCard.types.ts` |
-| OpenMetadata's configs (Table, Column) and the registry | `src/utils/entity/hover-card/hoverCard.configs.ts` |
+| The registry, and the Table and Column configs | `src/utils/entity/hover-card/hoverCard.configs.ts` |
+| The other data asset configs (topic … worksheet) | `src/utils/entity/hover-card/dataAssetHoverCard.configs.ts` |
 | Entity → card mapping, live-fact merging | `src/utils/entity/hover-card/hoverCard.utils.ts` |
 | Family colour per type (read synchronously by `getHoverCardFamily`) | `src/utils/entity/hover-card/hoverCard.constants.ts` |
 | Live-fact loaders and builders (tests, incidents, profile), imported lazily | `src/utils/entity/hover-card/hoverCard.facts.ts` |
@@ -45,6 +46,13 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
   uses `/columns/name/{fqn}`).
 - The family colour (wash and icon tile) is not in the config: add the type to
   `HOVER_CARD_FAMILY_BY_TYPE`, which the card reads before the config has loaded.
+- A data asset builds its view with `getDataAssetHoverCardView` (header, Tier pill first, the Owner
+  row that data assets always show), passing its own pills and any `leadingRows` / `trailingRows`.
+- Row kinds: `people`, `tags`, `domains`, `metrics` (MetricTag chips) and `text` (one value, such as
+  a storage path; `getTextRows` omits it when there is no value). `badges` with `visualText` draw an
+  endpoint's method and path; `code` draws a one-line preview such as a query's SQL.
+- Pass a timestamp as a `Date` pill value; the card shows it like the status time. A count of an
+  array the request asked for is shown even when it is 0; a missing value hides the pill.
 - The card applies the slot limits itself (4 pills, 2 rows, 2 chips then `+N`), so list rows in
   priority order and let the card cut.
 
