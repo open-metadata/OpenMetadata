@@ -20,6 +20,7 @@ import {
 } from '../../rest/tableAPI';
 import { getTagByFqn } from '../../rest/tagAPI';
 import { getTestCaseExecutionSummary } from '../../rest/testAPI';
+import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import { useEntityHoverCard } from './useEntityHoverCard';
 
 jest.mock('../../rest/tableAPI', () => ({
@@ -78,6 +79,50 @@ describe('useEntityHoverCard', () => {
 
   afterEach(() => {
     queryClient.clear();
+    jest.restoreAllMocks();
+  });
+
+  it('loads a type config once and reuses it for every card of that type', async () => {
+    const loadConfig = jest.spyOn(entityUtilClassBase, 'getHoverCardConfig');
+
+    const first = renderHook(
+      () => useEntityHoverCard(EntityType.TABLE, TABLE_FQN),
+      { wrapper }
+    );
+    await waitFor(() =>
+      expect(first.result.current.viewMoreHref).toBeDefined()
+    );
+    renderHook(() => useEntityHoverCard(EntityType.TABLE, `${TABLE_FQN}_v2`), {
+      wrapper,
+    });
+
+    await waitFor(() => expect(getTableDetailsByFQN).toHaveBeenCalledTimes(2));
+
+    expect(loadConfig).toHaveBeenCalledTimes(1);
+    expect(
+      cachedOptions(['entity-hover-card', 'config', EntityType.TABLE])
+    ).toEqual(expect.objectContaining({ staleTime: Infinity }));
+  });
+
+  it('falls back to the minimal card when the config fails to load', async () => {
+    jest
+      .spyOn(entityUtilClassBase, 'getHoverCardConfig')
+      .mockRejectedValueOnce(new Error('chunk failed to load'));
+
+    const { result } = renderHook(
+      () => useEntityHoverCard(EntityType.TABLE, TABLE_FQN),
+      { wrapper }
+    );
+
+    await waitFor(() =>
+      expect(getTableDetailsByFQN).toHaveBeenCalledWith(TABLE_FQN, {
+        fields: 'tags,owners',
+      })
+    );
+    await waitFor(() => expect(result.current.view.title).toBe('dim_address'));
+
+    expect(getTestCaseExecutionSummary).not.toHaveBeenCalled();
+    expect(result.current.view.pills).toEqual([]);
   });
 
   // ADR:2026-12-03-hover-card-data-lives-in-react-query: these keys are what a

@@ -29,6 +29,7 @@ import {
   HoverCardEntityFields,
   HoverCardFactState,
 } from '../../utils/entity/hover-card/hoverCard.utils';
+import { getHoverCardViewMoreHref } from '../../utils/entity/hover-card/hoverCardViewMore.utils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 
 const isForbidden = (error: unknown) =>
@@ -45,19 +46,42 @@ export interface EntityHoverCardData {
   isForbidden: boolean;
   /** The entity request failed for another reason (not found, server error). */
   isUnavailable: boolean;
+  viewMoreHref?: string;
 }
 
 /**
- * Loads one hover card: the entity through its type's config (or the minimal
- * card's fields), then each live fact in parallel. Everything is cached by
- * React Query for the lifetimes in ADR:2026-12-03-hover-card-data-lives-in-react-query.
+ * A type's config, loaded once per session. It never changes, and a failed
+ * chunk load leaves the type on the minimal card rather than blocking the
+ * entity request.
+ */
+const useHoverCardConfig = (entityType: string) => {
+  const configQuery = useQuery({
+    queryKey: [HOVER_CARD_QUERY_KEY, 'config', entityType],
+    queryFn: async () =>
+      (await entityUtilClassBase.getHoverCardConfig(entityType)) ?? null,
+    staleTime: Infinity,
+    gcTime: HOVER_CARD_GC_TIME_MS,
+    retry: false,
+  });
+
+  return {
+    config: configQuery.data ?? undefined,
+    isConfigSettled: configQuery.isSuccess || configQuery.isError,
+  };
+};
+
+/**
+ * Loads one hover card: its type's config (once per session), the entity
+ * through that config (or the minimal card's fields), then each live fact in
+ * parallel. Everything is cached by React Query for the lifetimes in
+ * ADR:2026-12-03-hover-card-data-lives-in-react-query.
  */
 export const useEntityHoverCard = (
   entityType: string,
   fqn: string
 ): EntityHoverCardData => {
   const { t } = useTranslation();
-  const config = entityUtilClassBase.getHoverCardConfig(entityType);
+  const { config, isConfigSettled } = useHoverCardConfig(entityType);
   const fields = config?.fields ?? MINIMAL_HOVER_CARD_FIELDS;
 
   const entityQuery = useQuery<unknown>({
@@ -70,7 +94,7 @@ export const useEntityHoverCard = (
       // A type with no fetch handler has nothing to read; the card keeps its header.
       return request ? await request : null;
     },
-    enabled: Boolean(fqn),
+    enabled: Boolean(fqn) && isConfigSettled,
     staleTime: HOVER_CARD_ENTITY_STALE_TIME_MS,
     gcTime: HOVER_CARD_GC_TIME_MS,
   });
@@ -139,5 +163,8 @@ export const useEntityHoverCard = (
     view,
     isForbidden: entityFailed && isForbidden(entityQuery.error),
     isUnavailable: entityFailed && !isForbidden(entityQuery.error),
+    viewMoreHref: isConfigSettled
+      ? getHoverCardViewMoreHref(entityType, fqn, config)
+      : undefined,
   };
 };

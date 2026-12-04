@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import type {
-  ContextCardFamily,
   ContextCardPill,
   ContextCardStatusType,
   ContextCardTone,
@@ -103,10 +102,8 @@ export interface HoverCardLiveFact<E = unknown> {
   ) => Promise<HoverCardFactResult> | null;
 }
 
+/** The family colour is not here: see `EntityUtilClassBase.getHoverCardFamily`. */
 export interface HoverCardConfig<E = unknown> {
-  family: ContextCardFamily;
-  /** Only quality types set it: their wash follows the status. */
-  tone?: ContextCardTone;
   /** What the GET-by-FQN asks for. */
   fields: string;
   /**

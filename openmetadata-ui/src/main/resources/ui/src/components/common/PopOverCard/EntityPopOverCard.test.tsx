@@ -280,7 +280,7 @@ describe('Test EntityPopoverCard component', () => {
     expect(screen.getByTestId('popover-container')).toBeInTheDocument();
   });
 
-  it('opens at once with the name and path from the FQN while the entity loads', () => {
+  it('opens at once with the name and path from the FQN while the entity loads', async () => {
     (getTableDetailsByFQN as jest.Mock).mockImplementationOnce(
       () => new Promise(() => undefined)
     );
@@ -298,6 +298,10 @@ describe('Test EntityPopoverCard component', () => {
     expect(screen.getByTestId('context-card-path')).toHaveTextContent(
       'sample_data'
     );
+
+    // The request is in flight and never answers: the card stays in its loading shape.
+    await waitFor(() => expect(getTableDetailsByFQN).toHaveBeenCalled());
+
     expect(
       screen.getAllByTestId('context-card-pill-skeleton').length
     ).toBeGreaterThan(0);
@@ -420,6 +424,8 @@ describe('Test EntityPopoverCard component', () => {
         />
       );
     });
+
+    await waitFor(() => expect(mockTagAPI).toHaveBeenCalled());
 
     expect(mockTagAPI.mock.calls[0][0]).toBe(MOCK_TAG_ENCODED_FQN);
   });
@@ -619,9 +625,11 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getBotByName).toHaveBeenCalledWith(mockBotFQN, {
-      fields: [EntityType.BOT],
-    });
+    await waitFor(() =>
+      expect(getBotByName).toHaveBeenCalledWith(mockBotFQN, {
+        fields: [EntityType.BOT],
+      })
+    );
   });
 
   it('EntityPopoverCard should call alerts API if entity type is EVENT_SUBSCRIPTION', async () => {
@@ -636,7 +644,9 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getAlertsFromName).toHaveBeenCalledWith(mockAlertFQN);
+    await waitFor(() =>
+      expect(getAlertsFromName).toHaveBeenCalledWith(mockAlertFQN)
+    );
   });
 
   it('EntityPopoverCard should call bot API and return the entity', async () => {
@@ -653,9 +663,11 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getBotByName).toHaveBeenCalledWith(mockBotFQN, {
-      fields: [EntityType.BOT],
-    });
+    await waitFor(() =>
+      expect(getBotByName).toHaveBeenCalledWith(mockBotFQN, {
+        fields: [EntityType.BOT],
+      })
+    );
   });
 
   it('EntityPopoverCard should call alerts API and return the entity', async () => {
@@ -675,7 +687,9 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getAlertsFromName).toHaveBeenCalledWith(mockAlertFQN);
+    await waitFor(() =>
+      expect(getAlertsFromName).toHaveBeenCalledWith(mockAlertFQN)
+    );
   });
 
   it('EntityPopoverCard should call role API if entity type is ROLE', async () => {
@@ -687,7 +701,9 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getRoleByName).toHaveBeenCalledWith(mockRoleFQN, '');
+    await waitFor(() =>
+      expect(getRoleByName).toHaveBeenCalledWith(mockRoleFQN, '')
+    );
   });
 
   it('EntityPopoverCard should call role API and return the entity', async () => {
@@ -704,7 +720,9 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getRoleByName).toHaveBeenCalledWith(mockRoleFQN, '');
+    await waitFor(() =>
+      expect(getRoleByName).toHaveBeenCalledWith(mockRoleFQN, '')
+    );
   });
 
   it('EntityPopoverCard should call policy API if entity type is POLICY', async () => {
@@ -719,7 +737,9 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getPolicyByName).toHaveBeenCalledWith(mockPolicyFQN, '');
+    await waitFor(() =>
+      expect(getPolicyByName).toHaveBeenCalledWith(mockPolicyFQN, '')
+    );
   });
 
   it('EntityPopoverCard should call policy API and return the entity', async () => {
@@ -739,7 +759,9 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getPolicyByName).toHaveBeenCalledWith(mockPolicyFQN, '');
+    await waitFor(() =>
+      expect(getPolicyByName).toHaveBeenCalledWith(mockPolicyFQN, '')
+    );
   });
 
   it('EntityPopoverCard should call service API for all service types', async () => {
@@ -773,9 +795,11 @@ describe('Test EntityPopoverCard component', () => {
               serviceType as keyof typeof ServiceCategoryPlural
             ];
 
-      expect(getServiceByFQN).toHaveBeenCalledWith(
-        expectedServiceType,
-        mockServiceFQN
+      await waitFor(() =>
+        expect(getServiceByFQN).toHaveBeenCalledWith(
+          expectedServiceType,
+          mockServiceFQN
+        )
       );
     }
   });
@@ -789,7 +813,7 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getTypeByFQN).toHaveBeenCalledWith(mockTypeFQN);
+    await waitFor(() => expect(getTypeByFQN).toHaveBeenCalledWith(mockTypeFQN));
   });
 
   it('EntityPopoverCard should call team API if entity type is TEAM', async () => {
@@ -801,7 +825,9 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getTeamByName).toHaveBeenCalledWith(mockTeamFQN);
+    await waitFor(() =>
+      expect(getTeamByName).toHaveBeenCalledWith(mockTeamFQN)
+    );
   });
 
   it('EntityPopoverCard should call user API if entity type is USER', async () => {
@@ -813,7 +839,9 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getUserByName).toHaveBeenCalledWith(mockUserFQN);
+    await waitFor(() =>
+      expect(getUserByName).toHaveBeenCalledWith(mockUserFQN)
+    );
   });
 
   it('EntityPopoverCard should call test suite API if entity type is TEST_SUITE', async () => {
@@ -828,7 +856,9 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getTestSuiteByName).toHaveBeenCalledWith(mockTestSuiteFQN);
+    await waitFor(() =>
+      expect(getTestSuiteByName).toHaveBeenCalledWith(mockTestSuiteFQN)
+    );
   });
 
   it('EntityPopoverCard should call KPI API if entity type is KPI', async () => {
@@ -840,7 +870,7 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getKPIByName).toHaveBeenCalledWith(mockKPIFQN);
+    await waitFor(() => expect(getKPIByName).toHaveBeenCalledWith(mockKPIFQN));
   });
 
   it('EntityPopoverCard should call search index API if entity type is SEARCH_INDEX', async () => {
@@ -855,9 +885,11 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getSearchIndexDetailsByFQN).toHaveBeenCalledWith(
-      mockSearchIndexFQN,
-      { fields: 'tags,owners' }
+    await waitFor(() =>
+      expect(getSearchIndexDetailsByFQN).toHaveBeenCalledWith(
+        mockSearchIndexFQN,
+        { fields: 'tags,owners' }
+      )
     );
   });
 
@@ -873,7 +905,9 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getMarketPlaceApplicationByFqn).toHaveBeenCalledWith(mockAppFQN);
+    await waitFor(() =>
+      expect(getMarketPlaceApplicationByFqn).toHaveBeenCalledWith(mockAppFQN)
+    );
   });
 
   it('EntityPopoverCard should call application API if entity type is APPLICATION', async () => {
@@ -888,7 +922,9 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getApplicationByName).toHaveBeenCalledWith(mockAppFQN);
+    await waitFor(() =>
+      expect(getApplicationByName).toHaveBeenCalledWith(mockAppFQN)
+    );
   });
 
   it('EntityPopoverCard should call persona API if entity type is PERSONA', async () => {
@@ -903,7 +939,9 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getPersonaByName).toHaveBeenCalledWith(mockPersonaFQN);
+    await waitFor(() =>
+      expect(getPersonaByName).toHaveBeenCalledWith(mockPersonaFQN)
+    );
   });
 
   it('EntityPopoverCard should call ingestion pipeline API if entity type is INGESTION_PIPELINE', async () => {
@@ -918,8 +956,10 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getIngestionPipelineByFqn).toHaveBeenCalledWith(
-      mockIngestionPipelineFQN
+    await waitFor(() =>
+      expect(getIngestionPipelineByFqn).toHaveBeenCalledWith(
+        mockIngestionPipelineFQN
+      )
     );
   });
 
@@ -935,7 +975,9 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getContract).toHaveBeenCalledWith(mockContractFQN);
+    await waitFor(() =>
+      expect(getContract).toHaveBeenCalledWith(mockContractFQN)
+    );
   });
 
   it('EntityPopoverCard should call query API if entity type is QUERY', async () => {
@@ -950,7 +992,9 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getQueryByFqn).toHaveBeenCalledWith(mockQueryFQN);
+    await waitFor(() =>
+      expect(getQueryByFqn).toHaveBeenCalledWith(mockQueryFQN)
+    );
   });
 
   it('EntityPopoverCard should call API collection API if entity type is API_COLLECTION', async () => {
@@ -965,9 +1009,11 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getApiCollectionByFQN).toHaveBeenCalledWith(
-      mockApiCollectionFQN,
-      expect.any(Object)
+    await waitFor(() =>
+      expect(getApiCollectionByFQN).toHaveBeenCalledWith(
+        mockApiCollectionFQN,
+        expect.any(Object)
+      )
     );
   });
 
@@ -983,9 +1029,11 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getApiEndPointByFQN).toHaveBeenCalledWith(
-      mockApiEndpointFQN,
-      expect.any(Object)
+    await waitFor(() =>
+      expect(getApiEndPointByFQN).toHaveBeenCalledWith(
+        mockApiEndpointFQN,
+        expect.any(Object)
+      )
     );
   });
 
@@ -1001,9 +1049,11 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getMetricByFqn).toHaveBeenCalledWith(
-      mockMetricFQN,
-      expect.any(Object)
+    await waitFor(() =>
+      expect(getMetricByFqn).toHaveBeenCalledWith(
+        mockMetricFQN,
+        expect.any(Object)
+      )
     );
   });
 
@@ -1019,9 +1069,11 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getChartByFqn).toHaveBeenCalledWith(
-      mockChartFQN,
-      expect.any(Object)
+    await waitFor(() =>
+      expect(getChartByFqn).toHaveBeenCalledWith(
+        mockChartFQN,
+        expect.any(Object)
+      )
     );
   });
 
@@ -1037,9 +1089,11 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getDomainByName).toHaveBeenCalledWith(
-      mockDomainFQN,
-      expect.any(Object)
+    await waitFor(() =>
+      expect(getDomainByName).toHaveBeenCalledWith(
+        mockDomainFQN,
+        expect.any(Object)
+      )
     );
   });
 
@@ -1055,9 +1109,11 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getDataProductByName).toHaveBeenCalledWith(
-      mockDataProductFQN,
-      expect.any(Object)
+    await waitFor(() =>
+      expect(getDataProductByName).toHaveBeenCalledWith(
+        mockDataProductFQN,
+        expect.any(Object)
+      )
     );
   });
 
@@ -1073,9 +1129,11 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getGlossariesByName).toHaveBeenCalledWith(
-      mockGlossaryFQN,
-      expect.any(Object)
+    await waitFor(() =>
+      expect(getGlossariesByName).toHaveBeenCalledWith(
+        mockGlossaryFQN,
+        expect.any(Object)
+      )
     );
   });
 
@@ -1091,9 +1149,11 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getGlossaryTermByFQN).toHaveBeenCalledWith(
-      mockGlossaryTermFQN,
-      expect.any(Object)
+    await waitFor(() =>
+      expect(getGlossaryTermByFQN).toHaveBeenCalledWith(
+        mockGlossaryTermFQN,
+        expect.any(Object)
+      )
     );
   });
 
@@ -1109,9 +1169,11 @@ describe('Test EntityPopoverCard component', () => {
       );
     });
 
-    expect(getTestCaseByFqn).toHaveBeenCalledWith(
-      mockTestCaseFQN,
-      expect.any(Object)
+    await waitFor(() =>
+      expect(getTestCaseByFqn).toHaveBeenCalledWith(
+        mockTestCaseFQN,
+        expect.any(Object)
+      )
     );
   });
 });

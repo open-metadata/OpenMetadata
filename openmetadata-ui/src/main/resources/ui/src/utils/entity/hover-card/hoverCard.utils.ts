@@ -10,10 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type {
-  ContextCardFamily,
-  ContextCardPill,
-} from '@openmetadata/ui-core-components';
+import type { ContextCardPill } from '@openmetadata/ui-core-components';
 import type { TFunction } from 'i18next';
 import { startCase } from 'lodash';
 import type { Column, Table } from '../../../generated/entity/data/table';
@@ -24,10 +21,6 @@ import { TagSource } from '../../../generated/type/tagLabel';
 import { EntityTypeName } from '../../EntityNameUtils';
 import Fqn from '../../Fqn';
 import { isTierTag } from '../../TablePureUtils';
-import {
-  DEFAULT_HOVER_CARD_FAMILY,
-  HOVER_CARD_FAMILY_BY_TYPE,
-} from './hoverCard.constants';
 import type {
   HoverCardBadge,
   HoverCardFactResult,
@@ -53,9 +46,6 @@ export type HoverCardFactState =
   | { state: 'loading' }
   | { state: 'error'; reason: string }
   | { state: 'success'; result: HoverCardFactResult };
-
-export const getHoverCardFamily = (entityType: string): ContextCardFamily =>
-  HOVER_CARD_FAMILY_BY_TYPE[entityType] ?? DEFAULT_HOVER_CARD_FAMILY;
 
 export const getHoverCardTypeLabel = (entityType: string): string =>
   EntityTypeName[entityType as keyof typeof EntityTypeName] ??

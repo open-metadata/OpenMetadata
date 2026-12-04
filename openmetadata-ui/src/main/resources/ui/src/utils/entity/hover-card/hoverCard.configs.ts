@@ -30,7 +30,6 @@ import {
 const loadFacts = () => import('./hoverCard.facts');
 
 export const TABLE_HOVER_CARD_CONFIG: HoverCardConfig<Table> = {
-  family: 'data',
   fields: [
     TabSpecificField.OWNERS,
     TabSpecificField.TAGS,
@@ -77,7 +76,6 @@ export const TABLE_HOVER_CARD_CONFIG: HoverCardConfig<Table> = {
 };
 
 export const COLUMN_HOVER_CARD_CONFIG: HoverCardConfig<Column> = {
-  family: 'data',
   fields: [TabSpecificField.TAGS, TabSpecificField.PROFILE].join(','),
   fetch: (fqn, fields) =>
     getColumnByFQN(fqn, {
