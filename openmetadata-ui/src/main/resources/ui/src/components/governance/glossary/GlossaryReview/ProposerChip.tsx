@@ -10,12 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  getAvatarColorClasses,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { Avatar, Badge, Box } from '@openmetadata/ui-core-components';
 import { AiAgent } from '@openmetadata/ui-core-components/icons';
-import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { ProposalSource } from '../../../../utils/GlossaryReview/GlossaryReview.types';
 import { getNameInitials } from '../../../../utils/GlossaryReview/GlossaryReview.utils';
@@ -31,28 +27,31 @@ const ProposerChip = ({ source, name }: ProposerChipProps) => {
   const { t } = useTranslation();
   const isAi = source === 'ai';
   const displayName = name || (isAi ? t('label.ai-agent') : '');
-  // Core Avatar has no 20px size or tinted icon placeholder, so the chip draws its own mark
-  // and reuses Avatar's name-based palette for a person's initials.
-  const personColors = getAvatarColorClasses(displayName);
 
   return (
-    <span
-      className="tw:inline-flex tw:items-center tw:gap-1.5 tw:whitespace-nowrap tw:rounded-full tw:border tw:border-secondary tw:bg-surface tw:py-0.5 tw:pr-2.5 tw:pl-0.5 tw:text-primary tw:shadow-xs"
-      data-testid={isAi ? 'proposer-agent' : 'proposer-person'}>
-      <span
-        aria-hidden
-        className={classNames(
-          'tw:flex tw:size-5 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:text-[9px] tw:font-semibold',
-          isAi
-            ? 'tw:bg-utility-purple-100 tw:text-utility-purple-700'
-            : [personColors.container, personColors.text]
-        )}>
-        {isAi ? <AiAgent size={14} /> : getNameInitials(displayName)}
-      </span>
-      <Typography size="text-sm" weight="medium">
+    <Badge
+      color="gray"
+      data-testid={isAi ? 'proposer-agent' : 'proposer-person'}
+      size="sm"
+      type="modern">
+      <Box align="center" gap={1}>
+        <Avatar
+          alt={displayName}
+          initials={isAi ? undefined : getNameInitials(displayName)}
+          placeholder={
+            isAi ? (
+              <AiAgent
+                aria-hidden
+                className="tw:text-utility-purple-600"
+                size={12}
+              />
+            ) : undefined
+          }
+          size="xxs"
+        />
         {displayName}
-      </Typography>
-    </span>
+      </Box>
+    </Badge>
   );
 };
 
