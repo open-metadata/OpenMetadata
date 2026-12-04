@@ -109,6 +109,9 @@ public class CacheBundle implements ConfiguredBundle<OpenMetadataApplicationConf
       registerInvalidatable(
           org.openmetadata.service.security.policyevaluator.ServiceAttributeResolver.invalidator());
       cacheInvalidationPubSub = new CacheInvalidationPubSub(cacheConfig);
+      // Messages sent while this pod was not subscribed are lost, so it drops what one of them
+      // could have revoked: access is never served from before the gap once delivery resumes.
+      cacheInvalidationPubSub.setResubscribedHandler(SubjectCache::invalidateAll);
       cacheInvalidationPubSub.setHandler(
           msg -> {
             try {

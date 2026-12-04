@@ -11,7 +11,9 @@
 
 package org.openmetadata.service.cache;
 
+import io.lettuce.core.RedisChannelHandler;
 import io.lettuce.core.RedisClient;
+import io.lettuce.core.RedisConnectionStateAdapter;
 import io.lettuce.core.RedisURI;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.pubsub.RedisPubSubAdapter;
@@ -92,6 +94,9 @@ public class CacheInvalidationPubSub {
   private StatefulRedisPubSubConnection<String, String> subConnection;
   private StatefulRedisConnection<String, String> pubConnection;
   private Consumer<InvalidateMessage> handler = msg -> {};
+  // Set when the subscriber disconnects: messages published until it subscribes again are lost.
+  private final AtomicBoolean subscriptionLost = new AtomicBoolean(false);
+  private Runnable resubscribedHandler = () -> {};
 
   public CacheInvalidationPubSub(CacheConfig cacheConfig) {
     this.redisConfig = cacheConfig.redis;
@@ -100,6 +105,14 @@ public class CacheInvalidationPubSub {
 
   public void setHandler(Consumer<InvalidateMessage> handler) {
     this.handler = handler == null ? msg -> {} : handler;
+  }
+
+  /**
+   * Runs once the subscription is back after a disconnect, for caches that must not keep what a
+   * lost message would have dropped (e.g. authorization).
+   */
+  public void setResubscribedHandler(Runnable handler) {
+    this.resubscribedHandler = handler == null ? () -> {} : handler;
   }
 
   public void start() {
@@ -116,6 +129,18 @@ public class CacheInvalidationPubSub {
             @Override
             public void message(String channel, String message) {
               handleMessage(channel, message);
+            }
+
+            @Override
+            public void subscribed(String channel, long count) {
+              onSubscribed(channel);
+            }
+          });
+      subConnection.addListener(
+          new RedisConnectionStateAdapter() {
+            @Override
+            public void onRedisDisconnected(RedisChannelHandler<?, ?> connection) {
+              onDisconnected();
             }
           });
       subConnection.sync().subscribe(CHANNEL);
@@ -185,6 +210,22 @@ public class CacheInvalidationPubSub {
       pubConnection.async().publish(CHANNEL, payload);
     } catch (Exception e) {
       LOG.debug("Failed to publish invalidation: type={} id={}", entityType, id, e);
+    }
+  }
+
+  void onDisconnected() {
+    subscriptionLost.set(true);
+  }
+
+  void onSubscribed(String channel) {
+    if (!CHANNEL.equals(channel) || !subscriptionLost.getAndSet(false)) {
+      return;
+    }
+    LOG.warn("Invalidation subscription restored after a disconnect; dropping dependent caches");
+    try {
+      resubscribedHandler.run();
+    } catch (Exception e) {
+      LOG.error("Failed to drop caches after the invalidation subscription was restored", e);
     }
   }
 

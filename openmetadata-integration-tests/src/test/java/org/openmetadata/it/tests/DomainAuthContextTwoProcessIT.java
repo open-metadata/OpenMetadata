@@ -91,6 +91,7 @@ class DomainAuthContextTwoProcessIT {
       Table oldTable = createTable(admin, p + "_t_old", schema, oldDomain, cleanup);
       User member = createMember(admin, p + "_former", oldDomain, cleanup);
       String token = CredentialFixtures.loginToken(member);
+      awaitBHandledEarlierMessages(member, "after-login", cleanup);
       assertEquals(200, readOnB(oldTable, token), "B caches the member with the old FQN");
 
       long deleteSent = System.nanoTime();
@@ -110,6 +111,73 @@ class DomainAuthContextTwoProcessIT {
     } finally {
       drain(cleanup);
     }
+  }
+
+  /**
+   * B misses the delete's message while no server can subscribe, and keeps serving the member's old
+   * context. Once B subscribes again it drops every authorization context, so the member is denied
+   * within seconds instead of at the end of the TTL.
+   */
+  @Test
+  void bThatMissedTheDeleteDeniesFormerMemberOnceItResubscribes(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      String domainName = p + "_dm";
+      Domain oldDomain = createDomain(admin, domainName, cleanup);
+      DatabaseSchema schema = createSchema(ns, cleanup);
+      Table oldTable = createTable(admin, p + "_t_old", schema, oldDomain, cleanup);
+      User member = createMember(admin, p + "_missed", oldDomain, cleanup);
+      String token = CredentialFixtures.loginToken(member);
+
+      Table newTable;
+      long restored;
+      try {
+        FernetStoreScan.redis(
+            "redis-cli ACL SETUSER default -subscribe && redis-cli CLIENT KILL TYPE pubsub");
+        Awaitility.await("no server is subscribed")
+            .atMost(DELIVERY.toMillis(), TimeUnit.MILLISECONDS)
+            .until(() -> subscribers() == 0);
+        // Cached while B hears nothing, so no earlier message can drop it before the delete.
+        assertEquals(200, readOnB(oldTable, token), "B caches the member with the old FQN");
+        admin
+            .domains()
+            .delete(
+                oldDomain.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+        Domain newDomain = createDomain(admin, domainName, cleanup);
+        newTable = createTable(admin, p + "_t_new", schema, newDomain, cleanup);
+        assertEquals(200, readOnB(newTable, token), "B missed the delete and kept the old context");
+      } finally {
+        // A refused re-subscribe leaves the connection open but unsubscribed, so drop every
+        // client whose last command was a subscribe to make it reconnect and subscribe again.
+        FernetStoreScan.redis(
+            "redis-cli ACL SETUSER default +subscribe && for id in $(redis-cli CLIENT LIST"
+                + " | grep 'cmd=subscribe' | sed 's/^id=\\([0-9]*\\).*/\\1/'); do"
+                + " redis-cli CLIENT KILL ID $id; done");
+        restored = System.nanoTime();
+      }
+
+      awaitStatusOnB(newTable, token, 403);
+      log.info(
+          "Subscriptions restored to B denying the missed delete: {} ms",
+          Duration.ofNanos(System.nanoTime() - restored).toMillis());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  private static long subscribers() {
+    String out = FernetStoreScan.redis("redis-cli PUBSUB NUMSUB om:cache:invalidate").getStdout();
+    String[] lines = out.trim().split("\\s+");
+    return Long.parseLong(lines[lines.length - 1]);
+  }
+
+  private static void awaitStatusOnB(Table table, String token, int expected) {
+    Awaitility.await("B answers " + expected)
+        .atMost(DELIVERY.toMillis(), TimeUnit.MILLISECONDS)
+        .pollInterval(100, TimeUnit.MILLISECONDS)
+        .untilAsserted(() -> assertEquals(expected, readOnB(table, token)));
   }
 
   private static User createMember(
