@@ -185,6 +185,7 @@ class ODCSTestCaseExporterTest {
         original.getTestDefinition().getFullyQualifiedName(), reimported.getTestDefinition());
     assertEquals(
         parameters(original.getParameterValues()), parameters(reimported.getParameterValues()));
+    assertEquals(original.getUseDynamicAssertion(), reimported.getUseDynamicAssertion());
   }
 
   static List<TestCase> roundTripCases() {
@@ -215,7 +216,7 @@ class ODCSTestCaseExporterTest {
             "tableRowCountToBeBetween",
             parameter("minValue", "1"),
             parameter("maxValue", "10")),
-        tableTest("learned_row_count", "tableRowCountToBeBetween"),
+        tableTest("learned_row_count", "tableRowCountToBeBetween").withUseDynamicAssertion(true),
         tableTest("exact_rows", "tableRowCountToEqual", parameter("value", "100")),
         tableTest(
             "no_orphans",

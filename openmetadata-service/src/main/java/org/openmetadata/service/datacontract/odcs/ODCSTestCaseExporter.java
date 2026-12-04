@@ -238,7 +238,8 @@ public final class ODCSTestCaseExporter {
             ODCSOpenMetadataRules.implementation(
                 testCase.getName(),
                 definitionName(testCase),
-                listOrEmpty(testCase.getParameterValues())));
+                listOrEmpty(testCase.getParameterValues()),
+                testCase.getUseDynamicAssertion()));
   }
 
   private static ODCSQualityRuleArguments missingValuesArguments(List<String> missingValues) {
