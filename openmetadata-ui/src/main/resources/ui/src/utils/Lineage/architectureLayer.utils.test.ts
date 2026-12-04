@@ -18,6 +18,7 @@ import {
   fqnGlobToRegExp,
   getArchitectureEdgeIssue,
   getArchitectureLayerColor,
+  getArchitectureLayerMatcher,
   getLayerOrderIssueEdgeIds,
 } from './architectureLayer.utils';
 
@@ -198,5 +199,15 @@ describe('getLayerOrderIssueEdgeIds', () => {
     );
 
     expect([...ids]).toEqual(['tagged']);
+  });
+});
+
+describe('getArchitectureLayerMatcher', () => {
+  it('builds one matcher per layer list', () => {
+    const matcher = getArchitectureLayerMatcher(LAYERS);
+
+    expect(getArchitectureLayerMatcher(LAYERS)).toBe(matcher);
+    expect(getArchitectureLayerMatcher([...LAYERS])).not.toBe(matcher);
+    expect(matcher(asset('w.db.bronze.a'))?.layer.name).toBe('bronze');
   });
 });

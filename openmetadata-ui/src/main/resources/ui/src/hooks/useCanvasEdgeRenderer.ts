@@ -326,13 +326,14 @@ export function useCanvasEdgeRenderer({
         edge.targetHandle,
         edge.id === hoverEdge?.id || selectedEdge?.id === edge.id
       );
-      const style = withLayerOrderWarning(
-        computedStyle,
-        edge.id,
-        dqHighlightedEdges,
+      const style = withLayerOrderWarning(computedStyle, edge, {
         colors,
-        layerOrderIssueEdges
-      );
+        dqHighlightedEdges,
+        layerOrderIssueEdges,
+        tracedNodes,
+        tracedColumns,
+        emphasisedEdgeIds: [hoverEdge?.id, selectedEdge?.id],
+      });
       const weight = getRollupWeight(edge);
       const isPathHighlighted = pathHighlightedEdgeIds?.has(edge.id) ?? false;
       const paint = getPathPaint(

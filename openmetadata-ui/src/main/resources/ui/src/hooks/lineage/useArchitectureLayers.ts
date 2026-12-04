@@ -14,7 +14,7 @@ import { isEmpty } from 'lodash';
 import { useMemo } from 'react';
 import { ArchitectureLayer } from '../../generated/configuration/lineageSettings';
 import { LineageLayer } from '../../generated/settings/settings';
-import { createArchitectureLayerMatcher } from '../../utils/Lineage/architectureLayer.utils';
+import { getArchitectureLayerMatcher } from '../../utils/Lineage/architectureLayer.utils';
 import { useApplicationStore } from '../useApplicationStore';
 import { useLineageStore } from '../useLineageStore';
 
@@ -39,7 +39,8 @@ export const useArchitectureLayers = () => {
       hasLayers,
       isEnabled:
         hasLayers && activeLayer.includes(LineageLayer.ArchitectureLayer),
-      matchLayer: createArchitectureLayerMatcher(configuredLayers),
+      // Shared by every node: patterns compile once per layer list.
+      matchLayer: getArchitectureLayerMatcher(configuredLayers),
     };
   }, [layers, activeLayer]);
 };

@@ -85,6 +85,28 @@ export const createArchitectureLayerMatcher = (
   };
 };
 
+const matcherCache = new WeakMap<
+  ArchitectureLayer[],
+  ArchitectureLayerMatcher
+>();
+
+/**
+ * The matcher for a layer list, built once per list: every node of the canvas
+ * asks for it, and the settings hand back the same list until they change.
+ */
+export const getArchitectureLayerMatcher = (
+  layers: ArchitectureLayer[]
+): ArchitectureLayerMatcher => {
+  let matcher = matcherCache.get(layers);
+
+  if (!matcher) {
+    matcher = createArchitectureLayerMatcher(layers);
+    matcherCache.set(layers, matcher);
+  }
+
+  return matcher;
+};
+
 /**
  * Tells whether an edge goes against the layer order. Only edges whose ends
  * both have a layer are judged: `backward` when the downstream layer comes

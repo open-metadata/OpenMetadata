@@ -246,25 +246,45 @@ export function invalidateEdgeStyles(affectedEdgeIds: string[]): void {
  */
 export const LAYER_ORDER_WARNING_STROKE_WIDTH = 4;
 
+export interface LayerOrderWarningContext {
+  colors: LineageEdgeColors;
+  dqHighlightedEdges: Set<string>;
+  layerOrderIssueEdges?: Set<string>;
+  tracedNodes: Set<string>;
+  tracedColumns: Set<string>;
+  /** Hovered or selected edges, drawn in their own emphasis colour. */
+  emphasisedEdgeIds: (string | undefined)[];
+}
+
 /**
- * Restyles an edge that goes against the architecture layer order. A failing
- * data quality highlight outranks it.
+ * Restyles an edge that goes against the architecture layer order: wider, and
+ * in the warning colour unless the edge is hovered, selected or traced, where
+ * the emphasis colour stays. The opacity is kept, so tracing still dims the
+ * edge. A failing data quality highlight outranks the warning.
  * See ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag.
  */
 export const withLayerOrderWarning = (
   style: EdgeStyle,
-  edgeId: string,
-  dqHighlightedEdges: Set<string>,
-  colors: LineageEdgeColors,
-  layerOrderIssueEdges?: Set<string>
-): EdgeStyle =>
-  layerOrderIssueEdges?.has(edgeId) && !dqHighlightedEdges.has(edgeId)
-    ? {
-        stroke: colors.layerOrderWarning ?? style.stroke,
-        opacity: 1,
-        strokeWidth: Math.max(
-          style.strokeWidth,
-          LAYER_ORDER_WARNING_STROKE_WIDTH
-        ),
-      }
-    : style;
+  edge: Edge,
+  context: LayerOrderWarningContext
+): EdgeStyle => {
+  if (
+    !context.layerOrderIssueEdges?.has(edge.id) ||
+    context.dqHighlightedEdges.has(edge.id)
+  ) {
+    return style;
+  }
+
+  const isEmphasised =
+    context.emphasisedEdgeIds.includes(edge.id) ||
+    computeEdgeVisualState(edge, context.tracedNodes, context.tracedColumns) ===
+      'traced';
+
+  return {
+    ...style,
+    stroke: isEmphasised
+      ? style.stroke
+      : context.colors.layerOrderWarning ?? style.stroke,
+    strokeWidth: Math.max(style.strokeWidth, LAYER_ORDER_WARNING_STROKE_WIDTH),
+  };
+};
