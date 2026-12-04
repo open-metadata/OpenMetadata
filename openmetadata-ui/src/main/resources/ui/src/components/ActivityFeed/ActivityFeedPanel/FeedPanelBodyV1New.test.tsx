@@ -12,6 +12,10 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import {
+  ActivityEvent,
+  ActivityEventType,
+} from '../../../generated/entity/activity/activityEvent';
+import {
   Conversation,
   ConversationSource,
 } from '../../../generated/entity/feed/conversation';
@@ -40,7 +44,30 @@ const conversation: Conversation = {
   updatedAt: 1,
 };
 
+const activity: ActivityEvent = {
+  entity: { id: 'table-id', type: 'table', name: 'table' },
+  eventType: ActivityEventType.DescriptionUpdated,
+  id: 'activity-1',
+  summary: 'Description updated',
+  timestamp: 1,
+};
+
 describe('FeedPanelBodyV1New', () => {
+  it.each([
+    ['a conversation', { feed: conversation }],
+    ['an activity', { activity }],
+  ])(
+    'renders a plain card, not a focusable button, for %s nobody handles a press on',
+    (_, props) => {
+      render(<FeedPanelBodyV1New {...props} />);
+
+      const card = screen.getByTestId('message-container');
+
+      expect(card).not.toHaveAttribute('role');
+      expect(card).not.toHaveAttribute('tabindex');
+    }
+  );
+
   it('opens the conversation from a click anywhere on the card', () => {
     const onFeedClick = jest.fn();
     render(
