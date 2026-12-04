@@ -101,6 +101,7 @@ prop in core (own PR) — never a feature-local copy or a wrapper that only forw
 - `Tag`/`TagGroup` — removable or selectable tags. Entity chips: `ClassificationTag`, `GlossaryTag`,
   `DomainTag`, `DataProductTag`, `MetricTag`, `AutoClassificationTag`.
 - `Avatar`, `AvatarStack`, `AvatarLabelGroup`; `Owner`, `OwnerChip`, `OwnerAvatarStack` — people/owners.
+- `UserChip` — who proposed/did something: initials or agent icon + name in a white pill (glossary "Proposed by").
 - `Skeleton`/`SkeletonParagraph` — loading that keeps layout. `ProgressBar`, `ProgressBarCircle`,
   `RunHistoryBar` — progress and run status.
 - `StatCard` — metric tile: label, prominent value, optional icon, trend pill and description.

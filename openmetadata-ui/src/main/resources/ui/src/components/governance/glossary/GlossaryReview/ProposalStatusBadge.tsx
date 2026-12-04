@@ -14,6 +14,7 @@ import {
   BadgeWithDot,
   Box,
   Typography,
+  UserChip,
 } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { MemoryDerivation } from '../../../../generated/entity/context/memoryDerivation';
@@ -21,7 +22,6 @@ import { getShortRelativeTime } from '../../../../utils/date-time/DateTimeUtils'
 import { ProposalSource } from '../../../../utils/GlossaryReview/GlossaryReview.types';
 import { getConfidencePercent } from '../../../../utils/GlossaryReview/GlossaryReview.utils';
 import { Transi18next } from '../../../../utils/i18next/LocalUtil';
-import ProposerChip from './ProposerChip';
 
 export interface ProposalStatusBadgeProps {
   source: ProposalSource;
@@ -56,10 +56,15 @@ const ProposalStatusBadge = ({
             <BadgeWithDot color="warning" key="status" size="sm" type="color">
               {null}
             </BadgeWithDot>,
-            <ProposerChip
+            <UserChip
+              data-testid={isAi ? 'proposer-agent' : 'proposer-person'}
               key="proposer"
-              name={isAi ? derivation?.evidence?.agent : author}
-              source={source}
+              name={
+                isAi
+                  ? derivation?.evidence?.agent || t('label.ai-agent')
+                  : author ?? ''
+              }
+              variant={isAi ? 'agent' : 'person'}
             />,
           ]}
         />

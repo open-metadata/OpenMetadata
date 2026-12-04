@@ -16,6 +16,7 @@ import {
   ProgressBarBase,
   TextArea,
   Typography,
+  UserChip,
 } from '@openmetadata/ui-core-components';
 import { Check } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
@@ -37,7 +38,6 @@ import {
   getProposalAuthor,
 } from '../../../../utils/GlossaryReview/GlossaryReview.utils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
-import ProposerChip from './ProposerChip';
 
 /** Heads a proposed term's own page, which already shows its name and definition. */
 export interface ProposalCardProps {
@@ -47,15 +47,19 @@ export interface ProposalCardProps {
 }
 
 const ProposedBy = ({ proposal }: { proposal: GlossaryProposal }) => {
+  const { t } = useTranslation();
+  const isAi = proposal.source === 'ai';
+
   return (
     <Box align="center" gap={2} wrap="wrap">
-      <ProposerChip
+      <UserChip
+        data-testid={isAi ? 'proposer-agent' : 'proposer-person'}
         name={
-          proposal.source === 'ai'
-            ? proposal.derivation?.evidence?.agent
-            : getProposalAuthor(proposal)
+          isAi
+            ? proposal.derivation?.evidence?.agent || t('label.ai-agent')
+            : getProposalAuthor(proposal) ?? ''
         }
-        source={proposal.source}
+        variant={isAi ? 'agent' : 'person'}
       />
       <span className="tw:text-xs tw:whitespace-nowrap tw:text-tertiary">
         {getShortRelativeTime(proposal.term.updatedAt)}

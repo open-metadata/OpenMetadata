@@ -32,6 +32,14 @@ describe('ProposalStatusBadge', () => {
     expect(screen.getByTestId('proposer-agent')).toBeInTheDocument();
   });
 
+  it('names an agent generically when it recorded no name', () => {
+    render(<ProposalStatusBadge source="ai" />);
+
+    expect(screen.getByTestId('proposer-agent')).toHaveTextContent(
+      'label.ai-agent'
+    );
+  });
+
   it("shows no confidence for a person's proposal", () => {
     render(<ProposalStatusBadge author="Karthick Sharan" source="person" />);
 
