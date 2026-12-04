@@ -146,11 +146,15 @@ const CP_VALUES = migratedTo.browser(
   `${BROWSER_TESTS}/CustomPropertyValues.*.browser.test.tsx`
 );
 /**
- * Entities whose value and right-panel flows have a browser test. The others
- * (database, schema, glossary term, API collection, data product) have none
- * yet. Table's all-types value test stays as the end-to-end smoke.
+ * Entities whose value and right-panel flows have a browser test. Glossary
+ * term and data product have none yet: their pages have their own headers,
+ * which the values contract does not mount. Table's all-types value test
+ * stays as the end-to-end smoke.
  */
 const CP_VALUES_COVERED = [
+  'entity_apiCollection',
+  'entity_database',
+  'entity_databaseSchema',
   'entity_container',
   'entity_dashboard',
   'entity_topic',
@@ -1053,319 +1057,36 @@ pickEntityMatrix(
         }
       );
 
-      test('Duration: advanced search equalTo and Contains operators', async ({
-        page,
-      }) => {
-        test.slow();
-        const durationPropertyName =
-          mainEntity.customPropertyValue[CustomPropertyTypeByName.DURATION]
-            .property.name;
-        const durationPropertyValue = 'PT1H30M';
-
-        await test.step('Assign Custom Property Value', async () => {
-          await mainEntity.visitEntityPage(page);
-
-          await openCustomPropertiesTab(page);
-
-          await getCustomPropertyEditButton(
-            page.getByTestId(`custom-property-${durationPropertyName}-card`)
-          ).click();
-
-          await page.getByTestId('duration-input').fill(durationPropertyValue);
-
-          const saveResponse = page.waitForResponse('/api/v1/tables/*');
-          await page.getByTestId('inline-save-btn').click();
-          await saveResponse;
-        });
-
-        await test.step('Verify Duration Type in Advance Search', async () => {
-          await sidebarClick(page, SidebarItem.EXPLORE);
-          await showAdvancedSearchDialog(page);
-
-          const ruleLocator = page.getByTestId('query-builder-rule-0');
-
-          await selectOption(
-            page,
-            ruleLocator.getByTestId('advanced-search-field-select'),
-            'Custom Properties',
-            true
-          );
-          await selectOption(
-            page,
-            ruleLocator.getByTestId('advanced-search-field-select-1'),
-            'Table',
-            true
-          );
-          await selectOption(
-            page,
-            ruleLocator.getByTestId('advanced-search-field-select-2'),
-            durationPropertyName,
-            true
-          );
-
-          await selectOption(
-            page,
-            ruleLocator.getByTestId('advanced-search-operator-select'),
-            CONDITIONS_MUST.equalTo.name
-          );
-
-          const inputElement = ruleLocator.locator(
-            '[data-testid=advanced-search-value] input[type="text"]:not([role="combobox"])'
-          );
-          await inputElement.fill(durationPropertyValue);
-
-          await advanceSearchSaveFilter(page, durationPropertyValue);
-
-          await expect(
-            page.getByTestId(
-              `table-data-card_${responseData.fullyQualifiedName ?? ''}`
-            )
-          ).toBeVisible();
-
-          const partialSearchValue = durationPropertyValue.slice(0, 3);
-          await page.getByTestId('advance-search-filter-btn').click();
-          await expect(page.getByTestId('advanced-search-modal')).toBeVisible();
-
-          await selectOption(
-            page,
-            ruleLocator.getByTestId('advanced-search-operator-select'),
-            'Contains'
-          );
-          await inputElement.fill(partialSearchValue);
-
-          await advanceSearchSaveFilter(page, partialSearchValue);
-
-          await expect(
-            page.getByTestId(
-              `table-data-card_${responseData.fullyQualifiedName ?? ''}`
-            )
-          ).toBeVisible();
-        });
-      });
-
-      // #27482 – Regression: between operator was dropping the upper bound
-      if (key === 'entity_table') {
-        test('Number CP between operator sends gte/lte bounds (Issue #27482)', async ({
-          page,
-        }) => {
+      test(
+        'Duration: advanced search equalTo and Contains operators',
+        CP_ADVANCED_SEARCH,
+        async ({ page }) => {
           test.slow();
-          const numberPropertyName = `pwNumberBetweenTest${uuid()}`;
-          const assignedValue = '55.7';
+          const durationPropertyName =
+            mainEntity.customPropertyValue[CustomPropertyTypeByName.DURATION]
+              .property.name;
+          const durationPropertyValue = 'PT1H30M';
 
-          await test.step('Create number custom property and assign value', async () => {
-            await settingClick(
-              page,
-              entity.entityApiType as SettingOptionsType,
-              true
-            );
-
-            await addCustomPropertiesForEntity({
-              page,
-              propertyName: numberPropertyName,
-              customPropertyData: entity,
-              customType: 'Number',
-            });
-
+          await test.step('Assign Custom Property Value', async () => {
             await mainEntity.visitEntityPage(page);
 
             await openCustomPropertiesTab(page);
 
-            await setValueForProperty({
-              page,
-              propertyName: numberPropertyName,
-              value: assignedValue,
-              propertyType: 'number',
-              endpoint: EntityTypeEndpoint.Table,
-            });
+            await getCustomPropertyEditButton(
+              page.getByTestId(`custom-property-${durationPropertyName}-card`)
+            ).click();
+
+            await page
+              .getByTestId('duration-input')
+              .fill(durationPropertyValue);
+
+            const saveResponse = page.waitForResponse('/api/v1/tables/*');
+            await page.getByTestId('inline-save-btn').click();
+            await saveResponse;
           });
 
-          await test.step('between [50, 60]: query_filter must contain gte:50 and lte:60', async () => {
+          await test.step('Verify Duration Type in Advance Search', async () => {
             await sidebarClick(page, SidebarItem.EXPLORE);
-            await showAdvancedSearchDialog(page);
-
-            await applyCustomPropertyFilter(
-              page,
-              numberPropertyName,
-              'between',
-              CP_RANGE_VALUES.number,
-              'Table'
-            );
-
-            const searchResponse = page.waitForResponse(
-              '/api/v1/search/query?*index=dataAsset*'
-            );
-            await page.getByTestId('apply-btn').click();
-            const res = await searchResponse;
-
-            const url = res.request().url();
-            const params = new URLSearchParams(url.split('?')[1]);
-            const queryFilter = JSON.parse(params.get('query_filter') ?? '{}');
-            const queryFilterStr = JSON.stringify(queryFilter);
-
-            expect(queryFilterStr).toContain('"gte":50');
-            expect(queryFilterStr).toContain('"lte":60');
-
-            await expect(
-              page.getByTestId(
-                `table-data-card_${responseData.fullyQualifiedName ?? ''}`
-              )
-            ).toBeVisible();
-
-            await clearAdvancedSearchFilters(page);
-          });
-
-          await test.step('not_between [1, 5]: query_filter must contain must_not with gte:1 and lte:5', async () => {
-            await sidebarClick(page, SidebarItem.EXPLORE);
-            await showAdvancedSearchDialog(page);
-
-            await applyCustomPropertyFilter(
-              page,
-              numberPropertyName,
-              'not_between',
-              { start: 1, end: 5 },
-              'Table'
-            );
-
-            const searchResponse = page.waitForResponse(
-              '/api/v1/search/query?*index=dataAsset*'
-            );
-            await page.getByTestId('apply-btn').click();
-            const res = await searchResponse;
-
-            const url = res.request().url();
-            const params = new URLSearchParams(url.split('?')[1]);
-            const queryFilter = JSON.parse(params.get('query_filter') ?? '{}');
-            const queryFilterStr = JSON.stringify(queryFilter);
-
-            expect(queryFilterStr).toContain('"must_not"');
-            expect(queryFilterStr).toContain('"gte":1');
-            expect(queryFilterStr).toContain('"lte":5');
-
-            await clearAdvancedSearchFilters(page);
-          });
-
-          await test.step('between [100, 200]: entity with value 55.7 should NOT be visible', async () => {
-            await sidebarClick(page, SidebarItem.EXPLORE);
-            await showAdvancedSearchDialog(page);
-
-            await applyCustomPropertyFilter(
-              page,
-              numberPropertyName,
-              'between',
-              { start: 100, end: 200 },
-              'Table'
-            );
-
-            const searchResponse = page.waitForResponse(
-              '/api/v1/search/query?*index=dataAsset*'
-            );
-            await page.getByTestId('apply-btn').click();
-            await searchResponse;
-
-            await expect(
-              page.getByTestId(
-                `table-data-card_${responseData.fullyQualifiedName ?? ''}`
-              )
-            ).not.toBeVisible();
-
-            await clearAdvancedSearchFilters(page);
-          });
-
-          await test.step('Cleanup', async () => {
-            await settingClick(
-              page,
-              entity.entityApiType as SettingOptionsType,
-              true
-            );
-            await deleteCreatedProperty(page, numberPropertyName);
-          });
-        });
-
-        test('no duplicate card after update', async ({ page }) => {
-          test.slow();
-
-          const propertyName = `pw.edge.update.${uuid()}`;
-
-          await test.step('Create property', async () => {
-            await settingClick(
-              page,
-              entity.entityApiType as SettingOptionsType,
-              true
-            );
-            await addCustomPropertiesForEntity({
-              page,
-              propertyName,
-              customPropertyData: entity,
-              customType: 'String',
-            });
-          });
-
-          await test.step('Set initial value', async () => {
-            await mainEntity.visitEntityPage(page);
-            await waitForAllLoadersToDisappear(page);
-
-            await setValueForProperty({
-              page,
-              propertyName,
-              value: 'initial value',
-              propertyType: 'string',
-              endpoint: EntityTypeEndpoint.Table,
-            });
-
-            await validateValueForProperty({
-              page,
-              propertyName,
-              value: 'initial value',
-              propertyType: 'string',
-            });
-          });
-
-          await test.step('Update value and verify only one card exists', async () => {
-            await setValueForProperty({
-              page,
-              propertyName,
-              value: 'updated value',
-              propertyType: 'string',
-              endpoint: EntityTypeEndpoint.Table,
-            });
-
-            await validateValueForProperty({
-              page,
-              propertyName,
-              value: 'updated value',
-              propertyType: 'string',
-            });
-
-            await expect(getCustomPropertyCard(page, propertyName)).toHaveCount(
-              1
-            );
-            await expect(
-              page.getByTestId(`custom-property-"${propertyName}"-card`)
-            ).toHaveCount(0);
-          });
-
-          await test.step('Value persists after reload', async () => {
-            await page.reload();
-            await waitForAllLoadersToDisappear(page);
-
-            await validateValueForProperty({
-              page,
-              propertyName,
-              value: 'updated value',
-              propertyType: 'string',
-            });
-
-            await expect(getCustomPropertyCard(page, propertyName)).toHaveCount(
-              1
-            );
-            await expect(
-              page.getByTestId(`custom-property-"${propertyName}"-card`)
-            ).toHaveCount(0);
-          });
-
-          await test.step('Updated value is searchable via Advanced Search', async () => {
-            await sidebarClick(page, SidebarItem.EXPLORE);
-
             await showAdvancedSearchDialog(page);
 
             const ruleLocator = page.getByTestId('query-builder-rule-0');
@@ -1376,18 +1097,16 @@ pickEntityMatrix(
               'Custom Properties',
               true
             );
-
             await selectOption(
               page,
               ruleLocator.getByTestId('advanced-search-field-select-1'),
               'Table',
               true
             );
-
             await selectOption(
               page,
               ruleLocator.getByTestId('advanced-search-field-select-2'),
-              propertyName,
+              durationPropertyName,
               true
             );
 
@@ -1397,24 +1116,327 @@ pickEntityMatrix(
               CONDITIONS_MUST.equalTo.name
             );
 
-            await ruleLocator
-              .locator(
-                '[data-testid=advanced-search-value] input[type="text"]:not([role="combobox"])'
-              )
-              .fill('updated value');
+            const inputElement = ruleLocator.locator(
+              '[data-testid=advanced-search-value] input[type="text"]:not([role="combobox"])'
+            );
+            await inputElement.fill(durationPropertyValue);
 
-            await advanceSearchSaveFilter(page, 'updated value');
+            await advanceSearchSaveFilter(page, durationPropertyValue);
 
             await expect(
               page.getByTestId(
-                `table-data-card_${
-                  (mainEntity as TableClass).entityResponseData
-                    .fullyQualifiedName
-                }`
+                `table-data-card_${responseData.fullyQualifiedName ?? ''}`
+              )
+            ).toBeVisible();
+
+            const partialSearchValue = durationPropertyValue.slice(0, 3);
+            await page.getByTestId('advance-search-filter-btn').click();
+            await expect(
+              page.getByTestId('advanced-search-modal')
+            ).toBeVisible();
+
+            await selectOption(
+              page,
+              ruleLocator.getByTestId('advanced-search-operator-select'),
+              'Contains'
+            );
+            await inputElement.fill(partialSearchValue);
+
+            await advanceSearchSaveFilter(page, partialSearchValue);
+
+            await expect(
+              page.getByTestId(
+                `table-data-card_${responseData.fullyQualifiedName ?? ''}`
               )
             ).toBeVisible();
           });
-        });
+        }
+      );
+
+      // #27482 – Regression: between operator was dropping the upper bound
+      if (key === 'entity_table') {
+        test(
+          'Number CP between operator sends gte/lte bounds (Issue #27482)',
+          CP_ADVANCED_SEARCH,
+          async ({ page }) => {
+            test.slow();
+            const numberPropertyName = `pwNumberBetweenTest${uuid()}`;
+            const assignedValue = '55.7';
+
+            await test.step('Create number custom property and assign value', async () => {
+              await settingClick(
+                page,
+                entity.entityApiType as SettingOptionsType,
+                true
+              );
+
+              await addCustomPropertiesForEntity({
+                page,
+                propertyName: numberPropertyName,
+                customPropertyData: entity,
+                customType: 'Number',
+              });
+
+              await mainEntity.visitEntityPage(page);
+
+              await openCustomPropertiesTab(page);
+
+              await setValueForProperty({
+                page,
+                propertyName: numberPropertyName,
+                value: assignedValue,
+                propertyType: 'number',
+                endpoint: EntityTypeEndpoint.Table,
+              });
+            });
+
+            await test.step('between [50, 60]: query_filter must contain gte:50 and lte:60', async () => {
+              await sidebarClick(page, SidebarItem.EXPLORE);
+              await showAdvancedSearchDialog(page);
+
+              await applyCustomPropertyFilter(
+                page,
+                numberPropertyName,
+                'between',
+                CP_RANGE_VALUES.number,
+                'Table'
+              );
+
+              const searchResponse = page.waitForResponse(
+                '/api/v1/search/query?*index=dataAsset*'
+              );
+              await page.getByTestId('apply-btn').click();
+              const res = await searchResponse;
+
+              const url = res.request().url();
+              const params = new URLSearchParams(url.split('?')[1]);
+              const queryFilter = JSON.parse(
+                params.get('query_filter') ?? '{}'
+              );
+              const queryFilterStr = JSON.stringify(queryFilter);
+
+              expect(queryFilterStr).toContain('"gte":50');
+              expect(queryFilterStr).toContain('"lte":60');
+
+              await expect(
+                page.getByTestId(
+                  `table-data-card_${responseData.fullyQualifiedName ?? ''}`
+                )
+              ).toBeVisible();
+
+              await clearAdvancedSearchFilters(page);
+            });
+
+            await test.step('not_between [1, 5]: query_filter must contain must_not with gte:1 and lte:5', async () => {
+              await sidebarClick(page, SidebarItem.EXPLORE);
+              await showAdvancedSearchDialog(page);
+
+              await applyCustomPropertyFilter(
+                page,
+                numberPropertyName,
+                'not_between',
+                { start: 1, end: 5 },
+                'Table'
+              );
+
+              const searchResponse = page.waitForResponse(
+                '/api/v1/search/query?*index=dataAsset*'
+              );
+              await page.getByTestId('apply-btn').click();
+              const res = await searchResponse;
+
+              const url = res.request().url();
+              const params = new URLSearchParams(url.split('?')[1]);
+              const queryFilter = JSON.parse(
+                params.get('query_filter') ?? '{}'
+              );
+              const queryFilterStr = JSON.stringify(queryFilter);
+
+              expect(queryFilterStr).toContain('"must_not"');
+              expect(queryFilterStr).toContain('"gte":1');
+              expect(queryFilterStr).toContain('"lte":5');
+
+              await clearAdvancedSearchFilters(page);
+            });
+
+            await test.step('between [100, 200]: entity with value 55.7 should NOT be visible', async () => {
+              await sidebarClick(page, SidebarItem.EXPLORE);
+              await showAdvancedSearchDialog(page);
+
+              await applyCustomPropertyFilter(
+                page,
+                numberPropertyName,
+                'between',
+                { start: 100, end: 200 },
+                'Table'
+              );
+
+              const searchResponse = page.waitForResponse(
+                '/api/v1/search/query?*index=dataAsset*'
+              );
+              await page.getByTestId('apply-btn').click();
+              await searchResponse;
+
+              await expect(
+                page.getByTestId(
+                  `table-data-card_${responseData.fullyQualifiedName ?? ''}`
+                )
+              ).not.toBeVisible();
+
+              await clearAdvancedSearchFilters(page);
+            });
+
+            await test.step('Cleanup', async () => {
+              await settingClick(
+                page,
+                entity.entityApiType as SettingOptionsType,
+                true
+              );
+              await deleteCreatedProperty(page, numberPropertyName);
+            });
+          }
+        );
+
+        test(
+          'no duplicate card after update',
+          migratedTo.browser(
+            `${BROWSER_TESTS}/CustomPropertyValues.Table.browser.test.tsx`
+          ),
+          async ({ page }) => {
+            test.slow();
+
+            const propertyName = `pw.edge.update.${uuid()}`;
+
+            await test.step('Create property', async () => {
+              await settingClick(
+                page,
+                entity.entityApiType as SettingOptionsType,
+                true
+              );
+              await addCustomPropertiesForEntity({
+                page,
+                propertyName,
+                customPropertyData: entity,
+                customType: 'String',
+              });
+            });
+
+            await test.step('Set initial value', async () => {
+              await mainEntity.visitEntityPage(page);
+              await waitForAllLoadersToDisappear(page);
+
+              await setValueForProperty({
+                page,
+                propertyName,
+                value: 'initial value',
+                propertyType: 'string',
+                endpoint: EntityTypeEndpoint.Table,
+              });
+
+              await validateValueForProperty({
+                page,
+                propertyName,
+                value: 'initial value',
+                propertyType: 'string',
+              });
+            });
+
+            await test.step('Update value and verify only one card exists', async () => {
+              await setValueForProperty({
+                page,
+                propertyName,
+                value: 'updated value',
+                propertyType: 'string',
+                endpoint: EntityTypeEndpoint.Table,
+              });
+
+              await validateValueForProperty({
+                page,
+                propertyName,
+                value: 'updated value',
+                propertyType: 'string',
+              });
+
+              await expect(
+                getCustomPropertyCard(page, propertyName)
+              ).toHaveCount(1);
+              await expect(
+                page.getByTestId(`custom-property-"${propertyName}"-card`)
+              ).toHaveCount(0);
+            });
+
+            await test.step('Value persists after reload', async () => {
+              await page.reload();
+              await waitForAllLoadersToDisappear(page);
+
+              await validateValueForProperty({
+                page,
+                propertyName,
+                value: 'updated value',
+                propertyType: 'string',
+              });
+
+              await expect(
+                getCustomPropertyCard(page, propertyName)
+              ).toHaveCount(1);
+              await expect(
+                page.getByTestId(`custom-property-"${propertyName}"-card`)
+              ).toHaveCount(0);
+            });
+
+            await test.step('Updated value is searchable via Advanced Search', async () => {
+              await sidebarClick(page, SidebarItem.EXPLORE);
+
+              await showAdvancedSearchDialog(page);
+
+              const ruleLocator = page.getByTestId('query-builder-rule-0');
+
+              await selectOption(
+                page,
+                ruleLocator.getByTestId('advanced-search-field-select'),
+                'Custom Properties',
+                true
+              );
+
+              await selectOption(
+                page,
+                ruleLocator.getByTestId('advanced-search-field-select-1'),
+                'Table',
+                true
+              );
+
+              await selectOption(
+                page,
+                ruleLocator.getByTestId('advanced-search-field-select-2'),
+                propertyName,
+                true
+              );
+
+              await selectOption(
+                page,
+                ruleLocator.getByTestId('advanced-search-operator-select'),
+                CONDITIONS_MUST.equalTo.name
+              );
+
+              await ruleLocator
+                .locator(
+                  '[data-testid=advanced-search-value] input[type="text"]:not([role="combobox"])'
+                )
+                .fill('updated value');
+
+              await advanceSearchSaveFilter(page, 'updated value');
+
+              await expect(
+                page.getByTestId(
+                  `table-data-card_${
+                    (mainEntity as TableClass).entityResponseData
+                      .fullyQualifiedName
+                  }`
+                )
+              ).toBeVisible();
+            });
+          }
+        );
       }
     }
 
