@@ -589,7 +589,7 @@ describe('Test GlossaryTermTab component', () => {
 
       expect(
         within(workflowTrigger).getByTestId('proposal-status-badge')
-      ).toHaveTextContent('label.by-lowercase');
+      ).toHaveTextContent('label.proposed-by-proposer');
       expect(
         within(proposedRow).queryByText('Draft', { exact: true })
       ).not.toBeInTheDocument();

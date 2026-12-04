@@ -20,6 +20,7 @@ import { MemoryDerivation } from '../../../../generated/entity/context/memoryDer
 import { getShortRelativeTime } from '../../../../utils/date-time/DateTimeUtils';
 import { ProposalSource } from '../../../../utils/GlossaryReview/GlossaryReview.types';
 import { getConfidencePercent } from '../../../../utils/GlossaryReview/GlossaryReview.utils';
+import { Transi18next } from '../../../../utils/i18next/LocalUtil';
 import ProposerChip from './ProposerChip';
 
 export interface ProposalStatusBadgeProps {
@@ -44,19 +45,29 @@ const ProposalStatusBadge = ({
 
   return (
     <Box align="center" data-testid="proposal-status-badge" gap={2}>
-      <BadgeWithDot color="warning" size="sm" type="color">
-        {t('label.proposed')}
-      </BadgeWithDot>
-      <Typography color="secondary" size="text-xs">
-        {t('label.by-lowercase')}
+      {/* One key carries the whole phrase so each locale orders status and proposer itself. */}
+      <Typography
+        className="tw:inline-flex tw:items-center tw:gap-2"
+        color="secondary"
+        size="text-xs">
+        <Transi18next
+          i18nKey="label.proposed-by-proposer"
+          renderElement={[
+            <BadgeWithDot color="warning" key="status" size="sm" type="color">
+              {null}
+            </BadgeWithDot>,
+            <ProposerChip
+              key="proposer"
+              name={isAi ? derivation?.evidence?.agent : author}
+              source={source}
+            />,
+          ]}
+        />
       </Typography>
-      <ProposerChip
-        name={isAi ? derivation?.evidence?.agent : author}
-        source={source}
-      />
       {confidence !== undefined && (
         <Typography
-          className="tw:whitespace-nowrap tw:text-utility-purple-700"
+          className="tw:whitespace-nowrap"
+          color="secondary"
           size="text-xs"
           weight="medium">
           {t('label.percent-confidence', { percent: confidence })}

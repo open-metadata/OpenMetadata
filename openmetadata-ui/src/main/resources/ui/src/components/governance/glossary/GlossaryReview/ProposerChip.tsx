@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Avatar, Badge } from '@openmetadata/ui-core-components';
+import { Avatar, Badge, Box } from '@openmetadata/ui-core-components';
 import { AiAgent } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
 import { ProposalSource } from '../../../../utils/GlossaryReview/GlossaryReview.types';
@@ -30,26 +30,27 @@ const ProposerChip = ({ source, name }: ProposerChipProps) => {
 
   return (
     <Badge
-      className="tw:gap-1.5"
       color="gray"
       data-testid={isAi ? 'proposer-agent' : 'proposer-person'}
       size="sm"
       type="pill-color">
-      <Avatar
-        alt={displayName}
-        initials={isAi ? undefined : getNameInitials(displayName)}
-        placeholder={
-          isAi ? (
-            <AiAgent
-              aria-hidden
-              className="tw:text-utility-purple-600"
-              size={12}
-            />
-          ) : undefined
-        }
-        size="xxs"
-      />
-      {displayName}
+      <Box align="center" gap={1}>
+        <Avatar
+          alt={displayName}
+          initials={isAi ? undefined : getNameInitials(displayName)}
+          placeholder={
+            isAi ? (
+              <AiAgent
+                aria-hidden
+                className="tw:text-utility-purple-600"
+                size={12}
+              />
+            ) : undefined
+          }
+          size="xxs"
+        />
+        {displayName}
+      </Box>
     </Badge>
   );
 };

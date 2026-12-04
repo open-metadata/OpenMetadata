@@ -27,7 +27,7 @@ describe('ProposalStatusBadge', () => {
     const badge = screen.getByTestId('proposal-status-badge');
 
     expect(badge).toHaveTextContent(
-      /label\.proposed.*label\.by-lowercase.*Glossary Agent.*label\.percent-confidence/
+      /label\.proposed-by-proposer.*Glossary Agent.*label\.percent-confidence/
     );
     expect(screen.getByTestId('proposer-agent')).toBeInTheDocument();
   });
