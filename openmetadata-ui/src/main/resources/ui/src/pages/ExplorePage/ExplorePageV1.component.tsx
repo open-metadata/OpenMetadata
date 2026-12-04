@@ -564,7 +564,12 @@ const ExplorePageV1: FC<unknown> = () => {
     // previously-good cache entry with empty data from an error path inside fetchEntityData
     // (where some setters may not get called).
     const commitCacheIfFresh = () => {
-      if (isStale() || captured.searchResults === undefined) {
+      // An incomplete NLQ answer is shown once with a warning, never replayed from cache.
+      if (
+        isStale() ||
+        captured.searchResults === undefined ||
+        captured.searchResults.isIncomplete
+      ) {
         return;
       }
       setCached<CachedSearchState>(cacheKey, {
@@ -648,6 +653,10 @@ const ExplorePageV1: FC<unknown> = () => {
         onResultsSettled: finishResultsLoading,
         showRankingDetails,
       });
+      // A failed search must not leave the previous query's rows under the new query.
+      if (!isStale() && captured.searchResults === undefined) {
+        setSearchResults(undefined);
+      }
       commitCacheIfFresh();
     } finally {
       if (!isStale()) {

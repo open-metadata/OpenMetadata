@@ -6783,6 +6783,7 @@
     "search-ranking-signal-capped": "+{{max}} (capped from {{raw}})",
     "search-ranking-signals-explanation": "Tier, usage, and votes are applied as capped tie-breaker signals after lexical relevance; they should not overpower stronger name matches.",
     "search-ranking-structural-context-explanation": "Query terms matched asset structure such as columns, fields, or FQN parts, which adds useful context below name matches.",
+    "search-results-may-be-incomplete": "Part of the search did not finish, so these results may be incomplete.",
     "search-settings-description": "Search settings for each entity based on rankings.",
     "search-settings-for-entity": "Search settings based on ranking for  {{entity}}",
     "search-tables-and-columns": "Search tables and columns",

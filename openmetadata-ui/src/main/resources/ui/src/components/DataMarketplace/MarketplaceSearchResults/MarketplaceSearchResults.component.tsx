@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Tooltip, Typography } from '@openmetadata/ui-core-components';
+import { Alert, Tooltip, Typography } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { DataProduct } from '../../../generated/entity/domains/dataProduct';
@@ -28,6 +28,8 @@ import '../MarketplaceSearchBar/marketplace-search-bar.less';
 interface MarketplaceSearchResultsProps {
   dataProducts: DataProduct[];
   domains: Domain[];
+  /** The NLQ answer came from only part of the catalog. */
+  isIncomplete?: boolean;
   isSearching: boolean;
   /** Runs when a pick opens its page, e.g. to close the popover. */
   onSelect: () => void;
@@ -36,6 +38,7 @@ interface MarketplaceSearchResultsProps {
 const MarketplaceSearchResults = ({
   dataProducts,
   domains,
+  isIncomplete = false,
   isSearching,
   onSelect,
 }: MarketplaceSearchResultsProps) => {
@@ -69,9 +72,19 @@ const MarketplaceSearchResults = ({
     );
   }
 
+  const incompleteAlert = isIncomplete ? (
+    <Alert
+      className="tw:m-2"
+      data-testid="incomplete-search-results-alert"
+      title={t('message.search-results-may-be-incomplete')}
+      variant="warning"
+    />
+  ) : null;
+
   if (dataProducts.length === 0 && domains.length === 0) {
     return (
       <div className="marketplace-search-results p-md">
+        {incompleteAlert}
         <Typography as="span" className="tw:text-sm tw:text-text-tertiary">
           {t('label.no-data-found')}
         </Typography>
@@ -81,6 +94,7 @@ const MarketplaceSearchResults = ({
 
   return (
     <div className="marketplace-search-results">
+      {incompleteAlert}
       {dataProducts.length > 0 && (
         <div className="search-result-section">
           <Typography as="span" className="search-result-section-title">

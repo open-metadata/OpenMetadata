@@ -6783,6 +6783,7 @@
     "search-ranking-signal-capped": "+{{max}} (مقيَّد من {{raw}})",
     "search-ranking-signals-explanation": "يتم تطبيق المستوى والاستخدام والأصوات كإشارات كسر تعادل محدودة بعد الصلة اللفظية؛ ولا ينبغي أن تتجاوز تطابقات الأسماء الأقوى.",
     "search-ranking-structural-context-explanation": "تطابقت كلمات البحث مع بنية الأصل مثل الأعمدة أو الحقول أو أجزاء FQN، مما يضيف سياقًا مفيدًا أدنى من تطابقات الاسم.",
+    "search-results-may-be-incomplete": "لم يكتمل جزء من البحث، لذا قد تكون هذه النتائج غير كاملة.",
     "search-settings-description": "إعدادات البحث لكل كيان بناءً على التصنيفات.",
     "search-settings-for-entity": "إعدادات البحث بناءً على التصنيف لـ {{entity}}",
     "search-tables-and-columns": "البحث في الجداول والأعمدة",

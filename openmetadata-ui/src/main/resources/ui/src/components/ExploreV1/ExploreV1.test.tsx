@@ -650,6 +650,29 @@ describe('ExploreV1', () => {
     expect(screen.queryByText('SearchedData')).not.toBeInTheDocument();
   });
 
+  it('shows the results with a warning when the search answer is incomplete', () => {
+    render(
+      <ExploreV1
+        {...props}
+        searchResults={{ ...MOCK_EXPLORE_SEARCH_RESULTS, isIncomplete: true }}
+      />,
+      { wrapper: Wrapper }
+    );
+
+    expect(
+      screen.getByTestId('incomplete-search-results-alert')
+    ).toHaveTextContent('message.search-results-may-be-incomplete');
+    expect(screen.getByText('SearchedData')).toBeInTheDocument();
+  });
+
+  it('does not show the incomplete warning for a complete answer', () => {
+    render(<ExploreV1 {...props} />, { wrapper: Wrapper });
+
+    expect(
+      screen.queryByTestId('incomplete-search-results-alert')
+    ).not.toBeInTheDocument();
+  });
+
   it('shows inline export error in modal and keeps modal open on export failure', async () => {
     const errorMessage = 'Export failed due to a server error.';
     (exportSearchResultsAsync as jest.Mock).mockRejectedValueOnce({

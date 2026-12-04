@@ -6783,6 +6783,7 @@
     "search-ranking-signal-capped": "+{{max}} (begrenzt von {{raw}})",
     "search-ranking-signals-explanation": "Stufe, Nutzung und Stimmen werden nach der lexikalischen Relevanz als gedeckelte Tie-Breaker-Signale angewendet; sie sollten stärkere Namensübereinstimmungen nicht übertreffen.",
     "search-ranking-structural-context-explanation": "Suchbegriffe stimmten mit Asset-Struktur wie Spalten, Feldern oder FQN-Teilen überein und liefern nützlichen Kontext unterhalb von Namensübereinstimmungen.",
+    "search-results-may-be-incomplete": "Ein Teil der Suche wurde nicht abgeschlossen, daher sind diese Ergebnisse möglicherweise unvollständig.",
     "search-settings-description": "Sucheinstellungen für jede Entität basierend auf Rankings.",
     "search-settings-for-entity": "Sucheinstellungen basierend auf Ranking für {{entity}}",
     "search-tables-and-columns": "Tabellen und Spalten durchsuchen",
