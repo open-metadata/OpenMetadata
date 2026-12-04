@@ -13,7 +13,7 @@
       "default": null
     },
     "entryType": {
-      "description": "What is wrong. `noIdentityTable`: the class has table bindings and none is its identity table. `unassignedBinding`: the table binding has no role. `relationColumnWithoutJoin`: a column bound to an OBJECT property has no join. `joinNotConfirmed`: a join is still `inferred`. `keyLengthMismatch`: a contributing table's subject key has a different number of columns than the identity table's. `keyTypeMismatch`: a contributing table's key column and the identity table's key column at the same position hold different kinds of data. `joinTypeMismatch`: the two columns of a join pair hold different kinds of data. `outsideMappingSource`: the bound table sits outside the ontology's mapping source. `multipleDatabases`: the ontology names no mapping source and its bound tables sit in more than one database. It is reported on each page that finds a database no earlier page found, once two are known.",
+      "description": "What is wrong. `noIdentityTable`: the class has table bindings and none is its identity table. `unassignedBinding`: the table binding has no role. `relationColumnWithoutJoin`: a column bound to an OBJECT property has no join. `joinNotConfirmed`: a join is still `inferred`. `keyLengthMismatch`: a contributing table's subject key has a different number of columns than the identity table's. `keyTypeMismatch`: a contributing table's key column and the identity table's key column at the same position hold different kinds of data. `joinTypeMismatch`: the two columns of a join pair hold different kinds of data. `outsideMappingSource`: the bound table sits outside the ontology's mapping source. `multipleDatabases`: the ontology names no mapping source and its bound tables sit in more than one database. It is reported on each page that finds a database no earlier page found, once two are known. `sensitiveKeyColumn`: a subject key column of a table that has a role is tagged `PII.Sensitive`, or sits under a column that is, or its table is, so its sample data and profile are masked. `columnTypeMismatch`: a column bound to a DATA property whose range is one XSD datatype holds a kind of data that datatype does not fit, for example a text column for an integer property. Both are advice and refuse nothing.",
       "type": "string",
       "javaType": "org.openmetadata.schema.api.data.OntologyMappingHealthEntryType",
       "enum": [
@@ -25,7 +25,9 @@
         "keyTypeMismatch",
         "joinTypeMismatch",
         "outsideMappingSource",
-        "multipleDatabases"
+        "multipleDatabases",
+        "sensitiveKeyColumn",
+        "columnTypeMismatch"
       ]
     },
     "entry": {
@@ -47,11 +49,11 @@
           "$ref": "../../type/entityReference.json"
         },
         "property": {
-          "description": "The property of the bound column on the relation column and join findings, when the caller may view it.",
+          "description": "The property of the bound column on the relation column, join and `columnTypeMismatch` findings, when the caller may view it.",
           "$ref": "../../type/entityReference.json"
         },
         "columnPath": {
-          "description": "A column of `asset`: the bound column on `relationColumnWithoutJoin` and `joinNotConfirmed`, the key column on `keyTypeMismatch`, and the child column on `joinTypeMismatch`.",
+          "description": "A column of `asset`: the bound column on `relationColumnWithoutJoin`, `joinNotConfirmed` and `columnTypeMismatch`, the key column on `keyTypeMismatch` and `sensitiveKeyColumn`, and the child column on `joinTypeMismatch`.",
           "$ref": "#/definitions/columnPath"
         },
         "relatedColumnPath": {
@@ -59,12 +61,16 @@
           "$ref": "#/definitions/columnPath"
         },
         "dataType": {
-          "description": "Data type of `columnPath` on the type findings.",
+          "description": "Data type of `columnPath` on the type findings and on `columnTypeMismatch`.",
           "$ref": "../../entity/data/table.json#/definitions/dataType"
         },
         "relatedDataType": {
           "description": "Data type of `relatedColumnPath` on the type findings.",
           "$ref": "../../entity/data/table.json#/definitions/dataType"
+        },
+        "propertyDatatype": {
+          "description": "The IRI of the XSD datatype that is the range of `property`, on `columnTypeMismatch`.",
+          "$ref": "../../type/ontologyIri.json"
         },
         "keyLength": {
           "description": "Number of subject key columns of `asset`, on `keyLengthMismatch`.",

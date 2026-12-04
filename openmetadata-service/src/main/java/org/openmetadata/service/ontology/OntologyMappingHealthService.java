@@ -76,7 +76,7 @@ public final class OntologyMappingHealthService {
 
   /** The rows whose table and class are both live and viewable. Every other row says nothing. */
   private List<BoundTable> boundTables(final Access access, final List<BindingRow> rows) {
-    final Map<UUID, Table> tables = viewableTables(access, rows);
+    final Map<UUID, Table> tables = viewableTables(access, rows, Set.of(Entity.FIELD_TAGS));
     final var concepts =
         targets.viewable(
             access,
@@ -129,7 +129,7 @@ public final class OntologyMappingHealthService {
     final List<BindingRow> rows =
         store.identityRows(tables.stream().map(bound -> bound.row().conceptId()).toList());
     final Set<UUID> live = store.liveAssets(rows).keySet();
-    final Map<UUID, Table> viewable = viewableTables(access, rows);
+    final Map<UUID, Table> viewable = viewableTables(access, rows, Set.of());
     final Map<UUID, Identity> identities = new HashMap<>();
     rows.stream()
         .filter(row -> live.contains(row.assetId()))
@@ -140,13 +140,15 @@ public final class OntologyMappingHealthService {
     return identities;
   }
 
-  private Map<UUID, Table> viewableTables(final Access access, final List<BindingRow> rows) {
+  private Map<UUID, Table> viewableTables(
+      final Access access, final List<BindingRow> rows, final Set<String> extra) {
     final Set<UUID> live = store.liveAssets(rows).keySet();
     return typed(
         targets.viewable(
             access,
             Entity.TABLE,
-            rows.stream().map(BindingRow::assetId).filter(live::contains).toList()),
+            rows.stream().map(BindingRow::assetId).filter(live::contains).toList(),
+            extra),
         Table.class);
   }
 

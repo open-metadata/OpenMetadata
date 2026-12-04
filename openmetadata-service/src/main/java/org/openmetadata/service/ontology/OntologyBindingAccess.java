@@ -127,10 +127,16 @@ final class OntologyBindingAccess {
   /** The live entities of one type that the caller may view, by id, read in one statement. */
   Map<UUID, EntityInterface<?>> viewable(
       final Access access, final String type, final Collection<UUID> ids) {
+    return viewable(access, type, ids, Set.of());
+  }
+
+  /** As above, with the fields in {@code extra} loaded as well. */
+  Map<UUID, EntityInterface<?>> viewable(
+      final Access access, final String type, final Collection<UUID> ids, final Set<String> extra) {
     final Map<UUID, EntityInterface<?>> viewable = new HashMap<>();
     final EntityRepository<?> repository = repositories.apply(type);
     loadViewable(
-        access, repository, ids.stream().distinct().toList(), viewable, fields(repository));
+        access, repository, ids.stream().distinct().toList(), viewable, fields(repository, extra));
     return viewable;
   }
 
