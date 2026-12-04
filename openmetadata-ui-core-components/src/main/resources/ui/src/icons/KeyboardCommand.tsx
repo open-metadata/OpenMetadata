@@ -32,22 +32,11 @@ export const KeyboardCommand: FC<Props> = ({
     viewBox="0 0 20 20"
     width={size}
     {...props}>
-    <mask
-      height={16}
-      id="keyboard-command_a"
-      maskUnits="userSpaceOnUse"
-      width={16}
-      x={2}
-      y={2}>
-      <path d="M18 2H2v16h16z" fill="#fff" />
-    </mask>
-    <g mask="url(#keyboard-command_a)">
-      <path
-        d="M11.33 7.332v5.34a1.33 1.33 0 1 0 1.34-1.34H7.33a1.33 1.33 0 1 0 1.34 1.34v-5.34a1.33 1.33 0 1 0-1.34 1.34h5.34a1.33 1.33 0 1 0-1.34-1.34"
-        stroke="currentColor"
-        strokeWidth={1.3}
-      />
-    </g>
+    <path
+      d="M11.33 7.332v5.34a1.33 1.33 0 1 0 1.34-1.34H7.33a1.33 1.33 0 1 0 1.34 1.34v-5.34a1.33 1.33 0 1 0-1.34 1.34h5.34a1.33 1.33 0 1 0-1.34-1.34"
+      stroke="currentColor"
+      strokeWidth={1.3}
+    />
   </svg>
 );
 KeyboardCommand.displayName = 'KeyboardCommand';
