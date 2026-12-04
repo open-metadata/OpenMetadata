@@ -1,9 +1,9 @@
 # CSV import runs through DuckDB, which maps the upload onto the importer's layout and skips unchanged rows
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial)
+- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-04 (the browser's DuckDB timeouts and the import page's job poll)
 - **Deciders:** Aydin Geeringh
-- **Guard:** `CsvImportPlannerTest`, `CsvDelimiterTest`, `CsvHeaderMatcherTest`, `EntityCsvTest#test_aRowThatThrowsFailsAloneAndTheImportContinues`, `CsvImportFlexibleFilesIT`, `TestCaseCsvDomainIsolationIT#test_importCsv_explicitDenyOnTestCaseRefusesRowAllowedOnTable`; UI `CsvUpload.utils.test.ts`
+- **Guard:** `CsvImportPlannerTest`, `CsvDelimiterTest`, `CsvHeaderMatcherTest`, `EntityCsvTest#test_aRowThatThrowsFailsAloneAndTheImportContinues`, `CsvImportFlexibleFilesIT`, `TestCaseCsvDomainIsolationIT#test_importCsv_explicitDenyOnTestCaseRefusesRowAllowedOnTable`; UI `CsvUpload.utils.test.ts`, `BulkEntityImportPage.utils.test.ts` (the job poll); reviewer (the browser's DuckDB timeouts)
 - **Related:** ADR:2026-11-20-a-method-returns-once
 
 ## Context
@@ -134,3 +134,25 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
   platform, the import falls back to the pipeline on the upload as received.
 - Revisit if the export of a target becomes slower than the import it saves, or if an importer's
   export stops writing the layout it validates.
+
+## Amendment (v2, 2026-12-04): the browser's DuckDB timeouts and the import page's job poll
+
+Decision 6's fallback to papaparse also covers a DuckDB-wasm that starts but does not answer. A
+worker that dies leaves its promises pending rather than rejected, so without a limit an upload
+would wait forever. The browser therefore gives DuckDB-wasm **15 s to start**
+(`DUCKDB_START_TIMEOUT_MS`) and **60 s to read an upload** (`DUCKDB_READ_TIMEOUT_MS`, in
+`CsvUploadReader.ts`). Past either limit it reads the file with papaparse. A failed start is kept
+for the page's session, so later uploads fall back at once instead of waiting again.
+
+Both values are judgment calls, not measurements. 15 s allows for fetching and compiling the ~33 MB
+module on a slow connection, and 60 s for reading a large file. Either only bounds how long a stuck
+DuckDB delays an upload, because the file is read either way. A packaged server must serve the
+module as exactly `application/wasm` (`OpenMetadataAssetServlet`). Otherwise the streaming compile
+fails, and every upload waits out the 15 s and falls back.
+
+The import page also **polls its job every 10 s** (`IMPORT_JOB_POLL_INTERVAL_MS`, in
+`BulkEntityImportPage.utils.ts`) while the job runs, for a page whose websocket dropped (a server
+restart, a proxy timeout). A poll reports progress only while the socket is down, and a job's end is
+handled once, from whichever channel reports it first. The interval is 10 s because each status
+read carries the job's whole log, a line per batch. A dropped socket therefore delays seeing the end
+by at most 10 s.
