@@ -569,6 +569,44 @@ class JsonPatchUtilsTest {
     assertFalse(JsonPatchUtils.readsFrom(patch, "/rolesAndMore"));
   }
 
+  /** ADR:2026-12-03-custom-property-values-need-view-custom-fields */
+  @Test
+  void aPatchThatWritesOrReadsCustomPropertyValuesNeedsViewCustomFields() {
+    List<String> patches =
+        List.of(
+            """
+            [{"op": "add", "path": "/extension/costCenter", "value": "FIN-042"}]
+            """,
+            """
+            [{"op": "remove", "path": "/extension"}]
+            """,
+            """
+            [{"op": "copy", "from": "/extension/costCenter", "path": "/description"}]
+            """,
+            """
+            [{"op": "test", "path": "/extension/costCenter", "value": "FIN-042"}]
+            """);
+    for (String patch : patches) {
+      Set<MetadataOperation> operations =
+          JsonPatchUtils.getMetadataOperations(resourceContextMock, jsonPatch(patch));
+      assertTrue(operations.contains(MetadataOperation.VIEW_CUSTOM_FIELDS), patch);
+    }
+  }
+
+  @Test
+  void aPatchOfAnotherFieldOrAFieldNamedLikeExtensionNeedsNoViewCustomFields() {
+    String patch =
+        """
+        [{"op": "replace", "path": "/description", "value": "extension"},
+         {"op": "add", "path": "/columns/0/description", "value": "/extension"}]
+        """;
+
+    Set<MetadataOperation> operations =
+        JsonPatchUtils.getMetadataOperations(resourceContextMock, jsonPatch(patch));
+
+    assertFalse(operations.contains(MetadataOperation.VIEW_CUSTOM_FIELDS));
+  }
+
   private static JsonPatch jsonPatch(String patch) {
     try (JsonReader reader = Json.createReader(new StringReader(patch))) {
       return Json.createPatch(reader.readArray());
