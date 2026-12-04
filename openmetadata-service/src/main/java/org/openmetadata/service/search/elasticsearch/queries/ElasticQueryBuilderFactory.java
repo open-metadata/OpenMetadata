@@ -32,6 +32,11 @@ public class ElasticQueryBuilderFactory implements QueryBuilderFactory {
   }
 
   @Override
+  public OMQueryBuilder prefixQuery(String field, String prefix) {
+    return new ElasticQueryBuilder().prefixQuery(field, prefix);
+  }
+
+  @Override
   public OMQueryBuilder existsQuery(String field) {
     return new ElasticQueryBuilder().existsQuery(field);
   }
