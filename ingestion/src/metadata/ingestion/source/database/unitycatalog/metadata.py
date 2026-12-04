@@ -76,7 +76,6 @@ from metadata.ingestion.source.connections import (
 )
 from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
 from metadata.ingestion.source.database.database_service import DatabaseServiceSource
-from metadata.ingestion.source.database.databricks.metadata import _quote_identifier
 from metadata.ingestion.source.database.databricks.ownership import (
     DatabricksOwnerResolver,
 )
@@ -112,6 +111,7 @@ from metadata.ingestion.source.database.unitycatalog.queries import (
     UNITY_CATALOG_GET_TABLE_DDL,
     UNITY_CATALOG_TABLE_CONSTRAINTS,
     escape_identifier,
+    escape_string_literal,
 )
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_database, filter_by_schema, filter_by_table
@@ -757,9 +757,9 @@ class UnitycatalogSource(UnitycatalogMetricViewMixin, ExternalTableLineageMixin,
                 cursor = self.sql_connection.execute(
                     text(
                         UNITY_CATALOG_GET_TABLE_DDL.format(
-                            database=_quote_identifier(self.context.get().database),
-                            schema=_quote_identifier(self.context.get().database_schema),
-                            table=_quote_identifier(table_name),
+                            database=escape_identifier(self.context.get().database),
+                            schema=escape_identifier(self.context.get().database_schema),
+                            table=escape_identifier(table_name),
                         )
                     )
                 )
@@ -1102,11 +1102,11 @@ class UnitycatalogSource(UnitycatalogMetricViewMixin, ExternalTableLineageMixin,
         """Get Unity Catalog database/catalog tags using SQL query"""
         query_tag_fqn_builder_mapping = (
             (
-                UNITY_CATALOG_GET_CATALOGS_TAGS.format(database=database_name),
+                UNITY_CATALOG_GET_CATALOGS_TAGS.format(database=escape_identifier(database_name)),
                 lambda tag: [self.context.get().database_service, database_name],
             ),
             (
-                UNITY_CATALOG_GET_ALL_SCHEMA_TAGS.format(database=database_name),
+                UNITY_CATALOG_GET_ALL_SCHEMA_TAGS.format(database=escape_identifier(database_name)),
                 lambda tag: [
                     self.context.get().database_service,
                     database_name,
@@ -1121,7 +1121,9 @@ class UnitycatalogSource(UnitycatalogMetricViewMixin, ExternalTableLineageMixin,
         database = self.context.get().database
         query_tag_fqn_builder_mapping = (
             (
-                UNITY_CATALOG_GET_ALL_TABLE_TAGS.format(database=database, schema=schema_name),
+                UNITY_CATALOG_GET_ALL_TABLE_TAGS.format(
+                    database=escape_identifier(database), schema=escape_string_literal(schema_name)
+                ),
                 lambda tag: [
                     self.context.get().database_service,
                     database,
@@ -1130,7 +1132,9 @@ class UnitycatalogSource(UnitycatalogMetricViewMixin, ExternalTableLineageMixin,
                 ],
             ),
             (
-                UNITY_CATALOG_GET_ALL_TABLE_COLUMNS_TAGS.format(database=database, schema=schema_name),
+                UNITY_CATALOG_GET_ALL_TABLE_COLUMNS_TAGS.format(
+                    database=escape_identifier(database), schema=escape_string_literal(schema_name)
+                ),
                 lambda tag: [
                     self.context.get().database_service,
                     database,

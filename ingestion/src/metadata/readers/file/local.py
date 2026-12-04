@@ -55,9 +55,9 @@ class LocalReader(Reader):
 
     def _contained_path(self, path: str) -> Path:
         """
-        With an explicit base_path (a cloned LookML repo, an extracted PowerBI file) the
-        paths come from the files being read, e.g. a LookML `include`, so an absolute path,
-        `..` or a symlink in the repo must not reach outside it. Without one, the reader
+        With an explicit base_path, e.g. a cloned LookML repo, the paths come from the
+        repository content (its file tree, LookML includes), so an absolute path, `..` or a
+        symlink committed to the repo must not reach outside it. Without one, the reader
         serves the absolute paths a user configured (dbt, datalake), which stay as they are.
         """
         if not self._explicit_base:
@@ -65,6 +65,7 @@ class LocalReader(Reader):
         base = Path(self.base_path).resolve()
         file_path = (base / path).resolve()
         if not file_path.is_relative_to(base):
+            logger.warning("Skipping [%s]: it resolves outside [%s]", path, base)
             raise ReadException(f"Refusing to read [{path}]: it resolves outside [{base}]")
         return file_path
 

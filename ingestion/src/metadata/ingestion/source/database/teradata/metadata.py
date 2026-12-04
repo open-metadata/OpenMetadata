@@ -81,11 +81,8 @@ class TeradataSource(CommonDbSourceService):
         if self.source_config.includeStoredProcedures:
             with self.engine.connect() as conn:
                 results = conn.execute(
-                    text(
-                        TERADATA_GET_STORED_PROCEDURES.format(
-                            schema_name=self.context.get().database_schema,
-                        )
-                    )
+                    text(TERADATA_GET_STORED_PROCEDURES),
+                    {"schema_name": self.context.get().database_schema},
                 ).all()
             for row in results:
                 try:
@@ -108,12 +105,13 @@ class TeradataSource(CommonDbSourceService):
         """
         We can only get the SP definition via SHOW PROCEDURE
         """
+        quote = self.engine.dialect.identifier_preparer.quote_identifier
         with self.engine.connect() as conn:
             res = conn.execute(
                 text(
                     TERADATA_SHOW_STORED_PROCEDURE.format(
-                        schema_name=stored_procedure.database_schema,
-                        procedure_name=stored_procedure.procedure_name,
+                        schema_name=quote(stored_procedure.database_schema),
+                        procedure_name=quote(stored_procedure.procedure_name),
                     )
                 )
             )

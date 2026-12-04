@@ -341,6 +341,17 @@ class TestTrinoTableCommentsFilter:
         assert "\"schema_name\" = 'test_schema'" in str(compiled)
         assert "and \"table_name\" IN ('my :tbl', 'o''neil', 'orders')" in str(compiled)
 
+    def test_catalog_and_schema_are_escaped_literals(self):
+        """Catalog and schema names come from Trino's own listing, which allows a quote in them."""
+        dialect = self._dialect({})
+        dialect._get_default_catalog_name.return_value = "cat'x"
+
+        get_table_comment(dialect, Mock(), "orders", "o'neil")
+
+        compiled = str(text(dialect.queries[0]).compile(dialect=TrinoDialect()))
+        assert "\"catalog_name\" = 'cat''x'" in compiled
+        assert "\"schema_name\" = 'o''neil'" in compiled
+
     def test_query_unrestricted_without_recorded_tables(self):
         dialect = self._dialect({})
 

@@ -12,10 +12,13 @@
 Schema and table names are enumerated from StarRocks, so anyone with CREATE rights
 there chooses them, and a backtick-quoted name may itself contain a backtick.
 StarRocks, like MySQL, escapes a backtick inside a quoted identifier by doubling it,
-so `SHOW FULL COLUMNS` / `SHOW PARTITIONS` must double it or the name breaks out.
+so `SHOW FULL COLUMNS` / `SHOW PARTITIONS` quote through the mysql+pymysql dialect
+preparer, which does that.
 """
 
 from unittest.mock import MagicMock
+
+from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql
 
 from metadata.ingestion.source.database.starrocks.metadata import StarRocksSource
 
@@ -28,6 +31,9 @@ def _source_recording(emitted):
     )
     source = MagicMock()
     source.engine.connect.return_value = connection
+    # StarRocks connects through mysql+pymysql, whose preparer doubles backticks
+    source.engine.dialect = MySQLDialect_pymysql()
+    source._quote = lambda identifier: StarRocksSource._quote(source, identifier)
     return source
 
 

@@ -238,13 +238,18 @@ def _get_columns(self, connection: Connection, table_name: str, schema: str = No
 MAX_COMMENT_TABLE_NAMES = 500
 
 
+def _sql_literal(value: str) -> str:
+    """Quote a name as a Trino string literal for a query run through sqlalchemy `text()`."""
+    return "'" + value.replace("'", "''").replace(":", "\\:") + "'"
+
+
 def _table_names_predicate(table_names: Iterable[str]) -> str:
     """
     `and "table_name" IN (...)` clause for TRINO_TABLE_COMMENTS. Names come from Trino's own
     listing, but they are still embedded as SQL literals, so single quotes are doubled. The query
     runs through sqlalchemy `text()`, which reads `:name` as a bind parameter, so `:` is escaped.
     """
-    literals = ", ".join("'" + name.replace("'", "''").replace(":", "\\:") + "'" for name in sorted(table_names))
+    literals = ", ".join(_sql_literal(name) for name in sorted(table_names))
     return f'    and "table_name" IN ({literals})\n'
 
 
@@ -277,7 +282,9 @@ def get_table_comment(  # pylint: disable=unused-argument
             or schema not in self.processed_schema
         ):
             self.processed_schema.add(schema)
-            query = TRINO_TABLE_COMMENTS.format(catalog_name=catalog_name, schema_name=schema)
+            query = TRINO_TABLE_COMMENTS.format(
+                catalog_name=_sql_literal(catalog_name), schema_name=_sql_literal(schema)
+            )
             # Restrict the schema-wide scan to the tables the source kept after applying
             # tableFilterPattern (recorded by TrinoSource.get_tables_name_and_type). Without
             # this, a run scoped to a few tables of a large schema still reads every row of
