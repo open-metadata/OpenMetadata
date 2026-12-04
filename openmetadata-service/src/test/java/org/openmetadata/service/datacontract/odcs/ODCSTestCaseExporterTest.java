@@ -114,6 +114,17 @@ class ODCSTestCaseExporterTest {
   }
 
   @Test
+  void rowCountBetweenTestWithNoBoundTravelsAsAnOpenMetadataRule() {
+    ODCSQualityRule rule =
+        ODCSTestCaseExporter.toRule(
+            tableTest("learned_row_count", "tableRowCountToBeBetween"), TABLE_ANCHOR);
+
+    assertEquals(ODCSQualityRule.Type.CUSTOM, rule.getType());
+    assertEquals("openmetadata", rule.getEngine());
+    assertNull(rule.getMetric());
+  }
+
+  @Test
   void countingSqlTestBecomesSqlRule() {
     ODCSQualityRule rule =
         ODCSTestCaseExporter.toRule(
@@ -204,6 +215,7 @@ class ODCSTestCaseExporterTest {
             "tableRowCountToBeBetween",
             parameter("minValue", "1"),
             parameter("maxValue", "10")),
+        tableTest("learned_row_count", "tableRowCountToBeBetween"),
         tableTest("exact_rows", "tableRowCountToEqual", parameter("value", "100")),
         tableTest(
             "no_orphans",

@@ -98,7 +98,7 @@ public final class ODCSTestCaseExporter {
           case COLUMN_VALUES_TO_BE_IN_SET -> validValuesRule(base, parameters);
           case COLUMN_VALUES_TO_MATCH_REGEX -> patternRule(base, parameters);
           case COLUMN_VALUES_MISSING_COUNT -> missingValuesRule(base, parameters);
-          case TABLE_ROW_COUNT_TO_BE_BETWEEN -> Optional.of(rowCountRangeRule(base, parameters));
+          case TABLE_ROW_COUNT_TO_BE_BETWEEN -> rowCountRangeRule(base, parameters);
           case TABLE_ROW_COUNT_TO_EQUAL -> exactRowCountRule(base, parameters);
           case TABLE_CUSTOM_SQL_QUERY -> sqlRule(base, parameters);
           default -> Optional.empty();
@@ -168,18 +168,26 @@ public final class ODCSTestCaseExporter {
                     .withArguments(missingValuesArguments(missingValues.get())));
   }
 
-  private static ODCSQualityRule rowCountRangeRule(
+  /**
+   * An ODCS library rule needs a comparison, so a range with no bound (a dynamic assertion learns
+   * its own) has no library form and travels as an OpenMetadata rule.
+   */
+  private static Optional<ODCSQualityRule> rowCountRangeRule(
       ODCSQualityRule base, Map<String, String> parameters) {
     Optional<Double> min = number(parameters.get(MIN_VALUE));
     Optional<Double> max = number(parameters.get(MAX_VALUE));
-    ODCSQualityRule rule =
-        base.withType(ODCSQualityRule.Type.LIBRARY)
-            .withMetric(ODCSQualityRule.OdcsQualityMetric.ROW_COUNT);
-    if (min.isPresent() && max.isPresent()) {
-      rule.setMustBeBetween(List.of(min.get(), max.get()));
-    } else {
-      min.ifPresent(rule::setMustBeGreaterOrEqualTo);
-      max.ifPresent(rule::setMustBeLessOrEqualTo);
+    Optional<ODCSQualityRule> rule = Optional.empty();
+    if (min.isPresent() || max.isPresent()) {
+      ODCSQualityRule bounded =
+          base.withType(ODCSQualityRule.Type.LIBRARY)
+              .withMetric(ODCSQualityRule.OdcsQualityMetric.ROW_COUNT);
+      if (min.isPresent() && max.isPresent()) {
+        bounded.setMustBeBetween(List.of(min.get(), max.get()));
+      } else {
+        min.ifPresent(bounded::setMustBeGreaterOrEqualTo);
+        max.ifPresent(bounded::setMustBeLessOrEqualTo);
+      }
+      rule = Optional.of(bounded);
     }
     return rule;
   }
