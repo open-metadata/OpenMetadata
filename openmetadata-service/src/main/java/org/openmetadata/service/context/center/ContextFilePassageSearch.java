@@ -25,24 +25,43 @@ public final class ContextFilePassageSearch {
   private static final double BM25_K1 = 1.2;
   private static final double BM25_B = 0.75;
   private static final Pattern PARAGRAPH_END = Pattern.compile("\\R\\h*\\R");
+  private static final String SENTENCE_CLOSERS = "[\"'”’»）)」』]{0,3}";
   private static final Pattern SENTENCE_END =
-      Pattern.compile("[.!?。！？][\"'”’»)]{0,3}\\s", Pattern.UNICODE_CHARACTER_CLASS);
+      Pattern.compile(
+          "[.!?]" + SENTENCE_CLOSERS + "\\s|[。！？]" + SENTENCE_CLOSERS + "\\s?",
+          Pattern.UNICODE_CHARACTER_CLASS);
   private static final Pattern WHITESPACE = Pattern.compile("\\s", Pattern.UNICODE_CHARACTER_CLASS);
-  // Kana voicing marks distinguish words.
-  private static final Pattern STRIPPED_MARKS = Pattern.compile("[\\p{M}&&[^\\x{3099}\\x{309A}]]+");
+  private static final Pattern FOLDABLE_MARKS =
+      Pattern.compile(
+          "([\\p{L}&&[\\p{IsLatin}\\p{IsGreek}\\p{IsCyrillic}\\p{IsArabic}\\p{IsHebrew}]])\\p{M}++");
+  private static final Map<String, String> LETTER_FOLDS =
+      Map.of(
+          "ł", "l", "ø", "o", "æ", "ae", "œ", "oe", "ß", "ss", "đ", "d", "ð", "d", "þ", "th", "ħ",
+          "h", "ı", "i");
+  private static final Pattern FOLDABLE_LETTERS =
+      Pattern.compile("[" + String.join("", LETTER_FOLDS.keySet()) + "]");
   // The prolonged sound mark has script Common and belongs in kana runs.
-  private static final String CJK_RUN_CHARACTERS =
+  private static final String CJK_CHARACTERS =
       "\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHangul}\\x{30FC}";
-  private static final String CJK_GROUP = "cjk";
+  private static final String SOUTHEAST_ASIAN_LETTERS =
+      "[\\p{L}&&[\\p{IsThai}\\p{IsLao}\\p{IsKhmer}\\p{IsMyanmar}]]";
+  private static final String BIGRAM_BASE =
+      "[" + CJK_CHARACTERS + SOUTHEAST_ASIAN_LETTERS + "&&[^\\p{M}]]";
+  private static final String WORD_NON_DIGIT =
+      "[\\p{L}\\p{N}\\p{M}&&[^\\p{Nd}" + BIGRAM_BASE + "]]";
+  private static final String NUMBER = "\\p{Nd}++(?:[.,]\\p{Nd}++)*+";
+  private static final String BIGRAM_GROUP = "bigram";
   private static final Pattern TERM =
       Pattern.compile(
           "(?<"
-              + CJK_GROUP
-              + ">["
-              + CJK_RUN_CHARACTERS
-              + "]+)|[\\p{L}\\p{N}&&[^"
-              + CJK_RUN_CHARACTERS
-              + "]]+");
+              + BIGRAM_GROUP
+              + ">(?:"
+              + BIGRAM_BASE
+              + "\\p{M}*+)++)|(?:"
+              + WORD_NON_DIGIT
+              + "++|"
+              + NUMBER
+              + ")++");
 
   private ContextFilePassageSearch() {}
 
@@ -53,7 +72,8 @@ public final class ContextFilePassageSearch {
     final List<ContextFilePassage> passages =
         nullOrEmpty(text) || queryTerms.isEmpty() || limit <= 0
             ? List.of()
-            : selectPassages(text, rankWindows(measureWindows(text, queryTerms)), limit);
+            : selectPassages(
+                text, rankWindows(measureWindows(text, queryTerms)), queryTerms, limit);
     return passages;
   }
 
@@ -112,9 +132,10 @@ public final class ContextFilePassageSearch {
     int count = 0;
     final Matcher matcher = TERM.matcher(folded);
     while (matcher.find()) {
-      if (matcher.start(CJK_GROUP) >= 0) {
-        count += forEachCjkTerm(folded, matcher.start(), matcher.end(), consumer);
-      } else if (folded.codePointCount(matcher.start(), matcher.end()) > 1) {
+      if (matcher.start(BIGRAM_GROUP) >= 0) {
+        count += forEachBigram(folded, matcher.start(), matcher.end(), consumer);
+      } else if (folded.codePointCount(matcher.start(), matcher.end()) > 1
+          || Character.isDigit(folded.codePointAt(matcher.start()))) {
         consumer.accept(matcher.group());
         count++;
       }
@@ -124,24 +145,42 @@ public final class ContextFilePassageSearch {
 
   private static String foldForSearch(String text) {
     final String decomposed = Normalizer.normalize(text, Normalizer.Form.NFKD);
-    final String stripped = STRIPPED_MARKS.matcher(decomposed).replaceAll("");
-    // Recompose voiced kana and Hangul syllables before forming bigrams.
-    return Normalizer.normalize(stripped, Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
+    final String stripped = FOLDABLE_MARKS.matcher(decomposed).replaceAll("$1");
+    final String lower =
+        Normalizer.normalize(stripped, Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
+    return FOLDABLE_LETTERS.matcher(lower).replaceAll(match -> LETTER_FOLDS.get(match.group()));
   }
 
-  private static int forEachCjkTerm(String text, int start, int end, Consumer<String> consumer) {
+  private static int forEachBigram(String text, int start, int end, Consumer<String> consumer) {
     int first = start;
-    int second = text.offsetByCodePoints(start, 1);
+    int second = bigramUnitEnd(text, start, end);
     int count = 0;
     // Overlapping pairs let queries match inside unspaced text.
     do {
-      final int termEnd = second < end ? text.offsetByCodePoints(second, 1) : end;
+      final int termEnd = second < end ? bigramUnitEnd(text, second, end) : end;
       consumer.accept(text.substring(first, termEnd));
       count++;
       first = second;
       second = termEnd;
     } while (second < end);
     return count;
+  }
+
+  private static int bigramUnitEnd(String text, int start, int end) {
+    int boundary = text.offsetByCodePoints(start, 1);
+    while (boundary < end && isCombiningMark(text.codePointAt(boundary))) {
+      boundary = text.offsetByCodePoints(boundary, 1);
+    }
+    return boundary;
+  }
+
+  private static boolean isCombiningMark(int codePoint) {
+    return switch (Character.getType(codePoint)) {
+      case Character.NON_SPACING_MARK,
+          Character.COMBINING_SPACING_MARK,
+          Character.ENCLOSING_MARK -> true;
+      default -> false;
+    };
   }
 
   private static List<ScoredWindow> rankWindows(List<Window> windows) {
@@ -165,8 +204,8 @@ public final class ContextFilePassageSearch {
       double averageLength,
       int windowCount,
       Map<String, Integer> documentFrequency) {
-    final double lengthPenalty =
-        BM25_K1 * (1 - BM25_B + BM25_B * window.wordCount() / averageLength);
+    final double normalizedLength = Math.max(window.wordCount(), averageLength) / averageLength;
+    final double lengthPenalty = BM25_K1 * (1 - BM25_B + BM25_B * normalizedLength);
     double score = 0;
     for (Map.Entry<String, Integer> match : window.matches().entrySet()) {
       final int matchingWindows = documentFrequency.get(match.getKey());
@@ -179,32 +218,59 @@ public final class ContextFilePassageSearch {
   }
 
   private static List<ContextFilePassage> selectPassages(
-      String text, List<ScoredWindow> ranked, int limit) {
+      String text, List<ScoredWindow> ranked, Set<String> queryTerms, int limit) {
     final List<ScoredWindow> selected = new ArrayList<>();
     for (ScoredWindow candidate : ranked) {
-      if (selected.stream().noneMatch(candidate::overlaps)) {
-        selected.add(candidate);
+      final ScoredWindow clipped = clipToUncoveredText(candidate, selected);
+      if (stillMatches(text, candidate, clipped, queryTerms)) {
+        selected.add(clipped);
         if (selected.size() == limit) {
           break;
         }
       }
     }
-    return selected.stream()
-        .map(
-            window ->
-                new ContextFilePassage()
-                    .withOffset(window.start())
-                    .withLength(window.end() - window.start())
-                    .withText(text.substring(window.start(), window.end()))
-                    .withScore(window.score()))
-        .toList();
+    return selected.stream().map(window -> window.toPassage(text)).toList();
+  }
+
+  private static ScoredWindow clipToUncoveredText(
+      ScoredWindow candidate, List<ScoredWindow> selected) {
+    ScoredWindow clipped = candidate;
+    for (ScoredWindow passage : selected) {
+      clipped = clipped.exclude(passage);
+    }
+    return clipped;
+  }
+
+  private static boolean stillMatches(
+      String text, ScoredWindow original, ScoredWindow clipped, Set<String> queryTerms) {
+    return original.equals(clipped)
+        || (clipped.start() < clipped.end()
+            && !measureWindow(text, clipped.start(), clipped.end(), queryTerms)
+                .matches()
+                .isEmpty());
   }
 
   private record Window(int start, int end, int wordCount, Map<String, Integer> matches) {}
 
   private record ScoredWindow(int start, int end, double score) {
-    boolean overlaps(ScoredWindow other) {
-      return start < other.end && other.start < end;
+    ScoredWindow exclude(ScoredWindow other) {
+      ScoredWindow uncovered = this;
+      if (start < other.end && other.start < end) {
+        // Windows advance farther than they overlap, so a selected neighbor covers only an edge.
+        uncovered =
+            start < other.start
+                ? new ScoredWindow(start, other.start, score)
+                : new ScoredWindow(Math.min(end, other.end), end, score);
+      }
+      return uncovered;
+    }
+
+    ContextFilePassage toPassage(String text) {
+      return new ContextFilePassage()
+          .withOffset(start)
+          .withLength(end - start)
+          .withText(text.substring(start, end))
+          .withScore(score);
     }
   }
 }

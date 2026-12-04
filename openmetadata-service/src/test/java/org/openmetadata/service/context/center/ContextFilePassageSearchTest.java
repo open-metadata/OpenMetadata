@@ -175,6 +175,17 @@ class ContextFilePassageSearchTest {
     assertEquals(sentence, passage.getText());
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"。", "！」", "？』", "。）", "！”", "？’"})
+  void usesAFullwidthSentenceBoundaryWithoutWhitespace(String ending) {
+    final String sentence = "水库" + "文".repeat(1100) + ending;
+    final String text = sentence + "山".repeat(1300);
+
+    final ContextFilePassage passage = ContextFilePassageSearch.search(text, "水库", 1).getFirst();
+
+    assertEquals(sentence, passage.getText());
+  }
+
   @Test
   void keepsOnlyTheBestOfTwoOverlappingMatches() {
     final String text =
@@ -193,6 +204,37 @@ class ContextFilePassageSearchTest {
     assertTrue(best.getText().contains("reservoir reservoir"));
     assertEquals(
         text.substring(best.getOffset(), best.getOffset() + best.getLength()), best.getText());
+  }
+
+  @Test
+  void clipsOverlappingWindowsWithSeparateMentions() {
+    final String query = "reservoir";
+    final String mention = query + " ";
+    final String text =
+        "filler ".repeat(14) + mention + "filler ".repeat(157) + mention + "filler ".repeat(120);
+
+    final List<ContextFilePassage> passages = ContextFilePassageSearch.search(text, query, 2);
+
+    assertEquals(2, passages.size());
+    final ContextFilePassage first = passages.getFirst();
+    final ContextFilePassage second = passages.getLast();
+    assertTrue(first.getScore() >= second.getScore());
+    assertTrue(first.getText().contains(query));
+    assertTrue(second.getText().contains(query));
+    assertTrue(
+        first.getOffset() + first.getLength() <= second.getOffset()
+            || second.getOffset() + second.getLength() <= first.getOffset());
+  }
+
+  @Test
+  void ranksTwoMentionsAheadOfOneInAShortFinalWindow() {
+    final String query = "reservoir";
+    final String text =
+        "reservoir reservoir " + "fill ".repeat(190) + "x".repeat(240) + " reservoir";
+
+    final ContextFilePassage passage = ContextFilePassageSearch.search(text, query, 1).getFirst();
+
+    assertEquals(0, passage.getOffset());
   }
 
   @Test
@@ -217,6 +259,84 @@ class ContextFilePassageSearchTest {
     assertEquals(text, passage.getText());
     assertEquals(text.length(), passage.getLength());
     assertEquals(text, ContextFilePassageSearch.search(text, "sao", 1).getFirst().getText());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"सेना, सोना", "பால், பல்"})
+  void keepsVowelSignsInDevanagariAndTamilWords(String query, String otherText) {
+    assertTrue(ContextFilePassageSearch.search(otherText, query, 1).isEmpty());
+    assertEquals(1, ContextFilePassageSearch.search(query, query, 1).size());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "Łódź, lodz",
+    "Straße, strasse",
+    "sø, so",
+    "æon, aeon",
+    "cœur, coeur",
+    "đi, di",
+    "að, ad",
+    "þing, thing",
+    "ħut, hut",
+    "ışık, isik"
+  })
+  void foldsLettersWithoutCompatibilityDecompositions(String text, String query) {
+    final List<ContextFilePassage> passages = ContextFilePassageSearch.search(text, query, 1);
+
+    assertEquals(1, passages.size());
+    assertEquals(text, passages.getFirst().getText());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "ฉันเรียนภาษาไทย, ภาษา",
+    "ຂ້ອຍຮຽນພາສາລາວ, ພາສາ",
+    "ខ្ញុំរៀនភាសាខ្មែរ, ភាសា",
+    "မြန်မာဘာသာစကား, ဘာသာ"
+  })
+  void findsWordsInsideUnspacedSoutheastAsianText(String text, String query) {
+    final List<ContextFilePassage> passages = ContextFilePassageSearch.search(text, query, 1);
+
+    assertEquals(1, passages.size());
+    assertEquals(text, passages.getFirst().getText());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"ป่า, เดินเข้าป่า, เห็นป้าเดินมา", "กิน, ฉันกินข้าว, กิ่งไม้"})
+  void keepsCombiningMarksOnThaiBigramUnits(String query, String matchingText, String otherText) {
+    assertEquals(1, ContextFilePassageSearch.search(matchingText, query, 1).size());
+    assertTrue(ContextFilePassageSearch.search(otherText, query, 1).isEmpty());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"4.2, 4 and 2", "𐒡.𐒢, 𐒡 and 𐒢"})
+  void matchesADecimalAsOneTerm(String query, String separateDigits) {
+    final String version = "Version " + query + ".";
+    final String text =
+        "Sections " + separateDigits + ". " + "Background material. ".repeat(120) + version;
+
+    final List<ContextFilePassage> passages = ContextFilePassageSearch.search(text, query, 2);
+
+    assertEquals(1, passages.size());
+    assertTrue(passages.getFirst().getText().endsWith(version));
+  }
+
+  @Test
+  void distinguishesNumbersWithGroupingSeparators() {
+    assertTrue(ContextFilePassageSearch.search("$5,000", "1,000", 1).isEmpty());
+    assertEquals(1, ContextFilePassageSearch.search("$1,000", "1,000", 1).size());
+  }
+
+  @Test
+  void ranksAWindowContainingTheQueriedSingleDigitFirst() {
+    final String text =
+        "Status 5. Status 6. Status 7. " + "Background material. ".repeat(120) + "Status 3.";
+
+    final ContextFilePassage passage =
+        ContextFilePassageSearch.search(text, "status 3", 1).getFirst();
+
+    assertTrue(passage.getText().endsWith("Status 3."));
   }
 
   @Test

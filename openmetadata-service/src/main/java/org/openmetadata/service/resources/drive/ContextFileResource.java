@@ -77,8 +77,8 @@ import org.openmetadata.service.attachments.AssetService;
 import org.openmetadata.service.attachments.AssetServiceFactory;
 import org.openmetadata.service.attachments.AzureAssetService;
 import org.openmetadata.service.attachments.S3AssetService;
-import org.openmetadata.service.context.center.ContextFilePassageSearch;
 import org.openmetadata.service.context.center.ContextFileProcessingService;
+import org.openmetadata.service.context.center.ContextFileTextService;
 import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -122,11 +122,13 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
 
   private final ContextFileMapper mapper = new ContextFileMapper();
   private final ContextFileProcessingService extractionService;
+  private final ContextFileTextService textService;
   private long maxFileSize = 5 * 1024 * 1024L;
 
   public ContextFileResource(Authorizer authorizer, Limits limits) {
     super(CONTEXT_FILE_ENTITY, authorizer, limits);
     this.extractionService = new ContextFileProcessingService(repository);
+    this.textService = new ContextFileTextService(repository);
   }
 
   @Override
@@ -331,12 +333,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       @QueryParam("q") @NotBlank String query,
       @QueryParam("limit") @DefaultValue("5") @Min(1) @Max(10) int limit) {
     final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
-    final String text = repository.getCanonicalText(file);
-    return new ContextFilePassageSearchResponse()
-        .withFileId(file.getId())
-        .withFileName(file.getName())
-        .withTotalChars(text.length())
-        .withPassages(ContextFilePassageSearch.search(text, query, limit));
+    return textService.searchPassages(file, query, limit);
   }
 
   @GET
@@ -349,15 +346,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       @QueryParam("offset") @DefaultValue("0") @Min(0) int offset,
       @QueryParam("length") @DefaultValue("4000") @Min(1) @Max(8000) int length) {
     final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
-    final String text = repository.getCanonicalText(file);
-    final int start = Math.min(offset, text.length());
-    final int end = start + Math.min(length, text.length() - start);
-    return new ContextFileTextResponse()
-        .withFileId(file.getId())
-        .withFileName(file.getName())
-        .withTotalChars(text.length())
-        .withOffset(start)
-        .withText(text.substring(start, end));
+    return textService.readText(file, offset, length);
   }
 
   @GET
