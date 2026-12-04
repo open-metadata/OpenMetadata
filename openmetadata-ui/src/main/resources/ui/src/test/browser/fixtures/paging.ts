@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { http, HttpResponse, JsonBodyType } from 'msw';
+import { http, HttpResponse } from 'msw';
 import { worker } from '../msw';
 
 /**
@@ -87,12 +87,11 @@ export const searchPage = <T>(items: T[], url: URL) => {
 
 export type RecordedCall = URL;
 
-/** GET handler that serves a paged list (cursor by default) and records every request. */
+/** GET handler that serves a cursor-paged list and records every request. */
 export const serveList = <T>(
   path: string,
   items: T[],
-  isPageRequest: (url: URL) => boolean = () => true,
-  page: (items: T[], url: URL) => JsonBodyType = cursorPage
+  isPageRequest: (url: URL) => boolean = () => true
 ) => {
   const calls: RecordedCall[] = [];
   worker.use(
@@ -102,7 +101,7 @@ export const serveList = <T>(
         calls.push(url);
       }
 
-      return HttpResponse.json(page(items, url));
+      return HttpResponse.json(cursorPage(items, url));
     })
   );
 

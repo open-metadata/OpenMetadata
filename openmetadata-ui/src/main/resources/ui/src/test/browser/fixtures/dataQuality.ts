@@ -158,8 +158,10 @@ const nameMatches = (
 /**
  * GET /dataQuality/testCases/search/list. Filters on the parameters that change
  * which rows are visible (`q`, `testCaseStatus`, `entityLink`, `testSuiteId`,
- * `include`); other parameters are only recorded. The server ignores
- * `includePermissions` on this list, so no `entityPermissions` come back.
+ * `include`); other parameters are only recorded. As in SearchListFilter,
+ * `entityLink` also matches the entity's columns only with
+ * `includeAllTests=true`. The server ignores `includePermissions` on this
+ * list, so no `entityPermissions` come back.
  * Records page requests only (`limit=0` count requests are skipped).
  */
 export const serveTestCases = (testCases: TestCase[]) => {
@@ -174,11 +176,17 @@ export const serveTestCases = (testCases: TestCase[]) => {
       const entityLink = url.searchParams.get('entityLink')?.replace(/>$/, '');
       const testSuiteId = url.searchParams.get('testSuiteId');
       const include = url.searchParams.get('include') ?? 'non-deleted';
+      const includeAllTests =
+        url.searchParams.get('includeAllTests') === 'true';
       const keep: ((testCase: TestCase) => boolean)[] = [
         (testCase) => nameMatches(testCase, url.searchParams.get('q') ?? ''),
         (testCase) =>
           !statuses.length || statuses.includes(testCase.testCaseStatus ?? ''),
-        (testCase) => !entityLink || testCase.entityLink.startsWith(entityLink),
+        (testCase) =>
+          !entityLink ||
+          (includeAllTests
+            ? testCase.entityLink.startsWith(entityLink)
+            : testCase.entityLink === `${entityLink}>`),
         (testCase) => !testSuiteId || testCase.testSuite.id === testSuiteId,
         (testCase) =>
           include === 'all' ||
