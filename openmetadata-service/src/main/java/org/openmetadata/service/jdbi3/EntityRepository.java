@@ -14959,17 +14959,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
+  /**
+   * Loads the policy fields a single-entity authorization loads ({@link
+   * ResourceContext#authorizationFields}), inherited values included, in one batch per field. Not
+   * {@link #setFieldsInBulk}: that also clears unrequested fields (e.g. a table's schemaDefinition)
+   * on these same objects, which the bulk write reuses as its originals.
+   */
   public void enrichEntitiesForAuth(List<T> entities) {
-    if (entities == null || entities.isEmpty()) return;
-    Map<UUID, List<EntityReference>> ownersMap = batchFetchOwners(entities);
-    Map<UUID, List<EntityReference>> domainsMap = batchFetchDomains(entities);
-    for (T entity : entities) {
-      entity.setOwners(ownersMap.getOrDefault(entity.getId(), entity.getOwners()));
-      entity.setDomains(domainsMap.getOrDefault(entity.getId(), entity.getDomains()));
-    }
-    // Authorize as a single PUT does, with inherited owners and domains (e.g. a table's from its
-    // schema); one parent load per type for the whole request, marked inherited so never written.
-    setInheritedFields(entities, new Fields(Set.of(FIELD_OWNERS, FIELD_DOMAINS)));
+    if (nullOrEmpty(entities)) return;
+    Fields fields = ResourceContext.authorizationFields(this);
+    fetchAndSetFields(entities, fields);
+    setInheritedFields(entities, fields);
   }
 
   /**

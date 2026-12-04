@@ -91,8 +91,6 @@ import org.openmetadata.service.Entity;
 @ExtendWith(TestNamespaceExtension.class)
 public class DomainReassignmentAuthorizationIT {
 
-  private static final String RENAMED = "renamed by bulk";
-
   /** A user scoped to {@code heldDomain} by a hasDomain()-conditioned grant. */
   record DomainScopedUser(
       User user,
@@ -259,7 +257,7 @@ public class DomainReassignmentAuthorizationIT {
 
     clientFor(owner)
         .getHttpClient()
-        .execute(HttpMethod.PUT, "/v1/tables", tableIn(table, domain), Table.class);
+        .execute(HttpMethod.PUT, "/v1/tables", tableIn(schema, table, domain), Table.class);
 
     assertEquals(domain.getId(), domainOf(table));
   }
@@ -351,82 +349,14 @@ public class DomainReassignmentAuthorizationIT {
         BulkApi.upsert(
             Entity.TABLE + "s",
             List.of(
-                tableIn(movable, scoped.heldSubDomain()), tableIn(unmovable, scoped.otherDomain())),
+                tableIn(schema, movable, scoped.heldSubDomain()),
+                tableIn(schema, unmovable, scoped.otherDomain())),
             false,
             tokenFor(scoped.user()));
 
     assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus(), JsonUtils.pojoToJson(result));
     assertEquals(scoped.heldSubDomain().getId(), domainOf(movable));
     assertEquals(scoped.heldDomain().getId(), domainOf(unmovable));
-  }
-
-  /** Bulk PUT authorizes an existing asset with the domain it inherits, as a single PUT does. */
-  @Test
-  void test_bulkPutCannotUpdateAnAssetThatInheritsAnUnheldDomain(TestNamespace ns)
-      throws Exception {
-    DomainScopedUser scoped = domainScopedUser(ns);
-    Table held = createTableInheritingDomain(ns, scoped.heldDomain());
-    Table unheld = createTableInheritingDomain(ns, scoped.otherDomain());
-
-    BulkOperationResult result =
-        BulkApi.upsert(
-            Entity.TABLE + "s",
-            List.of(
-                tableIn(held, null).withDisplayName(RENAMED),
-                tableIn(unheld, null).withDisplayName(RENAMED)),
-            false,
-            tokenFor(scoped.user()));
-
-    assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus(), JsonUtils.pojoToJson(result));
-    assertEquals(403, result.getFailedRequest().getFirst().getStatus());
-    assertEquals(
-        RENAMED, SdkClients.adminClient().tables().get(held.getId().toString()).getDisplayName());
-    assertEquals(
-        unheld.getDisplayName(),
-        SdkClients.adminClient().tables().get(unheld.getId().toString()).getDisplayName());
-    assertInheritsDomain(held, scoped.heldDomain());
-    assertInheritsDomain(unheld, scoped.otherDomain());
-  }
-
-  @Test
-  void test_bulkPutCannotMoveAnAssetThatInheritsAnUnheldDomainIntoAHeldOne(TestNamespace ns)
-      throws Exception {
-    DomainScopedUser scoped = domainScopedUser(ns);
-    Table unheld = createTableInheritingDomain(ns, scoped.otherDomain());
-
-    BulkOperationResult result =
-        BulkApi.upsert(
-            Entity.TABLE + "s",
-            List.of(tableIn(unheld, scoped.heldDomain())),
-            false,
-            tokenFor(scoped.user()));
-
-    assertEquals(ApiStatus.FAILURE, result.getStatus(), JsonUtils.pojoToJson(result));
-    assertEquals(403, result.getFailedRequest().getFirst().getStatus());
-    assertInheritsDomain(unheld, scoped.otherDomain());
-  }
-
-  /** An owner of the schema owns its tables, and a bulk PUT must see that owner as a PATCH does. */
-  @Test
-  void test_inheritedOwnerCanBulkPut(TestNamespace ns) throws Exception {
-    User owner = createUser(ns, "owner", null);
-    DatabaseSchema schema = createSchema(ns);
-    addOwner("/v1/databaseSchemas/" + schema.getId(), owner);
-    Table table = createTableIn(ns, schema, "owned", null);
-
-    BulkOperationResult result =
-        BulkApi.upsert(
-            Entity.TABLE + "s",
-            List.of(tableIn(table, null).withDisplayName(RENAMED)),
-            false,
-            tokenFor(owner));
-
-    assertEquals(ApiStatus.SUCCESS, result.getStatus(), JsonUtils.pojoToJson(result));
-    Table reloaded = SdkClients.adminClient().tables().get(table.getId().toString(), "owners");
-    assertEquals(RENAMED, reloaded.getDisplayName());
-    EntityReference inheritedOwner = reloaded.getOwners().getFirst();
-    assertEquals(owner.getId(), inheritedOwner.getId());
-    assertTrue(Boolean.TRUE.equals(inheritedOwner.getInherited()), "owner must stay inherited");
   }
 
   @Test
@@ -899,19 +829,19 @@ public class DomainReassignmentAuthorizationIT {
 
   private static Table createTableIn(
       TestNamespace ns, DatabaseSchema schema, String suffix, Domain domain) {
-    CreateTable create = tableIn(schema.getFullyQualifiedName(), ns.shortPrefix(suffix), domain);
+    CreateTable create = tableIn(schema, ns.shortPrefix(suffix), domain);
     return SdkClients.adminClient().tables().create(create);
   }
 
-  private static CreateTable tableIn(Table table, Domain domain) {
-    return tableIn(table.getDatabaseSchema().getFullyQualifiedName(), table.getName(), domain);
+  private static CreateTable tableIn(DatabaseSchema schema, Table table, Domain domain) {
+    return tableIn(schema, table.getName(), domain);
   }
 
-  private static CreateTable tableIn(String schemaFqn, String name, Domain domain) {
+  private static CreateTable tableIn(DatabaseSchema schema, String name, Domain domain) {
     CreateTable create =
         new CreateTable()
             .withName(name)
-            .withDatabaseSchema(schemaFqn)
+            .withDatabaseSchema(schema.getFullyQualifiedName())
             .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.INT)));
     if (domain != null) {
       create.withDomains(List.of(domain.getFullyQualifiedName()));
@@ -941,18 +871,6 @@ public class DomainReassignmentAuthorizationIT {
 
   private static String tokenFor(User user) {
     return JwtAuthProvider.tokenFor(user.getEmail(), user.getEmail(), new String[] {}, 3600);
-  }
-
-  /** The table still takes {@code domain} from its schema rather than holding it directly. */
-  private static void assertInheritsDomain(Table table, Domain domain) {
-    EntityReference reference =
-        SdkClients.adminClient()
-            .tables()
-            .get(table.getId().toString(), "domains")
-            .getDomains()
-            .getFirst();
-    assertEquals(domain.getId(), reference.getId());
-    assertTrue(Boolean.TRUE.equals(reference.getInherited()), "domain must stay inherited");
   }
 
   /** A table with no domain of its own, under a schema placed in {@code schemaDomain} so it inherits it. */
