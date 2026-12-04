@@ -75,7 +75,8 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 class AgentSparqlServiceTest {
   private static final String SPARQL_JSON = "application/sparql-results+json";
   private static final String SELECT_ALL = "SELECT ?s WHERE { ?s ?p ?o }";
-  private static final AccessScope SYSTEM_SCOPE = AccessScope.system("unit-test");
+  private static final AccessScope SYSTEM_SCOPE =
+      AccessScope.system(AccessScope.SystemReason.UNIT_TEST);
 
   private final RdfRepository repository = mock(RdfRepository.class);
 

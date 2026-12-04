@@ -104,7 +104,8 @@ class RdfProjectionStateResolverTest {
         RdfProjectionState.DEGRADED, resolver.resolveForScope(AccessScope.forUser(nonAdmin)));
     assertEquals(RdfProjectionState.READY, resolver.resolveForScope(AccessScope.forUser(admin)));
     assertEquals(
-        RdfProjectionState.READY, resolver.resolveForScope(AccessScope.system("admin-sparql")));
+        RdfProjectionState.READY,
+        resolver.resolveForScope(AccessScope.system(AccessScope.SystemReason.UNIT_TEST)));
   }
 
   @Test

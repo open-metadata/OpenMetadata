@@ -1904,7 +1904,7 @@ public class RdfRepository {
 
   public String executeSparqlQueryDirect(String query, String format) {
     return executeSparqlQueryDirect(
-        query, format, AccessScope.system("legacy-subjectless-sparql-query"));
+        query, format, AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
   }
 
   public String executeSparqlQueryDirect(String query, String format, AccessScope scope) {
@@ -1931,7 +1931,7 @@ public class RdfRepository {
    */
   public String executeAssertedSparqlQuery(final String query, final String format) {
     return executeAssertedSparqlQuery(
-        query, format, AccessScope.system("legacy-subjectless-asserted-sparql"));
+        query, format, AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
   }
 
   public String executeAssertedSparqlQuery(
@@ -2002,7 +2002,10 @@ public class RdfRepository {
   public InferenceQueryResult executeSparqlQueryWithInferenceResult(
       final String query, final String format, final String inferenceLevel) {
     return executeSparqlQueryWithInferenceResult(
-        query, format, inferenceLevel, AccessScope.system("legacy-subjectless-inferred-sparql"));
+        query,
+        format,
+        inferenceLevel,
+        AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
   }
 
   public InferenceQueryResult executeSparqlQueryWithInferenceResult(

@@ -107,7 +107,9 @@ class FusekiPolicyAstClientTest {
     assertEquals(
         EMPTY_SPARQL_JSON,
         stub.executeSparqlQuery(
-            "SELECT ?s WHERE { ?s ?p ?o }", "json", AccessScope.system("unit-test")));
+            "SELECT ?s WHERE { ?s ?p ?o }",
+            "json",
+            AccessScope.system(AccessScope.SystemReason.UNIT_TEST)));
   }
 
   @Test
@@ -182,7 +184,9 @@ class FusekiPolicyAstClientTest {
 
         receivedPolicyAstHeader.set("sentinel");
         storage.executeSparqlQuery(
-            "SELECT ?s WHERE { ?s ?p ?o }", "json", AccessScope.system("internal-check"));
+            "SELECT ?s WHERE { ?s ?p ?o }",
+            "json",
+            AccessScope.system(AccessScope.SystemReason.UNIT_TEST));
         assertNull(receivedPolicyAstHeader.get());
       }
 

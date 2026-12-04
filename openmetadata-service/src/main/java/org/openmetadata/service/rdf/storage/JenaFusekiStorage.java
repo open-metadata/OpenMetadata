@@ -1542,7 +1542,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   @Override
   public String executeSparqlQuery(String sparqlQuery, String format) {
     return executeSparqlQuery(
-        sparqlQuery, format, AccessScope.system("legacy-subjectless-sparql-query"));
+        sparqlQuery, format, AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
   }
 
   @Override

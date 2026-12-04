@@ -322,7 +322,9 @@ class RdfResourcePolicyPushdownTest {
         .thenAnswer(
             inv ->
                 storage.executeSparqlQuery(
-                    inv.getArgument(0), inv.getArgument(1), AccessScope.system("admin-sparql")));
+                    inv.getArgument(0),
+                    inv.getArgument(1),
+                    AccessScope.system(AccessScope.SystemReason.UNIT_TEST)));
     return repository;
   }
 

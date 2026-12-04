@@ -48,7 +48,10 @@ public final class RdfSparqlService {
 
   public QueryResult query(ReadQuery query, String requestedFormat, String inferenceLevel) {
     return query(
-        query, requestedFormat, inferenceLevel, AccessScope.system("admin-or-legacy-sparql-query"));
+        query,
+        requestedFormat,
+        inferenceLevel,
+        AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
   }
 
   public QueryResult query(
@@ -69,7 +72,7 @@ public final class RdfSparqlService {
    */
   public String selectJsonWithoutInference(final String sparql) {
     return selectJsonWithoutInference(
-        sparql, AccessScope.system("legacy-subjectless-select-without-inference"));
+        sparql, AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
   }
 
   /** Scope-enforced variant pushing {@link AccessScope} down to Fuseki via Policy AST. */
