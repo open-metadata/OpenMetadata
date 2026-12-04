@@ -771,15 +771,17 @@ public class PermissionsResourceIT {
                 rule("fieldEdits", Rule.Effect.DENY, HEADER_FIELD_EDITS)));
     final Table table = createTestTable(adminClient, ns, "edit_all_allowed_table");
 
-    final Map<MetadataOperation, Permission.Access> access =
-        accessByOperation(principal.client(), table);
-    HEADER_FIELD_EDITS.forEach(
-        operation ->
-            assertEquals(Permission.Access.DENY, access.get(operation), operation.value()));
-    assertEquals(Permission.Access.ALLOW, access.get(MetadataOperation.EDIT_DISPLAY_NAME));
-
-    cleanupTable(adminClient, table);
-    cleanupPrincipal(adminClient, principal);
+    try {
+      final Map<MetadataOperation, Permission.Access> access =
+          accessByOperation(principal.client(), table);
+      HEADER_FIELD_EDITS.forEach(
+          operation ->
+              assertEquals(Permission.Access.DENY, access.get(operation), operation.value()));
+      assertEquals(Permission.Access.ALLOW, access.get(MetadataOperation.EDIT_DISPLAY_NAME));
+    } finally {
+      cleanupTable(adminClient, table);
+      cleanupPrincipal(adminClient, principal);
+    }
   }
 
   /** Allowing the header's field edits by name does not survive an EditAll deny. */
@@ -797,14 +799,16 @@ public class PermissionsResourceIT {
                 rule("fieldEdits", Rule.Effect.ALLOW, HEADER_FIELD_EDITS)));
     final Table table = createTestTable(adminClient, ns, "edit_all_denied_table");
 
-    final Map<MetadataOperation, Permission.Access> access =
-        accessByOperation(principal.client(), table);
-    HEADER_FIELD_EDITS.forEach(
-        operation ->
-            assertEquals(Permission.Access.DENY, access.get(operation), operation.value()));
-
-    cleanupTable(adminClient, table);
-    cleanupPrincipal(adminClient, principal);
+    try {
+      final Map<MetadataOperation, Permission.Access> access =
+          accessByOperation(principal.client(), table);
+      HEADER_FIELD_EDITS.forEach(
+          operation ->
+              assertEquals(Permission.Access.DENY, access.get(operation), operation.value()));
+    } finally {
+      cleanupTable(adminClient, table);
+      cleanupPrincipal(adminClient, principal);
+    }
   }
 
   private record Principal(OpenMetadataClient client, User user, Role role, Policy policy) {}

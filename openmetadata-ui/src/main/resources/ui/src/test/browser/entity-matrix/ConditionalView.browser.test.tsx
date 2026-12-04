@@ -37,7 +37,7 @@ import {
   PageConfig,
   servePickers,
 } from './entityMatrix';
-import { serviceConfigOf } from './serviceEntity.contract';
+import { serviceConfigOf, ServiceLabel } from './serviceEntity.contract';
 
 /** A user whose only role allows ViewAll on what it owns (`isOwner()`). */
 const VIEW_IF_OWNER: Persona = {
@@ -58,24 +58,31 @@ interface Case {
   childrenTab?: string;
 }
 
+/** A service page and the list its children tab (the page's second tab) loads. */
+const service = (label: ServiceLabel, children: string): Case => ({
+  label,
+  config: serviceConfigOf(label),
+  children: `/api/v1/${children}`,
+  child: `pw_child_of_${label}`,
+});
+
+// The asset pages ConditionalPermissions.spec.ts opens.
 const CASES: Case[] = [
-  {
-    label: 'DatabaseService',
-    config: serviceConfigOf('DatabaseService'),
-    children: '/api/v1/databases',
-    child: 'pw_child_database',
-  },
-  {
-    label: 'Database',
-    config: serviceConfigOf('Database'),
-    children: '/api/v1/databaseSchemas',
-    child: 'pw_child_schema',
-  },
+  service('ApiService', 'apiCollections'),
+  service('StorageService', 'containers'),
+  service('DashboardService', 'dashboards'),
+  service('MlmodelService', 'mlmodels'),
+  service('PipelineService', 'pipelines'),
+  service('SearchIndexService', 'searchIndexes'),
+  service('DatabaseService', 'databases'),
+  service('MessagingService', 'topics'),
+  service('Database', 'databaseSchemas'),
+  service('DatabaseSchema', 'tables'),
   {
     label: 'Container',
     config: entityConfig('Container'),
     children: '/api/v1/containers/name/:fqn/children',
-    child: 'pw_child_container',
+    child: 'pw_child_of_Container',
     childrenTab: 'children',
   },
 ];
@@ -142,7 +149,7 @@ describe('Conditional view permission', suiteTimeout(90_000), () => {
     );
 
     test(
-      'stays closed when someone else owns it',
+      'stays closed when the user does not own it',
       async () => {
         await mountClosed(withOneChild(entry));
 
@@ -160,7 +167,10 @@ describe('Conditional view permission', suiteTimeout(90_000), () => {
   test(
     'a service the server refuses with a 403 stays closed',
     async () => {
-      const owned = withOneChild(CASES[0], OWNED);
+      const owned = withOneChild(
+        service('DatabaseService', 'databases'),
+        OWNED
+      );
       // Registered after the entity's own handlers, so the refusal wins.
       const config: PageConfig = {
         ...owned,

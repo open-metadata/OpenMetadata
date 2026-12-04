@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseTestFactory;
 import org.openmetadata.it.util.SdkClients;
@@ -22,6 +23,7 @@ import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Database;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
@@ -148,23 +150,24 @@ public class PolicyEnforcementIT {
   /**
    * OrganizationPolicy lets every user view everything, so "ViewAll only for owners" is modelled
    * the way it takes effect on a seeded server: a ViewAll deny for everything the user does not
-   * own. The owner set on the service reaches the database below it.
+   * own. A database does not inherit its service's owners, so the owner is set on both, as the
+   * Playwright spec did; the schema inherits it from the database.
    */
   @Test
   void aViewAllForOwnersOpensOnlyTheOwnedServiceAndItsChildren(TestNamespace ns) {
     User user = createUser(ns, "viewowned", viewOnlyWhereRole(ns, "viewOwned", "isOwner()"), null);
-    ServiceWithDatabase owned = createServiceWithDatabase(ns);
-    ServiceWithDatabase other = createServiceWithDatabase(ns);
-    SdkClients.adminClient()
-        .databaseServices()
-        .patch(
-            owned.service().getId(),
-            addPatch("/owners", List.of(Map.of("id", user.getId(), "type", Entity.USER))));
+    ServiceHierarchy owned = createServiceHierarchy(ns);
+    ServiceHierarchy other = createServiceHierarchy(ns);
+    JsonNode ownedByUser =
+        addPatch("/owners", List.of(Map.of("id", user.getId(), "type", Entity.USER)));
+    OpenMetadataClient admin = SdkClients.adminClient();
+    admin.databaseServices().patch(owned.service().getId(), ownedByUser);
+    admin.databases().patch(owned.database().getId(), ownedByUser);
 
     assertViewOnlyThe(clientFor(user), owned, other);
   }
 
-  /** Same as the owner case, with the condition on a tag set on the service. */
+  /** Same as the owner case, with the condition on a tag the service passes down. */
   @Test
   void aViewAllForATagOpensOnlyTheTaggedServiceAndItsChildren(TestNamespace ns) {
     User user =
@@ -173,8 +176,8 @@ public class PolicyEnforcementIT {
             "viewtagged",
             viewOnlyWhereRole(ns, "viewTagged", "matchAnyTag('" + PERSONAL_TAG + "')"),
             null);
-    ServiceWithDatabase tagged = createServiceWithDatabase(ns);
-    ServiceWithDatabase other = createServiceWithDatabase(ns);
+    ServiceHierarchy tagged = createServiceHierarchy(ns);
+    ServiceHierarchy other = createServiceHierarchy(ns);
     SdkClients.adminClient()
         .databaseServices()
         .patch(
@@ -191,21 +194,26 @@ public class PolicyEnforcementIT {
     assertViewOnlyThe(clientFor(user), tagged, other);
   }
 
-  private record ServiceWithDatabase(DatabaseService service, Database database) {}
+  private record ServiceHierarchy(
+      DatabaseService service, Database database, DatabaseSchema schema) {}
 
-  private static ServiceWithDatabase createServiceWithDatabase(TestNamespace ns) {
+  private static ServiceHierarchy createServiceHierarchy(TestNamespace ns) {
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    return new ServiceWithDatabase(
-        service, DatabaseTestFactory.create(ns, service.getFullyQualifiedName()));
+    Database database = DatabaseTestFactory.create(ns, service.getFullyQualifiedName());
+    return new ServiceHierarchy(
+        service, database, DatabaseSchemaTestFactory.create(ns, database.getFullyQualifiedName()));
   }
 
   private static void assertViewOnlyThe(
-      OpenMetadataClient asUser, ServiceWithDatabase visible, ServiceWithDatabase hidden) {
+      OpenMetadataClient asUser, ServiceHierarchy visible, ServiceHierarchy hidden) {
     assertDoesNotThrow(() -> asUser.databaseServices().get(visible.service().getId()));
     assertDoesNotThrow(() -> asUser.databases().get(visible.database().getId()));
+    assertDoesNotThrow(() -> asUser.databaseSchemas().get(visible.schema().getId()));
     assertThrows(
         ForbiddenException.class, () -> asUser.databaseServices().get(hidden.service().getId()));
     assertThrows(ForbiddenException.class, () -> asUser.databases().get(hidden.database().getId()));
+    assertThrows(
+        ForbiddenException.class, () -> asUser.databaseSchemas().get(hidden.schema().getId()));
   }
 
   private static Role viewOnlyWhereRole(TestNamespace ns, String name, String condition) {
