@@ -64,7 +64,7 @@ export const KEY_HINT = {
 
 /** The handler accepts ⌘ or Ctrl; the label names the one this platform uses. */
 export const OPEN_SEARCH_SHORTCUT = IS_APPLE ? '⌘K' : 'Ctrl+K';
-/** The same shortcut as key icons; each icon is trimmed to its glyph on a 17-unit-tall canvas. */
+/** The same shortcut as key icons, each drawn on a 20×20 canvas so they share one scale. */
 export const OPEN_SEARCH_KEYS = IS_APPLE
   ? [KeyboardCommand, KeyboardK]
   : [KeyboardControl, KeyboardK];
