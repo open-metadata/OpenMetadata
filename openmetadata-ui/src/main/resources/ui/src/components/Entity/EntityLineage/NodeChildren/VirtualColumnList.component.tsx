@@ -22,12 +22,19 @@ import {
   EntityChildrenItem,
 } from '../../../../interface/lineage.interface';
 import EntityLink from '../../../../utils/EntityLink';
+import { getParentPathFromFQN } from '../../../../utils/FqnUtils';
 import { ColumnContent } from '../CustomNode.utils';
 
 export interface VirtualColumnListProps {
   flatItems: EntityChildren;
   isLoading: boolean;
   nodeId?: string;
+  entityFqn?: string;
+  /**
+   * Search and the lineage filter drop parent rows, so nested columns are
+   * shown flat with their path inside the entity (`Orders.customer_id`).
+   */
+  showChildPath?: boolean;
   onColumnHover?: (columnFqn?: string) => void;
   onColumnSelect?: (columnFqn?: string) => void;
   onColumnLineageEdit?: (
@@ -44,6 +51,8 @@ const VirtualColumnList = ({
   flatItems,
   isLoading,
   nodeId,
+  entityFqn,
+  showChildPath = false,
   onColumnHover,
   onColumnSelect,
   onColumnLineageEdit,
@@ -137,14 +146,18 @@ const VirtualColumnList = ({
     (column: EntityChildrenItem, className: string) => {
       const { depth = 0 } = 'depth' in column ? column : {};
       const columnSummary = getColumnSummary(column);
+      const parentPath = showChildPath
+        ? getParentPathFromFQN(column.fullyQualifiedName ?? '', entityFqn)
+        : undefined;
 
       return (
         <ColumnContent
           className={className}
           column={column}
-          depth={depth}
+          depth={showChildPath ? 0 : depth}
           isLoading={isLoading}
           key={column.fullyQualifiedName}
+          parentPath={parentPath}
           showDataObservabilitySummary={showDataObservabilitySummary}
           summary={columnSummary}
           onColumnHover={onColumnHover}
@@ -155,8 +168,10 @@ const VirtualColumnList = ({
     },
     // selectedColumn triggers re-render when column selection changes
     [
+      entityFqn,
       getColumnSummary,
       isLoading,
+      showChildPath,
       onColumnHover,
       onColumnLineageEdit,
       onColumnSelect,
