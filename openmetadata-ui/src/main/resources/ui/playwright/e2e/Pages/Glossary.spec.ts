@@ -2064,8 +2064,9 @@ test.describe('Glossary tests', () => {
 
   test(
     'Verify Glossary Deny Permission',
-    migratedTo.browser(
-      'src/test/browser/glossary/GlossaryHeaderActions.browser.test.tsx'
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryHeaderActions.browser.test.tsx',
+      'GlossaryResourceIT#getByName_aDenyRuleOnATagRefusesTheGlossary'
     ),
     async ({ browser }) => {
       const { afterAction, apiContext } = await performAdminLogin(browser);

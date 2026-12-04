@@ -22,7 +22,11 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { Glossary } from '../../../generated/entity/data/glossary';
-import { GlossaryTerm } from '../../../generated/entity/data/glossaryTerm';
+import {
+  EntityStatus,
+  GlossaryTerm,
+} from '../../../generated/entity/data/glossaryTerm';
+import { uid } from '../fixtures/entities';
 import { serveEntity } from '../fixtures/entityPage';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
@@ -47,16 +51,28 @@ const openGlossary = async (glossary: Glossary = GLOSSARY) => {
   return server;
 };
 
-const openTerm = async (strip?: 'description') => {
+const TERM: GlossaryTerm = {
+  id: uid('7c2e3f9d', 1),
+  name: 'PW_Header_Term',
+  displayName: 'PW_Header_Term',
+  fullyQualifiedName: `${GLOSSARY.fullyQualifiedName}.PW_Header_Term`,
+  description: 'Term PW_Header_Term',
+  entityStatus: EntityStatus.Approved,
+  glossary: {
+    id: GLOSSARY.id,
+    type: 'glossary',
+    name: GLOSSARY.name,
+    fullyQualifiedName: GLOSSARY.fullyQualifiedName,
+  },
+  childrenCount: 0,
+};
+
+const openTerm = async (term: GlossaryTerm = TERM) => {
   const requests = serveGlossaryPage([
     { glossary: GLOSSARY, terms: [{ name: 'PW_Header_Term' }] },
   ]);
-  const fqn = `${GLOSSARY.fullyQualifiedName}.PW_Header_Term`;
-  const term = (await (
-    await fetch(`/api/v1/glossaryTerms/name/${fqn}`)
-  ).json()) as GlossaryTerm;
-  const stored = strip ? { ...term, description: undefined } : term;
-  const server = serveEntity('glossaryTerms', stored);
+  const fqn = term.fullyQualifiedName;
+  const server = serveEntity('glossaryTerms', term);
   await renderApp(`/glossary/${fqn}`);
 
   await expect
@@ -148,7 +164,8 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
   });
 
   test('a term without a description opens', async () => {
-    await openTerm('description');
+    const { description: _description, ...term } = TERM;
+    await openTerm(term as GlossaryTerm);
 
     await expect
       .element(page.getByTestId('entity-header-name'))

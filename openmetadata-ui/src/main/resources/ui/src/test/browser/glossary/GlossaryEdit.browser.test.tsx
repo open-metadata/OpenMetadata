@@ -89,12 +89,20 @@ describe('Editing a glossary and its terms', suiteTimeout(200_000), () => {
           .getByTestId(USERS[0].displayName ?? '')
       )
       .toBeVisible();
+    // The owner picker animates out; opening the reviewer picker before it is
+    // gone leaves two user search bars on the page.
+    await expect
+      .element(page.getByTestId('owner-select-users-search-bar'))
+      .not.toBeInTheDocument();
 
     await setUserOwners([USERS[1]], false, 'Add');
 
     await expect
       .element(page.getByTestId('glossary-reviewer'))
       .toHaveTextContent(USERS[1].displayName ?? '');
+    await expect
+      .element(page.getByTestId('owner-select-users-search-bar'))
+      .not.toBeInTheDocument();
 
     await toggleTag(
       page.getByTestId('tabs'),
