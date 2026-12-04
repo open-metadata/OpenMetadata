@@ -37,11 +37,13 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.lineage.DashboardChartLineageSync;
 import org.openmetadata.service.resources.dashboards.DashboardResource;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 @Slf4j
 public class DashboardRepository extends EntityRepository<Dashboard> {
@@ -389,6 +391,7 @@ public class DashboardRepository extends EntityRepository<Dashboard> {
           Entity.DASHBOARD_DATA_MODEL,
           Relationship.HAS);
     }
+    syncChartLineageAfterCommit(List.of(dashboard));
   }
 
   @Override
@@ -431,6 +434,20 @@ public class DashboardRepository extends EntityRepository<Dashboard> {
       }
     }
     bulkInsertRelationships(relationships);
+    syncChartLineageAfterCommit(entities);
+  }
+
+  /**
+   * Each lineage write runs in its own transaction, so the edges follow the dashboard's chart rows
+   * once those have committed. ADR:2026-12-04-the-server-owns-dashboard-to-chart-lineage
+   */
+  private void syncChartLineageAfterCommit(List<Dashboard> dashboards) {
+    List<Dashboard> snapshot = List.copyOf(dashboards);
+    PostCommitActionQueue.runOrDefer(
+        () ->
+            new DashboardChartLineageSync(
+                    Entity.getLineageRepository(), daoCollection.relationshipDAO())
+                .sync(snapshot));
   }
 
   @Override
@@ -708,6 +725,9 @@ public class DashboardRepository extends EntityRepository<Dashboard> {
       List<EntityReference> deleted = new ArrayList<>();
       recordListChange(
           field, oriEntities, updEntities, added, deleted, EntityUtil.entityReferenceMatch);
+      if (Entity.CHART.equals(entityType) && !(added.isEmpty() && deleted.isEmpty())) {
+        syncChartLineageAfterCommit(List.of(updated));
+      }
     }
 
     public void updateDashboardUrl(Dashboard original, Dashboard updated) {
