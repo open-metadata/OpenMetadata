@@ -131,28 +131,44 @@ class OntologyMigrationTest {
   }
 
   @Test
-  void resolvesAnInverseThatNamesAnExistingTypeInAnotherCaseOrByDisplayName() {
+  void resolvesAnInverseThatNamesAnExistingTypeInAnotherCase() {
     ObjectNode settings =
         settingsOf(
             baseType().withName("parentOf").withInverseRelation("ChildOf"),
-            baseType()
-                .withName("childOf")
-                .withDisplayName("Child Of")
-                .withInverseRelation("parentOf"),
-            baseType().withName("owns").withInverseRelation("Child Of"));
+            baseType().withName("childOf").withInverseRelation("parentOf"));
 
     List<OntologyMigration.InverseRename> renames =
         OntologyMigration.resolveUnresolvedInverses(settings);
 
     GlossaryTermRelationSettings repaired = toSettings(settings);
-    assertEquals(3, repaired.getRelationTypes().size(), "no type is created for a known type");
+    assertEquals(2, repaired.getRelationTypes().size(), "no type is created for a known type");
     assertEquals("childOf", typeNamed(repaired, "parentOf").getInverseRelation());
-    assertEquals("childOf", typeNamed(repaired, "owns").getInverseRelation());
+    assertEquals(List.of(new OntologyMigration.InverseRename("ChildOf", "childOf")), renames);
+  }
+
+  @Test
+  void anInverseMatchingOnlyAnotherTypesDisplayNameGetsItsOwnType() {
+    ObjectNode settings =
+        settingsOf(
+            baseType().withName("controls").withInverseRelation("controlledBy"),
+            baseType()
+                .withName("controlledBy")
+                .withDisplayName("Controlled By")
+                .withInverseRelation("controls"),
+            baseType().withName("regulates").withInverseRelation("Controlled By"));
+
+    List<OntologyMigration.InverseRename> renames =
+        OntologyMigration.resolveUnresolvedInverses(settings);
+
+    GlossaryTermRelationSettings repaired = toSettings(settings);
+    GlossaryTermRelationType created = typeNamed(repaired, "controlledBy2");
+    assertEquals("Controlled By", created.getDisplayName());
+    assertEquals("regulates", created.getInverseRelation());
+    assertEquals("controlledBy2", typeNamed(repaired, "regulates").getInverseRelation());
+    assertEquals("controls", typeNamed(repaired, "controlledBy").getInverseRelation());
     assertEquals(
-        List.of(
-            new OntologyMigration.InverseRename("ChildOf", "childOf"),
-            new OntologyMigration.InverseRename("Child Of", "childOf")),
-        renames);
+        List.of(new OntologyMigration.InverseRename("Controlled By", "controlledBy2")), renames);
+    assertEquals(4, MAPPER.map(repaired, "migration-test").size());
   }
 
   @Test

@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -176,16 +177,20 @@ public final class OntologyMigration {
 
   static List<InverseRename> resolveUnresolvedInverses(final ObjectNode settings) {
     final Map<String, InverseRename> renames = new LinkedHashMap<>();
+    final Map<String, ObjectNode> createdByText = new HashMap<>();
     if (settings.path(RELATION_TYPES) instanceof ArrayNode types) {
       for (final ObjectNode type : objectsOf(types)) {
-        resolveInverse(types, type, renames);
+        resolveInverse(types, type, renames, createdByText);
       }
     }
     return List.copyOf(renames.values());
   }
 
   private static void resolveInverse(
-      final ArrayNode types, final ObjectNode type, final Map<String, InverseRename> renames) {
+      final ArrayNode types,
+      final ObjectNode type,
+      final Map<String, InverseRename> renames,
+      final Map<String, ObjectNode> createdByText) {
     final String inverse = type.path(INVERSE_RELATION).asText(null);
     final boolean blank = inverse != null && inverse.isBlank();
     final boolean unresolved = inverse != null && !blank && findByName(types, inverse).isEmpty();
@@ -193,7 +198,7 @@ public final class OntologyMigration {
       type.remove(INVERSE_RELATION);
     }
     if (unresolved) {
-      pointAtResolvedType(types, type, inverse, renames);
+      pointAtResolvedType(types, type, inverse, renames, createdByText);
     }
   }
 
@@ -201,13 +206,20 @@ public final class OntologyMigration {
       final ArrayNode types,
       final ObjectNode type,
       final String inverse,
-      final Map<String, InverseRename> renames) {
+      final Map<String, InverseRename> renames,
+      final Map<String, ObjectNode> createdByText) {
     final String text = inverse.strip();
     // A symmetric relation is its own inverse, so links stored under the text belong to it.
+    // Otherwise match by name only, as 2.0 did (a display name is a label, not a key); types
+    // naming the same text share the one type created for it.
     final ObjectNode target =
         type.path(IS_SYMMETRIC).asBoolean(false)
             ? type
-            : findByNameOrDisplayName(types, text).orElseGet(() -> addInverse(types, type, text));
+            : findByNameIgnoringCase(types, text)
+                .orElseGet(
+                    () ->
+                        createdByText.computeIfAbsent(
+                            text.toLowerCase(Locale.ROOT), key -> addInverse(types, type, text)));
     final String resolvedName = target.path(NAME).asText();
     type.put(INVERSE_RELATION, resolvedName);
     renames.putIfAbsent(inverse, new InverseRename(inverse, resolvedName));
@@ -303,16 +315,6 @@ public final class OntologyMigration {
     return objectsOf(types).stream()
         .filter(type -> name.equalsIgnoreCase(type.path(NAME).asText(null)))
         .findFirst();
-  }
-
-  private static Optional<ObjectNode> findByNameOrDisplayName(
-      final ArrayNode types, final String text) {
-    return findByNameIgnoringCase(types, text)
-        .or(
-            () ->
-                objectsOf(types).stream()
-                    .filter(type -> text.equalsIgnoreCase(type.path(DISPLAY_NAME).asText(null)))
-                    .findFirst());
   }
 
   private static List<ObjectNode> objectsOf(final ArrayNode types) {

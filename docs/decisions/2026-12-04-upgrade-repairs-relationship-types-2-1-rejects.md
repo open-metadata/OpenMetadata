@@ -40,8 +40,9 @@ In one transaction, each stored type is changed only as far as a 2.1 save requir
    with a relative predicate, gets its default predicate with a numeric suffix until free; its IRI
    follows when it was unset or equal to the old predicate.
 4. Each stored link text that names no type exactly moves to a live type named by it ignoring
-   case, else to one whose display name matches ignoring case, else to a new associative type
-   whose display name is the text. A blank text moves to `relatedTo`.
+   case, else to a new associative type whose display name is the text; texts that differ only in
+   case share it. A display name is never matched, as 2.0 resolved link types by name only. A
+   blank text moves to `relatedTo`.
 5. Every glossary term link's type id and json fields are set from its column, as 2.1.0 did for
    the links it resolved.
 

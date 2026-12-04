@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-04 (initial)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** OntologyMigrationTest#createsTheInverseTypeAFreeTextInverseNamed; OntologyMigrationTest#resolvesAnInverseThatNamesAnExistingTypeInAnotherCaseOrByDisplayName; OntologyMigrationTest#generatedNameNeverCollidesWithAnExistingType; OntologyMigrationTest#aSymmetricTypesFreeTextInverseIsTheTypeItself; OntologyMigrationTest#aNameDefinedTwiceKeepsTheSystemDefinitionElseTheFirst; LegacyRelationshipTypeMapperTest#aNameWithASpaceGetsAnEncodedDefaultPredicate; LegacyRelationshipTypeMapperTest#aDottedNameIsStoredUnderTheQuotedFqnItIsLookedUpBy; OntologyInverseRepairMigrationIT
+- **Guard:** OntologyMigrationTest#createsTheInverseTypeAFreeTextInverseNamed; OntologyMigrationTest#resolvesAnInverseThatNamesAnExistingTypeInAnotherCase; OntologyMigrationTest#anInverseMatchingOnlyAnotherTypesDisplayNameGetsItsOwnType; OntologyMigrationTest#generatedNameNeverCollidesWithAnExistingType; OntologyMigrationTest#aSymmetricTypesFreeTextInverseIsTheTypeItself; OntologyMigrationTest#aNameDefinedTwiceKeepsTheSystemDefinitionElseTheFirst; LegacyRelationshipTypeMapperTest#aNameWithASpaceGetsAnEncodedDefaultPredicate; LegacyRelationshipTypeMapperTest#aDottedNameIsStoredUnderTheQuotedFqnItIsLookedUpBy; OntologyInverseRepairMigrationIT
 - **Related:** ADR:2026-11-19-relationship-type-references-carry-their-name; ADR:2026-12-04-upgrade-repairs-relationship-types-2-1-rejects
 
 ## Context
@@ -32,15 +32,17 @@ name exactly:
 1. A blank inverse is removed.
 2. A symmetric type's inverse points at the type itself, since a symmetric relation is its own
    inverse; links stored under the text are renamed to the type.
-3. An inverse that matches a configured type's name ignoring case, or else its display name
-   ignoring case, points at that type.
+3. An inverse that matches a configured type's name ignoring case points at that type. A display
+   name is never matched: 2.0 resolved an inverse by name only, so text equal to another type's
+   label (for example "Controlled By" on `regulates`, while `controlledBy` is the inverse of
+   `controls`) was never that type, and reusing it would leave a one-way pair.
 4. Otherwise a type is added to the settings for it: the display name is the inverse text; the
    name is that text in camelCase or, when that is not a valid name, `inverseOf<BaseName>`; a
    numeric suffix makes it unique ignoring case, and it is capped at 60 characters, below the
    64-character `relationType` column. It names the base type as its inverse, keeps the
    base type's category and symmetric flags, and mirrors the directional ones (`sourceMax` and
    `targetMax`, functional and inverse functional, domain and range, one-to-many and many-to-one).
-   Types that name the same missing inverse share one added type.
+   Types that name the same missing inverse, ignoring case, share one added type.
 
 Glossary term links stored under the old inverse text are renamed to the resolved name, in the
 column and in `json.relationType`. Where the same pair already has a row under that name, the old

@@ -282,7 +282,7 @@ public final class RelationshipTypeRepair {
 
   /**
    * Points each stored link type that names no stored type at one: a live type it names in another
-   * case or by display name, else a type created for it. A blank one reads as relatedTo.
+   * case, else a type created for it. A blank one reads as relatedTo.
    */
   private static List<LinkRename> resolveStoredLinkTypes(
       final List<ObjectNode> types,
@@ -306,21 +306,26 @@ public final class RelationshipTypeRepair {
       final List<ObjectNode> created) {
     final String text = stored.isBlank() ? DEFAULT_RELATION_TYPE : stored.strip();
     final ObjectNode target =
-        findLive(known, text).orElseGet(() -> createFor(known, text, taken, created));
+        findLive(known, text)
+            .or(() -> createdFor(created, text))
+            .orElseGet(() -> createFor(known, text, taken, created));
     return new LinkRename(stored, name(target));
   }
 
+  // Match by name only, as 2.0 resolved link types: a display name is a label, not a type's key.
   private static Optional<ObjectNode> findLive(final List<ObjectNode> known, final String text) {
-    final List<ObjectNode> live =
-        known.stream().filter(type -> !type.path(DELETED).asBoolean(false)).toList();
-    return live.stream()
+    return known.stream()
+        .filter(type -> !type.path(DELETED).asBoolean(false))
         .filter(type -> name(type).equalsIgnoreCase(text))
-        .findFirst()
-        .or(
-            () ->
-                live.stream()
-                    .filter(type -> text.equalsIgnoreCase(type.path(DISPLAY_NAME).asText(null)))
-                    .findFirst());
+        .findFirst();
+  }
+
+  // Texts differing only in case share the type this run created for the first of them.
+  private static Optional<ObjectNode> createdFor(
+      final List<ObjectNode> created, final String text) {
+    return created.stream()
+        .filter(type -> text.equalsIgnoreCase(type.path(DISPLAY_NAME).asText(null)))
+        .findFirst();
   }
 
   private static ObjectNode createFor(

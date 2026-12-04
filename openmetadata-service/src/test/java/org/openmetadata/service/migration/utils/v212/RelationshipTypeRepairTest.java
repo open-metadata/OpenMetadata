@@ -88,20 +88,33 @@ class RelationshipTypeRepairTest {
   void linksStoredUnderNoTypePointAtOneAndABlankOneReadsAsRelatedTo() {
     final RelationshipTypeRepair.Plan plan =
         RelationshipTypeRepair.plan(
-            storedBy210(), Set.of("controls", "Holder Of", "", "CONTROLS", "Controls Of"));
+            storedBy210(), Set.of("controls", "Holder Of", "holder of", "", "CONTROLS"));
 
     final RelationshipType holderOf = byName(pojos(plan.created())).get("holderOf");
     assertEquals("Holder Of", holderOf.getDisplayName());
     RelationshipTypeValidator.validate(holderOf);
     assertEquals(
-        1, plan.created().size(), "a type named in another case or by display name is reused");
+        1, plan.created().size(), "a type named in another case, or created for one, is reused");
     assertEquals(
         Set.of(
             new RelationshipTypeRepair.LinkRename("", "relatedTo"),
             new RelationshipTypeRepair.LinkRename("CONTROLS", "controls"),
-            new RelationshipTypeRepair.LinkRename("Controls Of", "controlledBy"),
-            new RelationshipTypeRepair.LinkRename("Holder Of", "holderOf")),
+            new RelationshipTypeRepair.LinkRename("Holder Of", "holderOf"),
+            new RelationshipTypeRepair.LinkRename("holder of", "holderOf")),
         Set.copyOf(plan.renames()));
+  }
+
+  @Test
+  void aLinkTextMatchingOnlyAnotherTypesDisplayNameGetsItsOwnType() {
+    final RelationshipTypeRepair.Plan plan =
+        RelationshipTypeRepair.plan(storedBy210(), Set.of("Controls Of"));
+
+    final RelationshipType controlsOf = byName(pojos(plan.created())).get("controlsOf");
+    assertEquals("Controls Of", controlsOf.getDisplayName());
+    RelationshipTypeValidator.validate(controlsOf);
+    assertEquals(
+        List.of(new RelationshipTypeRepair.LinkRename("Controls Of", "controlsOf")),
+        plan.renames());
   }
 
   @Test
