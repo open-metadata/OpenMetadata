@@ -3,8 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-04 (initial)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** OntologyMigrationTest#createsTheInverseTypeAFreeTextInverseNamed; OntologyMigrationTest#resolvesAnInverseThatNamesAnExistingTypeInAnotherCaseOrByDisplayName; OntologyMigrationTest#generatedNameNeverCollidesWithAnExistingType; OntologyInverseRepairMigrationIT
-- **Related:** ADR:2026-11-19-relationship-type-references-carry-their-name
+- **Guard:** OntologyMigrationTest#createsTheInverseTypeAFreeTextInverseNamed; OntologyMigrationTest#resolvesAnInverseThatNamesAnExistingTypeInAnotherCaseOrByDisplayName; OntologyMigrationTest#generatedNameNeverCollidesWithAnExistingType; OntologyMigrationTest#aSymmetricTypesFreeTextInverseIsTheTypeItself; LegacyRelationshipTypeMapperTest#aNameWithASpaceGetsAnEncodedDefaultPredicate; LegacyRelationshipTypeMapperTest#aDottedNameIsStoredUnderTheQuotedFqnItIsLookedUpBy; OntologyInverseRepairMigrationIT
+- **Related:** ADR:2026-11-19-relationship-type-references-carry-their-name; ADR:2026-12-04-upgrade-repairs-relationship-types-2-1-rejects
 
 ## Context
 
@@ -28,9 +28,11 @@ Before mapping the settings, the 2.1.0 data migration resolves every inverse tha
 a configured type name exactly:
 
 1. A blank inverse is removed.
-2. An inverse that matches a configured type's name ignoring case, or else its display name
+2. A symmetric type's inverse points at the type itself, since a symmetric relation is its own
+   inverse; links stored under the text are renamed to the type.
+3. An inverse that matches a configured type's name ignoring case, or else its display name
    ignoring case, points at that type.
-3. Otherwise a type is added to the settings for it: the display name is the inverse text; the
+4. Otherwise a type is added to the settings for it: the display name is the inverse text; the
    name is that text in camelCase or, when that is not a valid name, `inverseOf<BaseName>`; a
    numeric suffix makes it unique ignoring case, and it is capped at 60 characters, below the
    64-character `relationType` column. It names the base type as its inverse, keeps the
@@ -41,7 +43,16 @@ a configured type name exactly:
 Glossary term links stored under the old inverse text are renamed to the resolved name, in the
 column and in `json.relationType`. Where the same pair already has a row under that name, the old
 row is deleted instead. Links are renamed before the settings are written back, so an interrupted
-run repeats the whole repair. A second run finds nothing to repair.
+run repeats the whole repair. A second run finds nothing to repair. On MySQL the stored text is
+matched byte for byte, so a case-insensitive collation cannot merge two texts that differ in case.
+
+The conversion into `relationship_type_entity` runs in one transaction and only when that table is
+empty, and it only inserts. A changed 2.1.0 migration runs again on a cluster still at 2.1.0, and
+by then the table holds the types as 2.1 edited, deleted or hard-deleted them; overwriting them
+from the 2.0 settings would undo that. Each row's FQN is the quoted name and its `fqnHash` is
+`FullyQualifiedName.buildHash` of it, the hash a lookup by name computes, so a name holding a dot
+is one segment. A type with no predicate gets the default one with the name URL-encoded, so a name
+holding a space yields a valid URI.
 
 ## Consequences
 

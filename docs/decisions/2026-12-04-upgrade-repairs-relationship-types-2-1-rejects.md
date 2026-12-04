@@ -1,0 +1,61 @@
+# The 2.1.2 upgrade repairs relationship types a 2.1 save rejects
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-04 (initial)
+- **Deciders:** OpenMetadata maintainers
+- **Guard:** RelationshipTypeRepairTest; RelationshipTypeRepairMigrationIT; RelationshipTypeResolverTest#requireLooksUpADottedNameAsOneQuotedSegment
+- **Related:** ADR:2026-12-04-upgrade-turns-free-text-relation-inverses-into-relationship-types; ADR:2026-11-11-a-data-migration-carries-its-own-logic
+
+## Context
+
+The released 2.1.0 data migration stored every 2.0 relation type as a `RelationshipType` without
+the checks a 2.1 write runs (`RelationshipTypeValidator` and the unique predicate check). 2.0
+accepted shapes 2.1 rejects, so after an upgrade that succeeded:
+
+- saving such a type with no change fails: a symmetric type naming another type as its inverse, a
+  relative predicate, an incompatible characteristic pair, an asymmetric type that is its own
+  inverse, a functional type with no limit of one;
+- two types share a predicate, so whichever is saved second fails, and a seed type whose predicate
+  a custom type holds is never created (each start logs "already governed by");
+- glossary term links stored under a text that names no type (the inverse text of a type deleted
+  in 2.0) fail to read: the term page, the relations graph, search, PATCH and CSV export all error;
+- links 2.1.0 could not resolve never got the type id and json fields 2.1 reads;
+- a name holding a dot was stored under a hash no lookup computes.
+
+Clusters already at 2.1.0 or 2.1.1 do not run the corrected 2.1.0 migration again, so the repair
+is a 2.1.2 step, run once.
+
+## Decision
+
+In one transaction, each stored type is changed only as far as a 2.1 save requires:
+
+1. The FQN is the quoted name and `fqnHash` its `buildHash`.
+2. Both characteristics of an incompatible pair (symmetric/asymmetric, reflexive/irreflexive,
+   asymmetric/reflexive) are cleared; a functional type gets `sourceMax` 1 and an inverse
+   functional one `targetMax` 1; a symmetric type becomes its own inverse; an asymmetric type that
+   is its own inverse loses asymmetric. Inverse references are refreshed to their target's name.
+3. Every type ends with an absolute predicate no other type holds. A seed type's predicate is
+   reserved for that seed. Otherwise one holder keeps a predicate: live before deleted, system
+   before custom, the type whose own default it is, then by name. Every other holder, and any type
+   with a relative predicate, gets its default predicate with a numeric suffix until free; its IRI
+   follows when it was unset or equal to the old predicate.
+4. Each stored link text that names no type exactly moves to a live type named by it ignoring
+   case, else to one whose display name matches ignoring case, else to a new associative type
+   whose display name is the text. A blank text moves to `relatedTo`.
+5. Every glossary term link's type id and json fields are set from its column, as 2.1.0 did for
+   the links it resolved.
+
+The step works on rows and JSON trees, as every step after 2.1.0 does: the seed predicates it
+reserves, a created type's shape and id, and the default predicate are its own constants, frozen
+at the 2.1.2 seeds and formats. A type the repair does not need is not written, and a second run
+changes nothing. The runtime
+lookup by name quotes the name, as the stored FQN is quoted.
+
+## Consequences
+
+Every upgraded type can be saved again, the seed types are created on the next start, and every
+link reads under a stored type. Changes are logged per type; changed predicates need an RDF
+reindex to show in the graph store. Left alone on purpose: names that differ only in case (2.1
+allows them) and links of a soft-deleted type, which 2.1 refuses until the type is restored. A link 2.0
+stored under another type, as a symmetric type's inverse, keeps reading as that type: 2.0 kept no
+trace of the type it was saved under.

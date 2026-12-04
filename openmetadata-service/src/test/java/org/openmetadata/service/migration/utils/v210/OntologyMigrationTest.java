@@ -34,6 +34,7 @@ import org.openmetadata.schema.type.RelationshipTypeCategory;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.ontology.LegacyRelationshipTypeMapper;
 import org.openmetadata.service.ontology.RelationshipTypeIds;
+import org.openmetadata.service.ontology.RelationshipTypeValidator;
 
 class OntologyMigrationTest {
   private static final LegacyRelationshipTypeMapper MAPPER =
@@ -204,6 +205,38 @@ class OntologyMigrationTest {
     assertEquals(3, repaired.getRelationTypes().size());
     assertEquals("narrower", typeNamed(repaired, "broader").getInverseRelation());
     assertNull(typeNamed(repaired, "mentions").getInverseRelation());
+  }
+
+  @Test
+  void aSymmetricTypesFreeTextInverseIsTheTypeItself() {
+    ObjectNode settings =
+        settingsOf(
+            baseType().withName("peerOf").withIsSymmetric(true).withInverseRelation("Peer Of"));
+
+    List<OntologyMigration.InverseRename> renames =
+        OntologyMigration.resolveUnresolvedInverses(settings);
+
+    GlossaryTermRelationSettings repaired = toSettings(settings);
+    assertEquals(1, repaired.getRelationTypes().size(), "no second type is created");
+    assertEquals("peerOf", typeNamed(repaired, "peerOf").getInverseRelation());
+    assertEquals(List.of(new OntologyMigration.InverseRename("Peer Of", "peerOf")), renames);
+    MAPPER.map(repaired, "migration-test").forEach(RelationshipTypeValidator::validate);
+  }
+
+  @Test
+  void everyTypeTheRepairCreatesPassesTheChecksA21SaveRuns() {
+    ObjectNode settings =
+        settingsOf(
+            baseType().withName("dependsOn").withInverseRelation("Dependency Of"),
+            baseType()
+                .withName("owns")
+                .withIsAsymmetric(true)
+                .withIsFunctional(true)
+                .withInverseRelation("Owned By"));
+
+    OntologyMigration.resolveUnresolvedInverses(settings);
+
+    MAPPER.map(toSettings(settings), "migration-test").forEach(RelationshipTypeValidator::validate);
   }
 
   @Test

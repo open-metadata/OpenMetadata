@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.StreamSupport;
 import lombok.extern.slf4j.Slf4j;
@@ -32,7 +33,7 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.ontology.LegacyRelationshipTypeMapper;
-import org.openmetadata.service.util.EntityUtil;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public final class OntologyMigration {
@@ -44,12 +45,12 @@ public final class OntologyMigration {
   private static final String DESCRIPTION = "description";
   private static final String INVERSE_RELATION = "inverseRelation";
   private static final String IS_SYSTEM_DEFINED = "isSystemDefined";
+  private static final String IS_SYMMETRIC = "isSymmetric";
   private static final String CARDINALITY = "cardinality";
   private static final List<String> SHARED_FIELDS =
       List.of(
           "category",
           "isCrossGlossaryAllowed",
-          "isSymmetric",
           "isTransitive",
           "isReflexive",
           "isIrreflexive",
@@ -70,25 +71,54 @@ public final class OntologyMigration {
   private static final String GLOSSARY_TERM = "glossaryTerm";
   private static final String TERM_LINKS =
       " stale.fromEntity = :entity AND stale.toEntity = :entity AND stale.relation = :relation"
-          + " AND stale.relationType = :stored";
+          + " AND %s = :stored";
   // The inequality stops a case-insensitive collation from matching a stale row against itself.
   private static final String SAME_LINK_UNDER_RESOLVED_TYPE =
       " kept.fromId = stale.fromId AND kept.toId = stale.toId AND kept.relation = stale.relation"
-          + " AND kept.relationType = :resolved AND kept.relationType <> stale.relationType";
+          + " AND %s = :resolved AND kept.relationType <> stale.relationType";
+  // MySQL compares byte for byte, so one stored name never matches another in a different case.
+  private static final String MYSQL_EXACT =
+      "CONVERT(%s.relationType USING utf8mb4) COLLATE utf8mb4_bin";
+  private static final String POSTGRES_EXACT = "%s.relationType";
 
   /** A stored term-link relation type renamed to the type its inverse now resolves to. */
   record InverseRename(String storedName, String resolvedName) {}
 
   private OntologyMigration() {}
 
+  /**
+   * Converts the 2.0 settings once. Any change to this version's code re-runs it on a cluster
+   * already at 2.1.0, where the settings are stale: types stored by then are kept as 2.1 left
+   * them (ADR:2026-12-04-upgrade-turns-free-text-relation-inverses-into-relationship-types).
+   */
   public static void migrateRelationshipTypes(
       final Handle handle, final ConnectionType connectionType) {
+    handle.useTransaction(transaction -> convertOnce(transaction, connectionType));
+  }
+
+  private static void convertOnce(final Handle handle, final ConnectionType connectionType) {
+    if (hasRelationshipTypes(handle)) {
+      LOG.info("Relationship types are already stored; the 2.0 settings are not converted again");
+    } else {
+      convert(handle, connectionType);
+    }
+  }
+
+  private static void convert(final Handle handle, final ConnectionType connectionType) {
     repairUnresolvedInverses(handle, connectionType);
     final GlossaryTermRelationSettings settings = loadSettings(handle);
     final LegacyRelationshipTypeMapper mapper = new LegacyRelationshipTypeMapper(Clock.systemUTC());
     final List<RelationshipType> relationshipTypes = mapper.map(settings, SYSTEM_USER);
-    relationshipTypes.forEach(type -> upsert(handle, connectionType, type));
+    relationshipTypes.forEach(type -> insertRelationshipType(handle, connectionType, type));
     LOG.info("Migrated {} governed ontology relationship types", relationshipTypes.size());
+  }
+
+  private static boolean hasRelationshipTypes(final Handle handle) {
+    return handle
+            .createQuery("SELECT COUNT(*) FROM relationship_type_entity")
+            .mapTo(Long.class)
+            .one()
+        > 0;
   }
 
   static GlossaryTermRelationSettings loadSettings(final Handle handle) {
@@ -142,8 +172,11 @@ public final class OntologyMigration {
       final String inverse,
       final Map<String, InverseRename> renames) {
     final String text = inverse.strip();
+    // A symmetric relation is its own inverse, so links stored under the text belong to it.
     final ObjectNode target =
-        findByNameOrDisplayName(types, text).orElseGet(() -> addInverse(types, type, text));
+        type.path(IS_SYMMETRIC).asBoolean(false)
+            ? type
+            : findByNameOrDisplayName(types, text).orElseGet(() -> addInverse(types, type, text));
     final String resolvedName = target.path(NAME).asText();
     type.put(INVERSE_RELATION, resolvedName);
     renames.putIfAbsent(inverse, new InverseRename(inverse, resolvedName));
@@ -185,15 +218,24 @@ public final class OntologyMigration {
 
   private static String uniqueName(
       final ArrayNode types, final String inverseText, final String baseName) {
-    final String camelCase = camelCase(inverseText);
-    final String candidate =
-        VALID_NAME.matcher(camelCase).matches()
-            ? camelCase
-            : GENERATED_NAME_PREFIX + capitalize(baseName);
+    return uniqueName(
+        inverseText,
+        GENERATED_NAME_PREFIX + capitalize(baseName),
+        name -> findByNameIgnoringCase(types, name).isPresent());
+  }
+
+  /**
+   * A relation type name made from {@code text}, else {@code fallback}, suffixed until {@code
+   * taken} accepts it.
+   */
+  private static String uniqueName(
+      final String text, final String fallback, final Predicate<String> taken) {
+    final String camelCase = camelCase(text);
+    final String candidate = VALID_NAME.matcher(camelCase).matches() ? camelCase : fallback;
     final String stem =
         candidate.substring(0, Math.min(candidate.length(), MAX_GENERATED_NAME_LENGTH));
     String name = stem;
-    for (int suffix = 2; findByNameIgnoringCase(types, name).isPresent(); suffix++) {
+    for (int suffix = 2; taken.test(name); suffix++) {
       name = stem + suffix;
     }
     return name;
@@ -251,6 +293,16 @@ public final class OntologyMigration {
 
   private static void renameStoredRelationType(
       final Handle handle, final ConnectionType connectionType, final InverseRename rename) {
+    renameTermLinks(handle, connectionType, rename.storedName(), rename.resolvedName());
+  }
+
+  /** Moves the term links stored under {@code storedName} onto {@code resolvedName}. */
+  private static void renameTermLinks(
+      final Handle handle,
+      final ConnectionType connectionType,
+      final String storedName,
+      final String resolvedName) {
+    final InverseRename rename = new InverseRename(storedName, resolvedName);
     executeOnTermLinks(handle, deleteDuplicateLinksSql(connectionType), rename);
     executeOnTermLinks(handle, renameLinksSql(connectionType), rename);
   }
@@ -259,14 +311,14 @@ public final class OntologyMigration {
     return switch (connectionType) {
       case MYSQL -> "DELETE stale FROM entity_relationship stale JOIN entity_relationship kept"
           + " ON"
-          + SAME_LINK_UNDER_RESOLVED_TYPE
+          + sameLinkUnderResolvedType(connectionType)
           + " WHERE"
-          + TERM_LINKS;
+          + termLinks(connectionType);
       case POSTGRES -> "DELETE FROM entity_relationship stale USING entity_relationship kept"
           + " WHERE"
-          + SAME_LINK_UNDER_RESOLVED_TYPE
+          + sameLinkUnderResolvedType(connectionType)
           + " AND"
-          + TERM_LINKS;
+          + termLinks(connectionType);
     };
   }
 
@@ -275,11 +327,26 @@ public final class OntologyMigration {
       case MYSQL -> "UPDATE entity_relationship stale SET stale.relationType = :resolved,"
           + " stale.json = JSON_SET(COALESCE(stale.json, JSON_OBJECT()), '$.relationType',"
           + " :resolved) WHERE"
-          + TERM_LINKS;
+          + termLinks(connectionType);
       case POSTGRES -> "UPDATE entity_relationship stale SET relationType = :resolved,"
           + " json = jsonb_set(COALESCE(stale.json, '{}'::jsonb), '{relationType}',"
           + " to_jsonb(CAST(:resolved AS text))) WHERE"
-          + TERM_LINKS;
+          + termLinks(connectionType);
+    };
+  }
+
+  private static String termLinks(final ConnectionType connectionType) {
+    return TERM_LINKS.formatted(exactRelationType(connectionType, "stale"));
+  }
+
+  private static String sameLinkUnderResolvedType(final ConnectionType connectionType) {
+    return SAME_LINK_UNDER_RESOLVED_TYPE.formatted(exactRelationType(connectionType, "kept"));
+  }
+
+  private static String exactRelationType(final ConnectionType connectionType, final String alias) {
+    return switch (connectionType) {
+      case MYSQL -> MYSQL_EXACT.formatted(alias);
+      case POSTGRES -> POSTGRES_EXACT.formatted(alias);
     };
   }
 
@@ -319,25 +386,22 @@ public final class OntologyMigration {
         .orElse("{}");
   }
 
-  private static void upsert(
+  /** Stores a type under the FQN hash the repository looks it up by. */
+  private static void insertRelationshipType(
       final Handle handle,
       final ConnectionType connectionType,
       final RelationshipType relationshipType) {
-    final String sql = upsertSql(connectionType);
+    final String sql =
+        switch (connectionType) {
+          case MYSQL -> "INSERT INTO relationship_type_entity (fqnHash, json)"
+              + " VALUES (:fqnHash, :json)";
+          case POSTGRES -> "INSERT INTO relationship_type_entity (fqnHash, json)"
+              + " VALUES (:fqnHash, CAST(:json AS jsonb))";
+        };
     handle
         .createUpdate(sql)
-        .bind("fqnHash", EntityUtil.hash(relationshipType.getFullyQualifiedName()))
+        .bind("fqnHash", FullyQualifiedName.buildHash(relationshipType.getFullyQualifiedName()))
         .bind("json", JsonUtils.pojoToJson(relationshipType))
         .execute();
-  }
-
-  private static String upsertSql(final ConnectionType connectionType) {
-    return switch (connectionType) {
-      case MYSQL -> "INSERT INTO relationship_type_entity (fqnHash, json) VALUES (:fqnHash, :json) "
-          + "ON DUPLICATE KEY UPDATE json = VALUES(json)";
-      case POSTGRES -> "INSERT INTO relationship_type_entity (fqnHash, json) "
-          + "VALUES (:fqnHash, CAST(:json AS jsonb)) "
-          + "ON CONFLICT (fqnHash) DO UPDATE SET json = EXCLUDED.json";
-    };
   }
 }

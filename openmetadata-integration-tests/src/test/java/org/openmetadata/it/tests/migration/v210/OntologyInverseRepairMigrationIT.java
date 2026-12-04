@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests.migration.v210;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
@@ -33,6 +34,7 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.v210.OntologyMigration;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Runs the 2.1.0 relationship type migration against real MySQL and PostgreSQL for a 2.0 setting
@@ -95,7 +97,7 @@ class OntologyInverseRepairMigrationIT implements ScratchDatabasePerTest.Target 
   }
 
   @Test
-  void aSecondRunChangesNothing() {
+  void aSecondRunKeepsWhat21ChangedSinceTheFirst() {
     ScratchDatabasePerTest.jdbi()
         .useHandle(
             handle -> {
@@ -104,13 +106,39 @@ class OntologyInverseRepairMigrationIT implements ScratchDatabasePerTest.Target 
               migrate(handle);
               final Map<String, String> linksAfterFirstRun = links(handle);
               final String settingsAfterFirstRun = settingsJson(handle);
-              final int typesAfterFirstRun = relationshipTypeCount(handle);
+              saveType(handle, relationshipType(handle, BASE).withDescription("Edited in 2.1"));
+              saveType(handle, relationshipType(handle, "narrower").withDeleted(true));
+              handle.execute("DELETE FROM relationship_type_entity WHERE name = 'broader'");
 
               migrate(handle);
 
+              assertEquals("Edited in 2.1", relationshipType(handle, BASE).getDescription());
+              assertTrue(relationshipType(handle, "narrower").getDeleted(), "stays deleted");
+              assertEquals(0, relationshipTypeCount(handle, "broader"), "is not inserted again");
               assertEquals(linksAfterFirstRun, links(handle));
               assertEquals(settingsAfterFirstRun, settingsJson(handle));
-              assertEquals(typesAfterFirstRun, relationshipTypeCount(handle));
+            });
+  }
+
+  @Test
+  void namesWithASpaceOrADotConvertUnderTheHashTheirLookupComputes() {
+    ScratchDatabasePerTest.jdbi()
+        .useHandle(
+            handle -> {
+              seedSettings(
+                  handle,
+                  List.of(
+                      relationType("held by", "Held By", null),
+                      relationType("part.of", "Part Of", null)));
+
+              migrate(handle);
+
+              for (final String name : List.of("held by", "part.of")) {
+                assertEquals(
+                    FullyQualifiedName.buildHash(FullyQualifiedName.quoteName(name)),
+                    fqnHash(handle, name),
+                    name);
+              }
             });
   }
 
@@ -119,13 +147,18 @@ class OntologyInverseRepairMigrationIT implements ScratchDatabasePerTest.Target 
   }
 
   private static void seedSettings(final Handle handle) {
+    seedSettings(
+        handle,
+        List.of(
+            relationType(BASE, "Depends On", FREE_TEXT_INVERSE),
+            relationType("broader", "Broader", "narrower"),
+            relationType("narrower", "Narrower", "broader")));
+  }
+
+  private static void seedSettings(
+      final Handle handle, final List<GlossaryTermRelationType> relationTypes) {
     final GlossaryTermRelationSettings settings =
-        new GlossaryTermRelationSettings()
-            .withRelationTypes(
-                List.of(
-                    relationType(BASE, "Depends On", FREE_TEXT_INVERSE),
-                    relationType("broader", "Broader", "narrower"),
-                    relationType("narrower", "Narrower", "broader")));
+        new GlossaryTermRelationSettings().withRelationTypes(relationTypes);
     handle
         .createUpdate(
             "INSERT INTO openmetadata_settings (configType, json) VALUES (:configType, "
@@ -226,11 +259,30 @@ class OntologyInverseRepairMigrationIT implements ScratchDatabasePerTest.Target 
         .one();
   }
 
-  private static int relationshipTypeCount(final Handle handle) {
+  private static int relationshipTypeCount(final Handle handle, final String name) {
     return handle
-        .createQuery("SELECT COUNT(*) FROM relationship_type_entity")
+        .createQuery("SELECT COUNT(*) FROM relationship_type_entity WHERE name = :name")
+        .bind("name", name)
         .mapTo(Integer.class)
         .one();
+  }
+
+  private static String fqnHash(final Handle handle, final String name) {
+    return handle
+        .createQuery("SELECT fqnHash FROM relationship_type_entity WHERE name = :name")
+        .bind("name", name)
+        .mapTo(String.class)
+        .one();
+  }
+
+  /** Stands for a 2.1 write of the type, which keeps its row and replaces its json. */
+  private static void saveType(final Handle handle, final RelationshipType type) {
+    handle
+        .createUpdate(
+            "UPDATE relationship_type_entity SET json = " + jsonValue() + " WHERE id = :id")
+        .bind("json", JsonUtils.pojoToJson(type))
+        .bind("id", type.getId().toString())
+        .execute();
   }
 
   private static String jsonValue() {
