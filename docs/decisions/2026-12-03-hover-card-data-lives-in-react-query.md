@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-03 (initial)
 - **Deciders:** Shrabanti Paul
-- **Guard:** `useEntityHoverCard.test.tsx` (stale times and query keys), `EntityPopOverCard.test.tsx`; reviewer
+- **Guard:** `useEntityHoverCard.test.tsx` (stale times and query keys), `EntityPopOverCard.test.tsx` (incident requests), `hoverCard.utils.test.ts` (strip selection); reviewer
 - **Related:** open-metadata/openmetadata-collate#9183, ADR:2026-11-06-floating-overlays-sit-on-bg-floating
 
 ## Context
@@ -26,6 +26,12 @@ of the session. It was also an unbounded cache, which the repository forbids.
 - **Live facts** (a request beyond the entity: the test summary, the latest table profile) are keyed
   `['entity-hover-card', entityType, fqn, 'fact', factId]` and are fresh for **1 minute**
   (`HOVER_CARD_FACT_STALE_TIME_MS`), so a re-hover after a test run shows the new result.
+- **The incident strip** (Table): one request per open status (`New`, `Ack`, `Assigned`) to
+  `testCaseIncidentStatus/search/list` with `latest=true` and `originEntityFQN`, up to 50 each, so
+  resolved incidents are left out on the server and never use up the limit. The strip shows the
+  most severe of them (`Severity1` first, an incident without a severity last), then the most
+  recent; no strip when none is open or the table has no tests. A table with more than 50 open
+  incidents of one status may show a less severe one; that is accepted for a hover preview.
 - An unused card's queries are dropped after **10 minutes** (`HOVER_CARD_GC_TIME_MS`). That is the
   cache's bound: only cards hovered in the last ten minutes are held, however many entities a
   session touches.

@@ -19,24 +19,24 @@ import {
   Table,
 } from '../../../generated/entity/data/table';
 import {
+  Severities,
+  TestCaseResolutionStatus,
+  TestCaseResolutionStatusTypes,
+} from '../../../generated/tests/testCaseResolutionStatus';
+import {
   LabelType,
   State,
   TagLabel,
   TagSource,
 } from '../../../generated/type/tagLabel';
-import {
-  Severities,
-  TestCaseResolutionStatus,
-  TestCaseResolutionStatusTypes,
-} from '../../../generated/tests/testCaseResolutionStatus';
 import type { HoverCardLiveFact, HoverCardView } from './hoverCard.types';
 import {
   applyHoverCardFacts,
   getColumnHoverCardView,
   getDeletedStatus,
-  getIncidentStripFact,
   getHoverCardFamily,
   getHoverCardViewFromFqn,
+  getIncidentStripFact,
   getMinimalHoverCardView,
   getTableHoverCardView,
   getTableProfileFact,
@@ -136,25 +136,35 @@ describe('tier', () => {
     expect(getTierPills(tags, t)).toEqual([
       { id: 'tier', label: 'label.tier', value: 'Tier1' },
     ]);
-    expect(getTierPills([tag('PII.Sensitive', TagSource.Classification)], t)).toEqual(
-      []
-    );
+    expect(
+      getTierPills([tag('PII.Sensitive', TagSource.Classification)], t)
+    ).toEqual([]);
     expect(getTierPills(undefined, t)).toEqual([]);
   });
 
   it('puts the tier pill on the table card and the tier outside its Tags row', () => {
     const view = getTableHoverCardView(
-      { ...TABLE, tags: [...(TABLE.tags ?? []), tag('Tier.Tier2', TagSource.Classification)] },
+      {
+        ...TABLE,
+        tags: [
+          ...(TABLE.tags ?? []),
+          tag('Tier.Tier2', TagSource.Classification),
+        ],
+      },
       TABLE_FQN,
       t,
       EntityType.TABLE
     );
     const tagsRow = view.rows.find((row) => row.id === 'tags');
 
-    expect(view.pills[0]).toEqual({ id: 'tier', label: 'label.tier', value: 'Tier2' });
-    expect(tagsRow?.kind === 'tags' && tagsRow.tags.map((item) => item.tagFQN)).toEqual([
-      'PII.Sensitive',
-    ]);
+    expect(view.pills[0]).toEqual({
+      id: 'tier',
+      label: 'label.tier',
+      value: 'Tier2',
+    });
+    expect(
+      tagsRow?.kind === 'tags' && tagsRow.tags.map((item) => item.tagFQN)
+    ).toEqual(['PII.Sensitive']);
   });
 });
 
@@ -170,7 +180,14 @@ describe('getIncidentStripFact', () => {
     severity,
     timestamp,
     testCaseResolutionStatusDetails: assignee
-      ? { assignee: { id: assignee, type: 'user', name: assignee, displayName: assignee } }
+      ? {
+          assignee: {
+            id: assignee,
+            type: 'user',
+            name: assignee,
+            displayName: assignee,
+          },
+        }
       : undefined,
   });
 
@@ -179,7 +196,10 @@ describe('getIncidentStripFact', () => {
       getIncidentStripFact(
         [
           incident(TestCaseResolutionStatusTypes.New, Severities.Severity5),
-          incident(TestCaseResolutionStatusTypes.Resolved, Severities.Severity1),
+          incident(
+            TestCaseResolutionStatusTypes.Resolved,
+            Severities.Severity1
+          ),
           incident(
             TestCaseResolutionStatusTypes.Assigned,
             Severities.Severity3,
@@ -210,17 +230,20 @@ describe('getIncidentStripFact', () => {
 
   it('ranks an incident without a severity last and leaves out what it lacks', () => {
     expect(
-      getIncidentStripFact(
-        [incident(TestCaseResolutionStatusTypes.New)],
-        t
-      ).strip?.label
+      getIncidentStripFact([incident(TestCaseResolutionStatusTypes.New)], t)
+        .strip?.label
     ).toBe('label.incident · label.new');
   });
 
   it('shows no strip when every incident is resolved', () => {
     expect(
       getIncidentStripFact(
-        [incident(TestCaseResolutionStatusTypes.Resolved, Severities.Severity1)],
+        [
+          incident(
+            TestCaseResolutionStatusTypes.Resolved,
+            Severities.Severity1
+          ),
+        ],
         t
       ).strip
     ).toBeUndefined();

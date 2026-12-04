@@ -16,6 +16,7 @@ import type {
 } from '@openmetadata/ui-core-components';
 import type { TFunction } from 'i18next';
 import { startCase } from 'lodash';
+import { getSeverityLabel } from '../../../components/DataQuality/IncidentManager/Severity/Severity.utils';
 import type { Column, Table } from '../../../generated/entity/data/table';
 import { Constraint } from '../../../generated/entity/data/table';
 import type { EntityReference } from '../../../generated/entity/type';
@@ -28,10 +29,8 @@ import type { TestSummary } from '../../../generated/tests/testSuite';
 import type { TagLabel } from '../../../generated/type/tagLabel';
 import { TagSource } from '../../../generated/type/tagLabel';
 import { getShortRelativeTime } from '../../date-time/DateTimeUtils';
-import { EntityTypeName } from '../../EntityNameUtils';
+import { EntityTypeName, getEntityName } from '../../EntityNameUtils';
 import Fqn from '../../Fqn';
-import { getEntityName } from '../../EntityNameUtils';
-import { getSeverityLabel } from '../../../components/DataQuality/IncidentManager/Severity/Severity.utils';
 import { isTierTag } from '../../TablePureUtils';
 import {
   DEFAULT_HOVER_CARD_FAMILY,
@@ -271,10 +270,7 @@ export const getColumnHoverCardView = (
 ): HoverCardView => ({
   ...getBaseView(column, entityType, fqn, t),
   badges: getColumnBadges(column, t),
-  pills: [
-    ...getTierPills(column.tags, t),
-    ...getColumnProfilePills(column, t),
-  ],
+  pills: [...getTierPills(column.tags, t), ...getColumnProfilePills(column, t)],
   rows: getTagRows(column, t),
 });
 

@@ -17,6 +17,10 @@ import { getHoverCardViewMoreHref } from './EntityPopOverCard.utils';
 const TABLE_FQN = 'sample_data.ecommerce_db.shopify.dim_address';
 
 describe('getHoverCardViewMoreHref', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('opens a table page', () => {
     expect(getHoverCardViewMoreHref(EntityType.TABLE, TABLE_FQN)).toBe(
       entityUtilClassBase.getEntityLink(EntityType.TABLE, TABLE_FQN)
@@ -51,6 +55,20 @@ describe('getHoverCardViewMoreHref', () => {
         'svc.db.schema."my.table"',
         EntityTabs.SCHEMA
       )
+    );
+  });
+
+  it('gives a configured type View more through getEntityLink, which a downstream build overrides', () => {
+    jest
+      .spyOn(entityUtilClassBase, 'getHoverCardConfig')
+      .mockReturnValueOnce({ family: 'ai', fields: '', toCard: jest.fn() });
+    jest.spyOn(entityUtilClassBase, 'hasEntityLink').mockReturnValue(false);
+    jest
+      .spyOn(entityUtilClassBase, 'getEntityLink')
+      .mockReturnValueOnce('/ai-automation/agent.one');
+
+    expect(getHoverCardViewMoreHref('aiAutomation', 'agent.one')).toBe(
+      '/ai-automation/agent.one'
     );
   });
 

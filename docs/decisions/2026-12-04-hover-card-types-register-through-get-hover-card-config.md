@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-04 (initial)
 - **Deciders:** Shrabanti Paul
-- **Guard:** `hoverCard.utils.test.ts` (configs as plain functions), `EntityPopOverCard.test.tsx` (table config vs minimal card); reviewer
+- **Guard:** `hoverCard.utils.test.ts` (configs as plain functions), `EntityPopOverCard.test.tsx` (table config vs minimal card), `EntityPopOverCard.utils.test.ts` (View more); reviewer
 - **Related:** open-metadata/openmetadata-collate#9183, ADR:2026-12-03-hover-card-data-lives-in-react-query, ADR:2026-11-06-floating-overlays-sit-on-bg-floating
 
 ## Context
@@ -24,10 +24,16 @@ fixed extension point, each distribution would fork the popover to add its types
 - **A downstream build registers its types by overriding `getHoverCardConfig`** and returning
   `super.getHoverCardConfig(entityType)` for any type it does not handle, so OpenMetadata's configs
   and later additions keep working there.
-- **`toCard` returns plain `HoverCardView` data, never React.** `EntityHoverCardBody` is the one place
+- **`toCard` returns plain `HoverCardView` data, never React.** `EntityHoverCardBody` (with `EntityHoverCardDetails`) is the one place
   that draws a view into `ContextCard` slots (it also picks the icon, from
   `searchClassBase.getEntityIconMapper()`). Configs stay unit-testable as plain functions, and the
   card looks the same whichever distribution supplied the config.
+- **View more** comes from the config: its `viewMoreHref(fqn)` when it has one (a column opens its
+  table's schema tab), otherwise `getEntityLink(entityType, fqn)`, which a downstream build already
+  overrides to route its own types. A type with no config gets View more only when `hasEntityLink`
+  is true for it, so a type with no route never falls through to the Table route. A downstream
+  build that wants View more on the minimal card for a type it routes must also override
+  `hasEntityLink` and fall back to `super`.
 - A type with no config renders the minimal card (name, type and path, then the description, owners
   and tags the entity carries); it is never blank.
 

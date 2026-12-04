@@ -114,6 +114,11 @@ export interface HoverCardConfig<E = unknown> {
    * handler for the type (a column has its own endpoint).
    */
   fetch?: (fqn: string, fields: string) => Promise<E>;
+  /**
+   * Where View more leads, when it is not `getEntityLink(entityType, fqn)`
+   * (a column opens its table's schema tab). Return undefined for no View more.
+   */
+  viewMoreHref?: (fqn: string) => string | undefined;
   toCard: (entity: E, fqn: string, t: TFunction) => HoverCardView;
   liveFacts?: Array<HoverCardLiveFact<E>>;
 }

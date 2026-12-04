@@ -48,12 +48,12 @@ import { getQueryByFqn } from '../../../rest/queryAPI';
 import { getPolicyByName, getRoleByName } from '../../../rest/rolesAPIV1';
 import { getSearchIndexDetailsByFQN } from '../../../rest/SearchIndexAPI';
 import { getServiceByFQN } from '../../../rest/serviceAPI';
-import { getTagByFqn } from '../../../rest/tagAPI';
-import { getTeamByName } from '../../../rest/teamsAPI';
 import {
   getLatestTableProfileByFqn,
   getTableDetailsByFQN,
 } from '../../../rest/tableAPI';
+import { getTagByFqn } from '../../../rest/tagAPI';
+import { getTeamByName } from '../../../rest/teamsAPI';
 import {
   getTestCaseByFqn,
   getTestCaseExecutionSummary,
@@ -502,26 +502,26 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     it('shows the most severe open incident in a strip below the card', async () => {
-      (getTableDetailsByFQN as jest.Mock).mockResolvedValueOnce(TABLE);
-      (
-        getListTestCaseIncidentStatusFromSearch as jest.Mock
-      ).mockResolvedValueOnce({
-        data: [
-          {
-            testCaseResolutionStatusType: 'Assigned',
-            severity: 'Severity3',
-            timestamp: 1,
-            testCaseResolutionStatusDetails: {
-              assignee: {
-                id: 'u1',
-                type: 'user',
-                name: 'aaron',
-                displayName: 'Aaron',
-              },
-            },
+      const assigned = {
+        testCaseResolutionStatusType: 'Assigned',
+        severity: 'Severity3',
+        timestamp: 1,
+        testCaseResolutionStatusDetails: {
+          assignee: {
+            id: 'u1',
+            type: 'user',
+            name: 'aaron',
+            displayName: 'Aaron',
           },
-        ],
-      });
+        },
+      };
+      (getTableDetailsByFQN as jest.Mock).mockResolvedValueOnce(TABLE);
+      (getListTestCaseIncidentStatusFromSearch as jest.Mock).mockImplementation(
+        ({ testCaseResolutionStatusType }) =>
+          Promise.resolve({
+            data: testCaseResolutionStatusType === 'Assigned' ? [assigned] : [],
+          })
+      );
 
       // The strip renders into the card's frame, so it needs the card root.
       render(
@@ -535,11 +535,19 @@ describe('Test EntityPopoverCard component', () => {
       expect(await screen.findByTestId('context-card-strip')).toHaveTextContent(
         'label.incident · label.assigned · label.severity 3'
       );
-      expect(getListTestCaseIncidentStatusFromSearch).toHaveBeenCalledWith({
-        latest: true,
-        originEntityFQN: TABLE_FQN,
-        limit: 50,
-      });
+      // One request per open status, so resolved incidents never use up the limit.
+      expect(
+        (getListTestCaseIncidentStatusFromSearch as jest.Mock).mock.calls.map(
+          ([params]) => params
+        )
+      ).toEqual(
+        ['New', 'Ack', 'Assigned'].map((testCaseResolutionStatusType) => ({
+          latest: true,
+          originEntityFQN: TABLE_FQN,
+          testCaseResolutionStatusType,
+          limit: 50,
+        }))
+      );
     });
 
     it('shows -- for a live fact that fails, never 0', async () => {

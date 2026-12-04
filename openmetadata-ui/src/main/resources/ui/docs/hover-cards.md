@@ -37,6 +37,8 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
 
 - `toCard` returns data (`HoverCardView`); the card component draws it, so configs stay free of
   React and are unit-tested as plain functions.
+- View more uses `getEntityLink(entityType, fqn)`; set `viewMoreHref(fqn)` when the page is
+  somewhere else (a column opens its table's schema tab), or return `undefined` for none.
 - Set `fetch` only when `entityUtilClassBase.getEntityByFqn` has no handler for the type (a column
   uses `/columns/name/{fqn}`).
 - Only quality types set `tone`; every other family keeps its colour whatever the status.

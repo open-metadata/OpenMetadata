@@ -53,6 +53,7 @@ const TABLE = {
 };
 
 interface Requests {
+  incidentStatuses: string[];
   incidentTables: string[];
   tableFields: string[];
   summarySuites: string[];
@@ -74,6 +75,7 @@ const serveTable = ({
   incidents?: Array<Record<string, unknown>>;
 } = {}): Requests => {
   const requests: Requests = {
+    incidentStatuses: [],
     incidentTables: [],
     tableFields: [],
     summarySuites: [],
@@ -107,13 +109,17 @@ const serveTable = ({
     http.get(
       '/api/v1/dataQuality/testCases/testCaseIncidentStatus/search/list',
       ({ request }) => {
-        requests.incidentTables.push(
-          new URL(request.url).searchParams.get('originEntityFQN') ?? ''
+        const params = new URL(request.url).searchParams;
+        const status = params.get('testCaseResolutionStatusType');
+        const matching = incidents.filter(
+          (incident) => incident.testCaseResolutionStatusType === status
         );
+        requests.incidentTables.push(params.get('originEntityFQN') ?? '');
+        requests.incidentStatuses.push(status ?? '');
 
         return HttpResponse.json({
-          data: incidents,
-          paging: { total: incidents.length },
+          data: matching,
+          paging: { total: matching.length },
         });
       }
     ),
@@ -302,7 +308,9 @@ describe('EntityPopOverCard', () => {
     expect(getComputedStyle(frame).backgroundColor).not.toBe(
       'rgba(0, 0, 0, 0)'
     );
-    expect(requests.incidentTables).toEqual([TABLE_FQN]);
+    // Open statuses only: the resolved incident is never requested.
+    expect(requests.incidentStatuses).toEqual(['New', 'Ack', 'Assigned']);
+    expect(new Set(requests.incidentTables)).toEqual(new Set([TABLE_FQN]));
   });
 
   test('a live fact that fails shows --, never 0, and the rest of the card stays', async () => {

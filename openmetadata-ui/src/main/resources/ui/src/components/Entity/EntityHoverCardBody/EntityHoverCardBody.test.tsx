@@ -90,28 +90,6 @@ describe('EntityHoverCardBody', () => {
     );
   });
 
-  it('draws classification tags by their FQN and glossary terms by name', () => {
-    renderBody({});
-    const tags = screen.getByTestId('context-card-row-tags');
-
-    expect(tags).toHaveTextContent('PII.Sensitive');
-    expect(tags).toHaveTextContent('Customer');
-    expect(tags).not.toHaveTextContent('Business.Customer');
-  });
-
-  it('shows the strip below the card', () => {
-    renderBody({
-      view: {
-        ...VIEW,
-        strip: { tone: 'error', label: 'Incident · Assigned · Severity 3' },
-      },
-    });
-
-    expect(screen.getByTestId('context-card-strip')).toHaveTextContent(
-      'Incident · Assigned · Severity 3'
-    );
-  });
-
   it('shows no strip for a forbidden entity', () => {
     renderBody({
       isForbidden: true,
@@ -119,23 +97,6 @@ describe('EntityHoverCardBody', () => {
     });
 
     expect(screen.queryByTestId('context-card-strip')).toBeNull();
-  });
-
-  it('shows the extra info beside the type visuals', () => {
-    renderBody({
-      view: { ...VIEW, badges: [] },
-      extraInfo: <span data-testid="pipeline-status">Running</span>,
-    });
-
-    expect(screen.getByTestId('context-card-visual')).toContainElement(
-      screen.getByTestId('pipeline-status')
-    );
-  });
-
-  it('has no visual slot with no badges and no extra info', () => {
-    renderBody({ view: { ...VIEW, badges: [] } });
-
-    expect(screen.queryByTestId('context-card-visual')).toBeNull();
   });
 
   it('shows only name, type and path for a forbidden entity', () => {

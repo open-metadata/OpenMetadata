@@ -10,23 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  Badge,
-  ClassificationTag,
-  ContextCard,
-  ContextCardRow,
-  DomainTag,
-  GlossaryTag,
-} from '@openmetadata/ui-core-components';
+import { ContextCard } from '@openmetadata/ui-core-components';
 import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { TagSource } from '../../../generated/type/tagLabel';
-import type {
-  HoverCardRow,
-  HoverCardView,
-} from '../../../utils/entity/hover-card/hoverCard.types';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import type { HoverCardView } from '../../../utils/entity/hover-card/hoverCard.types';
 import searchClassBase from '../../../utils/SearchClassBase';
+import { EntityHoverCardDetails } from '../EntityHoverCardDetails/EntityHoverCardDetails';
 
 export interface EntityHoverCardBodyProps {
   view: HoverCardView;
@@ -38,64 +27,6 @@ export interface EntityHoverCardBodyProps {
   extraInfo?: ReactNode;
 }
 
-const toContextRow = (row: HoverCardRow): ContextCardRow => {
-  let contextRow: ContextCardRow;
-
-  switch (row.kind) {
-    case 'people':
-      contextRow = row;
-
-      break;
-    case 'tags':
-      contextRow = {
-        kind: 'chips',
-        id: row.id,
-        label: row.label,
-        chips: row.tags.map((tag) => {
-          const name = tag.displayName || tag.name || tag.tagFQN;
-
-          return {
-            id: tag.tagFQN,
-            name,
-            node:
-              tag.source === TagSource.Glossary ? (
-                <GlossaryTag
-                  color={tag.style?.color}
-                  label={name}
-                  maxWidth={130}
-                  size="sm"
-                />
-              ) : (
-                <ClassificationTag
-                  color={tag.style?.color}
-                  label={tag.tagFQN}
-                  maxWidth={200}
-                  size="sm"
-                />
-              ),
-          };
-        }),
-      };
-
-      break;
-    default:
-      contextRow = {
-        kind: 'chips',
-        id: row.id,
-        label: row.label,
-        chips: row.domains.map((domain) => ({
-          id: domain.id,
-          name: getEntityName(domain),
-          node: (
-            <DomainTag label={getEntityName(domain)} maxWidth={130} size="sm" />
-          ),
-        })),
-      };
-  }
-
-  return contextRow;
-};
-
 /** The hover card's slots for one entity. The card and its surface come from `ContextHoverCard`. */
 export const EntityHoverCardBody = ({
   view,
@@ -105,16 +36,32 @@ export const EntityHoverCardBody = ({
   extraInfo,
 }: EntityHoverCardBodyProps) => {
   const { t } = useTranslation();
-  const badges = view.badges ?? [];
-  const hasVisual = badges.length > 0 || Boolean(extraInfo);
+  const status = isForbidden ? undefined : view.status;
+  let content: ReactNode = (
+    <EntityHoverCardDetails
+      extraInfo={extraInfo}
+      view={view}
+      viewMoreHref={viewMoreHref}
+    />
+  );
+
+  if (isForbidden) {
+    content = <ContextCard.NoAccess />;
+  } else if (isUnavailable) {
+    content = (
+      <ContextCard.Description
+        text={t('message.hover-card-entity-unavailable')}
+      />
+    );
+  }
 
   return (
     <>
-      {view.status && !isForbidden && (
+      {status && (
         <ContextCard.Status
-          label={view.status.label}
-          status={view.status.status}
-          time={view.status.time}
+          label={status.label}
+          status={status.status}
+          time={status.time}
         />
       )}
       <ContextCard.Header
@@ -123,41 +70,7 @@ export const EntityHoverCardBody = ({
         title={view.title}
         typeLabel={view.typeLabel}
       />
-      {isForbidden && <ContextCard.NoAccess />}
-      {isUnavailable && (
-        <ContextCard.Description
-          text={t('message.hover-card-entity-unavailable')}
-        />
-      )}
-      {!isForbidden && !isUnavailable && (
-        <>
-          <ContextCard.Description
-            text={view.description}
-            viewMoreHref={viewMoreHref}
-          />
-          {hasVisual && (
-            <ContextCard.Visual>
-              {badges.map((badge) => (
-                <Badge
-                  color={badge.color}
-                  key={badge.id}
-                  size="sm"
-                  type="color">
-                  {badge.label}
-                </Badge>
-              ))}
-              {extraInfo}
-            </ContextCard.Visual>
-          )}
-          <ContextCard.Pills pills={view.pills} />
-          <ContextCard.Rows rows={view.rows.map(toContextRow)} />
-          {view.strip && (
-            <ContextCard.Strip tone={view.strip.tone}>
-              {view.strip.label}
-            </ContextCard.Strip>
-          )}
-        </>
-      )}
+      {content}
     </>
   );
 };

@@ -10,28 +10,27 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
-import { getTableFQNFromColumnFQN } from '../../../utils/FqnUtils';
 
 /**
- * Where the card's View more leads. A column has no page of its own, so it
- * opens its table's schema tab; a type with no route gets no View more, rather
- * than the Table fallback route with an FQN that is not a table.
+ * Where the card's View more leads.
+ * - A type with a hover-card config: its `viewMoreHref` if it has one (a
+ *   column opens its table's schema tab), else `getEntityLink`, which a
+ *   downstream build already overrides to route its own types.
+ * - A type without one: `getEntityLink` only when `hasEntityLink` says the type
+ *   has a route; otherwise no View more, rather than the Table fallback route
+ *   with an FQN that is not a table.
  */
 export const getHoverCardViewMoreHref = (
   entityType: string,
   fqn: string
 ): string | undefined => {
+  const config = entityUtilClassBase.getHoverCardConfig(entityType);
   let href: string | undefined;
 
-  if (entityType === EntityType.TABLE_COLUMN) {
-    href = entityUtilClassBase.getEntityLink(
-      EntityType.TABLE,
-      getTableFQNFromColumnFQN(fqn),
-      EntityTabs.SCHEMA
-    );
-  } else if (entityUtilClassBase.hasEntityLink(entityType)) {
+  if (config?.viewMoreHref) {
+    href = config.viewMoreHref(fqn);
+  } else if (config || entityUtilClassBase.hasEntityLink(entityType)) {
     href = entityUtilClassBase.getEntityLink(entityType, fqn);
   }
 

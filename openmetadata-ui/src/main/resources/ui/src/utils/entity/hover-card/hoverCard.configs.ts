@@ -10,15 +10,22 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { EntityType, TabSpecificField } from '../../../enums/entity.enum';
+import {
+  EntityTabs,
+  EntityType,
+  TabSpecificField,
+} from '../../../enums/entity.enum';
 import type { Column, Table } from '../../../generated/entity/data/table';
+import { TestCaseResolutionStatusTypes } from '../../../generated/tests/testCaseResolutionStatus';
 import { Include } from '../../../generated/type/include';
+import { getListTestCaseIncidentStatusFromSearch } from '../../../rest/incidentManagerAPI';
 import {
   getColumnByFQN,
   getLatestTableProfileByFqn,
 } from '../../../rest/tableAPI';
-import { getListTestCaseIncidentStatusFromSearch } from '../../../rest/incidentManagerAPI';
 import { getTestCaseExecutionSummary } from '../../../rest/testAPI';
+import { getTableFQNFromColumnFQN } from '../../FqnUtils';
+import { getEntityDetailsPath } from '../../RouterUtils';
 import type { HoverCardConfig } from './hoverCard.types';
 import {
   getColumnHoverCardView,
@@ -28,8 +35,15 @@ import {
   getTestSummaryFact,
 } from './hoverCard.utils';
 
-// Enough to find the most severe open incident on a table's test cases.
+// Per open status; resolved incidents are left out on the server, so they never
+// use up the limit (ADR:2026-12-03-hover-card-data-lives-in-react-query).
 const INCIDENT_LOOKUP_LIMIT = 50;
+
+const OPEN_INCIDENT_STATUSES = [
+  TestCaseResolutionStatusTypes.New,
+  TestCaseResolutionStatusTypes.ACK,
+  TestCaseResolutionStatusTypes.Assigned,
+];
 
 export const TABLE_HOVER_CARD_CONFIG: HoverCardConfig<Table> = {
   family: 'data',
@@ -53,17 +67,27 @@ export const TABLE_HOVER_CARD_CONFIG: HoverCardConfig<Table> = {
           : null,
     },
     {
-      // The latest status of each test case's incident; the strip shows the
-      // most severe one still open. Only a table with tests can have one.
+      // The latest status of each test case's incident, open ones only; the
+      // strip shows the most severe. Only a table with tests can have one.
       id: 'incidents',
       pills: () => [],
       load: (table, fqn, t) =>
         table.testSuite?.id
-          ? getListTestCaseIncidentStatusFromSearch({
-              latest: true,
-              originEntityFQN: fqn,
-              limit: INCIDENT_LOOKUP_LIMIT,
-            }).then((response) => getIncidentStripFact(response.data, t))
+          ? Promise.all(
+              OPEN_INCIDENT_STATUSES.map((testCaseResolutionStatusType) =>
+                getListTestCaseIncidentStatusFromSearch({
+                  latest: true,
+                  originEntityFQN: fqn,
+                  testCaseResolutionStatusType,
+                  limit: INCIDENT_LOOKUP_LIMIT,
+                })
+              )
+            ).then((pages) =>
+              getIncidentStripFact(
+                pages.flatMap((page) => page.data),
+                t
+              )
+            )
           : null,
     },
     {
@@ -92,6 +116,13 @@ export const COLUMN_HOVER_CARD_CONFIG: HoverCardConfig<Column> = {
     }),
   toCard: (column, fqn, t) =>
     getColumnHoverCardView(column, fqn, t, EntityType.TABLE_COLUMN),
+  // A column has no page of its own: View more opens its table's schema tab.
+  viewMoreHref: (fqn) =>
+    getEntityDetailsPath(
+      EntityType.TABLE,
+      getTableFQNFromColumnFQN(fqn),
+      EntityTabs.SCHEMA
+    ),
 };
 
 /**

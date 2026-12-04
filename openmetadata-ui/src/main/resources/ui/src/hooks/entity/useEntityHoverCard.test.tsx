@@ -18,8 +18,8 @@ import {
   getLatestTableProfileByFqn,
   getTableDetailsByFQN,
 } from '../../rest/tableAPI';
-import { getTestCaseExecutionSummary } from '../../rest/testAPI';
 import { getTagByFqn } from '../../rest/tagAPI';
+import { getTestCaseExecutionSummary } from '../../rest/testAPI';
 import { useEntityHoverCard } from './useEntityHoverCard';
 
 jest.mock('../../rest/tableAPI', () => ({
@@ -109,7 +109,9 @@ describe('useEntityHoverCard', () => {
           'fact',
           factId,
         ])
-      ).toEqual(expect.objectContaining({ staleTime: 60_000, gcTime: 600_000 }));
+      ).toEqual(
+        expect.objectContaining({ staleTime: 60_000, gcTime: 600_000 })
+      );
     }
   });
 
@@ -123,7 +125,9 @@ describe('useEntityHoverCard', () => {
       { wrapper }
     );
 
-    await waitFor(() => expect(forbidden.result.current.isForbidden).toBe(true));
+    await waitFor(() =>
+      expect(forbidden.result.current.isForbidden).toBe(true)
+    );
 
     expect(forbidden.result.current.isUnavailable).toBe(false);
 
