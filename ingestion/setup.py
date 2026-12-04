@@ -23,14 +23,16 @@ VERSIONS = {
     # gadget and CVE-2026-54183 Variables unmasked in the UI (both need 3.3.1);
     # CVE-2026-86473 logout ignores a presented Authorization bearer token, leaving it
     # revocable only by expiry, and CVE-2026-75158 the asset events API returns events for
-    # every Dag with no per-Dag authorization filter (both need 3.3.2)
-    "airflow": "apache-airflow==3.3.2",
+    # every Dag with no per-Dag authorization filter (both need 3.3.2);
+    # CVE-2026-101031 and CVE-2026-68982 (both need 3.4.0, which requires Python 3.11)
+    "airflow": 'apache-airflow==3.4.0; python_version >= "3.11"',
+    "airflow-py310": 'apache-airflow==3.3.2; python_version < "3.11"',
     "adlfs": "adlfs>=2023.1.0",
     "aiobotocore": "aiobotocore~=3.9.2",
     # authlib >=1.6.9 required for: CVE-2026-27962 (critical, JWS JWK header injection),
     # CVE-2026-28490 (RSA1_5 Bleichenbacher), CVE-2026-28498 (OIDC hash fail-open),
-    # CVE-2026-28802 (alg:none bypass).
-    "authlib": "authlib>=1.6.9",
+    # CVE-2026-28802 (alg:none bypass); >=1.9.1 for CVE-2026-114615 and CVE-2026-114616.
+    "authlib": "authlib>=1.9.1",
     "avro": "avro>=1.11.4,<1.12",
     "boto3": "boto3>=1.43.101,<2",
     "cloud-sql-python-connector-pymysql": "cloud-sql-python-connector[pymysql]>=1.0.0,<2.0.0",
@@ -251,6 +253,7 @@ plugins: dict[str, set[str]] = {
         VERSIONS["opentelemetry-exporter-otlp"],
         "attrs",
         VERSIONS["airflow"],
+        VERSIONS["airflow-py310"],
         VERSIONS["pygtrie"],
         # Transitive floor pins for Airflow 3.x stack — Dependabot CVEs.
         "apache-airflow-providers-http>=6.0.0",  # CVE-2025-69219 unsafe pickle RCE
@@ -551,6 +554,7 @@ test = {
     # Install Airflow as it's not part of `all` plugin
     VERSIONS["opentelemetry-exporter-otlp"],
     VERSIONS["airflow"],
+    VERSIONS["airflow-py310"],
     VERSIONS["pygtrie"],
     "boto3-stubs",
     "mypy-boto3-glue",

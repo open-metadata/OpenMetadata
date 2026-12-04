@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=apache/airflow:3.3.2-python3.12
+ARG BASE_IMAGE=apache/airflow:3.4.0-python3.12
 FROM mysql:8.4.13 AS mysql
 
 # Rebuilds the Go library bundled in adbc-driver-flightsql against patched modules;
@@ -24,17 +24,16 @@ RUN find /etc/apt/sources.list.d -type f -exec sed -i -E \
   && apt-get -qq update \
   && apt-get -qq install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/*
-COPY ingestion/airflow-constraints-3.3.2.txt /opt/openmetadata/python-tls/airflow-constraints.txt
+COPY ingestion/airflow-constraints-3.4.0.txt /opt/openmetadata/python-tls/airflow-constraints.txt
 RUN --mount=type=bind,source=ingestion/scripts/patch_python_seeds.py,target=/tmp/patch_python_seeds.py \
     /usr/local/bin/python -m pip download --no-cache-dir --no-deps --dest /tmp/python-pip "pip @ https://files.pythonhosted.org/packages/3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl#sha256=fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70" \
     && /usr/local/bin/python -m pip install --no-cache-dir --upgrade /tmp/python-pip/*.whl \
     && /usr/local/bin/python -m pip install --no-cache-dir --upgrade "certifi>=2026.10.19" "uv>=0.13.4" \
     && /usr/local/bin/python /tmp/patch_python_seeds.py /tmp/python-pip/pip-26.2.2-py3-none-any.whl \
     && rm -rf /tmp/python-pip
-RUN curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor -o /usr/share/keyrings/microsoft-prod.gpg \
-  && echo "deb [arch=amd64,arm64,armhf signed-by=/usr/share/keyrings/microsoft-prod.gpg] https://packages.microsoft.com/debian/12/prod bookworm main" > /etc/apt/sources.list.d/mssql-release.list
+# The Airflow base already configures Microsoft's Debian 13 repo (mssql-release.list) with
+# the 2025 signing key, which keys/microsoft.asc does not contain, so it is not rewritten here.
 
-# Install Dependencies (listed in alphabetical order)
 # Install Dependencies (listed in alphabetical order)
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get -qq update \
@@ -44,7 +43,8 @@ RUN apt-get -qq update \
   freetds-dev \
   gcc \
   gnupg \
-  libaio1 \
+  # Renamed by Debian 13's 64-bit time_t transition; libaio1 no longer exists.
+  libaio1t64 \
   libevent-dev \
   libffi-dev \
   libpq-dev \
@@ -58,41 +58,30 @@ RUN apt-get -qq update \
   libkrb5-dev \
   default-jre-headless \
   openssl \
-  # To ensure compatibility with unixodbc package
-  odbcinst=2.3.11-2+deb12u1 \
+  odbcinst \
   tdsodbc \
-  unixodbc=2.3.11-2+deb12u1 \
-  unixodbc-dev=2.3.11-2+deb12u1 \
+  unixodbc \
+  unixodbc-dev \
   unzip \
   git \
   wget --no-install-recommends \
   # Accept MSSQL ODBC License
   && ACCEPT_EULA=Y apt-get install -y msodbcsql18 \
-  # Pull bookworm-security fixes for known-vulnerable packages
-  # (gnutls28 -> 3.7.9-2+deb12u7, libcap2 -> 1:2.66-4+deb12u3,
-  # openssh -> 1:9.2p1-2+deb12u10, rsync -> 3.2.7-1+deb12u5,
-  # curl/libcurl* -> 7.88.1-10+deb12u15, libmariadb3 -> 1:10.11.18-0+deb12u1,
-  # wget, perl*, libnss3 -> tracked; upstream fix pending, no-op until Debian ships it).
-  # linux-libc-dev (source pkg "linux") -> kernel headers that libc6-dev pulls in for
-  # build-essential. A container runs the host kernel, so the headers are a build
-  # artifact and the kernel CVEs scanners report against them are not reachable at
-  # runtime. Tracked here so the image takes bookworm-security's kernel headers
-  # rather than whatever the base image froze. This does NOT clear CVE-2026-68082:
-  # that fix exists only in trixie-security (6.12.105-1, DSA-6466-1), and bookworm
-  # and bookworm-security are both still "vulnerable" on the 6.1 line. The image
-  # that reports it is trixie-based -- see ingestion/operators/docker/Dockerfile.
+  # Pull trixie-security fixes newer than the base image for packages we or our
+  # dependencies pull in. linux-libc-dev (source pkg "linux") holds the kernel headers
+  # libc6-dev pulls in for build-essential; a container runs the host kernel, so the
+  # kernel CVEs scanners report against them are not reachable at runtime. Debian 13
+  # ships Perl 5.40, so perl-modules-5.36/libperl5.36 do not exist.
   # --only-upgrade is a no-op for packages not present in the base image.
   && apt-get -qq install -y --only-upgrade \
        libgnutls30 libcap2 libcap2-bin openssh-client rsync sudo \
        libpam0g libpam-modules libpam-modules-bin libpam-runtime \
        curl libcurl4 libcurl3-gnutls libmariadb3 wget \
-       perl perl-base perl-modules-5.36 libperl5.36 libnss3 linux-libc-dev zlib1g zlib1g-dev \
+       perl perl-base libnss3 linux-libc-dev zlib1g zlib1g-dev \
   # docker-ce-cli comes from the airflow base and nothing in this image runs it:
   # Airflow's DockerOperator and the ingestion test helpers both drive the daemon
-  # through the docker-py SDK over the socket, never the binary. It is a 42 MB Go
-  # executable, so it reports the full go/stdlib CVE set (CVE-2026-39821 Critical
-  # among them) against every build. Docker's apt repo is not configured here, so
-  # --only-upgrade cannot reach a fixed build; removing it is the only remediation.
+  # through the docker-py SDK over the socket, never the binary. It is a Go
+  # executable, so it reports the go/stdlib CVE set against every build.
   # Nothing installed depends on it -- verified with apt-get -s purge.
   && apt-get -qq purge -y \
        'imagemagick*' 'libmagick*' 'graphicsmagick*' docker-ce-cli \
@@ -111,6 +100,13 @@ RUN arch="$(uname -m)"; \
   fi
 
 ENV LD_LIBRARY_PATH=/instantclient
+
+# Oracle Instant Client 19.x links libaio.so.1, which Debian 13 ships as libaio.so.1t64.
+# Without the legacy soname, python-oracledb thick mode fails at runtime with DPI-1047.
+RUN set -eu; \
+    lib="$(find /usr/lib -name 'libaio.so.1t64' -print -quit)"; \
+    test -n "$lib"; \
+    ln -sf "$lib" "$(dirname "$lib")/libaio.so.1"
 
 # Install DB2 iAccess Driver
 # Mirrored on cdn.getcollate.io to decouple builds from IBM's CDN availability.
@@ -145,7 +141,9 @@ ARG RI_VERSION="2.1.2.0"
 RUN python -m pip install --no-cache-dir --upgrade "pip @ https://files.pythonhosted.org/packages/3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl#sha256=fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70" \
     && python -m pip install --no-cache-dir --upgrade "certifi>=2026.10.19" "uv>=0.13.4" \
     && pip install --upgrade "setuptools>=83"
-RUN pip install "openmetadata-managed-apis~=${RI_VERSION}" --constraint /opt/openmetadata/python-tls/airflow-constraints.txt
+# The base ships cncf-kubernetes 10.x; 11.0.0 fixes CVE-2026-120353.
+RUN pip install "openmetadata-managed-apis~=${RI_VERSION}" "apache-airflow-providers-cncf-kubernetes>=11.0.0" \
+    --constraint /opt/openmetadata/python-tls/airflow-constraints.txt
 RUN pip install "openmetadata-ingestion[${INGESTION_DEPENDENCY}]~=${RI_VERSION}"
 
 
@@ -166,8 +164,12 @@ RUN pip install "python-daemon>=3.0.0"
 RUN pip freeze | grep "apache-airflow-providers" | grep --invert-match -E "docker|http|cncf|fab|common|standard|smtp" | xargs pip uninstall -y
 # The removed Amazon provider was the only consumer of this driver.
 RUN pip uninstall -y redshift-connector
-# Uninstalling psycopg2-binary and installing psycopg2 instead 
-# because the psycopg2-binary generates a architecture specific error 
+# The removed Google provider was the only consumer of ray, whose ray_dist.jar bundles a
+# vulnerable jackson-databind; the removed SFTP/SSH providers were the only consumers of
+# asyncssh; nothing requires litellm. All three carry scanner findings.
+RUN pip uninstall -y ray litellm asyncssh
+# Uninstalling psycopg2-binary and installing psycopg2 instead
+# because the psycopg2-binary generates a architecture specific error
 # while authenticating connection with the airflow, psycopg2 solves this error
 RUN pip uninstall psycopg2-binary -y
 RUN pip install psycopg2 mysqlclient==2.1.1
