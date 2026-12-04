@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { initCoreI18n } from '@openmetadata/ui-core-components';
+import { initCoreI18n, toastQueue } from '@openmetadata/ui-core-components';
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { usePersistentStorage } from '../../hooks/currentUserStore/useCurrentUserStore';
@@ -92,6 +92,10 @@ afterEach(async () => {
     // The app's singleton query client caches permissions under
     // permissionQueryKeys; a test signed in as another persona would read them.
     queryClient.clear();
+    // The toast queue is global too: a toast still showing would render in
+    // the next test's page, on top of what it clicks (and, while the pointer
+    // rests on it, never time out).
+    toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
 
     expect(unhandled, 'API calls without an MSW handler').toEqual([]);
   }
