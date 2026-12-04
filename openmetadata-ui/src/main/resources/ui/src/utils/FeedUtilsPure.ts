@@ -470,6 +470,10 @@ export const buildFeedCounts = (
   }),
 });
 
+/**
+ * Kept for openmetadata-collate; new code uses useEntityFeedCounts.
+ * ADR:2026-12-04-getfeedcounts-is-kept-for-collate
+ */
 export const getFeedCounts = async (
   entityType: string,
   entityFQN: string,
