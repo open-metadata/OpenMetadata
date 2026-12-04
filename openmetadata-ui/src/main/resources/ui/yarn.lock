@@ -12930,6 +12930,11 @@ tar-stream@^2.1.4:
     inherits "^2.0.3"
     readable-stream "^3.1.1"
 
+tar@^8.1.2:
+  version "8.1.2"
+  resolved "https://registry.yarnpkg.com/tar/-/tar-8.1.2.tgz#a5ae4cf1b987540f775cd47e31dbdbcf246cc4de"
+  integrity sha512-yzdgDKPqRFlEYBtTJVP91hT2zyTwadRzAALlGccmGhNYucV2iJyShQLTdSAh/YY9efLmjNjkktsvAwhVg6Sifw==
+
 terser@^5.43.1:
   version "5.46.2"
   resolved "https://registry.yarnpkg.com/terser/-/terser-5.46.2.tgz#b9529672d5b0024c7959571c83b82f65077b2a4f"
