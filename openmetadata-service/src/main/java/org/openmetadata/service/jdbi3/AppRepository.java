@@ -32,6 +32,7 @@ import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.apps.AppConfigurationSecrets;
 import org.openmetadata.service.exception.AppException;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -104,6 +105,19 @@ public class AppRepository extends EntityRepository<App> {
   @Override
   public void clearFields(App entity, EntityUtil.Fields fields) {
     /* Nothing to do */
+  }
+
+  /** A change event records the app with the secrets of its configuration masked. */
+  @Override
+  protected App forChangeEvent(App entity) {
+    return AppConfigurationSecrets.masked(JsonUtils.deepCopy(entity, App.class));
+  }
+
+  /** A patch that sends the mask back for a secret of the configuration keeps the stored one. */
+  @Override
+  protected App restorePatchSecrets(App original, App updated) {
+    AppConfigurationSecrets.restoreMasked(updated, original);
+    return updated;
   }
 
   @Override

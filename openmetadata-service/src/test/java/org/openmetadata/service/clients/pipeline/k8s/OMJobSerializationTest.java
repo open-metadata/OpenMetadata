@@ -14,10 +14,10 @@
 package org.openmetadata.service.clients.pipeline.k8s;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.kubernetes.client.openapi.models.V1ConfigMapKeySelector;
 import io.kubernetes.client.openapi.models.V1EnvVar;
 import io.kubernetes.client.openapi.models.V1EnvVarSource;
 import io.kubernetes.client.openapi.models.V1SecretKeySelector;
@@ -32,16 +32,16 @@ import org.junit.jupiter.api.Test;
 class OMJobSerializationTest {
 
   @Test
-  void testOMJobToMapWithConfigMapKeyRef() {
-    // Test that OMJob properly serializes environment variables with configMapKeyRef
+  void testOMJobToMapWithRunConfigSecretKeyRef() {
+    // Test that OMJob serializes the run config env var read from the run's Secret
     V1EnvVar configEnvVar =
         new V1EnvVar()
-            .name("CONFIG")
+            .name("config")
             .valueFrom(
                 new V1EnvVarSource()
-                    .configMapKeyRef(
-                        new V1ConfigMapKeySelector()
-                            .name("om-config-test-pipeline")
+                    .secretKeyRef(
+                        new V1SecretKeySelector()
+                            .name("om-secret-test-pipeline")
                             .key("config")
                             .optional(false)));
 
@@ -101,18 +101,19 @@ class OMJobSerializationTest {
 
     // Verify environment variable structure
     Map<String, Object> envVar = envList.get(0);
-    assertEquals("CONFIG", envVar.get("name"));
+    assertEquals("config", envVar.get("name"));
 
     @SuppressWarnings("unchecked")
     Map<String, Object> valueFrom = (Map<String, Object>) envVar.get("valueFrom");
     assertNotNull(valueFrom);
 
     @SuppressWarnings("unchecked")
-    Map<String, Object> configMapKeyRef = (Map<String, Object>) valueFrom.get("configMapKeyRef");
-    assertNotNull(configMapKeyRef);
-    assertEquals("om-config-test-pipeline", configMapKeyRef.get("name"));
-    assertEquals("config", configMapKeyRef.get("key"));
-    assertEquals(false, configMapKeyRef.get("optional"));
+    Map<String, Object> secretKeyRef = (Map<String, Object>) valueFrom.get("secretKeyRef");
+    assertNotNull(secretKeyRef);
+    assertFalse(valueFrom.containsKey("configMapKeyRef"));
+    assertEquals("om-secret-test-pipeline", secretKeyRef.get("name"));
+    assertEquals("config", secretKeyRef.get("key"));
+    assertEquals(false, secretKeyRef.get("optional"));
   }
 
   @Test
@@ -178,16 +179,14 @@ class OMJobSerializationTest {
             .name("MAIN_CONFIG")
             .valueFrom(
                 new V1EnvVarSource()
-                    .configMapKeyRef(
-                        new V1ConfigMapKeySelector().name("main-config").key("config")));
+                    .secretKeyRef(new V1SecretKeySelector().name("om-secret-main").key("config")));
 
     V1EnvVar exitEnvVar =
         new V1EnvVar()
             .name("EXIT_CONFIG")
             .valueFrom(
                 new V1EnvVarSource()
-                    .configMapKeyRef(
-                        new V1ConfigMapKeySelector().name("exit-config").key("config")));
+                    .secretKeyRef(new V1SecretKeySelector().name("om-secret-exit").key("config")));
 
     OMJob.OMJobPodSpec mainPodSpec =
         OMJob.OMJobPodSpec.builder()
@@ -233,9 +232,8 @@ class OMJobSerializationTest {
     @SuppressWarnings("unchecked")
     Map<String, Object> mainValueFrom = (Map<String, Object>) mainEnvVarMap.get("valueFrom");
     @SuppressWarnings("unchecked")
-    Map<String, Object> mainConfigMapRef =
-        (Map<String, Object>) mainValueFrom.get("configMapKeyRef");
-    assertEquals("main-config", mainConfigMapRef.get("name"));
+    Map<String, Object> mainSecretRef = (Map<String, Object>) mainValueFrom.get("secretKeyRef");
+    assertEquals("om-secret-main", mainSecretRef.get("name"));
 
     // Verify exit handler spec environment variables
     @SuppressWarnings("unchecked")
@@ -248,9 +246,8 @@ class OMJobSerializationTest {
     @SuppressWarnings("unchecked")
     Map<String, Object> exitValueFrom = (Map<String, Object>) exitEnvVarMap.get("valueFrom");
     @SuppressWarnings("unchecked")
-    Map<String, Object> exitConfigMapRef =
-        (Map<String, Object>) exitValueFrom.get("configMapKeyRef");
-    assertEquals("exit-config", exitConfigMapRef.get("name"));
+    Map<String, Object> exitSecretRef = (Map<String, Object>) exitValueFrom.get("secretKeyRef");
+    assertEquals("om-secret-exit", exitSecretRef.get("name"));
   }
 
   @Test

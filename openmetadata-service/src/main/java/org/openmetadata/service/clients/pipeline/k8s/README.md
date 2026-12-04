@@ -7,8 +7,8 @@ the `openmetadata-k8s-operator` custom resources (OMJob/CronOMJob) execute them.
 High-Level Components
 ---------------------
 - K8sPipelineClient (server side)
-  - Builds workflow config and security config.
-  - Creates ConfigMaps/Secrets.
+  - Builds the workflow config, which carries the OpenMetadata server connection.
+  - Creates the Secrets the pods read that config from.
   - Creates Jobs, CronJobs, OMJobs, or CronOMJobs depending on configuration.
 - OMJob Operator (custom controller)
   - Reconciles OMJob: runs main pod, then exit handler pod.
@@ -19,29 +19,36 @@ Deployment Flow (deployPipeline)
 1. Build workflow config (`WorkflowConfigBuilder`).
    - Ensures OpenMetadata server connection exists.
    - If missing, creates a default connection from server config and ingestion-bot JWT.
-2. Create or update a ConfigMap:
-   - Name: `om-config-<pipelineName>`
-   - Data key: `config` (workflow YAML string)
-3. Create or update a Secret:
+2. Create or update a Secret:
    - Name: `om-secret-<pipelineName>`
-   - Data key: `securityConfig` (JSON)
-4. If the pipeline has a schedule:
+   - Data key: `config` (workflow YAML string)
+3. If the pipeline has a schedule:
    - If `useOMJobOperator = true`: create/update a `CronOMJob` custom resource.
    - Else: create/update a native Kubernetes `CronJob`.
-5. If the pipeline has no schedule:
+4. If the pipeline has no schedule:
    - Ensure any existing CronJob/CronOMJob for that pipeline is deleted.
-6. On failure, rollback any newly-created resources (ConfigMap, Secret, CronJob/CronOMJob).
+5. If an earlier release left an `om-config-<pipelineName>` ConfigMap, delete it unless an unfinished Job or OMJob of
+   the pipeline still references it (a run an earlier release started). Best effort: never fails the deploy.
+6. On failure, rollback any newly-created resources (Secret, CronJob/CronOMJob).
 
-ConfigMaps: role and usage
---------------------------
-- Purpose: store the workflow configuration payload as a Kubernetes-native resource so Jobs, CronJobs, and OMJobs can
-  reference it without embedding large YAML in pod specs.
-- Shape: a single ConfigMap per pipeline named `om-config-<pipelineName>` with key `config` holding the workflow YAML.
-- Consumption:
-  - Native Job/CronJob: container env var `config` is populated via `valueFrom.configMapKeyRef`.
-  - OMJob/CronOMJob: the operator copies the env var into the pod spec; it still resolves from the ConfigMap at runtime.
-- Lifespan: the ConfigMap is updated on pipeline deploy; it is not deleted on each run, so scheduled and on-demand runs
-  always read the latest config.
+Secrets: role and usage
+-----------------------
+- Purpose: the workflow config carries the OpenMetadata server connection, so it is kept in a
+  Secret and every pod reads it with `valueFrom.secretKeyRef`. No ConfigMap, Job, CronJob, OMJob or CronOMJob spec
+  holds it (ADR:2026-12-02-kubernetes-pipeline-pods-read-their-config-from-a-secret).
+- Scheduled runs: one Secret per pipeline named `om-secret-<pipelineName>` with key `config`, written on each deploy,
+  so every scheduled run reads the latest config.
+- One-off runs (on-demand ingestion runs, automation workflows, applications): one Secret per run, named after its
+  Job or OMJob, with key `config`, holding that run's config (with its overrides). The run owns it through an
+  `ownerReference`, so Kubernetes deletes it with the run (a Job after its TTL or when killed; an OMJob when killed
+  or when its pipeline is deleted). No pod of the run is created before its Secret exists: a Job is created
+  suspended, then its Secret, then the Job is resumed; an OMJob, which has no suspend field, gets its Secret first,
+  unowned, and the Secret's owner is patched in once the OMJob exists. If a step fails, what was created is deleted
+  and the trigger fails. Deleting the pipeline deletes every Secret labelled with it.
+- OMJob/CronOMJob: the operator copies the env var, `secretKeyRef` included, into the pod spec; the kubelet resolves it
+  when the pod starts.
+- Upgrading: `deploy-pipelines` after `migrate` rewrites each pipeline's Secret and CronJob/CronOMJob and deletes its
+  old ConfigMap, or leaves it to the next deploy while one of its runs is in flight.
 
 SERDE between K8s API and operators
 -----------------------------------
@@ -55,19 +62,24 @@ On-Demand Execution Flow (runPipeline)
 --------------------------------------
 1. Generate a run ID and job name.
 2. If `useOMJobOperator = true`:
+   - Create the run's Secret holding `config`, with the run's labels and no owner.
    - Create an `OMJob` custom resource with:
      - Main pod spec: `python main.py` with env vars including `config`.
      - Exit handler pod spec: `python exit_handler.py` with minimal env.
+   - Patch the Secret's `ownerReferences` to the OMJob.
 3. If `useOMJobOperator = false`:
-   - Create a native Kubernetes `Job` with a single container running `python main.py`.
-4. Return the run ID and job name.
+   - Create a native Kubernetes `Job`, suspended, with a single container running `python main.py`.
+   - Create the run's Secret holding `config`, owned by the Job.
+   - Resume the Job (`spec.suspend: false`); only now does its pod get created.
+4. If a step fails, delete what was created and fail the trigger.
+5. Return the run ID and job name.
 
 Scheduled Execution Flow
 ------------------------
 Native CronJob path (`useOMJobOperator = false`)
 - `CronJob` spec runs a Job template that:
   - Runs `python main.py`.
-  - Pulls `config` from the pipeline ConfigMap via `valueFrom.configMapKeyRef`.
+  - Pulls `config` from the pipeline Secret via `valueFrom.secretKeyRef`.
   - Uses the pipeline labels and optional annotations.
 
 Custom CronOMJob path (`useOMJobOperator = true`)
@@ -117,8 +129,7 @@ These two always carry the operator's values. The labels above are copied onto t
 are, so the pods keep `app.kubernetes.io/managed-by = openmetadata`.
 
 The `podLabels` and `podAnnotations` parameters (comma-separated `key=value` pairs) are added to
-every resource the client creates: Jobs, CronJobs, OMJobs, CronOMJobs, ConfigMaps, Secrets and
-pod templates. The built-in labels above win on a key clash. This is how a GitOps controller such
+every resource the client creates: Jobs, CronJobs, OMJobs, CronOMJobs, Secrets and pod templates. The built-in labels above win on a key clash. This is how a GitOps controller such
 as ArgoCD can be made to track the spawned resources, for example with
 `podLabels: app.kubernetes.io/instance=<argocd-app>` and
 `podAnnotations: argocd.argoproj.io/compare-options=IgnoreExtraneous,argocd.argoproj.io/sync-options=Prune=false`.
@@ -131,7 +142,7 @@ Logs, Status, and Control
   - CronJob path: updates `spec.suspend`.
   - CronOMJob path: updates `spec.suspend` via custom object.
 - Kill ingestion:
-  - CronJob path: deletes active Jobs (orphaning pods).
+  - CronJob path: deletes active Jobs with Background propagation, so their pods and run Secrets go with them.
   - OMJob path: deletes OMJob custom resources (operator cleans pods).
 - Queue status: uses Kubernetes Jobs to detect queued runs (not OMJob CRs).
 

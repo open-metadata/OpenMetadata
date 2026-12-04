@@ -13,6 +13,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +29,7 @@ import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.entity.ai.Env;
 import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
+import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.automations.TestServiceConnectionRequest;
 import org.openmetadata.schema.entity.automations.Workflow;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -41,6 +43,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipel
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.metadataIngestion.ApplicationPipeline;
 import org.openmetadata.schema.metadataIngestion.DbtPipeline;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
 import org.openmetadata.schema.metadataIngestion.dbtconfig.DbtGCSConfig;
@@ -208,6 +211,48 @@ class McpResponseUtilsTest {
             .at("/sourceConfig/config/dbtConfigSource/dbtSecurityConfig/gcpConfig/privateKey")
             .asText());
     assertTrue(JsonUtils.pojoToJson(pipeline).contains(STORED_SECRET), MUST_NOT_MUTATE);
+  }
+
+  @Test
+  void readsLeaveOutApplicationPipelineConfig() {
+    IngestionPipeline pipeline =
+        new IngestionPipeline()
+            .withName("exporter")
+            .withPipelineType(PipelineType.APPLICATION)
+            .withSourceConfig(
+                new SourceConfig()
+                    .withConfig(
+                        new ApplicationPipeline()
+                            .withSourcePythonClass("exporter.App")
+                            .withAppConfig(Map.of("password", STORED_SECRET))
+                            .withAppPrivateConfig(Map.of("token", STORED_SECRET))));
+    EntityMaskerFactory.createEntityMasker();
+
+    JsonNode masked = JsonUtils.valueToTree(McpResponseUtils.maskSecrets(pipeline));
+
+    assertEquals("exporter.App", masked.at("/sourceConfig/config/sourcePythonClass").asText());
+    assertTrue(masked.at("/sourceConfig/config/appConfig").isMissingNode(), masked.toString());
+    assertTrue(
+        masked.at("/sourceConfig/config/appPrivateConfig").isMissingNode(), masked.toString());
+    assertTrue(JsonUtils.pojoToJson(pipeline).contains(STORED_SECRET), MUST_NOT_MUTATE);
+  }
+
+  @Test
+  void readsMaskApplicationConfigurationSecrets() {
+    App app =
+        new App()
+            .withName("exporter")
+            .withClassName("org.example.ExporterApp")
+            .withAppConfiguration(
+                Map.of("connectionConfig", Map.of("account", "acme", "password", STORED_SECRET)));
+
+    JsonNode masked = JsonUtils.valueToTree(McpResponseUtils.maskSecrets(app));
+
+    assertEquals("acme", masked.at("/appConfiguration/connectionConfig/account").asText());
+    assertEquals(
+        PasswordEntityMasker.PASSWORD_MASK,
+        masked.at("/appConfiguration/connectionConfig/password").asText());
+    assertTrue(JsonUtils.pojoToJson(app).contains(STORED_SECRET), MUST_NOT_MUTATE);
   }
 
   @Test

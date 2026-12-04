@@ -16,6 +16,14 @@ package org.openmetadata.operator.unit;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import io.fabric8.kubernetes.api.model.EnvVar;
+import io.fabric8.kubernetes.api.model.EnvVarBuilder;
+import io.fabric8.kubernetes.api.model.EnvVarSource;
+import io.fabric8.kubernetes.api.model.EnvVarSourceBuilder;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.Toleration;
 import io.fabric8.kubernetes.api.model.TolerationBuilder;
@@ -40,6 +48,7 @@ import org.openmetadata.operator.model.CronOMJobSpec;
 import org.openmetadata.operator.model.CronOMJobStatus;
 import org.openmetadata.operator.model.OMJobResource;
 import org.openmetadata.operator.model.OMJobSpec;
+import org.slf4j.LoggerFactory;
 
 @ExtendWith(MockitoExtension.class)
 class CronOMJobReconcilerTest {
@@ -234,6 +243,51 @@ class CronOMJobReconcilerTest {
     assertNull(
         scheduled.getSpec().getExitHandlerSpec().getTolerations(),
         "Exit handler tolerations must remain null when CronOMJob has none");
+  }
+
+  @Test
+  void testReconcileAcceptsSecretKeyRefConfigWithoutWarning() {
+    EnvVarSource fromSecret =
+        new EnvVarSourceBuilder()
+            .withNewSecretKeyRef()
+            .withName("om-secret-run")
+            .withKey("config")
+            .endSecretKeyRef()
+            .build();
+
+    List<ILoggingEvent> warnings = scheduleWithConfigSource(fromSecret);
+
+    ArgumentCaptor<OMJobResource> captor = ArgumentCaptor.forClass(OMJobResource.class);
+    verify(mixedOp).resource(captor.capture());
+    EnvVar config = captor.getValue().getSpec().getMainPodSpec().getEnv().get(0);
+    assertEquals("om-secret-run", config.getValueFrom().getSecretKeyRef().getName());
+    assertTrue(warnings.isEmpty(), () -> "Unexpected warnings: " + warnings);
+  }
+
+  @Test
+  void testReconcileWarnsWhenConfigValueFromNamesNoSource() {
+    List<ILoggingEvent> warnings = scheduleWithConfigSource(new EnvVarSource());
+
+    assertEquals(1, warnings.size(), () -> "Expected one warning, got: " + warnings);
+    assertTrue(warnings.get(0).getFormattedMessage().contains("names no source"));
+  }
+
+  private List<ILoggingEvent> scheduleWithConfigSource(EnvVarSource source) {
+    EnvVar config = new EnvVarBuilder().withName("config").withValueFrom(source).build();
+    cronOMJob.getSpec().getOmJobSpec().getMainPodSpec().setEnv(List.of(config));
+    cronOMJob.getSpec().setSchedule("* * * * *");
+    cronOMJob.getSpec().setStartingDeadlineSeconds(86400);
+
+    Logger logger = (Logger) LoggerFactory.getLogger(CronOMJobReconciler.class);
+    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      reconciler.reconcile(cronOMJob, context);
+    } finally {
+      logger.detachAppender(appender);
+    }
+    return appender.list.stream().filter(event -> event.getLevel() == Level.WARN).toList();
   }
 
   private CronOMJobResource createTestCronOMJob(String name, String schedule) {

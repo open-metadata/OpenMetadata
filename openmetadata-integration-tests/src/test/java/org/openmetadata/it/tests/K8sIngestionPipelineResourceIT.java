@@ -16,21 +16,29 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.kubernetes.client.openapi.ApiClient;
+import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.openapi.apis.BatchV1Api;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
-import io.kubernetes.client.openapi.models.V1ConfigMap;
 import io.kubernetes.client.openapi.models.V1CronJob;
 import io.kubernetes.client.openapi.models.V1CronJobList;
+import io.kubernetes.client.openapi.models.V1EnvVar;
+import io.kubernetes.client.openapi.models.V1Job;
 import io.kubernetes.client.openapi.models.V1JobList;
+import io.kubernetes.client.openapi.models.V1OwnerReference;
+import io.kubernetes.client.openapi.models.V1Pod;
+import io.kubernetes.client.openapi.models.V1Secret;
 import io.kubernetes.client.util.Config;
 import java.io.StringReader;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
@@ -164,6 +172,52 @@ public class K8sIngestionPipelineResourceIT {
     return client.getHttpClient().execute(HttpMethod.POST, path, null, IngestionPipeline.class);
   }
 
+  private List<V1Job> pipelineJobs(String sanitizedPipelineName) throws ApiException {
+    return batchApi
+        .listNamespacedJob(K8S_NAMESPACE)
+        .labelSelector("app.kubernetes.io/pipeline=" + sanitizedPipelineName)
+        .execute()
+        .getItems();
+  }
+
+  /** Whether the Job has a pod running, which is what the kill counts as a running job. */
+  private static boolean isActive(V1Job job) {
+    return job.getStatus() != null
+        && job.getStatus().getActive() != null
+        && job.getStatus().getActive() > 0;
+  }
+
+  private List<V1Pod> pipelinePods(String sanitizedPipelineName) throws ApiException {
+    return coreApi
+        .listNamespacedPod(K8S_NAMESPACE)
+        .labelSelector("app.kubernetes.io/pipeline=" + sanitizedPipelineName)
+        .execute()
+        .getItems();
+  }
+
+  /**
+   * Pods of the pipeline that lost their Job and are not being deleted. A deleted pod still pulling
+   * its image stays listed until the pull ends, so the deletion mark is what shows it will stop.
+   */
+  private long orphanedPods(String sanitizedPipelineName) throws ApiException {
+    Set<String> jobNames =
+        pipelineJobs(sanitizedPipelineName).stream()
+            .filter(job -> job.getMetadata().getDeletionTimestamp() == null)
+            .map(job -> job.getMetadata().getName())
+            .collect(Collectors.toSet());
+    return pipelinePods(sanitizedPipelineName).stream()
+        .filter(pod -> pod.getMetadata().getDeletionTimestamp() == null)
+        .filter(pod -> !ownedByAnyJob(pod, jobNames))
+        .count();
+  }
+
+  private static boolean ownedByAnyJob(V1Pod pod, Set<String> jobNames) {
+    List<V1OwnerReference> owners = pod.getMetadata().getOwnerReferences();
+    return owners != null
+        && owners.stream()
+            .anyMatch(owner -> "Job".equals(owner.getKind()) && jobNames.contains(owner.getName()));
+  }
+
   private PipelineServiceClientResponse killPipeline(IngestionPipeline pipeline)
       throws OpenMetadataException {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -214,31 +268,47 @@ public class K8sIngestionPipelineResourceIT {
 
     String sanitizedName = sanitizeName(pipelineName);
 
-    // Verify ConfigMap creation
+    // Verify the Secret holding the workflow config
     Awaitility.await()
         .atMost(30, TimeUnit.SECONDS)
         .pollInterval(2, TimeUnit.SECONDS)
         .until(
             () -> {
               try {
-                V1ConfigMap configMap =
+                V1Secret secret =
                     coreApi
-                        .readNamespacedConfigMap("om-config-" + sanitizedName, K8S_NAMESPACE)
+                        .readNamespacedSecret("om-secret-" + sanitizedName, K8S_NAMESPACE)
                         .execute();
-                return configMap != null
-                    && configMap.getData() != null
-                    && configMap.getData().containsKey("config");
+                return secret != null
+                    && secret.getData() != null
+                    && secret.getData().containsKey("config");
               } catch (Exception e) {
                 return false;
               }
             });
 
-    // Verify CronJob creation
+    // Verify CronJob creation, reading its config from that Secret
     V1CronJob cronJob =
         batchApi.readNamespacedCronJob("om-cronjob-" + sanitizedName, K8S_NAMESPACE).execute();
     assertNotNull(cronJob);
     assertEquals("0 * * * *", cronJob.getSpec().getSchedule());
     assertFalse(cronJob.getSpec().getSuspend());
+    V1EnvVar config =
+        cronJob
+            .getSpec()
+            .getJobTemplate()
+            .getSpec()
+            .getTemplate()
+            .getSpec()
+            .getContainers()
+            .get(0)
+            .getEnv()
+            .stream()
+            .filter(envVar -> "config".equals(envVar.getName()))
+            .findFirst()
+            .orElseThrow();
+    assertNull(config.getValue());
+    assertEquals("om-secret-" + sanitizedName, config.getValueFrom().getSecretKeyRef().getName());
 
     LOG.info("Scheduled pipeline deployed successfully with K8s backend");
   }
@@ -258,10 +328,10 @@ public class K8sIngestionPipelineResourceIT {
 
     String sanitizedName = sanitizeName(pipelineName);
 
-    // Verify ConfigMap exists
-    V1ConfigMap configMap =
-        coreApi.readNamespacedConfigMap("om-config-" + sanitizedName, K8S_NAMESPACE).execute();
-    assertNotNull(configMap);
+    // Verify the Secret holding the workflow config exists
+    V1Secret secret =
+        coreApi.readNamespacedSecret("om-secret-" + sanitizedName, K8S_NAMESPACE).execute();
+    assertNotNull(secret);
 
     // Verify NO CronJob is created for on-demand pipeline
     V1CronJobList cronJobs =
@@ -375,26 +445,19 @@ public class K8sIngestionPipelineResourceIT {
 
     String sanitizedName = sanitizeName(pipelineName);
 
-    // Wait for job to be created
+    // Wait for the run's Job to have its pod, so the kill has a running job to stop
     Awaitility.await()
         .atMost(30, TimeUnit.SECONDS)
         .pollInterval(2, TimeUnit.SECONDS)
+        .ignoreExceptions()
         .until(
-            () -> {
-              try {
-                V1JobList jobs =
-                    batchApi
-                        .listNamespacedJob(K8S_NAMESPACE)
-                        .labelSelector("app.kubernetes.io/pipeline=" + sanitizedName)
-                        .execute();
-                return !jobs.getItems().isEmpty();
-              } catch (Exception e) {
-                return false;
-              }
-            });
+            () ->
+                pipelineJobs(sanitizedName).stream()
+                    .anyMatch(K8sIngestionPipelineResourceIT::isActive));
 
     PipelineServiceClientResponse response = killPipeline(pipeline);
     assertEquals(200, response.getCode());
+    assertTrue(response.getReason().startsWith("Killed 1 running job(s)"));
 
     // Verify jobs are deleted or no longer active
     Awaitility.await()
@@ -402,19 +465,16 @@ public class K8sIngestionPipelineResourceIT {
         .pollInterval(2, TimeUnit.SECONDS)
         .ignoreExceptions()
         .until(
-            () -> {
-              V1JobList jobs =
-                  batchApi
-                      .listNamespacedJob(K8S_NAMESPACE)
-                      .labelSelector("app.kubernetes.io/pipeline=" + sanitizedName)
-                      .execute();
-              return jobs.getItems().stream()
-                  .noneMatch(
-                      job ->
-                          job.getStatus() != null
-                              && job.getStatus().getActive() != null
-                              && job.getStatus().getActive() > 0);
-            });
+            () ->
+                pipelineJobs(sanitizedName).stream()
+                    .noneMatch(K8sIngestionPipelineResourceIT::isActive));
+
+    // The killed run's pod is deleted with its Job instead of running on without an owner
+    Awaitility.await()
+        .atMost(60, TimeUnit.SECONDS)
+        .pollInterval(2, TimeUnit.SECONDS)
+        .ignoreExceptions()
+        .until(() -> orphanedPods(sanitizedName) == 0);
 
     LOG.info("Pipeline kill tested successfully with K8s backend");
   }
@@ -462,9 +522,7 @@ public class K8sIngestionPipelineResourceIT {
         .until(
             () -> {
               try {
-                coreApi
-                    .readNamespacedConfigMap("om-config-" + sanitizedName, K8S_NAMESPACE)
-                    .execute();
+                coreApi.readNamespacedSecret("om-secret-" + sanitizedName, K8S_NAMESPACE).execute();
                 return false;
               } catch (Exception e) {
                 return e.getMessage() != null && e.getMessage().contains("404");
