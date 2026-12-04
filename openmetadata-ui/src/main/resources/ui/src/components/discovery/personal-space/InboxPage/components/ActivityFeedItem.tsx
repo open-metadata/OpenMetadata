@@ -68,6 +68,7 @@ import entityUtilClassBase from '../../../../../utils/EntityUtilClassBase';
 import { getFrontEndFormat } from '../../../../../utils/FeedUtilsPure';
 import searchClassBase from '../../../../../utils/SearchClassBase';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
+import { getReplyCountLabel } from '../../../../ActivityFeed/ActivityFeedCardV2/FeedCardFooter/FeedCardFooterNew.utils';
 import {
   ActivityBadge,
   ACTIVITY_EVENT_BADGE,
@@ -189,16 +190,9 @@ const getThreadButtonLabel = (
   isCountKnown: boolean,
   t: TFunction
 ): string => {
-  if (isOpen && (count || !isCountKnown)) {
-    return t('label.hide-reply-plural');
-  }
-  if (!count) {
-    return t('label.reply');
-  }
-
-  return count === 1
-    ? t('label.one-reply')
-    : t('label.number-reply-plural', { number: count });
+  return isOpen && (count || !isCountKnown)
+    ? t('label.hide-reply-plural')
+    : getReplyCountLabel(count, t);
 };
 
 // The footer's text buttons: the 18px icon frame of the reaction smiley between

@@ -85,6 +85,7 @@ import {
   CARD_CONTAINER_CLASS_NAME,
   handleCardContainerKeyDown,
 } from '../ActivityFeedCardNew/ActivityFeedcardNew.utils';
+import { getReplyCountLabel } from '../ActivityFeedCardV2/FeedCardFooter/FeedCardFooterNew.utils';
 import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
 import './task-feed-card.less';
 
@@ -102,9 +103,6 @@ const getTaskRowGapClassName = (
 
 const getTaskStatusIcon = (status?: TaskEntityStatus) =>
   status === TaskEntityStatus.Open ? TotalOccurrences : SuccessfulTests;
-
-const getReplyCountLabelKey = (commentsCount: number) =>
-  commentsCount === 1 ? 'label.one-reply' : 'label.number-reply-plural';
 
 const getHasTaskEditAccess = ({
   isAdminUser,
@@ -397,9 +395,7 @@ const TaskFeedCardFromTask = ({
               color="link-gray"
               data-testid="replies-count"
               onPress={showReplies}>
-              {t(getReplyCountLabelKey(commentsCount), {
-                number: commentsCount,
-              })}
+              {getReplyCountLabel(commentsCount, t)}
             </Button>
           ) : null}
         </Box>
