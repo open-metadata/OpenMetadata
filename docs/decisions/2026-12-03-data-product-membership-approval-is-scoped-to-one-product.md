@@ -37,7 +37,10 @@ admission and the built-in workflow creates a review for a current asset owner o
 requester. Only a current eligible non-bot asset owner other than the requester (including an
 eligible member of an owning team) can decide a built-in membership request. Administrators do not
 have an override for these requests; an administrator who qualifies as an asset owner can decide as
-an owner. Without an eligible owner the proposal fails rather than publishing. Asset creation
+an owner. When effective ownership or an owning team's membership changes, the recovery job updates
+the existing pending task's assignees to the current eligible owners in bounded batches. This
+preserves the request, task, and active revision. If none qualify, the task remains open and
+unassigned; no approval occurs. A decision still checks live ownership before applying anything. Without an eligible owner the proposal fails rather than publishing. Asset creation
 and membership are separate writes in this mode. The switch does not review removals, apply
 pending requests, or deploy, modify, or suspend user-configured workflows. If a custom workflow
 and this rule both match an addition, the write fails rather than silently dropping either review.

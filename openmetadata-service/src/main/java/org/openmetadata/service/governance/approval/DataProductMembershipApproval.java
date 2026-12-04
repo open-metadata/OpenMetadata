@@ -118,14 +118,25 @@ public final class DataProductMembershipApproval {
     return definition != null && WORKFLOW_NAME.equals(definition.getName());
   }
 
+  /** Resolve the same eligible people for initial assignment, handoff, and decision. */
+  public static List<EntityReference> eligibleAssignees(ChangeRequest request) {
+    return eligibleUsers(request.getEntityType(), request.getEntityId(), request.getRequestedBy())
+        .map(User::getEntityReference)
+        .distinct()
+        .toList();
+  }
+
   private static Stream<String> eligibleOwners(String entityType, UUID entityId, String requester) {
+    return eligibleUsers(entityType, entityId, requester).map(User::getName);
+  }
+
+  private static Stream<User> eligibleUsers(String entityType, UUID entityId, String requester) {
     EntityInterface<?> asset =
         Entity.getEntity(entityType, entityId, Entity.FIELD_OWNERS, Include.NON_DELETED);
     return listOrEmpty(asset.getOwners()).stream()
         .flatMap(DataProductMembershipApproval::usersOfOwner)
         .filter(user -> user != null && !Boolean.TRUE.equals(user.getIsBot()))
-        .map(User::getName)
-        .filter(name -> !requester.equals(name));
+        .filter(user -> user.getName() != null && !requester.equals(user.getName()));
   }
 
   private static Stream<User> usersOfOwner(EntityReference owner) {

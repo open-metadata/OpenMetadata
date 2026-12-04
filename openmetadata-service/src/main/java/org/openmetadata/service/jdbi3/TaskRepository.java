@@ -39,6 +39,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Jdbi;
 import org.openmetadata.schema.EntityInterface;
@@ -846,13 +847,35 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   private Task lockTaskForComment(Task task) {
-    UUID taskId = task.getId();
+    Task current = lockTask(task.getId());
+    current.setHref(task.getHref());
+    return current;
+  }
+
+  private Task lockTask(UUID taskId) {
     Task current = dao.jsonToEntity(dao.findJsonByIdForUpdate(taskId, NON_DELETED), taskId);
     Fields fields = getFields("*");
     setFieldsInternal(current, fields);
     setInheritedFields(current, fields);
-    current.setHref(task.getHref());
     return current;
+  }
+
+  /** Refresh only an open review task's assignees, leaving its identity and payload unchanged. */
+  public void refreshMembershipReviewAssignees(UUID taskId, List<EntityReference> assignees) {
+    executeInTransaction(
+        () -> {
+          Task current = lockTask(taskId);
+          if (!isTerminalStatus(current.getStatus())
+              && !assigneeIds(current.getAssignees()).equals(assigneeIds(assignees))) {
+            Task desired = JsonUtils.deepCopy(current, Task.class).withAssignees(assignees);
+            persistLifecycleChange(current, desired, WorkflowEventConsumer.GOVERNANCE_BOT);
+          }
+          return null;
+        });
+  }
+
+  private static Set<UUID> assigneeIds(List<EntityReference> assignees) {
+    return listOrEmpty(assignees).stream().map(EntityReference::getId).collect(Collectors.toSet());
   }
 
   private void appendComment(Task task, TaskComment comment) {

@@ -227,7 +227,7 @@ class DataProductMembershipApprovalTest {
           .thenReturn(new User().withName(REQUESTER));
       entity
           .when(() -> Entity.getEntityOrNull(Entity.USER, owner.getId(), "", Include.NON_DELETED))
-          .thenReturn(new User().withName(OWNER));
+          .thenReturn(new User().withId(owner.getId()).withName(OWNER));
       entity
           .when(() -> Entity.getEntityOrNull(Entity.USER, bot.getId(), "", Include.NON_DELETED))
           .thenReturn(new User().withName("service-bot").withIsBot(true));
@@ -246,6 +246,11 @@ class DataProductMembershipApprovalTest {
       ChangeRequest request = request();
       assertEquals(
           WORKFLOW, DataProductMembershipApproval.workflowFor(asset, Entity.TABLE, REQUESTER));
+      assertEquals(
+          List.of(owner.getId()),
+          DataProductMembershipApproval.eligibleAssignees(request).stream()
+              .map(EntityReference::getId)
+              .toList());
       assertDoesNotThrow(() -> DataProductMembershipApproval.requireOwnerDecision(request, OWNER));
       for (String actor : List.of(REQUESTER, "service-bot", "administrator")) {
         assertThrows(

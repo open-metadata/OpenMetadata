@@ -469,6 +469,16 @@ public interface GovernanceDAOs {
         @BindUUID("workflowId") UUID workflowDefinitionId,
         @BindList("statuses") List<String> statuses);
 
+    @SqlQuery(
+        "SELECT * FROM change_request WHERE workflowDefinitionId = :workflowId"
+            + " AND status = 'Pending' AND dataProductId IS NOT NULL AND taskId IS NOT NULL"
+            + " AND id > :after ORDER BY id LIMIT :limit")
+    @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
+    List<ChangeRequest> listPendingMembershipTasks(
+        @BindUUID("workflowId") UUID workflowId,
+        @Bind("after") String after,
+        @Bind("limit") int limit);
+
     @SqlUpdate(
         "UPDATE change_request SET deliveryStatus = 'Pending', nextDeliveryAt = :next,"
             + " claimToken = NULL, leaseUntil = NULL WHERE id = :id")

@@ -89,6 +89,7 @@ import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.services.classification.TagService;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.approval.ChangeRequestRecoveryScheduler;
 import org.openmetadata.service.util.RestUtil;
 
 // Each test deploys its own Enforce workflow, which receives the signals of every event on its
@@ -669,6 +670,78 @@ class ChangeRequestImportAndBulkIT {
       reviewMembership(
           request, "approve", TaskResolutionType.Approved, ChangeRequestStatus.APPLIED);
       assertTrue(productListsAsset(gated, asset));
+    } finally {
+      updateMembershipRule(setting, prior.asBoolean(false));
+    }
+  }
+
+  @Test
+  void pendingMembershipReviewFollowsNewOwnerWithoutNewRequest(TestNamespace ns) {
+    String setting = "/v1/system/settings/entityRulesSettings";
+    OpenMetadataClient admin = SdkClients.adminClient();
+    JsonNode prior =
+        requestJson(admin, setting)
+            .path("config_value")
+            .path("requireDataProductMembershipApproval");
+    Domain domain = domain(ns);
+    DataProduct product = dataProduct(ns, domain, "ownerhandoff");
+    EntityReference from = SharedEntities.get().USER1.getEntityReference();
+    EntityReference to = SharedEntities.get().USER2.getEntityReference();
+    Table asset = table(ns, DatabaseSchemaTestFactory.createSimple(ns), domain, "handoff", from);
+    try {
+      updateMembershipRule(setting, true);
+      ChangeRequest request = proposeMembership(product, asset);
+      String taskId = request.getTaskId().toString();
+      assertEquals(
+          List.of(from.getId()),
+          admin.tasks().get(taskId).getAssignees().stream().map(EntityReference::getId).toList());
+
+      admin
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PATCH,
+              "/v1/tables/" + asset.getId(),
+              JsonUtils.valueToTree(
+                  List.of(Map.of("op", "replace", "path", "/owners", "value", List.of(to)))),
+              null);
+      Awaitility.await("same pending task is reassigned to the current owner")
+          .atMost(Duration.ofSeconds(30))
+          .until(
+              () -> {
+                ChangeRequestRecoveryScheduler.runOnce();
+                return admin.tasks().get(taskId).getAssignees().stream()
+                    .map(EntityReference::getId)
+                    .toList()
+                    .equals(List.of(to.getId()));
+              });
+      ChangeRequest pending = onlyPendingRequest(asset.getId());
+      assertEquals(request.getId(), pending.getId());
+      assertEquals(request.getTaskId(), pending.getTaskId());
+      assertEquals(request.getActiveRevisionNumber(), pending.getActiveRevisionNumber());
+      assertFalse(productListsAsset(product, asset));
+
+      Task task = admin.tasks().get(taskId);
+      assertEquals(
+          403,
+          assertThrows(
+                  OpenMetadataException.class,
+                  () ->
+                      resolveAs(
+                          SdkClients.user1Client(),
+                          task,
+                          "approve",
+                          TaskResolutionType.Approved,
+                          request.getActiveRevisionNumber()))
+              .getStatusCode());
+      resolveAs(
+          SdkClients.user2Client(),
+          task,
+          "approve",
+          TaskResolutionType.Approved,
+          request.getActiveRevisionNumber());
+      Awaitility.await("new owner's approval publishes membership")
+          .atMost(Duration.ofSeconds(60))
+          .until(() -> productListsAsset(product, asset));
     } finally {
       updateMembershipRule(setting, prior.asBoolean(false));
     }

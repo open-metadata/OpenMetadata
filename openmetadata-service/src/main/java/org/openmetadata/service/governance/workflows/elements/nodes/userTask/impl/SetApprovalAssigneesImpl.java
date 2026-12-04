@@ -38,6 +38,8 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.approval.ChangeRequestRun;
+import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.approval.DataProductMembershipApproval;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
@@ -68,6 +70,20 @@ public class SetApprovalAssigneesImpl implements JavaDelegate {
           execution.getVariable(WorkflowStartVariables.INCIDENT_ASSIGNEES_CLEARED))) {
         execution.setVariable(
             assigneesVarNameExpr.getValue(execution).toString(), JsonUtils.pojoToJson(List.of()));
+        execution.setVariable("hasAssignees", true);
+        return;
+      }
+      var membershipRun =
+          ChangeRequestRun.from(varHandler)
+              .filter(
+                  run -> DataProductMembershipApproval.WORKFLOW_NAME.equals(run.workflowName()));
+      if (membershipRun.isPresent()) {
+        var request = ChangeRequestService.get(membershipRun.get().changeRequestId());
+        var eligible = DataProductMembershipApproval.eligibleAssignees(request);
+        execution.setVariable(
+            assigneesVarNameExpr.getValue(execution).toString(),
+            JsonUtils.pojoToJson(getEntityLinkStringFromEntityReference(eligible)));
+        // If ownership changed since delivery, retain an open, unassigned task. Never auto-approve.
         execution.setVariable("hasAssignees", true);
         return;
       }
@@ -221,11 +237,6 @@ public class SetApprovalAssigneesImpl implements JavaDelegate {
               .orElse(NONE);
       final boolean assignAdmins = emptyAssigneeStrategy == ASSIGN_ADMINS;
       assigneeList.removeAll(requesterEntityLinks);
-      if (assigneeList.isEmpty()
-          && DataProductMembershipApproval.WORKFLOW_NAME.equals(
-              getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()))) {
-        throw new IllegalStateException("The asset has no eligible owner to review membership.");
-      }
 
       // Empty-assignee strategy: when nothing resolved (no reviewers/owners, or the only
       // assignee was the requester and was stripped above), apply the node's configured
