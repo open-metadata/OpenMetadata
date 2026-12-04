@@ -293,23 +293,10 @@ export const getEntityCount = async (
   return response.data;
 };
 
+// `filePath` is a locale path (`en-US/Database/Mysql.md`), served from the app root.
 export const fetchMarkdownFile = async (filePath: string) => {
-  let baseURL;
-
-  try {
-    const url = new URL(filePath);
-    baseURL = `${url.origin}/`;
-  } catch (error) {
-    // eslint-disable-next-line no-console
-    console.info(
-      'Error while fetching markdown file, using default baseURL',
-      error
-    );
-    baseURL = '/';
-  }
-
   const response = await APIClient.get<string>(`/locales/${filePath}`, {
-    baseURL,
+    baseURL: '/',
     headers: {
       'Content-Type': 'text/markdown',
       Accept: 'text/markdown',

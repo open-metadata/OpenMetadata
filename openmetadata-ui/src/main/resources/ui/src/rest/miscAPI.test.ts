@@ -13,7 +13,11 @@
 
 import { SearchIndex } from '../enums/search.enum';
 import APIClient from './axiosClient';
-import { getAggregateFieldOptions, postAggregateFieldOptions } from './miscAPI';
+import {
+  fetchMarkdownFile,
+  getAggregateFieldOptions,
+  postAggregateFieldOptions,
+} from './miscAPI';
 
 jest.mock('./axiosClient');
 
@@ -162,5 +166,26 @@ describe('miscAPI aggregate field options', () => {
         size: 10,
       });
     });
+  });
+});
+
+describe('fetchMarkdownFile', () => {
+  it('fetches the locale file from the app root without logging', async () => {
+    const info = jest
+      .spyOn(console, 'info')
+      .mockImplementation(() => undefined);
+    mockedGet.mockResolvedValue({ data: '# Docs' } as never);
+
+    await expect(fetchMarkdownFile('en-US/Settings/Foo.md')).resolves.toBe(
+      '# Docs'
+    );
+
+    expect(mockedGet).toHaveBeenCalledWith(
+      '/locales/en-US/Settings/Foo.md',
+      expect.objectContaining({ baseURL: '/' })
+    );
+    expect(info).not.toHaveBeenCalled();
+
+    info.mockRestore();
   });
 });
