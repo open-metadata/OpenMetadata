@@ -14,23 +14,32 @@
 /**
  * The Add Glossary and Add Glossary Term drawers refuse a missing name or
  * description without sending anything, and show the server's duplicate-name
- * conflict on the name field. That the server refuses a duplicate is
+ * conflict on the name field, for a glossary and for a term. That the server refuses a duplicate is
  * GlossaryResourceIT's job.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
-import { Locator, page, userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 // Registers the `getByCSS` locator.
 import '../entity-matrix/entityMatrix';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
-import { scaled, suiteTimeout } from '../timeouts';
-import { glossaryOf, serveGlossaryPage } from './glossaryPage';
+import { suiteTimeout } from '../timeouts';
+import {
+  fillDescription,
+  fillName,
+  glossaryOf,
+  openDrawer,
+  serveGlossaryPage,
+} from './glossaryPage';
 
 const GLOSSARY = glossaryOf('PW_Form_Glossary', 3);
 
-/** Records what each form sends; the server answers a create with `status`. */
+/**
+ * Records what each form sends; the server answers a create with `status`.
+ * Registered after `serveGlossaryPage`, so it answers the creates.
+ */
 const serveCreates = (status: number) => {
   const creates: { path: string; body: unknown }[] = [];
   const create = async ({ request }: { request: Request }) => {
@@ -60,33 +69,18 @@ const serveCreates = (status: number) => {
   return creates;
 };
 
-/** Opens a drawer from `button` once it has finished sliding in. */
-const openDrawer = async (button: Locator, heading: string) => {
-  await expect.element(button, { timeout: scaled(60_000) }).toBeVisible();
-
-  await userEvent.click(button);
-
-  await expect
-    .element(page.getByTestId('form-heading'))
-    .toHaveTextContent(heading);
-  // A press while the drawer slides in lands on a moving button and is dropped.
-  await expect
-    .poll(() => document.querySelectorAll('[data-entering]').length)
-    .toBe(0);
-};
-
 const openAddGlossary = async () => {
-  const creates = serveCreates(400);
   serveGlossaryPage([{ glossary: GLOSSARY, terms: [] }]);
+  const creates = serveCreates(400);
   await renderApp(`/glossary/${GLOSSARY.fullyQualifiedName}`);
   await openDrawer(page.getByTestId('add-glossary'), 'Add Glossary');
 
   return { creates, form: page.getByTestId('add-glossary-form') };
 };
 
-const openAddTerm = async () => {
-  const creates = serveCreates(400);
+const openAddTerm = async (status = 400) => {
   serveGlossaryPage([{ glossary: GLOSSARY, terms: [] }]);
+  const creates = serveCreates(status);
   await renderApp(`/glossary/${GLOSSARY.fullyQualifiedName}`);
   await openDrawer(
     page.getByTestId('add-new-tag-button-header'),
@@ -94,17 +88,6 @@ const openAddTerm = async () => {
   );
 
   return { creates, form: page.getByTestId('add-glossary-term-form') };
-};
-
-const fillName = (form: Locator, name: string) =>
-  userEvent.fill(form.getByCSS('[id="root/name"]'), name);
-
-const fillDescription = async (form: Locator, text: string) => {
-  const editor = form.getByCSS('.om-block-editor[contenteditable="true"]');
-  await userEvent.click(editor);
-  await userEvent.keyboard(text);
-
-  await expect.poll(() => editor.element().textContent).toBe(text);
 };
 
 const save = (testId: string) => userEvent.click(page.getByTestId(testId));
@@ -148,8 +131,8 @@ describe('The glossary forms', suiteTimeout(150_000), () => {
   );
 
   test('a glossary name the server already has is shown on the name field', async () => {
-    const creates = serveCreates(409);
     serveGlossaryPage([{ glossary: GLOSSARY, terms: [] }]);
+    const creates = serveCreates(409);
     await renderApp(`/glossary/${GLOSSARY.fullyQualifiedName}`);
     await openDrawer(page.getByTestId('add-glossary'), 'Add Glossary');
     const form = page.getByTestId('add-glossary-form');
@@ -174,6 +157,33 @@ describe('The glossary forms', suiteTimeout(150_000), () => {
         body: expect.objectContaining({
           name: GLOSSARY.name,
           description: '<p>Test description</p>',
+        }),
+      },
+    ]);
+  });
+
+  test('a term name the glossary already has is shown on the name field', async () => {
+    const { creates, form } = await openAddTerm(409);
+
+    await fillName(form, 'Pw_test_term');
+    await fillDescription(form, 'Test description');
+    await save('save-glossary-term');
+
+    await expect
+      .element(
+        form.getByText(
+          'Glossary Term "Pw_test_term" already exists. Duplicated glossary terms are not allowed.'
+        )
+      )
+      .toBeVisible();
+    await expect.element(form).toBeVisible();
+
+    expect(creates).toEqual([
+      {
+        path: '/api/v1/glossaryTerms',
+        body: expect.objectContaining({
+          name: 'Pw_test_term',
+          glossary: GLOSSARY.fullyQualifiedName,
         }),
       },
     ]);

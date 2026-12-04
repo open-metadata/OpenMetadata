@@ -23,6 +23,10 @@ import static org.openmetadata.csv.EntityCsv.IMPORT_FAILED;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -30,21 +34,32 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.GovernanceWorkflowActions;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.schema.api.classification.CreateClassification;
+import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.teams.CreateRole;
+import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -2132,5 +2147,84 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
     } finally {
       CustomPropertyTestSupport.removeProperty(client, Entity.GLOSSARY_TERM, propertyName);
     }
+  }
+
+  /**
+   * ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read: reading by name a glossary a
+   * deny rule refuses is refused, which is what sends the UI to its permission page.
+   */
+  @Test
+  void getByName_aDenyRuleOnATagRefusesTheGlossary(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String prefix = ns.shortPrefix("gDenyName");
+    Classification classification =
+        admin
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(prefix + "_cls")
+                    .withDescription("Classification a deny rule matches"));
+    String secret =
+        admin
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName("secret")
+                    .withDescription("Tag a deny rule hides")
+                    .withClassification(classification.getFullyQualifiedName()))
+            .getFullyQualifiedName();
+    Glossary hidden =
+        createEntity(
+            createMinimalRequest(ns)
+                .withName(prefix + "_hidden")
+                .withTags(
+                    List.of(
+                        new TagLabel()
+                            .withTagFQN(secret)
+                            .withSource(TagLabel.TagSource.CLASSIFICATION)
+                            .withLabelType(TagLabel.LabelType.MANUAL)
+                            .withState(TagLabel.State.CONFIRMED))));
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(prefix + "_pol")
+                    .withRules(
+                        List.of(
+                            new Rule()
+                                .withName("denySecret")
+                                .withResources(List.of("All"))
+                                .withOperations(List.of(MetadataOperation.ALL))
+                                .withEffect(Rule.Effect.DENY)
+                                .withCondition("matchAllTags('" + secret + "')"))));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(prefix + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    String email = prefix + "@test.openmetadata.org";
+    admin
+        .users()
+        .create(
+            new CreateUser().withName(prefix).withEmail(email).withRoles(List.of(role.getId())));
+    String token = JwtAuthProvider.tokenFor(email, email, new String[] {}, 3600);
+
+    HttpResponse<String> byName =
+        HttpClient.newHttpClient()
+            .send(
+                HttpRequest.newBuilder()
+                    .uri(
+                        URI.create(
+                            SdkClients.getServerUrl()
+                                + "/v1/glossaries/name/"
+                                + hidden.getFullyQualifiedName()))
+                    .header("Authorization", "Bearer " + token)
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString());
+    assertEquals(403, byName.statusCode(), byName.body());
   }
 }
