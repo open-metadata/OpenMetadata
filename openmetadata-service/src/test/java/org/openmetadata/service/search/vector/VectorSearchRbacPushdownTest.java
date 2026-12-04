@@ -535,17 +535,16 @@ class VectorSearchRbacPushdownTest {
   }
 
   @Test
-  void
-      vectorRbacFilterGrantsCanonicalReviewerOverrideDespitePolicyDenyAndExcludesEditRightResources()
-          throws Exception {
+  void vectorRbacFilterAppliesDenyRulesToReviewersAndExcludesEditRightResources() throws Exception {
     UUID reviewerId = UUID.randomUUID();
     User user = new User().withId(reviewerId).withName("reviewer").withIsAdmin(false);
-    Rule allowAll =
+    Rule allowOwned =
         new Rule()
-            .withName("allow-all")
+            .withName("allow-owned")
             .withEffect(Rule.Effect.ALLOW)
             .withResources(List.of(Entity.ALL_RESOURCES))
-            .withOperations(List.of(MetadataOperation.VIEW_BASIC));
+            .withOperations(List.of(MetadataOperation.VIEW_BASIC))
+            .withCondition("isOwner()");
     Rule denyPii =
         new Rule()
             .withName("deny-pii")
@@ -554,7 +553,7 @@ class VectorSearchRbacPushdownTest {
             .withOperations(List.of(MetadataOperation.VIEW_BASIC))
             .withCondition("matchAnyTag('PII.Sensitive')");
 
-    SubjectContext subject = subjectWithRules(user, List.of(allowAll, denyPii));
+    SubjectContext subject = subjectWithRules(user, List.of(allowOwned, denyPii));
     VectorSearchParameters params =
         new VectorSearchParameters("revenue", Map.of(), 10, 0, 50, 0.0, null, subject, null);
 
@@ -563,26 +562,25 @@ class VectorSearchRbacPushdownTest {
             VectorSearchRbacFilter.forOpenSearch(params),
             VectorSearchRbacFilter.forElastic(params))) {
       assertNotNull(filterJson);
-      JsonNode root = MAPPER.readTree(filterJson);
-      JsonNode should = root.path("bool").path("should");
-      assertEquals(
-          2,
-          should.size(),
-          "Top-level OR must pair reviewer override with policy decision: " + filterJson);
-      String reviewerBranch = should.get(0).toString();
-      assertTrue(reviewerBranch.contains("\"reviewers.id\""), reviewerBranch);
-      assertTrue(reviewerBranch.contains(reviewerId.toString()), reviewerBranch);
-      assertTrue(reviewerBranch.contains("\"must_not\""), reviewerBranch);
+      JsonNode must = MAPPER.readTree(filterJson).path("bool").path("must");
+      // PolicyEvaluator runs Deny rules before skipping Allow rules for a reviewer, so the deny
+      // must sit beside (reviewer OR allowed), not inside the policy branch of that OR.
+      assertEquals(2, must.size(), "expected [not denied, reviewer or allowed]: " + filterJson);
+      String denied = must.get(0).toString();
+      assertTrue(denied.contains("\"must_not\"") && denied.contains("PII.Sensitive"), filterJson);
+      assertFalse(denied.contains("\"reviewers.id\""), filterJson);
+      String reviewerOrPolicy = must.get(1).toString();
+      assertFalse(reviewerOrPolicy.contains("PII.Sensitive"), filterJson);
+      assertTrue(reviewerOrPolicy.contains("\"reviewers.id\""), filterJson);
+      assertTrue(reviewerOrPolicy.contains(reviewerId.toString()), filterJson);
       for (String editRightResource : DefaultAuthorizer.EDIT_RIGHT_REQUIRED_RESOURCES) {
         assertTrue(
-            reviewerBranch.contains("\"" + editRightResource + "\""),
-            "Reviewer override must exclude edit-right resource "
+            reviewerOrPolicy.contains("\"" + editRightResource + "\""),
+            "Reviewer access must exclude edit-right resource "
                 + editRightResource
                 + ": "
-                + reviewerBranch);
+                + filterJson);
       }
-      String policyBranch = should.get(1).toString();
-      assertTrue(policyBranch.contains("PII.Sensitive"), policyBranch);
     }
 
     // Even a caller with zero ALLOW rules can still match persisted entities they review

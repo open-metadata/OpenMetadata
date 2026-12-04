@@ -28,6 +28,7 @@ import org.openmetadata.schema.api.data.CreateContainer;
 import org.openmetadata.schema.api.data.CreateDataContract;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
+import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.policies.CreatePolicy;
@@ -39,6 +40,7 @@ import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.entity.data.Container;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.policies.Policy;
@@ -507,6 +509,30 @@ public class ListRowPolicyConditionsIT {
     assertEquals(List.of(token + "_a_owned"), found.names());
   }
 
+  /**
+   * A reviewer needs no allow rule on what they review, but deny rules still apply to them
+   * (PolicyEvaluator.hasPermission), so a denied glossary they review is left out of the listing
+   * as its item endpoint refuses it.
+   */
+  @Test
+  void aDenyRuleHidesAGlossaryFromItsReviewerInTheListingAsTheItemEndpointDoes(TestNamespace ns)
+      throws Exception {
+    Role role = denyRole(ns, "notOwnerGlossary", Entity.GLOSSARY, "!isOwner()");
+    Member caller = member(ns, "glossaryReviewer", List.of(role.getId()), List.of(), List.of());
+    Glossary reviewed = glossary(ns, "a_reviewed", List.of(), List.of(caller.reference()));
+    Glossary owned = glossary(ns, "b_owned", List.of(caller.reference()), List.of());
+
+    Listing listed = list(caller, "/v1/glossaries?limit=1000");
+
+    assertEquals(
+        List.of(owned.getName()),
+        listed.names().stream().filter(name -> name.endsWith(ns.prefix(""))).toList());
+    assertThrows(
+        ForbiddenException.class,
+        () -> caller.client().glossaries().get(reviewed.getId().toString()));
+    assertEquals(owned.getId(), caller.client().glossaries().get(owned.getId().toString()).getId());
+  }
+
   private static OwnedTables ownedTables(TestNamespace ns) {
     Team team = team(ns, "owners", CreateTeam.TeamType.GROUP, null);
     Role role = denyRole(ns, "notOwner", Entity.TABLE, "!isOwner()");
@@ -640,6 +666,23 @@ public class ListRowPolicyConditionsIT {
                         .withTeams(teams)
                         .withDomains(domains)));
     return new Member(user, SdkClients.createClient(email, email, new String[] {}));
+  }
+
+  private static Glossary glossary(
+      TestNamespace ns,
+      String name,
+      List<EntityReference> owners,
+      List<EntityReference> reviewers) {
+    return ns.trackRoot(
+        Entity.GLOSSARY,
+        SdkClients.adminClient()
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix(name))
+                    .withDescription("Glossary for reviewer row authorization tests")
+                    .withOwners(owners)
+                    .withReviewers(reviewers)));
   }
 
   private static Domain domain(TestNamespace ns, String name, Domain parent) {

@@ -19,10 +19,10 @@ import org.openmetadata.service.security.policyevaluator.CompiledRule;
 
 /**
  * Compiles the caller's policies into the rows of one listed type they may read. A row is decided
- * as {@code authorize} decides one entity: an admin reads every row, a reviewer of the row reads it
- * (DefaultAuthorizer.authorizeSubject), and otherwise no own deny rule and no deny rule of an
- * owning team may fire, and every requested operation needs an allow rule whose condition holds
- * (PolicyEvaluator.hasPermission).
+ * as {@code authorize} decides one entity: an admin reads every row; otherwise no own deny rule and
+ * no deny rule of an owning team may fire, and either the caller reviews the row
+ * (DefaultAuthorizer.authorizeSubject) or every requested operation has an allow rule whose
+ * condition holds (PolicyEvaluator.hasPermission).
  */
 public final class RowFilterCompiler {
   private final Caller caller;
@@ -72,14 +72,15 @@ public final class RowFilterCompiler {
   private RowPredicate crossResourceDecision(
       List<MetadataOperation> operations, boolean includeReviewerOverride) {
     ConditionTranslator translator = new ConditionTranslator(caller, teams, null);
-    RowPredicate policyDecision =
-        RowPredicate.and(
-            RowPredicate.not(crossResourceOwnDenies(operations, translator)),
-            RowPredicate.not(crossResourceOwningTeamDenies(operations, translator)),
-            crossResourceEveryOperationAllowed(operations, translator));
-    return includeReviewerOverride
-        ? RowPredicate.or(crossResourceReviewerAccess(), policyDecision)
-        : policyDecision;
+    RowPredicate allowed = crossResourceEveryOperationAllowed(operations, translator);
+    // A reviewer skips only the Allow rules: Deny rules still apply to them, as in
+    // PolicyEvaluator.hasPermission.
+    return RowPredicate.and(
+        RowPredicate.not(crossResourceOwnDenies(operations, translator)),
+        RowPredicate.not(crossResourceOwningTeamDenies(operations, translator)),
+        includeReviewerOverride
+            ? RowPredicate.or(crossResourceReviewerAccess(), allowed)
+            : allowed);
   }
 
   private RowPredicate crossResourceReviewerAccess() {
@@ -178,17 +179,20 @@ public final class RowFilterCompiler {
 
   private RowPredicate readableRows(ListTarget target) {
     ConditionTranslator translator = new ConditionTranslator(caller, teams, target.listedType());
-    RowPredicate byPolicy = RowCoverage.bound(policyDecision(target, translator), target.storage());
+    RowPredicate notDenied =
+        RowPredicate.and(
+            RowPredicate.not(ownDenies(target, translator)),
+            RowPredicate.not(owningTeamDenies(target, translator)));
+    RowPredicate allowed = everyOperationAllowed(target, translator);
+    RowPredicate byPolicy =
+        RowCoverage.bound(RowPredicate.and(notDenied, allowed), target.storage());
+    // A reviewer skips only the Allow rules: Deny rules still apply to them, as in
+    // PolicyEvaluator.hasPermission.
     return FALSE.equals(byPolicy)
         ? FALSE
-        : RowPredicate.or(RowCoverage.bound(reviewerAccess(target), target.storage()), byPolicy);
-  }
-
-  private RowPredicate policyDecision(ListTarget target, ConditionTranslator translator) {
-    return RowPredicate.and(
-        RowPredicate.not(ownDenies(target, translator)),
-        RowPredicate.not(owningTeamDenies(target, translator)),
-        everyOperationAllowed(target, translator));
+        : RowCoverage.bound(
+            RowPredicate.and(notDenied, RowPredicate.or(reviewerAccess(target), allowed)),
+            target.storage());
   }
 
   private RowPredicate ownDenies(ListTarget target, ConditionTranslator translator) {

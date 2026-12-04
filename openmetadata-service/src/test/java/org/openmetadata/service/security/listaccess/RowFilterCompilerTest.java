@@ -160,12 +160,11 @@ class RowFilterCompilerTest {
             member(allow("ownerView", "isOwner()"), deny("domainOnly", "!hasDomain()")), List.of());
 
     assertEquals(
-        where(
-            REVIEWER,
+        new RowFilter.Where(
             new And(
                 List.of(
                     RowPredicate.or(new NoDomain(), new InDomains(Set.of(DOMAIN))),
-                    new OwnedBy(Set.of(USER, TEAM))))),
+                    RowPredicate.or(REVIEWER, new OwnedBy(Set.of(USER, TEAM)))))),
         rows);
     assertTrue(rows.exact());
   }
@@ -191,10 +190,10 @@ class RowFilterCompilerTest {
   }
 
   @Test
-  void aDenyOutsideOwnershipLeavesTheRowsTheCallerOrTheirTeamOwns() {
+  void aDenyOutsideOwnershipLeavesTheRowsTheCallerOrTheirTeamOwnsEvenForAReviewer() {
     RowFilter rows = compile(member(VIEW_ALL, deny("notOwner", "!isOwner()")), List.of());
 
-    assertEquals(where(REVIEWER, new OwnedBy(Set.of(USER, TEAM))), rows);
+    assertEquals(where(new OwnedBy(Set.of(USER, TEAM))), rows);
     assertTrue(rows.exact());
   }
 
@@ -202,7 +201,7 @@ class RowFilterCompilerTest {
   void aDomainDenyLeavesRowsWithoutADomainOrInsideTheCallersDomains() {
     RowFilter rows = compile(member(VIEW_ALL, deny("domainOnly", "!hasDomain()")), List.of());
 
-    assertEquals(where(REVIEWER, new NoDomain(), new InDomains(Set.of(DOMAIN))), rows);
+    assertEquals(where(new NoDomain(), new InDomains(Set.of(DOMAIN))), rows);
     assertTrue(rows.exact());
   }
 
@@ -215,7 +214,7 @@ class RowFilterCompilerTest {
 
     RowFilter rows = compile(caller, List.of());
 
-    assertEquals(where(REVIEWER, new OwnerUnderTeams(Set.of(TEAM, CHILD_TEAM))), rows);
+    assertEquals(where(new OwnerUnderTeams(Set.of(TEAM, CHILD_TEAM))), rows);
   }
 
   @Test
@@ -224,7 +223,7 @@ class RowFilterCompilerTest {
 
     RowFilter rows = compile(member(VIEW_ALL), List.of(owning));
 
-    assertEquals(where(REVIEWER, new Not(new OwnerTeamWithin(Set.of(OWNING_TEAM)))), rows);
+    assertEquals(where(new Not(new OwnerTeamWithin(Set.of(OWNING_TEAM)))), rows);
   }
 
   @Test
@@ -239,7 +238,7 @@ class RowFilterCompilerTest {
     RowFilter rows =
         compile(member(VIEW_ALL, deny("secret", "matchAnyTag('PII.Sensitive')")), List.of());
 
-    assertEquals(where(REVIEWER, new Not(RowPredicate.unknown(ApproxReason.TAGS))), rows);
+    assertEquals(where(new Not(RowPredicate.unknown(ApproxReason.TAGS))), rows);
     assertFalse(rows.exact());
   }
 
@@ -252,7 +251,6 @@ class RowFilterCompilerTest {
 
     assertEquals(
         where(
-            REVIEWER,
             new Approx(RowPredicate.FALSE, RowPredicate.TRUE, ApproxReason.UNTRANSLATED_CONDITION)),
         rows);
     assertFalse(rows.exact());
@@ -284,7 +282,6 @@ class RowFilterCompilerTest {
 
     assertEquals(
         where(
-            REVIEWER,
             new Not(
                 new And(
                     List.of(
@@ -301,7 +298,6 @@ class RowFilterCompilerTest {
 
     assertEquals(
         where(
-            REVIEWER,
             new Not(
                 new Or(
                     List.of(
@@ -315,7 +311,7 @@ class RowFilterCompilerTest {
   void aDenyOutsideTheUnownedRowsLeavesOnlyTheUnownedRows() {
     RowFilter rows = compile(member(VIEW_ALL, deny("owned", "!noOwner()")), List.of());
 
-    assertEquals(where(REVIEWER, new NoOwner()), rows);
+    assertEquals(where(new NoOwner()), rows);
     assertTrue(rows.exact());
   }
 
@@ -323,7 +319,7 @@ class RowFilterCompilerTest {
   void aDenyOutsideTheUndomainedRowsLeavesOnlyTheUndomainedRows() {
     RowFilter rows = compile(member(VIEW_ALL, deny("domained", "!noDomain()")), List.of());
 
-    assertEquals(where(REVIEWER, new NoDomain()), rows);
+    assertEquals(where(new NoDomain()), rows);
     assertTrue(rows.exact());
   }
 
@@ -361,7 +357,7 @@ class RowFilterCompilerTest {
   }
 
   private static RowFilter where(RowPredicate... any) {
-    return new RowFilter.Where(new Or(List.of(any)));
+    return new RowFilter.Where(any.length == 1 ? any[0] : new Or(List.of(any)));
   }
 
   private static Caller member(CompiledRule... rules) {
