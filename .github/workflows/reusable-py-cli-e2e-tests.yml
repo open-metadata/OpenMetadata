@@ -188,7 +188,7 @@ jobs:
           E2E_ATHENA_WORKGROUP: ${{ secrets.E2E_ATHENA_WORKGROUP }}
       - name: Run CLI E2E v2 tests
         id: e2e-v2-test
-        if: inputs.test-suite == 'v2' && matrix.e2e-test != 'bigquery' && matrix.e2e-test != 'snowflake' && matrix.e2e-test != 'redshift'
+        if: inputs.test-suite == 'v2' && matrix.e2e-test != 'bigquery' && matrix.e2e-test != 'snowflake' && matrix.e2e-test != 'redshift' && matrix.e2e-test != 'athena'
         shell: bash
         run: *run-cli-e2e
         env:
@@ -234,6 +234,18 @@ jobs:
           E2E_REDSHIFT_PASSWORD: ${{ secrets.E2E_REDSHIFT_PASSWORD }}
           # v1's database (secrets.E2E_REDSHIFT_DB) does not let this identity create schemas; dev does.
           E2E_REDSHIFT_DB: dev
+      # AWS credentials come from the role the configure-aws-credentials step assumes.
+      - name: Run Athena CLI E2E v2 tests
+        id: e2e-v2-athena-test
+        if: inputs.test-suite == 'v2' && matrix.e2e-test == 'athena'
+        shell: bash
+        run: *run-cli-e2e
+        env:
+          OM_ADMIN_EMAIL: admin@open-metadata.org
+          OM_ADMIN_PASSWORD: admin
+          E2E_ATHENA_REGION: ${{ secrets.E2E_AWS_REGION }}
+          E2E_ATHENA_S3STAGINGDIR: ${{ secrets.E2E_ATHENA_S3STAGINGDIR }}
+          E2E_ATHENA_WORKGROUP: ${{ secrets.E2E_ATHENA_WORKGROUP }}
       - name: Upload connector coverage
         if: ${{ inputs.collect-coverage && !cancelled() }}
         continue-on-error: true
