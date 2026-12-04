@@ -233,10 +233,12 @@ export class BlockEditorExtensionsClassBase {
     } = options ?? {};
 
     return [
-      Document,
-      Paragraph,
-      Text,
-      ...(coreExtensions ? this.getCoreExtensions(enableCodeBlockCopy) : []),
+      // StarterKit (in the core extensions) already registers the document,
+      // paragraph and text nodes; adding them again makes tiptap warn about
+      // duplicate extensions. Without the core set, register them directly.
+      ...(coreExtensions
+        ? this.getCoreExtensions(enableCodeBlockCopy)
+        : [Document, Paragraph, Text]),
       ...(enableHandlebars ? this.getHandlebarsExtensions() : []),
       ...(utilityExtensions ? this.getUtilityExtensions() : []),
       ...(tableExtensions ? this.getTableExtensions() : []),

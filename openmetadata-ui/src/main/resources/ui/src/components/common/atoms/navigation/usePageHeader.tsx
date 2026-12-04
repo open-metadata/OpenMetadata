@@ -20,7 +20,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { Plus } from '@openmetadata/ui-core-components/icons';
-import { startCase } from 'lodash';
+import { mapValues, startCase } from 'lodash';
 import { FC, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
@@ -29,12 +29,18 @@ import ProfilePicture from '../../ProfilePicture/ProfilePicture';
 
 export type PageHeaderVariant = 'default' | 'greeting' | 'search' | 'beta';
 
+type TranslationParams = Record<string, string | number | boolean>;
+
 interface PageHeaderConfig {
   titleKey: string;
   descriptionMessageKey: string;
+  /** Values for the description's placeholders; a string value is itself a key. */
+  descriptionMessageParams?: TranslationParams;
   actions?: ReactNode;
   createPermission?: boolean;
   addButtonLabelKey?: string;
+  /** Values for the add button label's placeholders; a string value is itself a key. */
+  addButtonLabelParams?: TranslationParams;
   addButtonTestId?: string;
   onAddClick?: () => void;
   learningPageId?: string;
@@ -61,10 +67,23 @@ export const usePageHeader = (config: PageHeaderConfig) => {
   const { currentUser } = useApplicationStore();
 
   const variant = config.variant ?? 'default';
+  // Every key is translated here, once: a caller passes keys, never text.
+  const translate = (key: string, params?: TranslationParams) =>
+    params
+      ? t(
+          key,
+          mapValues(params, (value) =>
+            typeof value === 'string' ? t(value) : value
+          )
+        )
+      : t(key);
   const displayTitle = t(config.titleKey);
-  const displayDescription = t(config.descriptionMessageKey);
+  const displayDescription = translate(
+    config.descriptionMessageKey,
+    config.descriptionMessageParams
+  );
   const displayButtonLabel = config.addButtonLabelKey
-    ? t(config.addButtonLabelKey)
+    ? translate(config.addButtonLabelKey, config.addButtonLabelParams)
     : '';
 
   const addButton =

@@ -45,6 +45,37 @@ const baseConfig: HarnessProps = {
 };
 
 describe('usePageHeader', () => {
+  it('translates each key once, its parameters included', () => {
+    // Marks what went through t, so text translated twice would show.
+    const { useTranslation } = jest.requireMock('react-i18next');
+    useTranslation.mockReturnValueOnce({
+      t: (key: string, params?: Record<string, string>) =>
+        params ? `${key}(${params.entity})` : `[${key}]`,
+    });
+
+    render(
+      <Harness
+        createPermission
+        addButtonLabelKey="label.add-entity"
+        addButtonLabelParams={{ entity: 'label.property' }}
+        descriptionMessageKey="message.define-custom-property-for-entity"
+        descriptionMessageParams={{ entity: 'label.table-plural' }}
+        titleKey="label.table-plural"
+        onAddClick={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText('[label.table-plural]')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'message.define-custom-property-for-entity([label.table-plural])'
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('label.add-entity([label.property])')
+    ).toBeInTheDocument();
+  });
+
   it('renders the default variant with title and description', () => {
     render(<Harness {...baseConfig} />);
 
