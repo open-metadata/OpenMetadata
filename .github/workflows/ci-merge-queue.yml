@@ -196,26 +196,6 @@ jobs:
               "ui": "${{ needs.plan.outputs.ui == 'true' && 'success' || 'skipped' }}"
             }
 
-  # TEMPORARY: the merge-rules ruleset still requires these two names. Remove
-  # both once it requires ui-tests-status instead.
-  ui-checkstyle:
-    name: ui-checkstyle
-    needs: ui-tests-status
-    if: ${{ always() && (github.event_name == 'merge_group' || inputs.workload == 'all' || inputs.workload == 'ui') }}
-    runs-on: ubuntu-slim
-    timeout-minutes: 2
-    steps:
-      - run: test "${{ needs.ui-tests-status.result }}" = success
-
-  ui-coverage:
-    name: ui-coverage
-    needs: ui-tests-status
-    if: ${{ always() && (github.event_name == 'merge_group' || inputs.workload == 'all' || inputs.workload == 'ui') }}
-    runs-on: ubuntu-slim
-    timeout-minutes: 2
-    steps:
-      - run: test "${{ needs.ui-tests-status.result }}" = success
-
   backend-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -309,6 +289,9 @@ jobs:
           persist-credentials: false
       - name: Build the Java integration test runtime
         uses: ./.github/actions/java-integration-build
+        with:
+          # The maven_profile of each it-* job below; a test keeps the two in step.
+          profiles: '["mysql-elasticsearch", "postgres-opensearch", "cache-tests"]'
 
   it-mysql-elasticsearch:
     needs: [plan, backend-checks, integration-test-build]
@@ -321,7 +304,6 @@ jobs:
     permissions:
       contents: read
       checks: write
-      packages: read
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
       profile_label: mysql-elasticsearch
@@ -341,7 +323,6 @@ jobs:
     permissions:
       contents: read
       checks: write
-      packages: read
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
       profile_label: postgres-opensearch
@@ -360,7 +341,6 @@ jobs:
     permissions:
       contents: read
       checks: write
-      packages: read
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
       profile_label: postgres-elasticsearch-redis

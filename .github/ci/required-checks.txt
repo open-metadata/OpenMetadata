@@ -5,6 +5,4 @@
 # workflows and in the ruleset together.
 backend-checks-status
 py-tests-status
-ui-checkstyle
-ui-coverage
 ui-tests-status

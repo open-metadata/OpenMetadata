@@ -37,8 +37,8 @@ public class OpenSearchQueryBuilderFactory implements QueryBuilderFactory {
   }
 
   @Override
-  public OMQueryBuilder prefixQuery(String field, String value) {
-    return new OpenSearchQueryBuilder().prefixQuery(field, value);
+  public OMQueryBuilder prefixQuery(String field, String prefix) {
+    return new OpenSearchQueryBuilder().prefixQuery(field, prefix);
   }
 
   @Override

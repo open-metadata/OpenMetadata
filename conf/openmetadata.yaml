@@ -703,15 +703,18 @@ llmConfiguration:
   google:
     apiKey: ${LLM_GOOGLE_API_KEY:-""}
     modelId: ${LLM_GOOGLE_MODEL_ID:-"gemini-2.5-flash"}
+    # Set vertexProject to use Vertex AI with Application Default Credentials for Google embeddings.
+    vertexProject: ${LLM_GOOGLE_VERTEX_PROJECT:-""}
+    vertexLocation: ${LLM_GOOGLE_VERTEX_LOCATION:-"us-central1"}
     maxTokens: ${LLM_GOOGLE_MAX_TOKENS:-4096}
   anthropic:
     apiKey: ${LLM_ANTHROPIC_API_KEY:-""}
-    modelId: ${LLM_ANTHROPIC_MODEL_ID:-"claude-3-5-sonnet-20240620"}
+    modelId: ${LLM_ANTHROPIC_MODEL_ID:-"claude-sonnet-5-5"}
     baseUrl: ${LLM_ANTHROPIC_BASE_URL:-"https://api.anthropic.com"}
     maxTokens: ${LLM_ANTHROPIC_MAX_TOKENS:-4096}
   # Vector embeddings for semantic search. Credentials reuse the provider blocks above
-  # (bedrock.awsConfig, openai.apiKey/endpoint, google.apiKey). The embedding provider may differ
-  # from the chat provider above.
+  # (bedrock.awsConfig, openai.apiKey/endpoint, google.apiKey or Vertex AI settings).
+  # The embedding provider may differ from the chat provider above.
   embeddings:
     provider: ${EMBEDDING_PROVIDER:-bedrock}  # bedrock | openai | google | djl
     maxConcurrentRequests: ${MAX_CONCURRENT_EMBEDDING_REQUESTS:-10}
@@ -824,8 +827,12 @@ pipelineServiceClientConfiguration:
     useOMJobOperator: ${USE_OMJOB_OPERATOR:-"true"}
 
 
-# no_encryption_at_rest is the default value, and it does what it says. Please read the manual on how
-# to secure your instance of OpenMetadata with TLS and encryption at rest.
+# Fernet key that encrypts the secrets stored in the database. Set FERNET_KEY to a key of your own,
+# for example the output of `openssl rand -base64 32`. While the keys include the default below, the
+# server logs an error on every start and the Health Check page reports it. To change the key of a
+# deployment that already stores secrets, follow docs/fernet-key-rotation.md: the servers learn the
+# new key, `rotate-fernet-key --apply` re-encrypts the stored secrets, then the old key is removed.
+# no_encryption_at_rest turns encryption off.
 fernetConfiguration:
   fernetKey: ${FERNET_KEY:-jJ/9sz0g0OHxsfxOoSfdFdmk3ysNmPRnH3TUAbz3IHA=}
 

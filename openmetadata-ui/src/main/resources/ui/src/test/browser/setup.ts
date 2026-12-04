@@ -19,6 +19,7 @@ import { useAppModeStore } from '../../hooks/useAppMode';
 import { useDomainStore } from '../../hooks/useDomainStore';
 import { useExploreCache } from '../../hooks/useExploreCache';
 import { useSearchStore } from '../../hooks/useSearchStore';
+import { queryClient } from '../../queryClient';
 import '../../styles/globalStyles';
 import i18next from '../../utils/i18next/LocalUtil';
 import { recordImpact } from './impact';
@@ -88,6 +89,9 @@ afterEach(async () => {
     // Explore keeps search results for 30 s across mounts (as across a user's
     // tab switches); a later test would render this test's results first.
     useExploreCache.getState().clearCache();
+    // The app's singleton query client caches permissions under
+    // permissionQueryKeys; a test signed in as another persona would read them.
+    queryClient.clear();
 
     expect(unhandled, 'API calls without an MSW handler').toEqual([]);
   }

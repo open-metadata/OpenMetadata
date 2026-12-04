@@ -319,7 +319,10 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     for (String fqn : fqns) {
       String prefix = fqn + ".";
       clauses.add(queryBuilderFactory.prefixQuery(DOMAINS_FQN_FIELD, prefix));
-      domainEntityMatches.add(queryBuilderFactory.prefixQuery(FQN_FIELD, prefix));
+      // The domain index normalizes fullyQualifiedName to lowercase; a prefix query is not
+      // normalized, so a mixed-case sub-domain prefix would match nothing.
+      domainEntityMatches.add(
+          queryBuilderFactory.prefixQuery(FQN_FIELD, prefix.toLowerCase(Locale.ROOT)));
     }
     clauses.add(
         queryBuilderFactory

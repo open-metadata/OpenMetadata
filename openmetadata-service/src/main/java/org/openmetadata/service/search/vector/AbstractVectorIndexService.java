@@ -66,10 +66,12 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
           RetryConfig.custom()
               .maxAttempts(3)
               .intervalFunction(IntervalFunction.ofExponentialBackoff(200, 2))
+              // A version-conflicted update changed nothing, so it is resent like a closed segment
+              // (ADR:2026-11-19-a-single-document-version-conflict-is-queued-and-logged-as-a-warning).
               .retryOnException(
                   error ->
                       error instanceof UncheckedIOException
-                          && error.getCause() instanceof ClosedSegmentException)
+                          && error.getCause() instanceof RetriableRequestException)
               .build());
   private static final int OVER_FETCH_MULTIPLIER = 2;
   private static final long UNKNOWN_COUNT = -1L;
@@ -2348,8 +2350,10 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     String errorBody = Objects.requireNonNullElse(response.body(), "no body");
     String message =
         engineName() + " request failed with status " + response.status() + ": " + errorBody;
-    return response.status() >= 500 && errorBody.contains(ChunkSetStore.ALREADY_CLOSED_EXCEPTION)
-        ? new ClosedSegmentException(message)
+    boolean closedSegment =
+        response.status() >= 500 && errorBody.contains(ChunkSetStore.ALREADY_CLOSED_EXCEPTION);
+    return closedSegment || SearchUtils.isVersionConflict(response.status(), errorBody)
+        ? new RetriableRequestException(message)
         : new IOException(message);
   }
 
@@ -2357,8 +2361,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     return Objects.requireNonNullElse(response.body(), "{}");
   }
 
-  private static final class ClosedSegmentException extends IOException {
-    private ClosedSegmentException(String message) {
+  private static final class RetriableRequestException extends IOException {
+    private RetriableRequestException(String message) {
       super(message);
     }
   }

@@ -16,7 +16,7 @@ public interface QueryBuilderFactory {
 
   OMQueryBuilder termsQuery(String field, List<String> values);
 
-  OMQueryBuilder prefixQuery(String field, String value);
+  OMQueryBuilder prefixQuery(String field, String prefix);
 
   OMQueryBuilder existsQuery(String field);
 

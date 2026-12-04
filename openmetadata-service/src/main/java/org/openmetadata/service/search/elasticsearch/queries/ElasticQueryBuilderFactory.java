@@ -37,8 +37,8 @@ public class ElasticQueryBuilderFactory implements QueryBuilderFactory {
   }
 
   @Override
-  public OMQueryBuilder prefixQuery(String field, String value) {
-    return new ElasticQueryBuilder().prefixQuery(field, value);
+  public OMQueryBuilder prefixQuery(String field, String prefix) {
+    return new ElasticQueryBuilder().prefixQuery(field, prefix);
   }
 
   @Override

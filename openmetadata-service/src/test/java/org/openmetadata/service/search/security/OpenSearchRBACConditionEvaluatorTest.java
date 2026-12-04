@@ -114,6 +114,25 @@ class OpenSearchRBACConditionEvaluatorTest {
     when(mockSubjectContext.user()).thenReturn(mockUser);
   }
 
+  private void setupAllowAllWithDeny(String denyCondition) {
+    setupMockPolicies(denyCondition, "DENY");
+    List<CompiledRule> rules =
+        List.of(viewBasicRule("", "ALLOW"), viewBasicRule(denyCondition, "DENY"));
+    SubjectContext.PolicyContext policyContext = mock(SubjectContext.PolicyContext.class);
+    when(policyContext.getPolicyName()).thenReturn("TestPolicy");
+    when(policyContext.getRules()).thenReturn(rules);
+    when(mockSubjectContext.getPolicies(any())).thenReturn(List.of(policyContext).iterator());
+  }
+
+  private static CompiledRule viewBasicRule(String condition, String effect) {
+    CompiledRule rule = mock(CompiledRule.class);
+    when(rule.getResources()).thenReturn(List.of("All"));
+    when(rule.getOperations()).thenReturn(List.of(MetadataOperation.VIEW_BASIC));
+    when(rule.getCondition()).thenReturn(condition);
+    when(rule.getEffect()).thenReturn(CompiledRule.Effect.valueOf(effect));
+    return rule;
+  }
+
   /**
    * One evaluator compiles every caller's conditions. A second caller's request that runs while the
    * first is mid-compilation must not make the first compile {@code isOwner()} against the second
@@ -286,6 +305,87 @@ class OpenSearchRBACConditionEvaluatorTest {
         jsonContext,
         "$.bool.should[?(@.bool.must_not)]",
         "should include a clause for entities with no domain");
+  }
+
+  @Test
+  void testHasDomainCoversSubDomainsOfTheUsersDomain() {
+    setupMockPolicies("hasDomain()", "ALLOW");
+
+    EntityReference domain = new EntityReference();
+    domain.setId(UUID.randomUUID());
+    domain.setName("Finance");
+    domain.setFullyQualifiedName("Finance");
+    when(mockUser.getDomains()).thenReturn(List.of(domain));
+
+    OMQueryBuilder finalQuery = evaluator.evaluateConditions(mockSubjectContext);
+    DocumentContext jsonContext =
+        JsonPath.parse(((OpenSearchQueryBuilder) finalQuery).build().toJsonString());
+
+    assertFieldExists(
+        jsonContext,
+        "$..bool.should[?(@.term['domains.id'].value=='" + domain.getId() + "')]",
+        "assets of the user's own domain must match by id");
+    assertFieldExists(
+        jsonContext,
+        "$..bool.should[?(@.prefix['domains.fullyQualifiedName'].value=='Finance.')]",
+        "assets of a sub-domain (Finance.Payments) must match, as entity-level hasDomain() allows");
+  }
+
+  @Test
+  void testHasDomainMatchesSubDomainDocumentsByLowercasedFqn() {
+    setupMockPolicies("hasDomain()", "ALLOW");
+    when(mockUser.getDomains()).thenReturn(List.of(domainRef("Finance")));
+
+    OMQueryBuilder finalQuery = evaluator.evaluateConditions(mockSubjectContext);
+    DocumentContext jsonContext =
+        JsonPath.parse(((OpenSearchQueryBuilder) finalQuery).build().toJsonString());
+
+    assertFieldExists(
+        jsonContext,
+        "$..bool.must[*].bool.should[?(@.prefix['fullyQualifiedName'].value=='finance.')]",
+        "a sub-domain's own document must match by its lowercased FQN prefix");
+  }
+
+  @Test
+  void testDenyNotHasDomainKeepsSubDomainsOutOfTheDeny() {
+    setupAllowAllWithDeny("!hasDomain()");
+    when(mockUser.getDomains()).thenReturn(List.of(domainRef("Finance")));
+
+    OMQueryBuilder finalQuery = evaluator.evaluateConditions(mockSubjectContext);
+    DocumentContext jsonContext =
+        JsonPath.parse(((OpenSearchQueryBuilder) finalQuery).build().toJsonString());
+
+    assertFieldExists(
+        jsonContext,
+        "$..bool.should[?(@.prefix['domains.fullyQualifiedName'].value=='Finance.')]",
+        "the deny must exempt sub-domain assets, so the allowed rows include the sub-domain prefix");
+    assertTrue(
+        jsonContext.read("$..must_not..prefix", List.class).isEmpty(),
+        "no sub-domain prefix may be denied");
+  }
+
+  @Test
+  void testHasDomainCoversSubDomainsOfEveryUserDomain() {
+    setupMockPolicies("hasDomain()", "ALLOW");
+    when(mockUser.getDomains()).thenReturn(List.of(domainRef("Finance"), domainRef("Sales")));
+
+    OMQueryBuilder finalQuery = evaluator.evaluateConditions(mockSubjectContext);
+    DocumentContext jsonContext =
+        JsonPath.parse(((OpenSearchQueryBuilder) finalQuery).build().toJsonString());
+
+    for (String fqn : List.of("Finance", "Sales")) {
+      assertFieldExists(
+          jsonContext,
+          "$..bool.should[?(@.prefix['domains.fullyQualifiedName'].value=='" + fqn + ".')]",
+          "assets of " + fqn + "'s sub-domains must match");
+    }
+  }
+
+  private static EntityReference domainRef(String fqn) {
+    return new EntityReference()
+        .withId(UUID.randomUUID())
+        .withName(fqn)
+        .withFullyQualifiedName(fqn);
   }
 
   @Test
