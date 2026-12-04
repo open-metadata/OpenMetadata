@@ -22,7 +22,6 @@ import {
 } from 'lodash';
 import type { EntityTags } from 'Models';
 import { FQN_SEPARATOR_CHAR } from '../constants/char.constants';
-import { CERTIFICATION_CATEGORY, TIER_CATEGORY } from '../constants/constants';
 import { CUSTOM_PROPERTY_COLUMN_KEY_PREFIX } from '../constants/TableKeys.constants';
 import { EntityType, FqnPart } from '../enums/entity.enum';
 import { PrimaryTableDataTypes } from '../enums/table.enum';
@@ -54,6 +53,10 @@ import {
 } from '../generated/type/tagLabel';
 import { extractApiEndpointFields } from './APIEndpoints/APIEndpointFieldUtils';
 import { extractContainerColumns } from './ContainerDetailPureUtils';
+import {
+  isCertificationTag,
+  isTierTag,
+} from './governance/tagCategory.utils';
 import EntityLink from './EntityLink';
 import {
   getPartialNameFromTableFQN,
@@ -73,12 +76,6 @@ export const getUsagePercentile = (pctRank: number, isLiteral = false) => {
 
   return usagePercentile;
 };
-
-export const isTierTag = (tagFQN: string) =>
-  tagFQN.startsWith(`${TIER_CATEGORY}${FQN_SEPARATOR_CHAR}`);
-
-export const isCertificationTag = (tagFQN: string) =>
-  tagFQN.startsWith(`${CERTIFICATION_CATEGORY}${FQN_SEPARATOR_CHAR}`);
 
 export const getTierTags = (tags: Array<TagLabel>) => {
   return tags.find((item) => isTierTag(item.tagFQN));

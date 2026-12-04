@@ -45,7 +45,6 @@ import {
   getTagsWithoutCertification,
   getTagsWithoutTier,
   getTierTags,
-  isCertificationTag,
   isLargeSchema,
   normalizeTags,
   pruneEmptyChildren,
@@ -117,24 +116,6 @@ describe('TableUtils', () => {
       { tagFQN: 'RandomTag' },
       { tagFQN: 'OtherTag' },
     ]);
-  });
-
-  describe('isCertificationTag', () => {
-    it('should return true for a tag starting with Certification.', () => {
-      expect(isCertificationTag('Certification.Gold')).toBe(true);
-    });
-
-    it('should return false for a Tier tag', () => {
-      expect(isCertificationTag('Tier.Tier1')).toBe(false);
-    });
-
-    it('should return false for an unrelated tag', () => {
-      expect(isCertificationTag('PersonalData.Personal')).toBe(false);
-    });
-
-    it('should return false for a tag that contains Certification but does not start with it', () => {
-      expect(isCertificationTag('Custom.Certification.Gold')).toBe(false);
-    });
   });
 
   describe('getCertificationTag', () => {

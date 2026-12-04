@@ -16,7 +16,7 @@ import { getLayoutGutter } from '../../../../../utils/common/layout.utils';
 
 import { useTranslation } from 'react-i18next';
 import { MAX_CHAR_LIMIT_ENTITY_SUMMARY } from '../../../../../constants/constants';
-import { isTierTag } from '../../../../../utils/TablePureUtils';
+import { isTierTag } from '../../../../../utils/governance/tagCategory.utils';
 import { prepareConstraintIcon } from '../../../../../utils/TableUtils';
 import { getTagValue } from '../../../../../utils/TagsPureUtils';
 import AppBadge from '../../../../common/Badge/Badge.component';

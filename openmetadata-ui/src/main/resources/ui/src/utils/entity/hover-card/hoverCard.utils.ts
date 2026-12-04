@@ -16,22 +16,14 @@ import type {
 } from '@openmetadata/ui-core-components';
 import type { TFunction } from 'i18next';
 import { startCase } from 'lodash';
-import { getSeverityLabel } from '../../../components/DataQuality/IncidentManager/Severity/Severity.utils';
 import type { Column, Table } from '../../../generated/entity/data/table';
 import { Constraint } from '../../../generated/entity/data/table';
 import type { EntityReference } from '../../../generated/entity/type';
-import {
-  Severities,
-  TestCaseResolutionStatus,
-  TestCaseResolutionStatusTypes,
-} from '../../../generated/tests/testCaseResolutionStatus';
-import type { TestSummary } from '../../../generated/tests/testSuite';
 import type { TagLabel } from '../../../generated/type/tagLabel';
 import { TagSource } from '../../../generated/type/tagLabel';
-import { getShortRelativeTime } from '../../date-time/DateTimeUtils';
-import { EntityTypeName, getEntityName } from '../../EntityNameUtils';
+import { EntityTypeName } from '../../EntityNameUtils';
 import Fqn from '../../Fqn';
-import { isTierTag } from '../../TablePureUtils';
+import { isTierTag } from '../../governance/tagCategory.utils';
 import {
   DEFAULT_HOVER_CARD_FAMILY,
   HOVER_CARD_FAMILY_BY_TYPE,
@@ -42,7 +34,6 @@ import type {
   HoverCardLiveFact,
   HoverCardRow,
   HoverCardStatus,
-  HoverCardStrip,
   HoverCardView,
 } from './hoverCard.types';
 
@@ -273,112 +264,6 @@ export const getColumnHoverCardView = (
   pills: [...getTierPills(column.tags, t), ...getColumnProfilePills(column, t)],
   rows: getTagRows(column, t),
 });
-
-export const getTableProfileFact = (
-  table: Table,
-  t: TFunction
-): HoverCardFactResult => ({
-  pills: [
-    {
-      id: 'rows',
-      label: t('label.row-plural'),
-      value: table.profile?.rowCount,
-    },
-    {
-      id: 'columns',
-      label: t('label.column-plural'),
-      value: table.profile?.columnCount,
-    },
-    {
-      id: 'last-profiled',
-      label: t('label.last-profiled'),
-      value: getShortRelativeTime(table.profile?.timestamp) || undefined,
-    },
-  ],
-});
-
-/**
- * Failing tests turn the status red and aborted ones amber; green only when
- * every test with a result passed. No results, no status line.
- */
-export const getTestSummaryFact = (
-  summary: TestSummary,
-  t: TFunction
-): HoverCardFactResult => {
-  const failed = summary.failed ?? 0;
-  const aborted = summary.aborted ?? 0;
-  let status: HoverCardStatus | undefined;
-
-  if (failed > 0) {
-    status = {
-      status: 'error',
-      label: t('label.tests-failing-count', { count: failed }),
-    };
-  } else if (aborted > 0) {
-    status = {
-      status: 'warning',
-      label: t('label.tests-aborted-count', { count: aborted }),
-    };
-  } else if ((summary.success ?? 0) > 0) {
-    status = { status: 'success', label: t('label.tests-passing') };
-  }
-
-  return { status };
-};
-
-const INCIDENT_STATUS_LABEL_KEY: Partial<
-  Record<TestCaseResolutionStatusTypes, string>
-> = {
-  [TestCaseResolutionStatusTypes.New]: 'label.new',
-  [TestCaseResolutionStatusTypes.ACK]: 'label.acknowledged',
-  [TestCaseResolutionStatusTypes.Assigned]: 'label.assigned',
-};
-
-// Severity1 is the most severe; an incident without one sorts last.
-const severityRank = (severity?: Severities) =>
-  severity ? Number(severity.replace(/\D/g, '')) : Number.MAX_SAFE_INTEGER;
-
-/**
- * The strip below the card: the most severe open incident (then the most
- * recent), e.g. "Incident · Assigned · Severity 3 · Aaron Johnson". No strip
- * when every incident is resolved.
- */
-export const getIncidentStripFact = (
-  incidents: TestCaseResolutionStatus[],
-  t: TFunction
-): HoverCardFactResult => {
-  const [incident] = incidents
-    .filter(
-      (item) =>
-        item.testCaseResolutionStatusType !==
-        TestCaseResolutionStatusTypes.Resolved
-    )
-    .sort(
-      (a, b) =>
-        severityRank(a.severity) - severityRank(b.severity) ||
-        (b.timestamp ?? 0) - (a.timestamp ?? 0)
-    );
-  let strip: HoverCardStrip | undefined;
-
-  if (incident) {
-    const statusKey =
-      INCIDENT_STATUS_LABEL_KEY[incident.testCaseResolutionStatusType];
-    const assignee = incident.testCaseResolutionStatusDetails?.assignee;
-    strip = {
-      tone: 'error',
-      label: [
-        t('label.incident'),
-        statusKey ? t(statusKey) : undefined,
-        incident.severity ? getSeverityLabel(incident.severity, t) : undefined,
-        assignee ? getEntityName(assignee) : undefined,
-      ]
-        .filter(Boolean)
-        .join(' · '),
-    };
-  }
-
-  return { strip };
-};
 
 /**
  * Merges the live facts into the card: a loading fact shows its pills as

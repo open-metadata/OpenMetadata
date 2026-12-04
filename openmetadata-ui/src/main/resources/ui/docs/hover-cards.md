@@ -11,6 +11,7 @@ Hovering or keyboard-focusing an entity link (`EntityPopOverCard`) opens a hover
 | Config and view types | `src/utils/entity/hover-card/hoverCard.types.ts` |
 | OpenMetadata's configs (Table, Column) and the registry | `src/utils/entity/hover-card/hoverCard.configs.ts` |
 | Entity → card mapping, family map, live-fact merging | `src/utils/entity/hover-card/hoverCard.utils.ts` |
+| Live-fact loaders and builders (tests, incidents, profile), imported lazily | `src/utils/entity/hover-card/hoverCard.facts.ts` |
 | Fetching and caching | `src/hooks/entity/useEntityHoverCard.ts` |
 | The card's slots | `src/components/Entity/EntityHoverCardBody/EntityHoverCardBody.tsx` |
 | The trigger and overlay (unchanged props) | `src/components/common/PopOverCard/EntityPopOverCard.tsx` |

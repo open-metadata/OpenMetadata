@@ -16,34 +16,18 @@ import {
   TabSpecificField,
 } from '../../../enums/entity.enum';
 import type { Column, Table } from '../../../generated/entity/data/table';
-import { TestCaseResolutionStatusTypes } from '../../../generated/tests/testCaseResolutionStatus';
 import { Include } from '../../../generated/type/include';
-import { getListTestCaseIncidentStatusFromSearch } from '../../../rest/incidentManagerAPI';
-import {
-  getColumnByFQN,
-  getLatestTableProfileByFqn,
-} from '../../../rest/tableAPI';
-import { getTestCaseExecutionSummary } from '../../../rest/testAPI';
+import { getColumnByFQN } from '../../../rest/tableAPI';
 import { getTableFQNFromColumnFQN } from '../../FqnUtils';
 import { getEntityDetailsPath } from '../../RouterUtils';
 import type { HoverCardConfig } from './hoverCard.types';
 import {
   getColumnHoverCardView,
-  getIncidentStripFact,
   getTableHoverCardView,
-  getTableProfileFact,
-  getTestSummaryFact,
 } from './hoverCard.utils';
 
-// Per open status; resolved incidents are left out on the server, so they never
-// use up the limit (ADR:2026-12-03-hover-card-data-lives-in-react-query).
-const INCIDENT_LOOKUP_LIMIT = 50;
-
-const OPEN_INCIDENT_STATUSES = [
-  TestCaseResolutionStatusTypes.New,
-  TestCaseResolutionStatusTypes.ACK,
-  TestCaseResolutionStatusTypes.Assigned,
-];
+// The live facts load their builders on first use: see hoverCard.facts.
+const loadFacts = () => import('./hoverCard.facts');
 
 export const TABLE_HOVER_CARD_CONFIG: HoverCardConfig<Table> = {
   family: 'data',
@@ -59,35 +43,24 @@ export const TABLE_HOVER_CARD_CONFIG: HoverCardConfig<Table> = {
     {
       id: 'tests',
       pills: () => [],
-      load: (table, _fqn, t) =>
-        table.testSuite?.id
-          ? getTestCaseExecutionSummary(table.testSuite.id).then((summary) =>
-              getTestSummaryFact(summary, t)
+      load: (table, _fqn, t) => {
+        const testSuiteId = table.testSuite?.id;
+
+        return testSuiteId
+          ? loadFacts().then((facts) =>
+              facts.loadTableTestsFact(testSuiteId, t)
             )
-          : null,
+          : null;
+      },
     },
     {
-      // The latest status of each test case's incident, open ones only; the
-      // strip shows the most severe. Only a table with tests can have one.
+      // The strip shows the most severe open incident. Only a table with
+      // tests can have one.
       id: 'incidents',
       pills: () => [],
       load: (table, fqn, t) =>
         table.testSuite?.id
-          ? Promise.all(
-              OPEN_INCIDENT_STATUSES.map((testCaseResolutionStatusType) =>
-                getListTestCaseIncidentStatusFromSearch({
-                  latest: true,
-                  originEntityFQN: fqn,
-                  testCaseResolutionStatusType,
-                  limit: INCIDENT_LOOKUP_LIMIT,
-                })
-              )
-            ).then((pages) =>
-              getIncidentStripFact(
-                pages.flatMap((page) => page.data),
-                t
-              )
-            )
+          ? loadFacts().then((facts) => facts.loadTableIncidentsFact(fqn, t))
           : null,
     },
     {
@@ -98,9 +71,7 @@ export const TABLE_HOVER_CARD_CONFIG: HoverCardConfig<Table> = {
         { id: 'last-profiled', label: t('label.last-profiled') },
       ],
       load: (_table, fqn, t) =>
-        getLatestTableProfileByFqn(fqn).then((profiled) =>
-          getTableProfileFact(profiled, t)
-        ),
+        loadFacts().then((facts) => facts.loadTableProfileFact(fqn, t)),
     },
   ],
 };

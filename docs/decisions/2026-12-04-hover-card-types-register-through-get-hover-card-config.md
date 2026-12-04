@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-04 (initial)
 - **Deciders:** Shrabanti Paul
-- **Guard:** `hoverCard.utils.test.ts` (configs as plain functions), `EntityPopOverCard.test.tsx` (table config vs minimal card), `EntityPopOverCard.utils.test.ts` (View more); reviewer
+- **Guard:** `hoverCard.utils.test.ts` (configs as plain functions), `EntityPopOverCard.test.tsx` (table config vs minimal card), `EntityPopOverCard.utils.test.ts` (View more), `bundle:check` (`EntityDetailPage` route budget); reviewer
 - **Related:** open-metadata/openmetadata-collate#9183, ADR:2026-12-03-hover-card-data-lives-in-react-query, ADR:2026-11-06-floating-overlays-sit-on-bg-floating
 
 ## Context
@@ -34,6 +34,12 @@ fixed extension point, each distribution would fork the popover to add its types
   is true for it, so a type with no route never falls through to the Table route. A downstream
   build that wants View more on the minimal card for a type it routes must also override
   `hasEntityLink` and fall back to `super`.
+- **A config module stays light.** `EntityUtilClassBase` is imported by nearly every route, so
+  everything a config imports statically loads on all of them. A dependency only a live fact or a
+  `fetch` needs (a date library, another REST module, a component's helpers) is imported with
+  `import()` inside that loader, as `hoverCard.facts.ts` is; the synchronous parts (`toCard`,
+  `viewMoreHref`, `pills`) import only light helpers. A downstream build's configs follow the same
+  rule.
 - A type with no config renders the minimal card (name, type and path, then the description, owners
   and tags the entity carries); it is never blank.
 

@@ -29,6 +29,11 @@ import {
   TagLabel,
   TagSource,
 } from '../../../generated/type/tagLabel';
+import {
+  getIncidentStripFact,
+  getTableProfileFact,
+  getTestSummaryFact,
+} from './hoverCard.facts';
 import type { HoverCardLiveFact, HoverCardView } from './hoverCard.types';
 import {
   applyHoverCardFacts,
@@ -36,11 +41,8 @@ import {
   getDeletedStatus,
   getHoverCardFamily,
   getHoverCardViewFromFqn,
-  getIncidentStripFact,
   getMinimalHoverCardView,
   getTableHoverCardView,
-  getTableProfileFact,
-  getTestSummaryFact,
   getTierPills,
   splitTagsBySource,
 } from './hoverCard.utils';
