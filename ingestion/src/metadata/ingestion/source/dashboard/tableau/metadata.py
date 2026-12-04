@@ -856,17 +856,21 @@ class TableauSource(DashboardServiceSource):
                     )
                 )
 
-    @staticmethod
-    def _direct_upstream_tables(datamodel: DataSource) -> list[UpstreamTable]:
-        """Tables an embedded datasource reads itself, not through one of its published datasources.
+    def _direct_upstream_tables(self, datamodel: DataSource) -> list[UpstreamTable]:
+        """Tables an embedded datasource reads itself, not through one of its ingested published datasources.
 
         The Metadata API also lists every table a published upstream datasource reads among the
         embedded datasource's upstream tables. Those are linked Table -> Published Datasource ->
         Embedded Datasource already; linking them to the embedded datasource as well would add a
-        Table -> Embedded Datasource shortcut beside that path.
+        Table -> Embedded Datasource shortcut beside that path. A published datasource that is not in
+        OpenMetadata (filtered out, or its creation failed) builds no such path, so its tables keep
+        the direct edge.
         """
         through_published = {
-            table.id for upstream in datamodel.upstreamDatasources or [] for table in upstream.upstreamTables or []
+            table.id
+            for upstream in datamodel.upstreamDatasources or []
+            if self._get_datamodel(datamodel=upstream)
+            for table in upstream.upstreamTables or []
         }
         return [table for table in datamodel.upstreamTables or [] if table.id not in through_published]
 

@@ -1301,6 +1301,40 @@ class TableauUnitTest(TestCase):
         assert [table.id for table in direct.call_args.kwargs["datamodel"].upstreamTables] == ["tbl-own"]
         assert direct.call_args.kwargs["upstream_data_model"] is datamodel
 
+    def test_tables_of_a_published_datasource_not_in_openmetadata_stay_linked_to_the_embedded_one(self):
+        """A filtered-out or failed published datasource builds no Table -> Published path."""
+        shared = UpstreamTable(id="tbl-shared", luid="luid-shared", name="shared")
+        own = UpstreamTable(id="tbl-own", luid="luid-own", name="own")
+        datamodel = DataSource(
+            id="ds-embedded",
+            name="Embedded Datasource",
+            upstreamDatasources=[DataSource(id="ds-published", name="Published", upstreamTables=[shared])],
+            upstreamTables=[shared, own],
+        )
+        entity = DashboardDataModel(
+            id=uuid.uuid4(),
+            name="Embedded Datasource",
+            service=EntityReference(id=uuid.uuid4(), type="dashboardService"),
+            dataModelType="TableauDataModel",
+            columns=[],
+        )
+        dashboard = TableauDashboard(id="wb-001", name="Test Workbook", dataModels=[datamodel])
+        with (
+            patch.object(
+                self.tableau,
+                "_get_datamodel",
+                side_effect=lambda datamodel: entity if datamodel.id == "ds-embedded" else None,
+            ),
+            patch.object(self.tableau, "_get_datamodel_table_lineage", return_value=iter([])),
+            patch.object(self.tableau, "_get_table_datamodel_lineage", return_value=iter([])) as direct,
+        ):
+            list(self.tableau.yield_dashboard_lineage_details(dashboard))
+        direct.assert_called_once()
+        assert [table.id for table in direct.call_args.kwargs["datamodel"].upstreamTables] == [
+            "tbl-shared",
+            "tbl-own",
+        ]
+
     def test_chart_source_state_populated(self):
         """Verify register_record_chart populates chart_source_state after yield_dashboard_chart."""
         self.tableau.chart_source_state = set()
