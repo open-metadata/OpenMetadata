@@ -10,9 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { applyPatch, deepClone, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { expect } from 'vitest';
 import { page } from 'vitest/browser';
+import { CreateTag } from '../../../generated/api/classification/createTag';
 import {
   Classification,
   ProviderType,
@@ -20,6 +22,7 @@ import {
 import { Tag } from '../../../generated/entity/classification/tag';
 import { Persona } from '../../../generated/entity/teams/persona';
 import { servePickers } from '../entity-matrix/entityMatrix';
+import { DOMAINS } from '../fixtures/domains';
 import { uid } from '../fixtures/entities';
 import { EntityServer, serveEntity } from '../fixtures/entityPage';
 import { servePersona } from '../fixtures/personas';
@@ -110,4 +113,61 @@ export const openTagPage = async (tag: Tag, persona: Persona) => {
       timeout: scaled(60_000),
     })
     .toHaveTextContent(tag.name);
+};
+
+/**
+ * A classification's page: the classification (by name, PATCH) in the left
+ * list, its `tags` (PATCH applied, POST appended), and its CSV export job.
+ * Returns the classification server plus the tag writes and exports sent.
+ */
+export const serveClassificationPage = (
+  persona: Persona,
+  classification: Classification,
+  tags: Tag[]
+) => {
+  let stored = tags;
+  const patches: Operation[][] = [];
+  const creates: CreateTag[] = [];
+  const exports: string[] = [];
+  servePickers({ domain: DOMAINS });
+  const server = serveEntity('classifications', classification);
+  servePersona(persona, () => server.current());
+  worker.use(
+    http.get('/api/v1/classifications', () =>
+      HttpResponse.json({ data: [server.current()], paging: { total: 1 } })
+    ),
+    http.get('/api/v1/classifications/name/:fqn/exportAsync', ({ params }) => {
+      exports.push(String(params.fqn));
+
+      return HttpResponse.json({
+        jobId: 'export-job-1',
+        message: 'Export initiated',
+      });
+    }),
+    http.get('/api/v1/tags', () =>
+      HttpResponse.json({ data: stored, paging: { total: stored.length } })
+    ),
+    http.patch('/api/v1/tags/:id', async ({ params, request }) => {
+      const ops = (await request.json()) as Operation[];
+      patches.push(ops);
+      stored = stored.map((t) =>
+        t.id === params.id ? applyPatch(deepClone(t), ops).newDocument : t
+      );
+
+      return HttpResponse.json(stored.find((t) => t.id === params.id));
+    }),
+    http.post('/api/v1/tags', async ({ request }) => {
+      const body = (await request.json()) as CreateTag;
+      creates.push(body);
+      const created = tagOf(classification, body.name, 90, {
+        displayName: body.displayName,
+        description: body.description,
+      });
+      stored = [...stored, created];
+
+      return HttpResponse.json(created, { status: 201 });
+    })
+  );
+
+  return { server, patches, creates, exports };
 };
