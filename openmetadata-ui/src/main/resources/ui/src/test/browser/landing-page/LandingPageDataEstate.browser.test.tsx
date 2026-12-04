@@ -206,12 +206,14 @@ describe('Landing page data estate', suiteTimeout(120_000), () => {
     // Spaces stripped and case folded: the card formats service types
     // (`Big Query`), and a leaking entity type could read `Database Schema`.
     const normalise = (name: string) => name.replace(/\s+/g, '').toLowerCase();
-    const entityTypes = ENTITY_TYPE_ROWS.map(([type]) => normalise(type));
+    const entityTypes = new Set(
+      ENTITY_TYPE_ROWS.map(([type]) => normalise(type))
+    );
 
     expect(
       texts('connector-name')
         .map(normalise)
-        .filter((name) => entityTypes.includes(name))
+        .filter((name) => entityTypes.has(name))
     ).toEqual([]);
   });
 

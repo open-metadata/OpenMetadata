@@ -40,10 +40,10 @@ const serveProfile = (user: User) => {
       }
       const url = new URL(request.url);
       requests.push(url);
-      const fields = (url.searchParams.get('fields') ?? '').split(',');
+      const fields = new Set((url.searchParams.get('fields') ?? '').split(','));
       const body: User = { ...user };
       for (const field of ACTIVITY_FIELDS) {
-        if (!fields.includes(field)) {
+        if (!fields.has(field)) {
           delete body[field];
         }
       }

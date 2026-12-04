@@ -1916,6 +1916,11 @@
       "count": 1
     }
   },
+  "src/pages/TagsPage/TagsForm.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 2
+    }
+  },
   "src/pages/TasksPage/shared/DiffViewNew.tsx": {
     "react/no-unused-prop-types": {
       "count": 1
