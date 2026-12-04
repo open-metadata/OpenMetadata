@@ -39,7 +39,7 @@ public final class SearchTestImages {
    * analysis-ik} archive is version-matched to it — {@code SearchTestImagesTest} asserts the two stay
    * in step so a bump fails in {@code mvn test} rather than 30 minutes into an IT lane.
    */
-  public static final String OPENSEARCH_IMAGE = "opensearchproject/opensearch:3.4.0";
+  public static final String OPENSEARCH_IMAGE = "opensearchproject/opensearch:3.10.1";
 
   private static final String OPENSEARCH_BASE_REFERENCE = "opensearchproject/opensearch";
   private static final String PLUGIN_INSTALL =
