@@ -1573,6 +1573,25 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
                 .tasks()
                 .get(aboutUser.getId().toString(), "domains")
                 .getDomains()));
+    ListResponse<Task> domainsOnly =
+        SdkClients.adminClient()
+            .tasks()
+            .listWithFilters(
+                Map.of("aboutEntity", about.getFullyQualifiedName(), "fields", "domains"));
+    assertEquals(
+        List.of("order-a", "order-b", "order-c", "order-d", "order-e").stream()
+            .map(ns::prefix)
+            .toList(),
+        namesOf(taskIn(domainsOnly, aboutUser).getDomains()));
+    ListResponse<Task> reviewersOnly =
+        SdkClients.adminClient()
+            .tasks()
+            .listWithFilters(
+                Map.of("aboutEntity", inDomainZ.getFullyQualifiedName(), "fields", "reviewers"));
+    assertEquals(
+        List.of(
+            "orderreva" + suffix, "orderrevb" + suffix, "orderrevc" + suffix, "orderrevd" + suffix),
+        namesOf(taskIn(reviewersOnly, twoReviewers).getReviewers()));
   }
 
   private static List<String> namesOf(List<EntityReference> references) {
