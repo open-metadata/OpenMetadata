@@ -36,7 +36,7 @@ from metadata.ingestion.source.database.dbt.constants import (
     RawQueriesEnum,
 )
 from metadata.ingestion.source.database.dbt.models import SnapshotNodeLocation, UpstreamNode
-from metadata.utils import entity_link
+from metadata.utils import entity_link, fqn
 from metadata.utils.logger import ingestion_logger
 
 logger = ingestion_logger()
@@ -672,11 +672,23 @@ def create_test_case_parameter_values(dbt_test):
 # actually exist in the table.
 _ENTITY_LINK_FORBIDDEN_CHARS = frozenset("|<>")
 
+# A column identifier, optionally quoted, or a dotted path of them for nested fields. Any other
+# column_name, e.g. CONCAT(a, b) or CAST(x AS STRING), is a SQL expression the table cannot match.
+_COLUMN_REFERENCE_PATTERN = re.compile(r'(?:\w+|`[^`]+`|"[^"]+")(?:\.(?:\w+|`[^`]+`|"[^"]+"))*')
+
+# Backtick quoting (BigQuery, Databricks, MySQL) is SQL syntax that OpenMetadata does not store
+_BACKTICK_QUOTED_PATTERN = re.compile(r"`([^`]+)`")
+
+
+def _unquote_backticks(column_name: str) -> str:
+    """`limit` -> limit, keeping a name with a dot quoted ("a.b") so it is not read as a nested path"""
+    return _BACKTICK_QUOTED_PATTERN.sub(lambda match: fqn.quote_name(match.group(1)), column_name)
+
 
 def get_manifest_column_name(manifest_node) -> str | None:
     column_name = getattr(manifest_node, "column_name", None)
     if column_name:
-        return column_name
+        return _unquote_backticks(column_name)
     test_metadata = getattr(manifest_node, "test_metadata", None)
     if not test_metadata:
         return None
@@ -689,7 +701,9 @@ def get_manifest_column_name(manifest_node) -> str | None:
         # CreateTestCaseRequest.entityLink.
         if col and any(c in col for c in _ENTITY_LINK_FORBIDDEN_CHARS):
             return None
-        return col
+        if col and not _COLUMN_REFERENCE_PATTERN.fullmatch(col):
+            return None
+        return _unquote_backticks(col) if col else col
     return None
 
 
