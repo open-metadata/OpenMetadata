@@ -33,7 +33,7 @@ const ProposerChip = ({ source, name }: ProposerChipProps) => {
       color="gray"
       data-testid={isAi ? 'proposer-agent' : 'proposer-person'}
       size="sm"
-      type="modern">
+      type="pill-color">
       <Box align="center" gap={1}>
         <Avatar
           alt={displayName}
