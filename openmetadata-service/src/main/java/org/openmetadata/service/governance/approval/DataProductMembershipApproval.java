@@ -14,6 +14,7 @@
 package org.openmetadata.service.governance.approval;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.isWorkflowAutomation;
 import static org.openmetadata.service.governance.workflows.elements.TriggerFactory.getTriggerWorkflowId;
 
 import jakarta.ws.rs.BadRequestException;
@@ -64,6 +65,16 @@ public final class DataProductMembershipApproval {
       throw new BadRequestException(
           "Create the asset without data product memberships, then submit each membership for owner approval.");
     }
+  }
+
+  // Check stored ownership, never the proposed owners, and accept consent only from a human
+  // acting as themselves. A bot impersonating an owner cannot supply that owner's consent.
+  static boolean hasDirectOwnerConsent(
+      String entityType, UUID entityId, String actor, String impersonatedBy) {
+    return actor != null
+        && impersonatedBy == null
+        && !isWorkflowAutomation(actor, null)
+        && activeHumanOwners(entityType, entityId).anyMatch(user -> actor.equals(user.getName()));
   }
 
   static UUID workflowFor(EntityInterface<?> original, String entityType, String requester) {
@@ -131,12 +142,16 @@ public final class DataProductMembershipApproval {
   }
 
   private static Stream<User> eligibleUsers(String entityType, UUID entityId, String requester) {
+    return activeHumanOwners(entityType, entityId)
+        .filter(user -> user.getName() != null && !requester.equals(user.getName()));
+  }
+
+  private static Stream<User> activeHumanOwners(String entityType, UUID entityId) {
     EntityInterface<?> asset =
         Entity.getEntity(entityType, entityId, Entity.FIELD_OWNERS, Include.NON_DELETED);
     return listOrEmpty(asset.getOwners()).stream()
         .flatMap(DataProductMembershipApproval::usersOfOwner)
-        .filter(user -> user != null && !Boolean.TRUE.equals(user.getIsBot()))
-        .filter(user -> user.getName() != null && !requester.equals(user.getName()));
+        .filter(user -> user != null && !Boolean.TRUE.equals(user.getIsBot()));
   }
 
   private static Stream<User> usersOfOwner(EntityReference owner) {

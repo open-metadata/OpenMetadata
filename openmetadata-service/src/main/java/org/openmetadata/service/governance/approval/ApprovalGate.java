@@ -417,7 +417,9 @@ public final class ApprovalGate {
     Optional<StagedChange> staged = Optional.empty();
     boolean ownerApproval =
         DataProductMembershipApproval.hasAddition(original, updated)
-            && DataProductMembershipApproval.isEnabled();
+            && DataProductMembershipApproval.isEnabled()
+            && !DataProductMembershipApproval.hasDirectOwnerConsent(
+                entityType, original.getId(), user, impersonatedBy);
     if (!rules.isEmpty() || ownerApproval) {
       Timer.Sample sample = ChangeRequestMetrics.startAdmission();
       staged =

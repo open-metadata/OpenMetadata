@@ -37,8 +37,12 @@ proposal could therefore join the first approval, or replace its approval task.
 
 An administrator can enable the built-in membership approval under Data Asset Rules. An unset
 setting is off. When enabled, new memberships go through the normal authorized asset write
-admission and the built-in workflow creates a review for a current asset owner other than the
-requester. Only a current eligible non-bot asset owner other than the requester (including an
+admission. An authorized, active human owner acting as themselves (including a member of an owning
+team) gives consent by making the addition. This is checked per asset against stored ownership, not
+proposed ownership, and does not create an approval task. It does not bypass a custom approval
+workflow. Additions requested by non-owners, bots, workflows, or by impersonating an owner still
+require an owner's review. Applying an already-approved revision does not open another review.
+Only a current eligible non-bot asset owner other than the requester (including an
 eligible member of an owning team) can decide a built-in membership request. Administrators do not
 have an override for these requests; an administrator who qualifies as an asset owner can decide as
 an owner. When effective ownership or an owning team's membership changes, the recovery job updates
@@ -48,7 +52,8 @@ unassigned; no approval occurs. A decision still checks live ownership before ap
 Without an eligible owner the proposal fails rather than publishing. Asset creation
 and membership are separate writes in this mode. The switch does not review removals, apply
 pending requests, or deploy, modify, or suspend user-configured workflows. If a custom workflow
-and this rule both match an addition, the write fails rather than silently dropping either review.
+and this rule both require a review for an addition, the write fails rather than silently
+dropping either review.
 
 ## Limits
 

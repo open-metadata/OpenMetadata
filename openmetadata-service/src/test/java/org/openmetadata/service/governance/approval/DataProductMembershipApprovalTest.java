@@ -157,6 +157,105 @@ class DataProductMembershipApprovalTest {
     }
   }
 
+  @Test
+  void directOwnerConsentSkipsOnlyTheBuiltInReview() {
+    Table original = new Table().withId(ASSET).withFullyQualifiedName("catalog.schema.asset");
+    Table updated =
+        new Table()
+            .withId(ASSET)
+            .withFullyQualifiedName(original.getFullyQualifiedName())
+            .withDataProducts(List.of(ref(Entity.DATA_PRODUCT)));
+    EntityReference owner = ref(Entity.USER);
+    var edit = ApprovalGate.Edit.patch(Set.of(Entity.FIELD_DATA_PRODUCTS));
+    var setting = new EntityRulesSettings().withRequireDataProductMembershipApproval(true);
+
+    try (var entities = mockStatic(Entity.class);
+        var registry = mockStatic(GovernanceApprovalRegistry.class);
+        var settings = mockStatic(SettingsCache.class)) {
+      entities.when(() -> Entity.getEntityTypeFromObject(updated)).thenReturn(Entity.TABLE);
+      registry
+          .when(() -> GovernanceApprovalRegistry.gatingRules(Entity.TABLE))
+          .thenReturn(List.of());
+      stubAdmissionDependencies(entities, settings, setting, owner);
+
+      assertTrue(ApprovalGate.admit(original, updated, OWNER, null, edit).isEmpty());
+
+      EntityReference proposedOwner = ref(Entity.USER).withName(REQUESTER);
+      entities
+          .when(
+              () ->
+                  Entity.getEntityOrNull(
+                      Entity.USER, proposedOwner.getId(), "", Include.NON_DELETED))
+          .thenReturn(new User().withName(REQUESTER));
+      updated.setOwners(List.of(proposedOwner));
+      assertThrows(
+          BadRequestException.class,
+          () ->
+              ApprovalGate.admit(
+                  original,
+                  updated,
+                  REQUESTER,
+                  null,
+                  ApprovalGate.Edit.patch(
+                      Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DATA_PRODUCTS))));
+      updated.setOwners(null);
+
+      UUID custom = UUID.randomUUID();
+      registry
+          .when(() -> GovernanceApprovalRegistry.gatingRules(Entity.TABLE))
+          .thenReturn(
+              List.of(
+                  new GatingRule(
+                      custom,
+                      "custom",
+                      List.of(Entity.FIELD_DATA_PRODUCTS),
+                      List.of(),
+                      null,
+                      Set.of())));
+      assertEquals(
+          custom,
+          ApprovalGate.admit(original, updated, OWNER, null, edit)
+              .orElseThrow()
+              .workflowDefinitionId());
+    }
+  }
+
+  @Test
+  void onlyDirectHumanOwnersCanGiveConsent() {
+    EntityReference team = ref(Entity.TEAM);
+    EntityReference member = ref(Entity.USER);
+    EntityReference bot = ref(Entity.USER);
+    EntityReference missing = ref(Entity.USER);
+    try (var entities = mockStatic(Entity.class)) {
+      entities
+          .when(
+              () -> Entity.getEntity(Entity.TABLE, ASSET, Entity.FIELD_OWNERS, Include.NON_DELETED))
+          .thenReturn(new Table().withOwners(List.of(team, bot, missing)));
+      entities
+          .when(
+              () -> Entity.getEntityOrNull(Entity.TEAM, team.getId(), "users", Include.NON_DELETED))
+          .thenReturn(new Team().withUsers(List.of(member)));
+      entities
+          .when(() -> Entity.getEntityOrNull(Entity.USER, member.getId(), "", Include.NON_DELETED))
+          .thenReturn(new User().withName(OWNER));
+      entities
+          .when(() -> Entity.getEntityOrNull(Entity.USER, bot.getId(), "", Include.NON_DELETED))
+          .thenReturn(new User().withName("sync-bot").withIsBot(true));
+
+      assertTrue(
+          DataProductMembershipApproval.hasDirectOwnerConsent(Entity.TABLE, ASSET, OWNER, null));
+      assertFalse(
+          DataProductMembershipApproval.hasDirectOwnerConsent(
+              Entity.TABLE, ASSET, OWNER, "sync-bot"));
+      assertFalse(
+          DataProductMembershipApproval.hasDirectOwnerConsent(
+              Entity.TABLE, ASSET, "sync-bot", null));
+      assertFalse(
+          DataProductMembershipApproval.hasDirectOwnerConsent(
+              Entity.TABLE, ASSET, REQUESTER, null));
+    }
+  }
+
   private static void stubAdmissionDependencies(
       MockedStatic<Entity> entities,
       MockedStatic<SettingsCache> settings,

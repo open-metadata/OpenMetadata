@@ -676,6 +676,97 @@ class ChangeRequestImportAndBulkIT {
   }
 
   @Test
+  void directAssetOwnerConsentAppliesOnlyOwnedAssetsInTheSameBatch(TestNamespace ns) {
+    String setting = "/v1/system/settings/entityRulesSettings";
+    OpenMetadataClient admin = SdkClients.adminClient();
+    boolean prior =
+        requestJson(admin, setting)
+            .path("config_value")
+            .path("requireDataProductMembershipApproval")
+            .asBoolean(false);
+    Domain domain = domain(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    DataProduct product = dataProduct(ns, domain, "ownermembership");
+    EntityReference adminOwner =
+        admin.users().getByName(Entity.ADMIN_USER_NAME).getEntityReference();
+    EntityReference otherOwner = SharedEntities.get().USER1.getEntityReference();
+    Table owned = table(ns, schema, domain, "owned", adminOwner);
+    Table notOwned = table(ns, schema, domain, "notowned", otherOwner);
+    try {
+      updateMembershipRule(setting, true);
+      BulkOperationResult addition =
+          admin
+              .dataProducts()
+              .bulkAddAssets(
+                  product.getFullyQualifiedName(),
+                  new BulkAssets()
+                      .withAssets(
+                          List.of(owned.getEntityReference(), notOwned.getEntityReference())));
+      assertEquals(1, addition.getNumberOfRowsPendingApproval());
+      assertTrue(hasProduct(owned, product));
+      assertTrue(requestsFor(owned.getId()).isEmpty());
+      assertFalse(hasProduct(notOwned, product), "admin cannot consent for another owner");
+      ChangeRequest request = awaitMembershipRequest(notOwned);
+      assertEquals(product.getId(), request.getDataProductId());
+      Task task = admin.tasks().get(request.getTaskId().toString());
+      assertEquals(
+          List.of(otherOwner.getId()),
+          task.getAssignees().stream().map(EntityReference::getId).toList());
+    } finally {
+      updateMembershipRule(setting, prior);
+    }
+  }
+
+  @Test
+  void botImpersonatingAnAssetOwnerDoesNotGiveConsent(TestNamespace ns) {
+    String setting = "/v1/system/settings/entityRulesSettings";
+    OpenMetadataClient admin = SdkClients.adminClient();
+    boolean prior =
+        requestJson(admin, setting)
+            .path("config_value")
+            .path("requireDataProductMembershipApproval")
+            .asBoolean(false);
+    Domain domain = domain(ns);
+    DataProduct product = dataProduct(ns, domain, "botmembership");
+    EntityReference adminOwner =
+        admin.users().getByName(Entity.ADMIN_USER_NAME).getEntityReference();
+    Table asset =
+        table(ns, DatabaseSchemaTestFactory.createSimple(ns), domain, "botowned", adminOwner);
+    User botUser = createBotUser(ns, "crmemberbot");
+    createBot(ns.prefix("crmemberbot_bot"), botUser, true);
+    OpenMetadataClient asOwner =
+        impersonationClient(generateBotToken(botUser), Entity.ADMIN_USER_NAME);
+
+    try {
+      updateMembershipRule(setting, true);
+      admin
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PATCH,
+              "/v1/tables/" + asset.getId(),
+              JsonUtils.valueToTree(
+                  List.of(
+                      Map.of(
+                          "op",
+                          "replace",
+                          "path",
+                          "/owners",
+                          "value",
+                          List.of(adminOwner, SharedEntities.get().USER1.getEntityReference())))),
+              null);
+      BulkOperationResult addition =
+          asOwner.dataProducts().bulkAddAssets(product.getFullyQualifiedName(), assets(asset));
+      assertEquals(1, addition.getNumberOfRowsPendingApproval());
+      assertFalse(hasProduct(asset, product));
+      ChangeRequest request = awaitMembershipRequest(asset);
+      assertEquals(Entity.ADMIN_USER_NAME, request.getRequestedBy());
+      assertEquals(botUser.getName(), request.getImpersonatedBy());
+    } finally {
+      updateMembershipRule(setting, prior);
+    }
+  }
+
+  @Test
   void pendingMembershipReviewFollowsNewOwnerWithoutNewRequest(TestNamespace ns) {
     String setting = "/v1/system/settings/entityRulesSettings";
     OpenMetadataClient admin = SdkClients.adminClient();
