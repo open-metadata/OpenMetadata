@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 import es.co.elastic.clients.elasticsearch._types.FieldValue;
 import es.co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,9 +28,14 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.search.ReadPolicy;
+import org.openmetadata.service.search.ReadPolicyFactory;
 import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilder;
+import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.search.security.RBACConditionEvaluator.CompiledPredicate;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.RowPredicate;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
@@ -65,19 +71,19 @@ class ElasticSearchNlqRequestBuilderTest {
 
   @Test
   void nlqRequestCarriesTheRbacClause() throws Exception {
-    Query rbacQuery = termQuery(RBAC_MARKER);
-    ElasticQueryBuilder rbacBuilder = mock(ElasticQueryBuilder.class);
-    when(rbacBuilder.buildV2()).thenReturn(rbacQuery);
+    UUID owner = UUID.randomUUID();
     RBACConditionEvaluator evaluator = mock(RBACConditionEvaluator.class);
-    when(evaluator.evaluateConditions(any())).thenReturn(rbacBuilder);
+    when(evaluator.compileCachedPredicate(any()))
+        .thenReturn(new CompiledPredicate(RowPredicate.ownedBy(Set.of(owner)), true));
 
-    try (MockedStatic<SettingsCache> settings = accessControl(true)) {
-      ElasticSearchRequestBuilder builder =
-          manager(evaluator)
-              .buildNlqRequestBuilder(request(null, null), subject(), TRANSFORMED_QUERY);
+    var builder =
+        manager(evaluator)
+            .buildNlqRequestBuilder(
+                request(null, null), policy(evaluator, true), TRANSFORMED_QUERY);
 
-      assertTrue(containsFilter(builder.query(), rbacQuery), "RBAC clause missing from NLQ query");
-    }
+    assertTrue(
+        builder.query().toString().contains(owner.toString()),
+        "RBAC clause missing from NLQ query");
   }
 
   @Test
@@ -87,7 +93,7 @@ class ElasticSearchNlqRequestBuilderTest {
           manager(null)
               .buildNlqRequestBuilder(
                   request("{\"term\":{\"service.name.keyword\":\"snowflake\"}}", null),
-                  subject(),
+                  policy(null, false),
                   TRANSFORMED_QUERY);
 
       assertNotNull(builder.query());
@@ -101,7 +107,8 @@ class ElasticSearchNlqRequestBuilderTest {
   void nlqRequestHonoursTheDeletedFlag() throws Exception {
     try (MockedStatic<SettingsCache> settings = accessControl(false)) {
       ElasticSearchRequestBuilder builder =
-          manager(null).buildNlqRequestBuilder(request(null, true), subject(), TRANSFORMED_QUERY);
+          manager(null)
+              .buildNlqRequestBuilder(request(null, true), policy(null, false), TRANSFORMED_QUERY);
 
       assertTrue(
           containsTermOnField(builder.query(), "deleted"), "deleted filter missing from NLQ query");
@@ -122,7 +129,7 @@ class ElasticSearchNlqRequestBuilderTest {
           request(null, true).withIndex("collate_prod_dataAsset");
 
       ElasticSearchRequestBuilder builder =
-          manager(null).buildNlqRequestBuilder(request, subject(), TRANSFORMED_QUERY);
+          manager(null).buildNlqRequestBuilder(request, policy(null, false), TRANSFORMED_QUERY);
 
       assertEquals(
           2,
@@ -175,6 +182,11 @@ class ElasticSearchNlqRequestBuilderTest {
         .withSize(10)
         .withQueryFilter(queryFilter)
         .withDeleted(deleted);
+  }
+
+  private static ReadPolicy policy(RBACConditionEvaluator evaluator, boolean accessControl) {
+    return new ReadPolicyFactory(evaluator, FieldVisibility.defaults(), () -> accessControl)
+        .forRead(AccessScope.forUser(subject()), "dataAsset");
   }
 
   private static SubjectContext subject() {
