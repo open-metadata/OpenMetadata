@@ -92,6 +92,10 @@ export default defineConfig(async (env) => {
       },
       optimizeDeps: {
         include: [
+          // Bundled together so msw and msw/browser share one copy of msw's
+          // core: a `ws.link` handler from a second copy fails the worker's
+          // symbol checks.
+          'msw',
           'msw/browser',
           'vite-plugin-node-polyfills/shims/process',
           'vite-plugin-node-polyfills/shims/buffer',

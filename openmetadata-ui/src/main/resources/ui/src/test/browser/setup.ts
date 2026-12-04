@@ -92,10 +92,9 @@ afterEach(async () => {
     // The app's singleton query client caches permissions under
     // permissionQueryKeys; a test signed in as another persona would read them.
     queryClient.clear();
-    // The toast queue is global too: a toast still showing would render in
-    // the next test's page, on top of what it clicks (and, while the pointer
-    // rests on it, never time out).
-    toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
+    // Toasts queue as module state whether or not a ToastProvider is mounted;
+    // left over, they show in the next test that mounts one, over its rows.
+    toastQueue.clear();
 
     expect(unhandled, 'API calls without an MSW handler').toEqual([]);
   }
