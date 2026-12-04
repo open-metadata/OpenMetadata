@@ -576,6 +576,7 @@ export const canManageFeedPost = (
  * whose policy allows Delete on conversations, or the author when it allows
  * Delete conditionally (the default isOwner() rule). `deleteAccess` comes from
  * useFeedDeleteAccess; the backend re-authorizes the delete itself.
+ * ADR:2026-12-04-feed-delete-follows-the-conversation-delete-policy
  */
 export const canDeleteFeedPost = (
   currentUser: Parameters<typeof canManageFeedPost>[0],
