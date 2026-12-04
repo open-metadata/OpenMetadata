@@ -137,6 +137,7 @@ def _run_workflow(tmp_path, connector, command_exit=0, caller="v2", workload="")
         ("v2", "snowflake", 0, "v2", False),
         ("v2", "redshift", 0, "v2", False),
         ("v2", "exasol", 0, "v2", False),
+        ("v2", "metabase", 0, "v2", False),
         ("v2", "athena", 0, "v2", False),
     ],
 )
