@@ -15,7 +15,6 @@ package org.openmetadata.service.migration.utils.v212;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -89,7 +88,7 @@ class RelationshipTypeRepairTest {
   void linksStoredUnderNoTypePointAtOneAndABlankOneReadsAsRelatedTo() {
     final RelationshipTypeRepair.Plan plan =
         RelationshipTypeRepair.plan(
-            storedBy210(), Set.of("controls", "Holder Of", "holder of", "", "CONTROLS"), Set.of());
+            storedBy210(), Set.of("controls", "Holder Of", "holder of", "", "CONTROLS"));
 
     final RelationshipType holderOf = byName(pojos(plan.created())).get("holderOf");
     assertEquals("Holder Of", holderOf.getDisplayName());
@@ -108,7 +107,7 @@ class RelationshipTypeRepairTest {
   @Test
   void aLinkTextMatchingOnlyAnotherTypesDisplayNameGetsItsOwnType() {
     final RelationshipTypeRepair.Plan plan =
-        RelationshipTypeRepair.plan(storedBy210(), Set.of("Controls Of"), Set.of());
+        RelationshipTypeRepair.plan(storedBy210(), Set.of("Controls Of"));
 
     final RelationshipType controlsOf = byName(pojos(plan.created())).get("controlsOf");
     assertEquals("Controls Of", controlsOf.getDisplayName());
@@ -119,35 +118,8 @@ class RelationshipTypeRepairTest {
   }
 
   @Test
-  void aTypeWithNoInverseIsPairedWithTheOneTypeNamingIt() {
-    final List<ObjectNode> types = oneWayPairs();
-
-    final RelationshipTypeRepair.Plan plan = RelationshipTypeRepair.plan(types, Set.of(), Set.of());
-
-    final Map<String, RelationshipType> repaired = byName(pojos(types));
-    assertEquals("controlledBy", repaired.get("controls").getInverse().getName());
-    assertEquals("controls", repaired.get("controlledBy").getInverse().getName());
-    assertNull(repaired.get("feeds").getInverse(), "two types name it, so neither is chosen");
-    assertEquals(
-        Set.of("controls"),
-        pojos(plan.changed()).stream().map(RelationshipType::getName).collect(Collectors.toSet()));
-  }
-
-  @Test
-  void aTypeWithLinksAuthoredFromTheHigherTermKeepsNoInverse() {
-    final List<ObjectNode> types = oneWayPairs();
-
-    final RelationshipTypeRepair.Plan plan =
-        RelationshipTypeRepair.plan(types, Set.of(), Set.of("controls"));
-
-    assertNull(byName(pojos(types)).get("controls").getInverse(), "a paired type reads them back");
-    assertTrue(plan.changed().isEmpty());
-  }
-
-  @Test
   void aTypeTheRepairDoesNotNeedIsLeftAsStored() {
-    final RelationshipTypeRepair.Plan plan =
-        RelationshipTypeRepair.plan(storedBy210(), Set.of(), Set.of());
+    final RelationshipTypeRepair.Plan plan = RelationshipTypeRepair.plan(storedBy210(), Set.of());
 
     final Set<String> changed =
         pojos(plan.changed()).stream().map(RelationshipType::getName).collect(Collectors.toSet());
@@ -169,11 +141,11 @@ class RelationshipTypeRepairTest {
   void aSecondRunFindsNothingToRepair() {
     final List<ObjectNode> types = new ArrayList<>(planned(storedBy210()));
     final RelationshipTypeRepair.Plan first =
-        RelationshipTypeRepair.plan(types, Set.of("Holder Of"), Set.of());
+        RelationshipTypeRepair.plan(types, Set.of("Holder Of"));
     types.addAll(first.created());
 
     final RelationshipTypeRepair.Plan second =
-        RelationshipTypeRepair.plan(reloaded(types), Set.of("holderOf"), Set.of());
+        RelationshipTypeRepair.plan(reloaded(types), Set.of("holderOf"));
 
     assertTrue(second.changed().isEmpty());
     assertTrue(second.created().isEmpty());
@@ -213,27 +185,9 @@ class RelationshipTypeRepairTest {
     return types.stream().map(type -> (ObjectNode) JsonUtils.valueToTree(type)).toList();
   }
 
-  /** As a stock 2.1.0 upgrade left a name 2.0 defined twice: the copy kept has no inverse. */
-  private static List<ObjectNode> oneWayPairs() {
-    return MAPPER
-        .map(
-            new GlossaryTermRelationSettings()
-                .withRelationTypes(
-                    List.of(
-                        custom("controls"),
-                        custom("controlledBy").withInverseRelation("controls"),
-                        custom("feeds"),
-                        custom("fedBy").withInverseRelation("feeds"),
-                        custom("suppliedBy").withInverseRelation("feeds"))),
-            "migration-test")
-        .stream()
-        .map(type -> (ObjectNode) JsonUtils.valueToTree(type))
-        .collect(Collectors.toCollection(ArrayList::new));
-  }
-
   private static List<ObjectNode> planned(final List<ObjectNode> types) {
     final List<ObjectNode> rows = new ArrayList<>(types);
-    RelationshipTypeRepair.plan(rows, Set.of(), Set.of());
+    RelationshipTypeRepair.plan(rows, Set.of());
     return rows;
   }
 

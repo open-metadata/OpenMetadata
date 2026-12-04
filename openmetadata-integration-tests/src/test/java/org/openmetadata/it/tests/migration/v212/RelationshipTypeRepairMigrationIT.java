@@ -14,7 +14,6 @@
 package org.openmetadata.it.tests.migration.v212;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
@@ -106,29 +105,6 @@ class RelationshipTypeRepairMigrationIT implements ScratchDatabasePerTest.Target
   }
 
   @Test
-  void aTypeWithNoInverseIsPairedUnlessALinkWasAuthoredFromItsHigherTerm() {
-    ScratchDatabasePerTest.jdbi()
-        .useHandle(
-            handle -> {
-              store(
-                  handle,
-                  List.of(
-                      relationType("governs"),
-                      relationType("governedBy").withInverseRelation("governs"),
-                      relationType("feeds"),
-                      relationType("fedBy").withInverseRelation("feeds")));
-              link(
-                  handle, t1, t2, "governs", Map.of("relationType", "governs", "sourceTermId", t1));
-              link(handle, t3, t4, "feeds", Map.of("relationType", "feeds", "sourceTermId", t4));
-
-              repair(handle);
-
-              assertEquals("governedBy", typeNamed(handle, "governs").getInverse().getName());
-              assertNull(typeNamed(handle, "feeds").getInverse());
-            });
-  }
-
-  @Test
   void aSecondRunChangesNothing() {
     ScratchDatabasePerTest.jdbi()
         .useHandle(
@@ -152,26 +128,31 @@ class RelationshipTypeRepairMigrationIT implements ScratchDatabasePerTest.Target
 
   /** The rows the released 2.1.0 conversion stored for shapes 2.0 accepted. */
   private static void storeAs210(final Handle handle) {
-    store(
-        handle,
-        List.of(
-            relationType("relatedTo").withIsSymmetric(true).withIsSystemDefined(true),
-            relationType("controls").withInverseRelation("controlledBy"),
-            relationType("controlledBy").withInverseRelation("controls"),
-            relationType("peerOf").withIsSymmetric(true).withInverseRelation("relatedTo"),
-            relationType("dependsOnRel").withRdfPredicate(URI.create("dependsOn")),
-            relationType("feedsA").withRdfPredicate(URI.create("https://example.org/f")),
-            relationType("feedsB").withRdfPredicate(URI.create("https://example.org/f")),
-            relationType("isA")
-                .withRdfPredicate(URI.create("http://www.w3.org/2000/01/rdf-schema#subClassOf")),
-            relationType("oddFlags").withIsSymmetric(true).withIsAsymmetric(true),
-            relationType(DOTTED)));
-  }
-
-  private static void store(final Handle handle, final List<GlossaryTermRelationType> settings) {
     final List<RelationshipType> types =
         new LegacyRelationshipTypeMapper(Clock.systemUTC())
-            .map(new GlossaryTermRelationSettings().withRelationTypes(settings), "system");
+            .map(
+                new GlossaryTermRelationSettings()
+                    .withRelationTypes(
+                        List.of(
+                            relationType("relatedTo")
+                                .withIsSymmetric(true)
+                                .withIsSystemDefined(true),
+                            relationType("controls").withInverseRelation("controlledBy"),
+                            relationType("controlledBy").withInverseRelation("controls"),
+                            relationType("peerOf")
+                                .withIsSymmetric(true)
+                                .withInverseRelation("relatedTo"),
+                            relationType("dependsOnRel").withRdfPredicate(URI.create("dependsOn")),
+                            relationType("feedsA")
+                                .withRdfPredicate(URI.create("https://example.org/f")),
+                            relationType("feedsB")
+                                .withRdfPredicate(URI.create("https://example.org/f")),
+                            relationType("isA")
+                                .withRdfPredicate(
+                                    URI.create("http://www.w3.org/2000/01/rdf-schema#subClassOf")),
+                            relationType("oddFlags").withIsSymmetric(true).withIsAsymmetric(true),
+                            relationType(DOTTED))),
+                "system");
     for (final RelationshipType type : types) {
       // 2.1.0 stored the bare name as the FQN and hashed it whole.
       type.setFullyQualifiedName(type.getName());
@@ -196,16 +177,6 @@ class RelationshipTypeRepairMigrationIT implements ScratchDatabasePerTest.Target
         .withIsSystemDefined(false);
   }
 
-  /** A term link as 2.1 stores it: {@code json} names the term it was authored from. */
-  private static void link(
-      final Handle handle,
-      final String from,
-      final String to,
-      final String relationType,
-      final Map<String, String> json) {
-    insertLink(handle, from, to, GLOSSARY_TERM, relationType, null, json);
-  }
-
   private static void link(
       final Handle handle,
       final String from,
@@ -213,24 +184,6 @@ class RelationshipTypeRepairMigrationIT implements ScratchDatabasePerTest.Target
       final String entity,
       final String relationType,
       final String relationshipTypeId) {
-    insertLink(
-        handle,
-        from,
-        to,
-        entity,
-        relationType,
-        relationshipTypeId,
-        Map.of("relationType", relationType));
-  }
-
-  private static void insertLink(
-      final Handle handle,
-      final String from,
-      final String to,
-      final String entity,
-      final String relationType,
-      final String relationshipTypeId,
-      final Map<String, String> json) {
     handle
         .createUpdate(
             "INSERT INTO entity_relationship (fromId, toId, fromEntity, toEntity, relation,"
@@ -243,7 +196,7 @@ class RelationshipTypeRepairMigrationIT implements ScratchDatabasePerTest.Target
         .bind("entity", entity)
         .bind("relation", RELATED_TO)
         .bind("relationType", relationType)
-        .bind("json", JsonUtils.pojoToJson(json))
+        .bind("json", JsonUtils.pojoToJson(Map.of("relationType", relationType)))
         .bind("relationshipId", UUID.randomUUID().toString())
         .bind("relationshipTypeId", relationshipTypeId)
         .execute();
