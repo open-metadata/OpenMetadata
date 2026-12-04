@@ -27,7 +27,6 @@ import { WidgetConfig } from '../../../interface/customization.interface';
 import { getEntityNameLabel } from '../../../utils/EntityNameUtils';
 import { pickOption } from '../advanced-search/queryBuilder';
 import {
-  closeToasts,
   DocStore,
   PERSONA_USER,
   savedPage,
@@ -38,6 +37,7 @@ import {
 import { uid } from '../fixtures/entities';
 import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
+import { closeToasts } from '../session';
 import { suiteTimeout } from '../timeouts';
 import {
   openLandingPage,
