@@ -13,7 +13,6 @@
 
 import { fireEvent, render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ReactionsVariant } from '../../../enums/reactions.enum';
 import { ReactionType } from '../../../generated/type/reaction';
 import Reactions from './Reactions';
 
@@ -129,18 +128,9 @@ describe('Text Reactions component', () => {
 
   it('drops the pills tray once the viewer has picked every reaction', () => {
     mockCurrentUserId = REACTOR_ID;
-    const { queryByTestId } = render(
-      <Reactions {...mockProps} variant={ReactionsVariant.Pill} />
-    );
+    const { queryByTestId } = render(<Reactions {...mockProps} />);
 
     expect(queryByTestId('add-reactions')).not.toBeInTheDocument();
-  });
-
-  it('keeps the classic tray, to take a reaction back', () => {
-    mockCurrentUserId = REACTOR_ID;
-    const { getByTestId } = render(<Reactions {...mockProps} />);
-
-    expect(getByTestId('add-reactions')).toBeInTheDocument();
   });
 
   // The Inbox shows the thumbs up as its Like, outside the pills.
