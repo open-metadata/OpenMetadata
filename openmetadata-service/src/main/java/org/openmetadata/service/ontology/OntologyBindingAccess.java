@@ -1,5 +1,6 @@
 package org.openmetadata.service.ontology;
 
+import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -25,6 +26,7 @@ import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.BulkFieldHydrator;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.EntityUtil.Fields;
 
 /**
@@ -37,11 +39,39 @@ final class OntologyBindingAccess {
       Set.of("tableConstraints", "tablePartition", "tableProfilerConfig");
   private final Authorizer authorizer;
   private final Function<String, EntityRepository<?>> repositories;
+  private final boolean unrestricted;
 
   OntologyBindingAccess(
       final Authorizer authorizer, final Function<String, EntityRepository<?>> repositories) {
+    this(authorizer, repositories, false);
+  }
+
+  private OntologyBindingAccess(
+      final Authorizer authorizer,
+      final Function<String, EntityRepository<?>> repositories,
+      final boolean unrestricted) {
     this.authorizer = authorizer;
     this.repositories = repositories;
+    this.unrestricted = unrestricted;
+  }
+
+  /**
+   * An access that sees every definition and table, for work the server does for no caller. What
+   * it reads is the same for everyone, and each person's rights apply where a result is shown or
+   * acted on.
+   */
+  static OntologyBindingAccess unrestricted(
+      final Function<String, EntityRepository<?>> repositories) {
+    return new OntologyBindingAccess(null, repositories, true);
+  }
+
+  private void permit(
+      final SecurityContext securityContext,
+      final OperationContext operation,
+      final ResourceContextInterface resource) {
+    if (!unrestricted) {
+      authorizer.authorize(securityContext, operation, resource);
+    }
   }
 
   /** The live entity, or an authorization or not-found failure for the caller. */
@@ -167,7 +197,7 @@ final class OntologyBindingAccess {
       final MetadataOperation operation) {
     final T entity = repository.getEntityClass().cast(released);
     repository.setFieldsInBulk(ResourceContext.authorizationFields(repository), List.of(entity));
-    authorizer.authorize(
+    permit(
         access.securityContext(),
         new OperationContext(repository.getEntityType(), operation),
         new ResourceContext<>(repository.getEntityType(), entity, repository));
@@ -184,7 +214,7 @@ final class OntologyBindingAccess {
     final Map<UUID, EntityInterface<?>> viewable = new HashMap<>();
     for (final T entity : batch) {
       try {
-        authorizer.authorize(
+        permit(
             access.securityContext(),
             new OperationContext(repository.getEntityType(), MetadataOperation.VIEW_BASIC),
             new ResourceContext<>(repository.getEntityType(), entity, repository));
@@ -218,7 +248,7 @@ final class OntologyBindingAccess {
     final List<T> viewable = new ArrayList<>();
     for (final T entity : entities) {
       try {
-        authorizer.authorize(
+        permit(
             access.securityContext(),
             new OperationContext(repository.getEntityType(), MetadataOperation.VIEW_BASIC),
             new ResourceContext<>(repository.getEntityType(), entity, repository, tags));
@@ -240,7 +270,7 @@ final class OntologyBindingAccess {
       final MetadataOperation operation,
       final Include include) {
     final T entity = repository.get(access.uriInfo(), id, fields(repository), include, false);
-    authorizer.authorize(
+    permit(
         access.securityContext(),
         new OperationContext(repository.getEntityType(), operation),
         new ResourceContext<>(repository.getEntityType(), entity, repository));
@@ -252,7 +282,7 @@ final class OntologyBindingAccess {
       final EntityRepository<T> repository,
       final EntityInterface<?> entity,
       final MetadataOperation operation) {
-    authorizer.authorize(
+    permit(
         access.securityContext(),
         new OperationContext(repository.getEntityType(), operation),
         new ResourceContext<>(

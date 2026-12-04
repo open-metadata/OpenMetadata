@@ -45,6 +45,8 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.elements.EdgeDefinition;
+import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
@@ -59,6 +61,7 @@ import org.openmetadata.schema.type.TaskResolution;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.type.TaskReviewVote;
 import org.openmetadata.schema.type.TaskReviewVoteDecision;
+import org.openmetadata.schema.type.TestCaseProposal;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -77,8 +80,11 @@ import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler.TaskResolutionOutcome;
 import org.openmetadata.service.governance.workflows.metadata.MetadataCollectionService;
+import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.GeneratedTestScope;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver.TaskExecutionAction;
@@ -204,6 +210,7 @@ public class TaskWorkflowHandler {
     if (isPositiveResolution(effectiveResolutionType)) {
       TableConstraintSuggestion.requireSameSuggestionType(task, resolvedPayload);
       TableConstraintSuggestion.requireToApply(task, resolvedPayload, newValue);
+      TestCaseSuggestion.requireToApply(task, resolvedPayload, newValue);
     }
 
     ReviewOutcome outcome =
@@ -793,6 +800,9 @@ public class TaskWorkflowHandler {
     if (approved && TableConstraintSuggestion.isTableConstraint(task)) {
       commentMessage =
           Optional.of(TableConstraintSuggestion.resolutionComment(task, resolvedPayload, newValue));
+    } else if (approved && TestCaseSuggestion.isTestCase(task)) {
+      commentMessage =
+          Optional.of(TestCaseSuggestion.resolutionComment(task, resolvedPayload, newValue));
     } else if (approved && newValue != null && !newValue.isEmpty()) {
       commentMessage =
           providesNewValue(task, newValue)
@@ -866,7 +876,7 @@ public class TaskWorkflowHandler {
 
       // No task form changes what approving a table constraint does: it adds the constraint and
       // nothing else, and rejecting it writes nothing, whatever handler and actions the form names.
-      if (TableConstraintSuggestion.isTableConstraint(task)) {
+      if (TableConstraintSuggestion.isKeyRestricted(task)) {
         if (approved) {
           applySuggestion(task, effectivePayload, entity, repository, user);
         }
@@ -889,7 +899,7 @@ public class TaskWorkflowHandler {
     } catch (Exception e) {
       LOG.error(
           "[TaskWorkflowHandler] Failed to apply entity changes for task '{}'", task.getId(), e);
-      if (TableConstraintSuggestion.isTableConstraint(task)) {
+      if (TableConstraintSuggestion.isKeyRestricted(task)) {
         // The task stays open: approving it must not report a constraint that was not added.
         throw e;
       }
@@ -1434,12 +1444,15 @@ public class TaskWorkflowHandler {
       } else if (TableConstraintSuggestion.isTableConstraint(task)
           && TableConstraintSuggestion.TYPE.equals(suggestionType)) {
         applyTableConstraint(payloadNode, entity, repository, user);
+      } else if (TestCaseSuggestion.isTestCase(task)
+          && TestCaseSuggestion.TYPE.equals(suggestionType)) {
+        applyTestCase(payloadNode, (Table) entity, user);
       } else {
         LOG.debug("[TaskWorkflowHandler] Unknown suggestion type: {}", suggestionType);
       }
     } catch (Exception e) {
       LOG.error("[TaskWorkflowHandler] Failed to apply Suggestion", e);
-      if (TableConstraintSuggestion.isTableConstraint(task)) {
+      if (TableConstraintSuggestion.isKeyRestricted(task)) {
         throw e;
       }
     }
@@ -1470,6 +1483,34 @@ public class TaskWorkflowHandler {
     LOG.info(
         "[TaskWorkflowHandler] Applied {} constraint suggestion to table '{}'",
         constraint.getConstraintType(),
+        table.getFullyQualifiedName());
+  }
+
+  /**
+   * Creates the proposed test case as the approver, in the basic test suite of its table. A test
+   * the table has already is left as it is. The suite gets a pipeline that runs daily at midnight
+   * when it has none.
+   */
+  private void applyTestCase(JsonNode payloadNode, Table table, String user) {
+    TestCaseProposal proposal = TestCaseSuggestion.proposalOf(payloadNode);
+    if (TestCaseSuggestion.exists(table, proposal.getTestCase())) {
+      LOG.info(
+          "[TaskWorkflowHandler] Table '{}' already has the suggested test case",
+          table.getFullyQualifiedName());
+      return;
+    }
+    TestCaseRepository tests = (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
+    TestCase created;
+    try (GeneratedTestScope.Handle ignored = GeneratedTestScope.enter()) {
+      created = tests.create(null, TestCaseSuggestion.testCaseOf(proposal, user));
+    }
+    TestSuite suite = Entity.getEntity(created.getTestSuite(), "*", Include.NON_DELETED);
+    DataContractRepository contracts =
+        (DataContractRepository) Entity.getEntityRepository(Entity.DATA_CONTRACT);
+    contracts.ensureScheduledPipeline(suite, TestCaseSuggestion.DAILY_AT_MIDNIGHT);
+    LOG.info(
+        "[TaskWorkflowHandler] Created test case '{}' on table '{}'",
+        created.getName(),
         table.getFullyQualifiedName());
   }
 

@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.admin;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.binding;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.bindings;
@@ -23,6 +24,7 @@ import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.checks;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.contributing;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.data;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.declare;
+import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.declareKey;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.identityTable;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.integer;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.joined;
@@ -74,6 +76,7 @@ import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.schema.type.RelationProvenance;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
+import org.openmetadata.service.ontology.OntologyCheckReconcileQueue;
 import org.openmetadata.service.ontology.OntologyMappingShapes.BindingSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.FilterSpec;
 import org.openmetadata.service.ontology.OntologyMappingShapes.PropertySpec;
@@ -257,6 +260,7 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   /** Asks once to fill what the server caches between requests, then records the next request. */
   private static Reads reads(
       final OntologyShapeFixture fixture, final OntologyStatementVersion version) {
+    settleReconcile();
     checks(admin(), fixture.type("Order"), version);
     final List<Issued> issued = Collections.synchronizedList(new ArrayList<>());
     try (var ignored =
@@ -279,6 +283,12 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
    * of a setting is not a read for the answer.
    */
   private static List<String> ofTheRequestThatReadTheBindings(final List<Issued> issued) {
+    return ofTheAnsweringRequest(issued).stream()
+        .takeWhile(statement -> !readsProposals(statement))
+        .toList();
+  }
+
+  private static List<String> ofTheAnsweringRequest(final List<Issued> issued) {
     final RequestLatencyContext.RequestContext answering =
         issued.stream()
             .filter(read -> read.statement().contains(BINDING_ROWS))
@@ -290,6 +300,100 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
         .map(Issued::statement)
         .filter(statement -> statement.startsWith(SELECT) && !statement.contains(SETTINGS))
         .toList();
+  }
+
+  /**
+   * The statements the answering request runs from the lookup of the tests and the suggestions of
+   * the checks on, which is what it reads for the proposal state of each check.
+   */
+  private static int statementsAfterTheLookup(final OntologyConcept account) {
+    settleReconcile();
+    checks(admin(), account, RELEASE);
+    final List<Issued> issued = Collections.synchronizedList(new ArrayList<>());
+    try (var ignored =
+        SqlQueryCounter.forRequests(
+            Entity.getJdbi(),
+            SELECT,
+            statement ->
+                issued.add(
+                    new Issued(
+                        RequestLatencyContext.getContext(), plain(statement.getRenderedSql()))))) {
+      checks(admin(), account, RELEASE);
+    }
+    return (int)
+        ofTheAnsweringRequest(List.copyOf(issued)).stream()
+            .dropWhile(statement -> !readsProposals(statement))
+            .count();
+  }
+
+  /**
+   * One class with {@code constraints} checks on a table with no row, each proposed, or each
+   * accepted. The statements after the lookup are the same for any number of checks.
+   */
+  private static int proposalReads(
+      final TestNamespace ns, final int constraints, final boolean accepted) {
+    final String size = "proposalReads" + constraints + (accepted ? "a" : "p");
+    ns.setMethodId(size);
+    final Ontology ontology = createOntology(ns, size);
+    try (OntologyShapeFixture fixture =
+        new OntologyShapeFixture(ns, ontology, OntologyShapeCheckProposalIT.ACCOUNTS).withRows()) {
+      fixture.bindAll();
+      declareKey(fixture, "accounts", List.of("id"), "email");
+      declare(
+          ontology,
+          fixture,
+          "AccountShape",
+          "Account",
+          IntStream.range(0, constraints)
+              .mapToObj(
+                  constraint ->
+                      on(fixture, "c" + constraint, "accountEmail")
+                          .withIn(literals("v" + constraint)))
+              .toArray(OntologyShapeConstraint[]::new));
+      OntologyShapeCheckProposalIT.release(ns, ontology);
+      final OntologyConcept account = fixture.type("Account");
+      assertEquals(constraints, OntologyShapeCheckProposalIT.openTasks(account).size());
+      if (accepted) {
+        OntologyShapeCheckProposalIT.openTasks(account)
+            .forEach(task -> OntologyShapeCheckProposalIT.approve(task.path("id").asText()));
+      }
+      return statementsAfterTheLookup(account);
+    }
+  }
+
+  @Test
+  void theProposalsOfOneCheckAndOfFortyAreReadInTheSameStatementsWhetherProposedOrAccepted(
+      final TestNamespace ns) {
+    final List<Integer> counts =
+        List.of(
+            proposalReads(ns, 1, false),
+            proposalReads(ns, 40, false),
+            proposalReads(ns, 1, true),
+            proposalReads(ns, 40, true));
+
+    assertEquals(counts.getFirst(), counts.get(1), counts.toString());
+    assertEquals(counts.get(2), counts.get(3), counts.toString());
+    assertEquals(List.of(5, 5, 32, 32), counts);
+  }
+
+  /**
+   * The first statement of the lookup of the tests and the suggestions of the checks. It comes
+   * after the compile and is what the rest of the request reads for each proposal it finds.
+   */
+  private static boolean readsProposals(final String statement) {
+    return statement.contains(" from test_case ") || statement.contains(" from task_entity ");
+  }
+
+  /** The reconcile that an activation starts reads the same rows, so a count waits for it. */
+  private static void settleReconcile() {
+    try {
+      assertTrue(
+          OntologyCheckReconcileQueue.instance()
+              .awaitIdle(120, java.util.concurrent.TimeUnit.SECONDS));
+    } catch (final InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(interrupted);
+    }
   }
 
   /** A statement in lower case, without the comment that names its method and on one line. */

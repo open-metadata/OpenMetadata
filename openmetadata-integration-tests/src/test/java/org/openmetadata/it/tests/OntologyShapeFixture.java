@@ -245,12 +245,22 @@ final class OntologyShapeFixture implements AutoCloseable {
 
   /** Writes every binding of the shape, in the order the shape lists them. */
   OntologyShapeFixture bindAll() {
-    shape.bindings().forEach(this::bind);
+    return bindAll(admin());
+  }
+
+  /** Writes every binding of the shape as {@code writer}. */
+  OntologyShapeFixture bindAll(final OpenMetadataClient writer) {
+    shape.bindings().forEach(spec -> bind(writer, spec));
     return this;
   }
 
   /** Writes one binding of the shape, or a changed copy of one, over what the class binds now. */
   OntologyConceptBindingsResponse bind(final BindingSpec spec) {
+    return bind(admin(), spec);
+  }
+
+  private OntologyConceptBindingsResponse bind(
+      final OpenMetadataClient writer, final BindingSpec spec) {
     final OntologyConcept type = type(spec.type());
     final Table table = tables.get(spec.table());
     final OntologyAssetBinding asset =
@@ -262,7 +272,7 @@ final class OntologyShapeFixture implements AutoCloseable {
       asset.withRowFilter(
           filter(spec.filter().column(), spec.filter().operator(), spec.filter().value()));
     }
-    return put(admin(), type, asset, bindings(admin(), type).getRevision());
+    return put(writer, type, asset, bindings(writer, type).getRevision());
   }
 
   private OntologyColumnBinding column(final ColumnBindingSpec spec) {

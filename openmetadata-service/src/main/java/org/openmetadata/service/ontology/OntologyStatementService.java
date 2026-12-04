@@ -29,6 +29,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.OntologyAggregateStatementRequest;
+import org.openmetadata.schema.api.data.OntologyCheckedShape;
 import org.openmetadata.schema.api.data.OntologyExpandStatementRequest;
 import org.openmetadata.schema.api.data.OntologyFindStatementRequest;
 import org.openmetadata.schema.api.data.OntologyOpenStatementRequest;
@@ -105,6 +106,7 @@ public final class OntologyStatementService {
   private final OntologyBindingAccess catalog;
   private final OntologyMappingReader mapping;
   private final OntologyShapeCheckReader shapes;
+  private final OntologyCheckProposals proposals;
   private final DraftGate draftGate;
 
   public OntologyStatementService(
@@ -118,6 +120,7 @@ public final class OntologyStatementService {
     this.catalog = new OntologyBindingAccess(authorizer, repositories);
     this.mapping = new OntologyMappingReader(store, catalog);
     this.shapes = new OntologyShapeCheckReader(store, catalog);
+    this.proposals = new OntologyCheckProposals(dao, catalog);
     this.draftGate = draftGate;
   }
 
@@ -271,8 +274,16 @@ public final class OntologyStatementService {
           .withConceptId(subject.id())
           .withClassIri(subject.iri())
           .withVersion(subject.version().read())
-          .withShapes(OntologyShapeCheckAnswer.shapes(read.facts(), read.shapes(), read.hidden()));
+          .withShapes(marked(access, subject.id(), read));
     }
+  }
+
+  private List<OntologyCheckedShape> marked(
+      final Access access, final UUID classId, final Read read) {
+    final List<OntologyCheckedShape> answer =
+        OntologyShapeCheckAnswer.shapes(read.facts(), read.shapes(), read.hidden());
+    proposals.mark(access, classId, answer);
+    return answer;
   }
 
   private OntologyStatementPlan count(final Access access, final Subject subject) {

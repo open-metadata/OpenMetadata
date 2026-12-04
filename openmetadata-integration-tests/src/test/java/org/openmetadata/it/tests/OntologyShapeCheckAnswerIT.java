@@ -75,6 +75,8 @@ import org.openmetadata.schema.api.data.OntologyCheckedShape;
 import org.openmetadata.schema.api.data.OntologyShapeCheck;
 import org.openmetadata.schema.api.data.OntologyShapeCheckBinding;
 import org.openmetadata.schema.api.data.OntologyShapeCheckOutcome;
+import org.openmetadata.schema.api.data.OntologyShapeCheckProposal;
+import org.openmetadata.schema.api.data.OntologyShapeCheckProposalState;
 import org.openmetadata.schema.api.data.OntologyShapeCheckReason;
 import org.openmetadata.schema.api.data.OntologyShapeChecks;
 import org.openmetadata.schema.api.data.OntologyShapePart;
@@ -151,6 +153,8 @@ class OntologyShapeCheckAnswerIT extends BaseOntologyApprovalIT {
           .withTable(reference(fixture, "accounts"))
           .withColumns(List.of(List.of(column)))
           .withReadBindings(List.of(binding()))
+          .withProposal(
+              new OntologyShapeCheckProposal().withState(OntologyShapeCheckProposalState.NONE))
           .withTestDefinition(CUSTOM_SQL)
           .withEntityLink(TABLE_LINK.formatted(tableName()))
           .withParameterValues(countParameters(count))
@@ -570,7 +574,10 @@ class OntologyShapeCheckAnswerIT extends BaseOntologyApprovalIT {
       assertEquals(
           List.of(released.getId()),
           byDefault.getShapes().stream().map(OntologyCheckedShape::getId).toList());
-      assertEquals(byDefault, checks(admin(), fixture.type("Member"), RELEASE));
+      assertEquals(
+          OntologyShapeCheckFixtures.withoutProposals(byDefault),
+          OntologyShapeCheckFixtures.withoutProposals(
+              checks(admin(), fixture.type("Member"), RELEASE)));
       assertEquals(DRAFT, drafted.getVersion().getKind());
       assertEquals(
           List.of("DraftedShape", "ReleasedShape"),
