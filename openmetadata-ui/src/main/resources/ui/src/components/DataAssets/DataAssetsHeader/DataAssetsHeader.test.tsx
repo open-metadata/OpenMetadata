@@ -1561,19 +1561,19 @@ describe('DataAssetsHeader component', () => {
   });
 
   it('reloads the announcement banner when the announcement drawer closes', async () => {
-    (getActiveAnnouncements as jest.Mock).mockResolvedValue({
-      data: [{ id: 'announcement-1' }],
-    });
+    (getActiveAnnouncements as jest.Mock)
+      .mockResolvedValueOnce({ data: [{ id: 'announcement-1' }] })
+      .mockResolvedValue({ data: [] });
 
     render(<DataAssetsHeader {...mockProps} />);
 
     fireEvent.click(await screen.findByTestId('announcements-widget-item'));
-    const callsBeforeClose = (getActiveAnnouncements as jest.Mock).mock.calls
-      .length;
     fireEvent.click(await screen.findByTestId('close-announcement-drawer'));
 
     await waitFor(() =>
-      expect(getActiveAnnouncements).toHaveBeenCalledTimes(callsBeforeClose + 1)
+      expect(
+        screen.queryByTestId('announcements-widget-item')
+      ).not.toBeInTheDocument()
     );
   });
 
