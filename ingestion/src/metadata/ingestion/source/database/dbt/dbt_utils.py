@@ -688,24 +688,15 @@ def _unquote_backticks(column_name: str) -> str:
 
 def get_manifest_column_name(manifest_node) -> str | None:
     column_name = getattr(manifest_node, "column_name", None)
-    if column_name:
-        return _unquote_backticks(column_name)
-    test_metadata = getattr(manifest_node, "test_metadata", None)
-    if not test_metadata:
-        return None
-    kwargs = getattr(test_metadata, "kwargs", None)
-    if isinstance(kwargs, dict):
-        col = kwargs.get("column_name")
-        # SQL expressions such as "date || '-' || order_id" contain characters
-        # that are banned in entityLink strings.  These are not valid column
-        # identifiers, so skip them to avoid a Pydantic ValidationError on
-        # CreateTestCaseRequest.entityLink.
-        if col and any(c in col for c in _ENTITY_LINK_FORBIDDEN_CHARS):
-            return None
-        if col and not _COLUMN_REFERENCE_PATTERN.fullmatch(col):
-            return None
-        return _unquote_backticks(col) if col else col
-    return None
+    if not column_name:
+        kwargs = getattr(getattr(manifest_node, "test_metadata", None), "kwargs", None)
+        column_name = kwargs.get("column_name") if isinstance(kwargs, dict) else None
+    is_column = (
+        bool(column_name)
+        and not any(c in column_name for c in _ENTITY_LINK_FORBIDDEN_CHARS)
+        and _COLUMN_REFERENCE_PATTERN.fullmatch(column_name) is not None
+    )
+    return _unquote_backticks(column_name) if is_column else None
 
 
 def get_dbt_test_definition_name(manifest_node, entity_type: EntityType) -> str:
