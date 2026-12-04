@@ -188,4 +188,18 @@ describe('fetchMarkdownFile', () => {
 
     info.mockRestore();
   });
+
+  it('fetches the locale file under the base path of a sub-path deployment', async () => {
+    Reflect.set(globalThis, 'BASE_PATH', '/openmetadata/');
+    mockedGet.mockResolvedValue({ data: '# Docs' } as never);
+
+    await fetchMarkdownFile('en-US/Settings/Foo.md');
+
+    expect(mockedGet).toHaveBeenCalledWith(
+      '/locales/en-US/Settings/Foo.md',
+      expect.objectContaining({ baseURL: '/openmetadata/' })
+    );
+
+    Reflect.deleteProperty(globalThis, 'BASE_PATH');
+  });
 });
