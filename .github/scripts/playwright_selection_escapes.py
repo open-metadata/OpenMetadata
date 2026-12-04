@@ -11,6 +11,7 @@ Writes Markdown for the job summary.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 from pathlib import Path
 from typing import Any, Iterator
@@ -48,7 +49,12 @@ def escapes(plan: dict[str, Any], failed: set[str]) -> list[str]:
     if plan["mode"] == "full":
         return []
     planned = {relative_spec(selector["spec"]) for selector in plan["selectors"]}
-    return sorted(failed - planned)
+    delegated = [relative_spec(pattern) for pattern in plan.get("delegatedSpecs", [])]
+    return sorted(
+        spec
+        for spec in failed - planned
+        if not any(fnmatch.fnmatchcase(spec, pattern) for pattern in delegated)
+    )
 
 
 def main() -> None:

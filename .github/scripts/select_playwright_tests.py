@@ -338,6 +338,9 @@ def plan_changes(
         "sharedInfrastructureFiles": shared_files,
         "unboundedCoreFiles": unbounded_core_files,
         "unownedPages": sorted(unowned_pages),
+        # Delegated lanes run under either selection mode, so their failures are
+        # not escapes (playwright_selection_escapes.py).
+        "delegatedSpecs": delegated,
         "delegatedChangedSpecs": sorted(delegated_changed_specs),
         "deletedChangedSpecs": sorted(deleted_changed_specs),
         "directChangedSpecs": sorted(direct_changed_specs),

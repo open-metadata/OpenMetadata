@@ -3763,6 +3763,7 @@ def test_merge_group_runs_the_plan_when_enforced_and_the_full_suite_in_shadow(tm
     assert shadow["mode"] == "full" and shadow["selectors"] == []
     assert "shadow" in shadow["reason"]
     assert shadow_plan["selectors"] == enforced["selectors"]
+    assert shadow_plan["delegatedSpecs"], "recorded for the escape check"
 
 
 @pytest.mark.parametrize("event", ["schedule", "push"])
@@ -3939,5 +3940,8 @@ def test_escapes_are_failed_spec_files_outside_a_targeted_plan(tmp_path):
         "selectors": [{"spec": "playwright/e2e/Pages/Planned.spec.ts"}],
     }
     assert escapes.escapes(targeted, failed) == ["Pages/Escaped.spec.ts"]
+    # A delegated lane runs whatever the plan says, so its failure is not an escape.
+    delegated = {**targeted, "delegatedSpecs": ["playwright/e2e/Pages/Escaped*"]}
+    assert escapes.escapes(delegated, failed) == []
     assert escapes.escapes({"mode": "full", "selectors": []}, failed) == []
     assert escapes.failed_spec_files(tmp_path / "missing") == set()
