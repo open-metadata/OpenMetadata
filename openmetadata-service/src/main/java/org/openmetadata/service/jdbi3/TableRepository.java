@@ -2779,10 +2779,18 @@ public class TableRepository extends EntityRepository<Table> {
       // its columns on each row — which made a large import quadratic in the number of columns.
       String violations = ValidatorUtil.validate(table);
       if (violations != null) {
-        importFailure(printer, violations, csvRecords.get(csvRecords.size() - 1));
+        // The applied rows together leave the table invalid and none of them is written, so each
+        // fails: no one row can be blamed for the table.
+        for (CSVRecord appliedRow : appliedRows) {
+          importFailure(printer, violations, appliedRow);
+        }
       } else if (!appliedRows.isEmpty()) {
         patchColumns(originalEntity, printer, appliedRows, table);
       }
+      // Each result above sets the count to its own row's number, and the written rows are
+      // reported after any row that failed alone, which may come later in the file.
+      CSVRecord lastRow = csvRecords.get(csvRecords.size() - 1);
+      importResult.withNumberOfRowsProcessed((int) lastRow.getRecordNumber() - 1);
     }
 
     // Every row is applied to the one table, written as one patch: a row that cannot be applied
@@ -2851,8 +2859,14 @@ public class TableRepository extends EntityRepository<Table> {
      */
     public boolean updateColumnsFromCsv(CSVPrinter printer, CSVRecord csvRecord)
         throws IOException {
-      ColumnDataType dataType = optionalDataType(csvRecord, csvRecord.get(4));
-      ColumnDataType arrayDataType = optionalDataType(csvRecord, csvRecord.get(5));
+      Column stored = findColumn(table.getColumns(), csvRecord.get(0));
+      // column.dataType is a required field, so a row with that cell empty has already failed. An
+      // ARRAY column's empty column.arrayDataType keeps its stored element type.
+      ColumnDataType dataType = parseColumnDataType(csvRecord, csvRecord.get(4));
+      ColumnDataType arrayDataType =
+          dataType == ColumnDataType.ARRAY
+              ? arrayDataType(csvRecord, csvRecord.get(5), stored)
+              : null;
       Integer dataLength = dataLength(csvRecord);
       List<TagLabel> tagLabels =
           getTagLabels(
@@ -2861,7 +2875,7 @@ public class TableRepository extends EntityRepository<Table> {
               List.of(
                   Pair.of(7, TagLabel.TagSource.CLASSIFICATION),
                   Pair.of(8, TagLabel.TagSource.GLOSSARY)));
-      Column column = processRecord ? columnFor(printer, csvRecord) : null;
+      Column column = processRecord ? columnFor(printer, csvRecord, stored) : null;
       if (column != null) {
         column
             .withDisplayName(csvRecord.get(1))
@@ -2873,10 +2887,6 @@ public class TableRepository extends EntityRepository<Table> {
             .withTags(nullOrEmpty(tagLabels) ? null : tagLabels);
       }
       return column != null;
-    }
-
-    private static ColumnDataType optionalDataType(CSVRecord csvRecord, String value) {
-      return nullOrEmpty(value) ? null : parseColumnDataType(csvRecord, value);
     }
 
     private static Integer dataLength(CSVRecord csvRecord) {
@@ -2891,13 +2901,12 @@ public class TableRepository extends EntityRepository<Table> {
       return length;
     }
 
-    /** The row's column: found, or created and attached; null when its parent column is missing. */
-    private Column columnFor(CSVPrinter printer, CSVRecord csvRecord) throws IOException {
-      String columnFqn = csvRecord.get(0);
-      Column column = findColumn(table.getColumns(), columnFqn);
+    /** The row's column: the stored one, or created and attached; null when its parent is missing. */
+    private Column columnFor(CSVPrinter printer, CSVRecord csvRecord, Column stored)
+        throws IOException {
       // An existing column keeps its stored position, even none: the row's number in a filtered
       // file says nothing about where the column sits.
-      return column == null ? attachNewColumn(printer, csvRecord, columnFqn) : column;
+      return stored == null ? attachNewColumn(printer, csvRecord, csvRecord.get(0)) : stored;
     }
 
     // A new column goes after its siblings, under the table or under its parent column, which

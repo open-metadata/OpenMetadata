@@ -58,9 +58,13 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    connection still stop the job. An importer that takes several rows in one call (the table
    import, which writes its columns as one patch) checks each row before applying it and fails its
    own rows; what still escapes such a call fails the import, since it cannot be pinned on a row.
-   An existing column whose `column.dataType` cell is empty keeps its type, and keeps its position:
-   a row's place in a partial file says nothing about it. A column the file adds goes after its
-   siblings.
+   When the rows applied to a table together leave it invalid, each of them fails.
+   In a database or schema file, an existing column whose `column.dataType` cell is empty keeps its
+   type; a table file requires that cell, so such a row fails alone, as does a row that adds a
+   column from a table file without that header. An ARRAY column's empty `column.arrayDataType`
+   keeps its stored element type, and an ARRAY column a file adds must name one. An existing
+   column keeps its position: a row's place in a partial file says nothing about it. A column the
+   file adds goes after its siblings.
 5. **Uploads and large import results live in `background_job_payload`**, gzip+base64 in 4 MB
    slices keyed by a payload id written before its job, so no statement nears MySQL's
    `max_allowed_packet` and any server can run the job. The size limit is

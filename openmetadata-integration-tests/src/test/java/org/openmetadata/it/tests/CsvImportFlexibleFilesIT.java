@@ -240,6 +240,36 @@ public class CsvImportFlexibleFilesIT {
   }
 
   @Test
+  void aMisspelledColumnInAPartialTableFileFailsAloneEvenAsTheLastRow(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = constrainedTable(ns, databaseService(ns));
+    // Without column.dataType the misspelled name reads as a new column with no type.
+    String upload =
+        String.join(
+            "\n",
+            "column.name,column.description",
+            "id,Order key",
+            "email,Customer email",
+            "emial,Customer email",
+            "");
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            admin.tables().importCsv(table.getFullyQualifiedName(), upload, false),
+            CsvImportResult.class);
+
+    assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus(), result.getImportResultsCsv());
+    assertEquals(3, result.getNumberOfRowsProcessed(), result.getImportResultsCsv());
+    assertEquals(2, result.getNumberOfRowsPassed(), result.getImportResultsCsv());
+    assertEquals(1, result.getNumberOfRowsFailed(), result.getImportResultsCsv());
+    assertTrue(result.getImportResultsCsv().contains("emial"), result.getImportResultsCsv());
+    Table reloaded = admin.tables().getByName(table.getFullyQualifiedName(), "columns");
+    assertEquals("Order key", column(reloaded, "id").getDescription());
+    assertEquals("Customer email", column(reloaded, "email").getDescription());
+    assertEquals(2, reloaded.getColumns().size(), "the misspelled row added no column");
+  }
+
+  @Test
   void aColumnAddedByAPartialTableFileGoesAfterTheOthers(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     DatabaseSchema schema = schema(ns, databaseService(ns));

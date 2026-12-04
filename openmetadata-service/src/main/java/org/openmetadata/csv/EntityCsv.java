@@ -2689,7 +2689,9 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     Column stored = columnExists ? column : null;
     ColumnDataType dataType = columnDataType(csvRecord, csvRecord.get(15), stored);
     ColumnDataType arrayDataType =
-        dataType == ColumnDataType.ARRAY ? arrayDataType(csvRecord, stored) : null;
+        dataType == ColumnDataType.ARRAY
+            ? arrayDataType(csvRecord, csvRecord.get(16), stored)
+            : null;
     Integer dataLength = parseDataLength(csvRecord.get(17), dataType, column.getName());
     List<TagLabel> tagLabels =
         getTagLabels(
@@ -2773,8 +2775,9 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     return resolved;
   }
 
-  private static ColumnDataType arrayDataType(CSVRecord csvRecord, Column stored) {
-    String arrayDataType = csvRecord.get(16);
+  /** An ARRAY column's element type: an empty cell keeps the stored one, if the column has one. */
+  protected static ColumnDataType arrayDataType(
+      CSVRecord csvRecord, String arrayDataType, Column stored) {
     ColumnDataType resolved;
     if (nullOrEmpty(arrayDataType) && stored != null && stored.getArrayDataType() != null) {
       resolved = stored.getArrayDataType();
