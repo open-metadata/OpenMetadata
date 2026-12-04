@@ -16,7 +16,6 @@ package org.openmetadata.service.jdbi3;
 import static java.util.stream.Collectors.groupingBy;
 import static org.openmetadata.common.utils.CommonUtil.listOf;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
-import static org.openmetadata.common.utils.CommonUtil.nullOrDefault;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.csv.CsvUtil.addField;
 import static org.openmetadata.csv.CsvUtil.addGlossaryTerms;
@@ -2896,28 +2895,24 @@ public class TableRepository extends EntityRepository<Table> {
     private Column columnFor(CSVPrinter printer, CSVRecord csvRecord) throws IOException {
       String columnFqn = csvRecord.get(0);
       Column column = findColumn(table.getColumns(), columnFqn);
-      if (column == null) {
-        column = attachNewColumn(printer, csvRecord, columnFqn);
-      } else {
-        column.withOrdinalPosition(
-            nullOrDefault(column.getOrdinalPosition(), recordPosition(csvRecord)));
-      }
-      return column;
+      // An existing column keeps its stored position, even none: the row's number in a filtered
+      // file says nothing about where the column sits.
+      return column == null ? attachNewColumn(printer, csvRecord, columnFqn) : column;
     }
 
-    // A new column goes under the table, or under its parent column, which must come earlier in
-    // the file.
+    // A new column goes after its siblings, under the table or under its parent column, which
+    // must come earlier in the file.
     private Column attachNewColumn(CSVPrinter printer, CSVRecord csvRecord, String columnFqn)
         throws IOException {
       String[] path = FullyQualifiedName.split(columnFqn);
       Column column =
           new Column()
               .withName(getLocalColumnName(table.getFullyQualifiedName(), columnFqn))
-              .withFullyQualifiedName(table.getFullyQualifiedName() + Entity.SEPARATOR + columnFqn)
-              .withOrdinalPosition(recordPosition(csvRecord));
+              .withFullyQualifiedName(table.getFullyQualifiedName() + Entity.SEPARATOR + columnFqn);
       if (path.length == 1) {
         List<Column> tableColumns =
             table.getColumns() == null ? new ArrayList<>() : table.getColumns();
+        column.withOrdinalPosition(nextOrdinalPosition(tableColumns));
         tableColumns.add(column);
         table.withColumns(tableColumns);
       } else {
@@ -2934,16 +2929,12 @@ public class TableRepository extends EntityRepository<Table> {
         } else {
           List<Column> children =
               nullOrEmpty(parent.getChildren()) ? new ArrayList<>() : parent.getChildren();
-          column.withName(path[path.length - 1]).withOrdinalPosition(children.size());
+          column.withName(path[path.length - 1]).withOrdinalPosition(nextOrdinalPosition(children));
           children.add(column);
           parent.withChildren(children);
         }
       }
       return column;
-    }
-
-    private static int recordPosition(CSVRecord csvRecord) {
-      return Long.valueOf(csvRecord.getRecordNumber() - 1).intValue();
     }
 
     @Override

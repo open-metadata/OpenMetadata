@@ -240,6 +240,45 @@ public class CsvImportFlexibleFilesIT {
   }
 
   @Test
+  void aColumnAddedByAPartialTableFileGoesAfterTheOthers(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DatabaseSchema schema = schema(ns, databaseService(ns));
+    Table table =
+        admin
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.shortPrefix("positions"))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withColumns(
+                        List.of(
+                            positioned("first", 1),
+                            positioned("second", 2),
+                            positioned("third", 3))));
+    // The second row of the file, yet the new column is the table's fourth.
+    String upload =
+        String.join(
+            "\n",
+            "column.name,column.description,column.dataType",
+            "third,Third column,INT",
+            "fourth,Added from the file,INT",
+            "");
+
+    CsvImportResult result =
+        JsonUtils.readValue(
+            admin.tables().importCsv(table.getFullyQualifiedName(), upload, false),
+            CsvImportResult.class);
+
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+    Table reloaded = admin.tables().getByName(table.getFullyQualifiedName(), "columns");
+    assertEquals(1, column(reloaded, "first").getOrdinalPosition());
+    assertEquals(2, column(reloaded, "second").getOrdinalPosition());
+    assertEquals(3, column(reloaded, "third").getOrdinalPosition());
+    assertEquals(4, column(reloaded, "fourth").getOrdinalPosition());
+    assertEquals("Added from the file", column(reloaded, "fourth").getDescription());
+  }
+
+  @Test
   void dashboardServiceAssetsAndDataModelColumnsRoundTrip(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     DashboardService service = dashboardService(ns);
@@ -418,7 +457,7 @@ public class CsvImportFlexibleFilesIT {
                                     .withUsername("test")))));
   }
 
-  private static Table constrainedTable(TestNamespace ns, DatabaseService service) {
+  private static DatabaseSchema schema(TestNamespace ns, DatabaseService service) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Database database =
         admin
@@ -427,13 +466,24 @@ public class CsvImportFlexibleFilesIT {
                 new CreateDatabase()
                     .withName(ns.shortPrefix("db"))
                     .withService(service.getFullyQualifiedName()));
-    DatabaseSchema schema =
-        admin
-            .databaseSchemas()
-            .create(
-                new CreateDatabaseSchema()
-                    .withName(ns.shortPrefix("schema"))
-                    .withDatabase(database.getFullyQualifiedName()));
+    return admin
+        .databaseSchemas()
+        .create(
+            new CreateDatabaseSchema()
+                .withName(ns.shortPrefix("schema"))
+                .withDatabase(database.getFullyQualifiedName()));
+  }
+
+  private static Column positioned(String name, int position) {
+    return new Column()
+        .withName(name)
+        .withDataType(ColumnDataType.INT)
+        .withOrdinalPosition(position);
+  }
+
+  private static Table constrainedTable(TestNamespace ns, DatabaseService service) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    DatabaseSchema schema = schema(ns, service);
     return admin
         .tables()
         .create(

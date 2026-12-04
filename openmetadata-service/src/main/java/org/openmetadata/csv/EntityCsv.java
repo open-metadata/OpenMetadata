@@ -2748,7 +2748,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
    * planner drops a row that only moved. See
    * ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write.
    */
-  private static int nextOrdinalPosition(List<Column> siblings) {
+  protected static int nextOrdinalPosition(List<Column> siblings) {
     int highest =
         listOrEmpty(siblings).stream()
             .map(Column::getOrdinalPosition)
