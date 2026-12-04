@@ -277,11 +277,26 @@ export const ComboBox = ({
 
   // Crossing the threshold moves scrolling from the popover to a newly mounted listbox. The offset is carried over so
   // a caller that loads the next page at the end of the list keeps the user there instead of jumping back to the top.
+  // Typing or reopening starts a different list, which opens at the top: a client-filtered caller crosses the
+  // threshold when its search is cleared.
   const listBoxRef = useRef<HTMLDivElement>(null);
   const scrollTopRef = useRef(0);
+  const { onInputChange, onOpenChange } = otherProps;
 
   const handleScroll = (event: UIEvent<HTMLElement>) => {
     scrollTopRef.current = event.currentTarget.scrollTop;
+  };
+
+  const handleInputChange = (value: string) => {
+    scrollTopRef.current = 0;
+    onInputChange?.(value);
+  };
+
+  const handleOpenChange: typeof onOpenChange = (isOpen, menuTrigger) => {
+    if (isOpen) {
+      scrollTopRef.current = 0;
+    }
+    onOpenChange?.(isOpen, menuTrigger);
   };
 
   useLayoutEffect(() => {
@@ -301,7 +316,12 @@ export const ComboBox = ({
           (standard uncontrolled-state behaviour). With `items` being
           controlled, callers that want client-side filtering must do it
           themselves before passing items in. */}
-      <AriaComboBox items={items} menuTrigger="focus" {...otherProps}>
+      <AriaComboBox
+        items={items}
+        menuTrigger="focus"
+        {...otherProps}
+        onInputChange={handleInputChange}
+        onOpenChange={handleOpenChange}>
         {(state) => (
           <div className="tw:flex tw:flex-col tw:gap-1.5">
             {otherProps.label && (

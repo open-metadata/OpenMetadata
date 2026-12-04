@@ -123,4 +123,26 @@ describe('ComboBox – scroll position across the virtualization threshold', () 
 
     expect(screen.getByRole('listbox').scrollTop).toBe(scrolledTo);
   });
+
+  it('opens the list at the top when a cleared search takes it past the threshold', async () => {
+    const { rerender } = render(renderWithItems(OPTIONS.slice(0, 100)));
+    const input = screen.getByRole('combobox');
+
+    await userEvent.click(input);
+
+    const popover = screen.getByRole('listbox').parentElement as HTMLElement;
+    popover.scrollTop = 90 * ROW_HEIGHT;
+    fireEvent.scroll(popover);
+
+    await userEvent.type(input, 'Option 14');
+    rerender(
+      renderWithItems(
+        OPTIONS.filter((option) => option.label.includes('Option 14'))
+      )
+    );
+    await userEvent.clear(input);
+    rerender(renderWithItems(OPTIONS));
+
+    expect(screen.getByRole('listbox').scrollTop).toBe(0);
+  });
 });

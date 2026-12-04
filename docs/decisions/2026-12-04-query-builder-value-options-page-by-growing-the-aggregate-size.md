@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-04 (initial)
 - **Deciders:** Vansh0310
-- **Guard:** `AdvancedSearchClassBase.test.ts` (one page of `PAGE_SIZE_LARGE`; a later page skips the debounce and keeps only the buckets past the offset), `OMSelectWidget.browser.test.tsx` and `OMMultiSelectWidget.browser.test.tsx` (scrolling pages in the rest, a typed search pages through itself, a late page for an old search is dropped), core `combobox.test.tsx` (scroll position kept across the threshold); the server's bucket order: reviewer
+- **Guard:** `AdvancedSearchClassBase.test.ts` (one page of `PAGE_SIZE_LARGE`; a later page skips the debounce and keeps only the buckets past the offset), `OMSelectWidget.browser.test.tsx` and `OMMultiSelectWidget.browser.test.tsx` (scrolling pages in the rest, a typed search pages through itself, a late page for an old search is dropped, the list keeps its place past 100 options), core `combobox.test.tsx` (offset carried across the threshold, reset by a cleared search); the server's bucket order: reviewer
 - **Related:** #26789
 
 ## Context
@@ -27,7 +27,9 @@ The aggregate endpoint takes a `size` but no offset.
 - Core `Select.ComboBox` carries the scroll offset across its virtualization threshold (100 options),
   as core `Autocomplete` already does across its own (200). Past the threshold a newly mounted
   listbox becomes the scroller, so without this a page that takes the list past 100 options sent the
-  user back to the top. A keyboard-focused option still wins: React Aria scrolls it into view.
+  user back to the top. Typing or reopening resets the carried offset, so a client-filtered list
+  whose cleared search takes it past 100 still opens at the top. A keyboard-focused option still
+  wins: React Aria scrolls it into view.
 - `OMSelectWidget` loads the next page from a `ListBoxLoadMoreItem` after its options;
   `OMMultiSelectWidget` loads it from `onPopoverScroll`. One page request is in flight at a time,
   and a page is appended only to the list it continues, so a search typed meanwhile wins.

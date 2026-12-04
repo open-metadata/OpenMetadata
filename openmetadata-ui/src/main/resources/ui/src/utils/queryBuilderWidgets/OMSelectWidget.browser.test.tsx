@@ -61,6 +61,15 @@ const scrollOptionsToEnd = () => {
   scroller.scrollTop = scroller.scrollHeight;
 };
 
+// -1 until a virtualized listbox does the scrolling, then how far down it sits.
+const virtualizedScrollTop = () => {
+  const listbox = page.getByRole('listbox').element() as HTMLElement;
+
+  return getComputedStyle(listbox).overflowY === 'auto'
+    ? listbox.scrollTop
+    : -1;
+};
+
 // Holds every later page until the test releases it, so a search can land while one is in flight.
 const holdLaterPages = () => {
   let releasePages: () => void = () => undefined;
@@ -118,6 +127,25 @@ describe('OMSelectWidget async paging', () => {
       .element(page.getByRole('option', { name: 'table-159' }))
       .toBeVisible();
     expect(pagedOffsets(asyncFetch)).toEqual([50, 100, 150]);
+  });
+
+  test('keeps its place when a page takes the list past 100 options', async () => {
+    const asyncFetch = await renderAsyncSelect();
+
+    await userEvent.click(page.getByRole('combobox'));
+
+    await expect
+      .element(page.getByRole('option', { name: 'table-049' }))
+      .toBeInTheDocument();
+
+    for (const offset of [50, 100]) {
+      scrollOptionsToEnd();
+
+      await expect.poll(() => pagedOffsets(asyncFetch).at(-1)).toBe(offset);
+    }
+
+    // The page at offset 100 takes the list to 150 options, and a virtualized listbox takes over the scrolling.
+    await expect.poll(virtualizedScrollTop).toBeGreaterThan(0);
   });
 
   test('pages through the typed search, not the default list', async () => {
