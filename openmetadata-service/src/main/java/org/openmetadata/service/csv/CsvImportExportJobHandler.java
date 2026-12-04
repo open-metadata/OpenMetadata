@@ -141,7 +141,8 @@ public class CsvImportExportJobHandler implements JobHandler {
         Boolean.TRUE.equals(args.getDryRun()),
         Boolean.TRUE.equals(args.getRecursive()),
         args.getVersioningEntityType(),
-        CsvAsyncJobManager.maySkipUnchangedRows(isAdminUser.test(job.getCreatedBy())));
+        CsvAsyncJobManager.maySkipUnchangedRows(isAdminUser.test(job.getCreatedBy())),
+        Boolean.TRUE.equals(args.getReadsCurrentState()));
   }
 
   private CsvImportRunner.Upload jobUpload(CsvAsyncJobArgs args) {

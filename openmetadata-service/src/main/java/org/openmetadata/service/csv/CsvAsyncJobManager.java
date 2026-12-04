@@ -124,6 +124,11 @@ public final class CsvAsyncJobManager {
       boolean recursive,
       String csv,
       String versioningEntityType) {
+    if (operation == CsvAsyncJob.Operation.IMPORT) {
+      // Without the caller's export check, the import reads no export.
+      return createImportJob(
+          entityType, targetFqn, createdBy, dryRun, recursive, csv, versioningEntityType, false);
+    }
     CsvAsyncJobArgs args =
         new CsvAsyncJobArgs()
             .setOperation(operation)
@@ -133,13 +138,36 @@ public final class CsvAsyncJobManager {
             .setRecursive(recursive)
             .setImpersonatedBy(ImpersonationContext.getImpersonatedBy())
             .setVersioningEntityType(versioningEntityType);
-    if (operation == CsvAsyncJob.Operation.IMPORT) {
-      validateImportPayload(csv);
-      args.setCsvPayloadId(payloadStore.write(csv == null ? "" : csv));
-    }
-    String message =
-        operation == CsvAsyncJob.Operation.IMPORT ? IMPORT_QUEUED_MESSAGE : EXPORT_QUEUED_MESSAGE;
-    return insertJob(args, createdBy, jobTypeOf(operation), message);
+    return insertJob(args, createdBy, jobTypeOf(operation), EXPORT_QUEUED_MESSAGE);
+  }
+
+  /**
+   * Queues an import. {@code readsCurrentState} is decided when it is queued, from the request's
+   * own credentials, which the job no longer has when it runs.
+   */
+  public CsvAsyncJob createImportJob(
+      String entityType,
+      String targetFqn,
+      String createdBy,
+      boolean dryRun,
+      boolean recursive,
+      String csv,
+      String versioningEntityType,
+      boolean readsCurrentState) {
+    CsvAsyncJobArgs args =
+        new CsvAsyncJobArgs()
+            .setOperation(CsvAsyncJob.Operation.IMPORT)
+            .setEntityType(entityType)
+            .setTargetFqn(targetFqn)
+            .setDryRun(dryRun)
+            .setRecursive(recursive)
+            .setImpersonatedBy(ImpersonationContext.getImpersonatedBy())
+            .setVersioningEntityType(versioningEntityType)
+            .setReadsCurrentState(readsCurrentState);
+    validateImportPayload(csv);
+    args.setCsvPayloadId(payloadStore.write(csv == null ? "" : csv));
+    return insertJob(
+        args, createdBy, jobTypeOf(CsvAsyncJob.Operation.IMPORT), IMPORT_QUEUED_MESSAGE);
   }
 
   public CsvAsyncJob createSearchExportJob(

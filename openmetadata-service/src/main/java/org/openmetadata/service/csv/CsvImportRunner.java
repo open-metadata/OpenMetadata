@@ -54,6 +54,10 @@ public final class CsvImportRunner {
    *     authorized, so callers allow it only for an admin, whom no row check can refuse; for anyone
    *     else an unchanged row they may not edit must still be refused, and "unchanged" against
    *     "refused" would tell them which of their guesses match the catalog.
+   * @param readsCurrentState whether the importer passed the target's export check. The import
+   *     fills absent columns from that export and echoes them in its result, so without the check
+   *     it would show what the export refuses (a user export's emails); it is then not read, and the
+   *     upload is imported as written.
    */
   public record Request(
       String targetFqn,
@@ -61,7 +65,8 @@ public final class CsvImportRunner {
       boolean dryRun,
       boolean recursive,
       String versioningEntityType,
-      boolean skipUnchanged) {}
+      boolean skipUnchanged,
+      boolean readsCurrentState) {}
 
   /**
    * @param skippedRows rows the plan kept out of the pipeline, unchanged or ambiguous: counted in
@@ -165,7 +170,10 @@ public final class CsvImportRunner {
   private String currentExport() {
     String export = null;
     try {
-      export = repository.exportToCsv(request.targetFqn(), request.user(), request.recursive());
+      export =
+          request.readsCurrentState()
+              ? repository.exportToCsv(request.targetFqn(), request.user(), request.recursive())
+              : null;
     } catch (IOException | RuntimeException e) {
       LOG.info(
           "No export of {} to compare a CSV import with: {}", request.targetFqn(), e.getMessage());

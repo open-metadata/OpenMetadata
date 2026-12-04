@@ -1896,18 +1896,33 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     authorizeCsv(securityContext, name, MetadataOperation.EDIT_ALL);
     CsvAsyncJobManager csvJobManager = CsvAsyncJobManager.getInstance();
     CsvAsyncJob job =
-        csvJobManager.createJob(
-            CsvAsyncJob.Operation.IMPORT,
+        csvJobManager.createImportJob(
             entityType,
             name,
             securityContext.getUserPrincipal().getName(),
             dryRun,
             recursive,
             csv,
-            versioningEntityType);
+            versioningEntityType,
+            mayReadCsvExport(securityContext, name));
     String jobId = job.getJobId();
     CSVImportResponse responseEntity = new CSVImportResponse(jobId, "Import is in progress.");
     return Response.ok().entity(responseEntity).type(MediaType.APPLICATION_JSON).build();
+  }
+
+  /**
+   * Whether the importer passes the target's export check, so the import may read the export to
+   * fill the file's absent columns and find its unchanged rows: an import echoes those cells, and
+   * must not show what an export would refuse.
+   */
+  private boolean mayReadCsvExport(SecurityContext securityContext, String name) {
+    boolean allowed = true;
+    try {
+      authorizeCsv(securityContext, name, MetadataOperation.VIEW_ALL);
+    } catch (AuthorizationException e) {
+      allowed = false;
+    }
+    return allowed;
   }
 
   public String exportCsvInternal(SecurityContext securityContext, String name, boolean recursive)
@@ -1962,7 +1977,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
                     recursive,
                     versioningEntityType,
                     CsvAsyncJobManager.maySkipUnchangedRows(
-                        DefaultAuthorizer.getSubjectContext(securityContext).isAdmin())))
+                        DefaultAuthorizer.getSubjectContext(securityContext).isAdmin()),
+                    mayReadCsvExport(securityContext, name)))
             .run(CsvImportRunner.Upload.of(csv), progressCallback);
     CsvImportResult result = outcome.result();
 

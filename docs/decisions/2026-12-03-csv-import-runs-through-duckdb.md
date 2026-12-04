@@ -35,7 +35,13 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    matches none of the layout's is not imported, and an import job's message (and, before upload,
    the page) names it. The export is used, not the documentation type, because an importer validates
    the layout its export writes (a table import is "recursive" in the UI but takes the table
-   layout). With no export, the upload is only re-delimited, never re-mapped.
+   layout). With no export, the upload is only re-delimited, never re-mapped. The export is read
+   only for an importer who passes the export endpoint's own check (`authorizeCsv` with `VIEW_ALL`;
+   for users, access to the emails it carries,
+   ADR:2026-10-30-a-users-csv-export-needs-access-to-the-emails-it-carries): an import fills absent
+   columns from it and echoes them in its result. Anyone else's upload is imported as written, as
+   before: exact headers, nothing filled, no row skipped. An asynchronous import records that check
+   when it is queued.
 3. **Rows join the export on the key their importer declares**
    (`EntityRepository.getCsvKeyHeaders`): entityType + fullyQualifiedName for a hierarchy's
    recursive CSV, parent + name for glossary terms, entityFQN + name for test cases, name where it
