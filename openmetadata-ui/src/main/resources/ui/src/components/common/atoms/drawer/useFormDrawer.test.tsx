@@ -169,6 +169,29 @@ describe('useFormDrawerWithHook', () => {
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
+
+  it('disables Cancel while a submit is in flight', async () => {
+    let finishSubmit: () => void = () => undefined;
+    const onSubmit = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSubmit = resolve;
+        })
+    );
+    render(<Harness open formHint={{}} onSubmit={onSubmit} />);
+
+    await act(async () => {
+      fireEvent.click(await screen.findByTestId('save-btn'));
+    });
+
+    expect(screen.getByTestId('cancel-btn')).toBeDisabled();
+
+    await act(async () => {
+      finishSubmit();
+    });
+
+    expect(screen.getByTestId('cancel-btn')).toBeEnabled();
+  });
 });
 
 describe('useFormDrawer close paths run onCancel', () => {

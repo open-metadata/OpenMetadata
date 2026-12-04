@@ -11,9 +11,9 @@
 The design team's side drawer guide fixes one anatomy for every creation drawer: a floating
 (inset 12px, radius 16, light scrim) or attached (edge to edge, dark scrim) container, a 72px
 header with icon, title, subtitle, actions and an inline close, a 24px-padded scrolling body, and a
-72px footer, with edge shadows while the body hides content. The app's create/edit flows already
+72px footer, with edge shadows while the body hides content. Most of the app's create/edit flows
 share one drawer stack, `useFormDrawer` in `components/common/atoms/drawer`, built on core
-`SlideoutMenu`. A separate `ApplicationDrawer` component was considered and dropped: it would have
+`SlideoutMenu`; a few still compose their own `SlideoutMenu` header and footer. A separate `ApplicationDrawer` component was considered and dropped: it would have
 been a second drawer beside both of them.
 
 ## Decision
@@ -28,6 +28,12 @@ been a second drawer beside both of them.
   the guide's 560 / 980px, because the Data Quality form needs a ~772px column.
 
 ## Consequences
+Not yet covered, to move onto `useFormDrawer` or the `floating` variant in follow-ups:
+`TagFormDrawer`, `ClassificationFormDrawer`, `AddCustomProperty`, `LearningResourceForm`,
+`GlossaryTermRelationSettings`, `ProfilerSettingsModal` and `IntakeFormDesignerModal`. Until then
+they keep the default variant, and `AddCustomProperty` and `LearningResourceForm` still close on a
+backdrop click.
+
 Edge shadows follow `SlideoutMenu.Content`'s scroll. In Form Hint drawers the form column scrolls
 instead, so those drawers show the header and footer borders without the shadows.
 
