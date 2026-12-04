@@ -16,10 +16,9 @@ import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
 import type { AxiosError } from 'axios';
 import type { EntityTags } from 'Models';
-import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityTabs, EntityType, FqnPart } from '../../../enums/entity.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import type { Tag } from '../../../generated/entity/classification/tag';
@@ -30,8 +29,8 @@ import type { TagLabel } from '../../../generated/type/schema';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useFqn } from '../../../hooks/useFqn';
-import type { FeedCounts } from '../../../interface/feed.interface';
 import { restoreTopic } from '../../../rest/topicsAPI';
 import connectionsRouterClassBase from '../../../utils/ConnectionsRouterClassBase';
 import {
@@ -42,11 +41,6 @@ import {
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
@@ -157,9 +151,8 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
   const [isTabExpanded, setIsTabExpanded] = useState(false);
 
   const { entityFqn: decodedTopicFQN } = useFqn({ type: EntityType.TOPIC });
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.TOPIC, decodedTopicFQN);
 
   const {
     owners,
@@ -309,29 +302,6 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
     await onTopicUpdate(updatedTopicDetails, 'dataProducts');
   };
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () =>
-    getFeedCounts(EntityType.TOPIC, decodedTopicFQN, handleFeedCount);
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedTopicFQN) {
-      fetchEntityTaskCountsInto(decodedTopicFQN, setFeedCount);
-    }
-  }, [decodedTopicFQN]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedTopicFQN) {
-      fetchEntityActivityCountInto(
-        EntityType.TOPIC,
-        decodedTopicFQN,
-        setFeedCount
-      );
-    }
-  }, [decodedTopicFQN]);
-
   const afterDeleteAction = useCallback(
     (isSoftDelete?: boolean) =>
       !isSoftDelete &&
@@ -380,11 +350,6 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
       viewCustomPropertiesPermission: flags.canViewCustomFields,
     };
   }, [topicPermissions, deleted]);
-
-  useEffect(() => {
-    fetchTaskCounts();
-    fetchActivityCount();
-  }, [topicPermissions, decodedTopicFQN]);
 
   const tabs = useMemo(() => {
     const tabLabelMap = getTabLabelMapFromTabs(customizedPage?.tabs);

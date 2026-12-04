@@ -43,7 +43,6 @@ import { useEntityExportModalProvider } from '../../components/Entity/EntityExpo
 import { EntityName } from '../../components/Modals/EntityNameModal/EntityNameModal.interface';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { FQN_SEPARATOR_CHAR } from '../../constants/char.constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../constants/entity.constants';
 import { ClientErrors } from '../../enums/Axios.enum';
 import {
   EntityTabs,
@@ -60,6 +59,7 @@ import { TagLabel } from '../../generated/type/tagLabel';
 import LimitWrapper from '../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useCustomPages } from '../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../hooks/useEntityFeedCounts';
 import {
   permissionQueryKeys,
   PERMISSION_STALE_TIME,
@@ -68,7 +68,6 @@ import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntity
 import { useFqn } from '../../hooks/useFqn';
 import { useSub } from '../../hooks/usePubSub';
 import { QueryVote } from '../../interface/entity/vote.interface';
-import { FeedCounts } from '../../interface/feed.interface';
 import { getListTestCaseIncidentStatus } from '../../rest/incidentManagerAPI';
 import { getDataQualityLineage } from '../../rest/lineageAPI';
 import { getResourcePermission } from '../../rest/permissionAPI';
@@ -97,11 +96,6 @@ import { defaultFieldsWithColumns } from '../../utils/DatasetDetailsUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import { mergeEntityStateUpdate } from '../../utils/EntityUpdateUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
 import { PERMISSION_POLICY } from '../../utils/permissionPolicy';
@@ -176,9 +170,6 @@ const TableDetailsPageV1: React.FC = () => {
     } | null
   )?.breadcrumbData;
   const USERId = currentUser?.id ?? '';
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
 
   // Tagged with the table they were fetched for: the page is not remounted between tables,
   // so the header of the next table renders before its own counts arrive.
@@ -486,28 +477,10 @@ const TableDetailsPageV1: React.FC = () => {
     };
   }, [tableFqn]);
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () => {
-    getFeedCounts(EntityType.TABLE, tableFqn, handleFeedCount);
-  };
-
-  // P2-A: task counts drive the always-visible "Open Tasks" button in the page header chrome,
-  // so they must stay eager on mount. The heavier activity-events fetch (up to 100 events just
-  // to compute a count) only feeds the Activity Feed tab badge and is deferred below.
-  const fetchTaskCounts = useCallback(() => {
-    if (tableFqn) {
-      fetchEntityTaskCountsInto(tableFqn, setFeedCount);
-    }
-  }, [tableFqn]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (tableFqn) {
-      fetchEntityActivityCountInto(EntityType.TABLE, tableFqn, setFeedCount);
-    }
-  }, [tableFqn]);
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.TABLE, tableFqn, {
+      enabled: viewBasicPermission,
+    });
 
   const handleTabChange = (activeKey: string) => {
     if (activeKey !== activeTab) {
@@ -923,17 +896,6 @@ const TableDetailsPageV1: React.FC = () => {
     },
     [setTableDetails]
   );
-
-  useEffect(() => {
-    if (viewBasicPermission) {
-      // Don't manually clear the cache to {@code undefined} here — that would flash a Loader
-      // on every navigation between tables even when the destination is already cached.
-      // {@link useQuery}'s own refetch-on-key-change handles this: a stale entry serves
-      // immediately while a background refresh runs.
-      fetchTaskCounts();
-      fetchActivityCount();
-    }
-  }, [tableFqn, viewBasicPermission]);
 
   const loadedTableFqn = tableDetails?.fullyQualifiedName;
 
