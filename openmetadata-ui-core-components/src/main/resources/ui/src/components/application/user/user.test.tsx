@@ -15,36 +15,21 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { setOwnerRenderer } from '../owner/owner-renderer';
 import { UserAvatar } from './user-avatar';
 import { UserChip } from './user-chip';
-import {
-  DEACTIVATED_USER_COLOR,
-  getUserColorClasses,
-  getUserInitials,
-} from './user.utils';
+import { getAvatarColorClasses, getInitials } from '../../base/avatar/utils';
 
-describe('getUserInitials', () => {
+describe('getInitials', () => {
   it('takes the first letters of the first and last word', () => {
-    expect(getUserInitials('Pere Miquel Brull')).toBe('PB');
-    expect(getUserInitials('Karthick Sharan')).toBe('KS');
+    expect(getInitials('Pere Miquel Brull')).toBe('PB');
+    expect(getInitials('Karthick Sharan')).toBe('KS');
   });
 
   it('takes one letter from a one-word name, in capitals', () => {
-    expect(getUserInitials('Keya')).toBe('K');
-    expect(getUserInitials('admin')).toBe('A');
+    expect(getInitials('Keya')).toBe('K');
+    expect(getInitials('admin')).toBe('A');
   });
 
   it('returns nothing for a blank name', () => {
-    expect(getUserInitials('  ')).toBe('');
-  });
-});
-
-describe('getUserColorClasses', () => {
-  it('gives the same key the same 100/700 colour', () => {
-    const colour = getUserColorClasses('user-1');
-
-    expect(getUserColorClasses('user-1')).toBe(colour);
-    expect(colour).toMatch(
-      /tw:bg-utility-[a-z-]+-100 tw:text-utility-[a-z-]+-700/
-    );
+    expect(getInitials('  ')).toBe('');
   });
 });
 
@@ -79,6 +64,17 @@ describe('UserAvatar', () => {
     expect(avatar.querySelector('svg')).toBeInTheDocument();
   });
 
+  it('uses the core Avatar colour for the same name', () => {
+    render(<UserAvatar data-testid="avatar" name="Karthick Sharan" />);
+
+    const { container, text } = getAvatarColorClasses('Karthick Sharan');
+
+    expect(screen.getByTestId('avatar')).toHaveClass(
+      ...container.split(' '),
+      text
+    );
+  });
+
   it('keeps a deactivated account grey', () => {
     render(
       <UserAvatar
@@ -88,8 +84,9 @@ describe('UserAvatar', () => {
       />
     );
 
-    expect(screen.getByTestId('avatar').className).toContain(
-      DEACTIVATED_USER_COLOR
+    expect(screen.getByTestId('avatar')).toHaveClass(
+      'tw:bg-utility-gray-100',
+      'tw:text-utility-gray-600'
     );
   });
 });

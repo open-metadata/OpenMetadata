@@ -12,11 +12,11 @@
  */
 import { AiAgent } from '@/icons/AiAgent';
 import { cx } from '@/utils/cx';
-import {
-  DEACTIVATED_USER_COLOR,
-  getUserColorClasses,
-  getUserInitials,
-} from './user.utils';
+import { getAvatarColorClasses, getInitials } from '../../base/avatar/utils';
+
+// Deactivated accounts are always grey, so they never share a colour with an active user.
+const DEACTIVATED_USER_COLOR =
+  'tw:bg-utility-gray-100 tw:text-utility-gray-600 tw:dark:border tw:dark:border-secondary';
 
 export type UserVariant = 'person' | 'agent' | 'deactivated';
 export type UserAvatarSize = 20 | 24 | 32;
@@ -53,6 +53,9 @@ export const UserAvatar = ({
   'data-testid': dataTestId,
 }: UserAvatarProps) => {
   const { root, icon } = sizeStyles[size] ?? sizeStyles[20];
+  // The core Avatar palette, so a user has the same colour here as in every other avatar.
+  const { container, text } = getAvatarColorClasses(colorKey || name);
+  const colors = cx(container, text);
 
   return (
     <span
@@ -61,9 +64,7 @@ export const UserAvatar = ({
       className={cx(
         'tw:flex tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:leading-none tw:font-semibold',
         root,
-        variant === 'deactivated'
-          ? DEACTIVATED_USER_COLOR
-          : getUserColorClasses(colorKey || name),
+        variant === 'deactivated' ? DEACTIVATED_USER_COLOR : colors,
         className
       )}
       data-testid={dataTestId}
@@ -72,7 +73,7 @@ export const UserAvatar = ({
       {variant === 'agent' ? (
         <AiAgent aria-hidden size={icon} />
       ) : (
-        getUserInitials(name)
+        getInitials(name)
       )}
     </span>
   );
