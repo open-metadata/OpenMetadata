@@ -149,6 +149,16 @@ public class OpenSearchQueryBuilder implements OMQueryBuilder {
     return this;
   }
 
+  public OpenSearchQueryBuilder termQuery(String field, boolean value) {
+    this.query = Query.of(q -> q.term(t -> t.field(field).value(v -> v.booleanValue(value))));
+    return this;
+  }
+
+  public OpenSearchQueryBuilder prefixQuery(String field, String value) {
+    this.query = Query.of(q -> q.prefix(p -> p.field(field).value(value)));
+    return this;
+  }
+
   public OpenSearchQueryBuilder termsQuery(String field, List<String> values) {
     this.query =
         Query.of(
@@ -165,11 +175,6 @@ public class OpenSearchQueryBuilder implements OMQueryBuilder {
                                                         .FieldValue
                                                     ::of)
                                             .toList()))));
-    return this;
-  }
-
-  public OpenSearchQueryBuilder prefixQuery(String field, String prefix) {
-    this.query = Query.of(q -> q.prefix(p -> p.field(field).value(prefix)));
     return this;
   }
 
