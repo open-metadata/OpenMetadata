@@ -339,6 +339,20 @@ describe('Profile › Single Sign-On', suiteTimeout(180_000), () => {
     expect(writes.puts).toHaveLength(0);
   });
 
+  test('an existing configuration shows its client type but does not let it change', async () => {
+    serveSecurityConfig(EXISTING_OKTA_CONFIG);
+    await openSso();
+
+    await userEvent.click(page.getByTestId('sso-tab-configure'));
+    const publicClient = page.getByRole('radio', { name: /^public$/i });
+
+    await expect.element(publicClient).toBeChecked();
+    await expect.element(publicClient).toBeDisabled();
+    await expect
+      .element(page.getByRole('radio', { name: /^confidential$/i }))
+      .toBeDisabled();
+  });
+
   test('Test Login opens as a sub page and Back keeps the edited values', async () => {
     serveSecurityConfig(EXISTING_OKTA_CONFIG);
     // The provider is not a real IdP, so the test sign-in fails fast.
