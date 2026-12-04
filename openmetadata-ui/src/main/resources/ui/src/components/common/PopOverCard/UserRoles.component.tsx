@@ -15,7 +15,7 @@ import { User01 } from '@openmetadata/ui-core-components/icons';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getUserRoleRefs } from '../../../utils/UsersPureUtils';
+import { getUserRoleRefs } from '../../../utils/UserRoleUtils';
 import { UserRolesProps } from './UserPopOverCard.interface';
 
 export const UserRoles = React.memo(({ user }: UserRolesProps) => {

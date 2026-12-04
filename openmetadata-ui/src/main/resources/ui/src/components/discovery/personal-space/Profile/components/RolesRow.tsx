@@ -25,7 +25,7 @@ import { useProfileCopy } from '../../../../../hooks/discovery/personal-space/us
 import { searchRoles } from '../../../../../rest/rolesAPIV1';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
-import { getUserRoleRefs } from '../../../../../utils/UsersPureUtils';
+import { getUserRoleRefs } from '../../../../../utils/UserRoleUtils';
 import ChipBadgeList from './ChipBadgeList';
 import InlineEditCard from './InlineEditCard';
 

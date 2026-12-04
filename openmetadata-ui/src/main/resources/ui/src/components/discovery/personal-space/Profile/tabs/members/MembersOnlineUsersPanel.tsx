@@ -52,10 +52,8 @@ import {
   useCursorPageJump,
 } from '../../../../../../hooks/paging/useCursorPageJump';
 import { shouldShowPager } from '../../../../../../utils/PaginationUtils';
-import {
-  getUserIdentifier,
-  getUserRoleRefs,
-} from '../../../../../../utils/UsersPureUtils';
+import { getUserRoleRefs } from '../../../../../../utils/UserRoleUtils';
+import { getUserIdentifier } from '../../../../../../utils/UsersPureUtils';
 import { DEFAULT_TIME_WINDOW, TIME_WINDOW_OPTIONS } from './Members.constants';
 import type { MembersSubPanelProps } from './Members.types';
 import { formatOnlineStatus } from './Members.utils';

@@ -25,10 +25,8 @@ import { Team, TeamType } from '../../../../../../generated/entity/teams/team';
 import { User } from '../../../../../../generated/entity/teams/user';
 import { EntityReference } from '../../../../../../generated/entity/type';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
-import {
-  getUserIdentifier,
-  getUserRoleRefs,
-} from '../../../../../../utils/UsersPureUtils';
+import { getUserRoleRefs } from '../../../../../../utils/UserRoleUtils';
+import { getUserIdentifier } from '../../../../../../utils/UsersPureUtils';
 import RichTextEditorPreviewerV1 from '../../../../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import type { ColumnsType } from '../../../../../common/Table/Table.interface';
 import type { MembersView } from './Members.types';

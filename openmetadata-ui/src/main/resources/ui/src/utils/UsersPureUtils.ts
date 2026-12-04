@@ -14,13 +14,9 @@
 import type { AxiosError } from 'axios';
 import moment from 'moment';
 import { HTTP_STATUS_CODE } from '../constants/Auth.constants';
-import {
-  ERROR_MESSAGE,
-  NO_DATA_PLACEHOLDER,
-  TERM_ADMIN,
-} from '../constants/constants';
+import { ERROR_MESSAGE, NO_DATA_PLACEHOLDER } from '../constants/constants';
 import { MASKED_EMAIL } from '../constants/User.constants';
-import type { EntityReference, User } from '../generated/entity/teams/user';
+import type { User } from '../generated/entity/teams/user';
 import { getIsErrorMatch } from './APIUtils';
 import { t } from './i18next/LocalUtil';
 
@@ -118,22 +114,3 @@ export const getUserFirstName = (user: {
   name: string;
   displayName?: string;
 }): string => (user.displayName?.trim() || user.name).split(/\s+/)[0];
-
-// Admin is stored as `isAdmin`, not as a role entity, so it is surfaced as a
-// synthetic role (id TERM_ADMIN) — first, so a list cap never hides it.
-export const getUserRoleRefs = (
-  user: Pick<User, 'roles' | 'isAdmin'>,
-  adminLabel: string
-): EntityReference[] => [
-  ...(user.isAdmin
-    ? [
-        {
-          id: TERM_ADMIN,
-          type: 'role',
-          name: adminLabel,
-          displayName: adminLabel,
-        },
-      ]
-    : []),
-  ...(user.roles ?? []),
-];

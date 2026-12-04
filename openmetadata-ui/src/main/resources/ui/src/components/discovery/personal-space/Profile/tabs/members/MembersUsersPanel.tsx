@@ -77,10 +77,8 @@ import {
   useCursorPageJump,
 } from '../../../../../../hooks/paging/useCursorPageJump';
 import { shouldShowPager } from '../../../../../../utils/PaginationUtils';
-import {
-  getUserIdentifier,
-  getUserRoleRefs,
-} from '../../../../../../utils/UsersPureUtils';
+import { getUserRoleRefs } from '../../../../../../utils/UserRoleUtils';
+import { getUserIdentifier } from '../../../../../../utils/UsersPureUtils';
 import type { MembersUsersPanelProps } from './Members.types';
 import { EntityLinksCell, UserNameCell } from './MembersUserColumns';
 import { profileHash } from './profileHash.utils';

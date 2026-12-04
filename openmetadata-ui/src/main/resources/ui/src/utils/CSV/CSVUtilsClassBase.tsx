@@ -128,7 +128,7 @@ import {
   getEncodedFqn,
   removeOuterEscapes,
 } from '../StringUtils';
-import { getUserRoleRefs } from '../UsersPureUtils';
+import { getUserRoleRefs } from '../UserRoleUtils';
 import { isSystemClassificationTagFqn } from './CSV.utils';
 import {
   convertCustomPropertyStringToEntityExtension,

@@ -32,7 +32,8 @@ import { t } from './i18next/LocalUtil';
 import { LIST_CAP } from './PermissionsUtils';
 import { getRoleWithFqnPath, getTeamsWithFqnPath } from './RouterUtils';
 import { getSettingsLink } from './SettingsModalLinkUtils';
-import { getUserIdentifier, getUserRoleRefs } from './UsersPureUtils';
+import { getUserRoleRefs } from './UserRoleUtils';
+import { getUserIdentifier } from './UsersPureUtils';
 
 // The synthetic Admin role has no role page to link to.
 const renderRole = (role: EntityReference) =>
