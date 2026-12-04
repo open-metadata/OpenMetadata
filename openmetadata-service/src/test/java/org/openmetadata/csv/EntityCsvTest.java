@@ -2741,6 +2741,29 @@ public class EntityCsvTest {
   }
 
   @Test
+  void test_aFailureWithoutAMessageFailsItsRowAndNotTheImport() throws Exception {
+    assertEquals(
+        "java.lang.NullPointerException", EntityCsv.failureMessage(new NullPointerException()));
+    assertEquals("refused", EntityCsv.failureMessage(new IllegalStateException("refused")));
+
+    TestCsv testCsv = new TestCsv();
+    CSVRecord passed = singleRecord(testCsv, "passed", "value", "details");
+    CSVRecord failed = singleRecord(testCsv, "failed", "value", "details");
+    testCsv.pendingCsvResults.put(passed, ENTITY_UPDATED);
+    testCsv.pendingCsvResults.put(failed, null);
+
+    StringWriter writer = new StringWriter();
+    try (CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+      testCsv.flushPendingCsvResults(printer);
+    }
+
+    String output = writer.toString();
+    assertTrue(output.contains(EntityCsv.IMPORT_SUCCESS), output);
+    assertTrue(output.contains(EntityCsv.IMPORT_FAILED), output);
+    assertTrue(output.contains("Failed without a message"), output);
+  }
+
+  @Test
   void test_flushPendingCsvResultsWritesSuccessAndFailureRows() throws Exception {
     TestCsv testCsv = new TestCsv();
     CSVRecord successRecord = singleRecord(testCsv, "success", "value", "details");

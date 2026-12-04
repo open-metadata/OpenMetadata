@@ -421,7 +421,7 @@ public final class ServiceAssetsCsv extends EntityCsv<EntityInterface<?>> {
       }
     } catch (RuntimeException e) {
       // A refused or failed write fails that asset's rows; the rest of the import goes on.
-      failRows(asset.rows(), e.getMessage());
+      failRows(asset.rows(), failureMessage(e));
     }
   }
 

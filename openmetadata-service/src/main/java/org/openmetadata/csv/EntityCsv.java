@@ -1255,9 +1255,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       }
       LOG.debug("CSV row {} failed", rowIndex, e);
       recordIndex = Math.max(recordIndex, rowIndex + 1);
-      deferredFailure(
-          csvRecords.get(rowIndex),
-          failed(e.getMessage() == null ? e.toString() : e.getMessage(), CsvErrorType.UNKNOWN));
+      deferredFailure(csvRecords.get(rowIndex), failed(failureMessage(e), CsvErrorType.UNKNOWN));
     }
   }
 
@@ -1856,10 +1854,16 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     return "%s: change request %s".formatted(ENTITY_PENDING_APPROVAL, changeRequestId);
   }
 
+  /** A row failure's message; some exceptions (a bare NullPointerException) carry none. */
+  protected static String failureMessage(Throwable e) {
+    return e.getMessage() == null ? e.toString() : e.getMessage();
+  }
+
   protected void flushPendingCsvResults(CSVPrinter printer) throws IOException {
     for (Map.Entry<CSVRecord, String> entry : pendingCsvResults.entrySet()) {
       CSVRecord csvRecord = entry.getKey();
-      String result = entry.getValue();
+      // A failure recorded without a message still fails its row alone, never the import.
+      String result = Objects.requireNonNullElse(entry.getValue(), "Failed without a message");
 
       if (ENTITY_CREATED.equals(result)
           || ENTITY_UPDATED.equals(result)
@@ -1977,7 +1981,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
           } catch (Exception ex) {
             LOG.error("Failed to persist entity {}", op.entity.getFullyQualifiedName(), ex);
             // Update the CSV result to reflect the failure
-            pendingCsvResults.put(op.csvRecord, ex.getMessage());
+            pendingCsvResults.put(op.csvRecord, failureMessage(ex));
             // Count failures
             importResult.withNumberOfRowsFailed(importResult.getNumberOfRowsFailed() + 1);
           }
