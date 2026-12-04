@@ -155,7 +155,7 @@ public class PolicyEnforcementIT {
   /**
    * OrganizationPolicy lets every user view everything, so "ViewAll only for owners" is modelled
    * the way it takes effect on a seeded server: a ViewAll deny for everything the user does not
-   * own. As the Playwright spec did, the owner is set on every level, since owner inheritance
+   * own. The owner is set on every level the IT reads, table included, since owner inheritance
    * differs by entity type. The user reads the owned service, database, schema and table, finds
    * each one in its parent's children list as the page lists it, and is refused the other set.
    */
@@ -220,6 +220,8 @@ public class PolicyEnforcementIT {
   private static void assertViewOnlyThe(
       OpenMetadataClient asUser, ServiceHierarchy visible, ServiceHierarchy hidden) {
     assertDoesNotThrow(() -> asUser.databaseServices().get(visible.service().getId()));
+    assertDoesNotThrow(() -> asUser.databases().get(visible.database().getId()));
+    assertDoesNotThrow(() -> asUser.databaseSchemas().get(visible.schema().getId()));
     assertListsChildren(visible, asUser);
     assertThrows(
         ForbiddenException.class, () -> asUser.databaseServices().get(hidden.service().getId()));
