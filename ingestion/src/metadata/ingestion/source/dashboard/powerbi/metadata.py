@@ -1405,20 +1405,44 @@ class PowerbiSource(DashboardServiceSource):
             logger.debug(traceback.format_exc())
         return None
 
+    @staticmethod
+    def _get_native_query_database(
+        source_expression: str, resolve_parameter: Callable[[str], str | None]
+    ) -> str | None:
+        """Database the NativeQuery step selects (`{[Name=...]}[Data], "<sql>"`), where SQL naming no database runs"""
+        db_match = re.search(r'\{\[Name\s*=\s*(?:"([^"]+)"|(\w+))[^\]]*\]\}\s*\[Data\],\s*"', source_expression)
+        if not db_match:
+            return None
+        return db_match.group(1) or resolve_parameter(db_match.group(2))
+
+    @staticmethod
+    def _get_query_table_database(sql_database: str | None, connection_database: str | None) -> str | None:
+        """An unresolved parameter (PLACEHOLDER_DB) stays unknown; SQL naming no database runs in the step's one"""
+        if sql_database and sql_database.upper() == "PLACEHOLDER_DB":
+            return None
+        return sql_database or connection_database
+
     def _parse_snowflake_query_source(
-        self, source_expression: str, datamodel_entity: DashboardDataModel
-    ) -> Optional[List[dict]]:  # noqa: UP006, UP045
+        self, source_expression: str, resolve_parameter: Callable[[str], str | None]
+    ) -> list[dict] | None:
         """
         Parse snowflake query source
         source expressions like `Value.NativeQuery(Snowflake.Databases())`
         """
         try:
             logger.debug(f"parsing source expression through query parser: {source_expression[:100]}")
+            # Strip M comments outside M text literals, so a commented-out step is not taken for the live one
+            source_expression = re.sub(
+                M_TEXT_LITERAL_OR_COMMENT_PATTERN,
+                lambda match: match.group(1) or "",
+                source_expression,
+                flags=re.DOTALL,
+            )
 
             # Look for SQL query after [Data],
             # The pattern needs to handle the concatenated strings with & operators
             m = re.search(
-                r'\[Data\],\s*"(.+?)"(?:,\s*null|\s*\))',
+                r'\[Data\],\s*"(.+?)"\s*(?:,\s*null|\))',
                 source_expression,
                 re.IGNORECASE | re.DOTALL,
             )
@@ -1430,10 +1454,12 @@ class PowerbiSource(DashboardServiceSource):
             # Extract and clean the SQL query
             sql_query = m.group(1).replace('""', '"')
 
+            connection_database = self._get_native_query_database(source_expression, resolve_parameter)
+
             # Substitute PowerBI parameter concatenation (e.g. `" & P_DB & "`) with the parameter's value;
-            # an unresolved parameter becomes a wildcard, which the lineage lookup cannot match.
+            # an unresolved one becomes a placeholder that stays unresolved.
             def _substitute_parameter(param: re.Match) -> str:
-                value = self._get_dataset_parameter(param.group(1), datamodel_entity)
+                value = resolve_parameter(param.group(1))
                 return f"{value}{param.group(2)}" if value else "%."
 
             sql_query_cleaned = re.sub(r'"?\s*&\s*(\w+)\s*&\s*"?(\.?)', _substitute_parameter, sql_query)
@@ -1502,8 +1528,7 @@ class PowerbiSource(DashboardServiceSource):
                             parts = schema_str.split(".")
                             if len(parts) == 2:
                                 # Format: database.schema
-                                # Check for placeholder (case insensitive)
-                                database = parts[0] if parts[0].upper() != "PLACEHOLDER_DB" else None
+                                database = parts[0]
                                 schema = parts[1]
                             else:
                                 # Just use as is
@@ -1518,9 +1543,7 @@ class PowerbiSource(DashboardServiceSource):
                                     else str(source_table.schema.parent)
                                 )
 
-                    # Filter out placeholder values (case insensitive)
-                    if database and database.upper() == "PLACEHOLDER_DB":
-                        database = None
+                    database = self._get_query_table_database(database, connection_database)
 
                     table = source_table.raw_name
 
@@ -1597,9 +1620,11 @@ class PowerbiSource(DashboardServiceSource):
             if "Snowflake.Databases" not in source_expression:
                 # Not a snowflake valid expression
                 return None
-            if SNOWFLAKE_QUERY_EXPRESSION_KW in source_expression:
+            if SNOWFLAKE_QUERY_EXPRESSION_KW in re.sub(r"\s+", "", source_expression):
                 # snowflake query source identified
-                return self._parse_snowflake_query_source(source_expression, datamodel_entity)
+                return self._parse_snowflake_query_source(
+                    source_expression, lambda name: self._get_dataset_parameter(name, datamodel_entity)
+                )
             return self._parse_catalog_table_definition(source_expression, datamodel_entity)
         except Exception as exc:
             logger.debug(f"Error to parse snowflake table source: {exc}")
@@ -1954,12 +1979,16 @@ class PowerbiSource(DashboardServiceSource):
         if not mashup or not mashup.document:
             return results
 
-        document = mashup.document
+        # Drop M comments so a commented-out source step is never parsed as the live one
+        document = re.sub(
+            M_TEXT_LITERAL_OR_COMMENT_PATTERN, lambda match: match.group(1) or "", mashup.document, flags=re.DOTALL
+        )
         queries_metadata = mashup.queriesMetadata or {}
 
         # Split the document into individual shared expressions
         # Pattern: shared <name> = let ... in ... ;
         shared_blocks = re.split(r"(?:^|\r?\n)shared\s+", document)
+        parameters = self._get_dataflow_parameters(shared_blocks)
 
         for block in shared_blocks:
             if not block.strip():
@@ -1977,6 +2006,8 @@ class PowerbiSource(DashboardServiceSource):
                 continue
 
             table_info_list = self._parse_sql_source(block)
+            if not table_info_list and SNOWFLAKE_QUERY_EXPRESSION_KW in re.sub(r"\s+", "", block):
+                table_info_list = self._parse_snowflake_query_source(block, parameters.get)
             if table_info_list:
                 sql_query = None
                 for table_info in table_info_list:
@@ -1991,7 +2022,17 @@ class PowerbiSource(DashboardServiceSource):
                 )
         return results
 
-    def _parse_sql_source(self, m_expression: str) -> Optional[List[dict]]:  # noqa: UP006, UP045
+    @staticmethod
+    def _get_dataflow_parameters(shared_blocks: list[str]) -> dict[str, str]:
+        """Text parameters of a dataflow (`<name> = "VALUE" meta [IsParameterQuery=true, ...]`) by name"""
+        parameters = {}
+        for block in shared_blocks:
+            param_match = re.match(r'(?:#"([^"]+)"|(\S+))\s*=\s*"([^"]*)"\s+meta\b', block)
+            if param_match:
+                parameters[param_match.group(1) or param_match.group(2)] = param_match.group(3)
+        return parameters
+
+    def _parse_sql_source(self, m_expression: str) -> list[dict] | None:
         """
         Parse a Power Query M expression block from a dataflow document to extract
         database table references. Handles:
