@@ -72,7 +72,10 @@ const rejectedRequest: ChangeRequest = {
 
 const renderPanel = () =>
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }>
       <MemoryRouter>
         <DataProductMembershipRequests
           productId="product-a"
@@ -290,6 +293,62 @@ describe('DataProductMembershipRequests', () => {
       });
     }
   );
+
+  it('refreshes from page one when the server rejects an old cursor', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    let cursor = 'stale-cursor';
+    mockRequests.mockImplementation(async (_id, { after }) => {
+      if (after === 'stale-cursor') {
+        cursor = 'fresh-cursor';
+
+        throw Object.assign(new Error('Invalid membership request cursor'), {
+          isAxiosError: true,
+          response: { status: 400 },
+        });
+      }
+
+      return {
+        data: after ? [rejectedRequest] : [pendingRequest],
+        after: after ? null : cursor,
+      };
+    });
+    renderPanel();
+    const drawer = await openDrawer(user);
+
+    expect(await within(drawer).findByRole('listitem')).toBeVisible();
+
+    await user.click(
+      within(drawer).getByRole('button', { name: /^(label\.)?next$/i })
+    );
+
+    expect(await within(drawer).findByRole('alert')).toBeVisible();
+
+    await user.click(
+      within(drawer).getByRole('button', { name: /^(label\.)?refresh$/i })
+    );
+    await waitFor(() =>
+      expect(mockRequests).toHaveBeenLastCalledWith('product-a', {
+        statusGroup: 'open',
+        limit: 10,
+        after: undefined,
+      })
+    );
+
+    expect(within(drawer).queryByRole('alert')).not.toBeInTheDocument();
+
+    await user.click(
+      within(drawer).getByRole('button', { name: /^(label\.)?next$/i })
+    );
+
+    expect(
+      await within(drawer).findByText('Not for this product')
+    ).toBeVisible();
+    expect(mockRequests).toHaveBeenLastCalledWith('product-a', {
+      statusGroup: 'open',
+      limit: 10,
+      after: 'fresh-cursor',
+    });
+  });
 
   it('keeps history accessible with no pending requests and fetches each history page on demand', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });

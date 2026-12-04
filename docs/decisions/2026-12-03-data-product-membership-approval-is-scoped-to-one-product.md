@@ -28,6 +28,10 @@ proposal could therefore join the first approval, or replace its approval task.
   disclose that request's identifier. A private shared Fernet key lets replicas read the same tokens;
   without one, paging tokens are local to the serving process. The drawer shows an exact Pending
   count only when the first response has no continuation.
+- The drawer uses the standard Button components rather than the shared NextPrevious control,
+  which displays “Page X of Y” even when a cursor response carries no total. The drawer displays
+  the page number alone and keeps forward navigation on empty pages with a continuation.
+  Refresh discards a rejected cursor and reloads the first page of the selected tab.
 
 ## Opt-in owner review
 
@@ -40,7 +44,8 @@ have an override for these requests; an administrator who qualifies as an asset 
 an owner. When effective ownership or an owning team's membership changes, the recovery job updates
 the existing pending task's assignees to the current eligible owners in bounded batches. This
 preserves the request, task, and active revision. If none qualify, the task remains open and
-unassigned; no approval occurs. A decision still checks live ownership before applying anything. Without an eligible owner the proposal fails rather than publishing. Asset creation
+unassigned; no approval occurs. A decision still checks live ownership before applying anything.
+Without an eligible owner the proposal fails rather than publishing. Asset creation
 and membership are separate writes in this mode. The switch does not review removals, apply
 pending requests, or deploy, modify, or suspend user-configured workflows. If a custom workflow
 and this rule both match an addition, the write fails rather than silently dropping either review.

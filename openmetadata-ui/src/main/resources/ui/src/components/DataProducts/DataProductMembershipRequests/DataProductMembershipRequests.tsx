@@ -19,7 +19,8 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { ChevronRight } from '@openmetadata/ui-core-components/icons';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
@@ -282,13 +283,19 @@ const RequestsFeedback = ({
   );
 };
 
+const getMembershipPageKey = (
+  productId: string,
+  statusGroup: 'open' | 'history',
+  after?: string
+) => [...membershipRequestsQueryKey(productId), statusGroup, after] as const;
+
 const useMembershipPage = (
   productId: string,
   statusGroup: 'open' | 'history',
   after?: string
 ) =>
   useQuery({
-    queryKey: [...membershipRequestsQueryKey(productId), statusGroup, after],
+    queryKey: getMembershipPageKey(productId, statusGroup, after),
     queryFn: () =>
       getDataProductMembershipRequests(productId, {
         statusGroup,
@@ -310,11 +317,28 @@ const MembershipRequestsPage = ({
   statusGroup: 'open' | 'history';
 }) => {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
   const after = cursors[cursors.length - 1];
   const page = useMembershipPage(productId, statusGroup, after);
   const nextCursor = page.data?.after ?? undefined;
   const rows = page.data?.data ?? [];
+  const refreshPage = () => {
+    // The server rejects stale or invalid continuation tokens with 400.
+    if (
+      after &&
+      isAxiosError(page.error) &&
+      page.error.response?.status === 400
+    ) {
+      setCursors([undefined]);
+      void queryClient.invalidateQueries({
+        queryKey: getMembershipPageKey(productId, statusGroup),
+        exact: true,
+      });
+    } else {
+      void page.refetch();
+    }
+  };
   const emptyLabel = getEmptyPageLabel(
     statusGroup === 'open',
     after,
@@ -331,7 +355,7 @@ const MembershipRequestsPage = ({
       <RequestsFeedback
         isError={page.isError}
         isLoading={page.isPending}
-        onRetry={() => void page.refetch()}
+        onRetry={refreshPage}
       />
       {page.isSuccess && rows.length === 0 && (
         <Typography size="text-sm">{t(emptyLabel)}</Typography>
