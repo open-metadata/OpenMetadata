@@ -1291,7 +1291,38 @@
           <additionalClasspathElements>
             <additionalClasspathElement>${project.basedir}/src/test/schema-probe</additionalClasspathElement>
           </additionalClasspathElements>
+          <systemPropertyVariables>
+            <tla2tools.jar>${project.build.directory}/tla/tla2tools.jar</tla2tools.jar>
+          </systemPropertyVariables>
         </configuration>
+      </plugin>
+      <!--
+        TlaSpecificationsTest runs the TLC model checker over specs/tla/. TLC releases are not
+        published to Maven Central (only a third-party repackage is), so the official pinned jar is
+        fetched here, checked against its SHA-256 and cached in the local Maven repository.
+      -->
+      <plugin>
+        <groupId>com.googlecode.maven-download-plugin</groupId>
+        <artifactId>download-maven-plugin</artifactId>
+        <version>1.13.0</version>
+        <executions>
+          <execution>
+            <id>tla2tools</id>
+            <phase>generate-test-resources</phase>
+            <goals>
+              <goal>wget</goal>
+            </goals>
+            <configuration>
+              <skip>${skipTests}</skip>
+              <uri>https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar</uri>
+              <sha256>936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88</sha256>
+              <outputDirectory>${project.build.directory}/tla</outputDirectory>
+              <outputFileName>tla2tools.jar</outputFileName>
+              <readTimeOut>120000</readTimeOut>
+              <retries>3</retries>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>

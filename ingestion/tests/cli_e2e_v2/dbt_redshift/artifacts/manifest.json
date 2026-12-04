@@ -1,0 +1,1492 @@
+{
+ "metadata": {
+  "dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v12.json",
+  "dbt_version": "1.12.8",
+  "generated_at": "__E2E_GENERATED_AT__",
+  "invocation_id": "00000000-0000-0000-0000-000000000000",
+  "project_name": "e2e_shop",
+  "project_id": "385c6993a423feb1ca8af98767327bd7",
+  "send_anonymous_usage_stats": false,
+  "adapter_type": "redshift",
+  "quoting": {
+   "database": true,
+   "schema": true,
+   "identifier": true,
+   "column": null
+  },
+  "run_started_at": "__E2E_GENERATED_AT__"
+ },
+ "nodes": {
+  "model.e2e_shop.stg_customers": {
+   "database": "__E2E_DATABASE__",
+   "schema": "__E2E_SCHEMA__",
+   "name": "stg_customers",
+   "resource_type": "model",
+   "package_name": "e2e_shop",
+   "path": "staging/stg_customers.sql",
+   "original_file_path": "models/staging/stg_customers.sql",
+   "unique_id": "model.e2e_shop.stg_customers",
+   "fqn": [
+    "e2e_shop",
+    "staging",
+    "stg_customers"
+   ],
+   "alias": "stg_customers",
+   "checksum": {
+    "name": "sha256",
+    "checksum": "0da573553cf1886dc46e246a67d18c471ab031b27df01cc52106cace5678e3d7"
+   },
+   "config": {
+    "enabled": true,
+    "alias": null,
+    "schema": null,
+    "database": null,
+    "tags": [],
+    "meta": {},
+    "group": null,
+    "static_analysis": null,
+    "materialized": "view",
+    "incremental_strategy": null,
+    "batch_size": null,
+    "lookback": 1,
+    "begin": null,
+    "persist_docs": {},
+    "post-hook": [],
+    "pre-hook": [],
+    "quoting": {},
+    "column_types": {},
+    "full_refresh": null,
+    "unique_key": null,
+    "on_schema_change": "ignore",
+    "on_configuration_change": "apply",
+    "grants": {},
+    "packages": [],
+    "docs": {
+     "show": true,
+     "node_color": null
+    },
+    "contract": {
+     "enforced": false,
+     "alias_types": true
+    },
+    "event_time": null,
+    "concurrent_batches": null,
+    "access": "protected",
+    "freshness": null,
+    "on_error": null,
+    "latest_version_pointer": {
+     "enabled": null,
+     "alias": null
+    }
+   },
+   "tags": [],
+   "description": "Customers renamed to the shop's vocabulary.",
+   "columns": {
+    "customer_id": {
+     "name": "customer_id",
+     "description": "Customer key.",
+     "meta": {},
+     "data_type": null,
+     "constraints": [],
+     "quote": null,
+     "config": {
+      "meta": {},
+      "tags": []
+     },
+     "tags": [],
+     "granularity": null,
+     "dimension": null,
+     "entity": null,
+     "doc_blocks": []
+    }
+   },
+   "meta": {},
+   "group": null,
+   "docs": {
+    "show": true,
+    "node_color": null
+   },
+   "patch_path": "e2e_shop://models/staging/schema.yml",
+   "build_path": null,
+   "unrendered_config": {
+    "materialized": "view"
+   },
+   "created_at": 1796219365.995434,
+   "relation_name": "\"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"stg_customers\"",
+   "raw_code": "select\n    id as customer_id,\n    first_name,\n    last_name\nfrom {{ source('raw', 'raw_customers') }}",
+   "doc_blocks": [],
+   "language": "sql",
+   "refs": [],
+   "sources": [
+    [
+     "raw",
+     "raw_customers"
+    ]
+   ],
+   "metrics": [],
+   "functions": [],
+   "depends_on": {
+    "macros": [],
+    "nodes": [
+     "source.e2e_shop.raw.raw_customers"
+    ]
+   },
+   "compiled_path": "target/compiled/e2e_shop/models/staging/stg_customers.sql",
+   "compiled": true,
+   "compiled_code": "select\n    id as customer_id,\n    first_name,\n    last_name\nfrom \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"raw_customers\"",
+   "extra_ctes_injected": true,
+   "extra_ctes": [],
+   "contract": {
+    "enforced": false,
+    "alias_types": true,
+    "checksum": null
+   },
+   "access": "protected",
+   "constraints": [],
+   "version": null,
+   "latest_version": null,
+   "deprecation_date": null,
+   "primary_key": [],
+   "time_spine": null
+  },
+  "model.e2e_shop.stg_orders": {
+   "database": "__E2E_DATABASE__",
+   "schema": "__E2E_SCHEMA__",
+   "name": "stg_orders",
+   "resource_type": "model",
+   "package_name": "e2e_shop",
+   "path": "staging/stg_orders.sql",
+   "original_file_path": "models/staging/stg_orders.sql",
+   "unique_id": "model.e2e_shop.stg_orders",
+   "fqn": [
+    "e2e_shop",
+    "staging",
+    "stg_orders"
+   ],
+   "alias": "stg_orders",
+   "checksum": {
+    "name": "sha256",
+    "checksum": "f0f39c20fd85f8769ee3aaf7fadc1e495fdea8b793398707238f5b03d28e350c"
+   },
+   "config": {
+    "enabled": true,
+    "alias": null,
+    "schema": null,
+    "database": null,
+    "tags": [],
+    "meta": {},
+    "group": null,
+    "static_analysis": null,
+    "materialized": "view",
+    "incremental_strategy": null,
+    "batch_size": null,
+    "lookback": 1,
+    "begin": null,
+    "persist_docs": {},
+    "post-hook": [],
+    "pre-hook": [],
+    "quoting": {},
+    "column_types": {},
+    "full_refresh": null,
+    "unique_key": null,
+    "on_schema_change": "ignore",
+    "on_configuration_change": "apply",
+    "grants": {},
+    "packages": [],
+    "docs": {
+     "show": true,
+     "node_color": null
+    },
+    "contract": {
+     "enforced": false,
+     "alias_types": true
+    },
+    "event_time": null,
+    "concurrent_batches": null,
+    "access": "protected",
+    "freshness": null,
+    "on_error": null,
+    "latest_version_pointer": {
+     "enabled": null,
+     "alias": null
+    }
+   },
+   "tags": [],
+   "description": "Orders renamed to the shop's vocabulary.",
+   "columns": {},
+   "meta": {},
+   "group": null,
+   "docs": {
+    "show": true,
+    "node_color": null
+   },
+   "patch_path": "e2e_shop://models/staging/schema.yml",
+   "build_path": null,
+   "unrendered_config": {
+    "materialized": "view"
+   },
+   "created_at": 1796219365.9959,
+   "relation_name": "\"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"stg_orders\"",
+   "raw_code": "select\n    id as order_id,\n    user_id as customer_id,\n    order_date,\n    status,\n    amount\nfrom {{ source('raw', 'raw_orders') }}",
+   "doc_blocks": [],
+   "language": "sql",
+   "refs": [],
+   "sources": [
+    [
+     "raw",
+     "raw_orders"
+    ]
+   ],
+   "metrics": [],
+   "functions": [],
+   "depends_on": {
+    "macros": [],
+    "nodes": [
+     "source.e2e_shop.raw.raw_orders"
+    ]
+   },
+   "compiled_path": "target/compiled/e2e_shop/models/staging/stg_orders.sql",
+   "compiled": true,
+   "compiled_code": "select\n    id as order_id,\n    user_id as customer_id,\n    order_date,\n    status,\n    amount\nfrom \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"raw_orders\"",
+   "extra_ctes_injected": true,
+   "extra_ctes": [],
+   "contract": {
+    "enforced": false,
+    "alias_types": true,
+    "checksum": null
+   },
+   "access": "protected",
+   "constraints": [],
+   "version": null,
+   "latest_version": null,
+   "deprecation_date": null,
+   "primary_key": [],
+   "time_spine": null
+  },
+  "model.e2e_shop.customers": {
+   "database": "__E2E_DATABASE__",
+   "schema": "__E2E_SCHEMA__",
+   "name": "customers",
+   "resource_type": "model",
+   "package_name": "e2e_shop",
+   "path": "marts/customers.sql",
+   "original_file_path": "models/marts/customers.sql",
+   "unique_id": "model.e2e_shop.customers",
+   "fqn": [
+    "e2e_shop",
+    "marts",
+    "customers"
+   ],
+   "alias": "customers",
+   "checksum": {
+    "name": "sha256",
+    "checksum": "95d8ae6636ff6a15c994ac5b27f79138d582c68c44aa125f6ced819d4c6ae4c3"
+   },
+   "config": {
+    "enabled": true,
+    "alias": null,
+    "schema": null,
+    "database": null,
+    "tags": [
+     "e2e_mart"
+    ],
+    "meta": {
+     "openmetadata": {
+      "owner": "__E2E_MODEL_OWNER__"
+     }
+    },
+    "group": null,
+    "static_analysis": null,
+    "materialized": "table",
+    "incremental_strategy": null,
+    "batch_size": null,
+    "lookback": 1,
+    "begin": null,
+    "persist_docs": {},
+    "post-hook": [],
+    "pre-hook": [],
+    "quoting": {},
+    "column_types": {},
+    "full_refresh": null,
+    "unique_key": null,
+    "on_schema_change": "ignore",
+    "on_configuration_change": "apply",
+    "grants": {},
+    "packages": [],
+    "docs": {
+     "show": true,
+     "node_color": null
+    },
+    "contract": {
+     "enforced": false,
+     "alias_types": true
+    },
+    "event_time": null,
+    "concurrent_batches": null,
+    "access": "protected",
+    "freshness": null,
+    "on_error": null,
+    "latest_version_pointer": {
+     "enabled": null,
+     "alias": null
+    }
+   },
+   "tags": [
+    "e2e_mart"
+   ],
+   "description": "One row per customer with their order totals.",
+   "columns": {
+    "customer_id": {
+     "name": "customer_id",
+     "description": "Customer key.",
+     "meta": {},
+     "data_type": null,
+     "constraints": [],
+     "quote": null,
+     "config": {
+      "meta": {},
+      "tags": [
+       "e2e_key"
+      ]
+     },
+     "tags": [
+      "e2e_key"
+     ],
+     "granularity": null,
+     "dimension": null,
+     "entity": null,
+     "doc_blocks": []
+    },
+    "lifetime_value": {
+     "name": "lifetime_value",
+     "description": "Total amount of every order the customer placed.",
+     "meta": {},
+     "data_type": null,
+     "constraints": [],
+     "quote": null,
+     "config": {
+      "meta": {},
+      "tags": []
+     },
+     "tags": [],
+     "granularity": null,
+     "dimension": null,
+     "entity": null,
+     "doc_blocks": []
+    }
+   },
+   "meta": {
+    "openmetadata": {
+     "owner": "__E2E_MODEL_OWNER__"
+    }
+   },
+   "group": null,
+   "docs": {
+    "show": true,
+    "node_color": null
+   },
+   "patch_path": "e2e_shop://models/marts/schema.yml",
+   "build_path": null,
+   "unrendered_config": {
+    "materialized": "table",
+    "tags": [
+     "e2e_mart",
+     "e2e_mart"
+    ],
+    "meta": {
+     "openmetadata": {
+      "owner": "__E2E_MODEL_OWNER__"
+     }
+    }
+   },
+   "created_at": 1796219366.0346189,
+   "relation_name": "\"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"customers\"",
+   "raw_code": "with customers as (\n    select * from {{ ref('stg_customers') }}\n),\n\ncustomer_orders as (\n    select\n        customer_id,\n        count(order_id) as number_of_orders,\n        sum(amount) as lifetime_value\n    from {{ ref('stg_orders') }}\n    group by customer_id\n)\n\nselect\n    customers.customer_id,\n    customers.first_name,\n    customers.last_name,\n    coalesce(customer_orders.number_of_orders, 0) as number_of_orders,\n    coalesce(customer_orders.lifetime_value, 0) as lifetime_value\nfrom customers\nleft join customer_orders on customers.customer_id = customer_orders.customer_id",
+   "doc_blocks": [],
+   "language": "sql",
+   "refs": [
+    {
+     "name": "stg_customers",
+     "package": null,
+     "version": null
+    },
+    {
+     "name": "stg_orders",
+     "package": null,
+     "version": null
+    }
+   ],
+   "sources": [],
+   "metrics": [],
+   "functions": [],
+   "depends_on": {
+    "macros": [],
+    "nodes": [
+     "model.e2e_shop.stg_customers",
+     "model.e2e_shop.stg_orders"
+    ]
+   },
+   "compiled_path": "target/compiled/e2e_shop/models/marts/customers.sql",
+   "compiled": true,
+   "compiled_code": "with customers as (\n    select * from \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"stg_customers\"\n),\n\ncustomer_orders as (\n    select\n        customer_id,\n        count(order_id) as number_of_orders,\n        sum(amount) as lifetime_value\n    from \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"stg_orders\"\n    group by customer_id\n)\n\nselect\n    customers.customer_id,\n    customers.first_name,\n    customers.last_name,\n    coalesce(customer_orders.number_of_orders, 0) as number_of_orders,\n    coalesce(customer_orders.lifetime_value, 0) as lifetime_value\nfrom customers\nleft join customer_orders on customers.customer_id = customer_orders.customer_id",
+   "extra_ctes_injected": true,
+   "extra_ctes": [],
+   "contract": {
+    "enforced": false,
+    "alias_types": true,
+    "checksum": null
+   },
+   "access": "protected",
+   "constraints": [],
+   "version": null,
+   "latest_version": null,
+   "deprecation_date": null,
+   "primary_key": [
+    "customer_id"
+   ],
+   "time_spine": null
+  },
+  "model.e2e_shop.orders": {
+   "database": "__E2E_DATABASE__",
+   "schema": "__E2E_SCHEMA__",
+   "name": "orders",
+   "resource_type": "model",
+   "package_name": "e2e_shop",
+   "path": "marts/orders.sql",
+   "original_file_path": "models/marts/orders.sql",
+   "unique_id": "model.e2e_shop.orders",
+   "fqn": [
+    "e2e_shop",
+    "marts",
+    "orders"
+   ],
+   "alias": "orders",
+   "checksum": {
+    "name": "sha256",
+    "checksum": "89eb0d40bdd42fe406269a0cc98cd976c53a207ed293c64230657350ed016d23"
+   },
+   "config": {
+    "enabled": true,
+    "alias": null,
+    "schema": null,
+    "database": null,
+    "tags": [
+     "e2e_mart"
+    ],
+    "meta": {
+     "openmetadata": {
+      "owner": "__E2E_MODEL_OWNER__"
+     }
+    },
+    "group": null,
+    "static_analysis": null,
+    "materialized": "table",
+    "incremental_strategy": null,
+    "batch_size": null,
+    "lookback": 1,
+    "begin": null,
+    "persist_docs": {},
+    "post-hook": [],
+    "pre-hook": [],
+    "quoting": {},
+    "column_types": {},
+    "full_refresh": null,
+    "unique_key": null,
+    "on_schema_change": "ignore",
+    "on_configuration_change": "apply",
+    "grants": {},
+    "packages": [],
+    "docs": {
+     "show": true,
+     "node_color": null
+    },
+    "contract": {
+     "enforced": false,
+     "alias_types": true
+    },
+    "event_time": null,
+    "concurrent_batches": null,
+    "access": "protected",
+    "freshness": null,
+    "on_error": null,
+    "latest_version_pointer": {
+     "enabled": null,
+     "alias": null
+    }
+   },
+   "tags": [
+    "e2e_mart"
+   ],
+   "description": "One row per order.",
+   "columns": {
+    "order_id": {
+     "name": "order_id",
+     "description": "Order key.",
+     "meta": {},
+     "data_type": null,
+     "constraints": [],
+     "quote": null,
+     "config": {
+      "meta": {},
+      "tags": []
+     },
+     "tags": [],
+     "granularity": null,
+     "dimension": null,
+     "entity": null,
+     "doc_blocks": []
+    },
+    "customer_id": {
+     "name": "customer_id",
+     "description": "",
+     "meta": {},
+     "data_type": null,
+     "constraints": [],
+     "quote": null,
+     "config": {
+      "meta": {},
+      "tags": []
+     },
+     "tags": [],
+     "granularity": null,
+     "dimension": null,
+     "entity": null,
+     "doc_blocks": []
+    },
+    "status": {
+     "name": "status",
+     "description": "Order status.",
+     "meta": {},
+     "data_type": null,
+     "constraints": [],
+     "quote": null,
+     "config": {
+      "meta": {},
+      "tags": []
+     },
+     "tags": [],
+     "granularity": null,
+     "dimension": null,
+     "entity": null,
+     "doc_blocks": []
+    }
+   },
+   "meta": {
+    "openmetadata": {
+     "owner": "__E2E_MODEL_OWNER__"
+    }
+   },
+   "group": null,
+   "docs": {
+    "show": true,
+    "node_color": null
+   },
+   "patch_path": "e2e_shop://models/marts/schema.yml",
+   "build_path": null,
+   "unrendered_config": {
+    "materialized": "table",
+    "tags": [
+     "e2e_mart",
+     "e2e_mart"
+    ],
+    "meta": {
+     "openmetadata": {
+      "owner": "__E2E_MODEL_OWNER__"
+     }
+    }
+   },
+   "created_at": 1796219366.035785,
+   "relation_name": "\"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"orders\"",
+   "raw_code": "select\n    order_id,\n    customer_id,\n    order_date,\n    status,\n    amount\nfrom {{ ref('stg_orders') }}",
+   "doc_blocks": [],
+   "language": "sql",
+   "refs": [
+    {
+     "name": "stg_orders",
+     "package": null,
+     "version": null
+    }
+   ],
+   "sources": [],
+   "metrics": [],
+   "functions": [],
+   "depends_on": {
+    "macros": [],
+    "nodes": [
+     "model.e2e_shop.stg_orders"
+    ]
+   },
+   "compiled_path": "target/compiled/e2e_shop/models/marts/orders.sql",
+   "compiled": true,
+   "compiled_code": "select\n    order_id,\n    customer_id,\n    order_date,\n    status,\n    amount\nfrom \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"stg_orders\"",
+   "extra_ctes_injected": true,
+   "extra_ctes": [],
+   "contract": {
+    "enforced": false,
+    "alias_types": true,
+    "checksum": null
+   },
+   "access": "protected",
+   "constraints": [],
+   "version": null,
+   "latest_version": null,
+   "deprecation_date": null,
+   "primary_key": [
+    "order_id"
+   ],
+   "time_spine": null
+  },
+  "test.e2e_shop.unique_customers_customer_id.c5af1ff4b1": {
+   "database": "__E2E_DATABASE__",
+   "schema": "__E2E_SCHEMA___dbt_test__audit",
+   "name": "unique_customers_customer_id",
+   "resource_type": "test",
+   "package_name": "e2e_shop",
+   "path": "unique_customers_customer_id.sql",
+   "original_file_path": "models/marts/schema.yml",
+   "unique_id": "test.e2e_shop.unique_customers_customer_id.c5af1ff4b1",
+   "fqn": [
+    "e2e_shop",
+    "marts",
+    "unique_customers_customer_id"
+   ],
+   "alias": "unique_customers_customer_id",
+   "checksum": {
+    "name": "none",
+    "checksum": ""
+   },
+   "config": {
+    "enabled": true,
+    "alias": null,
+    "schema": "dbt_test__audit",
+    "database": null,
+    "tags": [],
+    "meta": {},
+    "group": null,
+    "static_analysis": null,
+    "materialized": "test",
+    "severity": "ERROR",
+    "store_failures": null,
+    "store_failures_as": null,
+    "sql_header": null,
+    "where": null,
+    "limit": null,
+    "fail_calc": "count(*)",
+    "warn_if": "!= 0",
+    "error_if": "!= 0"
+   },
+   "tags": [
+    "e2e_key"
+   ],
+   "description": "",
+   "columns": {},
+   "meta": {},
+   "group": null,
+   "docs": {
+    "show": true,
+    "node_color": null
+   },
+   "patch_path": null,
+   "build_path": null,
+   "unrendered_config": {},
+   "created_at": 1796219366.115592,
+   "relation_name": null,
+   "raw_code": "{{ test_unique(**_dbt_generic_test_kwargs) }}",
+   "doc_blocks": [],
+   "language": "sql",
+   "refs": [
+    {
+     "name": "customers",
+     "package": null,
+     "version": null
+    }
+   ],
+   "sources": [],
+   "metrics": [],
+   "functions": [],
+   "depends_on": {
+    "macros": [
+     "macro.dbt.test_unique",
+     "macro.dbt.get_where_subquery"
+    ],
+    "nodes": [
+     "model.e2e_shop.customers"
+    ]
+   },
+   "compiled_path": "target/compiled/e2e_shop/models/marts/schema.yml/unique_customers_customer_id.sql",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\nselect\n    customer_id as unique_field,\n    count(*) as n_records\n\nfrom \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"customers\"\nwhere customer_id is not null\ngroup by customer_id\nhaving count(*) > 1\n\n\n",
+   "extra_ctes_injected": true,
+   "extra_ctes": [],
+   "contract": {
+    "enforced": false,
+    "alias_types": true,
+    "checksum": null
+   },
+   "column_name": "customer_id",
+   "file_key_name": "models.customers",
+   "attached_node": "model.e2e_shop.customers",
+   "test_metadata": {
+    "name": "unique",
+    "kwargs": {
+     "column_name": "customer_id",
+     "model": "{{ get_where_subquery(ref('customers')) }}"
+    },
+    "namespace": null
+   }
+  },
+  "test.e2e_shop.not_null_customers_customer_id.5c9bf9911d": {
+   "database": "__E2E_DATABASE__",
+   "schema": "__E2E_SCHEMA___dbt_test__audit",
+   "name": "not_null_customers_customer_id",
+   "resource_type": "test",
+   "package_name": "e2e_shop",
+   "path": "not_null_customers_customer_id.sql",
+   "original_file_path": "models/marts/schema.yml",
+   "unique_id": "test.e2e_shop.not_null_customers_customer_id.5c9bf9911d",
+   "fqn": [
+    "e2e_shop",
+    "marts",
+    "not_null_customers_customer_id"
+   ],
+   "alias": "not_null_customers_customer_id",
+   "checksum": {
+    "name": "none",
+    "checksum": ""
+   },
+   "config": {
+    "enabled": true,
+    "alias": null,
+    "schema": "dbt_test__audit",
+    "database": null,
+    "tags": [],
+    "meta": {},
+    "group": null,
+    "static_analysis": null,
+    "materialized": "test",
+    "severity": "ERROR",
+    "store_failures": null,
+    "store_failures_as": null,
+    "sql_header": null,
+    "where": null,
+    "limit": null,
+    "fail_calc": "count(*)",
+    "warn_if": "!= 0",
+    "error_if": "!= 0"
+   },
+   "tags": [
+    "e2e_key"
+   ],
+   "description": "",
+   "columns": {},
+   "meta": {},
+   "group": null,
+   "docs": {
+    "show": true,
+    "node_color": null
+   },
+   "patch_path": null,
+   "build_path": null,
+   "unrendered_config": {},
+   "created_at": 1796219366.116898,
+   "relation_name": null,
+   "raw_code": "{{ test_not_null(**_dbt_generic_test_kwargs) }}",
+   "doc_blocks": [],
+   "language": "sql",
+   "refs": [
+    {
+     "name": "customers",
+     "package": null,
+     "version": null
+    }
+   ],
+   "sources": [],
+   "metrics": [],
+   "functions": [],
+   "depends_on": {
+    "macros": [
+     "macro.dbt.test_not_null",
+     "macro.dbt.get_where_subquery"
+    ],
+    "nodes": [
+     "model.e2e_shop.customers"
+    ]
+   },
+   "compiled_path": "target/compiled/e2e_shop/models/marts/schema.yml/not_null_customers_customer_id.sql",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\n\n\nselect customer_id\nfrom \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"customers\"\nwhere customer_id is null\n\n\n",
+   "extra_ctes_injected": true,
+   "extra_ctes": [],
+   "contract": {
+    "enforced": false,
+    "alias_types": true,
+    "checksum": null
+   },
+   "column_name": "customer_id",
+   "file_key_name": "models.customers",
+   "attached_node": "model.e2e_shop.customers",
+   "test_metadata": {
+    "name": "not_null",
+    "kwargs": {
+     "column_name": "customer_id",
+     "model": "{{ get_where_subquery(ref('customers')) }}"
+    },
+    "namespace": null
+   }
+  },
+  "test.e2e_shop.unique_orders_order_id.fed79b3a6e": {
+   "database": "__E2E_DATABASE__",
+   "schema": "__E2E_SCHEMA___dbt_test__audit",
+   "name": "unique_orders_order_id",
+   "resource_type": "test",
+   "package_name": "e2e_shop",
+   "path": "unique_orders_order_id.sql",
+   "original_file_path": "models/marts/schema.yml",
+   "unique_id": "test.e2e_shop.unique_orders_order_id.fed79b3a6e",
+   "fqn": [
+    "e2e_shop",
+    "marts",
+    "unique_orders_order_id"
+   ],
+   "alias": "unique_orders_order_id",
+   "checksum": {
+    "name": "none",
+    "checksum": ""
+   },
+   "config": {
+    "enabled": true,
+    "alias": null,
+    "schema": "dbt_test__audit",
+    "database": null,
+    "tags": [],
+    "meta": {},
+    "group": null,
+    "static_analysis": null,
+    "materialized": "test",
+    "severity": "ERROR",
+    "store_failures": null,
+    "store_failures_as": null,
+    "sql_header": null,
+    "where": null,
+    "limit": null,
+    "fail_calc": "count(*)",
+    "warn_if": "!= 0",
+    "error_if": "!= 0"
+   },
+   "tags": [],
+   "description": "",
+   "columns": {},
+   "meta": {},
+   "group": null,
+   "docs": {
+    "show": true,
+    "node_color": null
+   },
+   "patch_path": null,
+   "build_path": null,
+   "unrendered_config": {},
+   "created_at": 1796219366.1177878,
+   "relation_name": null,
+   "raw_code": "{{ test_unique(**_dbt_generic_test_kwargs) }}",
+   "doc_blocks": [],
+   "language": "sql",
+   "refs": [
+    {
+     "name": "orders",
+     "package": null,
+     "version": null
+    }
+   ],
+   "sources": [],
+   "metrics": [],
+   "functions": [],
+   "depends_on": {
+    "macros": [
+     "macro.dbt.test_unique",
+     "macro.dbt.get_where_subquery"
+    ],
+    "nodes": [
+     "model.e2e_shop.orders"
+    ]
+   },
+   "compiled_path": "target/compiled/e2e_shop/models/marts/schema.yml/unique_orders_order_id.sql",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\nselect\n    order_id as unique_field,\n    count(*) as n_records\n\nfrom \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"orders\"\nwhere order_id is not null\ngroup by order_id\nhaving count(*) > 1\n\n\n",
+   "extra_ctes_injected": true,
+   "extra_ctes": [],
+   "contract": {
+    "enforced": false,
+    "alias_types": true,
+    "checksum": null
+   },
+   "column_name": "order_id",
+   "file_key_name": "models.orders",
+   "attached_node": "model.e2e_shop.orders",
+   "test_metadata": {
+    "name": "unique",
+    "kwargs": {
+     "column_name": "order_id",
+     "model": "{{ get_where_subquery(ref('orders')) }}"
+    },
+    "namespace": null
+   }
+  },
+  "test.e2e_shop.relationships_orders_customer_id__customer_id__ref_customers_.c6ec7f58f2": {
+   "database": "__E2E_DATABASE__",
+   "schema": "__E2E_SCHEMA___dbt_test__audit",
+   "name": "relationships_orders_customer_id__customer_id__ref_customers_",
+   "resource_type": "test",
+   "package_name": "e2e_shop",
+   "path": "relationships_orders_customer_id__customer_id__ref_customers_.sql",
+   "original_file_path": "models/marts/schema.yml",
+   "unique_id": "test.e2e_shop.relationships_orders_customer_id__customer_id__ref_customers_.c6ec7f58f2",
+   "fqn": [
+    "e2e_shop",
+    "marts",
+    "relationships_orders_customer_id__customer_id__ref_customers_"
+   ],
+   "alias": "relationships_orders_customer_id__customer_id__ref_customers_",
+   "checksum": {
+    "name": "none",
+    "checksum": ""
+   },
+   "config": {
+    "enabled": true,
+    "alias": null,
+    "schema": "dbt_test__audit",
+    "database": null,
+    "tags": [],
+    "meta": {},
+    "group": null,
+    "static_analysis": null,
+    "materialized": "test",
+    "severity": "ERROR",
+    "store_failures": null,
+    "store_failures_as": null,
+    "sql_header": null,
+    "where": null,
+    "limit": null,
+    "fail_calc": "count(*)",
+    "warn_if": "!= 0",
+    "error_if": "!= 0"
+   },
+   "tags": [],
+   "description": "",
+   "columns": {},
+   "meta": {},
+   "group": null,
+   "docs": {
+    "show": true,
+    "node_color": null
+   },
+   "patch_path": null,
+   "build_path": null,
+   "unrendered_config": {},
+   "created_at": 1796219366.118581,
+   "relation_name": null,
+   "raw_code": "{{ test_relationships(**_dbt_generic_test_kwargs) }}",
+   "doc_blocks": [],
+   "language": "sql",
+   "refs": [
+    {
+     "name": "customers",
+     "package": null,
+     "version": null
+    },
+    {
+     "name": "orders",
+     "package": null,
+     "version": null
+    }
+   ],
+   "sources": [],
+   "metrics": [],
+   "functions": [],
+   "depends_on": {
+    "macros": [
+     "macro.dbt.test_relationships",
+     "macro.dbt.get_where_subquery"
+    ],
+    "nodes": [
+     "model.e2e_shop.customers",
+     "model.e2e_shop.orders"
+    ]
+   },
+   "compiled_path": "target/compiled/e2e_shop/models/marts/schema.yml/relationships_orders_customer_id__customer_id__ref_customers_.sql",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\nwith child as (\n    select customer_id as from_field\n    from \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"orders\"\n    where customer_id is not null\n),\n\nparent as (\n    select customer_id as to_field\n    from \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"customers\"\n)\n\nselect\n    from_field\n\nfrom child\nleft join parent\n    on child.from_field = parent.to_field\n\nwhere parent.to_field is null\n\n\n",
+   "extra_ctes_injected": true,
+   "extra_ctes": [],
+   "contract": {
+    "enforced": false,
+    "alias_types": true,
+    "checksum": null
+   },
+   "column_name": "customer_id",
+   "file_key_name": "models.orders",
+   "attached_node": "model.e2e_shop.orders",
+   "test_metadata": {
+    "name": "relationships",
+    "kwargs": {
+     "column_name": "customer_id",
+     "to": "ref('customers')",
+     "field": "customer_id",
+     "model": "{{ get_where_subquery(ref('orders')) }}"
+    },
+    "namespace": null
+   }
+  },
+  "test.e2e_shop.accepted_values_orders_status__placed__shipped__completed.1859fef9bd": {
+   "database": "__E2E_DATABASE__",
+   "schema": "__E2E_SCHEMA___dbt_test__audit",
+   "name": "accepted_values_orders_status__placed__shipped__completed",
+   "resource_type": "test",
+   "package_name": "e2e_shop",
+   "path": "accepted_values_orders_status__placed__shipped__completed.sql",
+   "original_file_path": "models/marts/schema.yml",
+   "unique_id": "test.e2e_shop.accepted_values_orders_status__placed__shipped__completed.1859fef9bd",
+   "fqn": [
+    "e2e_shop",
+    "marts",
+    "accepted_values_orders_status__placed__shipped__completed"
+   ],
+   "alias": "accepted_values_orders_status__placed__shipped__completed",
+   "checksum": {
+    "name": "none",
+    "checksum": ""
+   },
+   "config": {
+    "enabled": true,
+    "alias": null,
+    "schema": "dbt_test__audit",
+    "database": null,
+    "tags": [],
+    "meta": {},
+    "group": null,
+    "static_analysis": null,
+    "materialized": "test",
+    "severity": "ERROR",
+    "store_failures": null,
+    "store_failures_as": null,
+    "sql_header": null,
+    "where": null,
+    "limit": null,
+    "fail_calc": "count(*)",
+    "warn_if": "!= 0",
+    "error_if": "!= 0"
+   },
+   "tags": [],
+   "description": "",
+   "columns": {},
+   "meta": {},
+   "group": null,
+   "docs": {
+    "show": true,
+    "node_color": null
+   },
+   "patch_path": null,
+   "build_path": null,
+   "unrendered_config": {},
+   "created_at": 1796219366.12684,
+   "relation_name": null,
+   "raw_code": "{{ test_accepted_values(**_dbt_generic_test_kwargs) }}",
+   "doc_blocks": [],
+   "language": "sql",
+   "refs": [
+    {
+     "name": "orders",
+     "package": null,
+     "version": null
+    }
+   ],
+   "sources": [],
+   "metrics": [],
+   "functions": [],
+   "depends_on": {
+    "macros": [
+     "macro.dbt.test_accepted_values",
+     "macro.dbt.get_where_subquery"
+    ],
+    "nodes": [
+     "model.e2e_shop.orders"
+    ]
+   },
+   "compiled_path": "target/compiled/e2e_shop/models/marts/schema.yml/accepted_values_orders_status__placed__shipped__completed.sql",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\nwith all_values as (\n\n    select\n        status as value_field,\n        count(*) as n_records\n\n    from \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"orders\"\n    group by status\n\n)\n\nselect *\nfrom all_values\nwhere value_field not in (\n    'placed','shipped','completed'\n)\n\n\n",
+   "extra_ctes_injected": true,
+   "extra_ctes": [],
+   "contract": {
+    "enforced": false,
+    "alias_types": true,
+    "checksum": null
+   },
+   "column_name": "status",
+   "file_key_name": "models.orders",
+   "attached_node": "model.e2e_shop.orders",
+   "test_metadata": {
+    "name": "accepted_values",
+    "kwargs": {
+     "column_name": "status",
+     "values": [
+      "placed",
+      "shipped",
+      "completed"
+     ],
+     "model": "{{ get_where_subquery(ref('orders')) }}"
+    },
+    "namespace": null
+   }
+  },
+  "test.e2e_shop.source_not_null_raw_raw_customers_id.be4fe78f2e": {
+   "database": "__E2E_DATABASE__",
+   "schema": "__E2E_SCHEMA___dbt_test__audit",
+   "name": "source_not_null_raw_raw_customers_id",
+   "resource_type": "test",
+   "package_name": "e2e_shop",
+   "path": "source_not_null_raw_raw_customers_id.sql",
+   "original_file_path": "models/staging/sources.yml",
+   "unique_id": "test.e2e_shop.source_not_null_raw_raw_customers_id.be4fe78f2e",
+   "fqn": [
+    "e2e_shop",
+    "staging",
+    "source_not_null_raw_raw_customers_id"
+   ],
+   "alias": "source_not_null_raw_raw_customers_id",
+   "checksum": {
+    "name": "none",
+    "checksum": ""
+   },
+   "config": {
+    "enabled": true,
+    "alias": null,
+    "schema": "dbt_test__audit",
+    "database": null,
+    "tags": [],
+    "meta": {},
+    "group": null,
+    "static_analysis": null,
+    "materialized": "test",
+    "severity": "ERROR",
+    "store_failures": null,
+    "store_failures_as": null,
+    "sql_header": null,
+    "where": null,
+    "limit": null,
+    "fail_calc": "count(*)",
+    "warn_if": "!= 0",
+    "error_if": "!= 0"
+   },
+   "tags": [],
+   "description": "",
+   "columns": {},
+   "meta": {},
+   "group": null,
+   "docs": {
+    "show": true,
+    "node_color": null
+   },
+   "patch_path": null,
+   "build_path": null,
+   "unrendered_config": {},
+   "created_at": 1796219366.131155,
+   "relation_name": null,
+   "raw_code": "{{ test_not_null(**_dbt_generic_test_kwargs) }}",
+   "doc_blocks": [],
+   "language": "sql",
+   "refs": [],
+   "sources": [
+    [
+     "raw",
+     "raw_customers"
+    ]
+   ],
+   "metrics": [],
+   "functions": [],
+   "depends_on": {
+    "macros": [
+     "macro.dbt.test_not_null",
+     "macro.dbt.get_where_subquery"
+    ],
+    "nodes": [
+     "source.e2e_shop.raw.raw_customers"
+    ]
+   },
+   "compiled_path": "target/compiled/e2e_shop/models/staging/sources.yml/source_not_null_raw_raw_customers_id.sql",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\n\n\nselect id\nfrom \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"raw_customers\"\nwhere id is null\n\n\n",
+   "extra_ctes_injected": true,
+   "extra_ctes": [],
+   "contract": {
+    "enforced": false,
+    "alias_types": true,
+    "checksum": null
+   },
+   "column_name": "id",
+   "file_key_name": "sources.raw",
+   "attached_node": null,
+   "test_metadata": {
+    "name": "not_null",
+    "kwargs": {
+     "column_name": "id",
+     "model": "{{ get_where_subquery(source('raw', 'raw_customers')) }}"
+    },
+    "namespace": null
+   }
+  }
+ },
+ "sources": {
+  "source.e2e_shop.raw.raw_customers": {
+   "database": "__E2E_DATABASE__",
+   "schema": "__E2E_SCHEMA__",
+   "name": "raw_customers",
+   "resource_type": "source",
+   "package_name": "e2e_shop",
+   "path": "models/staging/sources.yml",
+   "original_file_path": "models/staging/sources.yml",
+   "unique_id": "source.e2e_shop.raw.raw_customers",
+   "fqn": [
+    "e2e_shop",
+    "staging",
+    "raw",
+    "raw_customers"
+   ],
+   "source_name": "raw",
+   "source_description": "Raw shop data loaded by the E2E fixture.",
+   "loader": "",
+   "identifier": "raw_customers",
+   "quoting": {
+    "database": null,
+    "schema": null,
+    "identifier": null,
+    "column": null
+   },
+   "loaded_at_field": null,
+   "loaded_at_query": null,
+   "freshness": {
+    "warn_after": {
+     "count": null,
+     "period": null
+    },
+    "error_after": {
+     "count": null,
+     "period": null
+    },
+    "filter": null
+   },
+   "external": null,
+   "description": "One row per customer, as loaded.",
+   "columns": {
+    "id": {
+     "name": "id",
+     "description": "Customer key.",
+     "meta": {},
+     "data_type": null,
+     "constraints": [],
+     "quote": null,
+     "config": {
+      "meta": {},
+      "tags": []
+     },
+     "tags": [],
+     "granularity": null,
+     "dimension": null,
+     "entity": null,
+     "doc_blocks": []
+    }
+   },
+   "meta": {},
+   "source_meta": {},
+   "tags": [],
+   "config": {
+    "enabled": true,
+    "event_time": null,
+    "freshness": {
+     "warn_after": {
+      "count": null,
+      "period": null
+     },
+     "error_after": {
+      "count": null,
+      "period": null
+     },
+     "filter": null
+    },
+    "loaded_at_field": null,
+    "loaded_at_query": null,
+    "meta": {},
+    "tags": [],
+    "static_analysis": null
+   },
+   "patch_path": null,
+   "unrendered_config": {
+    "loaded_at_field": null,
+    "loaded_at_query": null,
+    "meta": {},
+    "tags": []
+   },
+   "relation_name": "\"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"raw_customers\"",
+   "created_at": 1796219366.1391501,
+   "unrendered_database": null,
+   "unrendered_schema": "{{ target.schema }}",
+   "doc_blocks": []
+  },
+  "source.e2e_shop.raw.raw_orders": {
+   "database": "__E2E_DATABASE__",
+   "schema": "__E2E_SCHEMA__",
+   "name": "raw_orders",
+   "resource_type": "source",
+   "package_name": "e2e_shop",
+   "path": "models/staging/sources.yml",
+   "original_file_path": "models/staging/sources.yml",
+   "unique_id": "source.e2e_shop.raw.raw_orders",
+   "fqn": [
+    "e2e_shop",
+    "staging",
+    "raw",
+    "raw_orders"
+   ],
+   "source_name": "raw",
+   "source_description": "Raw shop data loaded by the E2E fixture.",
+   "loader": "",
+   "identifier": "raw_orders",
+   "quoting": {
+    "database": null,
+    "schema": null,
+    "identifier": null,
+    "column": null
+   },
+   "loaded_at_field": null,
+   "loaded_at_query": null,
+   "freshness": {
+    "warn_after": {
+     "count": null,
+     "period": null
+    },
+    "error_after": {
+     "count": null,
+     "period": null
+    },
+    "filter": null
+   },
+   "external": null,
+   "description": "One row per order, as loaded.",
+   "columns": {},
+   "meta": {},
+   "source_meta": {},
+   "tags": [],
+   "config": {
+    "enabled": true,
+    "event_time": null,
+    "freshness": {
+     "warn_after": {
+      "count": null,
+      "period": null
+     },
+     "error_after": {
+      "count": null,
+      "period": null
+     },
+     "filter": null
+    },
+    "loaded_at_field": null,
+    "loaded_at_query": null,
+    "meta": {},
+    "tags": [],
+    "static_analysis": null
+   },
+   "patch_path": null,
+   "unrendered_config": {
+    "loaded_at_field": null,
+    "loaded_at_query": null,
+    "meta": {},
+    "tags": []
+   },
+   "relation_name": "\"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"raw_orders\"",
+   "created_at": 1796219366.13975,
+   "unrendered_database": null,
+   "unrendered_schema": "{{ target.schema }}",
+   "doc_blocks": []
+  }
+ },
+ "macros": {},
+ "docs": {},
+ "exposures": {},
+ "metrics": {},
+ "groups": {},
+ "selectors": {},
+ "disabled": {},
+ "parent_map": {
+  "model.e2e_shop.stg_customers": [
+   "source.e2e_shop.raw.raw_customers"
+  ],
+  "model.e2e_shop.stg_orders": [
+   "source.e2e_shop.raw.raw_orders"
+  ],
+  "model.e2e_shop.customers": [
+   "model.e2e_shop.stg_customers",
+   "model.e2e_shop.stg_orders"
+  ],
+  "model.e2e_shop.orders": [
+   "model.e2e_shop.stg_orders"
+  ],
+  "test.e2e_shop.unique_customers_customer_id.c5af1ff4b1": [
+   "model.e2e_shop.customers"
+  ],
+  "test.e2e_shop.not_null_customers_customer_id.5c9bf9911d": [
+   "model.e2e_shop.customers"
+  ],
+  "test.e2e_shop.unique_orders_order_id.fed79b3a6e": [
+   "model.e2e_shop.orders"
+  ],
+  "test.e2e_shop.relationships_orders_customer_id__customer_id__ref_customers_.c6ec7f58f2": [
+   "model.e2e_shop.customers",
+   "model.e2e_shop.orders"
+  ],
+  "test.e2e_shop.accepted_values_orders_status__placed__shipped__completed.1859fef9bd": [
+   "model.e2e_shop.orders"
+  ],
+  "test.e2e_shop.source_not_null_raw_raw_customers_id.be4fe78f2e": [
+   "source.e2e_shop.raw.raw_customers"
+  ],
+  "source.e2e_shop.raw.raw_customers": [],
+  "source.e2e_shop.raw.raw_orders": []
+ },
+ "child_map": {
+  "model.e2e_shop.stg_customers": [
+   "model.e2e_shop.customers"
+  ],
+  "model.e2e_shop.stg_orders": [
+   "model.e2e_shop.customers",
+   "model.e2e_shop.orders"
+  ],
+  "model.e2e_shop.customers": [
+   "test.e2e_shop.not_null_customers_customer_id.5c9bf9911d",
+   "test.e2e_shop.relationships_orders_customer_id__customer_id__ref_customers_.c6ec7f58f2",
+   "test.e2e_shop.unique_customers_customer_id.c5af1ff4b1"
+  ],
+  "model.e2e_shop.orders": [
+   "test.e2e_shop.accepted_values_orders_status__placed__shipped__completed.1859fef9bd",
+   "test.e2e_shop.relationships_orders_customer_id__customer_id__ref_customers_.c6ec7f58f2",
+   "test.e2e_shop.unique_orders_order_id.fed79b3a6e"
+  ],
+  "test.e2e_shop.unique_customers_customer_id.c5af1ff4b1": [],
+  "test.e2e_shop.not_null_customers_customer_id.5c9bf9911d": [],
+  "test.e2e_shop.unique_orders_order_id.fed79b3a6e": [],
+  "test.e2e_shop.relationships_orders_customer_id__customer_id__ref_customers_.c6ec7f58f2": [],
+  "test.e2e_shop.accepted_values_orders_status__placed__shipped__completed.1859fef9bd": [],
+  "test.e2e_shop.source_not_null_raw_raw_customers_id.be4fe78f2e": [],
+  "source.e2e_shop.raw.raw_customers": [
+   "model.e2e_shop.stg_customers",
+   "test.e2e_shop.source_not_null_raw_raw_customers_id.be4fe78f2e"
+  ],
+  "source.e2e_shop.raw.raw_orders": [
+   "model.e2e_shop.stg_orders"
+  ]
+ },
+ "group_map": {},
+ "saved_queries": {},
+ "semantic_models": {},
+ "unit_tests": {},
+ "functions": {}
+}
