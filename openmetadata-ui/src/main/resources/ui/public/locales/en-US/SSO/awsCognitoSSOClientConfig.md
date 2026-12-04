@@ -131,7 +131,7 @@ $$section
 - **Definition:** Method used to authenticate the client with AWS Cognito.
 - **Default:** client_secret_post (automatically configured)
 - **Why it matters:** OpenMetadata uses `client_secret_post` which is supported by AWS Cognito.
-- **Note:** This field is hidden and automatically configured. Cognito supports both `client_secret_post` and `client_secret_basic`.
+- **Note:** Shown read-only: the form sets it for this provider.
 $$
 
 $$section
@@ -143,15 +143,6 @@ $$section
 - **Example:** 3600 (1 hour)
 - **Why it matters:** Controls the lifetime of the token used for OpenMetadata API requests.
 - **Note:** This value is not inherited from the Cognito token lifetime.
-$$
-
-$$section
-## OIDC Custom Parameters $(id="customParams")
-
-- **Definition:** Additional parameters to send in OIDC requests.
-- **Example:** {"prompt": "login", "response_type": "code"}
-- **Why it matters:** Allows customization of AWS Cognito authentication behavior.
-- **Note:** Common parameters include `prompt`, `response_type`, `scope`
 $$
 
 $$section
@@ -267,7 +258,10 @@ $$section
 - **Definition:** List of user principals who will have admin access.
 - **Example:** ["admin", "superuser", "john.doe"]
 - **Why it matters:** These users will have full administrative privileges in OpenMetadata.
-- **Note:** Use usernames (NOT email addresses) - these are derived from the email prefix (part before @)
+- **Note:**
+  - Use usernames (NOT email addresses) - these are derived from the email prefix (part before @)
+  - Add each username as its own entry. Entries must match a username exactly, so an entry such as `jane.doe@company.com, john.smith@company.com` gives no one admin access.
+  - To check a username, run **Test Login**: its result shows the username under **User**.
 $$
 
 $$section

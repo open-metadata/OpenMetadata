@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { FieldProps } from '@rjsf/utils';
+import { FieldProps, getUiOptions } from '@rjsf/utils';
 import { Col, Row, Select, Typography } from 'antd';
 import classNames from 'classnames';
 import { isArray, isEmpty, isObject, startCase } from 'lodash';
@@ -103,6 +103,7 @@ const SsoConfigurationFormArrayFieldTemplate = (props: FieldProps) => {
   }
 
   const options = generateOptions();
+  const isTagField = !options;
   const { onPasteFromClipBoard } = useClipboard(JSON.stringify(value));
 
   // Check if field has errors (including invalid URLs)
@@ -173,12 +174,14 @@ const SsoConfigurationFormArrayFieldTemplate = (props: FieldProps) => {
 
   const handleChange = useCallback(
     (newValue: string[]) => {
+      // On blur the tag input commits the typed text as a single entry. Split it on commas as
+      // Enter does, so "a, b" becomes two entries instead of one that matches nothing.
+      const entries =
+        isTagField && !isUrlField
+          ? Array.from(new Set(newValue.flatMap((entry) => splitCSV(entry))))
+          : newValue;
       // Handle scope field conversion from array (UI) to string (backend)
-      const convertedValue = isScopeField
-        ? Array.isArray(newValue)
-          ? newValue.join(' ')
-          : newValue
-        : newValue;
+      const convertedValue = isScopeField ? entries.join(' ') : entries;
 
       props.onChange(convertedValue);
       // Clear field-specific error when value changes
@@ -186,13 +189,26 @@ const SsoConfigurationFormArrayFieldTemplate = (props: FieldProps) => {
         props.formContext.clearFieldError(props.idSchema.$id);
       }
     },
-    [isScopeField, props.onChange, props.formContext, props.idSchema.$id]
+    [
+      isScopeField,
+      isTagField,
+      isUrlField,
+      props.onChange,
+      props.formContext,
+      props.idSchema.$id,
+    ]
   );
 
   const handleBlur = useCallback(() => {
     const convertedValue = isScopeField ? value.join(' ') : value;
     props.onBlur(id, convertedValue);
   }, [isScopeField, value, props.onBlur, id]);
+
+  // Same title the other fields and the docs panel use, so "scope" reads "OIDC Request Scopes".
+  const fieldLabel =
+    getUiOptions(props.uiSchema).title ??
+    props.schema.title ??
+    startCase(props.name);
 
   return (
     <Row className={classNames('field-error', { 'has-error': hasError })}>
@@ -201,7 +217,7 @@ const SsoConfigurationFormArrayFieldTemplate = (props: FieldProps) => {
           className={`array-field-label ${
             props.required ? 'required-field' : ''
           }`}>
-          {startCase(props.name)}
+          {fieldLabel}
         </Typography>
       </Col>
       <Col className="sso-select-container" span={24}>
