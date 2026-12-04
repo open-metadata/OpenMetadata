@@ -1151,14 +1151,19 @@ class PowerbiSource(DashboardServiceSource):
             )
 
     @staticmethod
-    def _get_data_model_column_fqn(data_model_entity: DashboardDataModel, column: str) -> str | None:
+    def _get_data_model_column_fqn(
+        data_model_entity: DashboardDataModel, column: str, table_name: str | None = None
+    ) -> str | None:
         """
-        Get fqn of column if exist in data model entity or its child columns
+        Get fqn of column if exist in data model entity or its child columns, only under the data
+        model table named `table_name` when one is given: tables of a dataset share column names
         """
         try:
             if not data_model_entity:
                 return None
             for tbl_column in data_model_entity.columns:
+                if table_name is not None and tbl_column.name.root.lower() != truncate_column_name(table_name).lower():
+                    continue
                 for child_column in tbl_column.children or []:
                     if column.lower() == child_column.name.root.lower():
                         return child_column.fullyQualifiedName.root
@@ -1711,10 +1716,9 @@ class PowerbiSource(DashboardServiceSource):
         """
         Method to create lineage between table and datamodels
         """
-        # The data model has no hidden tables or columns when includeHiddenFields is off, and
-        # _get_data_model_column_fqn matches by column name only, so a hidden column would link
-        # to a same-named column of another table. A hidden table still feeds the model's
-        # measures, so it keeps its table-level edge and only loses column lineage.
+        # The data model has no hidden tables or columns when includeHiddenFields is off. A hidden
+        # table still feeds the model's measures, so it keeps its table-level edge and only loses
+        # column lineage.
         skip_hidden = not self.service_connection.includeHiddenFields
         (
             prefix_service_name,
@@ -1787,7 +1791,12 @@ class PowerbiSource(DashboardServiceSource):
                                 if column.name and not (column.isHidden and skip_hidden)
                             ]
                         )
-                        column_lineage = self._get_column_lineage(table_entity, datamodel_entity, columns_list)
+                        column_lineage = self._get_table_column_lineage(
+                            table_entity,  # pyright: ignore[reportArgumentType]  # one Table: fetch_multiple_entities is off
+                            datamodel_entity,
+                            table.name,
+                            columns_list,
+                        )
                         yield self._get_add_lineage_request(
                             to_entity=datamodel_entity,
                             from_entity=table_entity,
@@ -1804,6 +1813,34 @@ class PowerbiSource(DashboardServiceSource):
                     stackTrace=traceback.format_exc(),
                 )
             )
+
+    def _get_table_column_lineage(
+        self,
+        table_entity: Table,
+        datamodel_entity: DashboardDataModel,
+        table_name: str | None,
+        columns_list: list[str],
+    ) -> list[ColumnLineage]:
+        """
+        Column lineage from a warehouse table into the data model table it loads: a column links
+        only to the same-named column of that table, never to one of a sibling table
+        """
+        if not table_name:
+            return []
+        column_lineage = []
+        for column in columns_list:
+            from_column = get_column_fqn(table_entity=table_entity, column=column)
+            to_column = self._get_data_model_column_fqn(
+                data_model_entity=datamodel_entity, column=column, table_name=table_name
+            )
+            if from_column and to_column:
+                column_lineage.append(
+                    ColumnLineage(
+                        fromColumns=[FullyQualifiedEntityName(from_column)],
+                        toColumn=FullyQualifiedEntityName(to_column),
+                    )
+                )
+        return column_lineage
 
     def create_table_datamodel_lineage_from_files(
         self,
