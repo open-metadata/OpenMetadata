@@ -97,28 +97,30 @@ const OMMultiSelectWidget = ({
   const latestRequestRef = useRef(0);
   const isFetchingMoreRef = useRef(false);
 
-  const rememberLabels = useCallback((fetched: SelectItemType[]) => {
-    if (fetched.length === 0) {
-      return;
-    }
-    setAsyncItemMap((prev) => {
-      const next = new Map(prev);
-      fetched.forEach((item) => {
-        // Re-insert so the entry counts as most-recently-seen for eviction.
-        next.delete(item.id);
-        next.set(item.id, item);
-      });
-      while (next.size > ASYNC_ITEM_CAP) {
-        const oldest = next.keys().next().value;
-        if (oldest === undefined) {
-          break;
-        }
-        next.delete(oldest);
+  const rememberLabels = useCallback(
+    (fetched: SelectItemType[]) => {
+      if (fetched.length === 0) {
+        return;
       }
+      setAsyncItemMap((prev) => {
+        const next = new Map(prev);
+        fetched.forEach((item) => {
+          // Re-insert so the entry counts as most-recently-seen for eviction.
+          next.delete(item.id);
+          next.set(item.id, item);
+        });
+        // A picked value is never evicted: its chip would fall back to the raw id after a long scroll.
+        [...next.keys()]
+          .filter((id) => !valueArray.includes(id))
+          .slice(0, Math.max(0, next.size - ASYNC_ITEM_CAP))
+          .forEach((id) => next.delete(id));
 
-      return next;
-    });
-  }, []);
+        return next;
+      });
+    },
+
+    [valueArray.join(',')]
+  );
 
   const loadAsync = useCallback(
     async (search: string) => {

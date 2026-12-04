@@ -61,8 +61,26 @@ const scrollOptionsToEnd = () => {
   scroller.scrollTop = scroller.scrollHeight;
 };
 
-const renderAsyncSelect = async () => {
-  const asyncFetch = vi.fn(fetchPage);
+// Holds every later page until the test releases it, so a search can land while one is in flight.
+const holdLaterPages = () => {
+  let releasePages: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    releasePages = resolve;
+  });
+  const asyncFetch = vi.fn(async (search: string | null, offset = 0) => {
+    if (offset > 0) {
+      await held;
+    }
+
+    return fetchPage(search, offset);
+  });
+
+  return { asyncFetch, releasePages: () => releasePages() };
+};
+
+const renderAsyncSelect = async (
+  asyncFetch: ReturnType<typeof vi.fn> = vi.fn(fetchPage)
+) => {
   const props = {
     value: null,
     setValue: vi.fn(),
@@ -122,5 +140,41 @@ describe('OMSelectWidget async paging', () => {
     await expect
       .element(page.getByRole('option', { name: 'table-000' }))
       .not.toBeInTheDocument();
+  });
+
+  test('drops a page that lands after a new search replaced the list', async () => {
+    const { asyncFetch, releasePages } = holdLaterPages();
+    await renderAsyncSelect(asyncFetch);
+    const input = page.getByRole('combobox');
+
+    await userEvent.click(input);
+
+    await expect
+      .element(page.getByRole('option', { name: 'table-049' }))
+      .toBeInTheDocument();
+
+    scrollOptionsToEnd();
+
+    await expect.poll(() => pagedOffsets(asyncFetch)).toEqual([PAGE_SIZE]);
+
+    await userEvent.fill(input, 'table-15');
+
+    await expect
+      .element(page.getByRole('option', { name: 'table-159' }))
+      .toBeInTheDocument();
+
+    releasePages();
+    const latePage = asyncFetch.mock.calls.findIndex(
+      ([, offset]) => offset === PAGE_SIZE
+    );
+    await asyncFetch.mock.results[latePage].value;
+    // A round trip through the browser gives React time to commit whatever the late page set.
+    await userEvent.hover(input);
+
+    expect(page.getByRole('option', { name: 'table-050' }).query()).toBeNull();
+    await expect
+      .element(page.getByRole('option', { name: 'table-150' }))
+      .toBeInTheDocument();
+    expect(pagedOffsets(asyncFetch)).toEqual([PAGE_SIZE]);
   });
 });

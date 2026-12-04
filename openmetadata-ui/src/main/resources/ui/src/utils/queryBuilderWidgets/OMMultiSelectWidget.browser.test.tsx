@@ -61,10 +61,29 @@ const scrollOptionsToEnd = () => {
   scroller.scrollTop = scroller.scrollHeight;
 };
 
-const renderAsyncMultiSelect = async () => {
-  const asyncFetch = vi.fn(fetchPage);
+// Holds every later page until the test releases it, so a search can land while one is in flight.
+const holdLaterPages = () => {
+  let releasePages: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    releasePages = resolve;
+  });
+  const asyncFetch = vi.fn(async (search: string | null, offset = 0) => {
+    if (offset > 0) {
+      await held;
+    }
+
+    return fetchPage(search, offset);
+  });
+
+  return { asyncFetch, releasePages: () => releasePages() };
+};
+
+const renderAsyncMultiSelect = async (
+  asyncFetch: ReturnType<typeof vi.fn> = vi.fn(fetchPage),
+  value: string[] = []
+) => {
   const props = {
-    value: [],
+    value,
     setValue: vi.fn(),
     placeholder: 'Select tables',
     readonly: false,
@@ -121,5 +140,79 @@ describe('OMMultiSelectWidget async paging', () => {
     await expect
       .element(page.getByRole('option', { name: 'table-000' }))
       .not.toBeInTheDocument();
+  });
+
+  test('drops a page that lands after a new search replaced the list', async () => {
+    const { asyncFetch, releasePages } = holdLaterPages();
+    await renderAsyncMultiSelect(asyncFetch);
+    const input = page.getByRole('combobox');
+
+    await userEvent.click(input);
+
+    await expect
+      .element(page.getByRole('option', { name: 'table-049' }))
+      .toBeInTheDocument();
+
+    scrollOptionsToEnd();
+
+    await expect.poll(() => pagedOffsets(asyncFetch)).toEqual([PAGE_SIZE]);
+
+    await userEvent.fill(input, 'table-15');
+
+    await expect
+      .element(page.getByRole('option', { name: 'table-159' }))
+      .toBeInTheDocument();
+
+    releasePages();
+    const latePage = asyncFetch.mock.calls.findIndex(
+      ([, offset]) => offset === PAGE_SIZE
+    );
+    await asyncFetch.mock.results[latePage].value;
+    // A round trip through the browser gives React time to commit whatever the late page set.
+    await userEvent.hover(input);
+
+    expect(page.getByRole('option', { name: 'table-050' }).query()).toBeNull();
+    await expect
+      .element(page.getByRole('option', { name: 'table-150' }))
+      .toBeInTheDocument();
+  });
+
+  test('a picked value keeps its name after scrolling past the label cache', async () => {
+    const total = 600;
+    const fetchNamed = async (
+      _search: string | null,
+      offset = 0
+    ): Promise<AsyncFetchListValuesResult> => ({
+      values: Array.from(
+        { length: Math.min(PAGE_SIZE, total - offset) },
+        (_, i) => {
+          const n = String(offset + i).padStart(3, '0');
+
+          return { value: `id-${n}`, title: `Name ${n}` };
+        }
+      ),
+      hasMore: offset + PAGE_SIZE < total,
+    });
+    const asyncFetch = vi.fn(fetchNamed);
+    await renderAsyncMultiSelect(asyncFetch, ['id-000']);
+
+    await userEvent.click(page.getByRole('combobox'));
+
+    await expect
+      .element(page.getByTestId('autocomplete-selected-item'))
+      .toHaveTextContent('Name 000');
+
+    for (let offset = PAGE_SIZE; offset < total; offset += PAGE_SIZE) {
+      scrollOptionsToEnd();
+
+      await expect.poll(() => pagedOffsets(asyncFetch).at(-1)).toBe(offset);
+    }
+
+    await expect
+      .element(page.getByRole('option', { name: 'Name 599' }))
+      .toBeInTheDocument();
+    await expect
+      .element(page.getByTestId('autocomplete-selected-item'))
+      .toHaveTextContent('Name 000');
   });
 });

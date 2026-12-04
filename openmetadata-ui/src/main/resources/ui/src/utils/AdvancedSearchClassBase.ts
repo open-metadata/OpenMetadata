@@ -237,7 +237,8 @@ class AdvancedSearchClassBase {
     sourceFieldOptionType,
   }) => {
     // The aggregate API takes a size but no offset, so a later page asks for every bucket up to its end and keeps
-    // the ones past the offset. Buckets are ordered by key, so the earlier ones come back unchanged.
+    // the ones past the offset. A larger size returns the smaller size's buckets first: keys come in order, and a
+    // search merges exact, then prefix, then contains matches (SearchUtils.buildMergedBuckets).
     const fetchPage = (
       search: string,
       offset: number
