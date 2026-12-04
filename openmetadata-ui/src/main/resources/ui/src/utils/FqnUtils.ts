@@ -135,3 +135,35 @@ export const getNameFromFQN = (fqn: string): string => {
 
   return arr[arr.length - 1];
 };
+
+const getChildPathParts = (
+  childFqn: string,
+  entityFqn?: string
+): string[] | undefined =>
+  entityFqn && childFqn.startsWith(`${entityFqn}${FQN_SEPARATOR_CHAR}`)
+    ? Fqn.split(childFqn).slice(Fqn.split(entityFqn).length)
+    : undefined;
+
+/**
+ * Path of a child (column, field) inside its entity, e.g. `Orders.customer_id`
+ * for `service.model.Orders.customer_id`. Nested children of one entity can
+ * share a leaf name, so the leaf alone is ambiguous.
+ */
+export const getChildPathFromFQN = (
+  childFqn: string,
+  entityFqn?: string
+): string =>
+  getChildPathParts(childFqn, entityFqn)?.join(FQN_SEPARATOR_CHAR) ??
+  getNameFromFQN(childFqn);
+
+/**
+ * The parents of a child inside its entity (`Orders` for
+ * `service.model.Orders.customer_id`); empty for a top-level child.
+ */
+export const getParentPathFromFQN = (
+  childFqn: string,
+  entityFqn?: string
+): string =>
+  getChildPathParts(childFqn, entityFqn)
+    ?.slice(0, -1)
+    .join(FQN_SEPARATOR_CHAR) ?? '';
