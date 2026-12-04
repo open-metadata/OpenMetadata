@@ -20,7 +20,6 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrDefault;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.csv.CsvUtil.addField;
 import static org.openmetadata.csv.EntityCsv.getCsvDocumentation;
-import static org.openmetadata.service.Entity.CHART;
 import static org.openmetadata.service.Entity.DASHBOARD;
 import static org.openmetadata.service.Entity.FIELD_DATA_PRODUCTS;
 import static org.openmetadata.service.Entity.FIELD_DESCRIPTION;
@@ -43,7 +42,6 @@ import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.io.StringWriter;
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -63,20 +61,17 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
-import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.csv.CsvUtil;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.lineage.AddLineage;
-import org.openmetadata.schema.api.lineage.DashboardChartLineagePair;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
-import org.openmetadata.schema.entity.data.Chart;
 import org.openmetadata.schema.entity.data.Dashboard;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.ColumnLineage;
@@ -96,7 +91,6 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.CSVExportException;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.cache.EntityCacheBypass;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
@@ -123,7 +117,6 @@ import org.openmetadata.service.util.RestUtil;
 public class LineageRepository {
   private final CollectionDAO dao;
 
-  private static final int MAX_COMMITTED_PROJECTION_WRITES = 3;
   private static final SearchClient searchClient = Entity.getSearchRepository().getSearchClient();
 
   public LineageRepository() {
@@ -306,18 +299,7 @@ public class LineageRepository {
       emitLineageChangeEvent(eventType.get(), from, to, lineageDetails, updatedBy);
     }
 
-    addLineageToRdf(from, to);
-    buildExtendedLineage(from, to, lineageDetails, priorDetails, relationAlreadyExists);
-  }
-
-  private static void invalidateCachedLineage(EntityReference from, EntityReference to) {
-    var cachedLineage = CacheBundle.getCachedLineage();
-    if (cachedLineage != null) {
-      cachedLineage.invalidateEdge(from.getId(), to.getId());
-    }
-  }
-
-  private void addLineageToRdf(EntityReference from, EntityReference to) {
+    // Add lineage to RDF
     if (RdfUpdater.isEnabled()) {
       EntityRelationship lineageRelationship =
           new EntityRelationship()
@@ -328,194 +310,9 @@ public class LineageRepository {
               .withRelationshipType(Relationship.UPSTREAM);
       RdfUpdater.addRelationship(lineageRelationship);
     }
-  }
 
-  public enum DashboardChartWrite {
-    CREATED,
-    PRESENT,
-    NOT_MEMBER,
-    PROJECTION_FAILED
-  }
-
-  private record DashboardChartInsert(DashboardChartWrite outcome, List<Runnable> projections) {}
-
-  /**
-   * One pair is one lineage write: it takes the edge's guard-row locks before it locks or reads the
-   * dashboard and chart, and its search, cache and RDF projections run once it has committed.
-   * ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order
-   */
-  public DashboardChartWrite createDashboardChartLineage(
-      DashboardChartLineagePair pair, String updatedBy) {
-    DashboardChartInsert insert =
-        LineageWriteTransaction.run(
-            () -> insertDashboardChartEdge(transactionDao(), pair, updatedBy));
-    DashboardChartWrite outcome = insert.outcome();
-    for (Runnable projection : insert.projections()) {
-      try {
-        projection.run();
-      } catch (RuntimeException exception) {
-        LOG.error(
-            "Could not project dashboard chart lineage {} to {}",
-            pair.getDashboardId(),
-            pair.getChartId(),
-            exception);
-        outcome = DashboardChartWrite.PROJECTION_FAILED;
-      }
-    }
-    return outcome;
-  }
-
-  /** The DAO bound to the open lineage write transaction, or the repository's outside one. */
-  private CollectionDAO transactionDao() {
-    return Objects.requireNonNullElse(RepositoryTransactionContext.currentDAO(), dao);
-  }
-
-  private DashboardChartInsert insertDashboardChartEdge(
-      CollectionDAO transaction, DashboardChartLineagePair pair, String updatedBy) {
-    lockEdgeWrite(
-        new EntityReference().withId(pair.getDashboardId()).withType(DASHBOARD),
-        new EntityReference().withId(pair.getChartId()).withType(CHART));
-    EntityReference dashboard = lockDashboard(transaction, pair.getDashboardId());
-    EntityReference chart = lockChart(transaction, pair.getChartId());
-    DashboardChartInsert insert;
-    if (transaction
-        .relationshipDAO()
-        .lockActiveMembership(
-            dashboard.getId(), DASHBOARD, chart.getId(), CHART, Relationship.HAS.ordinal())
-        .isEmpty()) {
-      insert = new DashboardChartInsert(DashboardChartWrite.NOT_MEMBER, List.of());
-    } else {
-      insert = writeDashboardChartEdge(transaction, dashboard, chart, updatedBy);
-    }
-    return insert;
-  }
-
-  private EntityReference lockDashboard(CollectionDAO transaction, UUID dashboardId) {
-    String json =
-        transaction.dashboardDAO().findJsonByIdForUpdate(dashboardId, Include.NON_DELETED);
-    if (json == null) {
-      throw EntityNotFoundException.byId(dashboardId.toString());
-    }
-    return JsonUtils.readValue(json, Dashboard.class).getEntityReference();
-  }
-
-  private EntityReference lockChart(CollectionDAO transaction, UUID chartId) {
-    String json = transaction.chartDAO().findJsonByIdForUpdate(chartId, Include.NON_DELETED);
-    if (json == null) {
-      throw EntityNotFoundException.byId(chartId.toString());
-    }
-    return JsonUtils.readValue(json, Chart.class).getEntityReference();
-  }
-
-  private DashboardChartInsert writeDashboardChartEdge(
-      CollectionDAO transaction,
-      EntityReference dashboard,
-      EntityReference chart,
-      String updatedBy) {
-    LineageDetails details =
-        new LineageDetails().withSource(LineageDetails.Source.DASHBOARD_LINEAGE);
-    applyTemporalFields(details, null, updatedBy, System.currentTimeMillis());
-    String json = validateLineageDetails(dashboard, chart, details);
-    boolean created = insertLineageIfAbsent(transaction, dashboard, chart, json);
-    List<Runnable> projections = new ArrayList<>();
-    if (created) {
-      emitLineageChangeEvent(EventType.ENTITY_LINEAGE_ADDED, dashboard, chart, details, updatedBy);
-      projections.add(() -> projectCommittedLineage(dashboard, chart));
-      projections.add(() -> invalidateCachedLineage(dashboard, chart));
-      buildExtendedLineage(
-          dashboard,
-          chart,
-          new LineageChildWrite(
-              details,
-              null,
-              false,
-              (from, to, ignored) -> projections.add(() -> projectCommittedLineage(from, to))));
-    }
-    return new DashboardChartInsert(
-        created ? DashboardChartWrite.CREATED : DashboardChartWrite.PRESENT,
-        List.copyOf(projections));
-  }
-
-  private void projectCommittedLineage(EntityReference from, EntityReference to) {
-    try {
-      final String stored = readCommittedLineage(from, to);
-      if (stored != null) {
-        syncCommittedLineage(from, to, stored);
-      }
-    } catch (IOException | RuntimeException exception) {
-      SearchIndexRetryQueue.enqueue(
-          to.getId().toString(),
-          to.getFullyQualifiedName(),
-          to.getType(),
-          SearchIndexRetryQueue.failureReason("projectCommittedLineage", exception));
-      throw new IllegalStateException("Could not project committed lineage", exception);
-    }
-  }
-
-  private String readCommittedLineage(EntityReference from, EntityReference to) {
-    return dao.relationshipDAO()
-        .findActiveLineageDetails(from.getId(), to.getId(), Relationship.UPSTREAM.ordinal())
-        .orElse(null);
-  }
-
-  private void syncCommittedLineage(EntityReference from, EntityReference to, String initial)
-      throws IOException {
-    try {
-      String stored = initial;
-      String written;
-      int writes = 0;
-      // Another writer may commit while search is in flight. Re-read to repair a stale write.
-      do {
-        writeCommittedLineageToSearch(from, to, stored);
-        written = stored;
-        stored = readCommittedLineage(from, to);
-        writes++;
-      } while (!Objects.equals(written, stored) && writes < MAX_COMMITTED_PROJECTION_WRITES);
-      if (!Objects.equals(written, stored)) {
-        throw new IllegalStateException("Committed lineage kept changing during search projection");
-      }
-    } finally {
-      // RDF replays against the live row, so a deleted edge is removed rather than re-added.
-      addLineageToRdf(from, to);
-    }
-  }
-
-  private void writeCommittedLineageToSearch(EntityReference from, EntityReference to, String json)
-      throws IOException {
-    if (json == null) {
-      removeLineageFromSearchChecked(getDocumentUniqueId(from, to));
-    } else {
-      final LineageSearchUpdate update =
-          buildLineageSearchUpdate(from, to, JsonUtils.readValue(json, LineageDetails.class));
-      searchClient.updateLineageChecked(update.index(), update.target(), update.data());
-    }
-    invalidateLineageCacheForEdge(from, to);
-  }
-
-  private boolean insertLineageIfAbsent(
-      CollectionDAO transaction, EntityReference from, EntityReference to, String json) {
-    boolean inserted;
-    try {
-      inserted =
-          transaction
-                  .relationshipDAO()
-                  .insertLineageIfAbsent(
-                      from.getId(),
-                      to.getId(),
-                      from.getType(),
-                      to.getType(),
-                      Relationship.UPSTREAM.ordinal(),
-                      json)
-              == 1;
-    } catch (UnableToExecuteStatementException exception) {
-      // MySQL reports a duplicate with 1062 regardless of the connector's affected-rows setting.
-      if (!(exception.getCause() instanceof SQLException sqlException)
-          || sqlException.getErrorCode() != 1062) {
-        throw exception;
-      }
-      inserted = false;
-    }
-    return inserted;
+    // build Extended Lineage
+    buildExtendedLineage(from, to, lineageDetails, priorDetails, relationAlreadyExists);
   }
 
   private static LineageDetails requestedDetails(final LineageDetails requested) {
@@ -552,31 +349,12 @@ public class LineageRepository {
         updatedBy);
   }
 
-  @FunctionalInterface
-  private interface LineageProjection {
-    void apply(EntityReference from, EntityReference to, LineageDetails details);
-  }
-
-  private record LineageChildWrite(
-      LineageDetails details,
-      LineageDetails priorDetails,
-      boolean childRelationExists,
-      LineageProjection project) {}
-
   private void buildExtendedLineage(
       EntityReference from,
       EntityReference to,
-      LineageDetails details,
+      LineageDetails lineageDetails,
       LineageDetails priorDetails,
       boolean childRelationExists) {
-    buildExtendedLineage(
-        from,
-        to,
-        new LineageChildWrite(details, priorDetails, childRelationExists, this::projectLineage));
-  }
-
-  private void buildExtendedLineage(
-      EntityReference from, EntityReference to, LineageChildWrite write) {
     boolean addService =
         Entity.entityHasField(from.getType(), FIELD_SERVICE)
             && Entity.entityHasField(to.getType(), FIELD_SERVICE);
@@ -591,19 +369,23 @@ public class LineageRepository {
     EntityInterface<?> fromEntity = readFresh(from, fields);
     EntityInterface<?> toEntity = readFresh(to, fields);
 
-    addServiceLineage(fromEntity, toEntity, write);
-    addDomainLineage(fromEntity, toEntity, write);
-    addDataProductsLineage(fromEntity, toEntity, write);
+    addServiceLineage(fromEntity, toEntity, lineageDetails, priorDetails, childRelationExists);
+    addDomainLineage(fromEntity, toEntity, lineageDetails, childRelationExists);
+    addDataProductsLineage(fromEntity, toEntity, lineageDetails, childRelationExists);
   }
 
   private void addServiceLineage(
-      EntityInterface<?> fromEntity, EntityInterface<?> toEntity, LineageChildWrite write) {
+      EntityInterface<?> fromEntity,
+      EntityInterface<?> toEntity,
+      LineageDetails entityLineageDetails,
+      LineageDetails priorDetails,
+      boolean childRelationExists) {
     if (!shouldAddServiceLineage(fromEntity, toEntity)) {
       return;
     }
     EntityReference fromService = fromEntity.getService();
     EntityReference toService = toEntity.getService();
-    EntityReference pipelineService = getPipelineService(write.details());
+    EntityReference pipelineService = getPipelineService(entityLineageDetails);
 
     // An edge that gains, loses, or switches its pipeline feeds a different pair of service edges
     // than it did before. The previous projection has to be released, or the edges it used to feed
@@ -611,12 +393,12 @@ public class LineageRepository {
     // written first: both land on the target service's search doc, and search removals run
     // asynchronously, so a write issued after the release can lose a version conflict and never
     // reach the service view.
-    PriorServiceShape priorShape =
-        write.childRelationExists() ? priorServiceShape(write.priorDetails()) : null;
+    PriorServiceShape priorShape = childRelationExists ? priorServiceShape(priorDetails) : null;
     boolean reshaped = priorShape != null && priorShape.isReshapedTo(pipelineService);
-    boolean childAlreadyCounted = write.childRelationExists() && !reshaped;
+    boolean childAlreadyCounted = childRelationExists && !reshaped;
 
-    insertServiceShape(fromService, toService, pipelineService, write, childAlreadyCounted);
+    insertServiceShape(
+        fromService, toService, pipelineService, entityLineageDetails, childAlreadyCounted);
     if (reshaped && priorShape.isKnown()) {
       releaseServiceShape(fromService, toService, priorShape.pipelineService());
     }
@@ -667,14 +449,16 @@ public class LineageRepository {
       EntityReference fromService,
       EntityReference toService,
       EntityReference pipelineService,
-      LineageChildWrite write,
+      LineageDetails entityLineageDetails,
       boolean childAlreadyCounted) {
     if (pipelineService != null) {
-      insertServiceEdgeIfDistinct(fromService, pipelineService, write, childAlreadyCounted);
-      insertServiceEdgeIfDistinct(pipelineService, toService, write, childAlreadyCounted);
+      insertServiceEdgeIfDistinct(
+          fromService, pipelineService, entityLineageDetails, childAlreadyCounted);
+      insertServiceEdgeIfDistinct(
+          pipelineService, toService, entityLineageDetails, childAlreadyCounted);
       return;
     }
-    insertServiceEdgeIfDistinct(fromService, toService, write, childAlreadyCounted);
+    insertServiceEdgeIfDistinct(fromService, toService, entityLineageDetails, childAlreadyCounted);
   }
 
   /**
@@ -723,20 +507,23 @@ public class LineageRepository {
   private void insertServiceEdgeIfDistinct(
       EntityReference fromService,
       EntityReference toService,
-      LineageChildWrite write,
+      LineageDetails entityLineageDetails,
       boolean childRelationExists) {
     if (fromService.getId().equals(toService.getId())) {
       return;
     }
     LineageDetails serviceDetails =
         getOrCreateLineageDetails(
-                fromService.getId(), toService.getId(), write.details(), childRelationExists)
+                fromService.getId(), toService.getId(), entityLineageDetails, childRelationExists)
             .withPipeline(null);
-    insertLineage(fromService, toService, serviceDetails, write.project());
+    insertLineage(fromService, toService, serviceDetails);
   }
 
   private void addDomainLineage(
-      EntityInterface<?> fromEntity, EntityInterface<?> toEntity, LineageChildWrite write) {
+      EntityInterface<?> fromEntity,
+      EntityInterface<?> toEntity,
+      LineageDetails entityLineageDetails,
+      boolean childRelationExists) {
 
     if (!shouldAddDomainsLineage(fromEntity, toEntity)) {
       return;
@@ -753,17 +540,20 @@ public class LineageRepository {
               getOrCreateLineageDetails(
                       fromDomain.getId(),
                       toDomain.getId(),
-                      write.details(),
-                      write.childRelationExists())
+                      entityLineageDetails,
+                      childRelationExists)
                   .withPipeline(null);
-          insertLineage(fromDomain, toDomain, domainLineageDetails, write.project());
+          insertLineage(fromDomain, toDomain, domainLineageDetails);
         }
       }
     }
   }
 
   private void addDataProductsLineage(
-      EntityInterface<?> fromEntity, EntityInterface<?> toEntity, LineageChildWrite write) {
+      EntityInterface<?> fromEntity,
+      EntityInterface<?> toEntity,
+      LineageDetails entityLineageDetails,
+      boolean childRelationExists) {
 
     if (!shouldAddDataProductLineage(fromEntity, toEntity)) {
       return;
@@ -776,10 +566,10 @@ public class LineageRepository {
               getOrCreateLineageDetails(
                       fromEntityRef.getId(),
                       toEntityRef.getId(),
-                      write.details(),
-                      write.childRelationExists())
+                      entityLineageDetails,
+                      childRelationExists)
                   .withPipeline(null);
-          insertLineage(fromEntityRef, toEntityRef, dataProductsLineageDetails, write.project());
+          insertLineage(fromEntityRef, toEntityRef, dataProductsLineageDetails);
         }
       }
     }
@@ -836,10 +626,7 @@ public class LineageRepository {
   }
 
   private void insertLineage(
-      EntityReference from,
-      EntityReference to,
-      LineageDetails lineageDetails,
-      LineageProjection project) {
+      EntityReference from, EntityReference to, LineageDetails lineageDetails) {
     dao.relationshipDAO()
         .insert(
             from.getId(),
@@ -848,12 +635,19 @@ public class LineageRepository {
             to.getType(),
             Relationship.UPSTREAM.ordinal(),
             JsonUtils.pojoToJson(lineageDetails));
-    project.apply(from, to, lineageDetails);
-  }
+    addLineageToSearch(from, to, lineageDetails);
 
-  private void projectLineage(EntityReference from, EntityReference to, LineageDetails details) {
-    addLineageToSearch(from, to, details);
-    addLineageToRdf(from, to);
+    // Add lineage to RDF
+    if (RdfUpdater.isEnabled()) {
+      EntityRelationship lineageRelationship =
+          new EntityRelationship()
+              .withFromEntity(from.getType())
+              .withFromId(from.getId())
+              .withToEntity(to.getType())
+              .withToId(to.getId())
+              .withRelationshipType(Relationship.UPSTREAM);
+      RdfUpdater.addRelationship(lineageRelationship);
+    }
   }
 
   private String getExtendedLineageFields(boolean service, boolean domain, boolean dataProducts) {
@@ -885,16 +679,6 @@ public class LineageRepository {
 
   private void writeLineageToSearch(
       EntityReference fromEntity, EntityReference toEntity, LineageDetails lineageDetails) {
-    LineageSearchUpdate update = buildLineageSearchUpdate(fromEntity, toEntity, lineageDetails);
-    searchClient.updateLineage(update.index(), update.target(), update.data());
-    invalidateLineageCacheForEdge(fromEntity, toEntity);
-  }
-
-  private record LineageSearchUpdate(
-      String index, Pair<String, String> target, EsLineageData data) {}
-
-  private LineageSearchUpdate buildLineageSearchUpdate(
-      EntityReference fromEntity, EntityReference toEntity, LineageDetails lineageDetails) {
     IndexMapping destinationIndexMapping =
         Entity.getSearchRepository().getIndexMapping(toEntity.getType());
     String destinationIndexName =
@@ -903,7 +687,8 @@ public class LineageRepository {
     EsLineageData lineageData =
         buildEntityLineageData(fromEntity, toEntity, lineageDetails).withToEntity(null);
     Pair<String, String> to = new ImmutablePair<>("_id", toEntity.getId().toString());
-    return new LineageSearchUpdate(destinationIndexName, to, lineageData);
+    searchClient.updateLineage(destinationIndexName, to, lineageData);
+    invalidateLineageCacheForEdge(fromEntity, toEntity);
   }
 
   private void invalidateLineageCacheForEdge(EntityReference from, EntityReference to) {
@@ -963,7 +748,14 @@ public class LineageRepository {
   }
 
   private static void invalidateCachedEdgeAfterCommit(EntityReference from, EntityReference to) {
-    LineageUtil.runAfterCommit(() -> invalidateCachedLineage(from, to), to);
+    LineageUtil.runAfterCommit(
+        () -> {
+          var cachedLineage = org.openmetadata.service.cache.CacheBundle.getCachedLineage();
+          if (cachedLineage != null) {
+            cachedLineage.invalidateEdge(from.getId(), to.getId());
+          }
+        },
+        to);
   }
 
   public static RelationshipRef buildEntityRefLineage(EntityReference entityRef) {
@@ -1927,7 +1719,12 @@ public class LineageRepository {
   private void removeLineageFromSearch(EntityReference fromEntity, EntityReference toEntity) {
     String uniqueValue = getDocumentUniqueId(fromEntity, toEntity);
     try {
-      removeLineageFromSearchChecked(uniqueValue);
+      searchClient.updateChildren(
+          List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
+          "upstreamLineage.docUniqueId",
+          List.of(uniqueValue),
+          new ImmutablePair<>(
+              REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
       invalidateLineageCacheForEdge(fromEntity, toEntity);
     } catch (Exception e) {
       SearchIndexRetryQueue.enqueue(
@@ -1936,15 +1733,6 @@ public class LineageRepository {
           SearchIndexRetryQueue.failureReason("deleteLineageFromSearch", e));
       LOG.error("Failed to delete lineage from search for {}: {}", uniqueValue, e.getMessage());
     }
-  }
-
-  private void removeLineageFromSearchChecked(String uniqueValue) throws IOException {
-    searchClient.updateChildren(
-        List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
-        "upstreamLineage.docUniqueId",
-        List.of(uniqueValue),
-        new ImmutablePair<>(
-            REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
   }
 
   private EntityLineage getLineage(

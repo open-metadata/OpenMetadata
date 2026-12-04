@@ -932,28 +932,11 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   @SneakyThrows
   public void updateLineage(
       String indexName, Pair<String, String> fieldAndValue, EsLineageData lineageData) {
-    if (isClientAvailable) {
-      executeLineageUpdate(indexName, fieldAndValue, lineageData);
-      LOG.info("Successfully updated lineage in ElasticSearch for index: {}", indexName);
-    } else {
-      LOG.error("ElasticSearch client is not available. Cannot update lineage.");
-    }
-  }
-
-  @Override
-  public void updateLineageChecked(
-      String indexName, Pair<String, String> fieldAndValue, EsLineageData lineageData)
-      throws IOException {
     if (!isClientAvailable) {
-      throw new IOException("Elasticsearch is unavailable for lineage projection");
+      LOG.error("ElasticSearch client is not available. Cannot update lineage.");
+      return;
     }
-    EntityManagementClient.requireCompleteLineageUpdate(
-        executeLineageUpdate(indexName, fieldAndValue, lineageData));
-  }
 
-  private UpdateByQueryOutcome executeLineageUpdate(
-      String indexName, Pair<String, String> fieldAndValue, EsLineageData lineageData)
-      throws IOException {
     Map<String, JsonData> params =
         Collections.singletonMap("lineageData", JsonData.of(JsonUtils.getMap(lineageData)));
     Query lineageQuery = buildLineageUpdateQuery(fieldAndValue);
@@ -971,7 +954,9 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
                                 .params(params))
                     .refresh(true));
 
-    return runReconciled("updateLineage", request, true);
+    runReconciled("updateLineage", request, true);
+
+    LOG.info("Successfully updated lineage in ElasticSearch for index: {}", indexName);
   }
 
   @Override

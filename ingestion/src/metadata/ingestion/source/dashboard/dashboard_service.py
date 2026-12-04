@@ -66,12 +66,7 @@ from metadata.ingestion.lineage.sql_lineage import get_column_fqn
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
-from metadata.ingestion.models.ometa_lineage import (
-    OMetaDashboardChartLineageDrain,
-    OMetaDashboardChartLineageRequest,
-    OMetaFQNLineageRequest,
-    OMetaLineageRequest,
-)
+from metadata.ingestion.models.ometa_lineage import OMetaFQNLineageRequest, OMetaLineageRequest
 from metadata.ingestion.models.patch_request import PatchRequest
 from metadata.ingestion.models.topology import (
     NodeStage,
@@ -192,12 +187,6 @@ class DashboardServiceTopology(ServiceTopology):
                 consumer=["dashboard_service"],
                 clear_context=True,
             ),
-            NodeStage(  # pyright: ignore[reportCallIssue]
-                type_=AddLineageRequest,
-                processor="yield_dashboard_chart_lineage",
-                consumer=["dashboard_service"],
-                nullable=True,
-            ),
             NodeStage(
                 type_=AddLineageRequest,
                 processor="yield_dashboard_lineage",
@@ -217,7 +206,6 @@ class DashboardServiceTopology(ServiceTopology):
                 nullable=True,
             ),
         ],
-        post_process=["drain_dashboard_chart_lineage"],
     )
 
 
@@ -241,7 +229,6 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
     dashboard_source_state = PerSourceState(set)
     datamodel_source_state = PerSourceState(set)
     chart_source_state = PerSourceState(set)
-    _has_dashboard_chart_lineage_intents = False
 
     @property
     def tags_registry(self) -> TagRegistry:
@@ -488,85 +475,12 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
     def include_direct_chart_lineage(self) -> bool:
         """
         Whether a connector draws lineage straight from a chart's upstream sources to the chart,
-        on top of the lineage to its dashboard. The Dashboard -> Chart stage ignores it.
+        on top of the lineage to its dashboard. The server draws the Dashboard -> Chart edges
+        itself and ignores it.
 
         Only an explicit false turns it off, so an unset value keeps the schema's default of true.
         """
         return self.source_config.includeDirectChartLineage is not False
-
-    def yield_dashboard_chart_lineage(
-        self, _
-    ) -> Iterable[Either[OMetaDashboardChartLineageRequest] | Either[OMetaLineageRequest] | Either[Barrier]]:
-        """
-        One Dashboard -> Chart edge per chart the server holds under the dashboard, so the
-        visual hierarchy can be walked through lineage. It is a stage of its own so that a
-        connector replacing yield_dashboard_lineage still draws these edges.
-
-        The charts are read back from the server instead of taken from the context: a chart
-        that was filtered out, failed in the connector or was rejected by the server is not
-        under the dashboard and gets no edge. The read returns chart references, which is
-        all an edge needs, so no chart is fetched on its own.
-        """
-        dashboard_name = self.context.get().dashboard  # pyright: ignore[reportAttributeAccessIssue]
-        if not dashboard_name:
-            return
-        try:
-            dashboard_fqn = fqn.build(
-                self.metadata,
-                entity_type=Dashboard,
-                service_name=self.context.get().dashboard_service,  # pyright: ignore[reportAttributeAccessIssue]
-                dashboard_name=dashboard_name,
-            )
-            if not dashboard_fqn:
-                return
-
-            if not self.source_config.overrideLineage and self.metadata.accepts_dashboard_chart_lineage_intents:
-                support = self.metadata.dashboard_chart_lineage_batch_capability
-                if isinstance(support, str):
-                    yield Either(left=StackTraceError(name=dashboard_name, error=support), right=None)
-                    return
-                if support is True:
-                    self._has_dashboard_chart_lineage_intents = True
-                    yield Either(left=None, right=OMetaDashboardChartLineageRequest(dashboard_fqn=dashboard_fqn))
-                    return
-
-            # The immediate write carries the override order across dashboards and remains
-            # the compatibility path for servers without the batch route.
-            yield Either(left=None, right=Barrier(reason="dashboard_chart_lineage_flush"))
-            dashboard = self.metadata.get_by_name(
-                entity=Dashboard,
-                fqn=dashboard_fqn,
-                fields=["charts"],
-            )
-            if not dashboard or not dashboard.charts:
-                return
-            dashboard_reference = EntityReference(  # pyright: ignore[reportCallIssue]
-                id=dashboard.id,
-                type=LINEAGE_MAP[Dashboard],
-                fullyQualifiedName=model_str(dashboard.fullyQualifiedName),
-            )
-            for chart in dashboard.charts.root:
-                lineage = AddLineageRequest(
-                    edge=EntitiesEdge(
-                        fromEntity=dashboard_reference,
-                        toEntity=chart,
-                        lineageDetails=LineageDetails(source=LineageSource.DashboardLineage),
-                    )
-                )
-                yield from self.yield_lineage_request(Either(right=lineage))  # pyright: ignore[reportCallIssue]
-        except Exception as exc:
-            yield Either(  # pyright: ignore[reportCallIssue]
-                left=StackTraceError(
-                    name=dashboard_name,
-                    error=f"Error to yield dashboard chart lineage for [{dashboard_name}]: {exc}",
-                    stackTrace=traceback.format_exc(),
-                )
-            )
-
-    def drain_dashboard_chart_lineage(self) -> Iterable[Either[OMetaDashboardChartLineageDrain]]:
-        if self._has_dashboard_chart_lineage_intents:
-            self._has_dashboard_chart_lineage_intents = False
-            yield Either(left=None, right=OMetaDashboardChartLineageDrain())
 
     def yield_dashboard_lineage(self, dashboard_details: Any) -> Iterable[Either[OMetaLineageRequest]]:
         """

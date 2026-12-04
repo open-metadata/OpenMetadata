@@ -38,7 +38,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
-import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
@@ -76,25 +75,6 @@ class ElasticSearchEntityManagerUpdateByQueryRetryTest {
 
     verify(client, times(2)).updateByQuery(any(UpdateByQueryRequest.class));
     verify(indices).refresh(any(Function.class));
-  }
-
-  @Test
-  void aCheckedLineageUpdateFailsWhenTheDestinationIsMissing() throws Exception {
-    UpdateByQueryResponse missing = response(0, 0);
-    when(client.updateByQuery(any(UpdateByQueryRequest.class))).thenReturn(missing);
-    ElasticSearchEntityManager manager = new ElasticSearchEntityManager(client);
-
-    IOException failure =
-        assertThrows(
-            IOException.class,
-            () ->
-                manager.updateLineageChecked(
-                    "chart_search_index",
-                    Pair.of("_id", "missing-chart"),
-                    new EsLineageData().withDocUniqueId("dashboard-chart")));
-
-    assertEquals("Lineage projection did not update a destination document", failure.getMessage());
-    verify(client).updateByQuery(any(UpdateByQueryRequest.class));
   }
 
   @Test

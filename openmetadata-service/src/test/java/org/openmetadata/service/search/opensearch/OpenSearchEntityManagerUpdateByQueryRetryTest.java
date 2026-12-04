@@ -28,7 +28,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
-import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
@@ -76,27 +75,6 @@ class OpenSearchEntityManagerUpdateByQueryRetryTest {
 
     verify(client, times(2)).updateByQuery(any(UpdateByQueryRequest.class));
     verify(indices).refresh(any(Function.class));
-  }
-
-  @Test
-  void aCheckedLineageUpdateFailsWhenTheDestinationRemainsConflicted() throws Exception {
-    UpdateByQueryResponse conflicted = response(0, 1);
-    when(client.updateByQuery(any(UpdateByQueryRequest.class))).thenReturn(conflicted);
-    OpenSearchEntityManager manager = new OpenSearchEntityManager(client);
-
-    IOException failure =
-        assertThrows(
-            IOException.class,
-            () ->
-                manager.updateLineageChecked(
-                    "chart_search_index",
-                    Pair.of("_id", "chart"),
-                    new EsLineageData().withDocUniqueId("dashboard-chart")));
-
-    assertEquals(
-        "Lineage projection left 1 version conflicts and 0 failures", failure.getMessage());
-    verify(client, times(3)).updateByQuery(any(UpdateByQueryRequest.class));
-    verify(indices, times(2)).refresh(any(Function.class));
   }
 
   @Test
