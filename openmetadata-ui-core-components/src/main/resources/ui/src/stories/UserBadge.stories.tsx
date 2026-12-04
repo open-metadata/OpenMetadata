@@ -12,6 +12,7 @@
  */
 import type { Meta, StoryObj } from '@storybook/react';
 import { UserAvatar } from '../components/application/user/user-avatar';
+import { UserAvatarStack } from '../components/application/user/user-avatar-stack';
 import { UserBadge } from '../components/application/user/user-badge';
 
 const meta = {
@@ -101,6 +102,56 @@ export const Colours: Story = {
         'Mira Fox',
       ].map((name) => (
         <UserBadge key={name} name={name} />
+      ))}
+    </div>
+  ),
+};
+
+const STACK_PEOPLE = [
+  'Shrabanti Paul',
+  'Karthick Sharan',
+  'Vishnu Jain',
+  'Karan Hotchandani',
+  'Keya',
+].map((name) => ({ name }));
+
+export const MultipleUsers: Story = {
+  render: () => (
+    <div className="tw:flex tw:items-start tw:gap-10">
+      {[
+        { label: 'Two', users: STACK_PEOPLE.slice(0, 2) },
+        { label: 'Three', users: STACK_PEOPLE.slice(0, 3) },
+        { label: 'Four or more', users: STACK_PEOPLE },
+        {
+          label: 'Large group',
+          users: [
+            ...STACK_PEOPLE,
+            ...Array.from({ length: 56 }, (_, i) => ({ name: `User ${i}` })),
+          ],
+        },
+        {
+          label: 'Agent goes first',
+          users: [
+            { name: 'Shrabanti Paul' },
+            { name: 'Karan Hotchandani' },
+            { name: 'Glossary Agent', variant: 'agent' as const },
+          ],
+        },
+        {
+          label: 'Deactivated goes last',
+          users: [
+            { name: 'Former Member', variant: 'deactivated' as const },
+            { name: 'Shrabanti Paul' },
+            { name: 'Karan Hotchandani' },
+          ],
+        },
+      ].map(({ label, users }) => (
+        <div
+          className="tw:flex tw:flex-col tw:items-start tw:gap-2"
+          key={label}>
+          <UserAvatarStack users={users} />
+          <span className="tw:text-xs tw:text-tertiary">{label}</span>
+        </div>
       ))}
     </div>
   ),

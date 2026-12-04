@@ -12,14 +12,37 @@
  */
 import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { OwnerChip } from '../owner/owner-chip';
 import { setOwnerRenderer } from '../owner/owner-renderer';
-import { USER_AVATAR_CLASSES } from '../owner/owner-utils';
-import { UserAvatar } from './user-avatar';
+import {
+  getUserColorClasses,
+  getUserInitials,
+  UserAvatar,
+} from './user-avatar';
+import { UserAvatarStack } from './user-avatar-stack';
 import { UserBadge } from './user-badge';
 
-const avatarHue = (element: Element | null) =>
-  (element as HTMLElement | null)?.style.getPropertyValue('--avatar-hue');
+describe('getUserInitials', () => {
+  it('takes the first letters of the first and last word', () => {
+    expect(getUserInitials('Pere Miquel Brull')).toBe('PB');
+    expect(getUserInitials('Karthick Sharan')).toBe('KS');
+  });
+
+  it('takes one letter from a one-word name, in capitals', () => {
+    expect(getUserInitials('Keya')).toBe('K');
+    expect(getUserInitials('admin')).toBe('A');
+  });
+});
+
+describe('getUserColorClasses', () => {
+  it('gives a name one design colour: 100/700, with 950/300 in dark mode', () => {
+    const colour = getUserColorClasses('Karthick Sharan');
+
+    expect(getUserColorClasses('Karthick Sharan')).toBe(colour);
+    expect(colour).toMatch(
+      /tw:bg-([a-z-]+)-100 tw:text-\1-700 .*tw:dark:bg-\1-950 tw:dark:text-\1-300/
+    );
+  });
+});
 
 describe('UserAvatar', () => {
   it.each([
@@ -32,40 +55,13 @@ describe('UserAvatar', () => {
     expect(screen.getByTestId('avatar')).toHaveClass(sizeClass);
   });
 
-  it('names the user on hover and shows their initial', () => {
+  it('names the user on hover and shows their initials', () => {
     render(<UserAvatar name="Karthick Sharan" />);
 
     const avatar = screen.getByRole('img', { name: 'Karthick Sharan' });
 
     expect(avatar).toHaveAttribute('title', 'Karthick Sharan');
-    expect(avatar).toHaveTextContent(/^K$/);
-  });
-
-  it('gives a person the same colour and initial as their OwnerChip', () => {
-    render(
-      <>
-        <UserAvatar data-testid="avatar" name="Karthick Sharan" />
-        <OwnerChip
-          interactive={false}
-          owner={{
-            id: 'u1',
-            name: 'karthick',
-            displayName: 'Karthick Sharan',
-            type: 'user',
-          }}
-        />
-      </>
-    );
-
-    const avatar = screen.getByTestId('avatar');
-    const ownerAvatar = screen
-      .getByTestId('Karthick Sharan')
-      .querySelector('[style]');
-
-    expect(avatar).toHaveClass(...USER_AVATAR_CLASSES.split(' '));
-    expect(avatarHue(avatar)).toBe(avatarHue(ownerAvatar));
-    expect(avatar).toHaveTextContent('K');
-    expect(ownerAvatar).toHaveTextContent('K');
+    expect(avatar).toHaveTextContent(/^KS$/);
   });
 
   it('shows the agent icon instead of an initial', () => {
@@ -94,7 +90,6 @@ describe('UserAvatar', () => {
       'tw:bg-utility-gray-100',
       'tw:text-utility-gray-600'
     );
-    expect(avatarHue(avatar)).toBe('');
   });
 });
 
@@ -106,7 +101,7 @@ describe('UserBadge', () => {
 
     const badge = screen.getByTestId('badge');
 
-    expect(badge).toHaveTextContent('KKarthick Sharan');
+    expect(badge).toHaveTextContent('KSKarthick Sharan');
     expect(badge).not.toHaveAttribute('title');
   });
 
@@ -157,5 +152,49 @@ describe('UserBadge', () => {
     );
 
     expect(screen.queryByTestId('card')).not.toBeInTheDocument();
+  });
+});
+
+describe('UserAvatarStack', () => {
+  const people = ['Shrabanti Paul', 'Karthick Sharan', 'Vishnu Jain'].map(
+    (name) => ({ name })
+  );
+
+  it('shows up to three avatars with no count', () => {
+    render(<UserAvatarStack data-testid="stack" users={people} />);
+
+    expect(screen.getAllByRole('img')).toHaveLength(3);
+    expect(
+      screen.queryByTestId('user-avatar-stack-count')
+    ).not.toBeInTheDocument();
+  });
+
+  it('collapses the rest into a count', () => {
+    render(
+      <UserAvatarStack
+        users={[...people, { name: 'Karan Hotchandani' }, { name: 'Keya' }]}
+      />
+    );
+
+    expect(screen.getAllByRole('img')).toHaveLength(3);
+    expect(screen.getByTestId('user-avatar-stack-count')).toHaveTextContent(
+      '+2'
+    );
+  });
+
+  it('puts agents first and deactivated accounts last', () => {
+    render(
+      <UserAvatarStack
+        users={[
+          { name: 'Former Member', variant: 'deactivated' },
+          { name: 'Shrabanti Paul' },
+          { name: 'Glossary Agent', variant: 'agent' },
+        ]}
+      />
+    );
+
+    expect(
+      screen.getAllByRole('img').map((avatar) => avatar.getAttribute('title'))
+    ).toEqual(['Glossary Agent', 'Shrabanti Paul', 'Former Member']);
   });
 });

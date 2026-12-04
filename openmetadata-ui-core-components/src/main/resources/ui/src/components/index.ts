@@ -202,6 +202,7 @@ export * from './common/document-title/document-title';
 export * from './application/page-header/page-header';
 export * from './application/stat-card/stat-card';
 export * from './application/user/user-avatar';
+export * from './application/user/user-avatar-stack';
 export * from './application/user/user-badge';
 
 // Foundations
