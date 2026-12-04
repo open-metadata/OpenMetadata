@@ -108,7 +108,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   // Cap on how long a realtime bulk write blocks the (post-commit, request-thread) caller so a
   // stalled search backend can't hold the thread indefinitely; the async result is still handled.
   private static final long BULK_AWAIT_TIMEOUT_SECONDS = 30;
-  private static final int MAX_SCRIPT_DELETE_ATTEMPTS = 3;
+  private static final int MAX_DELETE_ATTEMPTS = 3;
 
   public ElasticSearchEntityManager(ElasticsearchClient client) {
     this.client = client;
@@ -262,34 +262,13 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
       return;
     }
 
-    DeleteByQueryResponse response =
-        client.deleteByQuery(buildDeleteByFieldsRequest(indexNames, fieldAndValue));
-
-    LOG.info(
-        "DeleteByQuery response From ES - Deleted: {}, Failures: {}",
-        response.deleted(),
-        response.failures().size());
-
-    if (response.versionConflicts() != null && response.versionConflicts() > 0) {
-      LOG.warn(
-          "DeleteByQuery skipped {} documents due to version conflicts for indices: {}, fields: {}",
-          response.versionConflicts(),
-          indexNames,
-          fieldAndValue);
-    }
-
-    if (!response.failures().isEmpty()) {
-      String failureDetails =
-          response.failures().stream()
-              .map(BulkIndexByScrollFailure::toString)
-              .collect(Collectors.joining("; "));
-      LOG.error("DeleteByQuery encountered failures: {}", failureDetails);
-    }
+    deleteWithRetry(buildDeleteByFieldsRequest(indexNames, fieldAndValue));
   }
 
   /**
    * A reindex can rewrite matched child docs between the scroll and the delete; with the default
-   * conflicts=abort the whole cleanup failed with 409, so conflicted docs are skipped instead.
+   * conflicts=abort the whole cleanup failed with 409, so the request proceeds past conflicts and
+   * {@link #deleteWithRetry} retries them.
    */
   DeleteByQueryRequest buildDeleteByFieldsRequest(
       List<String> indexNames, List<Pair<String, String>> fieldAndValue) {
@@ -298,12 +277,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
       boolQueryBuilder.must(
           Query.of(q -> q.term(t -> t.field(p.getKey()).value(FieldValue.of(p.getValue())))));
     }
-    return DeleteByQueryRequest.of(
-        d ->
-            d.index(indexNames)
-                .query(q -> q.bool(boolQueryBuilder.build()))
-                .conflicts(Conflicts.Proceed)
-                .refresh(true));
+    return deleteRequest(indexNames, Query.of(q -> q.bool(boolQueryBuilder.build())));
   }
 
   @Override
@@ -313,30 +287,12 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
       return;
     }
 
-    DeleteByQueryResponse response =
-        client.deleteByQuery(
-            d ->
-                d.index(indexName)
-                    .query(
-                        q ->
-                            q.prefix(
-                                p ->
-                                    p.field("fullyQualifiedName.keyword")
-                                        .value(fqnPrefix.toLowerCase())))
-                    .refresh(true));
-
-    LOG.info(
-        "DeleteByQuery by FQN prefix response from ES - Deleted: {}, Failures: {}",
-        response.deleted(),
-        response.failures().size());
-
-    if (!response.failures().isEmpty()) {
-      String failureDetails =
-          response.failures().stream()
-              .map(BulkIndexByScrollFailure::toString)
-              .collect(Collectors.joining("; "));
-      LOG.error("DeleteByQuery by FQN prefix encountered failures: {}", failureDetails);
-    }
+    Query prefixQuery =
+        Query.of(
+            q ->
+                q.prefix(
+                    p -> p.field("fullyQualifiedName.keyword").value(fqnPrefix.toLowerCase())));
+    deleteWithRetry(deleteRequest(List.of(indexName), prefixQuery));
   }
 
   @Override
@@ -347,35 +303,40 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
       return;
     }
 
-    DeleteByQueryRequest request = buildDeleteByScriptRequest(indexName, scriptTxt, params);
-    for (int attempt = 1; attempt <= MAX_SCRIPT_DELETE_ATTEMPTS; attempt++) {
+    deleteWithRetry(buildDeleteByScriptRequest(indexName, scriptTxt, params));
+  }
+
+  private static DeleteByQueryRequest deleteRequest(List<String> indexNames, Query query) {
+    return DeleteByQueryRequest.of(
+        d -> d.index(indexNames).query(query).conflicts(Conflicts.Proceed).refresh(true));
+  }
+
+  /**
+   * Runs a delete-by-query that proceeds past version conflicts and retries them against a
+   * refreshed index, so a document rewritten since the last refresh is still deleted
+   * (ADR:2026-11-19-a-synchronous-delete-by-query-retries-version-conflicts).
+   */
+  private void deleteWithRetry(DeleteByQueryRequest request) throws IOException {
+    for (int attempt = 1; attempt <= MAX_DELETE_ATTEMPTS; attempt++) {
       if (attempt > 1) {
         client.indices().refresh(r -> r.index(request.index()));
       }
       DeleteByQueryResponse response = client.deleteByQuery(request);
       LOG.info(
-          "DeleteByQuery by script response from ES - Attempt: {}, Deleted: {}, Version conflicts: {}, Failures: {}",
+          "DeleteByQuery response from ES on {} - Attempt: {}, Deleted: {}, Version conflicts: {}, Failures: {}",
+          request.index(),
           attempt,
           response.deleted(),
           response.versionConflicts(),
           response.failures().size());
-      if (!response.failures().isEmpty() || Boolean.TRUE.equals(response.timedOut())) {
-        LOG.error(
-            "DeleteByQuery script on {} failed: {}, timed out: {}",
-            indexName,
-            response.failures(),
-            response.timedOut());
+      if (SearchUtils.isFinalDeleteAttempt(
+          request.index(),
+          response.failures(),
+          Boolean.TRUE.equals(response.timedOut()),
+          zeroIfNull(response.versionConflicts()),
+          attempt,
+          MAX_DELETE_ATTEMPTS)) {
         break;
-      }
-      if (zeroIfNull(response.versionConflicts()) == 0) {
-        break;
-      }
-      if (attempt == MAX_SCRIPT_DELETE_ATTEMPTS) {
-        LOG.warn(
-            "DeleteByQuery script on {} left {} version conflict(s) after {} attempts",
-            indexName,
-            response.versionConflicts(),
-            attempt);
       }
     }
   }
@@ -407,18 +368,20 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
       return;
     }
 
-    client.update(
-        u ->
-            u.index(indexName)
-                .id(docId)
-                .refresh(Refresh.True)
-                .retryOnConflict(3)
-                .script(
-                    s ->
-                        s.source(ss -> ss.scriptString(scriptTxt))
-                            .lang(ScriptLanguage.Painless)
-                            .params(Map.of())),
-        Map.class);
+    SearchRetryUtil.executeWithRetry(
+        () ->
+            client.update(
+                u ->
+                    u.index(indexName)
+                        .id(docId)
+                        .refresh(Refresh.True)
+                        .retryOnConflict(3)
+                        .script(
+                            s ->
+                                s.source(ss -> ss.scriptString(scriptTxt))
+                                    .lang(ScriptLanguage.Painless)
+                                    .params(Map.of())),
+                Map.class));
     LOG.info(
         "Successfully soft deleted/restored entity in ElasticSearch for index: {}, docId: {}",
         indexName,
@@ -485,19 +448,10 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
             indexName,
             docId);
       } else {
-        SearchIndexRetryQueue.enqueue(
-            docId, null, SearchIndexRetryQueue.failureReason("updateEntity", e));
-        LOG.error(
-            "Failed to update entity in ElasticSearch for index: {}, docId: {}",
-            indexName,
-            docId,
-            e);
+        SearchUtils.queueFailedUpdate("ElasticSearch", indexName, docId, e);
       }
     } catch (IOException e) {
-      SearchIndexRetryQueue.enqueue(
-          docId, null, SearchIndexRetryQueue.failureReason("updateEntity", e));
-      LOG.error(
-          "Failed to update entity in ElasticSearch for index: {}, docId: {}", indexName, docId, e);
+      SearchUtils.queueFailedUpdate("ElasticSearch", indexName, docId, e);
     }
   }
 
@@ -736,9 +690,12 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
     List<FieldValue> fieldValues = values.stream().map(FieldValue::of).toList();
     List<Query> matches = new ArrayList<>(nestedTermsQueries(nestedPaths, field, values));
     for (String path : objectPaths) {
-      matches.add(
-          Query.of(
-              q -> q.terms(t -> t.field(path + "." + field).terms(tv -> tv.value(fieldValues)))));
+      // A copy no mapping declares, such as a subdomain's parent, is mapped dynamically as text,
+      // which splits an id into tokens; its keyword sub-field holds the whole id.
+      for (String idField : List.of(path + "." + field, path + "." + field + ".keyword")) {
+        matches.add(
+            Query.of(q -> q.terms(t -> t.field(idField).terms(tv -> tv.value(fieldValues)))));
+      }
     }
     updateAnyMatchInBackground(indexNames, matches, updates);
   }
@@ -896,8 +853,26 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   public void updateByFqnPrefix(
       String indexName, String oldParentFQN, String newParentFQN, String prefixFieldCondition) {
     try {
+      // The entity itself or one under it: a bare prefix also matches a sibling whose name merely
+      // starts with the same text ("svc.raw" would match "svc.rawdata").
       Query prefixQuery =
-          Query.of(q -> q.prefix(p -> p.field(prefixFieldCondition).value(oldParentFQN)));
+          Query.of(
+              q ->
+                  q.bool(
+                      b ->
+                          b.should(
+                                  s ->
+                                      s.term(
+                                          t ->
+                                              t.field(prefixFieldCondition)
+                                                  .value(FieldValue.of(oldParentFQN))))
+                              .should(
+                                  s ->
+                                      s.prefix(
+                                          p ->
+                                              p.field(prefixFieldCondition)
+                                                  .value(oldParentFQN + Entity.SEPARATOR)))
+                              .minimumShouldMatch("1")));
 
       Map<String, JsonData> params =
           Map.of(
@@ -917,7 +892,10 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
                                   .params(params))
                       .refresh(true));
 
-      runReconciled("updateByFqnPrefix", request, !newParentFQN.contains(oldParentFQN));
+      runReconciled(
+          "updateByFqnPrefix",
+          request,
+          UpdateByQueryReconciler.prefixRenameIsReplaySafe(oldParentFQN, newParentFQN));
 
       LOG.info("Successfully propagated FQN updates for parent FQN: {}", oldParentFQN);
 
@@ -1021,22 +999,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
                               return u;
                             })));
 
-    // Execute delete-by-query with refresh
-    DeleteByQueryResponse response =
-        client.deleteByQuery(d -> d.index(index).query(query).refresh(true));
-
-    LOG.info(
-        "DeleteByQuery response from ES - Deleted: {}, Failures: {}",
-        response.deleted(),
-        response.failures().size());
-
-    if (!response.failures().isEmpty()) {
-      String failureDetails =
-          response.failures().stream()
-              .map(BulkIndexByScrollFailure::toString)
-              .collect(Collectors.joining("; "));
-      LOG.error("DeleteByQuery encountered failures: {}", failureDetails);
-    }
+    deleteWithRetry(deleteRequest(List.of(index), query));
   }
 
   @Override
@@ -1077,22 +1040,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
     // Combine both queries with a bool query
     Query combinedQuery = Query.of(q -> q.bool(b -> b.must(rangeQuery).must(termQuery)));
 
-    // Execute delete-by-query with refresh
-    DeleteByQueryResponse response =
-        client.deleteByQuery(d -> d.index(index).query(combinedQuery).refresh(true));
-
-    LOG.info(
-        "DeleteByRangeAndTerm response from ES - Deleted: {}, Failures: {}",
-        response.deleted(),
-        response.failures().size());
-
-    if (!response.failures().isEmpty()) {
-      String failureDetails =
-          response.failures().stream()
-              .map(BulkIndexByScrollFailure::toString)
-              .collect(Collectors.joining("; "));
-      LOG.error("DeleteByRangeAndTerm encountered failures: {}", failureDetails);
-    }
+    deleteWithRetry(deleteRequest(List.of(index), combinedQuery));
   }
 
   @Override
@@ -1696,18 +1644,20 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
     BulkResponse response = client.bulk(b -> b.operations(operations).refresh(Refresh.True));
 
     if (response.errors()) {
-      LOG.error(
-          "Bulk reindex encountered errors. Total: {}, Failed: {}",
-          entities.size(),
-          response.items().stream().filter(item -> item.error() != null).count());
-
-      response.items().stream()
-          .filter(item -> item.error() != null)
-          .forEach(
-              item -> LOG.error("Reindex failed for ID {}: {}", item.id(), item.error().reason()));
+      SearchUtils.reportReindexFailures(entities, bulkItemFailures(response));
     } else {
       LOG.info("Successfully reindexed {} entities in ElasticSearch", entities.size());
     }
+  }
+
+  static List<SearchUtils.BulkItemFailure> bulkItemFailures(BulkResponse response) {
+    return response.items().stream()
+        .filter(item -> item.error() != null)
+        .map(
+            item ->
+                new SearchUtils.BulkItemFailure(
+                    item.id(), item.status(), item.error().type(), item.error().reason()))
+        .toList();
   }
 
   @Override

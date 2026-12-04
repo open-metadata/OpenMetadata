@@ -1,7 +1,7 @@
 # Python CI selects workloads by event and shares preparation across runners
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-20 (entrypoint ownership); v3 2026-11-23 (runner consolidation); v4 2026-11-25 (single PR Python job); v5 2026-11-26 (nightly selection and reporting); v6 2026-11-26 (native PR Python check); v7 2026-11-27 (nightly alerts go to the failing job's owner); v8 2026-11-27 (shared status gate); v9 2026-11-30 (nightly v2 connector E2E)
+- **Revisions:** v1 2026-11-11 (initial); v2 2026-11-20 (entrypoint ownership); v3 2026-11-23 (runner consolidation); v4 2026-11-25 (single PR Python job); v5 2026-11-26 (nightly selection and reporting); v6 2026-11-26 (native PR Python check); v7 2026-11-27 (nightly alerts go to the failing job's owner); v8 2026-11-27 (shared status gate); v9 2026-11-30 (nightly v2 connector E2E); v10 2026-12-02 (Java Sonar removed)
 - **Deciders:** Pablo Takara
 - **Guard:** reviewer; `actionlint`; `ingestion/tests/cli_e2e_v2/meta/test_ci_workflow.py`
 - **Related:** ADR:2026-11-09-python-classification-models-use-explicit-profiles-and-caches; https://github.com/open-metadata/OpenMetadata/issues/35889; https://github.com/open-metadata/OpenMetadata/pull/37562; https://github.com/open-metadata/OpenMetadata/pull/38105
@@ -188,3 +188,9 @@ that run history, which manual dispatch did not produce. The offset spreads load
 suites share; Snowflake jobs stay serialized by the shared concurrency group. The v2 run reports
 through its own workflow status and does not join the nightly gate or its Slack notification
 during stabilization. Release-branch scheduling is a separate change.
+
+## Amendment: Java Sonar removed (2026-12-02)
+
+The nightly no longer runs Java Sonar analysis (ADR:2026-12-02-java-sonar-analysis-no-longer-runs-in-ci),
+so the rule above that a Java Sonar failure on its own is reported without a mention no longer
+applies. Every nightly alert mentions the owning team's on-duty group.

@@ -84,6 +84,7 @@ export const Owner = ({
   className,
   hasPermission,
   selectorContent,
+  interactive = true,
   'data-testid': dataTestId = 'owner-label',
 }: OwnerProps) => {
   const { t } = useCoreTranslation();
@@ -186,6 +187,7 @@ export const Owner = ({
         data-testid={dataTestId}>
         <OwnerAvatarStack
           avatarSize={avatarSize}
+          interactive={interactive}
           maxVisibleOwners={maxVisibleOwners}
           ownerDisplayName={ownerDisplayName}
           owners={owners}
@@ -221,6 +223,7 @@ export const Owner = ({
         <div className="tw:flex tw:max-w-full tw:min-w-0 tw:items-center tw:gap-2">
           <OwnerAvatarStack
             avatarSize={avatarSize}
+            interactive={interactive}
             maxVisibleOwners={maxVisibleOwners}
             ownerDisplayName={ownerDisplayName}
             owners={owners}
@@ -246,12 +249,20 @@ export const Owner = ({
           <OwnerChip
             isCompactView
             avatarSize={avatarSize}
+            interactive={interactive}
             key={owner.id || owner.name || String(i)}
             owner={owner}
             ownerDisplayName={ownerDisplayName}
           />
         ))}
-        {overflowOwners.length > 0 && (
+        {overflowOwners.length > 0 && !interactive && (
+          <span
+            className="tw:text-xs tw:font-medium tw:text-secondary tw:tabular-nums"
+            data-testid="owner-overflow-count">
+            +{overflowOwners.length}
+          </span>
+        )}
+        {overflowOwners.length > 0 && interactive && (
           <PopoverTrigger>
             <button
               className="tw:text-xs tw:font-medium tw:text-secondary tw:hover:text-primary tw:tabular-nums"
@@ -262,6 +273,7 @@ export const Owner = ({
               {overflowOwners.map((owner, i) => (
                 <OwnerChip
                   avatarSize={avatarSize}
+                  interactive={interactive}
                   isCompactView={false}
                   key={owner.id || owner.name || String(i)}
                   owner={owner}

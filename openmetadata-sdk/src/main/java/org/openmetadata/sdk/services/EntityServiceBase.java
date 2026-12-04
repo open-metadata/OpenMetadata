@@ -323,7 +323,9 @@ public abstract class EntityServiceBase<T> {
         // fields the caller explicitly submitted, to avoid accidental remove ops for
         // server-populated fields the caller never touched (e.g. /service, /displayName).
         originalNode = fetchUpdateBaseline(id, entity, updatedNode);
-        pruneFieldsNotPresentInUpdated(originalNode, updatedNode);
+        if (!isServerRepresentation(updatedNode)) {
+          pruneFieldsNotPresentInUpdated(originalNode, updatedNode);
+        }
       } else {
         originalNode = snapshot.deepCopy();
       }
@@ -356,7 +358,8 @@ public abstract class EntityServiceBase<T> {
         }
       }
       return saved;
-    } catch (Exception e) {
+    } catch (IllegalArgumentException e) {
+      // Only the local JSON conversion is wrapped; a server error keeps its type and status.
       throw new OpenMetadataException("Failed to update entity: " + e.getMessage(), e);
     }
   }
@@ -433,6 +436,15 @@ public abstract class EntityServiceBase<T> {
       }
       pruneFieldsNotPresentInUpdated(originalObj.get(fieldName), updatedNode.get(fieldName));
     }
+  }
+
+  /**
+   * An entity the server returned (from create, update, or a list) carries its version and
+   * updatedAt, so a field missing from it was cleared by the caller and must become a remove op. A
+   * hand-built partial entity carries neither, and its missing fields mean "leave unchanged".
+   */
+  private static boolean isServerRepresentation(JsonNode updatedNode) {
+    return updatedNode.hasNonNull("version") && updatedNode.hasNonNull("updatedAt");
   }
 
   private boolean requiresFetch(T entity, String field, JsonNode value) {

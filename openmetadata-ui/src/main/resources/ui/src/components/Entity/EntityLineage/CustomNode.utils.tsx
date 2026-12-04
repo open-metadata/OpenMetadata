@@ -13,6 +13,7 @@
 import {
   ButtonUtility,
   Skeleton,
+  Tooltip,
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
@@ -193,9 +194,43 @@ export const getCollapseHandle = (
   );
 };
 
+// The parent path gives way first, so a deep path never hides the column name;
+// the name keeps at most 3/4 so some of the path always shows.
+const ColumnNameLabel = ({
+  name,
+  parentPath,
+}: {
+  name: string;
+  parentPath?: string;
+}) =>
+  parentPath ? (
+    <Tooltip
+      excludeTriggerFromTabOrder
+      title={`${parentPath}.${name}`}
+      triggerClassName="custom-node-column-label tw:flex tw:min-w-0 tw:max-w-full">
+      <Typography
+        as="span"
+        className="tw:min-w-0 tw:truncate"
+        color="secondary">
+        {`${parentPath}.`}
+      </Typography>
+      <Typography as="span" className="tw:max-w-3/4 tw:shrink-0 tw:truncate">
+        {name}
+      </Typography>
+    </Tooltip>
+  ) : (
+    <Typography
+      as="span"
+      className="custom-node-column-label"
+      ellipsis={{ tooltip: true }}>
+      {name}
+    </Typography>
+  );
+
 const getColumnNameContent = (
   column: EntityChildrenItem,
-  isLoading: boolean
+  isLoading: boolean,
+  parentPath?: string
 ) => {
   if (isLoading) {
     return <Skeleton height={32} variant="rounded" width={72} />;
@@ -211,12 +246,7 @@ const getColumnNameContent = (
           })}
         </div>
       )}
-      <Typography
-        as="span"
-        className="custom-node-column-label"
-        ellipsis={{ tooltip: true }}>
-        {getEntityName(column)}
-      </Typography>
+      <ColumnNameLabel name={getEntityName(column)} parentPath={parentPath} />
     </>
   );
 };
@@ -227,6 +257,8 @@ interface ColumnContentProps {
   isLoading: boolean;
   summary?: ColumnTestSummaryDefinition;
   depth?: number;
+  // Shown before the name when the list is flattened and parent rows are hidden.
+  parentPath?: string;
   className?: string;
   onColumnHover?: (columnFqn?: string) => void;
   onColumnSelect?: (columnFqn?: string) => void;
@@ -243,6 +275,7 @@ const ColumnContentInner = ({
   isLoading,
   summary,
   depth = 0,
+  parentPath,
   className = '',
   onColumnHover,
   onColumnSelect,
@@ -281,8 +314,8 @@ const ColumnContentInner = ({
   }, [onColumnHover, selectedColumn, setTracedColumns]);
 
   const columnNameContentRender = useMemo(
-    () => getColumnNameContent(column, isLoading),
-    [column, isLoading]
+    () => getColumnNameContent(column, isLoading, parentPath),
+    [column, isLoading, parentPath]
   );
 
   return (
@@ -346,6 +379,7 @@ export const ColumnContent = memo(ColumnContentInner, (prev, next) => {
   const renderPropsEqual =
     prev.summary === next.summary &&
     prev.depth === next.depth &&
+    prev.parentPath === next.parentPath &&
     prev.className === next.className;
   const columnCallbacksEqual =
     prev.onColumnHover === next.onColumnHover &&

@@ -46,6 +46,11 @@ import org.openmetadata.service.util.RestUtil.PutResponse;
 
 @Repository
 public class OntologyChangeSetRepository extends EntityRepository<OntologyChangeSet> {
+  private static final List<StoredParentReference<OntologyChangeSet>> STORED_PARENT_REFERENCES =
+      List.of(
+          new StoredParentReference<>(
+              OntologyChangeSet::getOntology, OntologyChangeSet::setOntology));
+
   private static final String UPDATE_FIELDS =
       "operations,undoCursor,state,reviewTask,applicationResult";
 
@@ -391,5 +396,10 @@ public class OntologyChangeSetRepository extends EntityRepository<OntologyChange
       recordChange(
           "applicationResult", original.getApplicationResult(), updated.getApplicationResult());
     }
+  }
+
+  @Override
+  protected List<StoredParentReference<OntologyChangeSet>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 }
