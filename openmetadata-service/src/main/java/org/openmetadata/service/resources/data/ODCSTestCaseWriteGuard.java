@@ -23,6 +23,7 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.datacontract.odcs.ODCSTestCaseMaterializer;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.dqtests.TestCaseWriteAuthRequests;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
@@ -85,16 +86,32 @@ final class ODCSTestCaseWriteGuard implements ODCSTestCaseMaterializer.WriteGuar
 
   @Override
   public void authorize(TestCase testCase, boolean overwritesExisting) {
+    List<AuthRequest> requests =
+        overwritesExisting
+            ? TestCaseWriteAuthRequests.forUpdate(testCase)
+            : createRequests(testCase);
+    authorizer.authorizeRequests(securityContext, requests, AuthorizationLogic.ANY);
+  }
+
+  @Override
+  public void authorize(TestCase testCase, TestCase existing) {
     List<AuthRequest> requests;
-    if (overwritesExisting) {
-      requests = TestCaseWriteAuthRequests.forUpdate(testCase);
+    if (existing != null) {
+      TestCaseRepository repository =
+          (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
+      TestCase directExisting = TestCaseWriteAuthRequests.hydrateDirectFields(repository, existing);
+      requests = TestCaseWriteAuthRequests.forUpdate(directExisting, testCase);
     } else {
-      limits.enforceLimits(
-          securityContext,
-          new CreateResourceContext<>(Entity.TEST_CASE, testCase),
-          new OperationContext(Entity.TEST_CASE, MetadataOperation.CREATE_TESTS));
-      requests = TestCaseWriteAuthRequests.forCreate(testCase);
+      requests = createRequests(testCase);
     }
     authorizer.authorizeRequests(securityContext, requests, AuthorizationLogic.ANY);
+  }
+
+  private List<AuthRequest> createRequests(TestCase testCase) {
+    limits.enforceLimits(
+        securityContext,
+        new CreateResourceContext<>(Entity.TEST_CASE, testCase),
+        new OperationContext(Entity.TEST_CASE, MetadataOperation.CREATE_TESTS));
+    return TestCaseWriteAuthRequests.forCreate(testCase);
   }
 }

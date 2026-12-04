@@ -32,6 +32,7 @@ import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.resources.dqtests.TestCaseMapper;
+import org.openmetadata.service.security.ImpersonationContext;
 
 /**
  * Creates, or updates, the test cases {@link ODCSQualityRuleMapper} described. A test case with the
@@ -48,6 +49,10 @@ public final class ODCSTestCaseMaterializer {
   @FunctionalInterface
   public interface WriteGuard {
     void authorize(TestCase testCase, boolean overwritesExisting);
+
+    default void authorize(TestCase testCase, TestCase existing) {
+      authorize(testCase, existing != null);
+    }
   }
 
   /**
@@ -106,14 +111,14 @@ public final class ODCSTestCaseMaterializer {
     planned.stream()
         .filter(Write.class::isInstance)
         .map(Write.class::cast)
-        .forEach(write -> request.guard().authorize(write.testCase(), write.overwritesExisting()));
+        .forEach(write -> request.guard().authorize(write.testCase(), write.existing()));
     return planned;
   }
 
   /** What becomes of one rule's test case, decided before anything is written. */
   private sealed interface Step permits Write, Linked, Skip {}
 
-  private record Write(TestCaseOutcome outcome, TestCase testCase, boolean overwritesExisting)
+  private record Write(TestCaseOutcome outcome, TestCase testCase, TestCase existing)
       implements Step {}
 
   private record Linked(EntityReference testCase) implements Step {}
@@ -136,19 +141,23 @@ public final class ODCSTestCaseMaterializer {
     if (existing != null) {
       testCase.setEntityStatus(existing.getEntityStatus());
     }
-    return new Write(outcome, testCase, existing != null);
+    return new Write(outcome, testCase, existing);
   }
 
   private Step persist(Write write, String user) {
     Step settled;
     try {
-      repository.prepareInternal(write.testCase(), write.overwritesExisting());
-      settled =
-          new Linked(
-              repository
-                  .createOrUpdate(null, write.testCase(), user)
-                  .getEntity()
-                  .getEntityReference());
+      TestCase saved;
+      if (write.existing() != null) {
+        repository.prepareInternal(write.testCase(), true);
+        saved =
+            repository.updateIfCurrent(null, write.existing(), write.testCase(), user).getEntity();
+      } else {
+        saved =
+            repository.create(
+                null, write.testCase(), user, ImpersonationContext.getImpersonatedBy());
+      }
+      settled = new Linked(saved.getEntityReference());
     } catch (IllegalArgumentException | BadRequestException | EntityNotFoundException e) {
       LOG.debug("Test case for ODCS rule '{}' was rejected", write.outcome().rule().getName(), e);
       settled = new Skip(new UnsupportedOutcome(write.outcome().rule(), rejectedReason(e)));
@@ -162,13 +171,14 @@ public final class ODCSTestCaseMaterializer {
             null,
             fullyQualifiedName,
             repository.getFields(TEST_DEFINITION_FIELD),
-            Include.NON_DELETED,
+            Include.ALL,
             false)
         .orElse(null);
   }
 
   private static boolean isOwnedBySomeoneElse(TestCase existing, Request request) {
     return existing != null
+        && !Boolean.TRUE.equals(existing.getDeleted())
         && !request.ownedTestCaseIds().contains(existing.getId())
         && !existing.getName().startsWith(ODCSTestCaseNames.GENERATED_PREFIX);
   }
