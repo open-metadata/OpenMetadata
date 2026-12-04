@@ -25,6 +25,7 @@ import { Box } from '../components/base/box/box';
 import { ProgressBar } from '../components/base/progress-indicators/progress-indicators';
 import { Typography } from '../components/foundations/typography';
 import {
+  ApiEndpoint,
   Application,
   Bot,
   Column,
@@ -36,6 +37,7 @@ import {
   GlossaryTerm,
   MlModel,
   Pipeline,
+  Query,
   Table,
   TestCase,
   TestSuite,
@@ -124,6 +126,60 @@ export const DataAsset: Story = {
           },
         ]}
       />
+    </ContextCard>
+  ),
+};
+
+export const QueryPreview: Story = {
+  render: () => (
+    <ContextCard family="data">
+      <ContextCard.Header
+        icon={Query}
+        path={['snowflake_prod']}
+        title="Top customers last 30d"
+        typeLabel="Query"
+      />
+      <ContextCard.Code>
+        {`SELECT customer_id, SUM(total) AS revenue
+FROM orders
+WHERE ordered_at > CURRENT_DATE - 30
+GROUP BY customer_id`}
+      </ContextCard.Code>
+      <ContextCard.Pills
+        pills={[
+          { label: 'Duration', value: '2.4 s' },
+          { label: 'Ran', value: ago(DAY) },
+        ]}
+      />
+      <ContextCard.Rows rows={[owners('Laura Gómez')]} />
+    </ContextCard>
+  ),
+};
+
+export const ApiEndpointMethod: Story = {
+  render: () => (
+    <ContextCard family="data">
+      <ContextCard.Header
+        icon={ApiEndpoint}
+        path={['Orders API']}
+        title="getOrder"
+        typeLabel="API endpoint"
+      />
+      <ContextCard.Visual>
+        <Badge color="success" size="sm" type="color">
+          GET
+        </Badge>
+        <Typography size="text-sm" weight="medium">
+          /orders/{'{id}'}
+        </Typography>
+      </ContextCard.Visual>
+      <ContextCard.Pills
+        pills={[
+          { label: 'Request', value: '2 fields' },
+          { label: 'Response', value: '17 fields' },
+        ]}
+      />
+      <ContextCard.Rows rows={[owners('Orders Team')]} />
     </ContextCard>
   ),
 };

@@ -527,6 +527,34 @@ describe('ContextCard.Rows', () => {
   });
 });
 
+describe('ContextCard.Code', () => {
+  it('shows a query on one line, ellipsized, on the pill surface', () => {
+    render(
+      <ContextCard.Code>
+        {'SELECT customer_id,\n  SUM(total)\nFROM orders'}
+      </ContextCard.Code>
+    );
+    const code = screen.getByTestId('context-card-code');
+
+    expect(code.tagName).toBe('CODE');
+    expect(code).toHaveTextContent(
+      'SELECT customer_id, SUM(total) FROM orders'
+    );
+    expect(code).toHaveClass(
+      'tw:truncate',
+      'tw:font-mono',
+      'tw:bg-secondary',
+      'tw:border-secondary'
+    );
+  });
+
+  it.each([undefined, '', '   '])('renders nothing for %j', (text) => {
+    render(<ContextCard.Code>{text}</ContextCard.Code>);
+
+    expect(screen.queryByTestId('context-card-code')).toBeNull();
+  });
+});
+
 describe('ContextCard.Visual', () => {
   it('wraps badges in a row by default', () => {
     render(

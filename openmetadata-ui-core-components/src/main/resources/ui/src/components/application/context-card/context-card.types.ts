@@ -141,6 +141,11 @@ export interface ContextCardVisualProps {
   direction?: 'row' | 'col';
 }
 
+/** A one-line preview of code, such as a query's SQL; the rest ellipsizes. */
+export interface ContextCardCodeProps {
+  children?: string;
+}
+
 export interface ContextCardStripProps {
   /** @default 'error' */
   tone?: ContextCardTone;
