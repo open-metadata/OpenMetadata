@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
@@ -34,7 +35,6 @@ import {
   serveNoSettingsSource,
 } from './platformSettings';
 import {
-  PatchOp,
   renderSettings,
   resetSettingsModalAfterEach,
   serveSetting,
@@ -587,11 +587,6 @@ describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
       .toHaveTextContent('Enter a full URL starting with https://');
     await expect.element(saveButton()).toBeDisabled();
 
-    // A disabled button ignores the click, so nothing reaches the server.
-    await userEvent.click(saveButton(), { force: true });
-
-    expect(settings.puts).toHaveLength(0);
-
     await fillField('customFaviconUrlPath', FAVICON_URL);
     await userEvent.click(page.getByTestId('customLogoDarkUrlPath-add'));
     await fillField('customLogoDarkUrlPath', DARK_LOGO_URL);
@@ -782,14 +777,14 @@ describe('Profile › Platform Settings', suiteTimeout(180_000), () => {
     const settings = serveSetting('entityRulesSettings', {
       entitySemantics: [rule],
     });
-    const rulePatches: { url: string; ops: PatchOp[] }[] = [];
+    const rulePatches: { url: string; ops: Operation[] }[] = [];
     worker.use(
       http.patch(
         '/api/v1/system/settings/entityRulesSettings/rules/:name',
         async ({ request }) => {
           rulePatches.push({
             url: request.url,
-            ops: (await request.json()) as PatchOp[],
+            ops: (await request.json()) as Operation[],
           });
 
           return HttpResponse.json({

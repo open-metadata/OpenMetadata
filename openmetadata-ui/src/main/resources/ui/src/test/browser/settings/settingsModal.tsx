@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ToastProvider } from '@openmetadata/ui-core-components';
 import { applyPatch, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { afterEach, expect } from 'vitest';
@@ -22,8 +21,7 @@ import { useSettingsModalHost } from '../../../hooks/useSettingsModalHost';
 import { queryClient } from '../../../queryClient';
 import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
-import { renderApp } from '../renderWithApp';
-import { closeToasts } from '../session';
+import { closeToasts, renderWithToasts } from '../session';
 import { scaled } from '../timeouts';
 
 /** The settings modal as the AI shell (AppShell) hosts it. */
@@ -50,15 +48,8 @@ export const renderSettings = async (hash: string, user: User = ADMIN_USER) => {
           )
     )
   );
-  await renderApp(`/my-data#${hash}`, user, {
+  await renderWithToasts(`/my-data#${hash}`, user, {
     router: <SettingsModalHost />,
-    // The app's toast host (AppContainer) is outside the router renderApp mounts.
-    wrap: (app) => (
-      <>
-        <ToastProvider />
-        {app}
-      </>
-    ),
   });
 
   await expect
@@ -80,12 +71,10 @@ export const resetSettingsModalAfterEach = () =>
     queryClient.clear();
   });
 
-export type PatchOp = { op: string; path: string; value?: unknown };
-
 export interface SettingState<T> {
   value: T;
   puts: { config_type: string; config_value: T }[];
-  patches: PatchOp[][];
+  patches: Operation[][];
 }
 
 /**
@@ -109,12 +98,9 @@ export const serveSetting = <T extends Record<string, unknown>>(
       )
     ),
     http.patch(`/api/v1/system/settings/${configType}`, async ({ request }) => {
-      const ops = (await request.json()) as PatchOp[];
+      const ops = (await request.json()) as Operation[];
       state.patches.push(ops);
-      state.value = applyPatch(
-        structuredClone(state.value),
-        ops as Operation[]
-      ).newDocument;
+      state.value = applyPatch(structuredClone(state.value), ops).newDocument;
 
       return HttpResponse.json({
         config_type: configType,

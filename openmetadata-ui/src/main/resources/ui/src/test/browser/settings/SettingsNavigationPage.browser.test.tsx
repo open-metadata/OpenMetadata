@@ -10,84 +10,27 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ToastProvider } from '@openmetadata/ui-core-components';
-import { applyPatch, Operation } from 'fast-json-patch';
-import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import AuthenticatedAppRouter from '../../../components/AppRouter/AuthenticatedAppRouter';
 import AppSidebar from '../../../components/AppSidebar/AppSidebar.component';
-import { Document } from '../../../generated/entity/docStore/document';
 import { NavigationItem } from '../../../generated/system/ui/uiCustomization';
+import {
+  DocStore,
+  NAVIGATION_PERSONA,
+  serveDocStore,
+} from '../customize-page/customizePage';
 // Registers the `getByCSS` locator.
 import '../entity-matrix/entityMatrix';
-import { worker } from '../msw';
-import { renderApp } from '../renderWithApp';
-import { closeToastsAfterEach } from '../session';
+import { closeToastsAfterEach, renderWithToasts } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 
-const PERSONA = {
-  id: 'persona-navigation',
-  name: 'pw_navigation_persona',
-  fullyQualifiedName: 'pw_navigation_persona',
-  displayName: 'PW Navigation Persona',
-  users: [],
-  version: 0.1,
-};
-const DOCUMENT_FQN = `persona.${PERSONA.fullyQualifiedName}`;
-const NAVIGATION_URL = `/customize-page/${PERSONA.fullyQualifiedName}/navigation`;
-
-interface DocStore {
-  document?: Document;
-  creates: Document[];
-  patches: Operation[][];
-}
-
-/**
- * The persona's customization document as the server keeps it: none until
- * the first save creates it (404 meanwhile), then PATCHes apply to it.
- */
-const servePersonaDocument = (): DocStore => {
-  const store: DocStore = { creates: [], patches: [] };
-  worker.use(
-    http.get('/api/v1/personas/name/:fqn', () => HttpResponse.json(PERSONA)),
-    http.get('/api/v1/docStore/name/:fqn', ({ params }) =>
-      store.document && params.fqn === DOCUMENT_FQN
-        ? HttpResponse.json(store.document)
-        : HttpResponse.json(
-            {
-              code: 404,
-              message: `document instance for ${params.fqn} not found`,
-            },
-            { status: 404 }
-          )
-    ),
-    http.post('/api/v1/docStore', async ({ request }) => {
-      const body = (await request.json()) as Document;
-      store.creates.push(body);
-      store.document = { ...body, id: 'persona-document', version: 0.1 };
-
-      return HttpResponse.json(store.document, { status: 201 });
-    }),
-    http.patch('/api/v1/docStore/:id', async ({ request }) => {
-      const ops = (await request.json()) as Operation[];
-      store.patches.push(ops);
-      store.document = applyPatch(
-        structuredClone(store.document as Document),
-        ops
-      ).newDocument;
-
-      return HttpResponse.json(store.document);
-    })
-  );
-
-  return store;
-};
+const NAVIGATION_URL = `/customize-page/${NAVIGATION_PERSONA.fullyQualifiedName}/navigation`;
 
 /** The navigation the last save stored. */
 const savedNavigation = (store: DocStore) =>
-  (store.document?.data as { navigation?: NavigationItem[] } | undefined)
+  (store.current()?.data as { navigation?: NavigationItem[] } | undefined)
     ?.navigation ?? [];
 
 const findItem = (
@@ -103,18 +46,12 @@ const findItem = (
 closeToastsAfterEach();
 
 const openNavigation = async () => {
-  await renderApp(NAVIGATION_URL, undefined, {
+  await renderWithToasts(NAVIGATION_URL, undefined, {
     // The app's left sidebar, as AppContainer mounts it beside the routes.
     router: (
       <>
         <AppSidebar />
         <AuthenticatedAppRouter />
-      </>
-    ),
-    wrap: (app) => (
-      <>
-        <ToastProvider />
-        {app}
       </>
     ),
   });
@@ -139,7 +76,7 @@ const rowOrder = () =>
 
 describe('Settings › Persona navigation', suiteTimeout(150_000), () => {
   test('should show navigation blocker when leaving with unsaved changes', async () => {
-    const store = servePersonaDocument();
+    const store = serveDocStore(NAVIGATION_PERSONA);
     await openNavigation();
     await userEvent.click(page.getByTestId('navigation-switch-/explore'));
 
@@ -167,7 +104,7 @@ describe('Settings › Persona navigation', suiteTimeout(150_000), () => {
   });
 
   test('should handle reset functionality and prevent navigation blocker after save', async () => {
-    const store = servePersonaDocument();
+    const store = serveDocStore(NAVIGATION_PERSONA);
     await openNavigation();
     const domainSwitch = switchIn('Domains');
     const exploreSwitch = page.getByTestId('navigation-switch-/explore');
@@ -214,7 +151,7 @@ describe('Settings › Persona navigation', suiteTimeout(150_000), () => {
   });
 
   test('should support drag and drop reordering of navigation items', async () => {
-    servePersonaDocument();
+    serveDocStore(NAVIGATION_PERSONA);
     await openNavigation();
 
     const [first, second] = rowOrder();
@@ -234,7 +171,7 @@ describe('Settings › Persona navigation', suiteTimeout(150_000), () => {
   // React Aria only wires keyboard drag-start through a `slot="drag"` button,
   // so each draggable row must render Tree.DragButton (WCAG 2.1.1).
   test('keyboard users can reorder navigation items via the drag handle button (a11y regression)', async () => {
-    servePersonaDocument();
+    serveDocStore(NAVIGATION_PERSONA);
     await openNavigation();
 
     const topRows = [
@@ -285,7 +222,7 @@ describe('Settings › Persona navigation', suiteTimeout(150_000), () => {
   // Regression for issue #28738: navigation ordering customisations used to
   // revert to the default tree order after saving and reopening the page.
   test('should persist a reordered sub-item after reload', async () => {
-    const store = servePersonaDocument();
+    const store = serveDocStore(NAVIGATION_PERSONA);
     await openNavigation();
     const isDataQualityBelowIncidentManager = () => {
       const order = rowOrder();

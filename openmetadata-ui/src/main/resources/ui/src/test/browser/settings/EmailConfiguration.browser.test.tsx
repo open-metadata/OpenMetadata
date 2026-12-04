@@ -10,14 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ToastProvider } from '@openmetadata/ui-core-components';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import { worker } from '../msw';
-import { renderApp } from '../renderWithApp';
-import { closeToastsAfterEach } from '../session';
+import { closeToastsAfterEach, renderWithToasts } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 import { serveNoSettingsSource, serveSettingsSource } from './platformSettings';
 import { serveSetting } from './settingsModal';
@@ -56,14 +54,7 @@ const mount = async (
   url: string,
   ready: ReturnType<typeof page.getByTestId>
 ) => {
-  await renderApp(url, undefined, {
-    wrap: (app) => (
-      <>
-        <ToastProvider />
-        {app}
-      </>
-    ),
-  });
+  await renderWithToasts(url);
 
   await expect.element(ready, { timeout: scaled(60_000) }).toBeVisible();
 };

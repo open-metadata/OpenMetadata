@@ -10,14 +10,35 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { toastQueue } from '@openmetadata/ui-core-components';
+import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
 import { afterEach } from 'vitest';
 import { AuthProvider } from '../../generated/configuration/authenticationConfiguration';
+import { User } from '../../generated/entity/teams/user';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
+import { renderApp, RenderAppOptions } from './renderWithApp';
 
 /** Toasts live in a module-level queue that outlives the unmounted page. */
 export const closeToasts = () =>
   toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
+
+/**
+ * Mounts the app with the real toast host (AppContainer mounts it outside the
+ * router), so a save's toast shows.
+ */
+export const renderWithToasts = (
+  url: string,
+  user?: User,
+  options: RenderAppOptions = {}
+) =>
+  renderApp(url, user, {
+    ...options,
+    wrap: (app) => (
+      <>
+        <ToastProvider />
+        {options.wrap ? options.wrap(app) : app}
+      </>
+    ),
+  });
 
 export const closeToastsAfterEach = () => afterEach(closeToasts);
 

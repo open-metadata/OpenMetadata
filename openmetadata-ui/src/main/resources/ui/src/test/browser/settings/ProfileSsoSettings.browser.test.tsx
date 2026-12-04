@@ -18,11 +18,7 @@ import { Role } from '../../../generated/entity/teams/role';
 import { worker } from '../msw';
 import { scaled, suiteTimeout } from '../timeouts';
 import { serveNoSettingsSource } from './platformSettings';
-import {
-  PatchOp,
-  renderSettings,
-  resetSettingsModalAfterEach,
-} from './settingsModal';
+import { renderSettings, resetSettingsModalAfterEach } from './settingsModal';
 
 resetSettingsModalAfterEach();
 
@@ -59,11 +55,7 @@ const BASIC_CONFIG = {
 // The server masks a stored secret this way on every read.
 const MASKED_SECRET = '*********';
 
-/**
- * An LDAP deployment as the server returns it. Saving an existing (non-basic)
- * configuration patches it in place; a new one signs everybody out
- * (`location.replace('/signin')`), which would end the shared test page.
- */
+/** An LDAP deployment as the server returns it; saving it patches in place. */
 const EXISTING_LDAP_CONFIG = {
   ...EXISTING_OKTA_CONFIG,
   authenticationConfiguration: {
@@ -118,7 +110,7 @@ const ROLES: Role[] = [
 
 interface SecurityWrites {
   puts: SecurityConfig[];
-  patches: PatchOp[][];
+  patches: Operation[][];
   roleSearches: string[];
   current: () => SecurityConfig;
 }
@@ -147,7 +139,7 @@ const serveSecurityConfig = (initial: SecurityConfig): SecurityWrites => {
     }),
     http.patch('/api/v1/system/security/config', async ({ request }) => {
       const ops = (await request.json()) as Operation[];
-      writes.patches.push(ops as PatchOp[]);
+      writes.patches.push(ops);
       current = applyPatch(structuredClone(current), ops).newDocument;
 
       return new HttpResponse(null, { status: 204 });
@@ -213,41 +205,90 @@ const pickRole = async (
   await expect.element(page.getByRole('listbox')).not.toBeInTheDocument();
 };
 
+/** Maps an LDAP group to a role and picks a reassignable role. */
+const mapLdapRoles = async (writes: SecurityWrites) => {
+  await userEvent.click(page.getByTestId('add-mapping-btn'));
+  await userEvent.fill(
+    page.getByRole('textbox', { name: 'LDAP Group DN' }),
+    'cn=admins,ou=groups,dc=example,dc=com'
+  );
+  await pickRole(
+    writes,
+    page
+      .getByCSS('[data-testid^="mapping-card-"]')
+      .getByRole('combobox', { name: /Roles$/ }),
+    'DataConsumer',
+    'Data Consumer'
+  );
+  await pickRole(
+    writes,
+    page
+      .getByTestId(
+        'sso-configuration-form-array-field-template-authReassignRoles'
+      )
+      .getByRole('combobox'),
+    'DataSteward',
+    'Data Steward'
+  );
+};
+
+interface LdapRoles {
+  ldapConfiguration: { authRolesMapping: string; authReassignRoles: string[] };
+}
+
+const expectLdapRoles = ({ ldapConfiguration }: LdapRoles) => {
+  expect(JSON.parse(ldapConfiguration.authRolesMapping)).toEqual({
+    'cn=admins,ou=groups,dc=example,dc=com': ['DataConsumer'],
+  });
+  expect(ldapConfiguration.authReassignRoles).toEqual(['DataSteward']);
+};
+
 describe('Profile › Single Sign-On', suiteTimeout(180_000), () => {
   beforeEach(() => {
     serveNoSettingsSource();
   });
 
   test('LDAP role mappings and reassigned roles are saved with the configuration', async () => {
+    const writes = serveSecurityConfig(BASIC_CONFIG);
+    // A saved new configuration signs everybody out with
+    // `location.replace('/signin')`, which would end the shared test page
+    // (and cannot be stubbed in a real browser). The PUT body is recorded,
+    // then refused, so the page stays and reports the error instead.
+    worker.use(
+      http.put('/api/v1/system/security/config', async ({ request }) => {
+        writes.puts.push((await request.json()) as SecurityConfig);
+
+        return HttpResponse.json(
+          { code: 500, message: 'PUT recorded by the test' },
+          { status: 500 }
+        );
+      })
+    );
+    await openSso();
+    await configureProvider('ldap');
+    await mapLdapRoles(writes);
+    await userEvent.click(page.getByTestId('save-anyway-sso-configuration'));
+
+    await expect
+      .element(page.getByText('PUT recorded by the test'))
+      .toBeVisible();
+
+    expect(writes.puts).toHaveLength(1);
+    expect(writes.patches).toHaveLength(0);
+
+    expectLdapRoles(
+      writes.puts[0].authenticationConfiguration as unknown as LdapRoles
+    );
+  });
+
+  test('an existing LDAP configuration patches role mappings and reassigned roles', async () => {
     const writes = serveSecurityConfig(EXISTING_LDAP_CONFIG);
     await openSso();
     await userEvent.click(page.getByTestId('sso-tab-configure'));
 
     await expect.element(page.getByTestId('sso-configure-form')).toBeVisible();
 
-    await userEvent.click(page.getByTestId('add-mapping-btn'));
-    await userEvent.fill(
-      page.getByRole('textbox', { name: 'LDAP Group DN' }),
-      'cn=admins,ou=groups,dc=example,dc=com'
-    );
-    await pickRole(
-      writes,
-      page
-        .getByCSS('[data-testid^="mapping-card-"]')
-        .getByRole('combobox', { name: /Roles$/ }),
-      'DataConsumer',
-      'Data Consumer'
-    );
-    await pickRole(
-      writes,
-      page
-        .getByTestId(
-          'sso-configuration-form-array-field-template-authReassignRoles'
-        )
-        .getByRole('combobox'),
-      'DataSteward',
-      'Data Steward'
-    );
+    await mapLdapRoles(writes);
     await userEvent.click(page.getByTestId('save-anyway-sso-configuration'));
 
     await expect.poll(() => writes.patches.length).toBe(1);
@@ -257,18 +298,9 @@ describe('Profile › Single Sign-On', suiteTimeout(180_000), () => {
 
     expect(writes.puts).toHaveLength(0);
 
-    const { ldapConfiguration } = writes.current()
-      .authenticationConfiguration as unknown as {
-      ldapConfiguration: {
-        authRolesMapping: string;
-        authReassignRoles: string[];
-      };
-    };
-
-    expect(JSON.parse(ldapConfiguration.authRolesMapping)).toEqual({
-      'cn=admins,ou=groups,dc=example,dc=com': ['DataConsumer'],
-    });
-    expect(ldapConfiguration.authReassignRoles).toEqual(['DataSteward']);
+    expectLdapRoles(
+      writes.current().authenticationConfiguration as unknown as LdapRoles
+    );
   });
 
   test('an existing configuration patches self signup and discards unsaved edits', async () => {

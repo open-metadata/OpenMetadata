@@ -10,11 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ToastProvider } from '@openmetadata/ui-core-components';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { renderApp } from '../renderWithApp';
-import { closeToastsAfterEach, signInWithPassword } from '../session';
+import {
+  closeToastsAfterEach,
+  renderWithToasts,
+  signInWithPassword,
+} from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 import { serveNoSettingsSource } from './platformSettings';
 import { serveSetting } from './settingsModal';
@@ -36,14 +38,7 @@ const openLoginConfiguration = async (initial: typeof LOGIN_CONFIG) => {
     getUrl: '/api/v1/system/config/loginConfig',
     wrapGet: false,
   });
-  await renderApp('/settings/preferences/loginConfiguration', undefined, {
-    wrap: (app) => (
-      <>
-        <ToastProvider />
-        {app}
-      </>
-    ),
-  });
+  await renderWithToasts('/settings/preferences/loginConfiguration');
 
   await expect
     .element(page.getByTestId('edit-button'), { timeout: scaled(60_000) })
