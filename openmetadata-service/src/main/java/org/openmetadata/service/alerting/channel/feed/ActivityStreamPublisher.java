@@ -42,7 +42,7 @@ import org.openmetadata.service.socket.WebSocketManager;
  *   <li>Stores domain references for domain-scoped filtering</li>
  *   <li>Persists lightweight records instead of full Thread/Post structures</li>
  *   <li>Is bounded by Data Retention's batched row deletes, not partition drops (see
- *       ADR:2026-12-04-activity-stream-retention-is-opt-in-row-deletes-that-keep-commented-events)</li>
+ *       ADR:2026-12-04-activity-stream-retention-deletes-expired-rows-but-keeps-commented-events)</li>
  * </ul>
  */
 @Slf4j

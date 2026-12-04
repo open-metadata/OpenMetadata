@@ -191,12 +191,12 @@ public class DataRetentionAppIT {
   }
 
   /**
-   * activity_stream had no retention at all (#30333). Its period is opt-in like activity comments,
-   * and an expired event that owns a comment thread is kept so its comments are not left without
-   * the activity they reply to.
+   * activity_stream had no retention at all (#30333). Expired events are deleted, except one that
+   * owns a comment thread, which stays so its comments are not left without the activity they reply
+   * to. A period of 0 keeps every event.
    */
   @Test
-  void test_activityStreamRetention_isOptInAndKeepsCommentedEvents(TestNamespace ns)
+  void test_activityStreamRetention_deletesExpiredEventsButKeepsCommentedOnes(TestNamespace ns)
       throws Exception {
     assumeFalse(
         TestSuiteBootstrap.isK8sEnabled(), "App trigger not compatible with K8s pipeline backend");
@@ -208,15 +208,16 @@ public class DataRetentionAppIT {
     addActivityReply(oldCommentedEvent.getId());
     ActivityEvent recentEvent = createActivity(table, System.currentTimeMillis());
 
-    AppRunRecord defaultRun = triggerAppAndWaitForCompletion();
-    assertEquals("success", defaultRun.getStatus().value());
-    assertEquals(
-        1,
-        activityRowCount(oldEvent.getId()),
-        "activity events must be retained when no retention policy is enabled");
-
-    setRetentionPeriod("activityStreamRetentionPeriod", 30);
+    setRetentionPeriod("activityStreamRetentionPeriod", 0);
     try {
+      AppRunRecord keepForeverRun = triggerAppAndWaitForCompletion();
+      assertEquals("success", keepForeverRun.getStatus().value());
+      assertEquals(
+          1,
+          activityRowCount(oldEvent.getId()),
+          "a retention period of 0 must keep every activity event");
+
+      setRetentionPeriod("activityStreamRetentionPeriod", 30);
       AppRunRecord configuredRun = triggerAppAndWaitForCompletion();
       assertEquals(
           "success",
@@ -235,7 +236,7 @@ public class DataRetentionAppIT {
       assertEquals(
           1, activityRowCount(recentEvent.getId()), "a recent activity event must be retained");
     } finally {
-      setRetentionPeriod("activityStreamRetentionPeriod", 0);
+      setRetentionPeriod("activityStreamRetentionPeriod", 90);
     }
   }
 

@@ -67,18 +67,18 @@ class DataRetentionTest {
   }
 
   /**
-   * Activity stream retention is opt-in, like activity comments: a stored configuration saved before
-   * the field existed must read back as "keep forever", so an upgrade never starts deleting activity
-   * history on its own.
+   * A stored configuration saved before activityStreamRetentionPeriod existed must read back as the
+   * 90-day default, not as null, which the app would take to mean "keep forever" and leave the
+   * activity_stream table unbounded (#30333).
    */
   @Test
-  void activityStreamRetentionIsOffForConfigsSavedWithoutIt() {
+  void activityStreamRetentionFallsBackToDefaultForConfigsSavedWithoutIt() {
     DataRetentionConfiguration config =
         JsonUtils.readValue(
             "{\"changeEventRetentionPeriod\": 7}", DataRetentionConfiguration.class);
 
-    assertEquals(0, config.getActivityStreamRetentionPeriod());
-    assertFalse(DataRetention.isRetentionEnabled(config.getActivityStreamRetentionPeriod()));
+    assertEquals(90, config.getActivityStreamRetentionPeriod());
+    assertTrue(DataRetention.isRetentionEnabled(config.getActivityStreamRetentionPeriod()));
   }
 
   /**

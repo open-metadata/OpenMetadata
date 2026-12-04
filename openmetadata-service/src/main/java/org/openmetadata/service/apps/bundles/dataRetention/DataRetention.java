@@ -333,7 +333,7 @@ public class DataRetention extends AbstractNativeApplication {
    * Deletes expired activity_stream rows in batches. The table is range-partitioned by month, but
    * the 2.0 migration only created the catch-all partition and every row lives there, so dropping
    * monthly partitions would remove nothing; row deletes are what bound the table. See
-   * ADR:2026-12-04-activity-stream-retention-is-opt-in-row-deletes-that-keep-commented-events.
+   * ADR:2026-12-04-activity-stream-retention-deletes-expired-rows-but-keeps-commented-events.
    */
   private void cleanActivityStream(int retentionPeriod) {
     LOG.info("Initiating activity stream cleanup: Retention = {} days.", retentionPeriod);
