@@ -24,6 +24,9 @@ import { useGlobalSearchStore } from '../GlobalSearch/useGlobalSearchStore';
 // The prototype's search field: a button that only opens the global search.
 // Core Input is a text field (its border, radius and shortcut key differ), and
 // core Button has no field shape, so the trigger is a react-aria button.
+// The margins assume Collate's 10px sidebar gap (openmetadata-collate#9247):
+// -mt-1.5 leaves the redline's 4px above the box and mb-0.5 makes 12px below.
+// Change them together with that gap.
 const TRIGGER_CLASS = classNames(
   'tw:-mt-1.5 tw:mb-0.5 tw:flex tw:h-8 tw:w-full tw:flex-none tw:cursor-pointer tw:items-center tw:gap-2 tw:rounded-lg tw:py-1.5 tw:pr-1.5 tw:pl-3 tw:text-xs tw:leading-5',
   'tw:bg-primary tw:shadow-xs tw:outline-1 tw:-outline-offset-1 tw:outline-secondary',
