@@ -1746,6 +1746,30 @@ describe('CSVUtils', () => {
       expect(result.timeProp).toEqual({ start: 1000, end: 2000 });
     });
 
+    it('should read a hyperlink as its URL, then optionally its display text', () => {
+      const type = {
+        customProperties: [
+          { name: 'docs', propertyType: { name: 'hyperlink-cp' } },
+        ],
+      } as Type;
+
+      expect(
+        convertCustomPropertyStringToEntityExtension(
+          'docs:https://example.com/docs',
+          type
+        ).docs
+      ).toEqual({ url: 'https://example.com/docs' });
+      expect(
+        convertCustomPropertyStringToEntityExtension(
+          'docs:https://example.com/docs|Runbook | on-call',
+          type
+        ).docs
+      ).toEqual({
+        url: 'https://example.com/docs',
+        displayText: 'Runbook | on-call',
+      });
+    });
+
     it('should handle multiple custom properties in one string', () => {
       const mockCustomProperties = [
         { name: 'prop1', propertyType: { name: 'string' } },
@@ -1842,6 +1866,32 @@ describe('CSVUtils', () => {
       } as Type);
 
       expect(result).toBe('timeProp:1000:2000');
+    });
+
+    it('should write a hyperlink as its URL, then its display text if it has one', () => {
+      const type = {
+        customProperties: [
+          { name: 'docs', propertyType: { name: 'hyperlink-cp' } },
+        ],
+      } as Type;
+
+      expect(
+        convertEntityExtensionToCustomPropertyString(
+          { docs: { url: 'https://example.com/docs' } },
+          type
+        )
+      ).toBe('docs:https://example.com/docs');
+      expect(
+        convertEntityExtensionToCustomPropertyString(
+          {
+            docs: {
+              url: 'https://example.com/docs',
+              displayText: 'Payments documentation',
+            },
+          },
+          type
+        )
+      ).toBe('docs:https://example.com/docs|Payments documentation');
     });
 
     it('should convert table type with commas in values', () => {

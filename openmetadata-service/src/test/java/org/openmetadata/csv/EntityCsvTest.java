@@ -2740,6 +2740,80 @@ public class EntityCsvTest {
     }
   }
 
+  // The hyperlink-cp definition from customProperties/complexTypes.json.
+  private static final String HYPERLINK_SCHEMA =
+      "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\",\"format\":\"uri\"},"
+          + "\"displayText\":{\"type\":\"string\"}},\"required\":[\"url\"],"
+          + "\"additionalProperties\":false}";
+
+  @Test
+  void test_hyperlinkCustomPropertyIsItsUrlThenOptionallyItsDisplayText() throws IOException {
+    TypeRegistry registry = mock(TypeRegistry.class);
+    Mockito.when(registry.getSchema(Entity.GLOSSARY_TERM, "docs"))
+        .thenReturn(JsonUtils.getJsonSchema(HYPERLINK_SCHEMA));
+
+    try (MockedStatic<TypeRegistry> typeRegistry = Mockito.mockStatic(TypeRegistry.class)) {
+      typeRegistry.when(TypeRegistry::instance).thenReturn(registry);
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyType(Entity.GLOSSARY_TERM, "docs"))
+          .thenReturn("hyperlink-cp");
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyConfig(Entity.GLOSSARY_TERM, "docs"))
+          .thenReturn(null);
+
+      Map<String, Map<String, String>> expectedByCell = new LinkedHashMap<>();
+      expectedByCell.put(
+          "docs:https://example.com/docs", Map.of("url", "https://example.com/docs"));
+      expectedByCell.put(
+          "docs:https://example.com/docs|Payments documentation",
+          Map.of("url", "https://example.com/docs", "displayText", "Payments documentation"));
+      // Only the first | ends the URL; the display text may hold more.
+      expectedByCell.put(
+          "docs:https://example.com/a?b=1|Runbook | on-call",
+          Map.of("url", "https://example.com/a?b=1", "displayText", "Runbook | on-call"));
+      expectedByCell.put("docs: https://example.com/x |", Map.of("url", "https://example.com/x"));
+
+      for (Map.Entry<String, Map<String, String>> entry : expectedByCell.entrySet()) {
+        TestCsv testCsv = glossaryTermCsv();
+        Map<String, Object> extension =
+            testCsv.parseExtension(singleRecord(testCsv, "", entry.getKey(), ""), 1);
+        assertTrue(testCsv.isProcessRecord(), "Should accept " + entry.getKey());
+        assertEquals(entry.getValue(), extension.get("docs"), entry.getKey());
+      }
+
+      // The export writes what the import reads back.
+      for (Map<String, String> original :
+          List.of(
+              Map.of("url", "https://example.com/docs"),
+              Map.of("url", "https://example.com/docs", "displayText", "Payments, EU; v2"))) {
+        List<String> exported = new ArrayList<>();
+        CsvUtil.addExtension(exported, Map.of("docs", original));
+        TestCsv roundTripCsv = glossaryTermCsv();
+        // Written as an export writes it, so the cell's own quotes are escaped.
+        String line = CSVFormat.DEFAULT.format("", exported.getFirst(), "");
+        CSVRecord exportedRecord =
+            roundTripCsv.parse(createCsv(CSV_HEADERS, new ArrayList<>(List.of(line))), true).get(1);
+        Map<String, Object> roundTripped = roundTripCsv.parseExtension(exportedRecord, 1);
+        assertTrue(roundTripCsv.isProcessRecord(), exported.getFirst());
+        assertEquals(original, roundTripped.get("docs"));
+      }
+
+      // The API's rule: an http or https URL, and a URL at all.
+      for (String invalid :
+          List.of("docs:javascript:alert(1)", "docs:ftp://example.com/f", "docs:|Docs")) {
+        TestCsv invalidCsv = glossaryTermCsv();
+        invalidCsv.parseExtension(singleRecord(invalidCsv, "", invalid, ""), 1);
+        assertFalse(invalidCsv.isProcessRecord(), "Should reject " + invalid);
+      }
+    }
+  }
+
+  private static TestCsv glossaryTermCsv() {
+    TestCsv testCsv = new TestCsv(Entity.GLOSSARY_TERM);
+    testCsv.enableProcessing();
+    return testCsv;
+  }
+
   @Test
   void test_aFailureWithoutAMessageFailsItsRowAndNotTheImport() throws Exception {
     assertEquals(
@@ -3075,6 +3149,10 @@ public class EntityCsvTest {
 
     protected TestCsv() {
       super(Entity.TABLE, CSV_HEADERS, "admin");
+    }
+
+    protected TestCsv(String entityType) {
+      super(entityType, CSV_HEADERS, "admin");
     }
 
     // These tests exercise parsing and batching; row authorization is covered by the import ITs.

@@ -25,6 +25,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.apache.commons.csv.CSVFormat;
@@ -465,6 +466,8 @@ public final class CsvUtil {
       return formatTimeInterval(valueMap);
     } else if (isTableType(valueMap)) {
       return formatTableRows(valueMap);
+    } else if (isHyperlink(valueMap)) {
+      return formatHyperlink(valueMap);
     }
 
     return valueMap.toString();
@@ -492,6 +495,19 @@ public final class CsvUtil {
 
   private static boolean isTimeInterval(Map<String, Object> valueMap) {
     return valueMap.containsKey("start") && valueMap.containsKey("end");
+  }
+
+  private static boolean isHyperlink(Map<String, Object> valueMap) {
+    return valueMap.containsKey("url")
+        && Set.of("url", "displayText").containsAll(valueMap.keySet());
+  }
+
+  /** ADR:2026-12-04-a-csv-writes-a-hyperlink-as-its-url-then-its-display-text */
+  private static String formatHyperlink(Map<String, Object> valueMap) {
+    Object displayText = valueMap.get("displayText");
+    return displayText == null || displayText.toString().isBlank()
+        ? String.valueOf(valueMap.get("url"))
+        : valueMap.get("url") + INTERNAL_ARRAY_SEPARATOR + displayText;
   }
 
   private static boolean isTableType(Map<String, Object> valueMap) {
