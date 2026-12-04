@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { applyPatch, deepClone } from 'fast-json-patch';
 import { EffectiveGlossaryTermProperty } from '../../../generated/entity/data/glossaryTerm';
 import {
   GlossaryTermProperty,
@@ -508,11 +509,42 @@ describe('property lists', () => {
 });
 
 describe('patch builders', () => {
-  it('adds the first definition and value as whole fields', () => {
+  it('appends the first definition and sets the value key even when the copy has none', () => {
     expect(buildAddPropertyPatch({}, retention, ['365'])).toEqual([
-      { op: 'add', path: '/propertyDefinitions', value: [retention] },
-      { op: 'add', path: '/propertyValues', value: { retentionDays: ['365'] } },
+      { op: 'add', path: '/propertyDefinitions/-', value: retention },
+      { op: 'add', path: '/propertyValues/retentionDays', value: ['365'] },
     ]);
+  });
+
+  it('keeps both saves of two editors who read the term with no properties', () => {
+    const staleCopy = {};
+    const first = buildAddPropertyPatch(staleCopy, scope, ['GDPR']);
+    const second = buildAddPropertyPatch(staleCopy, retention, ['365']);
+    // The server holds the first save, with the containers it creates for the first write.
+    const afterFirst = applyPatch(
+      { propertyDefinitions: [], propertyValues: {} },
+      deepClone(first)
+    ).newDocument;
+
+    expect(applyPatch(afterFirst, deepClone(second)).newDocument).toEqual({
+      propertyDefinitions: [scope, retention],
+      propertyValues: { regulatoryScope: ['GDPR'], retentionDays: ['365'] },
+    });
+  });
+
+  it('keeps both values of two editors who read the term with no values', () => {
+    const staleCopy = { propertyDefinitions: [scope, retention] };
+    const afterFirst = applyPatch(
+      { ...staleCopy, propertyValues: {} },
+      deepClone(buildValuePatch(staleCopy, 'regulatoryScope', ['GDPR']))
+    ).newDocument;
+
+    expect(
+      applyPatch(
+        afterFirst,
+        deepClone(buildValuePatch(staleCopy, 'retentionDays', ['365']))
+      ).newDocument.propertyValues
+    ).toEqual({ regulatoryScope: ['GDPR'], retentionDays: ['365'] });
   });
 
   it('appends a definition and sets its value key when maps exist', () => {
@@ -815,7 +847,7 @@ describe('buildPropertySavePatch', () => {
         values: ['9'],
       })
     ).toEqual([
-      { op: 'add', path: '/propertyValues', value: { retentionDays: ['9'] } },
+      { op: 'add', path: '/propertyValues/retentionDays', value: ['9'] },
     ]);
   });
 });

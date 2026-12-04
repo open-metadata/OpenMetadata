@@ -468,7 +468,11 @@ export const getTermPropertyNames = (
 
 const valuePath = (name: string) => `/propertyValues/${name}`;
 
-/** A value operation: `undefined` resets the key, a list (possibly empty) sets it. */
+/**
+ * A value operation: `undefined` resets the key, a list (possibly empty) sets it. A value is
+ * always written under its own key, even when this copy has no values: the server creates the
+ * map, and a whole-map write would drop values another editor saved since this copy was read.
+ */
 const buildValueOperations = (
   term: Pick<GlossaryTermWithProperties, 'propertyValues'>,
   name: string,
@@ -478,9 +482,6 @@ const buildValueOperations = (
     return term.propertyValues && name in term.propertyValues
       ? [{ op: 'remove', path: valuePath(name) }]
       : [];
-  }
-  if (!term.propertyValues) {
-    return [{ op: 'add', path: '/propertyValues', value: { [name]: values } }];
   }
 
   return [{ op: 'add', path: valuePath(name), value: values }];
@@ -504,6 +505,7 @@ const guardDefinition = (
   value: term.propertyDefinitions?.[index]?.name,
 });
 
+/** Appends the definition, which the server does for a copy that has none too, as for values. */
 export const buildAddPropertyPatch = (
   term: Pick<
     GlossaryTermWithProperties,
@@ -512,9 +514,7 @@ export const buildAddPropertyPatch = (
   definition: GlossaryTermProperty,
   values: string[]
 ): Operation[] => [
-  term.propertyDefinitions
-    ? { op: 'add', path: '/propertyDefinitions/-', value: definition }
-    : { op: 'add', path: '/propertyDefinitions', value: [definition] },
+  { op: 'add', path: '/propertyDefinitions/-', value: definition },
   ...(values.length > 0
     ? buildValueOperations(term, definition.name, values)
     : []),

@@ -134,6 +134,7 @@ import org.openmetadata.service.ResourceRegistry;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryPropertyContainers;
 import org.openmetadata.service.glossary.GlossaryPropertyPatchOperations;
 import org.openmetadata.service.glossary.GlossaryTermPropertyExport;
 import org.openmetadata.service.glossary.GlossaryTermPropertyGuard;
@@ -1227,13 +1228,14 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   @Override
   protected JsonPatch patchAsShownTo(
       final GlossaryTerm original, final JsonPatch patch, final ChangeActor actor) {
-    JsonPatch shown = patch;
+    final JsonPatch inContainers = GlossaryPropertyContainers.forTerm(original, patch);
+    JsonPatch shown = inContainers;
     if (!GlossaryTermPropertyHistory.namedIds(original).isEmpty() && mayBeShownLess(actor)) {
       final Set<UUID> hidden = referencesHiddenFrom(actor, original.getId());
       shown =
           GlossaryTermPropertyViews.patchOfShown(
               original,
-              patch,
+              inContainers,
               hidden,
               hidden.isEmpty() ? Set.of() : getSingleValuedPropertyNames(original.getId()));
     }

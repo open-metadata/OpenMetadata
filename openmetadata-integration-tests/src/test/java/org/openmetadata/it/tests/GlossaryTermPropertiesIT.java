@@ -139,6 +139,46 @@ class GlossaryTermPropertiesIT {
   }
 
   @Test
+  void twoEditorsWhoReadATermWithNoPropertiesBothKeepTheirDefinitionAndValue(TestNamespace ns) {
+    Glossary glossary = glossary(ns, "stale", null);
+    GlossaryTerm term = term(glossary, null, "Customer", null, null);
+
+    // Each editor read the term with no properties, so each sends the same shape of patch.
+    patch(
+        admin,
+        term,
+        op("add", "/propertyDefinitions/-", JsonUtils.pojoToJson(retentionDays())),
+        op("add", "/propertyValues/retentionDays", "[\"365\"]"));
+    patch(
+        admin,
+        term,
+        op("add", "/propertyDefinitions/-", JsonUtils.pojoToJson(regulatoryScope())),
+        op("add", "/propertyValues/regulatoryScope", "[\"GDPR\"]"));
+
+    GlossaryTerm saved = withStored(term);
+    assertEquals(
+        List.of("retentionDays", "regulatoryScope"),
+        saved.getPropertyDefinitions().stream().map(GlossaryTermProperty::getName).toList());
+    assertEquals(
+        Map.of("retentionDays", List.of("365"), "regulatoryScope", List.of("GDPR")),
+        saved.getPropertyValues());
+  }
+
+  @Test
+  void twoEditorsWhoReadATermWithNoValuesBothKeepTheirValue(TestNamespace ns) {
+    Glossary glossary = glossary(ns, "staleValues", null);
+    GlossaryTerm term =
+        term(glossary, null, "Customer", List.of(regulatoryScope(), retentionDays()), null);
+
+    patch(admin, term, op("add", "/propertyValues/retentionDays", "[\"365\"]"));
+    patch(admin, term, op("add", "/propertyValues/regulatoryScope", "[\"GDPR\"]"));
+
+    assertEquals(
+        Map.of("retentionDays", List.of("365"), "regulatoryScope", List.of("GDPR")),
+        withStored(term).getPropertyValues());
+  }
+
+  @Test
   void termWithoutPropertiesStoresNoneOfTheFields(TestNamespace ns) {
     Tree tree = tree(ns);
     GlossaryTerm bare = tree.email();
