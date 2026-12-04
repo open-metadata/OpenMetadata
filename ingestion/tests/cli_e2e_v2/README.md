@@ -15,6 +15,7 @@ MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is th
 | `exasol` | disposable privileged Exasol container + restricted user, fresh schema per test | `cli_e2e/test_cli_exasol.py` |
 | `metabase` | disposable Metabase + Postgres per worker, read-only Metabase user, fresh collection/questions/dashboards and Postgres schema per test | `cli_e2e/test_cli_metabase.py` |
 | `redash` | disposable Redash + Redis + Postgres per worker, read-only Redash user, fresh queries/visualizations/dashboards and Postgres schema per test | `cli_e2e/test_cli_redash.py` |
+| `powerbi` | one workspace per test in the shared tenant, filled by importing the reviewed fixture reports; one check-only tile dashboard | `cli_e2e/test_cli_powerbi.py` |
 
 ## Run
 
@@ -76,6 +77,7 @@ cli_e2e_v2/
   redshift/            owned schemas in one database of a shared Redshift cluster, same layout as mssql/
   exasol/              owned Exasol container and one schema per test, same layout as mssql/; adds query-log usage
   metabase/            owned Metabase + Postgres per worker, owned content per test, dashboard layout
+  powerbi/             owned workspace per test copied from a reviewed fixture, metabase/ layout
   meta/                offline runtime and framework behavior tests
   server.py            explicit OM configuration and authentication
   conftest.py          shared fixtures and thin pytest hooks
@@ -718,3 +720,74 @@ PowerBI and QuickSight can use it for their native tags.
 generic `Run CLI E2E v2 tests` step with four workers and no secrets. Remove the v1 Redash test, its
 config, its `ci-nightly.yml` entry and the `E2E_REDASH_*` secrets only after this suite has passed for
 the agreed stability window.
+
+## PowerBI
+
+`powerbi/` owns one PowerBI workspace per test in the shared tenant. At session start it checks the
+reviewed fixture in `Test_Workspace_2` by ID (`baseline.py`: three reports, their pages and datasets,
+and one tile dashboard) and exports the three lineage reports as `.pbix` into memory. Each test then
+creates `cli-e2e-v2-<uuid>`, imports the three reports (each brings its own dataset), adds one empty
+dashboard, checks that the workspace holds exactly that, and deletes the whole workspace afterwards,
+on success and on failure. Nothing in the tenant that the suite did not create is changed, and no
+`.pbix` is committed.
+
+```bash
+export E2E_POWERBI_CLIENT_ID=... E2E_POWERBI_CLIENT_SECRET=... E2E_POWERBI_TENANT_ID=...
+export E2E_REDSHIFT_HOST_PORT=... E2E_REDSHIFT_USERNAME=... E2E_REDSHIFT_PASSWORD=... E2E_REDSHIFT_DB=dev
+python -m pytest ingestion/tests/cli_e2e_v2/powerbi --e2e-contract-check -n 2 -v
+```
+
+The service principal must be allowed to create workspaces and use the read-only admin APIs. Every
+workflow carries an anchored `projectFilterPattern` for one workspace, which the connector sends as
+an exact OData match, so the rest of the tenant never reaches an inventory.
+
+**Admin API budget.** The admin listing is capped at 50 calls per hour per tenant and shared with v1
+and with people. One `useAdminApis: true` run spends one `GetGroupsAsAdmin` and one
+`GetDashboardsAsAdmin` (test connection) call. Only `datamodel.metadata`, `lineage.datamodel` and
+`lineage.prefix-scope` read the scanner, one run each, because dataset tables, columns and M
+expressions come from nowhere else; `meta/test_powerbi_cases.py` fails if another test asks for an
+admin run. Each of those first scans its own workspace (`PostWorkspaceInfo`, 500 per hour) until the
+declared schema is visible, which also guards against scanner lag. The suite runs on two workers.
+
+**Tiles are check-only.** The service principal cannot create tiles (Clone Tile answers 401), so an
+owned dashboard is always empty. `dashboard.tiles` and `lineage.report-dashboard` ingest the
+fixture's `Lineage Test 1 Dashboard` and its `lineagetest` report from `Test_Workspace_2` through
+anchored project and dashboard filters, without admin APIs. A changed fixture fails session setup as
+drift; update `baseline.py` in a reviewed PR.
+
+**Lineage.** The datasets read `dev.dbt_jaffle.customers`, `orders` and `customers_model` in Redshift.
+Each lineage test ingests exactly those tables read-only into a database service it owns, waits until
+search returns them and names that service in `dbServicePrefixes`. The checks compare the exact
+neighbours of every data model and report, and the column lineage of every table edge.
+
+v1 → v2 mapping:
+
+| v1 behaviour | v2 contract |
+|---|---|
+| ingestion without data models, ≥ 79 dashboards and charts tenant-wide | `dashboard.metadata` (complete inventory of the owned workspace: reports and dashboard with their kind, pages as charts, names, URLs, projects) |
+| vanilla ingestion, ≥ 20 data models, nothing re-patched | `datamodel.metadata` (type, URL and every table and column with its type), `ingest.repeat` (stable UUIDs and versions) |
+| dashboard and chart include/exclude filters | `filter.dashboard.include-one`, `filter.dashboard.exclude-one`, `filter.chart.include`, `filter.chart.exclude`, `filter.datamodel.include-one` |
+| `test_lineage` (skipped) | `lineage.datamodel`, `lineage.prefix-scope`, `lineage.report-dashboard` |
+| personal-workspace dashboards and tiles | `dashboard.tiles` on the reviewed fixture instead |
+
+Added beyond v1: `deletion.dashboards` (a deleted report and dashboard, and the report's pages),
+`deletion.datamodels` (PowerBI deletes a dataset's reports with it) and `ingest.update` (a report whose
+content is replaced keeps its UUID, a renamed page keeps its chart, a removed page is soft-deleted).
+`error.containment` is declared `unsupported` in the inventory: no item can be made to fail on its own.
+
+An imported dataset has no description (it lives in the service, not in the `.pbix`), and the server
+lower-cases a top-level column's `dataTypeDisplay`; the expectations encode both.
+
+Fixed while migrating, each found by a strict assertion here:
+
+- Column lineage into a data model matched columns by name across all of its tables, so
+  `orders.customer_id` linked to the model's `customers.customer_id`. Each warehouse column now
+  links only within the table it loads.
+- Only the last report or dashboard of each workspace got its Dashboard -> Chart lineage edges: the
+  connector yields a whole workspace in one `yield_dashboard` call, and the shared stage reads the
+  one dashboard the context names. PowerBI now draws the edges for every dashboard it yielded.
+
+**Wired into CI.** `powerbi` is in `py-cli-e2e-tests-v2.yml`'s dispatch default and runs in its own
+`Run PowerBI CLI E2E v2 tests` step, which alone receives the `E2E_POWERBI_*` secrets and the Redshift
+secrets (with `E2E_REDSHIFT_DB: dev`). Remove the v1 PowerBI test, its configs and its `ci-nightly.yml`
+entry only after this suite has passed for the agreed stability window.

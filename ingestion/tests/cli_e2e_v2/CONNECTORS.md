@@ -152,7 +152,8 @@ connector: Metabase names dashboards and charts by their numeric IDs, and the UR
 types are written out by hand in `metabase/baseline.py` and `metabase/expected.py`. Account for
 synthetic entities explicitly, as Metabase's `default` dashboard of unfiled questions is.
 
-A connector whose source cannot be seeded, such as a shared Tableau or PowerBI tenant, still owns
+A shared SaaS tenant can often still be owned: `powerbi/` copies a reviewed fixture into a workspace
+each test creates and deletes. A connector whose source cannot be seeded, such as a shared Tableau site, still owns
 its OM service. Its fixture supplies anchored dashboard/chart filters for the pre-provisioned assets
 and declares their expected catalog; nothing in `features/dashboard/` creates or reads source
 content, so the same checks apply. Mutation contracts (deletion, repeat with changes) need an owned

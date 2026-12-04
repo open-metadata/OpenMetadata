@@ -188,7 +188,7 @@ jobs:
           E2E_ATHENA_WORKGROUP: ${{ secrets.E2E_ATHENA_WORKGROUP }}
       - name: Run CLI E2E v2 tests
         id: e2e-v2-test
-        if: inputs.test-suite == 'v2' && matrix.e2e-test != 'bigquery' && matrix.e2e-test != 'snowflake' && matrix.e2e-test != 'redshift'
+        if: inputs.test-suite == 'v2' && matrix.e2e-test != 'bigquery' && matrix.e2e-test != 'snowflake' && matrix.e2e-test != 'redshift' && matrix.e2e-test != 'powerbi'
         shell: bash
         run: *run-cli-e2e
         env:
@@ -233,6 +233,22 @@ jobs:
           E2E_REDSHIFT_USERNAME: ${{ secrets.E2E_REDSHIFT_USERNAME }}
           E2E_REDSHIFT_PASSWORD: ${{ secrets.E2E_REDSHIFT_PASSWORD }}
           # v1's database (secrets.E2E_REDSHIFT_DB) does not let this identity create schemas; dev does.
+          E2E_REDSHIFT_DB: dev
+      - name: Run PowerBI CLI E2E v2 tests
+        id: e2e-v2-powerbi-test
+        if: inputs.test-suite == 'v2' && matrix.e2e-test == 'powerbi'
+        shell: bash
+        run: *run-cli-e2e
+        env:
+          OM_ADMIN_EMAIL: admin@open-metadata.org
+          OM_ADMIN_PASSWORD: admin
+          E2E_POWERBI_CLIENT_ID: ${{ secrets.E2E_POWERBI_CLIENT_ID }}
+          E2E_POWERBI_CLIENT_SECRET: ${{ secrets.E2E_POWERBI_CLIENT_SECRET }}
+          E2E_POWERBI_TENANT_ID: ${{ secrets.E2E_POWERBI_TENANT_ID }}
+          # Lineage reads the Redshift tables the fixture datasets name, which live in dev.
+          E2E_REDSHIFT_HOST_PORT: ${{ secrets.E2E_REDSHIFT_HOST_PORT }}
+          E2E_REDSHIFT_USERNAME: ${{ secrets.E2E_REDSHIFT_USERNAME }}
+          E2E_REDSHIFT_PASSWORD: ${{ secrets.E2E_REDSHIFT_PASSWORD }}
           E2E_REDSHIFT_DB: dev
       - name: Upload connector coverage
         if: ${{ inputs.collect-coverage && !cancelled() }}
