@@ -36,6 +36,7 @@ import {
   isTagsTaskType,
 } from '../../../utils/TaskActionUtils';
 import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
+import { showSuccessToast } from '../../../utils/ToastUtils';
 import TaskFeedCardFromTask from './TaskFeedCardFromTask.component';
 
 const MOCK_TASK: Task = {
@@ -174,6 +175,11 @@ jest.mock('../../../utils/TaskActionUtils', () => ({
   isTagsTaskType: jest.fn().mockReturnValue(true),
   isDescriptionTaskType: jest.fn().mockReturnValue(false),
   isRecognizerFeedbackTask: jest.fn().mockReturnValue(false),
+}));
+
+jest.mock('../../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
+  showSuccessToast: jest.fn(),
 }));
 
 jest.mock('../../../utils/TaskNavigationUtils', () => ({
@@ -364,6 +370,34 @@ describe('TaskFeedCardFromTask', () => {
     });
 
     expect(screen.queryByTestId('approve-button')).not.toBeInTheDocument();
+  });
+
+  it('tells the voter their vote is recorded while the task waits for other approvers', async () => {
+    const assignedTask: Task = {
+      ...MOCK_TASK,
+      assignees: [
+        {
+          id: 'current-user-id',
+          type: 'user',
+          name: 'current-user',
+        },
+      ],
+    };
+    (resolveTask as jest.Mock).mockResolvedValueOnce(assignedTask);
+
+    await act(async () => {
+      render(<TaskFeedCardFromTask task={assignedTask} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+
+    fireEvent.click(screen.getByTestId('approve-button'));
+
+    await waitFor(() =>
+      expect(showSuccessToast).toHaveBeenCalledWith(
+        'message.vote-recorded-waiting-for-other-approvers'
+      )
+    );
   });
 
   it('approves and rejects an assigned task through the Task V2 API', async () => {
