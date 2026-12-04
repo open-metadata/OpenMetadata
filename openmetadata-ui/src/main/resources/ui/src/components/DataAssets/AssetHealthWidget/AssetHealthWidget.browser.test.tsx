@@ -181,6 +181,20 @@ describe('Table page › Asset health widget', suiteTimeout(150_000), () => {
     { name: 'Create contract', category: 'contract', tab: 'contract' },
   ]) {
     test(`${cta.name} opens the ${cta.tab} tab`, async () => {
+      // The opened tab fetches its own data (the profiler tab asks for profiles
+      // and the incident report). Answer those so the test does not fail on
+      // requests that land before teardown, which on a slow runner they do.
+      const base = `/api/v1/tables/${TABLE_FQN}`;
+      worker.use(
+        http.get(`${base}/tableProfile`, () => HttpResponse.json(EMPTY_LIST)),
+        http.get(`${base}/systemProfile`, () => HttpResponse.json(EMPTY_LIST)),
+        http.get(`${base}/tableProfile/latest`, () =>
+          HttpResponse.json(makeTable(UNTOUCHED))
+        ),
+        http.get('/api/v1/dataQuality/testSuites/dataQualityReport', () =>
+          HttpResponse.json({ data: [], metadata: { dimensions: [] } })
+        )
+      );
       await mountTable(emptyTable);
 
       await userEvent.click(

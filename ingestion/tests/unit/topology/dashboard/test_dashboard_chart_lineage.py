@@ -43,11 +43,11 @@ SERVICE = "dashboard_svc"
 CHARTS = ("revenue", "orders", "customers")
 
 
-def _dashboard(charts: tuple[str, ...]) -> Dashboard:
+def _dashboard(charts: tuple[str, ...], name: str = "sales") -> Dashboard:
     return Dashboard(
         id=uuid.uuid4(),
-        name="sales",
-        fullyQualifiedName=f"{SERVICE}.sales",
+        name=name,
+        fullyQualifiedName=f"{SERVICE}.{name}",
         service=EntityReference(id=uuid.uuid4(), type="dashboardService"),
         charts=EntityReferenceList(
             [
@@ -210,3 +210,36 @@ class TestDashboardChartLineage:
 
         assert [to_fqn for _, to_fqn, *_ in _edges(records)] == [f"{SERVICE}.{chart}" for chart in CHARTS]
         assert [record.left.name for record in records if record.left] == ["broken"]
+
+
+class TestPowerBIDashboardChartLineage:
+    """PowerBI yields every report and dashboard of a workspace in one `yield_dashboard` call, so
+    the context names only the last one; each of them still needs its Dashboard -> Chart edges."""
+
+    def test_every_report_and_dashboard_of_the_workspace_gets_its_edges(self):
+        from metadata.ingestion.source.dashboard.powerbi.metadata import PowerbiSource
+        from metadata.ingestion.source.dashboard.powerbi.models import Group, PowerBIDashboard, PowerBIReport
+        from metadata.ingestion.source.dashboard.powerbi.workspace_state import WorkspaceState
+
+        report = _dashboard(("report_page1", "report_page2"), name="report")
+        tiles = _dashboard(("tile",), name="tiles")
+
+        class Server(FakeServer):
+            def get_by_name(self, entity, fqn, fields=None):
+                found = {item.fullyQualifiedName.root: item for item in (report, tiles)}.get(fqn)
+                return found if self.flushed and "charts" in (fields or []) else None
+
+        source = _source(Server(), dashboard="tiles", source_class=PowerbiSource)
+        source.state = WorkspaceState()
+        source.state.enter(Group(id="ws", name="ws"))
+        source.state.add_filtered_dashboard(PowerBIReport(id="report", name="Report"))
+        source.state.add_filtered_dashboard(PowerBIDashboard(id="tiles", displayName="Tiles"))
+
+        records = _drain(source)
+
+        assert isinstance(records[0].right, Barrier)
+        assert [(from_fqn, to_fqn) for from_fqn, to_fqn, *_ in _edges(records)] == [
+            (f"{SERVICE}.report", f"{SERVICE}.report_page1"),
+            (f"{SERVICE}.report", f"{SERVICE}.report_page2"),
+            (f"{SERVICE}.tiles", f"{SERVICE}.tile"),
+        ]
