@@ -18,8 +18,6 @@ import static org.openmetadata.service.util.FullyQualifiedName.getParentFQN;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.google.common.cache.Cache;
-import com.google.common.cache.CacheBuilder;
 import io.micrometer.core.instrument.Timer;
 import jakarta.json.Json;
 import jakarta.json.JsonArray;
@@ -42,7 +40,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -55,12 +52,10 @@ import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.entity.data.EntityHierarchy;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.settings.SettingsType;
-import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.config.CacheConfiguration;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
@@ -86,8 +81,7 @@ import org.openmetadata.service.search.security.ContextMemoryAnchorPins;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
 import org.openmetadata.service.search.security.PrivateSearchFields;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
-import org.openmetadata.service.security.policyevaluator.ServiceAttributeResolver;
-import org.openmetadata.service.security.policyevaluator.SubjectCache;
+import org.openmetadata.service.security.listaccess.PolicyPushdownCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.FullyQualifiedName;
 import os.org.opensearch.client.json.JsonData;
@@ -149,20 +143,8 @@ public class OpenSearchSearchManager implements SearchManagementClient {
           "chart_suggest",
           "field_suggest");
 
-  // RBAC cache for new Java API — size configurable via cacheMemory.rbacCacheMaxEntries
-  // Uses plain Cache (not LoadingCache) — values are loaded via get(key, Callable) at call sites.
-  private static volatile Cache<String, Query> RBAC_CACHE_V2 =
-      buildRbacCache(CacheConfiguration.DEFAULT_RBAC_CACHE_MAX_ENTRIES);
-
   public static void initRbacCache(int maxEntries) {
-    RBAC_CACHE_V2 = buildRbacCache(maxEntries);
-  }
-
-  private static Cache<String, Query> buildRbacCache(int maxEntries) {
-    return CacheBuilder.newBuilder()
-        .maximumSize(maxEntries)
-        .expireAfterWrite(5, TimeUnit.MINUTES)
-        .build();
+    PolicyPushdownCache.resize(maxEntries);
   }
 
   public OpenSearchSearchManager(
@@ -580,9 +562,9 @@ public class OpenSearchSearchManager implements SearchManagementClient {
 
     // Apply RBAC query
     if (shouldApplyRbacConditions(subjectContext, rbacConditionEvaluator)) {
-      OMQueryBuilder rbacQueryBuilder = rbacConditionEvaluator.evaluateConditions(subjectContext);
-      if (rbacQueryBuilder != null) {
-        Query rbacQuery = ((OpenSearchQueryBuilder) rbacQueryBuilder).buildV2();
+      Query rbacQuery =
+          OpenSearchRbacQueries.cachedRbacQuery(subjectContext, rbacConditionEvaluator);
+      if (rbacQuery != null) {
         Query existingQuery = requestBuilder.query();
         if (existingQuery != null) {
           Query combinedQuery =
@@ -1378,34 +1360,7 @@ public class OpenSearchSearchManager implements SearchManagementClient {
    * whenever a new condition starts reading anything else.
    */
   static String rbacCacheKey(SubjectContext subjectContext) {
-    return ServiceAttributeResolver.generation()
-        + ":"
-        // A policy-rule or role-policy edit leaves the ids below unchanged, so without this the
-        // compiled query would be served stale until the TTL; it bumps on every policy-cache drop.
-        + SubjectCache.policyGeneration()
-        + ":"
-        + subjectContext.user().getId()
-        + ":"
-        + sortedIds(subjectContext.user().getRoles())
-        + ":"
-        // FQNs too: hasDomain() matches sub-domains by FQN prefix, so a rename must miss the cache.
-        + sortedIdsAndFqns(subjectContext.user().getDomains())
-        + ":"
-        + sortedIds(subjectContext.user().getTeams());
-  }
-
-  private static String sortedIdsAndFqns(List<EntityReference> references) {
-    return listOrEmpty(references).stream()
-        .map(reference -> reference.getId() + "=" + reference.getFullyQualifiedName())
-        .sorted()
-        .collect(Collectors.joining(","));
-  }
-
-  private static String sortedIds(List<EntityReference> references) {
-    return listOrEmpty(references).stream()
-        .map(reference -> reference.getId().toString())
-        .sorted()
-        .collect(Collectors.joining(","));
+    return PolicyPushdownCache.subjectKey(subjectContext);
   }
 
   /**
@@ -1420,20 +1375,9 @@ public class OpenSearchSearchManager implements SearchManagementClient {
       return;
     }
 
-    String cacheKey = rbacCacheKey(subjectContext);
-
     try {
-      // Guava Cache forbids null values, so we check getIfPresent first, then build and cache.
-      Query cachedRbacQuery = RBAC_CACHE_V2.getIfPresent(cacheKey);
-      if (cachedRbacQuery == null) {
-        OMQueryBuilder rbacQueryBuilder = rbacConditionEvaluator.evaluateConditions(subjectContext);
-        if (rbacQueryBuilder != null) {
-          cachedRbacQuery = ((OpenSearchQueryBuilder) rbacQueryBuilder).buildV2();
-          if (cachedRbacQuery != null) {
-            RBAC_CACHE_V2.put(cacheKey, cachedRbacQuery);
-          }
-        }
-      }
+      Query cachedRbacQuery =
+          OpenSearchRbacQueries.cachedRbacQuery(subjectContext, rbacConditionEvaluator);
 
       if (cachedRbacQuery != null) {
         Query rbacQuery = cachedRbacQuery;

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { APIRequestContext, Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/base';
 import { performAdminLogin } from '../../utils/admin';
 import { redirectToHomePage, toastNotification } from '../../utils/common';
@@ -20,6 +21,11 @@ import {
   selectScheduleType,
 } from '../../utils/scheduleInterval';
 import { enableAiAppMode } from '../Utils/appMode';
+
+// Moved to a cheaper layer; deleted once the replacement is validated.
+const MIGRATED = migratedTo.browser(
+  'src/test/browser/settings/ApplicationsSettingsModal.browser.test.tsx'
+);
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
@@ -128,28 +134,32 @@ test.describe.serial(
       await openApplications(page);
     });
 
-    test('lists installed apps and opens an app with its header details', async ({
-      page,
-    }) => {
-      await expect(page.getByTestId(APP_CARD)).toBeVisible();
+    test(
+      'lists installed apps and opens an app with its header details',
+      MIGRATED,
+      async ({ page }) => {
+        await expect(page.getByTestId(APP_CARD)).toBeVisible();
 
-      await openAppDetail(page);
+        await openAppDetail(page);
 
-      await expect(page.getByTestId('profile-content-header-title')).toHaveText(
-        'Data Retention'
-      );
-      await expect(page.getByTestId('app-meta')).toContainText('Installed');
-      await expect(page.getByTestId('app-meta')).toContainText('Developed by');
-      await expect(page.getByRole('tab', { name: 'Schedule' })).toBeVisible();
-      await expect(
-        page.getByRole('tab', { name: 'Configuration' })
-      ).toBeVisible();
-      await expect(
-        page.getByRole('tab', { name: 'Recent Runs' })
-      ).toBeVisible();
-    });
+        await expect(
+          page.getByTestId('profile-content-header-title')
+        ).toHaveText('Data Retention');
+        await expect(page.getByTestId('app-meta')).toContainText('Installed');
+        await expect(page.getByTestId('app-meta')).toContainText(
+          'Developed by'
+        );
+        await expect(page.getByRole('tab', { name: 'Schedule' })).toBeVisible();
+        await expect(
+          page.getByRole('tab', { name: 'Configuration' })
+        ).toBeVisible();
+        await expect(
+          page.getByRole('tab', { name: 'Recent Runs' })
+        ).toBeVisible();
+      }
+    );
 
-    test('edits the schedule', async ({ page }) => {
+    test('edits the schedule', MIGRATED, async ({ page }) => {
       await openAppDetail(page);
 
       await page.getByTestId('edit-button').click();
@@ -179,131 +189,137 @@ test.describe.serial(
       await expect(page.getByTestId('cron-string')).toContainText('Wednesday');
     });
 
-    test('saves configuration from the footer with hints toggled on', async ({
-      page,
-    }) => {
-      await openAppDetail(page);
+    test(
+      'saves configuration from the footer with hints toggled on',
+      MIGRATED,
+      async ({ page }) => {
+        await openAppDetail(page);
 
-      await page.getByRole('tab', { name: 'Configuration' }).click();
+        await page.getByRole('tab', { name: 'Configuration' }).click();
 
-      const hintToggle = page.getByTestId('show-hint-toggle');
+        const hintToggle = page.getByTestId('show-hint-toggle');
 
-      await expect(hintToggle).toBeVisible();
+        await expect(hintToggle).toBeVisible();
 
-      await hintToggle.click();
+        await hintToggle.click();
 
-      await expect(hintToggle).toBeChecked();
+        await expect(hintToggle).toBeChecked();
 
-      const field = page.locator('[id="root/changeEventRetentionPeriod"]');
-      await field.fill('8');
+        const field = page.locator('[id="root/changeEventRetentionPeriod"]');
+        await field.fill('8');
 
-      const patchResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/apps/') &&
-          response.request().method() === 'PATCH'
-      );
-      const configureResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes(`/api/v1/apps/configure/${APP_NAME}`) &&
-          response.request().method() === 'POST'
-      );
-      await page
-        .getByTestId('app-config-footer')
-        .getByTestId('save-button')
-        .click();
-      await patchResponse;
-      await configureResponse;
+        const patchResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/apps/') &&
+            response.request().method() === 'PATCH'
+        );
+        const configureResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes(`/api/v1/apps/configure/${APP_NAME}`) &&
+            response.request().method() === 'POST'
+        );
+        await page
+          .getByTestId('app-config-footer')
+          .getByTestId('save-button')
+          .click();
+        await patchResponse;
+        await configureResponse;
 
-      await toastNotification(page, 'Configuration saved successfully');
+        await toastNotification(page, 'Configuration saved successfully');
 
-      await expect(field).toHaveValue('8');
-    });
+        await expect(field).toHaveValue('8');
+      }
+    );
 
-    test('disables and restores the app from the three-dot menu', async ({
-      page,
-    }) => {
-      await openAppDetail(page);
-      await runManageAction(page, 'disable');
+    test(
+      'disables and restores the app from the three-dot menu',
+      MIGRATED,
+      async ({ page }) => {
+        await openAppDetail(page);
+        await runManageAction(page, 'disable');
 
-      await toastNotification(page, 'Application disabled successfully');
+        await toastNotification(page, 'Application disabled successfully');
 
-      await expect(page.getByTestId('applications-panel')).toBeVisible();
+        await expect(page.getByTestId('applications-panel')).toBeVisible();
 
-      const disabledAppsResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/apps?') &&
-          response.url().includes('include=deleted')
-      );
-      await page.getByTestId('show-disabled').click();
-      await disabledAppsResponse;
+        const disabledAppsResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/apps?') &&
+            response.url().includes('include=deleted')
+        );
+        await page.getByTestId('show-disabled').click();
+        await disabledAppsResponse;
 
-      const disabledCard = page.getByTestId(APP_CARD);
+        const disabledCard = page.getByTestId(APP_CARD);
 
-      await expect(disabledCard.getByTestId('disabled-badge')).toBeVisible();
+        await expect(disabledCard.getByTestId('disabled-badge')).toBeVisible();
 
-      await openAppDetail(page);
+        await openAppDetail(page);
 
-      await expect(page.getByTestId('runtime-disabled-badge')).toBeVisible();
+        await expect(page.getByTestId('runtime-disabled-badge')).toBeVisible();
 
-      await runManageAction(page, 'restore');
+        await runManageAction(page, 'restore');
 
-      await toastNotification(page, 'Application enabled successfully');
-    });
+        await toastNotification(page, 'Application enabled successfully');
+      }
+    );
 
-    test('uninstalls the app and installs it again from the marketplace', async ({
-      page,
-    }) => {
-      await openAppDetail(page);
-      await runManageAction(page, 'uninstall');
+    test(
+      'uninstalls the app and installs it again from the marketplace',
+      MIGRATED,
+      async ({ page }) => {
+        await openAppDetail(page);
+        await runManageAction(page, 'uninstall');
 
-      await toastNotification(page, 'Application uninstalled successfully');
+        await toastNotification(page, 'Application uninstalled successfully');
 
-      const marketplaceResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/apps/marketplace?') &&
-          response.request().method() === 'GET'
-      );
-      await page.getByTestId('browse-apps').click();
-      await marketplaceResponse;
+        const marketplaceResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/apps/marketplace?') &&
+            response.request().method() === 'GET'
+        );
+        await page.getByTestId('browse-apps').click();
+        await marketplaceResponse;
 
-      await page.getByTestId(APP_CARD).click();
+        await page.getByTestId(APP_CARD).click();
 
-      const installButton = page.getByTestId('install-application');
+        const installButton = page.getByTestId('install-application');
 
-      await expect(installButton).toBeEnabled();
-      await expect(page.getByTestId('app-resources')).toBeVisible();
+        await expect(installButton).toBeEnabled();
+        await expect(page.getByTestId('app-resources')).toBeVisible();
 
-      await installButton.click();
+        await installButton.click();
 
-      await expect(page.getByTestId('authorize-card')).toBeVisible();
+        await expect(page.getByTestId('authorize-card')).toBeVisible();
 
-      await page.getByTestId('next-button').click();
+        await page.getByTestId('next-button').click();
 
-      await expect(page.getByTestId('app-config-footer')).toBeVisible();
+        await expect(page.getByTestId('app-config-footer')).toBeVisible();
 
-      await page
-        .getByTestId('app-config-footer')
-        .getByTestId('save-button')
-        .click();
+        await page
+          .getByTestId('app-config-footer')
+          .getByTestId('save-button')
+          .click();
 
-      await expect(page.getByTestId('cron-container')).toBeVisible();
+        await expect(page.getByTestId('cron-container')).toBeVisible();
 
-      const installResponse = page.waitForResponse(
-        (response) =>
-          response.url().endsWith('/api/v1/apps') &&
-          response.request().method() === 'POST'
-      );
-      await page
-        .getByTestId('app-install-footer')
-        .getByTestId('next-button')
-        .click();
-      const response = await installResponse;
+        const installResponse = page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/v1/apps') &&
+            response.request().method() === 'POST'
+        );
+        await page
+          .getByTestId('app-install-footer')
+          .getByTestId('next-button')
+          .click();
+        const response = await installResponse;
 
-      expect(response.status()).toBe(201);
+        expect(response.status()).toBe(201);
 
-      await toastNotification(page, 'Application installed successfully');
+        await toastNotification(page, 'Application installed successfully');
 
-      await expect(page.getByTestId(APP_CARD)).toBeVisible();
-    });
+        await expect(page.getByTestId(APP_CARD)).toBeVisible();
+      }
+    );
   }
 );
