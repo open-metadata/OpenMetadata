@@ -24,19 +24,25 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { APICollection } from '../../../generated/entity/data/apiCollection';
+import { APIServiceType } from '../../../generated/entity/services/apiService';
 import {
   entityConfig,
   EntityLabel,
   EntityLike,
   mountEntityPage,
+  PageConfig,
 } from '../entity-matrix/entityMatrix';
+import { serviceConfigOf } from '../entity-matrix/serviceEntity.contract';
 import {
   customProperty,
   FieldTypeName,
   serveEntityType,
   SPEC_CONFIG,
 } from '../fixtures/customProperties';
+import { UNTOUCHED } from '../fixtures/dataAssets';
 import { EntityServer, serveEntity } from '../fixtures/entityPage';
+import { serveEmptyLists } from '../fixtures/hierarchy';
 import { ADMIN } from '../fixtures/personas';
 import { serveSearch } from '../fixtures/search';
 import { EMPTY_LIST, worker } from '../msw';
@@ -44,10 +50,54 @@ import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import { expectCardShows, setValue, VALUES } from './customPropertyEditors';
 
+/** Data assets plus the service children whose pages carry custom properties. */
+type ValuesLabel =
+  | EntityLabel
+  | 'Database'
+  | 'DatabaseSchema'
+  | 'ApiCollection';
+
+const makeApiCollection = (): APICollection => ({
+  ...UNTOUCHED,
+  id: '3d4b5c6e-0000-4000-8000-000000000102',
+  name: 'pw_collection',
+  fullyQualifiedName: 'pw_api_service.pw_collection',
+  service: {
+    id: '3d4b5c6e-0000-4000-8000-000000000101',
+    type: 'apiService',
+    name: 'pw_api_service',
+    fullyQualifiedName: 'pw_api_service',
+  },
+  serviceType: APIServiceType.REST,
+  domains: [],
+  dataProducts: [],
+});
+
+/** An API collection's page; it lists its endpoints, none here. */
+const API_COLLECTION: PageConfig = {
+  url: `/apiCollection/${makeApiCollection().fullyQualifiedName}`,
+  endpoint: 'apiCollections',
+  make: makeApiCollection,
+  serveExtras: () => serveEmptyLists(['/api/v1/apiEndpoints']),
+};
+
+const configOf = (label: ValuesLabel): PageConfig => {
+  if (label === 'ApiCollection') {
+    return API_COLLECTION;
+  }
+
+  return label === 'Database' || label === 'DatabaseSchema'
+    ? serviceConfigOf(label)
+    : entityConfig(label);
+};
+
 /** The entity type each page's custom properties belong to, and its Explore tab. */
 const EXPLORE: Partial<
-  Record<EntityLabel, { entityType: string; tab: string }>
+  Record<ValuesLabel, { entityType: string; tab: string }>
 > = {
+  ApiCollection: { entityType: 'apiCollection', tab: 'apiCollection' },
+  Database: { entityType: 'database', tab: 'database' },
+  DatabaseSchema: { entityType: 'databaseSchema', tab: 'databaseSchema' },
   Table: { entityType: 'table', tab: 'tables' },
   ApiEndpoint: { entityType: 'apiEndpoint', tab: 'apiEndpoint' },
   StoredProcedure: { entityType: 'storedProcedure', tab: 'storedProcedure' },
@@ -108,11 +158,11 @@ const panelRow = (name: string) =>
  * changed to their second value.
  */
 export const describeCustomPropertyValues = (
-  label: EntityLabel,
+  label: ValuesLabel,
   types: FieldTypeName[] = ['string'],
   updated: FieldTypeName[] = ['string']
 ) => {
-  const config = entityConfig(label);
+  const config = configOf(label);
   const { entityType, tab } = EXPLORE[label] ?? { entityType: '', tab: '' };
   const properties = types.map(propertyFor);
 
