@@ -404,6 +404,7 @@ def cli_e2e(session):
             "metabase": "4",
             "redash": "4",
             "powerbi": "2",
+            "dbt_redshift": "4",
         }.get(connector)
         if workers:
             pytest_args.extend(["-n", workers])
