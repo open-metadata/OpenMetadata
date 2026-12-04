@@ -44,15 +44,15 @@ const ProposalStatusBadge = ({
   const relativeTime = getShortRelativeTime(updatedAt);
 
   return (
-    // Two lines, so the cell fits the narrow Status column: who proposed it, then how sure and when.
+    // One line: only the proposer's name shrinks (with an ellipsis) when the column runs short.
     <Box
-      align="start"
+      align="center"
+      className="tw:min-w-0"
       data-testid="proposal-status-badge"
-      direction="col"
-      gap={1}>
+      gap={2}>
       {/* One key carries the whole phrase so each locale orders status and proposer itself. */}
       <Typography
-        className="tw:flex tw:max-w-full tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1"
+        className="tw:flex tw:min-w-0 tw:items-center tw:gap-2 tw:whitespace-nowrap"
         color="secondary"
         size="text-xs">
         <Transi18next
@@ -63,7 +63,7 @@ const ProposalStatusBadge = ({
             </BadgeWithDot>,
             // The whole cell already opens the workflow history on hover.
             <UserBadge
-              className="tw:max-w-full"
+              className="tw:min-w-0"
               data-testid={isAi ? 'proposer-agent' : 'proposer-person'}
               interactive={false}
               key="proposer"
@@ -78,7 +78,10 @@ const ProposalStatusBadge = ({
         />
       </Typography>
       {(confidence !== undefined || relativeTime) && (
-        <Typography color="secondary" size="text-xs">
+        <Typography
+          className="tw:shrink-0 tw:whitespace-nowrap"
+          color="secondary"
+          size="text-xs">
           {[
             confidence === undefined
               ? undefined
