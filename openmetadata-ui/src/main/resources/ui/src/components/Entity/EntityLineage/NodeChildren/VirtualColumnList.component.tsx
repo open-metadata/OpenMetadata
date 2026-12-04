@@ -17,6 +17,7 @@ import { LINEAGE_CHILD_ITEMS_PER_PAGE } from '../../../../constants/Lineage.cons
 import { TestSummary } from '../../../../generated/tests/testCase';
 import { useLineageStore } from '../../../../hooks/useLineageStore';
 import EntityLink from '../../../../utils/EntityLink';
+import { getParentPathFromFQN } from '../../../../utils/FqnUtils';
 import { ColumnContent } from '../CustomNode.utils';
 import { EntityChildren, EntityChildrenItem } from './NodeChildren.interface';
 
@@ -25,6 +26,12 @@ export interface VirtualColumnListProps {
   isConnectable: boolean;
   isLoading: boolean;
   nodeId?: string;
+  entityFqn?: string;
+  /**
+   * Search and the lineage filter drop parent rows, so nested columns are
+   * shown flat with their path inside the entity (`Orders.customer_id`).
+   */
+  showChildPath?: boolean;
   showDataObservabilitySummary: boolean;
   summary?: TestSummary;
   pageSize?: number;
@@ -35,6 +42,8 @@ const VirtualColumnList = ({
   isConnectable,
   isLoading,
   nodeId,
+  entityFqn,
+  showChildPath = false,
   showDataObservabilitySummary,
   summary,
   pageSize = LINEAGE_CHILD_ITEMS_PER_PAGE,
@@ -125,15 +134,19 @@ const VirtualColumnList = ({
     (column: EntityChildrenItem, className: string) => {
       const { depth = 0 } = 'depth' in column ? column : {};
       const columnSummary = getColumnSummary(column);
+      const parentPath = showChildPath
+        ? getParentPathFromFQN(column.fullyQualifiedName ?? '', entityFqn)
+        : undefined;
 
       return (
         <ColumnContent
           className={className}
           column={column}
-          depth={depth}
+          depth={showChildPath ? 0 : depth}
           isConnectable={isConnectable}
           isLoading={isLoading}
           key={column.fullyQualifiedName}
+          parentPath={parentPath}
           showDataObservabilitySummary={showDataObservabilitySummary}
           summary={columnSummary}
         />
@@ -141,9 +154,11 @@ const VirtualColumnList = ({
     },
     // selectedColumn triggers re-render when column selection changes
     [
+      entityFqn,
       getColumnSummary,
       isConnectable,
       isLoading,
+      showChildPath,
       showDataObservabilitySummary,
       selectedColumn,
     ]

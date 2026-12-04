@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Tooltip } from '@openmetadata/ui-core-components';
 import { Dataflow01, Plus } from '@untitledui/icons';
 import { Button, Skeleton, Typography } from 'antd';
 import classNames from 'classnames';
@@ -169,9 +170,43 @@ export const getCollapseHandle = (
   );
 };
 
+// The parent path gives way first, so a deep path never hides the column name;
+// the name keeps at most 3/4 so some of the path always shows.
+// The tooltip trigger is a button; continuePropagation lets the press reach the
+// row so it still selects the column, as core Typography does for its ellipsis.
+const ColumnNameLabel = ({
+  name,
+  parentPath,
+}: {
+  name: string;
+  parentPath?: string;
+}) =>
+  parentPath ? (
+    <Tooltip
+      title={`${parentPath}.${name}`}
+      triggerClassName="custom-node-column-label tw:flex tw:min-w-0 tw:max-w-full"
+      onTriggerPress={(e) => e.continuePropagation()}>
+      <Typography.Text className="tw:min-w-0 tw:truncate" type="secondary">
+        {`${parentPath}.`}
+      </Typography.Text>
+      <Typography.Text className="tw:max-w-3/4 tw:shrink-0 tw:truncate">
+        {name}
+      </Typography.Text>
+    </Tooltip>
+  ) : (
+    <Typography.Text
+      className="custom-node-column-label"
+      ellipsis={{
+        tooltip: true,
+      }}>
+      {name}
+    </Typography.Text>
+  );
+
 const getColumnNameContent = (
   column: EntityChildrenItem,
-  isLoading: boolean
+  isLoading: boolean,
+  parentPath?: string
 ) => {
   if (isLoading) {
     return <Skeleton.Button active data-tesid="loader" size="small" />;
@@ -187,13 +222,7 @@ const getColumnNameContent = (
           })}
         </div>
       )}
-      <Typography.Text
-        className="custom-node-column-label"
-        ellipsis={{
-          tooltip: true,
-        }}>
-        {getEntityName(column)}
-      </Typography.Text>
+      <ColumnNameLabel name={getEntityName(column)} parentPath={parentPath} />
     </>
   );
 };
@@ -205,6 +234,8 @@ interface ColumnContentProps {
   isLoading: boolean;
   summary?: ColumnTestSummaryDefinition;
   depth?: number;
+  // Shown before the name when the list is flattened and parent rows are hidden.
+  parentPath?: string;
   className?: string;
 }
 
@@ -215,6 +246,7 @@ const ColumnContentInner = ({
   isLoading,
   summary,
   depth = 0,
+  parentPath,
   className = '',
 }: ColumnContentProps) => {
   const { onColumnMouseEnter } = useLineageProvider();
@@ -253,8 +285,8 @@ const ColumnContentInner = ({
   }, [selectedColumn, setTracedColumns]);
 
   const columnNameContentRender = useMemo(
-    () => getColumnNameContent(column, isLoading),
-    [column, isLoading]
+    () => getColumnNameContent(column, isLoading, parentPath),
+    [column, isLoading, parentPath]
   );
 
   const handles = useMemo(
@@ -322,6 +354,7 @@ export const ColumnContent = memo(
     prev.showDataObservabilitySummary === next.showDataObservabilitySummary &&
     prev.summary === next.summary &&
     prev.depth === next.depth &&
+    prev.parentPath === next.parentPath &&
     prev.className === next.className
 );
 

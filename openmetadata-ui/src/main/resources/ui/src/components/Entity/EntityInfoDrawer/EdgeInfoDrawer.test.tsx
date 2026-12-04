@@ -48,10 +48,6 @@ jest.mock('../../../components/common/OverviewSection/OverviewSection', () => {
   ));
 });
 
-jest.mock('../../../utils/FqnUtils', () => ({
-  getNameFromFQN: jest.fn().mockReturnValue('getNameFromFQN'),
-}));
-
 jest.mock('../../../utils/EntityNameUtils', () => ({
   getEntityName: jest.fn().mockReturnValue('username'),
 }));
@@ -251,6 +247,46 @@ describe('EdgeInfoDrawer Component', () => {
     const hasTarget = entityInfoV1.some((item) => item.name === 'label.target');
 
     expect(hasSource || hasTarget).toBe(true);
+  });
+
+  it('qualifies source and target columns with their parent table inside one data model', async () => {
+    const modelFqn = 'svc.sales_model';
+    const modelNode: Node = {
+      id: 'model-id',
+      position: { x: 0, y: 0 },
+      data: {
+        node: {
+          id: 'model-id',
+          name: 'sales_model',
+          fullyQualifiedName: modelFqn,
+          entityType: 'dashboardDataModel',
+        },
+      },
+    };
+    const edge = {
+      ...mockEdgeInfoDrawer.edge,
+      source: 'model-id',
+      target: 'model-id',
+      sourceHandle: `${modelFqn}.Orders.customer_id`,
+      targetHandle: `${modelFqn}.Customers.customer_id`,
+    } as Edge;
+
+    render(
+      <EdgeInfoDrawer {...mockEdgeInfoDrawer} edge={edge} nodes={[modelNode]} />
+    );
+
+    await waitFor(() => {
+      const calls = (OverviewSection as jest.Mock).mock.calls;
+      const items: Array<{ name: string; value?: unknown }> =
+        calls[calls.length - 1]?.[0]?.entityInfoV1 ?? [];
+
+      expect(items).toEqual(
+        expect.arrayContaining([
+          { name: 'label.source-column', value: 'Orders.customer_id' },
+          { name: 'label.target-column', value: 'Customers.customer_id' },
+        ])
+      );
+    });
   });
 
   it('should pass empty componentType to OverviewSection', async () => {
