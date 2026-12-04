@@ -688,12 +688,14 @@ class ChangeRequestImportAndBulkIT {
     Table accepted = table(ns, schema, domain, "memberaccept", owner);
     Table rejected = table(ns, schema, domain, "memberreject", owner);
     Table waiting = table(ns, schema, domain, "memberwaiting", owner);
+    Table alsoWaiting = table(ns, schema, domain, "memberalsowaiting", owner);
 
     try {
       updateMembershipRule(setting, true);
       ChangeRequest applied = proposeMembership(product, accepted);
       ChangeRequest denied = proposeMembership(product, rejected);
       ChangeRequest pending = proposeMembership(product, waiting);
+      ChangeRequest alsoPending = proposeMembership(product, alsoWaiting);
       ChangeRequest other = proposeMembership(unrelated, waiting);
       reviewMembership(
           applied, "approve", TaskResolutionType.Approved, ChangeRequestStatus.APPLIED);
@@ -701,13 +703,27 @@ class ChangeRequestImportAndBulkIT {
 
       String path = "/v1/changeRequests/dataProduct/" + product.getId();
       String open = path + "?statusGroup=open&limit=1";
-      JsonNode ownerRows = requestJson(SdkClients.user1Client(), open).path("data");
-      assertEquals(1, ownerRows.size());
-      JsonNode visible = ownerRows.get(0);
-      assertEquals(pending.getId().toString(), visible.path("id").asText());
-      assertEquals("Pending", visible.path("status").asText());
-      assertEquals("add", visible.path("membershipOperation").asText());
-      assertFalse(visible.hasNonNull("activeRevision"));
+      OpenMetadataClient assetOwner = SdkClients.user1Client();
+      JsonNode firstOpen = requestJson(assetOwner, open);
+      assertEquals(1, firstOpen.path("data").size());
+      String openCursor = firstOpen.path("after").asText();
+      assertFalse(openCursor.isBlank());
+      JsonNode secondOpen =
+          requestJson(
+              assetOwner, open + "&after=" + URLEncoder.encode(openCursor, StandardCharsets.UTF_8));
+      assertEquals(1, secondOpen.path("data").size());
+      assertFalse(secondOpen.hasNonNull("after"));
+      assertEquals(
+          Set.of(pending.getId().toString(), alsoPending.getId().toString()),
+          Set.of(
+              firstOpen.path("data").get(0).path("id").asText(),
+              secondOpen.path("data").get(0).path("id").asText()));
+      for (JsonNode visible :
+          List.of(firstOpen.path("data").get(0), secondOpen.path("data").get(0))) {
+        assertEquals("Pending", visible.path("status").asText());
+        assertEquals("add", visible.path("membershipOperation").asText());
+        assertFalse(visible.hasNonNull("activeRevision"));
+      }
       assertTrue(requestJson(SdkClients.user2Client(), open).path("data").isEmpty());
       assertEquals(
           other.getId().toString(),

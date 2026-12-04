@@ -20,15 +20,24 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
+import com.macasaet.fernet.Key;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.SecurityContext;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.fernet.KeyRing;
 import org.openmetadata.service.governance.approval.ChangeRequestVisibility;
+import org.openmetadata.service.governance.approval.ChangeRequestVisibility.MembershipPage;
+import org.openmetadata.service.governance.approval.ChangeRequestVisibility.MembershipPosition;
+import org.openmetadata.service.governance.approval.ChangeRequestVisibility.MembershipQuery;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.util.RestUtil;
 
@@ -41,55 +50,77 @@ import org.openmetadata.service.util.RestUtil;
 class ChangeRequestResourceTest {
 
   @Test
-  void historyCursorRoundTripsItsTimestampAndTieBreaker() {
-    String id = UUID.randomUUID().toString();
-    var cursor = ChangeRequestResource.parseHistoryCursor(RestUtil.encodeCursor("12345:" + id));
+  void cursorExposesNoPositionAndIsBoundToCallerProductAndStatus() {
+    final var codec = new MembershipRequestCursor(KeyRing.NONE);
+    final var product = UUID.randomUUID();
+    final var position = new MembershipPosition(12345L, UUID.randomUUID().toString());
+    final var binding = new MembershipRequestCursor.Binding(product, true, "alice");
+    final var after = codec.encode(position, binding);
 
-    assertEquals(12345L, cursor.time());
-    assertEquals(id, cursor.id());
-    assertEquals(Long.MAX_VALUE, ChangeRequestResource.parseHistoryCursor("").time());
+    assertEquals(MembershipPosition.START, codec.decode(null, binding));
+    assertEquals(position, codec.decode(after, binding));
+    assertFalse(
+        new String(Base64.getUrlDecoder().decode(after), StandardCharsets.ISO_8859_1)
+            .contains(position.id()));
+    assertThrows(BadRequestException.class, () -> codec.decode("not!base64", binding));
+    assertThrows(
+        BadRequestException.class,
+        () -> codec.decode(RestUtil.encodeCursor("12345:" + position.id()), binding));
+    assertThrows(
+        BadRequestException.class,
+        () -> codec.decode(after, new MembershipRequestCursor.Binding(product, false, "alice")));
+    assertThrows(
+        BadRequestException.class,
+        () -> codec.decode(after, new MembershipRequestCursor.Binding(product, true, "bob")));
+    assertThrows(
+        BadRequestException.class,
+        () ->
+            codec.decode(
+                after, new MembershipRequestCursor.Binding(UUID.randomUUID(), true, "alice")));
   }
 
   @Test
-  void malformedHistoryCursorIsBadRequest() {
-    assertThrows(
-        BadRequestException.class, () -> ChangeRequestResource.parseHistoryCursor("not!base64"));
+  void cursorRemainsReadableAcrossServersWithTheSamePrivateKey() {
+    final var ring = KeyRing.parse(Key.generateKey(new SecureRandom()).serialise());
+    final var binding = new MembershipRequestCursor.Binding(UUID.randomUUID(), false, "alice");
+    final var position = new MembershipPosition(10L, UUID.randomUUID().toString());
+    final var after = new MembershipRequestCursor(ring).encode(position, binding);
+
+    assertEquals(position, new MembershipRequestCursor(ring).decode(after, binding));
     assertThrows(
         BadRequestException.class,
-        () -> ChangeRequestResource.parseHistoryCursor(RestUtil.encodeCursor("12:not-a-uuid")));
-    assertThrows(
-        BadRequestException.class,
-        () -> ChangeRequestResource.parseHistoryCursor(RestUtil.encodeCursor("12")));
+        () -> new MembershipRequestCursor(KeyRing.NONE).decode(after, binding));
   }
 
   @Test
-  void membershipHistoryUsesLastReturnedRowAsCursorAndOmitsTheLookahead() {
+  void historyReturnsAContinuationForAnEmptyPageAndConsumesItOnTheNextRequest() {
     final var authorizer = mock(Authorizer.class);
     final var context = mock(SecurityContext.class);
     final var resource = new ChangeRequestResource(authorizer);
     final var product = UUID.randomUUID();
-    final var newest = membershipRequest(12);
-    final var second = membershipRequest(12);
-    final var last = membershipRequest(10);
-    final var expectedCursor = RestUtil.encodeCursor("12:" + second.getId());
+    final var last = membershipRequest(12);
+    final var boundary = new MembershipPosition(14, UUID.randomUUID().toString());
+    when(context.getUserPrincipal()).thenReturn(() -> "alice");
 
     try (var visibility = mockStatic(ChangeRequestVisibility.class)) {
       visibility
           .when(
               () ->
-                  ChangeRequestVisibility.listDataProductHistory(
-                      authorizer, context, product, 2, Long.MAX_VALUE, ""))
-          .thenReturn(List.of(newest, second, last));
+                  ChangeRequestVisibility.listDataProductRequests(
+                      authorizer,
+                      context,
+                      product,
+                      new MembershipQuery(false, 2, MembershipPosition.START)))
+          .thenReturn(new MembershipPage(List.of(), boundary));
       visibility
           .when(
               () ->
-                  ChangeRequestVisibility.listDataProductHistory(
-                      authorizer, context, product, 2, 12L, second.getId().toString()))
-          .thenReturn(List.of(last));
+                  ChangeRequestVisibility.listDataProductRequests(
+                      authorizer, context, product, new MembershipQuery(false, 2, boundary)))
+          .thenReturn(new MembershipPage(List.of(last), null));
 
       final var page = resource.listMembershipHistory(context, product, 2, null);
-      assertEquals(List.of(newest, second), page.data());
-      assertEquals(expectedCursor, page.after());
+      assertTrue(page.data().isEmpty());
       final var lastPage = resource.listMembershipHistory(context, product, 2, page.after());
       assertEquals(List.of(last), lastPage.data());
       assertNull(lastPage.after());
@@ -97,23 +128,29 @@ class ChangeRequestResourceTest {
   }
 
   @Test
-  void productListingReturnsOnlyTheVisibleOpenRequestsFromItsScope() {
+  void productListingPagesTheVisibleOpenRequestsFromItsScope() {
     final var authorizer = mock(Authorizer.class);
     final var context = mock(SecurityContext.class);
     final var product = UUID.randomUUID();
     final var pending = membershipRequest(12);
+    when(context.getUserPrincipal()).thenReturn(() -> "alice");
+
     try (var visibility = mockStatic(ChangeRequestVisibility.class)) {
       visibility
           .when(
               () ->
-                  ChangeRequestVisibility.listForDataProduct(authorizer, context, product, 4, true))
-          .thenReturn(List.of(pending));
+                  ChangeRequestVisibility.listDataProductRequests(
+                      authorizer,
+                      context,
+                      product,
+                      new MembershipQuery(true, 4, MembershipPosition.START)))
+          .thenReturn(new MembershipPage(List.of(pending), null));
 
       assertEquals(
           List.of(pending),
           new ChangeRequestResource(authorizer)
-              .listDataProductMembershipRequests(context, product, "open", 4)
-              .getData());
+              .listDataProductMembershipRequests(context, product, "open", 4, null)
+              .data());
     }
   }
 

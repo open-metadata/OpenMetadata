@@ -58,7 +58,7 @@ export const getDataProductMembershipRequests = async (
           params: page,
         })
       : await APIClient.get<MembershipRequestPage>(path, {
-          params: { statusGroup },
+          params: { statusGroup, ...page },
         });
 
   return data;

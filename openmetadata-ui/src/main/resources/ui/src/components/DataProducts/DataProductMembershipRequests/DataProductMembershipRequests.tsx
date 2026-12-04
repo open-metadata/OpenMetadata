@@ -15,6 +15,7 @@ import {
   Button,
   SlideoutMenu,
   Tabs,
+  Tooltip,
   Typography,
 } from '@openmetadata/ui-core-components';
 import { ChevronRight } from '@openmetadata/ui-core-components/icons';
@@ -180,12 +181,12 @@ const MembershipRequestList = ({ requests }: { requests: ChangeRequest[] }) => {
                   )}
                 </span>
                 <span aria-hidden="true">·</span>
-                <time
-                  dateTime={new Date(request.createdAt).toISOString()}
-                  title={formatDateTime(request.createdAt)}>
-                  {getRelativeTime(request.createdAt) ||
-                    formatDateTime(request.createdAt)}
-                </time>
+                <Tooltip title={formatDateTime(request.createdAt)}>
+                  <time dateTime={new Date(request.createdAt).toISOString()}>
+                    {getRelativeTime(request.createdAt) ||
+                      formatDateTime(request.createdAt)}
+                  </time>
+                </Tooltip>
               </div>
               {request.statusReason && (
                 <p className="tw:mt-1 tw:wrap-anywhere tw:text-sm tw:text-secondary">
@@ -196,7 +197,10 @@ const MembershipRequestList = ({ requests }: { requests: ChangeRequest[] }) => {
             {request.taskId && (
               <Link
                 aria-describedby={assetNameId}
-                className="tw:col-start-2 tw:inline-flex tw:w-fit tw:items-center tw:gap-1 tw:rounded-xs tw:text-sm tw:font-semibold tw:text-brand-secondary tw:hover:underline tw:focus-visible:outline-2 tw:focus-visible:outline-focus-ring tw:sm:col-start-3"
+                className={
+                  'tw:col-start-2 tw:inline-flex tw:w-fit tw:items-center tw:gap-1 tw:rounded-xs tw:text-sm tw:font-semibold ' +
+                  'tw:text-brand-secondary tw:hover:underline tw:focus-visible:outline-2 tw:focus-visible:outline-focus-ring tw:sm:col-start-3'
+                }
                 to={`/tasks/${encodeURIComponent(request.taskId)}`}>
                 {t('label.view-membership-request')}
                 <ChevronRight
@@ -278,47 +282,70 @@ const RequestsFeedback = ({
   );
 };
 
-const PendingRequests = ({
-  isError,
-  isLoading,
-  requests,
-  onRetry,
+const useMembershipPage = (
+  productId: string,
+  statusGroup: 'open' | 'history',
+  after?: string
+) =>
+  useQuery({
+    queryKey: [...membershipRequestsQueryKey(productId), statusGroup, after],
+    queryFn: () =>
+      getDataProductMembershipRequests(productId, {
+        statusGroup,
+        limit: PAGE_SIZE,
+        after,
+      }),
+  });
+
+const getEmptyPageLabel = (isOpen: boolean, after?: string, next?: string) =>
+  isOpen && !after && !next
+    ? 'message.no-pending-membership-requests'
+    : 'message.no-data-product-membership-requests';
+
+const MembershipRequestsPage = ({
+  productId,
+  statusGroup,
 }: {
-  isError: boolean;
-  isLoading: boolean;
-  requests: ChangeRequest[];
-  onRetry: () => void;
+  productId: string;
+  statusGroup: 'open' | 'history';
 }) => {
   const { t } = useTranslation();
-  const [page, setPage] = useState(0);
-  const lastPage = Math.max(0, Math.ceil(requests.length / PAGE_SIZE) - 1);
-  const pageIndex = Math.min(page, lastPage);
-  const rows = requests.slice(
-    pageIndex * PAGE_SIZE,
-    (pageIndex + 1) * PAGE_SIZE
+  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
+  const after = cursors[cursors.length - 1];
+  const page = useMembershipPage(productId, statusGroup, after);
+  const nextCursor = page.data?.after ?? undefined;
+  const rows = page.data?.data ?? [];
+  const emptyLabel = getEmptyPageLabel(
+    statusGroup === 'open',
+    after,
+    nextCursor
   );
-  const hasPendingAdditions = requests.some(
-    (request) => request.membershipOperation === MembershipOperation.Add
-  );
+  const hasPendingAdditions =
+    statusGroup === 'open' &&
+    rows.some(
+      (request) => request.membershipOperation === MembershipOperation.Add
+    );
 
   return (
     <>
       <RequestsFeedback
-        isError={isError}
-        isLoading={isLoading}
-        onRetry={onRetry}
+        isError={page.isError}
+        isLoading={page.isPending}
+        onRetry={() => void page.refetch()}
       />
-      {!isLoading && !isError && rows.length === 0 && (
-        <Typography size="text-sm">
-          {t('message.no-pending-membership-requests')}
-        </Typography>
+      {page.isSuccess && rows.length === 0 && (
+        <Typography size="text-sm">{t(emptyLabel)}</Typography>
       )}
       {rows.length > 0 && <MembershipRequestList requests={rows} />}
       <RequestPagination
-        hasNext={pageIndex < lastPage}
-        pageIndex={pageIndex}
-        onNext={() => setPage(pageIndex + 1)}
-        onPrevious={() => setPage(pageIndex - 1)}
+        hasNext={Boolean(nextCursor)}
+        pageIndex={cursors.length - 1}
+        onNext={() => {
+          if (nextCursor) {
+            setCursors([...cursors, nextCursor]);
+          }
+        }}
+        onPrevious={() => setCursors((pages) => pages.slice(0, -1))}
       />
       {hasPendingAdditions && (
         <div className="tw:mt-auto tw:border-t tw:border-secondary tw:py-3">
@@ -327,45 +354,6 @@ const PendingRequests = ({
           </Typography>
         </div>
       )}
-    </>
-  );
-};
-
-const MembershipHistory = ({ productId }: { productId: string }) => {
-  const { t } = useTranslation();
-  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
-  const after = cursors[cursors.length - 1];
-  const history = useQuery({
-    queryKey: [...membershipRequestsQueryKey(productId), 'history', after],
-    queryFn: () =>
-      getDataProductMembershipRequests(productId, {
-        statusGroup: 'history',
-        limit: PAGE_SIZE,
-        after,
-      }),
-  });
-  const nextCursor = history.data?.after ?? undefined;
-  const rows = history.data?.data ?? [];
-
-  return (
-    <>
-      <RequestsFeedback
-        isError={history.isError}
-        isLoading={history.isPending}
-        onRetry={() => void history.refetch()}
-      />
-      {history.isSuccess && rows.length === 0 && (
-        <Typography size="text-sm">
-          {t('message.no-data-product-membership-requests')}
-        </Typography>
-      )}
-      {rows.length > 0 && <MembershipRequestList requests={rows} />}
-      <RequestPagination
-        hasNext={Boolean(nextCursor)}
-        pageIndex={cursors.length - 1}
-        onNext={() => setCursors((pages) => [...pages, nextCursor])}
-        onPrevious={() => setCursors((pages) => pages.slice(0, -1))}
-      />
     </>
   );
 };
@@ -379,13 +367,10 @@ export const DataProductMembershipRequests = ({
 }) => {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
-  const { data, isPending, isError, refetch } = useQuery({
-    queryKey: [...membershipRequestsQueryKey(productId), 'open'],
-    queryFn: () =>
-      getDataProductMembershipRequests(productId, { statusGroup: 'open' }),
-  });
-  const requests = data?.data ?? [];
-  const count = requests.length;
+  const pending = useMembershipPage(productId, 'open');
+  const firstPageCount = pending.data?.data.length ?? 0;
+  // A continuation means the first page is not an authoritative total.
+  const count = pending.data?.after ? 0 : firstPageCount;
   const title = t('label.membership-requests');
 
   return (
@@ -397,13 +382,15 @@ export const DataProductMembershipRequests = ({
         size="sm"
         onPress={() => {
           setIsOpen(true);
-          void refetch();
+          void pending.refetch();
         }}>
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {title}
-          {count > 0 && (
+          {firstPageCount > 0 && (
             <Badge color="warning" size="sm">
-              {t('label.membership-request-pending-count', { count })}
+              {count > 0
+                ? t('label.membership-request-pending-count', { count })
+                : t('label.pending')}
             </Badge>
           )}
         </span>
@@ -442,15 +429,18 @@ export const DataProductMembershipRequests = ({
               <Tabs.Panel
                 className="tw:flex tw:flex-1 tw:flex-col tw:pt-3"
                 id="pending">
-                <PendingRequests
-                  isError={isError}
-                  isLoading={isPending}
-                  requests={requests}
-                  onRetry={() => void refetch()}
+                <MembershipRequestsPage
+                  key={productId}
+                  productId={productId}
+                  statusGroup="open"
                 />
               </Tabs.Panel>
               <Tabs.Panel className="tw:pt-3" id="history">
-                <MembershipHistory productId={productId} />
+                <MembershipRequestsPage
+                  key={productId}
+                  productId={productId}
+                  statusGroup="history"
+                />
               </Tabs.Panel>
             </Tabs>
           </SlideoutMenu.Content>

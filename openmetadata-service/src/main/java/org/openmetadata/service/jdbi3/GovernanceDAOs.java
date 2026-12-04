@@ -427,11 +427,15 @@ public interface GovernanceDAOs {
 
     @SqlQuery(
         "SELECT * FROM change_request WHERE dataProductId = :productId AND status IN (<openStatuses>)"
-            + " ORDER BY updatedAt DESC, id DESC")
+            + " AND (updatedAt < :time OR (updatedAt = :time AND id < :id))"
+            + " ORDER BY updatedAt DESC, id DESC LIMIT :limit")
     @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
     List<ChangeRequest> listOpenByDataProduct(
         @BindUUID("productId") UUID dataProductId,
-        @BindList("openStatuses") List<String> openStatuses);
+        @BindList("openStatuses") List<String> openStatuses,
+        @Bind("time") long time,
+        @Bind("id") String id,
+        @Bind("limit") int limit);
 
     @SqlQuery(
         "SELECT * FROM change_request WHERE dataProductId = :productId AND status NOT IN (<openStatuses>)"

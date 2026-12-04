@@ -196,44 +196,100 @@ describe('DataProductMembershipRequests', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('keeps the page clear and pages through thirty pending requests in the drawer', async () => {
+  it('fetches pending pages without presenting the first page as a total', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
-    mockRequests.mockResolvedValue({
-      data: Array.from({ length: 30 }, (_, index) => ({
-        ...pendingRequest,
-        id: `request-${index}`,
-        entityId: `asset-${index}`,
-        entityFullyQualifiedName: `service.db.schema.asset_${index}`,
-        taskId: `task-${index}`,
-      })),
+    const requests = Array.from({ length: 30 }, (_, index) => ({
+      ...pendingRequest,
+      id: `request-${index}`,
+      entityId: `asset-${index}`,
+      entityFullyQualifiedName: `service.db.schema.asset_${index}`,
+      taskId: `task-${index}`,
+    }));
+    mockRequests.mockImplementation(async (_id, { after }) => {
+      const start = after === 'third' ? 20 : after === 'second' ? 10 : 0;
+
+      return {
+        data: requests.slice(start, start + 10),
+        after: start === 0 ? 'second' : start === 10 ? 'third' : null,
+      };
     });
     renderPanel();
     const trigger = screen.getByTestId('data-product-membership-requests');
-
-    expect(
-      await within(trigger).findByText(/pending-count|30 pending/)
-    ).toBeVisible();
-    expect(screen.queryByRole('list')).not.toBeInTheDocument();
-
     const drawer = await openDrawer(user);
 
-    expect(within(drawer).getAllByRole('listitem')).toHaveLength(10);
+    expect(await within(drawer).findAllByRole('listitem')).toHaveLength(10);
+    expect(
+      within(trigger).queryByText(/pending-count|10 pending/)
+    ).not.toBeInTheDocument();
+    expect(within(trigger).getByText(/^(label\.)?pending$/i)).toBeVisible();
 
     await user.click(
       within(drawer).getByRole('button', { name: /^(label\.)?next$/i })
     );
 
-    expect(within(drawer).getByText('asset_10', { exact: true })).toBeVisible();
+    expect(
+      await within(drawer).findByText('asset_10', { exact: true })
+    ).toBeVisible();
 
     await user.click(
       within(drawer).getByRole('button', { name: /^(label\.)?next$/i })
     );
 
-    expect(within(drawer).getByText('asset_29', { exact: true })).toBeVisible();
+    expect(
+      await within(drawer).findByText('asset_29', { exact: true })
+    ).toBeVisible();
+    expect(mockRequests).toHaveBeenLastCalledWith('product-a', {
+      statusGroup: 'open',
+      limit: 10,
+      after: 'third',
+    });
     expect(
       within(drawer).getByRole('button', { name: /^(label\.)?next$/i })
     ).toBeDisabled();
   });
+
+  it.each(['open', 'history'] as const)(
+    'offers continuation from an empty %s page',
+    async (statusGroup) => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      mockRequests.mockImplementation(async (_id, options) => {
+        if (options.statusGroup !== statusGroup) {
+          return { data: [] };
+        }
+
+        return options.after
+          ? {
+              data: [statusGroup === 'open' ? pendingRequest : rejectedRequest],
+            }
+          : { data: [], after: 'scan-more' };
+      });
+      renderPanel();
+      const drawer = await openDrawer(user);
+
+      if (statusGroup === 'history') {
+        await user.click(
+          within(drawer).getByRole('tab', { name: /^(label\.)?history$/i })
+        );
+      }
+
+      expect(
+        await within(drawer).findByText(
+          /no-data-product-membership-requests|No membership requests to display/i
+        )
+      ).toBeVisible();
+
+      await user.click(
+        within(drawer).getByRole('button', { name: /^(label\.)?next$/i })
+      );
+
+      expect(await within(drawer).findByRole('listitem')).toBeVisible();
+      expect(mockRequests).toHaveBeenLastCalledWith('product-a', {
+        statusGroup,
+        limit: 10,
+        after: 'scan-more',
+      });
+    }
+  );
 
   it('keeps history accessible with no pending requests and fetches each history page on demand', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });

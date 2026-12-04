@@ -19,16 +19,25 @@ proposal could therefore join the first approval, or replace its approval task.
   previous scope. This preserves the existing approval engine, decision and audit records.
 - An approval task for an intercepted change can replace only an earlier task for the same
   request. Independently pending tasks for other requests on the asset remain actionable.
-- The product's approval list is a separate, bounded view over the existing change requests.
-  It requires product visibility and checks asset visibility and approval participation. Pending
-  rows are not product members and are not indexed as such.
+- The product's approval list requires product visibility and checks asset visibility and approval
+  participation for each candidate. Pending rows are not product members and are not indexed as such.
+- Pending and History page independently, newest first by last update and request ID. Each page
+  bounds the number of candidates checked; a page can be short or empty and still have a continuation.
+  Clients use the opaque `after` token, not row count, to decide whether to continue. Tokens are sealed
+  and scoped to the viewer, product, and status group so a boundary on an unreadable request does not
+  disclose that request's identifier. A private shared Fernet key lets replicas read the same tokens;
+  without one, paging tokens are local to the serving process. The drawer shows an exact Pending
+  count only when the first response has no continuation.
 
 ## Opt-in owner review
 
 An administrator can enable the built-in membership approval under Data Asset Rules. An unset
 setting is off. When enabled, new memberships go through the normal authorized asset write
 admission and the built-in workflow creates a review for a current asset owner other than the
-requester. Without an eligible owner the proposal fails rather than publishing. Asset creation
+requester. Only a current eligible non-bot asset owner other than the requester (including an
+eligible member of an owning team) can decide a built-in membership request. Administrators do not
+have an override for these requests; an administrator who qualifies as an asset owner can decide as
+an owner. Without an eligible owner the proposal fails rather than publishing. Asset creation
 and membership are separate writes in this mode. The switch does not review removals, apply
 pending requests, or deploy, modify, or suspend user-configured workflows. If a custom workflow
 and this rule both match an addition, the write fails rather than silently dropping either review.
@@ -38,5 +47,4 @@ and this rule both match an addition, the write fails rather than silently dropp
 This design does not create a proposal-only permission. The initial proposer must be authorized
 for the existing asset PATCH; approval never grants consumer access. Configure owner assignment
 on the asset workflow and prefer waiting over an unrelated fallback if owner consent is required.
-This change does not gate publication or retroactively classify old, unscoped requests. The
-product view lists the newest rows rather than offering historical pagination.
+This change does not gate publication or retroactively classify old, unscoped requests.

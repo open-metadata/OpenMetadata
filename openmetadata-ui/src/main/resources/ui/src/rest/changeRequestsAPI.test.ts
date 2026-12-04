@@ -22,19 +22,21 @@ describe('getDataProductMembershipRequests', () => {
     jest.clearAllMocks();
   });
 
-  it('fetches unresolved requests without sending a history cursor or page limit', async () => {
+  it('passes the limit and continuation to the unresolved requests endpoint', async () => {
     const response = { data: [] };
     mockGet.mockResolvedValueOnce({ data: response });
 
     await expect(
       getDataProductMembershipRequests('product/test', {
         statusGroup: 'open',
+        after: 'opaque+pending=',
+        limit: 10,
       })
     ).resolves.toBe(response);
 
     expect(mockGet).toHaveBeenCalledWith(
       '/changeRequests/dataProduct/product%2Ftest',
-      { params: { statusGroup: 'open' } }
+      { params: { statusGroup: 'open', after: 'opaque+pending=', limit: 10 } }
     );
   });
 

@@ -34,6 +34,7 @@ import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.core.SecurityContext;
 import java.security.Principal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -49,6 +50,8 @@ import org.openmetadata.schema.governance.changeRequest.MembershipOperation;
 import org.openmetadata.schema.governance.changeRequest.MutationOp;
 import org.openmetadata.schema.governance.changeRequest.MutationOpType;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.approval.ChangeRequestVisibility.MembershipPosition;
+import org.openmetadata.service.governance.approval.ChangeRequestVisibility.MembershipQuery;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GovernanceDAOs.ChangeRequestDAO;
@@ -293,52 +296,90 @@ class ChangeRequestVisibilityTest {
   }
 
   @Test
-  void openMembershipListingIsIndependentOfTheHistoryLimit() {
+  void openMembershipListingOnlyFetchesOneBoundedPage() {
     asAdmin();
-    UUID product = UUID.randomUUID();
-    List<ChangeRequest> open =
-        IntStream.range(0, 60)
-            .mapToObj(index -> request(ALICE, ChangeRequestStatus.PENDING, index))
+    final UUID product = UUID.randomUUID();
+    final List<ChangeRequest> open =
+        IntStream.range(0, 101)
+            .mapToObj(index -> request(ALICE, ChangeRequestStatus.PENDING, 200 - index))
             .toList();
-    when(requests.listOpenByDataProduct(product, ChangeRequestService.openStatusValues()))
+    when(requests.listOpenByDataProduct(
+            product, ChangeRequestService.openStatusValues(), Long.MAX_VALUE, "", 101))
         .thenReturn(open);
 
-    assertEquals(
-        ids(open),
-        ids(
-            ChangeRequestVisibility.listForDataProduct(
-                authorizer, securityContext, product, LIMIT, true)));
+    final var page =
+        ChangeRequestVisibility.listDataProductRequests(
+            authorizer,
+            securityContext,
+            product,
+            new MembershipQuery(true, 10, MembershipPosition.START));
+
+    assertEquals(ids(open.subList(0, 10)), ids(page.data()));
+    assertEquals(new MembershipPosition(191, open.get(9).getId().toString()), page.after());
     verify(requests, never()).listByDataProduct(any(), anyInt());
   }
 
   @Test
-  void membershipHistoryReadsPastUnreadableRowsForAFullVisiblePage() {
+  void historyContinuesPastAnEntireUnreadablePageWithoutCheckingLookahead() {
     asAdmin();
-    UUID product = UUID.randomUUID();
-    List<String> statuses = ChangeRequestService.openStatusValues();
+    final UUID product = UUID.randomUUID();
+    final List<String> statuses = ChangeRequestService.openStatusValues();
     doThrow(new ForbiddenException())
         .when(authorizer)
         .authorize(any(), any(), argThat(resource -> Entity.TABLE.equals(resource.getResource())));
-    List<ChangeRequest> hidden =
-        IntStream.range(0, 50)
-            .mapToObj(
-                index ->
-                    request(ALICE, ChangeRequestStatus.REJECTED, 500 - index)
-                        .withEntityType(Entity.TABLE))
-            .toList();
-    ChangeRequest nextVisible = request(ALICE, ChangeRequestStatus.REJECTED, 449);
-    ChangeRequest lookahead = request(ALICE, ChangeRequestStatus.APPLIED, 448);
-    when(requests.listHistoryByDataProduct(product, statuses, Long.MAX_VALUE, "", 50))
-        .thenReturn(hidden);
+    final List<ChangeRequest> candidates =
+        new ArrayList<>(
+            IntStream.range(0, 100)
+                .mapToObj(
+                    index ->
+                        request(ALICE, ChangeRequestStatus.REJECTED, 500 - index)
+                            .withEntityType(Entity.TABLE))
+                .toList());
+    final ChangeRequest readable = request(ALICE, ChangeRequestStatus.APPLIED, 400);
+    candidates.add(readable);
+    final MembershipPosition boundary =
+        new MembershipPosition(401, candidates.get(99).getId().toString());
+    when(requests.listHistoryByDataProduct(product, statuses, Long.MAX_VALUE, "", 101))
+        .thenReturn(candidates);
     when(requests.listHistoryByDataProduct(
-            product, statuses, 451, hidden.getLast().getId().toString(), 50))
-        .thenReturn(List.of(nextVisible, lookahead));
+            product, statuses, boundary.updatedAt(), boundary.id(), 101))
+        .thenReturn(List.of(readable));
 
-    assertEquals(
-        ids(List.of(nextVisible, lookahead)),
-        ids(
-            ChangeRequestVisibility.listDataProductHistory(
-                authorizer, securityContext, product, 1, Long.MAX_VALUE, "")));
+    final var first =
+        ChangeRequestVisibility.listDataProductRequests(
+            authorizer,
+            securityContext,
+            product,
+            new MembershipQuery(false, 1, MembershipPosition.START));
+
+    assertTrue(first.data().isEmpty());
+    assertEquals(boundary, first.after());
+    verify(requests, never())
+        .listHistoryByDataProduct(product, statuses, boundary.updatedAt(), boundary.id(), 101);
+
+    final var second =
+        ChangeRequestVisibility.listDataProductRequests(
+            authorizer, securityContext, product, new MembershipQuery(false, 1, first.after()));
+
+    assertEquals(ids(List.of(readable)), ids(second.data()));
+    assertNull(second.after());
+  }
+
+  @Test
+  void aShortPageContinuesFromItsLastScannedRowNotFromTheLookahead() {
+    final ChangeRequest hidden = request(ALICE, ChangeRequestStatus.REJECTED, 20);
+    final ChangeRequest visible = request(ALICE, ChangeRequestStatus.REJECTED, 20);
+    final ChangeRequest boundary = request(ALICE, ChangeRequestStatus.REJECTED, 20);
+    final ChangeRequest lookahead = request(ALICE, ChangeRequestStatus.REJECTED, 20);
+    final var page =
+        ChangeRequestVisibility.scanMembershipPage(
+            List.of(hidden, visible, boundary, lookahead),
+            2,
+            3,
+            row -> row.equals(visible) || row.equals(lookahead));
+
+    assertEquals(List.of(visible), page.data());
+    assertEquals(new MembershipPosition(20, boundary.getId().toString()), page.after());
   }
 
   @Test
