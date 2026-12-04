@@ -10,8 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { migratedTo } from '../../../constant/migration';
 import test, { expect } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { performAdminLogin } from '../../../utils/admin';
 
 // E2E regression test for the "stale left-panel displayName after a

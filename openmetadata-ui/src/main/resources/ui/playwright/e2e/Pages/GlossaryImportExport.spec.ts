@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { migratedTo } from '../../constant/migration';
 import { APIRequestContext, Page } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../../constant/common';
 import { CUSTOM_PROPERTIES_ENTITIES } from '../../constant/customProperty';
@@ -18,6 +17,7 @@ import {
   CUSTOM_PROPERTIES_TYPES,
   FIELD_VALUES_CUSTOM_PROPERTIES,
 } from '../../constant/glossaryImportExport';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { SidebarItem } from '../../constant/sidebar';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
