@@ -89,7 +89,7 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 public class ContextMemorySearchVisibility {
 
   private static final String MEMORY_INDEX_NAME = "context_memory_search_index";
-  private static final int MAX_ANCHOR_IDS_PER_TERMS_QUERY = 1024;
+  public static final int MAX_ANCHOR_IDS_PER_TERMS_QUERY = 1024;
   public static final int LISTING_ANCHOR_PAGE_SIZE = 100;
 
   /** Whether {@code index} is the canonical memory index name, optionally cluster-alias prefixed. */

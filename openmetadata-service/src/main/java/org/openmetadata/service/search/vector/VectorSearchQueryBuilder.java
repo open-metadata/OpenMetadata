@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.collect.Lists;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -482,13 +483,16 @@ public class VectorSearchQueryBuilder {
   private static void appendAnchoredToClause(StringBuilder sb, Set<String> readableAnchorIds) {
     sb.append("{\"bool\":{\"must\":[");
     appendEntityOrPublic(sb);
-    sb.append(",{\"terms\":{\"").append(ContextMemoryIndex.FIELD_ANCHOR_ID).append("\":[");
-    String separator = "";
-    for (String anchorId : readableAnchorIds.stream().sorted().toList()) {
-      sb.append(separator).append('"').append(escape(anchorId)).append('"');
-      separator = ",";
-    }
-    sb.append("]}}]}}");
+    var terms =
+        Lists.partition(
+                readableAnchorIds.stream().sorted().toList(),
+                ContextMemorySearchVisibility.MAX_ANCHOR_IDS_PER_TERMS_QUERY)
+            .stream()
+            .map(ids -> Map.of("terms", Map.of(ContextMemoryIndex.FIELD_ANCHOR_ID, ids)))
+            .toList();
+    var anchorFilter =
+        terms.size() == 1 ? terms.getFirst() : Map.of("bool", Map.of("should", terms));
+    sb.append(',').append(JsonUtils.pojoToJson(anchorFilter)).append("]}}");
   }
 
   /** Mirrors {@code ContextMemorySearchVisibility#entityOrPublicClause}. */

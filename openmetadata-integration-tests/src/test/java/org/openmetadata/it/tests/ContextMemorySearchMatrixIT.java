@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -30,6 +31,7 @@ import org.openmetadata.schema.api.context.CreateContextMemory;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemoryScope;
+import org.openmetadata.schema.entity.context.ContextMemorySourceType;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.entity.context.ContextMemoryType;
 import org.openmetadata.schema.entity.context.MemoryShareConfig;
@@ -42,16 +44,22 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.test.util.RestClient;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
+import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilder;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
 import org.openmetadata.service.search.indexes.ContextMemoryIndex;
+import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilder;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
 import org.openmetadata.service.search.queries.OMQueryBuilder;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
+import org.openmetadata.service.search.vector.ElasticSearchVectorService;
 import org.openmetadata.service.search.vector.MemoryVectorQueryTestSupport;
+import org.openmetadata.service.search.vector.OpenSearchVectorService;
+import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorSearchParameters;
 import org.openmetadata.service.search.vector.VectorSearchQueryBuilder;
+import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /** Executes both production visibility renderers on the real engine, including nested owner queries. */
@@ -69,6 +77,7 @@ public class ContextMemorySearchMatrixIT {
   private final EntityReference team = reference(Entity.TEAM);
   private final EntityReference domain = reference(Entity.DOMAIN);
   private final List<ContextMemory> memories = new ArrayList<>();
+  private final List<ContextMemory> filePills = new ArrayList<>();
   private final TestNamespace namespace = new TestNamespace("ContextMemorySearchMatrixIT");
   private EntityReference readableAnchor;
   private EntityReference deniedAnchor;
@@ -96,6 +105,19 @@ public class ContextMemorySearchMatrixIT {
       indexMemory(status, ContextMemoryScope.USER_GLOBAL, MemoryVisibility.PRIVATE, admin, null);
     }
     indexMemory(null, ContextMemoryScope.USER_GLOBAL, MemoryVisibility.ENTITY, owner, null);
+    for (EntityReference anchor : List.of(readableAnchor, deniedAnchor)) {
+      ContextMemory pill =
+          memory(
+                  ContextMemoryStatus.APPROVED,
+                  ContextMemoryScope.ENTITY_SCOPED,
+                  MemoryVisibility.ENTITY,
+                  owner,
+                  null)
+              .withSourceType(ContextMemorySourceType.FILE_EXTRACTION)
+              .withPrimaryEntity(anchor);
+      indexMemory(pill, anchor.equals(readableAnchor) ? new float[] {0.0f, 1.0f, 0.0f} : VECTOR);
+      filePills.add(pill);
+    }
     search.get("/" + index + "/_refresh");
   }
 
@@ -242,6 +264,76 @@ public class ContextMemorySearchMatrixIT {
     }
   }
 
+  @Test
+  void fileMemorySearchFindsOnlyPillsWithReadableFileAnchors() {
+    final VectorIndexService vector = fileMemoryVectorService();
+    assertEquals(
+        Set.of(filePills.getLast().getFullyQualifiedName()), fileMemorySearch(vector, admin, 0, 1));
+    assertEquals(
+        Set.of(filePills.getFirst().getFullyQualifiedName()),
+        fileMemorySearch(vector, reader, 0, 1));
+    assertEquals(Set.of(), fileMemorySearch(vector, reader, 1, 2));
+  }
+
+  private Set<String> fileMemorySearch(VectorIndexService vector, User user, int from, int k) {
+    final Map<String, List<String>> filters =
+        Map.of(
+            "entityType", List.of(Entity.CONTEXT_MEMORY),
+            "sourceType", List.of(ContextMemorySourceType.FILE_EXTRACTION.value()),
+            "entityStatus", List.of(ContextMemoryStatus.APPROVED.value()),
+            "visibility",
+                List.of(MemoryVisibility.ENTITY.value(), MemoryVisibility.SHARED.value()));
+    final VectorSearchParameters parameters =
+        new VectorSearchParameters(
+            "Who qualifies?", filters, 1, from, k, 0, null, new SubjectContext(user, null), null);
+    final Set<String> names = new HashSet<>();
+    vector
+        .searchFileMemories(parameters)
+        .getHits()
+        .forEach(hit -> names.add((String) hit.get("fullyQualifiedName")));
+    return names;
+  }
+
+  private VectorIndexService fileMemoryVectorService() {
+    final EmbeddingClient embedding =
+        new EmbeddingClient() {
+          @Override
+          protected float[] doEmbed(String text) {
+            return VECTOR.clone();
+          }
+
+          @Override
+          public int getDimension() {
+            return VECTOR.length;
+          }
+
+          @Override
+          public String getModelId() {
+            return "memory-search-test";
+          }
+        };
+    final var client = Entity.getSearchRepository().getSearchClient();
+    final VectorIndexService service;
+    if (client instanceof ElasticSearchClient elastic) {
+      service =
+          new ElasticSearchVectorService(elastic.getNewClient(), embedding) {
+            @Override
+            public String getIndexAlias() {
+              return index;
+            }
+          };
+    } else {
+      service =
+          new OpenSearchVectorService(((OpenSearchClient) client).getNewClient(), embedding) {
+            @Override
+            public String getIndexAlias() {
+              return index;
+            }
+          };
+    }
+    return service;
+  }
+
   private String lexicalQuery(SubjectContext subject, List<ContextMemoryStatus> statuses) {
     return lexicalQuery(subject, statuses, List.of());
   }
@@ -364,9 +456,13 @@ public class ContextMemorySearchMatrixIT {
   }
 
   private void indexMemory(ContextMemory memory) {
+    indexMemory(memory, VECTOR);
+  }
+
+  private void indexMemory(ContextMemory memory, float[] vector) {
     Map<String, Object> document = new ContextMemoryIndex(memory).buildSearchIndexDoc();
     if (memory.getEntityStatus() == null) document.remove("entityStatus");
-    document.put("embedding", VECTOR);
+    document.put("embedding", vector);
     search.put("/" + index + "/_doc/" + memory.getId(), JsonUtils.pojoToJson(document));
     memories.add(memory);
   }
@@ -381,7 +477,7 @@ public class ContextMemorySearchMatrixIT {
         + "},\"mappings\":{\"dynamic\":false,\"properties\":{\"embedding\":"
         + embedding
         + ",\"deleted\":{\"type\":\"boolean\"},\"entityType\":{\"type\":\"keyword\"},\"entityStatus\":{\"type\":\"keyword\"},\"visibility\":{\"type\":\"keyword\"},"
-        + "\"anchorId\":{\"type\":\"keyword\"},\"sharedWithIds\":{\"type\":\"keyword\"},\"owners\":{\"type\":\"nested\",\"properties\":{\"id\":{\"type\":\"keyword\"}}}}}}";
+        + "\"sourceType\":{\"type\":\"keyword\"},\"anchorId\":{\"type\":\"keyword\"},\"sharedWithIds\":{\"type\":\"keyword\"},\"owners\":{\"type\":\"nested\",\"properties\":{\"id\":{\"type\":\"keyword\"}}}}}}";
   }
 
   private static String serialize(OMQueryBuilder filter) {

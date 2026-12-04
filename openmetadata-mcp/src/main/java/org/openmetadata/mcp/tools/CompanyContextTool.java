@@ -26,6 +26,7 @@ import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.context.ContextMemoryDocumentAccess;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
 import org.openmetadata.service.search.vector.VectorIndexService;
+import org.openmetadata.service.search.vector.VectorSearchParameters;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -34,15 +35,7 @@ import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.util.FullyQualifiedName;
 
-/**
- * Reads Company Context knowledge pills, by question or by name.
- *
- * <p>Replaces {@code search_company_context} and {@code get_company_context}, which were one
- * resource behind two tools: the same {@link ContextMemory} entity, the same "file-extracted and
- * Shared" scope, and the same projection - the two implementations each carried their own copy, and
- * the by-name one carried a comment saying it mirrored the other. They differed only in the lookup
- * key, so they are one tool with two ways in.
- */
+/** Reads approved file-extracted Company Context knowledge pills by question or by name. */
 @Slf4j
 public class CompanyContextTool implements McpTool {
   private static final int DEFAULT_SIZE = 10;
@@ -137,14 +130,7 @@ public class CompanyContextTool implements McpTool {
         null);
   }
 
-  /**
-   * The by-name scope: a file-extracted pill, and one this caller may see - the same shareConfig
-   * question {@code ContextMemorySearchVisibility} asks of every hit on the search half. The two
-   * halves are not identical sets: {@link #searchFilters()} additionally pins {@code visibility} to
-   * {@code Shared}, so a pill this caller may see for another reason (an org-wide one, or their own)
-   * is readable by name but will not appear in a query. A pill outside the scope is reported as
-   * not-a-shared-pill rather than denied, which keeps the answer the same whether or not it exists.
-   */
+  /** Keep the error for a hidden pill indistinguishable from an unavailable pill. */
   private static boolean isExposablePill(
       ContextMemory memory, CatalogSecurityContext securityContext) {
     return memory.getSourceType() == ContextMemorySourceType.FILE_EXTRACTION
@@ -208,18 +194,18 @@ public class CompanyContextTool implements McpTool {
             params, Math.max(McpParams.getInt(params, "from", 0), 0));
     Map<String, Object> result;
     try {
-      // Without a subject the vector query fails closed to org-wide memories only, which excludes
-      // every Shared knowledge pill - that is, all of them - for admins and non-admins alike.
       VectorSearchResponse response =
-          vectorService.search(
-              query,
-              searchFilters(),
-              size,
-              from,
-              DEFAULT_K,
-              DEFAULT_THRESHOLD,
-              null,
-              DefaultAuthorizer.getSubjectContext(securityContext));
+          vectorService.searchFileMemories(
+              new VectorSearchParameters(
+                  query,
+                  searchFilters(),
+                  size,
+                  from,
+                  DEFAULT_K,
+                  DEFAULT_THRESHOLD,
+                  null,
+                  DefaultAuthorizer.getSubjectContext(securityContext),
+                  null));
       result = buildResponse(query, response, size, from);
     } catch (Exception e) {
       LOG.error("Company context search failed: {}", e.getMessage(), e);
@@ -228,14 +214,12 @@ public class CompanyContextTool implements McpTool {
     return result;
   }
 
-  /** The searchable scope. {@link #isExposablePill} is the same rule applied to one entity. */
   private static Map<String, List<String>> searchFilters() {
-    Map<String, List<String>> filters = new HashMap<>();
-    filters.put("entityType", List.of(Entity.CONTEXT_MEMORY));
-    filters.put("sourceType", List.of(ContextMemorySourceType.FILE_EXTRACTION.value()));
-    filters.put("visibility", List.of(MemoryVisibility.SHARED.value()));
-    filters.put("entityStatus", List.of(ContextMemoryStatus.APPROVED.value()));
-    return filters;
+    return Map.of(
+        "entityType", List.of(Entity.CONTEXT_MEMORY),
+        "sourceType", List.of(ContextMemorySourceType.FILE_EXTRACTION.value()),
+        "visibility", List.of(MemoryVisibility.ENTITY.value(), MemoryVisibility.SHARED.value()),
+        "entityStatus", List.of(ContextMemoryStatus.APPROVED.value()));
   }
 
   private static Map<String, Object> buildResponse(

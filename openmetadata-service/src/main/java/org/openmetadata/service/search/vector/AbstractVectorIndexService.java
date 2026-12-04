@@ -1938,8 +1938,22 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   }
 
   @Override
-  @SuppressWarnings("unchecked")
+  public VectorSearchResponse searchFileMemories(VectorSearchParameters parameters) {
+    return search(
+        parameters,
+        target ->
+            VectorSearchMemoryAccess.readableFileMemoryAnchors(
+                this, target, parameters.subjectContext()));
+  }
+
+  @Override
   public VectorSearchResponse search(VectorSearchParameters parameters) {
+    return search(parameters, target -> readableAnchors.apply(parameters));
+  }
+
+  @SuppressWarnings("unchecked")
+  private VectorSearchResponse search(
+      VectorSearchParameters parameters, Function<String, Set<String>> resolveAnchors) {
     String query = parameters.query();
     int size = parameters.size();
     int from = parameters.from();
@@ -1966,7 +1980,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         }
 
         String aliasName = vectorSearchTarget(parameters.filters());
-        Set<String> readableAnchorIds = readableAnchors.apply(parameters);
+        Set<String> readableAnchorIds = resolveAnchors.apply(aliasName);
         while (!exhausted && byParent.size() < requestedParents) {
           String queryJson =
               buildKnnSearch(

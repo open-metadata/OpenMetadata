@@ -36,7 +36,8 @@ class McpContextDiscoveryGuidanceTest {
   @Test
   void companyContextDistinguishesSearchFromLookupByName() {
     assertThat(listedTools.get("company_context").path("description").asText())
-        .contains("searches Shared notes visible to the caller", "note the caller can view");
+        .contains(
+            "searches Entity and Shared notes visible to the caller", "note the caller can view");
   }
 
   @Test
