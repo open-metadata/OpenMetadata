@@ -1240,6 +1240,34 @@ describe('TaskTabNew Component', () => {
     }
   );
 
+  it('keeps the incomplete preview warning on a membership approval', async () => {
+    (APIClient.get as jest.Mock).mockResolvedValueOnce({
+      data: { displayName: 'Customer 360' },
+    });
+    const task: Task = {
+      ...MOCK_APPROVAL_TASK,
+      payload: {
+        changeRequestId: 'cr-45',
+        proposedChanges: {
+          dataProducts: { added: ['customer_360'], removed: [] },
+        },
+        proposedChangesIncomplete: true,
+      },
+    };
+    await act(async () => {
+      renderWithQueryClient(
+        <MemoryRouter>
+          <TaskTabNew {...mockProps} task={task} />
+        </MemoryRouter>
+      );
+    });
+
+    expect(
+      screen.getByTestId('proposed-changes-incomplete')
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('task-membership-change')).toBeInTheDocument();
+  });
+
   it('preserves a nonempty membership task comment', async () => {
     (APIClient.get as jest.Mock).mockResolvedValueOnce({
       data: { displayName: 'Customer 360' },

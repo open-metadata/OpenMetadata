@@ -1940,8 +1940,22 @@ export const TaskTabNew = ({
   // Memoised: each description is parsed and word-diffed, and the comment editor re-renders this
   // component on every keystroke.
   const proposedChangesSection = useMemo(() => {
+    const incompleteWarning = proposedChangesIncomplete && (
+      <Typography
+        className="tw:mb-2 tw:block"
+        color="warning"
+        data-testid="proposed-changes-incomplete"
+        size="text-xs">
+        {t('message.proposed-changes-incomplete')}
+      </Typography>
+    );
     if (membershipApproval) {
-      return <MembershipApprovalSummary change={membershipApproval} />;
+      return (
+        <>
+          {incompleteWarning}
+          <MembershipApprovalSummary change={membershipApproval} />
+        </>
+      );
     }
 
     if (changeRequestId) {
@@ -1972,15 +1986,7 @@ export const TaskTabNew = ({
           <Typography className="task-proposed-changes-title">
             {t('label.proposed-change-plural')}
           </Typography>
-          {proposedChangesIncomplete && (
-            <Typography
-              className="tw:mb-2 tw:block"
-              color="warning"
-              data-testid="proposed-changes-incomplete"
-              size="text-xs">
-              {t('message.proposed-changes-incomplete')}
-            </Typography>
-          )}
+          {incompleteWarning}
           <div className="task-proposed-changes-fields">
             {Object.entries(proposedChanges ?? NO_PROPOSED_CHANGES).map(
               ([field, { added, removed }]) => {
@@ -2054,7 +2060,14 @@ export const TaskTabNew = ({
         </div>
       </div>
     );
-  }, [changeRequestId, membershipApproval, proposedChanges, task, t]);
+  }, [
+    changeRequestId,
+    membershipApproval,
+    proposedChanges,
+    proposedChangesIncomplete,
+    task,
+    t,
+  ]);
 
   const renderFeedbackOrTaskPayload = () => {
     if (isOntologyReviewTask(task) && ReviewPanel) {

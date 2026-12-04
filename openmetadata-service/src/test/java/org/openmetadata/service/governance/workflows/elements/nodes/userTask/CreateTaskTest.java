@@ -1271,7 +1271,41 @@ class CreateTaskTest {
             new Glossary().withFullyQualifiedName("glossary"),
             workflowDefinitionId,
             UUID.randomUUID(),
+            null,
             null);
+
+    assertEquals(List.of(older.getId(), newer.getId()), priors.stream().map(Task::getId).toList());
+  }
+
+  @Test
+  void testPriorOpenApprovalsAreScopedToTheSameRequest() {
+    UUID workflowDefinitionId = UUID.randomUUID();
+    String requestId = UUID.randomUUID().toString();
+    String otherRequestId = UUID.randomUUID().toString();
+    Task other =
+        openApproval(workflowDefinitionId, 500L)
+            .withUpdatedBy("alice")
+            .withPayload(Map.of(ChangePreviewUtils.CHANGE_REQUEST_ID_KEY, otherRequestId));
+    Task older =
+        openApproval(workflowDefinitionId, 1_000L)
+            .withUpdatedBy("alice")
+            .withPayload(Map.of(ChangePreviewUtils.CHANGE_REQUEST_ID_KEY, requestId));
+    Task newer =
+        openApproval(workflowDefinitionId, 2_000L)
+            .withUpdatedBy("alice")
+            .withPayload(Map.of(ChangePreviewUtils.CHANGE_REQUEST_ID_KEY, requestId));
+    TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
+    when(taskRepository.listNonTerminalTasksByEntityAndCategory("glossary", TaskCategory.Approval))
+        .thenReturn(List.of(newer, other, older));
+
+    List<Task> priors =
+        CreateTask.findPriorOpenApprovals(
+            taskRepository,
+            new Glossary().withFullyQualifiedName("glossary"),
+            workflowDefinitionId,
+            UUID.randomUUID(),
+            "alice",
+            requestId);
 
     assertEquals(List.of(older.getId(), newer.getId()), priors.stream().map(Task::getId).toList());
   }
