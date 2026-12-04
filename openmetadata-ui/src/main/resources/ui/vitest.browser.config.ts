@@ -129,6 +129,14 @@ export default defineConfig(async (env) => {
           enabled: true,
           headless,
           provider: playwright({
+            // A click whose element never becomes actionable otherwise waits
+            // for the test's own limit (300 s under coverage) and reports only
+            // "Test timed out". This fails it with Playwright's call log, which
+            // names the locator and what it was waiting for. Cold page loads
+            // are awaited with expect.element first, so 60 s is generous.
+            // ADR:2026-12-04-browser-test-actions-fail-after-60-seconds
+            actionTimeout:
+              (process.argv.includes('--coverage') ? 2 : 1) * 60_000,
             launchOptions: process.env.PW_CHROMIUM_PATH
               ? { executablePath: process.env.PW_CHROMIUM_PATH }
               : {},
