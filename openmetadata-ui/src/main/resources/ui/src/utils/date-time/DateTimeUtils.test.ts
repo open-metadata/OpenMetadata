@@ -29,10 +29,10 @@ import {
   formatMonth,
   formatTimeDurationFromSeconds,
   getActiveTimeFormat,
+  getCronDescription,
   getElapsedTime,
   getMappedTimeFormat,
   getRelativeCalendar,
-  getCronDescription,
   getScheduleDescriptionTexts,
   isValidDateFormat,
 } from './DateTimeUtils';
