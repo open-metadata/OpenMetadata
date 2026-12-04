@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { AiAgent } from '@openmetadata/ui-core-components/icons';
+import { AskCollateSparkle } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
 import { ProposalSource } from '../../../../utils/GlossaryReview/GlossaryReview.types';
 
@@ -18,7 +18,7 @@ export interface ProposalSourceMarkProps {
   source: ProposalSource;
 }
 
-/** The agent icon of an AI agent's proposal, or the dot of a person's. */
+/** The sparkle of an AI agent's proposal, or the dot of a person's. */
 const ProposalSourceMark = ({ source }: ProposalSourceMarkProps) => {
   const { t } = useTranslation();
 
@@ -28,7 +28,7 @@ const ProposalSourceMark = ({ source }: ProposalSourceMarkProps) => {
       className="tw:inline-flex tw:shrink-0 tw:text-utility-purple-600"
       data-testid="proposal-source-ai"
       role="img">
-      <AiAgent aria-hidden size={14} />
+      <AskCollateSparkle aria-hidden className="tw:size-3.5" />
     </span>
   ) : (
     <span

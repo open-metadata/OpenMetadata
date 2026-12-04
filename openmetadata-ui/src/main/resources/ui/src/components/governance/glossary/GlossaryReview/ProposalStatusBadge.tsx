@@ -40,15 +40,7 @@ const ProposalStatusBadge = ({
   const { t } = useTranslation();
   const isAi = source === 'ai';
   const confidence = getConfidencePercent(derivation);
-  // ponytail: confidence stays inline after the time until design settles its place (#39749).
-  const note = [
-    getShortRelativeTime(updatedAt),
-    confidence === undefined
-      ? undefined
-      : t('label.percent-confidence', { percent: confidence }),
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const relativeTime = getShortRelativeTime(updatedAt);
 
   return (
     <Box align="center" data-testid="proposal-status-badge" gap={2}>
@@ -62,12 +54,25 @@ const ProposalStatusBadge = ({
         name={isAi ? derivation?.evidence?.agent : author}
         source={source}
       />
-      {note && (
+      {confidence !== undefined && (
+        <Typography
+          className="tw:whitespace-nowrap tw:text-utility-purple-700"
+          size="text-xs"
+          weight="medium">
+          {t('label.percent-confidence', { percent: confidence })}
+        </Typography>
+      )}
+      {confidence !== undefined && relativeTime && (
+        <Typography aria-hidden color="quaternary" size="text-xs">
+          ·
+        </Typography>
+      )}
+      {relativeTime && (
         <Typography
           className="tw:whitespace-nowrap"
           color="secondary"
           size="text-xs">
-          {note}
+          {relativeTime}
         </Typography>
       )}
     </Box>
