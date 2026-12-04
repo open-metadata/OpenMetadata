@@ -8,7 +8,7 @@
 | **Category** | Application / overlay |
 | **Status** | Stable |
 | **Styles** | [`src/styles/components/drawer.less`](../../src/styles/components/drawer.less) |
-| **Component** | `@openmetadata/ui-core-components` → `SlideoutMenu` (new work); Ant Design `Drawer` (legacy, `.feed-drawer` / `.custom-drawer-style`) |
+| **Component** | `@openmetadata/ui-core-components` → `SlideoutMenu` (new work; create/edit forms through the app's `useFormDrawer`); Ant Design `Drawer` (legacy, `.feed-drawer` / `.custom-drawer-style`) |
 
 ## Overview
 
@@ -55,6 +55,7 @@ Parts: **scrim/overlay**, **panel** (surface), **header** (title + close icon),
 | `width` | `number \| string` — panel max-width |
 | `children` | `ReactNode` or `({ close }) => ReactNode` |
 | `dialogClassName` | string |
+| `variant` | `'default'` (bare panel) \| `'floating'` \| `'attached'` (side drawer guide) |
 | Slots | `SlideoutMenu.Trigger`, `.Content`, `.Header` (`onClose`), `.Footer` |
 
 ## States
@@ -66,6 +67,23 @@ Parts: **scrim/overlay**, **panel** (surface), **header** (title + close icon),
 | Enter / exit | slide + fade — see [Motion](../foundations/motion.md) |
 | Footer sticky | top shadow separates actions from scrolled body |
 | Dismiss | scrim click / Esc when `isDismissable` |
+
+## Creation drawers (`variant="floating" | "attached"`)
+
+The side drawer guide's anatomy for create/edit forms. `useFormDrawer` (app,
+`components/common/atoms/drawer`) renders `floating` and does not close on a
+backdrop click unless `closeOnBackdrop` is set.
+
+| Part | Floating | Attached |
+| --- | --- | --- |
+| Container | inset 12px, radius 16, 1px border, `shadow-2xl` | edge to edge, square, left border |
+| Scrim | `bg-overlay/30` | `bg-overlay/70` |
+| Width | `width` prop (default 560) from 768px; full width below | same |
+| Header | 72px min, `py-4 pl-6 pr-5`, bottom border, inline close; shadow once the body scrolls | same |
+| Body (`.Content`) | `p-6`, 24px gap, the only scroller | same |
+| Footer | 72px min, `px-6 py-4`, top border; shadow while content is below | same |
+
+See ADR:2026-12-04-creation-drawers-are-slideout-menu-guide-variants.
 
 ## Code example
 
