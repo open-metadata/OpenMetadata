@@ -130,6 +130,7 @@ export default defineConfig(async (env) => {
             // "Test timed out". This fails it with Playwright's call log, which
             // names the locator and what it was waiting for. Cold page loads
             // are awaited with expect.element first, so 60 s is generous.
+            // ADR:2026-12-04-browser-test-actions-fail-after-60-seconds
             actionTimeout:
               (process.argv.includes('--coverage') ? 2 : 1) * 60_000,
             launchOptions: process.env.PW_CHROMIUM_PATH
