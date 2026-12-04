@@ -535,6 +535,10 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Use the CI Maven settings
+        if: ${{ env.SKIP_UI_BUILD != 'true' }}
+        uses: ./.github/actions/maven-ci-settings
+
       - name: Restore Maven Dependencies
         if: ${{ env.SKIP_UI_BUILD != 'true' }}
         uses: actions/cache/restore@v6
