@@ -189,7 +189,7 @@ const TestSummaryCustomTooltip = (props: TestSummaryCustomTooltipProps) => {
                   size="text-sm"
                   weight="medium">
                   <Link
-                    className="tw:cursor-pointer tw:font-medium tw:text-link tw:hover:text-link-hover"
+                    className="tooltip-incident-link tw:cursor-pointer tw:font-medium tw:text-link tw:hover:text-link-hover"
                     to={incidentPath}>
                     {`#${incidentDisplayId}`}
                   </Link>

@@ -1092,7 +1092,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
       </SlideoutMenu.Header>
       <SlideoutMenu.Content role="region">
         <>
-          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
+          <div className="column-detail-panel-container tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
             <div className="tw:flex tw:gap-2 tw:h-full">
               <Card
                 className="summary-panel-container tw:h-full tw:flex-1 tw:overflow-hidden"
