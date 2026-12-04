@@ -9,13 +9,13 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
-      "description": "Read approved question-and-answer notes extracted from files in the Context Center. Pass exactly one of 'query' or 'fqn'. A query searches Shared notes visible to the caller and requires vector embeddings. A fully qualified name reads any approved file-extracted note the caller can view. Results include the title, question, answer, summary and source file when available.",
+      "description": "Read approved question-and-answer notes extracted from files in the Context Center. For glossary definitions, metrics, and articles, use `find_context`. Pass exactly one of 'query' or 'fqn'. A query searches Entity and Shared notes visible to the caller and requires vector embeddings. A fully qualified name reads any approved file-extracted note the caller can view. Results include the title, question, answer, summary and source file when available.",
       "parameters": {
         "type": "object",
         "properties": {
           "query": {
             "type": "string",
-            "description": "Question to match against visible Shared notes, e.g. 'how do we define an active customer'. Mutually exclusive with 'fqn'."
+            "description": "Question to match against the notes, e.g. 'how do we define an active customer'. Mutually exclusive with 'fqn'."
           },
           "fqn": {
             "type": "string",
