@@ -29,7 +29,7 @@ export const KeyboardAlt: FC<Props> = ({
     height={size}
     strokeLinecap="round"
     strokeLinejoin="round"
-    viewBox="0 0 20 17"
+    viewBox="0 -1.6 20 20"
     width={size}
     {...props}>
     <path

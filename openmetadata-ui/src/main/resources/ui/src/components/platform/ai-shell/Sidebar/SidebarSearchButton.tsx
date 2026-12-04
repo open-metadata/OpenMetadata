@@ -20,7 +20,6 @@ import {
   OPEN_SEARCH_SHORTCUT,
 } from '../GlobalSearch/GlobalSearch.constants';
 import { useGlobalSearchStore } from '../GlobalSearch/useGlobalSearchStore';
-import ShortcutKeys from '../ShortcutKeys/ShortcutKeys';
 
 // The prototype's search field: a button that only opens the global search.
 // Core Input is a text field (its border, radius and shortcut key differ), and
@@ -55,10 +54,15 @@ const SidebarSearchButton = () => {
         color="quaternary">
         {t('label.search')}
       </Typography>
-      <ShortcutKeys
-        className="tw:h-4.5 tw:rounded-md tw:bg-tertiary tw:px-1"
-        keys={OPEN_SEARCH_KEYS}
-      />
+      <kbd aria-hidden className="tw:flex tw:items-center tw:gap-1">
+        {OPEN_SEARCH_KEYS.map((Key) => (
+          <span
+            className="tw:flex tw:h-5 tw:min-w-5 tw:items-center tw:justify-center tw:rounded tw:bg-tertiary tw:px-0.5 tw:text-fg-quaternary"
+            key={Key.displayName}>
+            <Key height={16} width={undefined} />
+          </span>
+        ))}
+      </kbd>
     </AriaButton>
   );
 };

@@ -26,7 +26,13 @@ describe('SidebarSearchButton', () => {
       name: 'label.name-with-shortcut',
     });
 
-    expect(trigger.querySelectorAll('kbd svg')).toHaveLength(2);
+    const keycaps = trigger.querySelectorAll('kbd > span');
+
+    expect(keycaps).toHaveLength(2);
+
+    keycaps.forEach((keycap) =>
+      expect(keycap.querySelector('svg')).toHaveAttribute('height', '16')
+    );
   });
 
   it('opens global search for everything when pressed', () => {

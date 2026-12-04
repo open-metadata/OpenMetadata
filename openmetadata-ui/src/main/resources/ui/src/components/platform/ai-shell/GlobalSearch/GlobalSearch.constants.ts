@@ -17,7 +17,6 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { isAppleDevice } from '@react-aria/utils';
 import { EntityFields } from '../../../../enums/AdvancedSearch.enum';
-import type { ShortcutKey } from '../ShortcutKeys/ShortcutKeys';
 import { TaskStatus, TaskType } from '../../../../generated/entity/tasks/task';
 
 export const GLOBAL_SEARCH_DEBOUNCE_MS = 300;
@@ -65,7 +64,8 @@ export const KEY_HINT = {
 
 /** The handler accepts ⌘ or Ctrl; the label names the one this platform uses. */
 export const OPEN_SEARCH_SHORTCUT = IS_APPLE ? '⌘K' : 'Ctrl+K';
-export const OPEN_SEARCH_KEYS: ShortcutKey[] = IS_APPLE
+/** The same shortcut as key icons; each icon is trimmed to its glyph on a 17-unit-tall canvas. */
+export const OPEN_SEARCH_KEYS = IS_APPLE
   ? [KeyboardCommand, KeyboardK]
   : [KeyboardControl, KeyboardK];
 export const OPEN_SCOPED_SEARCH_SHORTCUT = IS_APPLE ? '⌥⌘K' : 'Ctrl+Alt+K';

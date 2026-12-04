@@ -32,10 +32,22 @@ export const KeyboardOption: FC<Props> = ({
     viewBox="0 0 20 20"
     width={size}
     {...props}>
-    <path
-      d="M10.938 5.75h3.976v1.075h-3.976zM5.086 6.825V5.75h3.358l3.752 7.425h2.718v1.075h-3.358L7.81 6.825z"
-      fill="currentColor"
-    />
+    <mask
+      height={16}
+      id="keyboard-option_a"
+      maskUnits="userSpaceOnUse"
+      width={16}
+      x={2}
+      y={2}>
+      <path d="M18 2H2v16h16z" fill="#fff" />
+    </mask>
+    <g mask="url(#keyboard-option_a)">
+      <path
+        d="M4.5 6h4l3.5 8h3.5M12 6h3.5"
+        stroke="currentColor"
+        strokeWidth={1.3}
+      />
+    </g>
   </svg>
 );
 KeyboardOption.displayName = 'KeyboardOption';
