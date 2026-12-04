@@ -23,7 +23,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
-import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.entity.data.Dashboard;
 import org.openmetadata.schema.type.EntitiesEdge;
@@ -31,7 +30,6 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipDAO;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.LineageRepository;
@@ -60,12 +58,13 @@ public final class DashboardChartLineageSync {
     dashboards.forEach(this::syncDashboard);
   }
 
-  // One dashboard's failure must not skip the rest of a bulk write.
+  // Runs after the dashboard committed, as a post-commit action that only logs: any failure here
+  // is caught per dashboard so the rest of a bulk write still gets its edges.
   private void syncDashboard(final Dashboard dashboard) {
     try {
       addMissingEdges(dashboard);
       removeStaleEdges(dashboard);
-    } catch (JdbiException exception) {
+    } catch (RuntimeException exception) {
       LOG.warn("Could not sync the chart lineage of dashboard {}", dashboard.getId(), exception);
     }
   }
@@ -98,10 +97,15 @@ public final class DashboardChartLineageSync {
     final Map<UUID, LineageDetails.Source> sources = new HashMap<>();
     for (final EntityRelationshipRecord edge :
         relationshipDAO.findTo(dashboardId, DASHBOARD, Relationship.UPSTREAM.ordinal(), CHART)) {
-      sources.put(
-          edge.getId(), JsonUtils.readValue(edge.getJson(), LineageDetails.class).getSource());
+      sources.put(edge.getId(), sourceOf(edge.getJson()));
     }
     return sources;
+  }
+
+  // A row without details was written by another writer; a null source keeps it out of our edges.
+  private static LineageDetails.Source sourceOf(final String json) {
+    final LineageDetails details = JsonUtils.readValue(json, LineageDetails.class);
+    return details == null ? null : details.getSource();
   }
 
   private void addEdge(final Dashboard dashboard, final UUID chartId) {
@@ -112,9 +116,9 @@ public final class DashboardChartLineageSync {
             .withLineageDetails(new LineageDetails().withSource(SOURCE));
     try {
       lineageRepository.addLineage(new AddLineage().withEdge(edge), dashboard.getUpdatedBy());
-    } catch (EntityNotFoundException exception) {
+    } catch (RuntimeException exception) {
       LOG.warn(
-          "Dashboard {} or chart {} was deleted before its lineage edge was added",
+          "Could not add the lineage edge from dashboard {} to chart {}",
           dashboard.getId(),
           chartId,
           exception);
@@ -122,11 +126,19 @@ public final class DashboardChartLineageSync {
   }
 
   private void removeEdge(final Dashboard dashboard, final UUID chartId) {
-    lineageRepository.deleteLineage(
-        DASHBOARD,
-        dashboard.getId().toString(),
-        CHART,
-        chartId.toString(),
-        dashboard.getUpdatedBy());
+    try {
+      lineageRepository.deleteLineage(
+          DASHBOARD,
+          dashboard.getId().toString(),
+          CHART,
+          chartId.toString(),
+          dashboard.getUpdatedBy());
+    } catch (RuntimeException exception) {
+      LOG.warn(
+          "Could not remove the lineage edge from dashboard {} to chart {}",
+          dashboard.getId(),
+          chartId,
+          exception);
+    }
   }
 }

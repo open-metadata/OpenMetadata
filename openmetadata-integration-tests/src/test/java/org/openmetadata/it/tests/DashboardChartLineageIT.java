@@ -135,6 +135,35 @@ public class DashboardChartLineageIT {
   }
 
   @Test
+  void aStoredEdgeWithoutDetailsIsLeftAloneAndTheOtherChartsStillGetEdges(TestNamespace ns) {
+    String service = service(ns);
+    Chart held = chart(ns, service, "held");
+    Chart bare = chart(ns, service, "bare");
+    Chart added = chart(ns, service, "added");
+    Dashboard dashboard = dashboard(ns, service, "board", held);
+    Entity.getCollectionDAO()
+        .relationshipDAO()
+        .insert(
+            dashboard.getId(),
+            bare.getId(),
+            Entity.DASHBOARD,
+            Entity.CHART,
+            Relationship.UPSTREAM.ordinal());
+
+    setCharts(dashboard, held, bare, added);
+
+    Map<UUID, String> stored =
+        edges(dashboard).stream()
+            .collect(
+                Collectors.toMap(
+                    EntityRelationshipRecord::getId, edge -> String.valueOf(edge.getJson())));
+    assertEquals("null", stored.get(bare.getId()), "a row without details is not rewritten");
+    assertEquals(
+        SERVER_SOURCE,
+        JsonUtils.readValue(stored.get(added.getId()), LineageDetails.class).getSource());
+  }
+
+  @Test
   void anOverrideRunDeletingDashboardLineageKeepsTheEdge(TestNamespace ns) throws Exception {
     String service = service(ns);
     Chart chart = chart(ns, service, "chart");
