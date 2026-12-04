@@ -459,68 +459,72 @@ test.describe('Domain Filter - User Behavior Tests', () => {
     }
   );
 
-  test('Search suggestions should be filtered by selected domain', async ({
-    page,
-  }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
-    const domainTable = new TableClass();
-    const nonDomainTable = new TableClass();
+  test(
+    'Search suggestions should be filtered by selected domain',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainExploreScope.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
+      const domainTable = new TableClass();
+      const nonDomainTable = new TableClass();
 
-    try {
-      await domain.create(apiContext);
-      await domainTable.create(apiContext);
-      await nonDomainTable.create(apiContext);
+      try {
+        await domain.create(apiContext);
+        await domainTable.create(apiContext);
+        await nonDomainTable.create(apiContext);
 
-      await assignDomainToEntity(apiContext, domainTable, domain);
+        await assignDomainToEntity(apiContext, domainTable, domain);
 
-      await redirectToExplorePage(page);
-      await waitForAllLoadersToDisappear(page);
+        await redirectToExplorePage(page);
+        await waitForAllLoadersToDisappear(page);
 
-      await selectDomainFromNavbar(page, domain.responseData);
+        await selectDomainFromNavbar(page, domain.responseData);
 
-      const domainTableName = get(
-        domainTable,
-        'entityResponseData.displayName',
-        domainTable.entityResponseData.name
-      );
+        const domainTableName = get(
+          domainTable,
+          'entityResponseData.displayName',
+          domainTable.entityResponseData.name
+        );
 
-      await page.getByTestId('searchBox').click();
-      await page.getByTestId('searchBox').fill(domainTableName);
-      await waitForAllLoadersToDisappear(page);
+        await page.getByTestId('searchBox').click();
+        await page.getByTestId('searchBox').fill(domainTableName);
+        await waitForAllLoadersToDisappear(page);
 
-      await expect(
-        page
-          .getByTestId('group-table')
-          .getByTestId('data-name')
-          .filter({
-            hasText: domainTable.entityResponseData.fullyQualifiedName ?? '',
-          })
-      ).toBeVisible();
+        await expect(
+          page
+            .getByTestId('group-table')
+            .getByTestId('data-name')
+            .filter({
+              hasText: domainTable.entityResponseData.fullyQualifiedName ?? '',
+            })
+        ).toBeVisible();
 
-      const nonDomainTableName = get(
-        nonDomainTable,
-        'entityResponseData.displayName',
-        nonDomainTable.entityResponseData.name
-      );
+        const nonDomainTableName = get(
+          nonDomainTable,
+          'entityResponseData.displayName',
+          nonDomainTable.entityResponseData.name
+        );
 
-      await page.getByTestId('searchBox').clear();
-      await page.getByTestId('searchBox').fill(nonDomainTableName);
-      await waitForAllLoadersToDisappear(page);
+        await page.getByTestId('searchBox').clear();
+        await page.getByTestId('searchBox').fill(nonDomainTableName);
+        await waitForAllLoadersToDisappear(page);
 
-      await expect(
-        page.getByText(
-          nonDomainTable.entityResponseData.fullyQualifiedName ?? '',
-          { exact: true }
-        )
-      ).not.toBeVisible();
-    } finally {
-      await domainTable.delete(apiContext);
-      await nonDomainTable.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
+        await expect(
+          page.getByText(
+            nonDomainTable.entityResponseData.fullyQualifiedName ?? '',
+            { exact: true }
+          )
+        ).not.toBeVisible();
+      } finally {
+        await domainTable.delete(apiContext);
+        await nonDomainTable.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
   test(
     'Domain filter should use exact match and prefix with dot to prevent false positives',

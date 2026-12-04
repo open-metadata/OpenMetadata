@@ -14,7 +14,8 @@
 /**
  * Explore under a navbar domain pick lists that domain's subtree and nothing
  * else: playwright/e2e/Features/DomainFilterQueryFilter.spec.ts's Explore
- * checks. Picking a domain saves it on the user and reloads the app
+ * checks, Explore's and the navbar search's suggestions. Picking a domain
+ * saves it on the user and reloads the app
  * (`navigate(0)`), so each test starts from the state that reload restores:
  * the pick in the persisted domain store, with the request interceptor
  * AuthProvider installs (`withDomainFilter`) adding it to every search. The
@@ -24,6 +25,7 @@ import { http, HttpResponse } from 'msw';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
+import { GlobalSearchBar } from '../../../components/GlobalSearchBar/GlobalSearchBar';
 import { DEFAULT_DOMAIN_VALUE } from '../../../constants/constants';
 import { Domain } from '../../../generated/entity/domains/domain';
 import { withDomainFilter } from '../../../hoc/withDomainFilter';
@@ -34,7 +36,8 @@ import { DOMAINS } from '../fixtures/domains';
 import { uid } from '../fixtures/entities';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
-import { suiteTimeout } from '../timeouts';
+import { renderApp } from '../renderWithApp';
+import { scaled, suiteTimeout } from '../timeouts';
 import { refOf } from './domainPage';
 import { filterDocs } from './queryDsl';
 
@@ -215,5 +218,54 @@ describe('Explore under a navbar domain pick', suiteTimeout(180_000), () => {
     await expect
       .poll(shown)
       .toEqual(['domainless_table', 'eng_data_table', 'eng_table']);
+  });
+
+  test('the navbar search suggests only the picked domain’s assets', async () => {
+    worker.use(
+      http.get('/api/v1/system/search/nlq', () => HttpResponse.json(false)),
+      http.get('/api/v1/search/query', ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        const q = (params.get('q') ?? '').replace(/\*/g, '').toLowerCase();
+        const hits = filterDocs(
+          ASSETS,
+          params.get('query_filter') ?? ''
+        ).filter((a) => a.name.toLowerCase().includes(q));
+
+        return HttpResponse.json({
+          hits: {
+            total: { value: hits.length },
+            hits: hits.map((h) => ({
+              _index: `${h.entityType}_search_index`,
+              _id: h.id,
+              _source: h,
+            })),
+          },
+          aggregations: {},
+        });
+      })
+    );
+    pick(ENG);
+    await renderApp('/explore', undefined, { router: <GlobalSearchBar /> });
+    const box = page.getByTestId('searchBox');
+
+    await expect.element(box, { timeout: scaled(60_000) }).toBeVisible();
+
+    await userEvent.fill(box, 'eng_table');
+
+    await expect
+      .element(
+        page
+          .getByTestId('group-table')
+          .getByTestId('data-name')
+          .filter({ hasText: 'pw_svc.eng_table' })
+      )
+      .toBeVisible();
+
+    await userEvent.fill(box, 'domainless_table');
+    await networkIdle();
+
+    await expect
+      .element(page.getByText('pw_svc.domainless_table', { exact: true }))
+      .not.toBeInTheDocument();
   });
 });
