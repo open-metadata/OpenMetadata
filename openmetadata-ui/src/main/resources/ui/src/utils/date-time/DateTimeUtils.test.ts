@@ -32,6 +32,7 @@ import {
   getElapsedTime,
   getMappedTimeFormat,
   getRelativeCalendar,
+  getCronDescription,
   getScheduleDescriptionTexts,
   isValidDateFormat,
 } from './DateTimeUtils';
@@ -701,6 +702,21 @@ describe('convertSecondsToHumanReadableFormat', () => {
       expect(day361.formatted).toContain('1Y');
       expect(day361.formatted).toContain('1d');
     });
+  });
+});
+
+describe('getCronDescription', () => {
+  it('reads a cron expression as one phrase', async () => {
+    await ensureCronstrueLoaded();
+
+    expect(getCronDescription('0 0 * * 1')).toBe('At 12:00 AM, only on Monday');
+    expect(getCronDescription('*/15 * * * *')).toBe('Every 15 minutes');
+  });
+
+  it('keeps a value that is not a cron expression as it is', async () => {
+    await ensureCronstrueLoaded();
+
+    expect(getCronDescription('every weekday')).toBe('every weekday');
   });
 });
 

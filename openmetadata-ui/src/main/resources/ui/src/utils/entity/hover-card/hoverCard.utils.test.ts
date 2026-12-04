@@ -110,7 +110,9 @@ describe('getHoverCardFamily', () => {
     [EntityType.GLOSSARY_TERM, 'governance'],
     [EntityType.USER, 'people'],
     [EntityType.TEST_CASE, 'quality'],
-    [EntityType.MLMODEL, 'ai'],
+    [EntityType.MLMODEL, 'data'],
+    [EntityType.WORKSHEET, 'data'],
+    [EntityType.BOT, 'ai'],
     [EntityType.APPLICATION, 'app'],
     [EntityType.DATABASE_SERVICE, 'service'],
   ])('gives %s the %s family', (entityType, family) => {
