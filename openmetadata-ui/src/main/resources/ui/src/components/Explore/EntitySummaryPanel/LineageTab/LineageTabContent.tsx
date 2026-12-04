@@ -12,6 +12,7 @@
  */
 
 import {
+  Card,
   Owner,
   Tabs,
   Tooltip,
@@ -41,7 +42,6 @@ import PanelEmptyPlaceholder from '../../../common/EmptyPlaceholder/PanelEmptyPl
 import SearchBarComponent from '../../../common/SearchBarComponent/SearchBar.component';
 import { BULLET_SEPARATOR } from './LineageTabContent.constants';
 import { LineageTabContentProps } from './LineageTabContent.interface';
-import './LineageTabContent.less';
 
 const LineageTabContent: React.FC<LineageTabContentProps> = ({
   lineageData,
@@ -156,11 +156,15 @@ const LineageTabContent: React.FC<LineageTabContentProps> = ({
     return (
       <>
         {searchClassBase.getEntityIcon(entityType) && (
-          <span className="w-4 d-inline-flex align-middle entity-type-icon">
+          <span className="w-4 d-inline-flex align-middle entity-type-icon tw:text-quaternary">
             {searchClassBase.getEntityIcon(entityType)}
           </span>
         )}
-        <Typography className="item-entity-type-text">
+        <Typography
+          className="item-entity-type-text tw:content-center tw:leading-4.5"
+          color="quaternary"
+          size="text-xs"
+          weight="regular">
           {getEntityNameLabel(entityType)}
         </Typography>
       </>
@@ -208,7 +212,7 @@ const LineageTabContent: React.FC<LineageTabContentProps> = ({
         </Tabs.List>
       </Tabs>
       <SearchBarComponent
-        containerClassName="searchbar-container"
+        containerClassName="searchbar-container tw:mb-2.5!"
         placeholder={t('label.search-for-type', {
           type: t('label.entity-plural'),
         })}
@@ -221,7 +225,7 @@ const LineageTabContent: React.FC<LineageTabContentProps> = ({
         {filteredLineageItems.length > 0 ? (
           filteredLineageItems.map((item) => (
             <Link
-              className="lineage-item-link"
+              className="lineage-item-link no-underline"
               key={
                 item.entity.id ||
                 item.entity.fullyQualifiedName ||
@@ -232,26 +236,28 @@ const LineageTabContent: React.FC<LineageTabContentProps> = ({
                 item.entity.fullyQualifiedName ?? '',
                 item.entity.entityType as EntityType
               )}>
-              <div
-                className="lineage-item-card"
+              <Card
+                isClickable
+                className="lineage-item-card tw:mb-4"
                 key={
                   item.entity.id ||
                   item.entity.fullyQualifiedName ||
                   `${item.direction}-${item.path}`
-                }>
-                <div className="lineage-item-header">
+                }
+                variant="tile">
+                <div className="lineage-item-header tw:flex tw:items-center tw:justify-between tw:px-3 tw:pt-2">
                   <div className="d-flex align-items-center gap-1 tw:min-w-0 tw:flex-1">
-                    <div className="service-icon">
+                    <div className="service-icon tw:flex tw:items-center tw:justify-center">
                       {getServiceLogo(
                         capitalize(item.entity.serviceType) ?? '',
-                        'service-icon-lineage'
+                        'service-icon-lineage tw:size-3!'
                       )}
                     </div>
-                    <div className="item-path-container">
+                    <div className="item-path-container tw:flex tw:h-4.5 tw:min-w-0 tw:items-center tw:overflow-hidden">
                       {item.path && renderTruncatedPath(item.path)}
                     </div>
                   </div>
-                  <div className="lineage-item-direction tw:shrink-0">
+                  <div className="lineage-item-direction tw:flex tw:shrink-0 tw:items-center tw:justify-center">
                     {item.direction === 'upstream' ? (
                       <Tooltip
                         placement="top"
@@ -269,19 +275,22 @@ const LineageTabContent: React.FC<LineageTabContentProps> = ({
                     )}
                   </div>
                 </div>
-                <div className="lineage-card-content">
-                  <Typography className="item-name-text">
+                <div className="lineage-card-content tw:px-3 tw:pt-2 tw:pb-3">
+                  <Typography
+                    className="item-name-text tw:pt-2"
+                    size="text-sm"
+                    weight="semibold">
                     {getEntityName(item.entity)}
                   </Typography>
-                  <div className="d-flex align-items-center gap-1 lineage-info-container">
+                  <div className="d-flex align-items-center gap-1 lineage-info-container tw:pt-3">
                     {renderEntityTypeInfo(item.entity.entityType)}
-                    <span className="item-bullet-separator">
+                    <span className="item-bullet-separator tw:mr-1 tw:content-center tw:leading-4.5 tw:text-fg-quaternary">
                       {BULLET_SEPARATOR}
                     </span>
                     {renderOwnerInfo(item.entity.owners)}
                   </div>
                 </div>
-              </div>
+              </Card>
             </Link>
           ))
         ) : (

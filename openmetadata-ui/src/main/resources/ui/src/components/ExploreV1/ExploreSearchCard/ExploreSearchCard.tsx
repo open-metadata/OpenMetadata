@@ -263,7 +263,7 @@ const BreadcrumbAndScoreCell = ({
         items={breadcrumbItems}
       />
       {score !== undefined && (
-        <div className="flex items-center gap-1 score-container">
+        <div className="flex items-center gap-1 score-container tw:rounded-md tw:bg-utility-blue-50 tw:p-1.5">
           <RankingDetails className="tw:text-utility-blue-700" size={12} />
 
           <Typography className="text-xs score">
@@ -395,9 +395,9 @@ const SignalBoostsSection = ({
 
   return (
     <div
-      className="ranking-score-explanation"
+      className="ranking-score-explanation tw:flex tw:flex-col tw:gap-1"
       data-testid="ranking-signal-boosts">
-      <div className="ranking-details-header">
+      <div className="ranking-details-header tw:flex tw:items-center tw:justify-between tw:gap-2">
         <Typography className="text-xs font-medium">
           {t('label.signal-boost-plural')}
         </Typography>
@@ -415,7 +415,7 @@ const SignalBoostsSection = ({
       </div>
       {signalBoosts.contributions.map(({ label, value }) => (
         <div
-          className="ranking-score-contributor"
+          className="ranking-score-contributor tw:grid tw:grid-cols-[56px_minmax(0,1fr)] tw:items-baseline tw:gap-2"
           data-testid="ranking-signal-contributor"
           key={`${label}-${value}`}>
           <Typography className="text-xs font-medium">
@@ -459,24 +459,26 @@ const RankingDetailsSection = ({
   }
 
   return (
-    <div className="ranking-details-container" data-testid="ranking-details">
-      <div className="ranking-details-header">
-        <Typography className="ranking-details-title">
+    <div
+      className="ranking-details-container tw:mt-2 tw:flex tw:flex-col tw:gap-1.5 tw:rounded-lg tw:border tw:border-secondary tw:bg-surface tw:px-3 tw:py-2"
+      data-testid="ranking-details">
+      <div className="ranking-details-header tw:flex tw:items-center tw:justify-between tw:gap-2">
+        <Typography className="ranking-details-title tw:text-xs tw:leading-4.5 tw:font-semibold tw:text-primary">
           {t('label.ranking-detail-plural')}
         </Typography>
         {score !== undefined && (
           <Typography
-            className="ranking-details-score"
+            className="ranking-details-score tw:text-xs tw:leading-4.5 tw:text-tertiary"
             data-testid="ranking-score">
             {t('label.score')}: {formatScoreValue(score)}
           </Typography>
         )}
       </div>
       {rankingStages.length > 0 ? (
-        <div className="ranking-stage-list">
+        <div className="ranking-stage-list tw:flex tw:flex-col tw:gap-1">
           {rankingStages.map(({ description, label, name }) => (
             <div
-              className="ranking-stage-item"
+              className="ranking-stage-item tw:grid tw:grid-cols-[minmax(88px,max-content)_minmax(0,1fr)] tw:items-baseline tw:gap-x-2 tw:gap-y-0.5"
               data-testid={`ranking-stage-${name}`}
               key={name}>
               <Typography className="text-xs font-medium">{label}</Typography>
@@ -489,14 +491,14 @@ const RankingDetailsSection = ({
       ) : null}
       {scoreReasons.length > 0 ? (
         <div
-          className="ranking-score-explanation"
+          className="ranking-score-explanation tw:flex tw:flex-col tw:gap-1"
           data-testid="ranking-score-explanation">
           <Typography className="text-xs font-medium">
             {t('label.reason')}
           </Typography>
           {scoreReasons.map(({ description, value }) => (
             <div
-              className="ranking-score-contributor"
+              className="ranking-score-contributor tw:grid tw:grid-cols-[56px_minmax(0,1fr)] tw:items-baseline tw:gap-2"
               data-testid="ranking-score-contributor"
               key={`${description}-${value}`}>
               <Typography className="text-xs font-medium">

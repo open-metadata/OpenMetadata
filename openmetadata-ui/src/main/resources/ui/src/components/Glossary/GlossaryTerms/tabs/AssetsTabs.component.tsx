@@ -116,7 +116,6 @@ import {
   SearchedDataProps,
   SourceType,
 } from '../../../SearchedData/SearchedData.interface';
-import './assets-tabs.less';
 import { AssetsTabsProps } from './AssetsTabs.interface';
 import { removeAndReportRefusals } from './AssetsTabs.utils';
 
@@ -378,10 +377,16 @@ const BulkDeleteNotification = ({
 
   return (
     <div
-      className={classNames('asset-tab-delete-notification', {
-        visible: selectedItemsCount > 0,
-      })}>
-      <div className="d-flex items-center justify-between">
+      className={classNames(
+        'asset-tab-delete-notification tw:pointer-events-none tw:absolute tw:bottom-16',
+        'tw:left-1/2 tw:mx-auto tw:h-16 tw:w-87.5 tw:-translate-x-1/2 tw:rounded-xl',
+        'tw:bg-primary-solid tw:opacity-0 tw:transition-opacity tw:duration-100 tw:ease-in',
+        {
+          'visible tw:pointer-events-auto tw:opacity-100':
+            selectedItemsCount > 0,
+        }
+      )}>
+      <div className="d-flex items-center justify-between tw:px-5 tw:py-3.75">
         <Typography className="text-white">
           {selectedItemsCount} {t('label.items-selected-lowercase')}
         </Typography>
@@ -1210,7 +1215,7 @@ const AssetsTabs = forwardRef(
       <>
         <div
           className={classNames(
-            'assets-tab-container relative bg-white border-radius-card h-full'
+            'assets-tab-container relative border-radius-card tw:flex tw:h-full tw:w-full tw:flex-col tw:overflow-y-auto tw:bg-surface'
           )}
           data-testid="table-container"
           id="asset-tab">

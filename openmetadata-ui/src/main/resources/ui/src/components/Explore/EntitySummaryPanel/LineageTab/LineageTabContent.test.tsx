@@ -34,6 +34,7 @@ jest.mock('@openmetadata/ui-core-components/icons', () => ({
 
 // Mock react-i18next
 jest.mock('@openmetadata/ui-core-components', () => ({
+  Card: jest.requireActual('@openmetadata/ui-core-components').Card,
   EmptyPlaceholder: jest.requireActual('@openmetadata/ui-core-components')
     .EmptyPlaceholder,
   Tabs: jest.requireActual('@openmetadata/ui-core-components').Tabs,
@@ -754,7 +755,7 @@ describe('LineageTabContent', () => {
 
       expect(getServiceLogo).toHaveBeenCalledWith(
         'Big query',
-        'service-icon-lineage'
+        'service-icon-lineage tw:size-3!'
       );
     });
 
@@ -775,7 +776,10 @@ describe('LineageTabContent', () => {
 
       render(<LineageTabContent {...defaultProps} filter="upstream" />);
 
-      expect(getServiceLogo).toHaveBeenCalledWith('', 'service-icon-lineage');
+      expect(getServiceLogo).toHaveBeenCalledWith(
+        '',
+        'service-icon-lineage tw:size-3!'
+      );
     });
   });
 

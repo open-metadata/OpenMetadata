@@ -23,7 +23,6 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
-import './applied-filter-text.less';
 
 interface AppliedFilterTextProps {
   filterText: string;
@@ -47,10 +46,7 @@ const AppliedFilterText: FC<AppliedFilterTextProps> = ({
       <Typography className="tw:text-tertiary">
         {t('label.advanced-search')}
       </Typography>
-      <Box
-        align="center"
-        className="advanced-filter-text tw:flex-1"
-        justify="between">
+      <div className="advanced-filter-text tw:flex tw:flex-1 tw:items-center tw:justify-between tw:rounded-sm tw:bg-secondary tw:px-2 tw:py-1">
         <Box className="w-full" colGap={2}>
           <span
             aria-label="success-badge"
@@ -58,9 +54,11 @@ const AppliedFilterText: FC<AppliedFilterTextProps> = ({
             role="img">
             <CheckCircle02 className="tw:text-utility-green-500" size={16} />
           </span>
-          <Typography data-testid="advance-search-filter-text">
+          <span
+            className="tw:text-sm tw:text-primary"
+            data-testid="advance-search-filter-text">
             {filterText}
-          </Typography>
+          </span>
         </Box>
         <Box>
           <ButtonUtility
@@ -78,7 +76,7 @@ const AppliedFilterText: FC<AppliedFilterTextProps> = ({
             onClick={onClear}
           />
         </Box>
-      </Box>
+      </div>
     </Box>
   );
 };
