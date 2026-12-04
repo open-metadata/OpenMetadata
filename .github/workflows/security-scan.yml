@@ -208,6 +208,9 @@ jobs:
           java-version: "21"
           distribution: "temurin"
 
+      - name: Use the CI Maven settings
+        uses: ./.github/actions/maven-ci-settings
+
       - name: Install Ubuntu dependencies
         run: |
           # stop relying on apt cache of GitHub runners

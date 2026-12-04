@@ -197,10 +197,14 @@ const NodeChildren = ({
           <section className="m-t-md" id="table-columns">
             <div className="rounded-4 overflow-hidden">
               <VirtualColumnList
+                entityFqn={node.fullyQualifiedName}
                 flatItems={filteredColumns}
                 isLoading={isLoading}
                 nodeId={node.id}
                 pageSize={pageSize}
+                showChildPath={
+                  isLineageFilterActive || Boolean(searchValue.trim())
+                }
                 showDataObservabilitySummary={showDataObservabilitySummary}
                 summary={summary}
                 onColumnHover={onColumnHover}

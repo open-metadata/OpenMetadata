@@ -24,10 +24,8 @@ import {
   Trash01,
   XClose,
 } from '@openmetadata/ui-core-components/icons';
-import { TFunction } from 'i18next';
 import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Edge, Node } from 'reactflow';
 import DescriptionSection from '../../../components/common/DescriptionSection/DescriptionSection';
 import OverviewSection from '../../../components/common/OverviewSection/OverviewSection';
 import SectionWithEdit from '../../../components/common/SectionWithEdit/SectionWithEdit';
@@ -36,23 +34,15 @@ import { LINEAGE_SOURCE } from '../../../constants/Lineage.constants';
 import { CSMode } from '../../../enums/codemirror.enum';
 import { EntityType } from '../../../enums/entity.enum';
 import { AddLineage } from '../../../generated/api/lineage/addLineage';
-import {
-  ColumnLineage,
-  EntityReference as LineagePipelineReference,
-  LineageDetails,
-  Source,
-} from '../../../generated/type/entityLineage';
-import { getRelativeTime } from '../../../utils/date-time/DateTimeUtils';
+import { ColumnLineage, Source } from '../../../generated/type/entityLineage';
 import {
   getLineageDetailsObject,
   updateColumnLineageFunction,
 } from '../../../utils/EntityLineageEdgeUtils';
 import { getColumnFunctionValue } from '../../../utils/EntityLineagePureUtils';
-import { getEntityName } from '../../../utils/EntityNameUtils';
-import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
-import { getNameFromFQN } from '../../../utils/FqnUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import Loader from '../../common/Loader/Loader';
+import { buildEdgeOverviewData } from './EdgeInfoDrawer.utils';
 import { EdgeInfoDrawerInfo } from './EntityInfoDrawer.interface';
 const SchemaEditor = withSuspenseFallback(
   lazy(() => import('../../Database/SchemaEditor/SchemaEditor'))
@@ -73,171 +63,6 @@ const ModalWithQueryEditor = withSuspenseFallback(
     )
   )
 );
-
-const getUserTimeValue = (user?: string, timestamp?: number) => {
-  const valueParts = [user, getRelativeTime(timestamp)].filter(Boolean);
-
-  return valueParts.length > 0 ? valueParts.join(' ') : NO_DATA_PLACEHOLDER;
-};
-
-type OverviewDataItem = {
-  name: string;
-  value?: React.ReactNode;
-  url?: string;
-  isLink?: boolean;
-  visible?: string[];
-};
-
-const getSourceOverviewItem = (
-  sourceData: Node | undefined,
-  t: TFunction
-): OverviewDataItem | undefined => {
-  if (!sourceData) {
-    return undefined;
-  }
-  const {
-    entityType: sourceEntityType = '',
-    fullyQualifiedName: sourceFqn = '',
-  } = sourceData?.data?.node ?? {};
-
-  return {
-    name: t('label.source'),
-    value: getEntityName(sourceData?.data?.node),
-    url: entityUtilClassBase.getEntityLink(sourceEntityType, sourceFqn),
-    isLink: true,
-  };
-};
-
-const getTargetOverviewItem = (
-  targetData: Node | undefined,
-  t: TFunction
-): OverviewDataItem | undefined => {
-  if (!targetData) {
-    return undefined;
-  }
-  const {
-    entityType: targetEntityType = '',
-    fullyQualifiedName: targetFqn = '',
-  } = targetData?.data?.node ?? {};
-
-  return {
-    name: t('label.target'),
-    value: getEntityName(targetData?.data?.node),
-    url: entityUtilClassBase.getEntityLink(targetEntityType, targetFqn),
-    isLink: true,
-  };
-};
-
-const getHandleOverviewItem = (
-  handle: string | null | undefined,
-  labelKey: string,
-  t: TFunction
-): OverviewDataItem | undefined =>
-  handle ? { name: t(labelKey), value: getNameFromFQN(handle) } : undefined;
-
-const getColumnMappingsOverviewItem = (
-  columns: ColumnLineage[] | undefined,
-  isColumnLineage: boolean,
-  t: TFunction
-): OverviewDataItem | undefined => {
-  const mappings = (columns ?? []).reduce<string[]>(
-    (result, { fromColumns, toColumn }) => {
-      if (toColumn && fromColumns?.length) {
-        result.push(
-          `${fromColumns.map(getNameFromFQN).join(', ')} → ${getNameFromFQN(
-            toColumn
-          )}`
-        );
-      }
-
-      return result;
-    },
-    []
-  );
-
-  return isColumnLineage || mappings.length === 0
-    ? undefined
-    : { name: t('label.column-plural'), value: mappings.join('; ') };
-};
-
-// A rollup edge stands for several lineage edges, so its drawer says how many
-// rather than reading as one of them.
-const getRollupOverviewItem = (
-  weight: number | undefined,
-  t: TFunction
-): OverviewDataItem | undefined =>
-  weight && weight > 1
-    ? { name: t('label.edge-plural'), value: String(weight) }
-    : undefined;
-
-const getPipelineOverviewItem = (
-  pipeline: LineagePipelineReference | undefined,
-  pipelineEntityType: string | undefined,
-  t: TFunction
-): OverviewDataItem | undefined => {
-  if (!pipeline) {
-    return undefined;
-  }
-
-  return {
-    name: t('label.edge'),
-    value: getEntityName(pipeline),
-    url: entityUtilClassBase.getEntityLink(
-      pipelineEntityType as string,
-      pipeline.fullyQualifiedName as string
-    ),
-    isLink: true,
-  };
-};
-
-const getCreatedByOverviewItem = (
-  edgeInfo: LineageDetails | undefined,
-  t: TFunction
-): OverviewDataItem | undefined =>
-  edgeInfo?.createdBy || edgeInfo?.createdAt
-    ? {
-        name: t('label.created-by'),
-        value: getUserTimeValue(edgeInfo?.createdBy, edgeInfo?.createdAt),
-      }
-    : undefined;
-
-const getUpdatedByOverviewItem = (
-  edgeInfo: LineageDetails | undefined,
-  t: TFunction
-): OverviewDataItem | undefined =>
-  edgeInfo?.updatedBy || edgeInfo?.updatedAt
-    ? {
-        name: t('label.updated-by'),
-        value: getUserTimeValue(edgeInfo?.updatedBy, edgeInfo?.updatedAt),
-      }
-    : undefined;
-
-const buildEdgeOverviewData = (
-  edge: Edge,
-  sourceData: Node | undefined,
-  targetData: Node | undefined,
-  t: TFunction
-): OverviewDataItem[] => {
-  const { sourceHandle, targetHandle, data } = edge;
-  const edgeInfo: LineageDetails | undefined = data?.edge;
-  const { pipeline, pipelineEntityType } = edgeInfo ?? {};
-
-  return [
-    getSourceOverviewItem(sourceData, t),
-    getHandleOverviewItem(sourceHandle, 'label.source-column', t),
-    getTargetOverviewItem(targetData, t),
-    getHandleOverviewItem(targetHandle, 'label.target-column', t),
-    getRollupOverviewItem(data?.weight, t),
-    getColumnMappingsOverviewItem(
-      data?.edge?.columns,
-      Boolean(data?.isColumnLineage),
-      t
-    ),
-    getPipelineOverviewItem(pipeline, pipelineEntityType, t),
-    getCreatedByOverviewItem(edgeInfo, t),
-    getUpdatedByOverviewItem(edgeInfo, t),
-  ].filter((item): item is OverviewDataItem => Boolean(item));
-};
 
 const EdgeActionsMenu = ({
   onEditPipeline,
@@ -478,14 +303,10 @@ const EdgeInfoDrawer = ({
   const getEdgeInfo = () => {
     const { source, target } = edge;
 
-    let sourceData: Node | undefined, targetData: Node | undefined;
-    nodes.forEach((node) => {
-      if (source === node.id) {
-        sourceData = node;
-      } else if (target === node.id) {
-        targetData = node;
-      }
-    });
+    // A self-edge (column to column inside one data model) has the same
+    // source and target node.
+    const sourceData = nodes.find((node) => node.id === source);
+    const targetData = nodes.find((node) => node.id === target);
 
     setEdgeData(buildEdgeOverviewData(edge, sourceData, targetData, t));
     setIsLoading(false);
