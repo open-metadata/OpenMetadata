@@ -4,19 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -27,27 +18,20 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Model-checks every TLA+ specification under {@code specs/tla/} with TLC, so the specs run with the
- * backend unit tests. TLC releases are not on Maven Central, so the pinned {@code tla2tools.jar} is
- * downloaded once, verified against its SHA-256 and cached under {@code ~/.cache/openmetadata-tla}.
+ * backend unit tests. The pom fetches the pinned, SHA-256-checked {@code tla2tools.jar} and passes its
+ * path in the {@code tla2tools.jar} system property.
  * TLC runs in a child JVM because it keeps static state and calls {@code System.exit}.
  */
 class TlaSpecificationsTest {
-  private static final String TLA_VERSION = "1.7.4";
-  private static final String TLA_SHA256 =
-      "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88";
-  private static final URI TLA_URL =
-      URI.create(
-          "https://github.com/tlaplus/tlaplus/releases/download/v"
-              + TLA_VERSION
-              + "/tla2tools.jar");
+  private static final String TLA_JAR_PROPERTY = "tla2tools.jar";
   private static final Duration TLC_TIMEOUT = Duration.ofMinutes(5);
   private static final String TLC_SUCCESS = "Model checking completed. No error has been found.";
 
   private static Path tlaJar;
 
   @BeforeAll
-  static void provisionTlc() throws IOException, InterruptedException {
-    tlaJar = cachedTlaJar();
+  static void locateTlc() {
+    tlaJar = configuredTlaJar();
   }
 
   @TestFactory
@@ -117,48 +101,11 @@ class TlaSpecificationsTest {
     return directory.resolve("specs/tla");
   }
 
-  private static Path cachedTlaJar() throws IOException, InterruptedException {
-    final Path cacheDirectory =
-        Path.of(System.getProperty("user.home"), ".cache", "openmetadata-tla");
-    final Path jar = cacheDirectory.resolve("tla2tools-" + TLA_VERSION + ".jar");
-    if (!Files.isRegularFile(jar) || !TLA_SHA256.equals(sha256(jar))) {
-      download(cacheDirectory, jar);
-    }
-    return jar;
-  }
-
-  private static void download(final Path cacheDirectory, final Path jar)
-      throws IOException, InterruptedException {
-    Files.createDirectories(cacheDirectory);
-    final Path partial = Files.createTempFile(cacheDirectory, "tla2tools", ".part");
-    final HttpClient client =
-        HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build();
-    final HttpResponse<Path> response =
-        client.send(
-            HttpRequest.newBuilder(TLA_URL).build(), HttpResponse.BodyHandlers.ofFile(partial));
-    assertEquals(200, response.statusCode(), "downloading " + TLA_URL);
-    assertEquals(TLA_SHA256, sha256(partial), "SHA-256 of " + TLA_URL);
-    Files.move(partial, jar, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-  }
-
-  private static String sha256(final Path file) throws IOException {
-    try (InputStream input = Files.newInputStream(file)) {
-      final MessageDigest digest = sha256Digest();
-      final byte[] buffer = new byte[8192];
-      int read = input.read(buffer);
-      while (read != -1) {
-        digest.update(buffer, 0, read);
-        read = input.read(buffer);
-      }
-      return HexFormat.of().formatHex(digest.digest());
-    }
-  }
-
-  private static MessageDigest sha256Digest() {
-    try {
-      return MessageDigest.getInstance("SHA-256");
-    } catch (NoSuchAlgorithmException impossible) {
-      throw new IllegalStateException("every JVM provides SHA-256", impossible);
-    }
+  private static Path configuredTlaJar() {
+    final String configured = System.getProperty(TLA_JAR_PROPERTY);
+    assertTrue(
+        configured != null && Files.isRegularFile(Path.of(configured)),
+        "TLC jar not found at '" + configured + "'; run the test through Maven, which fetches it");
+    return Path.of(configured);
   }
 }

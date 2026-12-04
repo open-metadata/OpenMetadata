@@ -19,7 +19,7 @@ Use TLA+ for **stateful, concurrent, or protocol-level invariants** where interl
 mvn test -pl openmetadata-service -Dtest=TlaSpecificationsTest
 ```
 
-The test downloads and SHA-256-verifies a pinned `tla2tools.jar` under `~/.cache/openmetadata-tla/`, then runs TLC in a child JVM against every `*.cfg` under `specs/tla/` (one JUnit test per model). A failure prints TLC's counterexample trace.
+TLC releases are not on Maven Central, so `openmetadata-service/pom.xml` fetches the pinned `tla2tools.jar` with `download-maven-plugin`, checks its SHA-256 and caches it in the local Maven repository; the test then runs TLC in a child JVM against every `*.cfg` under `specs/tla/` (one JUnit test per model). A failure prints TLC's counterexample trace.
 
 ## Specifications
 
