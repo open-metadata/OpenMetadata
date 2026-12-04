@@ -138,10 +138,14 @@ public class GetEntityTool implements McpTool {
   /**
    * SQL and DDL cannot be paginated. Leave realistic statements intact while preventing a runaway
    * generated field from pushing the response past the dispatch cap and discarding the payload.
+   * See ADR:2026-12-04-get-entity-details-batches-fit-the-response-limit.
    */
   private static final int MAX_TEXT_FIELD_CHARS = 30_000;
 
-  /** Several unpageable fields can together exhaust the response budget even with individual caps. */
+  /**
+   * Several unpageable fields can together exhaust the response budget even with individual caps.
+   * See ADR:2026-12-04-get-entity-details-batches-fit-the-response-limit.
+   */
   private static final int MAX_ENTITY_TEXT_CHARS = 60_000;
 
   // Keep the 30k/60k allowances at the default cap and preserve headroom at lower configured caps.
@@ -212,6 +216,7 @@ public class GetEntityTool implements McpTool {
   /**
    * Dispatch accepts responses up to the hard cap, so use that room to retain useful entries.
    * A large early entry should not prevent smaller later entries from being returned.
+   * See ADR:2026-12-04-get-entity-details-batches-fit-the-response-limit.
    */
   private static void fitBatch(
       Map<String, Object> result,
