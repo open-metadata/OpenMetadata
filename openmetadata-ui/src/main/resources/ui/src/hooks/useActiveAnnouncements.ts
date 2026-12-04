@@ -29,7 +29,7 @@ export const useActiveAnnouncements = (
   fqn?: string
 ) => {
   const [announcements, setAnnouncements] = useState<AnnouncementEntity[]>([]);
-  // Only the latest request may write: a slower one for the previous service would replace it.
+  // Only the latest request may write: a slower one for the previous entity would replace it.
   const latestRequestRef = useRef(0);
 
   const refetch = useCallback(async () => {
