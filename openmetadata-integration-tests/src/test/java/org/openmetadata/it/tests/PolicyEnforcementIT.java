@@ -155,10 +155,10 @@ public class PolicyEnforcementIT {
   /**
    * A ViewAll deny where `!isOwner()`: the user reads the owned service, database, schema and
    * table, finds each child in its parent's children list as the page lists it, and is refused the
-   * other chain, whose children lists come back empty. This is the deny form of "ViewAll only for
-   * owners"; OrganizationPolicy grants every user ViewAll, so a conditional allow alone cannot be
-   * isolated on a shared server. The owner is set on every level the IT reads, table included,
-   * since owner inheritance differs by entity type.
+   * other chain, including the children list under its service. This is the deny form of "ViewAll
+   * only for owners"; OrganizationPolicy grants every user ViewAll, so a conditional allow alone
+   * cannot be isolated on a shared server. The owner is set on every level the IT reads, table
+   * included, since owner inheritance differs by entity type.
    */
   @Test
   void aViewAllDenyUnlessOwnerHidesEveryOtherServiceAndItsChildren(TestNamespace ns) {
@@ -230,12 +230,9 @@ public class PolicyEnforcementIT {
     assertThrows(
         ForbiddenException.class, () -> asUser.databaseSchemas().get(hidden.schema().getId()));
     assertThrows(ForbiddenException.class, () -> asUser.tables().get(hidden.table().getId()));
-    assertEquals(
-        List.of(),
-        asUser
-            .databases()
-            .list(new ListParams().setService(hidden.service().getFullyQualifiedName()))
-            .getData());
+    ListParams byHiddenService =
+        new ListParams().setService(hidden.service().getFullyQualifiedName());
+    assertThrows(ForbiddenException.class, () -> asUser.databases().list(byHiddenService));
   }
 
   /** Each level's children tab lists the next level by its parent, as the pages request it. */
