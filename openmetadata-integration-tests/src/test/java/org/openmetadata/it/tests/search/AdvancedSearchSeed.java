@@ -87,7 +87,7 @@ final class AdvancedSearchSeed {
     this.token = "as" + ns.uniqueShortId();
   }
 
-  /** Seeds every pair and waits for each matching document to hold {@code requiredPointers}. */
+  /** Seeds every pair and waits for each matching document to hold {@code pointers}. */
   static Map<AssetPair, Seeded> seed(TestNamespace ns, Map<AssetPair, List<String>> pointers) {
     AdvancedSearchSeed seed = new AdvancedSearchSeed(ns);
     Map<AssetPair, Seeded> seeded = new EnumMap<>(AssetPair.class);

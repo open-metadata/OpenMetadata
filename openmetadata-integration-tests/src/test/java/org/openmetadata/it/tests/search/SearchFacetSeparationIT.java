@@ -9,13 +9,12 @@ import java.util.Map;
 import java.util.function.Function;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.ResourceAccessMode;
-import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.search.ReindexEntitiesClient;
+import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.TestNamespace;
@@ -30,7 +29,9 @@ import org.openmetadata.service.Entity;
 /**
  * Tier, Certification, classification tags and glossary terms land in separate fields of a search
  * document, and Explore filters each through its own field. Live indexing and a recreate reindex
- * build the document by different code paths, so each type is checked after both.
+ * build the document by different code paths, so each type is checked after both. The reindex
+ * check deletes the live document first: the per-entity reindex upserts, so without that the
+ * live document would answer the second pass and the reindex path would go untested.
  */
 @ExtendWith(TestNamespaceExtension.class)
 class SearchFacetSeparationIT {
@@ -42,7 +43,10 @@ class SearchFacetSeparationIT {
   private static final String TAGS_FIELD = "tags.tagFQN";
   private static final String TIER_PREFIX = "Tier.";
 
+  private static final String BY_ID = "{\"query\":{\"ids\":{\"values\":[\"%s\"]}}}";
+
   private static ReindexEntitiesClient reindex;
+  private static SearchClient search;
 
   enum FacetAsset {
     TABLE(Entity.TABLE, "tables", "table", SearchAssetFixtures::createTable),
@@ -91,6 +95,7 @@ class SearchFacetSeparationIT {
   @BeforeAll
   static void setup() {
     reindex = new ReindexEntitiesClient(OssTestServer.defaultHandle());
+    search = new SearchClient(OssTestServer.defaultHandle());
   }
 
   @ParameterizedTest
@@ -101,14 +106,23 @@ class SearchFacetSeparationIT {
 
   @ParameterizedTest
   @EnumSource(FacetAsset.class)
-  @ResourceLock(value = "SEARCH_INDEX_APP", mode = ResourceAccessMode.READ_WRITE)
   void recreateReindexKeepsFacetsSeparate(FacetAsset asset, TestNamespace ns) {
     Faceted faceted = tagWithEveryFacet(asset, ns);
     assertFacetsSeparate(faceted);
+    deleteLiveDocument(faceted);
 
     reindex.recreateAndAwait(faceted.asset().entityType, List.of(faceted.entity()));
 
     assertFacetsSeparate(faceted);
+  }
+
+  private static void deleteLiveDocument(Faceted faceted) {
+    String alias = faceted.asset().searchIndex;
+    String byId = String.format(Locale.ROOT, BY_ID, faceted.entity().getId());
+    search.post("/" + alias + "/_delete_by_query?refresh=true", byId);
+    assertThat(search.search(alias, byId).path("hits").path("total").path("value").asInt())
+        .as("live %s document removed before the reindex", faceted.asset().entityType)
+        .isZero();
   }
 
   /** Mirrors the PATCH the Playwright suite sent: Tier1, Certification Gold, a tag and a term. */
