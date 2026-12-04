@@ -500,6 +500,20 @@ const PillValue = ({ pill }: { pill: ContextCardPill }) => {
         {formatted.text}
       </Typography>
     );
+  } else if (pill.value instanceof Date) {
+    value = (
+      <Typography
+        className={valueClassName}
+        color={color}
+        data-testid="context-card-pill-value"
+        ellipsis={{ rows: 1 }}
+        size="text-xs"
+        weight="semibold">
+        <time dateTime={pill.value.toISOString()}>
+          {formatStatusTime(pill.value, i18n.language)?.text}
+        </time>
+      </Typography>
+    );
   } else {
     value = (
       <Typography

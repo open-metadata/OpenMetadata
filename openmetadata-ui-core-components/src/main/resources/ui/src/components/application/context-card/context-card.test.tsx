@@ -366,6 +366,48 @@ describe('ContextCard.Pills', () => {
     expect(pillValue('Columns')).toHaveTextContent('12');
   });
 
+  it('shows a date value as relative time under 7 days, and a date after that', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    const ran = new Date(NOW.getTime() - 3 * DAY);
+    const modified = new Date(NOW.getTime() - 30 * DAY);
+    render(
+      <ContextCard.Pills
+        pills={[
+          { label: 'Ran', value: ran },
+          { label: 'Modified', value: modified },
+        ]}
+      />
+    );
+
+    expect(pillValue('Ran')).toHaveTextContent(relative(-3, 'day'));
+    expect(pillValue('Ran').querySelector('time')).toHaveAttribute(
+      'dateTime',
+      ran.toISOString()
+    );
+    expect(pillValue('Modified')).toHaveTextContent(
+      new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
+        modified
+      )
+    );
+    vi.useRealTimers();
+  });
+
+  it('hides a pill whose date is invalid', () => {
+    render(
+      <ContextCard.Pills
+        pills={[
+          { label: 'Ran', value: new Date(Number.NaN) },
+          { label: 'Rows', value: 3 },
+        ]}
+      />
+    );
+
+    expect(
+      screen.getAllByTestId('context-card-pill').map((pill) => pill.textContent)
+    ).toEqual(['Rows:3']);
+  });
+
   it('caps a pill at 200 px and ellipsizes a long value', () => {
     render(
       <ContextCard.Pills

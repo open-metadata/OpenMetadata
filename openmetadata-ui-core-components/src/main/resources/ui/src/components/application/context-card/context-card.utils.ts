@@ -164,7 +164,8 @@ export const formatStatusTime = (
   return result;
 };
 
-const isEmptyValue = (value: ReactNode | number) =>
+const isEmptyValue = (value: ContextCardPill['value']) =>
+  (value instanceof Date && Number.isNaN(value.getTime())) ||
   value === null ||
   value === undefined ||
   value === false ||

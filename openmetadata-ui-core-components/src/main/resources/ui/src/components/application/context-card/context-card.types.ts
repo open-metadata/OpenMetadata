@@ -75,8 +75,11 @@ export interface ContextCardDescriptionProps {
 export interface ContextCardPill {
   id?: string;
   label: string;
-  /** Numbers are shown compact with the exact value on hover. */
-  value?: ReactNode | number;
+  /**
+   * Numbers are shown compact. A `Date` is shown like the status time: relative
+   * under 7 days ("3 days ago"), a date after that.
+   */
+  value?: ReactNode | number | Date;
   /** Colours the value when it needs attention. */
   tone?: ContextCardTone;
   /** The fact needs another request: shows a skeleton. */
