@@ -16,6 +16,7 @@ MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is th
 | `metabase` | disposable Metabase + Postgres per worker, read-only Metabase user, fresh collection/questions/dashboards and Postgres schema per test | `cli_e2e/test_cli_metabase.py` |
 | `redash` | disposable Redash + Redis + Postgres per worker, read-only Redash user, fresh queries/visualizations/dashboards and Postgres schema per test | `cli_e2e/test_cli_redash.py` |
 | `powerbi` | one workspace per test in the shared tenant, filled by importing the reviewed fixture reports; one check-only tile dashboard | `cli_e2e/test_cli_powerbi.py` |
+| `tableau` | shared Tableau site: a checked, read-only template workbook for catalog and lineage, plus a fresh project of published copies per test for mutations and filters | `cli_e2e/test_cli_tableau.py` |
 
 ## Run
 
@@ -78,6 +79,7 @@ cli_e2e_v2/
   exasol/              owned Exasol container and one schema per test, same layout as mssql/; adds query-log usage
   metabase/            owned Metabase + Postgres per worker, owned content per test, dashboard layout
   powerbi/             owned workspace per test copied from a reviewed fixture, metabase/ layout
+  tableau/             checked shared template, owned project of copies per test, Redshift lineage
   meta/                offline runtime and framework behavior tests
   server.py            explicit OM configuration and authentication
   conftest.py          shared fixtures and thin pytest hooks
@@ -791,3 +793,70 @@ Fixed while migrating, each found by a strict assertion here:
 `Run PowerBI CLI E2E v2 tests` step, which alone receives the `E2E_POWERBI_*` secrets and the Redshift
 secrets (with `E2E_REDSHIFT_DB: dev`). Remove the v1 PowerBI test, its configs and its `ci-nightly.yml`
 entry only after this suite has passed for the agreed stability window.
+
+## Tableau
+
+Tableau is a shared site that v1 nightly and other teams also use, so `tableau/` never changes
+content it did not create. It works in two halves, because the connector reads data models, fields,
+upstream tables and custom SQL from Tableau's Metadata API, and that API did not index a freshly
+published copy within 28 minutes in two live probes:
+
+- **Catalog and lineage contracts read the template.** The template is the `Analytics Workbook` and
+  its published `Sales Summary` datasource. Once per session, `verify_template()` checks it against
+  `baseline.py`. Over REST it checks the views, tags and `updatedAt`. In the downloaded files it
+  checks the sheets, dashboard zones and custom SQL. In the Metadata API it checks the datasources,
+  the 14 fields with their types, the 5 upstream tables and the custom SQL. Any difference fails the
+  session as `FixtureDriftError`. Review the template, then edit the baseline. Runs are anchored to
+  `^Analytics$` and `^Analytics Workbook$`, so other workbooks in that project stay out.
+- **Mutation and filter contracts use owned copies.** Each of those tests creates a project named
+  `cli-e2e-v2-<uuid>`. It downloads the template, checks it the same way, and publishes a datasource
+  copy plus two workbook copies repointed at that datasource. It then verifies the repoint from the
+  stored copy and applies the template's tags. These runs set `includeDataModels=False`, since
+  workbooks, views and tags come from REST and are visible at once. The test renames, retags or
+  deletes its own copies. Cleanup is registered as soon as the project exists. It deletes every
+  recorded LUID before the project and waits for each one to return 404, because Tableau's listings
+  lag behind deletes.
+
+```bash
+export E2E_TABLEAU_PAT_NAME=... E2E_TABLEAU_PAT_SECRET=... E2E_TABLEAU_HOST_PORT=https://... E2E_TABLEAU_SITE=...
+export E2E_REDSHIFT_HOST_PORT=... E2E_REDSHIFT_USERNAME=... E2E_REDSHIFT_PASSWORD=... E2E_REDSHIFT_DB=dev
+python -m pytest ingestion/tests/cli_e2e_v2/tableau --e2e-contract-check -n 1 -v
+```
+
+A personal access token allows one session: a second sign-in ends the first. The suite therefore
+runs serially, signs in and out around each fixture operation, and never holds a session across a
+CLI run. In CI the v1 and v2 Tableau jobs share the concurrency group `cli-e2e-tableau-pat`,
+because they use the same token.
+
+**Lineage.** The template's datasource reads five tables in the Redshift `dev` database through
+custom SQL. Each lineage test ingests exactly those tables, with anchored filters, into a database
+service it owns. It names that service in `lineageInformation.dbServicePrefixes`. v1 used
+`dbServiceNames`, a key the schema does not define, so its lookups were unscoped. The checks
+compare the exact neighbours of the dashboard and of both datasources. `lineage.prefix-scope`
+ingests the same tables into a decoy service as well.
+
+v1 → v2 mapping (v1 asserted status-count floors, and most metadata checks sat behind guards):
+
+| v1 behaviour | v2 contract |
+|---|---|
+| ingestion without tags and data models | `dashboard.metadata` (workbook and all five views by LUID, names, project, URLs, chart types, exact membership), `tags.exclude-flag` |
+| vanilla ingestion, tags, data models | `tags.source` (dashboard and every chart), `datamodel.metadata` (embedded and published datasource, types, project, dashboard links) |
+| data-model fields, field types, SQL | `datamodel.columns` (all 14 fields with OM type, display type and children), `datamodel.sql` |
+| dashboard and data-model lineage (guarded) | `lineage.dashboard`, `lineage.datamodel` (tables → published → embedded → workbook, with the custom SQL on every table edge), `lineage.prefix-scope` |
+| filter mix (patterns that matched nothing on this site) | `filter.dashboard.include-one`, `filter.dashboard.exclude-one`, `filter.chart.include`, `filter.chart.exclude` |
+
+Added beyond v1: `ingest.repeat` (renamed and retagged workbook, stable UUIDs), `deletion.dashboards`
+and `deletion.charts` (a deleted workbook copy, with the other copy kept). `deletion.datamodels` is
+declared `unsupported` with the indexing-lag reason.
+
+A calculated field that does not mirror one same-named column is stored as a `RECORD` whose
+children are the columns it reads. That is how the connector models every such field, so
+`datamodel.columns` encodes it rather than treating it as a type-mapping defect.
+
+Fixed while migrating, found by a strict assertion here: every table an embedded datasource read
+*through* its published datasource was also linked directly to the embedded datasource. The
+Metadata API lists those tables among the embedded datasource's own. The connector now reads the
+published datasource's tables and links only the rest to the embedded datasource.
+
+Remove the v1 Tableau test, its configs and its `ci-nightly.yml` entry only after this suite has
+passed for the agreed stability window.

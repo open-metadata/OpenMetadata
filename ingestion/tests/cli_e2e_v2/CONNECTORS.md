@@ -153,7 +153,11 @@ types are written out by hand in `metabase/baseline.py` and `metabase/expected.p
 synthetic entities explicitly, as Metabase's `default` dashboard of unfiled questions is.
 
 A shared SaaS tenant can often still be owned: `powerbi/` copies a reviewed fixture into a workspace
-each test creates and deletes. A connector whose source cannot be seeded, such as a shared Tableau site, still owns
+each test creates and deletes, and `tableau/` combines both: a checked, read-only template for what
+the connector reads from Tableau's lagging Metadata API, and published copies in a per-test project
+for mutations.
+
+A connector whose source cannot be seeded at all still owns
 its OM service. Its fixture supplies anchored dashboard/chart filters for the pre-provisioned assets
 and declares their expected catalog; nothing in `features/dashboard/` creates or reads source
 content, so the same checks apply. Mutation contracts (deletion, repeat with changes) need an owned

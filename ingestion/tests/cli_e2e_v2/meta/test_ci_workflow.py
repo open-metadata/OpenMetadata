@@ -34,6 +34,7 @@ _TEST_STEP_IDS = (
     "e2e-v2-snowflake-test",
     "e2e-v2-redshift-test",
     "e2e-v2-powerbi-test",
+    "e2e-v2-tableau-test",
 )
 _SECRET_REFERENCE = re.compile(r"secrets\.([A-Za-z0-9_]+)")
 
@@ -140,6 +141,7 @@ def _run_workflow(tmp_path, connector, command_exit=0, caller="v2", workload="")
         ("v2", "metabase", 0, "v2", False),
         ("v2", "redash", 0, "v2", False),
         ("v2", "powerbi", 0, "v2", False),
+        ("v2", "tableau", 0, "v2", False),
     ],
 )
 def test_ci_forwards_caller_inputs_and_command_status(
@@ -214,20 +216,30 @@ def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
             "E2E_REDSHIFT_USERNAME": "E2E_REDSHIFT_USERNAME",
             "E2E_REDSHIFT_PASSWORD": "E2E_REDSHIFT_PASSWORD",
         },
+        "e2e-v2-tableau-test": {
+            "E2E_TABLEAU_PAT_NAME": "E2E_TABLEAU_PAT_NAME",
+            "E2E_TABLEAU_PAT_SECRET": "E2E_TABLEAU_PAT_SECRET",
+            "E2E_TABLEAU_HOST_PORT": "E2E_TABLEAU_HOST_PORT",
+            "E2E_TABLEAU_SITE": "E2E_TABLEAU_SITE",
+            "E2E_REDSHIFT_HOST_PORT": "E2E_REDSHIFT_HOST_PORT",
+            "E2E_REDSHIFT_USERNAME": "E2E_REDSHIFT_USERNAME",
+            "E2E_REDSHIFT_PASSWORD": "E2E_REDSHIFT_PASSWORD",
+        },
     }
     for owner, secrets in secrets_by_step.items():
         for key, secret in secrets.items():
             assert key not in job["env"]
             assert steps[owner]["env"][key] == f"${{{{ secrets.{secret} }}}}"
     assert "E2E_REDSHIFT_DB" not in job["env"]
-    for step_id in ("e2e-v2-redshift-test", "e2e-v2-powerbi-test"):
+    for step_id in ("e2e-v2-redshift-test", "e2e-v2-powerbi-test", "e2e-v2-tableau-test"):
         assert steps[step_id]["env"]["E2E_REDSHIFT_DB"] == "dev"
-    # PowerBI lineage reads Redshift tables, so its step holds the Redshift secrets too.
+    # PowerBI and Tableau lineage read Redshift tables, so their steps hold the Redshift secrets too.
     owners = {
         "TEST_BQ_": {"e2e-v2-bigquery-test"},
         "TEST_SNOWFLAKE_": {"e2e-v2-snowflake-test"},
         "E2E_POWERBI_": {"e2e-v2-powerbi-test"},
-        "E2E_REDSHIFT_": {"e2e-v2-redshift-test", "e2e-v2-powerbi-test"},
+        "E2E_TABLEAU_": {"e2e-v2-tableau-test"},
+        "E2E_REDSHIFT_": {"e2e-v2-redshift-test", "e2e-v2-powerbi-test", "e2e-v2-tableau-test"},
     }
     scopes = [("the job", {key: value for key, value in job.items() if key != "steps"})]
     scopes += [
@@ -269,3 +281,24 @@ def test_ci_reclaims_runner_disk_before_either_exasol_suite():
     for suite in ("legacy", "v2"):
         assert _condition_holds(reclaim["if"], "exasol", suite)
         assert not _condition_holds(reclaim["if"], "mysql", suite)
+
+
+def _concurrency_group(expression, connector, suite):
+    """Evaluate the job's `a && 'x' || b && 'y' || format(...)` group expression for one connector."""
+    for branch in expression.removeprefix("${{").removesuffix("}}").split("||"):
+        *conditions, value = branch.split("&&")
+        if all(_condition_holds(condition, connector, suite) for condition in conditions):
+            return value.strip()
+    raise AssertionError(f"no concurrency branch for {connector}")
+
+
+def test_ci_queues_the_v1_and_v2_tableau_jobs_in_one_group():
+    """v1 and v2 sign in with one Tableau token, which allows one session; a second sign-in ends the first."""
+    for caller in _CALLERS:
+        _, _, reusable, inputs = _workflows(caller)
+        suite = inputs["test-suite"]
+        concurrency = reusable["jobs"]["py-cli-e2e-tests"]["concurrency"]
+        assert concurrency["cancel-in-progress"] == "false"
+        assert _concurrency_group(concurrency["group"], "tableau", suite) == "'cli-e2e-tableau-pat'"
+        assert _concurrency_group(concurrency["group"], "snowflake", suite) == "'cli-e2e-snowflake-database'"
+        assert _concurrency_group(concurrency["group"], "mysql", suite).startswith("format(")
