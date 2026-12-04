@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Typography } from '@openmetadata/ui-core-components';
+import { Badge, Typography } from '@openmetadata/ui-core-components';
 import { Search } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { Button as AriaButton } from 'react-aria-components';
@@ -56,11 +56,19 @@ const SidebarSearchButton = () => {
       </Typography>
       <kbd aria-hidden className="tw:flex tw:items-center tw:gap-1">
         {OPEN_SEARCH_KEYS.map((Key) => (
-          <span
-            className="tw:flex tw:h-5 tw:min-w-5 tw:items-center tw:justify-center tw:rounded tw:bg-tertiary tw:px-0.5 tw:text-fg-quaternary"
-            key={Key.displayName}>
-            <Key height={16} width={undefined} />
-          </span>
+          <Badge
+            bordered={false}
+            className="tw:bg-tertiary"
+            color="gray"
+            key={Key.displayName}
+            size="xs"
+            type="color">
+            <Key
+              className="tw:text-fg-quaternary"
+              height={16}
+              width={undefined}
+            />
+          </Badge>
         ))}
       </kbd>
     </AriaButton>
