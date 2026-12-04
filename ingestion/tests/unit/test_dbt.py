@@ -953,7 +953,7 @@ class DbtUnitTest(TestCase):
             )
         )
         # Other SQL expressions are not column identifiers either, while quoted and nested ones are
-        for expression in ("CONCAT(a, CAST(b AS STRING))", "LEFT(line, 19)", "(a, b)"):
+        for expression in ("CONCAT(a, CAST(b AS STRING))", "LEFT(line, 19)", "(a, b)", "amount-fee", "@threshold"):
             self.assertIsNone(
                 get_manifest_column_name(
                     SimpleNamespace(column_name=None, test_metadata=SimpleNamespace(kwargs={"column_name": expression}))
@@ -964,6 +964,7 @@ class DbtUnitTest(TestCase):
             ("`limit`", "limit"),
             ("`a.b`", '"a.b"'),
             ('"MyCol"', '"MyCol"'),
+            ("AMOUNT$USD", "AMOUNT$USD"),
             ("address.city", "address.city"),
         ):
             for node in (

@@ -672,9 +672,10 @@ def create_test_case_parameter_values(dbt_test):
 # actually exist in the table.
 _ENTITY_LINK_FORBIDDEN_CHARS = frozenset("|<>")
 
-# A column identifier, optionally quoted, or a dotted path of them for nested fields. Any other
-# column_name, e.g. CONCAT(a, b) or CAST(x AS STRING), is a SQL expression the table cannot match.
-_COLUMN_REFERENCE_PATTERN = re.compile(r'(?:\w+|`[^`]+`|"[^"]+")(?:\.(?:\w+|`[^`]+`|"[^"]+"))*')
+# A column identifier, optionally quoted, or a dotted path of them for nested fields. Unquoted
+# identifiers may contain $ and # (Snowflake, Postgres, Oracle); any other column_name, e.g.
+# CONCAT(a, b), a-b or CAST(x AS STRING), is a SQL expression the table cannot match.
+_COLUMN_REFERENCE_PATTERN = re.compile(r'(?:[\w$#]+|`[^`]+`|"[^"]+")(?:\.(?:[\w$#]+|`[^`]+`|"[^"]+"))*')
 
 # Backtick quoting (BigQuery, Databricks, MySQL) is SQL syntax that OpenMetadata does not store
 _BACKTICK_QUOTED_PATTERN = re.compile(r"`([^`]+)`")
