@@ -50,7 +50,7 @@ UNITY_CATALOG_SQL_STATEMENT = textwrap.dedent(
     """
 )
 
-UNITY_CATALOG_GET_TABLE_DDL = "SHOW CREATE TABLE `{database}`.`{schema}`.`{table}`"
+UNITY_CATALOG_GET_TABLE_DDL = "SHOW CREATE TABLE {database}.{schema}.{table}"
 
 UNITY_CATALOG_QUERY_HISTORY_PROBE = textwrap.dedent(
     """

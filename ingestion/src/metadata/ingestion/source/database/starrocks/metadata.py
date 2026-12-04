@@ -72,6 +72,11 @@ STARROCKS_SYSTEM_SCHEMAS = {"information_schema", "_statistics_", "sys"}
 logger = ingestion_logger()
 
 
+def _quote_identifier(identifier: str) -> str:
+    """Quote a StarRocks identifier enumerated from the source, doubling any backtick in it."""
+    return "`" + identifier.replace("`", "``") + "`"
+
+
 def extract_number(data):
     result = re.findall(r"\((.*?)\)", data)
     if result:
@@ -289,7 +294,7 @@ class StarRocksSource(CommonDbSourceService):
         with self.engine.connect() as conn:
             try:
                 # Use format with positional parameters (matching {0} in the template)
-                query_str = STARROCKS_SHOW_FULL_COLUMNS.format(schema, table_name)
+                query_str = STARROCKS_SHOW_FULL_COLUMNS.format(_quote_identifier(schema), _quote_identifier(table_name))
                 query = sql.text(query_str)
                 result = conn.execute(query)
 
@@ -421,7 +426,9 @@ class StarRocksSource(CommonDbSourceService):
 
         with self.engine.connect() as conn:
             try:
-                query_str = STARROCKS_PARTITION_DETAILS.format(schema_name, table_name)
+                query_str = STARROCKS_PARTITION_DETAILS.format(
+                    _quote_identifier(schema_name), _quote_identifier(table_name)
+                )
                 query = sql.text(query_str)
                 result_row = conn.execute(query).first()
 

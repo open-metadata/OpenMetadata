@@ -76,6 +76,7 @@ from metadata.ingestion.source.connections import (
 )
 from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
 from metadata.ingestion.source.database.database_service import DatabaseServiceSource
+from metadata.ingestion.source.database.databricks.metadata import _quote_identifier
 from metadata.ingestion.source.database.databricks.ownership import (
     DatabricksOwnerResolver,
 )
@@ -756,9 +757,9 @@ class UnitycatalogSource(UnitycatalogMetricViewMixin, ExternalTableLineageMixin,
                 cursor = self.sql_connection.execute(
                     text(
                         UNITY_CATALOG_GET_TABLE_DDL.format(
-                            database=self.context.get().database,
-                            schema=self.context.get().database_schema,
-                            table=table_name,
+                            database=_quote_identifier(self.context.get().database),
+                            schema=_quote_identifier(self.context.get().database_schema),
+                            table=_quote_identifier(table_name),
                         )
                     )
                 )
