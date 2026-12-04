@@ -68,6 +68,8 @@ export enum ResourceEntity {
   API_ENDPOINT = 'apiEndpoint',
   INGESTION_RUNNER = 'ingestionRunner',
   DRIVE_SERVICE = 'driveService',
+  LLM_SERVICE = 'llmService',
+  MCP_SERVICE = 'mcpService',
   DIRECTORY = 'directory',
   FILE = 'file',
   SPREADSHEET = 'spreadsheet',

@@ -200,6 +200,7 @@
               <nonFilteredFileExtension>woff2</nonFilteredFileExtension>
               <nonFilteredFileExtension>eot</nonFilteredFileExtension>
               <nonFilteredFileExtension>svg</nonFilteredFileExtension>
+              <nonFilteredFileExtension>wasm</nonFilteredFileExtension>
             </nonFilteredFileExtensions>
         </configuration>
         <executions>
@@ -234,6 +235,8 @@
                 <nonFilteredFileExtension>webm</nonFilteredFileExtension>
                 <nonFilteredFileExtension>js</nonFilteredFileExtension>
                 <nonFilteredFileExtension>css</nonFilteredFileExtension>
+                <!-- DuckDB's WebAssembly build, with which the browser reads CSV uploads -->
+                <nonFilteredFileExtension>wasm</nonFilteredFileExtension>
               </nonFilteredFileExtensions>
             </configuration>
           </execution>

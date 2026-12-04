@@ -1746,6 +1746,30 @@ describe('CSVUtils', () => {
       expect(result.timeProp).toEqual({ start: 1000, end: 2000 });
     });
 
+    it('should read a hyperlink as its URL, then optionally its display text', () => {
+      const type = {
+        customProperties: [
+          { name: 'docs', propertyType: { name: 'hyperlink-cp' } },
+        ],
+      } as Type;
+
+      expect(
+        convertCustomPropertyStringToEntityExtension(
+          'docs:https://example.com/docs',
+          type
+        ).docs
+      ).toEqual({ url: 'https://example.com/docs' });
+      expect(
+        convertCustomPropertyStringToEntityExtension(
+          'docs:https://example.com/docs|Runbook | on-call',
+          type
+        ).docs
+      ).toEqual({
+        url: 'https://example.com/docs',
+        displayText: 'Runbook | on-call',
+      });
+    });
+
     it('should handle multiple custom properties in one string', () => {
       const mockCustomProperties = [
         { name: 'prop1', propertyType: { name: 'string' } },
@@ -1842,6 +1866,69 @@ describe('CSVUtils', () => {
       } as Type);
 
       expect(result).toBe('timeProp:1000:2000');
+    });
+
+    it('should write a hyperlink as its URL, then its display text if it has one', () => {
+      const type = {
+        customProperties: [
+          { name: 'docs', propertyType: { name: 'hyperlink-cp' } },
+        ],
+      } as Type;
+
+      expect(
+        convertEntityExtensionToCustomPropertyString(
+          { docs: { url: 'https://example.com/docs' } },
+          type
+        )
+      ).toBe('docs:https://example.com/docs');
+      expect(
+        convertEntityExtensionToCustomPropertyString(
+          {
+            docs: {
+              url: 'https://example.com/docs',
+              displayText: 'Payments documentation',
+            },
+          },
+          type
+        )
+      ).toBe('docs:https://example.com/docs|Payments documentation');
+    });
+
+    it('should quote a hyperlink holding a separator, and read it back unchanged', () => {
+      const type = {
+        customProperties: [
+          { name: 'docs', propertyType: { name: 'hyperlink-cp' } },
+        ],
+      } as Type;
+      const docs = {
+        url: 'https://wiki.example.com/x;jsessionid=1',
+        displayText: 'Runbook; on-call',
+      };
+
+      const written = convertEntityExtensionToCustomPropertyString(
+        { docs },
+        type
+      );
+
+      expect(written).toBe(
+        '"docs:https://wiki.example.com/x;jsessionid=1|Runbook; on-call"'
+      );
+      expect(
+        convertCustomPropertyStringToEntityExtension(written ?? '', type).docs
+      ).toEqual(docs);
+    });
+
+    it('should write a typed hyperlink cell as it was typed', () => {
+      expect(
+        convertEntityExtensionToCustomPropertyString(
+          { docs: 'https://example.com/new|Docs' },
+          {
+            customProperties: [
+              { name: 'docs', propertyType: { name: 'hyperlink-cp' } },
+            ],
+          } as Type
+        )
+      ).toBe('docs:https://example.com/new|Docs');
     });
 
     it('should convert table type with commas in values', () => {
@@ -1987,6 +2074,12 @@ describe('CSVUtils', () => {
       ).toBe('CREATE');
     });
 
+    it('should classify a row the server skipped as unchanged as NO_CHANGE', () => {
+      expect(
+        getImportOperation({ status: 'success', details: 'Entity unchanged' })
+      ).toBe('NO_CHANGE');
+    });
+
     it('should default an unknown successful row to CREATE', () => {
       expect(getImportOperation({ status: 'success' })).toBe('CREATE');
     });
@@ -2008,14 +2101,20 @@ describe('CSVUtils', () => {
         { status: 'success', details: 'Entity created' },
         { status: 'success', details: 'Entity created' },
         { status: 'success', details: 'Entity updated' },
+        { status: 'success', details: 'Entity unchanged' },
         { status: 'failure', details: 'bad' },
       ]);
 
-      expect(summary).toEqual({ CREATE: 2, UPDATE: 1, NO_CHANGE: 0, SKIP: 1 });
+      expect(summary).toEqual({ CREATE: 2, UPDATE: 1, NO_CHANGE: 1, SKIP: 1 });
     });
 
-    it('should expose import operations without NO_CHANGE', () => {
-      expect(IMPORT_OPERATIONS).toEqual(['CREATE', 'UPDATE', 'SKIP']);
+    it('should expose every import operation, including NO_CHANGE', () => {
+      expect(IMPORT_OPERATIONS).toEqual([
+        'CREATE',
+        'UPDATE',
+        'NO_CHANGE',
+        'SKIP',
+      ]);
     });
   });
 

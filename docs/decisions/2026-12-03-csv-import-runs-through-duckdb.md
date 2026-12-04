@@ -1,0 +1,158 @@
+# CSV import runs through DuckDB, which maps the upload onto the importer's layout and skips unchanged rows
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-04 (the browser's DuckDB timeouts and the import page's job poll)
+- **Deciders:** Aydin Geeringh
+- **Guard:** `CsvImportPlannerTest`, `CsvDelimiterTest`, `CsvHeaderMatcherTest`, `EntityCsvTest#test_aRowThatThrowsFailsAloneAndTheImportContinues`, `CsvImportFlexibleFilesIT`, `TestCaseCsvDomainIsolationIT#test_importCsv_explicitDenyOnTestCaseRefusesRowAllowedOnTable`; UI `CsvUpload.utils.test.ts`, `BulkEntityImportPage.utils.test.ts` (the job poll); reviewer (the browser's DuckDB timeouts)
+- **Related:** ADR:2026-11-20-a-method-returns-once
+
+## Context
+
+A customer import of a database service export (79,000 rows, 8 MB, edited in Excel) took over an
+hour of wall time and failed three ways before it ran:
+
+- The file was saved semicolon-separated, so the header was one field and the import aborted.
+- Excel added a `Column1..N` row above the header and the headers were retitled ("Entity Type",
+  "FQN"), so the exact header check failed.
+- Columns the user did not edit (`column.dataType`) were left out, and one row's exception aborted
+  the whole job.
+
+Every row then ran the per-row pipeline three times (preview, validate, import), although about
+85% of the rows were unchanged. The upload was carried in the job row, which capped imports at
+20 MB / 100,000 rows; the UI advertised 10 MB.
+
+## Decision
+
+1. **The upload is read by an embedded DuckDB** (`org.duckdb:duckdb_jdbc`, in memory, capped by
+   `csvImportExport.duckdbMemoryLimit`/`duckdbThreads`, default 2 GB / 2 threads). The delimiter is
+   chosen by `CsvDelimiter` (DuckDB's sniffer reads a narrow `FQN;Description` file as one column);
+   quotes are doubled, ragged rows padded, every value text. A record of more than 4,096 values
+   (`DuckDbCsv.MAX_COLUMNS`) refuses the file before any SQL is built, counted as the bytes stream,
+   with quotes read as a strict parser reads them (one opens a quoted value only as its first
+   character), so a file of separators cannot exhaust the heap; the same pass sizes DuckDB's
+   columns; the browser stops reading such a file and sends it as read, for the server to refuse.
+2. **The importer's own export is the header template.** Headers are matched by name
+   (`CsvHeaderMatcher`: letters and digits only, a few aliases such as `FQN`, singular/plural), in
+   any order, below a junk first row. An optional prefixed header may come without its prefix
+   (`Description` for `column.description`); a required one must be named in full, so another
+   layout's file (a schema export's `name` on a table page) is still rejected. A column whose header
+   matches none of the layout's is not imported, nor is one under a blank header, and an import
+   job's message (and, before upload, the page) names it. A file is refused, before anything is
+   written, when its header is exactly another documented layout's (`CsvLayouts`) and not the
+   import's own, or another layout claims more of its columns than the import's does (a tie is the
+   import's, as partial files share few columns): a schema's recursive export on a schema imported
+   without recursion, a database service's export imported into a database, or a metric file on a
+   glossary, would otherwise write its rows as the wrong kind. A database and a schema share one
+   header, and import each other's files as before. So is a file without the column that identifies
+   its rows. The export is used, not the documentation type, because an importer validates the
+   layout its export writes (a table import is "recursive" in the UI but takes the table layout).
+   With no export, the upload is only re-delimited, never re-mapped. The export is read only for an
+   importer who passes the export endpoint's own check (`authorizeCsv` with `VIEW_ALL`; for users,
+   access to the emails it carries,
+   ADR:2026-10-30-a-users-csv-export-needs-access-to-the-emails-it-carries): an import fills absent
+   columns from it and echoes them in its result. Anyone else's upload is imported as written, as
+   before: exact headers, nothing filled, no row skipped. An asynchronous import records that check
+   when it is queued.
+3. **Rows join the export on the key their importer declares**
+   (`EntityRepository.getCsvKeyHeaders`): entityType + fullyQualifiedName for a hierarchy's
+   recursive CSV, parent + name for glossary terms, entityFQN + name for test cases, name where it
+   is unique. A qualifier may be left out of the file; the identifier may not. An importer that
+   declares no key, or whose layout lacks one of its headers, is not compared at all: its rows go
+   through the pipeline as written. Identical export rows are one entry (a user is listed once per
+   team). A row whose key the export holds more than once fails, naming the key column that would
+   choose between the entries ("add the parent column"): it is neither merged with a guessed entry
+   nor sent on with its absent columns empty. A column absent from the file keeps the stored value;
+   a present, empty cell still clears it. An export writes an entity's own owners, reviewers and
+   retention period, not those it inherits, which written back would become its own; and a user's
+   teams within the importing hierarchy, which an import keeps outside it. A hierarchy row whose
+   name is not the last part of its fullyQualifiedName fails: the import matches it on the one and
+   the importer finds it by the other. A row the export does not hold gets the absent columns empty,
+   so it may only create: when its importer finds an existing entity for it anyway (a glossary term
+   moved to another parent, a user outside the importing team, a name differing only in case, a
+   column of another schema's table, an asset the importer's export left out), the row fails and
+   names the columns the file lacks (`EntityCsv.rejectBlankedUpdate`), once the row is authorized
+   and naming what the row names, not the entity found. A row equal to the stored one is skipped and
+   reported as `Entity unchanged`; the pipeline sees only changed and new rows, and the merged
+   result keeps one row per uploaded row, in file order. A row type that writes only part of its
+   layout declares those headers (`EntityRepository.getCsvUpdatableHeadersByRowType`): a column row
+   of the database hierarchy, whose owner, tier and domain cells an Explore export fills with its
+   table's values, and a nested service-asset row are compared on the cells they write. Rows are
+   skipped only for an admin importer: a skipped row is never authorized, and for anyone else
+   "unchanged" against "refused" would tell them which guesses match the catalog. Only a skipped row
+   is reported unchanged; any other row reports what the pipeline did with it. An import in which no
+   more than one row changes records no bulk-import version. A row with more values than the file's
+   header has columns (a separator inside an unquoted value) fails, rather than importing with its
+   last value cut short, in every file the planner reads; a file imported as uploaded (DuckDB
+   unavailable) is still cut to its header by a hierarchy importer, as before. A file whose header
+   matches no layout goes to the pipeline with such values kept, for its header check to fail. Both
+   readers take the width from the file's widest record, not from the rows DuckDB samples.
+4. **A row that throws fails alone** (`EntityCsv.processRecord`); cancellation and a lost database
+   connection still stop the job, after the search documents and change events of what it wrote are
+   flushed. An importer that takes several rows in one call (the table import, which writes its
+   columns as one patch) checks each row before applying it and fails its own rows; what still
+   escapes such a call fails the import, since it cannot be pinned on a row. Every patch an import
+   writes (a table's columns, a service asset) records the change event a REST edit records, unless
+   it is held for approval; a service asset's dry run previews that patch. A batched update records
+   the owners, domains and tags it adds and removes, so search refreshes what children inherit even
+   when their own rows are skipped as unchanged. A team's edges to its child teams are kept: a team
+   file has no children column. When the rows applied to a table together leave it invalid, each of
+   them fails. In a database or schema file, an existing column whose `column.dataType` cell is
+   empty keeps its type; a table file requires that cell, so such a row fails alone, as does a row
+   that adds a column from a table file without that header. An ARRAY column's empty
+   `column.arrayDataType` keeps its stored element type, and an ARRAY column a file adds must name
+   one. An existing column keeps its position: a row's place in a partial file says nothing about
+   it. A column the file adds goes after its siblings.
+5. **Uploads and large import results live in `background_job_payload`**, gzip+base64 in 4 MB
+   slices keyed by a payload id written before its job, so no statement nears MySQL's
+   `max_allowed_packet` and any server can run the job. The size limit is
+   `csvImportExport.maxImportBytes`; the entity import has no row cap (the column search import
+   keeps its own 100,000-row cap). Only DuckDB's memory is capped, and it is native, outside the
+   heap. An import holds its file in the heap several times over (upload, export, filtered CSV,
+   parsed rows, results: about ten times, estimated from the code, not measured) and up to three
+   import jobs run at once, so unless set the limit is 1/32 of the heap, at most 1 GB: 32 MB at the
+   default 1 GB heap. An operator who raises it sizes the heap to match.
+6. **The browser does the same reading first** (`@duckdb/duckdb-wasm`, papaparse when WebAssembly is
+   unavailable): it decodes Windows-1252 when the bytes are not UTF-8, re-delimits, drops the junk
+   and blank rows, renames recognisable headers, and lists per-row problems before upload. It never
+   reorders or drops columns; the server owns the layout.
+7. **Every service type has a CSV.** Services without a hierarchy of their own (dashboard, pipeline,
+   messaging, ML model, storage, search, API, LLM, MCP) share one layout (`serviceAssets`): an asset
+   row, then its nested columns, fields, tasks or features, keyed by entityType and
+   fullyQualifiedName. These imports update existing assets only; ingestion owns their structure.
+
+## Consequences
+
+- An export edited in a few places and imported back by an admin costs the per-row pipeline only
+  for the edits; a non-admin's import still runs every row through it. Anyone may upload just the
+  key and the columns they changed.
+- Skipped rows can no longer repair what another row's write damages, so a write must not drop
+  what its row does not carry: a table row is written with its columns (and their tags) loaded.
+- Each import (and each preview) runs one export of its target; that is the price of the diff, and
+  it is much cheaper than running every row through the pipeline.
+- The server artifact grows by the DuckDB JDBC jar (~80 MB, all platforms); the UI ships the
+  DuckDB-wasm "eh" bundle (~33 MB), loaded only on the import page. If DuckDB cannot start on a
+  platform, the import falls back to the pipeline on the upload as received.
+- Revisit if the export of a target becomes slower than the import it saves, or if an importer's
+  export stops writing the layout it validates.
+
+## Amendment (v2, 2026-12-04): the browser's DuckDB timeouts and the import page's job poll
+
+Decision 6's fallback to papaparse also covers a DuckDB-wasm that starts but does not answer. A
+worker that dies leaves its promises pending rather than rejected, so without a limit an upload
+would wait forever. The browser therefore gives DuckDB-wasm **15 s to start**
+(`DUCKDB_START_TIMEOUT_MS`) and **60 s to read an upload** (`DUCKDB_READ_TIMEOUT_MS`, in
+`CsvUploadReader.ts`). Past either limit it reads the file with papaparse. A failed start is kept
+for the page's session, so later uploads fall back at once instead of waiting again.
+
+Both values are judgment calls, not measurements. 15 s allows for fetching and compiling the ~33 MB
+module on a slow connection, and 60 s for reading a large file. Either only bounds how long a stuck
+DuckDB delays an upload, because the file is read either way. A packaged server must serve the
+module as exactly `application/wasm` (`OpenMetadataAssetServlet`). Otherwise the streaming compile
+fails, and every upload waits out the 15 s and falls back.
+
+The import page also **polls its job every 10 s** (`IMPORT_JOB_POLL_INTERVAL_MS`, in
+`BulkEntityImportPage.utils.ts`) while the job runs, for a page whose websocket dropped (a server
+restart, a proxy timeout). A poll reports progress only while the socket is down, and a job's end is
+handled once, from whichever channel reports it first. The interval is 10 s because each status
+read carries the job's whole log, a line per batch. A dropped socket therefore delays seeing the end
+by at most 10 s.

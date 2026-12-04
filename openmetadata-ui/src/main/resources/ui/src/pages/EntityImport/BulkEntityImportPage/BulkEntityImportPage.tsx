@@ -64,6 +64,7 @@ import {
 import Banner from '../../../components/common/Banner/Banner';
 import { LazyDataGrid } from '../../../components/common/DataGrid/LazyDataGrid';
 import { CSV_JOBS_REFRESH_EVENT } from '../../../components/common/EntityImport/CsvJobsTray/CsvJobsTray.constants';
+import CsvUploadChecks from '../../../components/common/EntityImport/CsvUploadChecks/CsvUploadChecks';
 import CsvWorkflowHeader from '../../../components/common/EntityImport/CsvWorkflowHeader/CsvWorkflowHeader.component';
 import { ImportStatus } from '../../../components/common/EntityImport/ImportStatus/ImportStatus.component';
 import {
@@ -87,13 +88,16 @@ import { CSVImportResult } from '../../../generated/type/csvImportResult';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import { useFqn } from '../../../hooks/useFqn';
 import { useGridEditController } from '../../../hooks/useGridEditController';
+import { usePollingEffect } from '../../../hooks/usePollingEffect';
 import { CSVImportAsyncResponse } from '../../../interface/entity/csv.interface';
 import {
   cancelCsvAsyncJob,
   CsvAsyncJob,
   CsvDocumentation,
+  getCsvAsyncJob,
   getCsvAsyncJobs,
   getCsvDocumentation,
+  isPollableCsvAsyncJobId,
   resolveCsvImportResult,
 } from '../../../rest/csvAPI';
 import {
@@ -111,9 +115,13 @@ import {
   getCsvGridRowHeight,
   getCSVStringFromColumnsAndDataSource,
   getFailedImportRowIds,
-  normalizeCsvLineBreaks,
   restoreFormula,
 } from '../../../utils/CSV/CSVPureUtils';
+import {
+  getCsvUploadExpectations,
+  NormalizedCsvUpload,
+} from '../../../utils/CSV/CsvUpload.utils';
+import { readCsvUpload } from '../../../utils/CSV/CsvUploadReader';
 import csvUtilsClassBase from '../../../utils/CSV/CSVUtilsClassBase';
 import entityBulkEditConfigClassBase, {
   BulkEditListingScope,
@@ -148,21 +156,24 @@ import {
   CSVImportAsyncWebsocketResponse,
   CSVImportJobType,
 } from './BulkEntityImportPage.interface';
+import {
+  getPolledImportJobUpdate,
+  IMPORT_JOB_POLL_INTERVAL_MS,
+  isImportJobEndStatus,
+} from './BulkEntityImportPage.utils';
 
 interface SelectedCsvFile {
   content: string;
   name: string;
   rowCount: number;
   sizeLabel: string;
+  // What the browser fixed in the file and the rows it already knows will fail.
+  upload?: NormalizedCsvUpload;
 }
 
 type CsvProcessingStage = 'done' | 'active' | 'pending';
 
 const CSV_FILE_SIZE_UNITS = ['B', 'KB', 'MB', 'GB'];
-
-const getCsvRowCount = (content: string) =>
-  content.split(/\r\n|\n|\r/).filter((line, index) => index > 0 && line.trim())
-    .length;
 
 const getCsvFileSizeLabel = (bytes = 0) => {
   if (!bytes) {
@@ -283,6 +294,8 @@ const BulkEntityImportPage = () => {
   );
   const handleImportWebsocketResponseRef =
     useRef<(response: CSVImportAsyncWebsocketResponse) => void>();
+  // The websocket and the status poll can both report the end of a job; it is handled once.
+  const endedImportJobIdRef = useRef<string>();
   // This ref is used to track the bulk action processing for the Current/Active Page or Tab
   const isBulkActionProcessingRef = useRef<{
     isProcessing: boolean;
@@ -652,6 +665,11 @@ const BulkEntityImportPage = () => {
     [csvDocumentation]
   );
 
+  const csvUploadExpectations = useMemo(
+    () => getCsvUploadExpectations(csvDocumentation, fqn),
+    [csvDocumentation, fqn]
+  );
+
   const activePersistedJob = useMemo(
     () => csvJobs.find((job) => job.jobId === activeAsyncImportJob?.jobId),
     [csvJobs, activeAsyncImportJob?.jobId]
@@ -888,21 +906,26 @@ const BulkEntityImportPage = () => {
   );
 
   const handleLoadData = useCallback(
-    (e: ProgressEvent<FileReader>, file?: File) => {
-      const result = normalizeCsvLineBreaks(String(e.target?.result ?? ''));
+    async (e: ProgressEvent<FileReader>, file?: File) => {
+      const { content, rowCount, upload } = await readCsvUpload(
+        String(e.target?.result ?? ''),
+        file,
+        csvUploadExpectations
+      );
 
       setSelectedCsvFile({
-        content: result,
+        content,
         name: file?.name ?? t('label.csv'),
-        rowCount: getCsvRowCount(result),
+        rowCount,
         sizeLabel: getCsvFileSizeLabel(file?.size),
+        upload,
       });
       setValidationData(undefined);
       setValidateCSVData(undefined);
       setActiveImportLogLines([]);
       handleResetImportJob();
     },
-    [handleResetImportJob, t]
+    [csvUploadExpectations, handleResetImportJob, t]
   );
 
   const handleStartPreview = useCallback(async () => {
@@ -964,6 +987,22 @@ const BulkEntityImportPage = () => {
       handleActiveStepChange(VALIDATION_STEP.UPLOAD);
     }
   };
+
+  const isGridEdited =
+    dataSource.length !== initialDataSource.length ||
+    bulkEditChangeSummary.changedCellCount > 0;
+
+  // The preview already validated exactly these rows, so moving on without edits reuses its
+  // result instead of validating the whole file a second time.
+  const isImportEditStep =
+    activeStep === VALIDATION_STEP.EDIT_VALIDATE &&
+    !isBulkEdit &&
+    !isRichGridImport;
+  const hasReusablePreview =
+    Boolean(validationData?.importResultsCsv) &&
+    !isAbortedOrEmptyFailureImport(validationData);
+  const canReusePreviewResult =
+    isImportEditStep && !isGridEdited && hasReusablePreview;
 
   const handleValidate = async () => {
     setIsValidating(true);
@@ -1068,6 +1107,32 @@ const BulkEntityImportPage = () => {
     ]
   );
 
+  // Moves to the import step with the validation result as its grid.
+  const showValidationResults = useCallback(
+    (importResults: CSVImportResult) => {
+      setValidationData(importResults);
+      handleActiveStepChange(VALIDATION_STEP.UPDATE);
+      readString(importResults?.importResultsCsv ?? '', {
+        worker: true,
+        skipEmptyLines: true,
+        complete: (results) => {
+          // results.data is returning data with unknown type
+          setValidateCSVData(getVisibleCsvGridData(results.data as string[][]));
+        },
+      });
+      setIsValidating(false);
+    },
+    [getVisibleCsvGridData, handleActiveStepChange, readString]
+  );
+
+  const handleNext = () => {
+    if (canReusePreviewResult && validationData) {
+      showValidationResults(validationData);
+    } else {
+      void handleValidate();
+    }
+  };
+
   const handleImportWebsocketResponseWithActiveStep = useCallback(
     (importResults: CSVImportResult) => {
       const activeStep = activeStepRef.current;
@@ -1131,20 +1196,8 @@ const BulkEntityImportPage = () => {
           setIsValidating(false);
         }
       } else if (activeStep === VALIDATION_STEP.EDIT_VALIDATE) {
-        setValidationData(importResults);
-        handleActiveStepChange(VALIDATION_STEP.UPDATE);
-        readString(importResults?.importResultsCsv ?? '', {
-          worker: true,
-          skipEmptyLines: true,
-          complete: (results) => {
-            // results.data is returning data with unknown type
-            setValidateCSVData(
-              getVisibleCsvGridData(results.data as string[][])
-            );
-          },
-        });
+        showValidationResults(importResults);
         handleResetImportJob();
-        setIsValidating(false);
       }
     },
     [
@@ -1158,6 +1211,7 @@ const BulkEntityImportPage = () => {
       getVisibleCsvGridData,
       navigate,
       readString,
+      showValidationResults,
       t,
     ]
   );
@@ -1257,6 +1311,21 @@ const BulkEntityImportPage = () => {
     ]
   );
 
+  // Returns false for a second report of a job's end; a first one is recorded.
+  const claimImportJobUpdate = useCallback(
+    (response: CSVImportAsyncWebsocketResponse) => {
+      const isJobEnd = isImportJobEndStatus(response.status);
+      const isEndAlreadyHandled =
+        isJobEnd && endedImportJobIdRef.current === response.jobId;
+      if (isJobEnd) {
+        endedImportJobIdRef.current = response.jobId;
+      }
+
+      return !isEndAlreadyHandled;
+    },
+    []
+  );
+
   const handleImportWebsocketResponse = useCallback(
     (websocketResponse: CSVImportAsyncWebsocketResponse) => {
       if (!websocketResponse.jobId) {
@@ -1275,7 +1344,10 @@ const BulkEntityImportPage = () => {
         return;
       }
 
-      if (websocketResponse.jobId !== activeImportJob?.jobId) {
+      if (
+        websocketResponse.jobId !== activeImportJob?.jobId ||
+        !claimImportJobUpdate(websocketResponse)
+      ) {
         return;
       }
 
@@ -1313,10 +1385,35 @@ const BulkEntityImportPage = () => {
       handleCompletedWebsocketJob,
       fetchCsvJobs,
       appendActiveImportLogLine,
+      claimImportJobUpdate,
       t,
     ]
   );
   handleImportWebsocketResponseRef.current = handleImportWebsocketResponse;
+
+  const pollActiveImportJob = useCallback(async () => {
+    const jobId = activeAsyncImportJobRef.current?.jobId;
+    if (!jobId) {
+      return;
+    }
+
+    try {
+      const job = await getCsvAsyncJob(jobId);
+      const update = getPolledImportJobUpdate(job, Boolean(socket?.connected));
+      if (update) {
+        handleImportWebsocketResponse(update);
+      }
+    } catch {
+      // The next poll retries; the websocket may still deliver the result.
+    }
+  }, [socket, handleImportWebsocketResponse]);
+
+  usePollingEffect(pollActiveImportJob, {
+    enabled:
+      isPollableCsvAsyncJobId(activeAsyncImportJob?.jobId ?? '') &&
+      !isImportJobEndStatus(activeAsyncImportJob?.status),
+    intervalMs: IMPORT_JOB_POLL_INTERVAL_MS,
+  });
 
   useEffect(() => {
     fetchEntityData();
@@ -1634,10 +1731,7 @@ const BulkEntityImportPage = () => {
     if (!selectedCsvFile) {
       return (
         <UploadFile
-          acceptedFileDescription={t('message.accepts-file-up-to-size', {
-            fileType: '.csv',
-            size: '10 MB',
-          })}
+          acceptedFileDescription={t('message.accepts-csv-any-delimiter')}
           disabled={Boolean(
             activeAsyncImportJob?.jobId && isEmpty(activeAsyncImportJob.error)
           )}
@@ -1783,6 +1877,7 @@ const BulkEntityImportPage = () => {
         </div>
 
         {renderSelectedCsvFile()}
+        <CsvUploadChecks upload={selectedCsvFile?.upload} />
 
         <Alert title={t('label.tip')} variant="brand">
           {t('message.import-entity-csv-tip', { entity: entityDisplayName })}
@@ -2160,7 +2255,7 @@ const BulkEntityImportPage = () => {
           <Button
             color="primary"
             isDisabled={isValidating}
-            onPress={handleValidate}>
+            onPress={handleNext}>
             {getImportNextButtonLabel(activeStep, isRichGridImport, t)}
           </Button>
         </div>

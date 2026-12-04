@@ -58,6 +58,7 @@ import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.EventType;
@@ -99,6 +100,7 @@ public class EntityCsvTest {
   private static final String IMPORTING_BOT = "caip-bot";
   private static final List<CsvHeader> CSV_HEADERS;
   private static final String HEADER_STRING = "h1*,h2,h3" + LINE_SEPARATOR;
+  private static final String ORDERS_FQN = "service.db.schema.orders";
   // The stray character after the closing quote makes Commons CSV fail while iterating records.
   private static final String MALFORMED_QUOTED_CSV =
       HEADER_STRING + "\"value1\"x,value2,value3" + LINE_SEPARATOR;
@@ -1019,7 +1021,81 @@ public class EntityCsvTest {
     assertEquals(
         "service.db.schema.orders.address.location.street", street.getFullyQualifiedName());
     assertEquals(64, street.getDataLength());
-    assertEquals(0, street.getOrdinalPosition());
+    assertEquals(1, street.getOrdinalPosition());
+  }
+
+  @Test
+  void test_updateColumnsFromCsvRecursiveKeepsStoredPositionOfEditedColumn() throws Exception {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    Table table =
+        new Table()
+            .withFullyQualifiedName(ORDERS_FQN)
+            .withColumns(
+                new ArrayList<>(
+                    List.of(
+                        storedColumn("id", 1),
+                        storedColumn("status", 2),
+                        storedColumn("total", 3))));
+
+    // The planner passes on only edited rows, so the edited column is the file's first row
+    testCsv.updateColumns(
+        table,
+        columnRecord(
+            testCsv, "total", "Total", "Order total", ORDERS_FQN + ".total", "int", "INT", "", ""));
+
+    Column total = table.getColumns().get(2);
+    assertEquals("Order total", total.getDescription());
+    assertEquals(3, total.getOrdinalPosition());
+    assertEquals(
+        List.of(1, 2, 3), table.getColumns().stream().map(Column::getOrdinalPosition).toList());
+  }
+
+  @Test
+  void test_updateColumnsFromCsvRecursivePutsNewColumnAfterTableColumns() throws Exception {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    Table table =
+        new Table()
+            .withFullyQualifiedName(ORDERS_FQN)
+            .withColumns(new ArrayList<>(List.of(storedColumn("id", 1), storedColumn("total", 5))));
+
+    testCsv.updateColumns(
+        table,
+        columnRecord(
+            testCsv, "email", "", "", ORDERS_FQN + ".email", "varchar", "VARCHAR", "", "64"));
+
+    Column email = table.getColumns().get(2);
+    assertEquals("email", email.getName());
+    assertEquals(6, email.getOrdinalPosition());
+  }
+
+  @Test
+  void test_updateColumnsFromCsvRecursivePutsNewNestedColumnAfterParentChildren() throws Exception {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    Column address =
+        storedColumn("address", 2)
+            .withDataType(ColumnDataType.STRUCT)
+            .withChildren(
+                new ArrayList<>(
+                    List.of(
+                        storedColumn("address.street", 1).withName("street"),
+                        storedColumn("address.city", 2).withName("city"))));
+    Table table =
+        new Table()
+            .withFullyQualifiedName(ORDERS_FQN)
+            .withColumns(new ArrayList<>(List.of(storedColumn("id", 1), address)));
+
+    testCsv.updateColumns(
+        table,
+        columnRecord(
+            testCsv, "address.zip", "", "", ORDERS_FQN + ".address.zip", "int", "INT", "", ""));
+
+    Column zip = address.getChildren().get(2);
+    assertEquals("zip", zip.getName());
+    assertEquals(3, zip.getOrdinalPosition());
+    assertEquals(2, address.getOrdinalPosition());
   }
 
   @Test
@@ -1911,6 +1987,47 @@ public class EntityCsvTest {
   }
 
   @Test
+  void test_flushPendingTableUpdatesNamesAPatchFailureWithoutAMessage() {
+    TestCsv testCsv = new TestCsv();
+    testCsv.setDryRun(false);
+
+    Table original =
+        new Table().withId(UUID.randomUUID()).withFullyQualifiedName("service.db.schema.orders");
+    Table updated =
+        new Table().withId(original.getId()).withFullyQualifiedName("service.db.schema.orders");
+    CSVRecord record =
+        columnRecord(
+            testCsv,
+            "customer_id",
+            "",
+            "",
+            "service.db.schema.orders.customer_id",
+            "",
+            "INT",
+            "",
+            "");
+
+    TableRepository repository = mock(TableRepository.class);
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+      Mockito.doThrow(new IllegalStateException())
+          .when(repository)
+          .patch(
+              Mockito.isNull(), Mockito.eq(original.getId()), Mockito.eq("admin"), Mockito.any());
+      testCsv.queuePendingTableUpdate("service.db.schema.orders", original, updated, record);
+
+      testCsv.flushPendingTableUpdates(mock(CSVPrinter.class));
+
+      assertEquals(ApiStatus.PARTIAL_SUCCESS, testCsv.importResult.getStatus());
+      assertEquals(0, testCsv.importResult.getNumberOfRowsPassed());
+      assertEquals(1, testCsv.importResult.getNumberOfRowsFailed());
+      assertEquals("java.lang.IllegalStateException", testCsv.pendingCsvResults.get(record));
+      assertTrue(testCsv.pendingTableUpdates.isEmpty());
+    }
+  }
+
+  @Test
   void test_createColumnEntityUsesPendingTableFromCurrentBatch() {
     TestCsv testCsv = new TestCsv();
     testCsv.enableProcessing();
@@ -2245,7 +2362,7 @@ public class EntityCsvTest {
         .getEntityWithDependencyResolution(
             Entity.TABLE,
             tableFqn,
-            "owners,tags,domains,extension,tableConstraints,tablePartition",
+            "owners,tags,domains,extension,tableConstraints,tablePartition,columns",
             org.openmetadata.schema.type.Include.NON_DELETED);
 
     try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
@@ -2664,6 +2781,103 @@ public class EntityCsvTest {
     }
   }
 
+  // The hyperlink-cp definition from customProperties/complexTypes.json.
+  private static final String HYPERLINK_SCHEMA =
+      "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\",\"format\":\"uri\"},"
+          + "\"displayText\":{\"type\":\"string\"}},\"required\":[\"url\"],"
+          + "\"additionalProperties\":false}";
+
+  @Test
+  void test_hyperlinkCustomPropertyIsItsUrlThenOptionallyItsDisplayText() throws IOException {
+    TypeRegistry registry = mock(TypeRegistry.class);
+    Mockito.when(registry.getSchema(Entity.GLOSSARY_TERM, "docs"))
+        .thenReturn(JsonUtils.getJsonSchema(HYPERLINK_SCHEMA));
+
+    try (MockedStatic<TypeRegistry> typeRegistry = Mockito.mockStatic(TypeRegistry.class)) {
+      typeRegistry.when(TypeRegistry::instance).thenReturn(registry);
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyType(Entity.GLOSSARY_TERM, "docs"))
+          .thenReturn("hyperlink-cp");
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyConfig(Entity.GLOSSARY_TERM, "docs"))
+          .thenReturn(null);
+
+      Map<String, Map<String, String>> expectedByCell = new LinkedHashMap<>();
+      expectedByCell.put(
+          "docs:https://example.com/docs", Map.of("url", "https://example.com/docs"));
+      expectedByCell.put(
+          "docs:https://example.com/docs|Payments documentation",
+          Map.of("url", "https://example.com/docs", "displayText", "Payments documentation"));
+      // Only the first | ends the URL; the display text may hold more.
+      expectedByCell.put(
+          "docs:https://example.com/a?b=1|Runbook | on-call",
+          Map.of("url", "https://example.com/a?b=1", "displayText", "Runbook | on-call"));
+      expectedByCell.put("docs: https://example.com/x |", Map.of("url", "https://example.com/x"));
+
+      for (Map.Entry<String, Map<String, String>> entry : expectedByCell.entrySet()) {
+        TestCsv testCsv = glossaryTermCsv();
+        Map<String, Object> extension =
+            testCsv.parseExtension(singleRecord(testCsv, "", entry.getKey(), ""), 1);
+        assertTrue(testCsv.isProcessRecord(), "Should accept " + entry.getKey());
+        assertEquals(entry.getValue(), extension.get("docs"), entry.getKey());
+      }
+
+      // The export writes what the import reads back.
+      for (Map<String, String> original :
+          List.of(
+              Map.of("url", "https://example.com/docs"),
+              Map.of("url", "https://example.com/docs", "displayText", "Payments, EU; v2"))) {
+        List<String> exported = new ArrayList<>();
+        CsvUtil.addExtension(exported, Map.of("docs", original));
+        TestCsv roundTripCsv = glossaryTermCsv();
+        // Written as an export writes it, so the cell's own quotes are escaped.
+        String line = CSVFormat.DEFAULT.format("", exported.getFirst(), "");
+        CSVRecord exportedRecord =
+            roundTripCsv.parse(createCsv(CSV_HEADERS, new ArrayList<>(List.of(line))), true).get(1);
+        Map<String, Object> roundTripped = roundTripCsv.parseExtension(exportedRecord, 1);
+        assertTrue(roundTripCsv.isProcessRecord(), exported.getFirst());
+        assertEquals(original, roundTripped.get("docs"));
+      }
+
+      // The API's rule: an http or https URL, and a URL at all.
+      for (String invalid :
+          List.of("docs:javascript:alert(1)", "docs:ftp://example.com/f", "docs:|Docs")) {
+        TestCsv invalidCsv = glossaryTermCsv();
+        invalidCsv.parseExtension(singleRecord(invalidCsv, "", invalid, ""), 1);
+        assertFalse(invalidCsv.isProcessRecord(), "Should reject " + invalid);
+      }
+    }
+  }
+
+  private static TestCsv glossaryTermCsv() {
+    TestCsv testCsv = new TestCsv(Entity.GLOSSARY_TERM);
+    testCsv.enableProcessing();
+    return testCsv;
+  }
+
+  @Test
+  void test_aFailureWithoutAMessageFailsItsRowAndNotTheImport() throws Exception {
+    assertEquals(
+        "java.lang.NullPointerException", EntityCsv.failureMessage(new NullPointerException()));
+    assertEquals("refused", EntityCsv.failureMessage(new IllegalStateException("refused")));
+
+    TestCsv testCsv = new TestCsv();
+    CSVRecord passed = singleRecord(testCsv, "passed", "value", "details");
+    CSVRecord failed = singleRecord(testCsv, "failed", "value", "details");
+    testCsv.pendingCsvResults.put(passed, ENTITY_UPDATED);
+    testCsv.pendingCsvResults.put(failed, null);
+
+    StringWriter writer = new StringWriter();
+    try (CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+      testCsv.flushPendingCsvResults(printer);
+    }
+
+    String output = writer.toString();
+    assertTrue(output.contains(EntityCsv.IMPORT_SUCCESS), output);
+    assertTrue(output.contains(EntityCsv.IMPORT_FAILED), output);
+    assertTrue(output.contains("Failed without a message"), output);
+  }
+
   @Test
   void test_flushPendingCsvResultsWritesSuccessAndFailureRows() throws Exception {
     TestCsv testCsv = new TestCsv();
@@ -2909,12 +3123,77 @@ public class EntityCsvTest {
     }
   }
 
+  @Test
+  void test_aRowThatThrowsFailsAloneAndTheImportContinues() throws IOException {
+    String csv =
+        createCsv(
+            CSV_HEADERS,
+            new ArrayList<>(
+                List.of("value1,value2,value3", "boom,value5,value6", "value7,value8,value9")));
+    TestCsv testCsv =
+        new TestCsv() {
+          @Override
+          protected void createEntity(CSVPrinter resultsPrinter, List<CSVRecord> records)
+              throws IOException {
+            if ("boom".equals(records.get(recordIndex).get(0))) {
+              recordIndex++;
+              throw new IllegalArgumentException("Unparseable value in row boom");
+            }
+            super.createEntity(resultsPrinter, records);
+          }
+        };
+
+    CsvImportResult importResult = testCsv.importCsv(csv, true);
+
+    assertSummary(importResult, ApiStatus.PARTIAL_SUCCESS, 3, 2, 1);
+    assertTrue(
+        importResult.getImportResultsCsv().contains("Unparseable value in row boom"),
+        importResult.getImportResultsCsv());
+  }
+
+  @Test
+  void test_existingColumnWithEmptyDataTypeKeepsItsStoredType() throws Exception {
+    Column stored =
+        new Column()
+            .withName("customer_id")
+            .withFullyQualifiedName("service.db.schema.orders.customer_id")
+            .withDataType(ColumnDataType.INT);
+    Table table =
+        new Table()
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(new ArrayList<>(List.of(stored)));
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    testCsv.setDryRun(true);
+
+    testCsv.updateColumns(
+        table,
+        columnRecord(
+            testCsv,
+            "customer_id",
+            "Kunden-ID",
+            "Kundennummer",
+            "service.db.schema.orders.customer_id",
+            "",
+            "",
+            "",
+            ""));
+
+    assertTrue(testCsv.isProcessRecord());
+    assertEquals(ColumnDataType.INT, table.getColumns().getFirst().getDataType());
+    assertEquals("Kundennummer", table.getColumns().getFirst().getDescription());
+  }
+
   private static class TestCsv extends EntityCsv<EntityInterface<?>> {
     private final Map<String, EntityInterface<?>> entitiesByTypeAndName = new HashMap<>();
     private boolean refuseRows;
 
     protected TestCsv() {
       super(Entity.TABLE, CSV_HEADERS, "admin");
+    }
+
+    protected TestCsv(String entityType) {
+      super(entityType, CSV_HEADERS, "admin");
     }
 
     // These tests exercise parsing and batching; row authorization is covered by the import ITs.
@@ -3179,6 +3458,14 @@ public class EntityCsvTest {
     fields.set(16, arrayDataType);
     fields.set(17, dataLength);
     return testCsv.parse(recordToString(fields)).get(0);
+  }
+
+  private static Column storedColumn(String columnFqn, int ordinalPosition) {
+    return new Column()
+        .withName(columnFqn)
+        .withFullyQualifiedName(ORDERS_FQN + "." + columnFqn)
+        .withDataType(ColumnDataType.INT)
+        .withOrdinalPosition(ordinalPosition);
   }
 
   private static CSVRecord storedProcedureRecord(

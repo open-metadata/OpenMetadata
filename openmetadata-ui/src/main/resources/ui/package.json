@@ -102,6 +102,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
     "@dagrejs/dagre": "^1.1.2",
+    "@duckdb/duckdb-wasm": "1.32.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource/source-code-pro": "^5.3.1",

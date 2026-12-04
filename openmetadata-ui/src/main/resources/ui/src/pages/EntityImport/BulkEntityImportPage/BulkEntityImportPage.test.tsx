@@ -26,6 +26,7 @@ import { EntityType } from '../../../enums/entity.enum';
 import { Include } from '../../../generated/type/include';
 import { getCsvHeaderKey } from '../../../utils/CSV/CSV.utils';
 import BulkEntityImportPage from './BulkEntityImportPage';
+import { IMPORT_JOB_POLL_INTERVAL_MS } from './BulkEntityImportPage.utils';
 
 // Mock data
 const mockEntity = {
@@ -107,6 +108,26 @@ jest.mock('../../../hooks/useGridEditController', () => ({
   })),
 }));
 
+// DuckDB-wasm cannot start in jsdom, so by default the upload is read the way the real reader
+// falls back: the text as read, with its line breaks normalized.
+const mockReadCsvUpload = jest.fn();
+jest.mock('../../../utils/CSV/CsvUploadReader', () => ({
+  readCsvUpload: (...args: unknown[]) => mockReadCsvUpload(...args),
+}));
+const readAsUploaded = async (text: string) => {
+  const { normalizeCsvLineBreaks } = jest.requireActual(
+    '../../../utils/CSV/CSVPureUtils'
+  );
+  const content: string = normalizeCsvLineBreaks(text);
+
+  return {
+    content,
+    rowCount: content
+      .split(/\r\n|\n|\r/)
+      .filter((line, index) => index > 0 && line.trim()).length,
+  };
+};
+
 // Mock WebSocket context
 const mockSocket = {
   on: jest.fn(),
@@ -151,7 +172,9 @@ jest.mock('../../../utils/EntityBulkEdit/EntityBulkEditUtils');
 
 jest.mock('../../../rest/csvAPI', () => ({
   cancelCsvAsyncJob: jest.fn(),
+  getCsvAsyncJob: jest.fn(),
   getCsvAsyncJobs: jest.fn().mockResolvedValue([]),
+  isPollableCsvAsyncJobId: (jobId: string) => /^\d+$/.test(jobId),
   // Mirror the real helper: return the inline result when present, else "fetch".
   resolveCsvImportResult: jest.fn((_jobId, inlineResult) =>
     Promise.resolve(inlineResult)
@@ -309,6 +332,7 @@ describe('BulkEntityImportPage', () => {
   let mockGetMetrics: jest.Mock;
 
   beforeEach(() => {
+    mockReadCsvUpload.mockImplementation(readAsUploaded);
     // Get mocked functions from modules
     const EntityUtilClassBase =
       require('../../../utils/EntityUtilClassBase').default;
@@ -988,6 +1012,107 @@ describe('BulkEntityImportPage', () => {
       });
     });
 
+    describe('when the websocket misses the end of the job', () => {
+      const POLLED_JOB_ID = '42';
+      let setIntervalSpy: jest.SpyInstance;
+
+      const runStatusPoll = async () => {
+        const poll = setIntervalSpy.mock.calls
+          .filter(
+            ([, intervalMs]) => intervalMs === IMPORT_JOB_POLL_INTERVAL_MS
+          )
+          .at(-1)?.[0] as () => void;
+
+        await act(async () => {
+          poll();
+        });
+      };
+
+      const sendSocketMessage = async (message: object) => {
+        await act(async () => {
+          mockSocket.on.mock.calls.find(
+            (call) => call[0] === 'csvImportChannel'
+          )?.[1](JSON.stringify(message));
+        });
+      };
+
+      beforeEach(() => {
+        setIntervalSpy = jest.spyOn(global, 'setInterval');
+        mockValidateCsvString.mockResolvedValue({
+          jobId: POLLED_JOB_ID,
+          message: 'Import is in progress.',
+        });
+        const csvAPI = require('../../../rest/csvAPI');
+        (csvAPI.getCsvAsyncJob as jest.Mock).mockResolvedValueOnce({
+          jobId: POLLED_JOB_ID,
+          operation: 'IMPORT',
+          entityType: 'table',
+          createdBy: 'admin',
+          status: 'COMPLETED',
+          message: 'Import completed.',
+        });
+      });
+
+      afterEach(() => {
+        setIntervalSpy.mockRestore();
+      });
+
+      it('learns that the job ended from the status poll', async () => {
+        const csvAPI = require('../../../rest/csvAPI');
+        (csvAPI.resolveCsvImportResult as jest.Mock).mockResolvedValueOnce(
+          mockCSVImportResult
+        );
+        renderComponent();
+
+        await uploadCsv();
+        await startPreview();
+        await runStatusPoll();
+
+        await waitFor(() => {
+          expect(mockReadString).toHaveBeenCalled();
+        });
+
+        expect(csvAPI.getCsvAsyncJob).toHaveBeenCalledWith(POLLED_JOB_ID);
+        expect(csvAPI.resolveCsvImportResult).toHaveBeenCalledWith(
+          POLLED_JOB_ID,
+          undefined
+        );
+      });
+
+      it('handles the end once when the socket and the poll both report it', async () => {
+        const csvAPI = require('../../../rest/csvAPI');
+        // Hold the result fetch open so the poll lands while the first end is still in hand.
+        let releaseResult: (result: typeof mockCSVImportResult) => void =
+          jest.fn();
+        (csvAPI.resolveCsvImportResult as jest.Mock).mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              releaseResult = resolve;
+            })
+        );
+        renderComponent();
+
+        await uploadCsv();
+        await startPreview();
+        await sendSocketMessage({
+          jobId: POLLED_JOB_ID,
+          status: 'COMPLETED',
+          error: null,
+        });
+        await runStatusPoll();
+        await act(async () => {
+          releaseResult(mockCSVImportResult);
+        });
+
+        await waitFor(() => {
+          expect(mockReadString).toHaveBeenCalled();
+        });
+
+        expect(csvAPI.getCsvAsyncJob).toHaveBeenCalledWith(POLLED_JOB_ID);
+        expect(csvAPI.resolveCsvImportResult).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it('should handle websocket COMPLETED status with failure', async () => {
       renderComponent();
 
@@ -1317,6 +1442,50 @@ describe('BulkEntityImportPage', () => {
     });
   });
 
+  describe('Browser-side CSV checks', () => {
+    beforeEach(() => {
+      mockReadCsvUpload.mockImplementation(readAsUploaded);
+    });
+
+    it('sends the normalized file and lists what was fixed and which rows will be skipped', async () => {
+      mockReadCsvUpload.mockResolvedValueOnce({
+        content: 'name*,description\nrow1,desc1\n',
+        rowCount: 1,
+        upload: {
+          csv: 'name*,description\nrow1,desc1\n',
+          rowCount: 1,
+          notes: [{ kind: 'delimiter', delimiter: ';' }],
+          issues: [{ kind: 'required', row: 2, column: 'name*' }],
+          issueRowCount: 1,
+        },
+      });
+      renderComponent();
+
+      await uploadCsv();
+
+      expect(await screen.findByTestId('csv-upload-notes')).toHaveTextContent(
+        'message.csv-upload-converted-delimiter'
+      );
+      expect(screen.getByTestId('csv-upload-issues')).toHaveTextContent(
+        'message.csv-upload-issue-required'
+      );
+      expect(mockReadCsvUpload).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.anything(),
+        expect.objectContaining({ targetFqn: 'test.table' })
+      );
+    });
+
+    it('falls back to the file as read when the browser cannot parse it', async () => {
+      renderComponent();
+
+      await uploadCsv();
+
+      expect(screen.queryByTestId('csv-upload-notes')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('csv-upload-issues')).not.toBeInTheDocument();
+    });
+  });
+
   describe('Negative & Failure Scenarios', () => {
     it('should handle network error during entity fetch', async () => {
       const networkError = new Error('Network request failed');
@@ -1384,9 +1553,8 @@ describe('BulkEntityImportPage', () => {
       expect(screen.getByTestId('page-layout')).toBeInTheDocument();
     });
 
-    it('should handle API validation error', async () => {
-      const apiError = new Error('Validation API failed');
-      const mockValidateAPI = jest.fn().mockRejectedValue(apiError);
+    it('reuses the preview result when the grid was not edited', async () => {
+      const mockValidateAPI = jest.fn();
       mockGetImportValidateAPIEntityType.mockReturnValue(mockValidateAPI);
 
       renderComponent();
@@ -1431,15 +1599,95 @@ describe('BulkEntityImportPage', () => {
         expect(screen.getByTestId('data-grid')).toBeInTheDocument();
       });
 
-      // Click next/validate button
-      const nextButton = screen.getByText('label.next');
       await act(async () => {
-        fireEvent.click(nextButton);
+        fireEvent.click(screen.getByText('label.next'));
       });
 
-      await waitFor(() => {
-        expect(mockShowErrorToast).toHaveBeenCalledWith(apiError);
-      });
+      expect(mockValidateAPI).not.toHaveBeenCalled();
+      expect(await screen.findByText('label.update')).toBeInTheDocument();
+    });
+
+    it('validates again when the grid was edited, and surfaces an API error', async () => {
+      const apiError = new Error('Validation API failed');
+      const mockValidateAPI = jest.fn().mockRejectedValue(apiError);
+      mockGetImportValidateAPIEntityType.mockReturnValue(mockValidateAPI);
+      const {
+        useGridEditController,
+      } = require('../../../hooks/useGridEditController');
+      const defaultController = useGridEditController.getMockImplementation();
+      let setRows: ((rows: Record<string, string>[]) => void) | undefined;
+      let currentRows: Record<string, string>[] = [];
+      useGridEditController.mockImplementation(
+        ({
+          dataSource,
+          setDataSource,
+        }: {
+          dataSource: Record<string, string>[];
+          setDataSource: (rows: Record<string, string>[]) => void;
+        }) => {
+          setRows = setDataSource;
+          currentRows = dataSource;
+
+          return defaultController?.({});
+        }
+      );
+
+      try {
+        renderComponent();
+
+        // First upload CSV to move to edit step
+        await uploadCsv();
+        await startPreview();
+
+        // Simulate successful initial load
+        await act(async () => {
+          const socketCallback = mockSocket.on.mock.calls.find(
+            (call) => call[0] === 'csvImportChannel'
+          )?.[1];
+
+          if (socketCallback) {
+            socketCallback(
+              JSON.stringify({
+                jobId: 'test-job-id',
+                status: 'STARTED',
+                error: null,
+              })
+            );
+            socketCallback(JSON.stringify(mockWebSocketResponse));
+          }
+        });
+
+        // Trigger CSV read completion
+        await act(async () => {
+          const readStringCall = mockReadString.mock.calls[0];
+          if (readStringCall && readStringCall[1]?.complete) {
+            readStringCall[1].complete({
+              data: [
+                ['name', 'description'],
+                ['row1', 'desc1'],
+              ],
+            });
+          }
+        });
+
+        // Should show data grid
+        await waitFor(() => {
+          expect(screen.getByTestId('data-grid')).toBeInTheDocument();
+        });
+
+        await act(async () => {
+          setRows?.([...currentRows, { id: 'added', name: 'row2' }]);
+        });
+        await act(async () => {
+          fireEvent.click(screen.getByText('label.next'));
+        });
+
+        await waitFor(() => {
+          expect(mockShowErrorToast).toHaveBeenCalledWith(apiError);
+        });
+      } finally {
+        useGridEditController.mockImplementation(defaultController);
+      }
     });
   });
 

@@ -100,6 +100,7 @@ import org.openmetadata.service.cache.CacheProvider;
 import org.openmetadata.service.csv.BulkImportVersioning;
 import org.openmetadata.service.csv.CsvAsyncJob;
 import org.openmetadata.service.csv.CsvAsyncJobManager;
+import org.openmetadata.service.csv.CsvImportRunner;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -118,6 +119,7 @@ import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.PagePermissionsResolver;
 import org.openmetadata.service.security.PatchRequester;
@@ -2102,18 +2104,33 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     authorizeCsv(securityContext, name, MetadataOperation.EDIT_ALL);
     CsvAsyncJobManager csvJobManager = CsvAsyncJobManager.getInstance();
     CsvAsyncJob job =
-        csvJobManager.createJob(
-            CsvAsyncJob.Operation.IMPORT,
+        csvJobManager.createImportJob(
             entityType,
             name,
             securityContext.getUserPrincipal().getName(),
             dryRun,
             recursive,
             csv,
-            versioningEntityType);
+            versioningEntityType,
+            mayReadCsvExport(securityContext, name));
     String jobId = job.getJobId();
     CSVImportResponse responseEntity = new CSVImportResponse(jobId, "Import is in progress.");
     return Response.ok().entity(responseEntity).type(MediaType.APPLICATION_JSON).build();
+  }
+
+  /**
+   * Whether the importer passes the target's export check, so the import may read the export to
+   * fill the file's absent columns and find its unchanged rows: an import echoes those cells, and
+   * must not show what an export would refuse.
+   */
+  private boolean mayReadCsvExport(SecurityContext securityContext, String name) {
+    boolean allowed = true;
+    try {
+      authorizeCsv(securityContext, name, MetadataOperation.VIEW_ALL);
+    } catch (AuthorizationException e) {
+      allowed = false;
+    }
+    return allowed;
   }
 
   public String exportCsvInternal(SecurityContext securityContext, String name, boolean recursive)
@@ -2157,29 +2174,27 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       CsvImportProgressCallback progressCallback)
       throws IOException {
     authorizeCsv(securityContext, name, MetadataOperation.EDIT_ALL);
-    CsvImportResult result =
-        nullOrEmpty(versioningEntityType)
-            ? repository.importFromCsv(
-                name,
-                csv,
-                dryRun,
-                securityContext.getUserPrincipal().getName(),
-                recursive,
-                progressCallback)
-            : repository.importFromCsv(
-                name,
-                csv,
-                dryRun,
-                securityContext.getUserPrincipal().getName(),
-                recursive,
-                versioningEntityType,
-                progressCallback);
+    CsvAsyncJobManager.validateImportPayload(csv);
+    CsvImportRunner.Outcome outcome =
+        new CsvImportRunner(
+                repository,
+                new CsvImportRunner.Request(
+                    name,
+                    securityContext.getUserPrincipal().getName(),
+                    dryRun,
+                    recursive,
+                    versioningEntityType,
+                    CsvAsyncJobManager.maySkipUnchangedRows(
+                        DefaultAuthorizer.getSubjectContext(securityContext).isAdmin()),
+                    mayReadCsvExport(securityContext, name)))
+            .run(CsvImportRunner.Upload.of(csv), progressCallback);
+    CsvImportResult result = outcome.result();
 
     // Create version history for bulk import (same logic as async import)
     String effectiveVersioningEntityType =
         nullOrEmpty(versioningEntityType) ? entityType : versioningEntityType;
     if (result.getStatus() != ApiStatus.ABORTED
-        && result.getNumberOfRowsProcessed() > 1
+        && result.getNumberOfRowsProcessed() - outcome.skippedRows() > 1
         && !dryRun) {
       EntityRepository<EntityInterface<?>> versioningRepo =
           (EntityRepository<EntityInterface<?>>)

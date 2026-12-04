@@ -32,6 +32,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -205,6 +206,16 @@ public class DatabaseRepository extends EntityRepository<Database> {
           .getSearchClient()
           .reindexAcrossIndices("database.fullyQualifiedName", original.getEntityReference());
     }
+  }
+
+  @Override
+  public Map<String, Set<String>> getCsvUpdatableHeadersByRowType() {
+    return EntityCsv.COLUMN_ROW_UPDATABLE_HEADERS;
+  }
+
+  @Override
+  public List<String> getCsvKeyHeaders(boolean recursive) {
+    return recursive ? CSV_HIERARCHY_KEYS : CSV_NAME_KEY;
   }
 
   @Override
@@ -762,7 +773,9 @@ public class DatabaseRepository extends EntityRepository<Database> {
           csvRecord.size() > 13 ? StringEscapeUtils.unescapeCsv(csvRecord.get(13)) : null;
       rowEntityType = entityType;
 
-      if (DATABASE_SCHEMA.equals(entityType)) {
+      if (rejectNameOutsideFqn(printer, csvRecord, entityType, entityFQN)) {
+        LOG.debug("CSV row {} names two entities", csvRecord.getRecordNumber());
+      } else if (DATABASE_SCHEMA.equals(entityType)) {
         createSchemaEntity(printer, csvRecord, entityFQN);
       } else if (TABLE.equals(entityType)) {
         createTableEntity(printer, csvRecord, entityFQN);

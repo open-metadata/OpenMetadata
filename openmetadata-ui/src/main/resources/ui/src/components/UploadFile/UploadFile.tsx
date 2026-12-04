@@ -18,6 +18,15 @@ import { showErrorToast } from '../../utils/ToastUtils';
 import Loader from '../common/Loader/Loader';
 import { UploadFileProps } from './UploadFile.interface';
 
+// CSV imports are read in any delimiter and bounded by server configuration, not a fixed size.
+const getDefaultHint = (
+  fileType: string,
+  t: (key: string, options?: Record<string, unknown>) => string
+) =>
+  fileType === '.csv'
+    ? t('message.accepts-csv-any-delimiter')
+    : t('message.accepts-file-up-to-size', { fileType, size: '10 MB' });
+
 const UploadFile: FC<UploadFileProps> = ({
   acceptedFileDescription,
   disabled,
@@ -76,10 +85,7 @@ const UploadFile: FC<UploadFileProps> = ({
       allowsMultiple={false}
       clickToUploadLabel={t('label.click-to-browse')}
       data-testid="upload-file-widget"
-      hint={
-        acceptedFileDescription ??
-        t('message.accepts-file-up-to-size', { fileType, size: '10 MB' })
-      }
+      hint={acceptedFileDescription ?? getDefaultHint(fileType, t)}
       input-data-testid="upload-file-input"
       isDisabled={disabled}
       orDragAndDropLabel={t('label.or-drag-and-drop')}

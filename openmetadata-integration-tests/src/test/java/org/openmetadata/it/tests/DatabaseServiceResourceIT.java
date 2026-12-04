@@ -232,11 +232,13 @@ public class DatabaseServiceResourceIT
           .create(new CreateDatabase().withName(name).withService(service.getFullyQualifiedName()));
     }
 
+    // An unchanged re-import writes nothing and records no version, so both databases are
+    // described to make this a bulk import the audit log records.
+    String describedDatabases =
+        exportCsvRecursive(service.getFullyQualifiedName())
+            .replaceAll("(?m)^(first|second),,", "$1,,Audited database");
     CsvImportResult result =
-        importCsvRecursive(
-            service.getFullyQualifiedName(),
-            exportCsvRecursive(service.getFullyQualifiedName()),
-            false);
+        importCsvRecursive(service.getFullyQualifiedName(), describedDatabases, false);
     assertEquals(ApiStatus.SUCCESS, result.getStatus());
     assertTrue(result.getNumberOfRowsPassed() >= 2);
 

@@ -13,9 +13,21 @@
 
 package org.openmetadata.csv;
 
+import java.util.List;
+
 @FunctionalInterface
 public interface CsvImportProgressCallback {
   void onProgress(int rowsProcessed, int totalRows, int batchNumber, String message);
 
   default void checkpoint() {}
+
+  /**
+   * The columns the import planner left blank on this record of the CSV the importer reads (its
+   * header is record 1): the file lacks them, and the current export holds no row with this row's
+   * key to fill them from. Empty for every other record. Such a row may create an entity; an
+   * existing entity it names would lose those columns, so the importer fails the row instead.
+   */
+  default List<String> blankedColumns(long recordNumber) {
+    return List.of();
+  }
 }

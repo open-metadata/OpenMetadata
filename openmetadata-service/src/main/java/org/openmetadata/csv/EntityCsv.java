@@ -18,6 +18,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.csv.CsvUtil.ENTITY_TYPE_SEPARATOR;
 import static org.openmetadata.csv.CsvUtil.FIELD_SEPARATOR;
+import static org.openmetadata.csv.CsvUtil.INTERNAL_ARRAY_SEPARATOR;
 import static org.openmetadata.csv.CsvUtil.fieldToColumns;
 import static org.openmetadata.csv.CsvUtil.fieldToEntities;
 import static org.openmetadata.csv.CsvUtil.fieldToExtensionStrings;
@@ -75,6 +76,7 @@ import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.Pair;
+import org.jdbi.v3.core.ConnectionException;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.EntityInterface;
@@ -107,6 +109,7 @@ import org.openmetadata.schema.type.customProperties.TableConfig;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.TypeRegistry;
+import org.openmetadata.service.csv.CsvJobCancelledException;
 import org.openmetadata.service.events.ChangeEvents;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
@@ -115,6 +118,7 @@ import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.approval.StagedChange;
 import org.openmetadata.service.jdbi3.DatabaseSchemaRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.ServiceAssetsCsv;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.rules.RuleEngine;
 import org.openmetadata.service.security.AuthRequest;
@@ -132,6 +136,7 @@ import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.AsyncService.DatabaseOperation;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.RestUtil.PatchResponse;
 import org.openmetadata.service.util.RestUtil.PutResponse;
 import org.openmetadata.service.util.ValidatorUtil;
 
@@ -150,6 +155,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   public static final String IMPORT_SKIPPED = "skipped";
   public static final String ENTITY_CREATED = "Entity created";
   public static final String ENTITY_UPDATED = "Entity updated";
+  public static final String ENTITY_UNCHANGED = "Entity unchanged";
   public static final String ENTITY_PENDING_APPROVAL = "Pending approval";
   private static final String NAME_PATTERN_VALIDATION_PREFIX = "name must match ";
   private static final String EMAIL_FORMAT_VALIDATION = "email must be a well-formed email address";
@@ -169,8 +175,10 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   private final String entityType;
   private final List<CsvHeader> csvHeaders;
   private final List<String> expectedHeaders;
+  private final CsvBatchBoundary batchBoundary;
   protected final CsvImportResult importResult = new CsvImportResult();
   protected boolean processRecord; // When set to false record processing is discontinued
+  private CsvImportProgressCallback importCallback;
   protected final Map<String, T> dryRunCreatedEntities = new HashMap<>();
   protected final String importedBy;
   // Whether a hook workflow gates each entity type, resolved once per import rather than per row.
@@ -232,6 +240,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     this.entityType = entityType;
     this.csvHeaders = csvHeaders;
     this.expectedHeaders = CsvUtil.getHeaders(csvHeaders);
+    this.batchBoundary = new CsvBatchBoundary(csvHeaders, DEFAULT_BATCH_SIZE);
     this.importedBy = importedBy;
   }
 
@@ -244,6 +253,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   public final CsvImportResult importCsv(
       String csv, boolean dryRun, CsvImportProgressCallback callback) throws IOException {
     importResult.withDryRun(dryRun);
+    importCallback = callback;
     StringWriter writer = new StringWriter();
     CSVPrinter resultsPrinter = getResultsCsv(csvHeaders, writer);
     if (resultsPrinter == null) {
@@ -261,55 +271,86 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       return importResult;
     }
 
-    int totalRows = records.size() - 1; // Exclude header row
-    int batchNumber = 0;
-    int rowsInBatch = 0;
-
-    // Validate and load each record with batch progress tracking
-    while (recordIndex < records.size()) {
-      if (callback != null) {
-        callback.checkpoint();
-      }
-      processRecord(resultsPrinter, records);
-      rowsInBatch++;
-
-      // Send progress notification after each batch
-      if (rowsInBatch >= DEFAULT_BATCH_SIZE || recordIndex >= records.size()) {
-        if (callback != null) {
-          callback.checkpoint();
-        }
-        // Flush pending entity operations using batch DB operations
-        flushPendingEntityOperations();
-        // Flush any pending batched updates (e.g., column updates for tables)
-        flushPendingTableUpdates(resultsPrinter);
-        // Write final CSV results after table batch operations complete
-        flushPendingCsvResults(resultsPrinter);
-        // Flush pending search index updates using bulk API
-        flushPendingSearchIndexUpdates();
-        // Flush pending change events using batch insert
-        flushPendingChangeEvents();
-
-        batchNumber++;
-        int rowsProcessed = recordIndex - 1; // Exclude header row from count
-        if (callback != null) {
-          String message =
-              String.format(
-                  "Processed %d of %d rows (batch %d)", rowsProcessed, totalRows, batchNumber);
-          callback.onProgress(rowsProcessed, totalRows, batchNumber, message);
-        }
-        rowsInBatch = 0;
-      }
-    }
-
-    // Flush any remaining pending updates
-    flushPendingEntityOperations();
-    flushPendingTableUpdates(resultsPrinter);
-    flushPendingSearchIndexUpdates();
+    importRecords(resultsPrinter, records, callback);
 
     // Finally, create the entities parsed from the record
     setFinalStatus();
     importResult.withImportResultsCsv(writer.toString());
     return importResult;
+  }
+
+  /**
+   * Imports the rows after the header in batches of about {@link #DEFAULT_BATCH_SIZE}, writing each
+   * batch before reading the next. A batch runs on to the end of the table it is in, so a table
+   * whose rows are grouped is written once ({@link CsvBatchBoundary}).
+   */
+  private void importRecords(
+      CSVPrinter resultsPrinter, List<CSVRecord> records, CsvImportProgressCallback callback)
+      throws IOException {
+    int batchNumber = 0;
+    int rowsInBatch = 0;
+    try {
+      // The last row always ends a batch (CsvBatchBoundary), so every write is flushed in here.
+      while (recordIndex < records.size()) {
+        checkpoint(callback);
+        processRecord(resultsPrinter, records);
+        rowsInBatch++;
+        if (batchBoundary.endsBatch(records, recordIndex, rowsInBatch)) {
+          checkpoint(callback);
+          flushBatch(resultsPrinter);
+          batchNumber++;
+          reportProgress(callback, records.size() - 1, batchNumber);
+          rowsInBatch = 0;
+        }
+      }
+    } catch (RuntimeException | IOException e) {
+      flushWrittenOnStop(e);
+      throw e;
+    }
+  }
+
+  /**
+   * An import stopped mid-batch (cancelled, or the database lost) has already written the entities
+   * an early dependency flush wrote. Their search documents and change events are queued, and the
+   * queues hold only written entities, so they still go out.
+   */
+  private void flushWrittenOnStop(Exception stop) {
+    try {
+      flushPendingSearchIndexUpdates();
+    } catch (RuntimeException e) {
+      stop.addSuppressed(e);
+    }
+    try {
+      flushPendingChangeEvents();
+    } catch (RuntimeException e) {
+      stop.addSuppressed(e);
+    }
+  }
+
+  private void flushBatch(CSVPrinter resultsPrinter) throws IOException {
+    flushPendingEntityOperations();
+    // Column rows are written as one PATCH per table, after the entities they may belong to
+    flushPendingTableUpdates(resultsPrinter);
+    // A row's result is final only once its table's PATCH is written
+    flushPendingCsvResults(resultsPrinter);
+    flushPendingSearchIndexUpdates();
+    flushPendingChangeEvents();
+  }
+
+  private static void checkpoint(CsvImportProgressCallback callback) {
+    if (callback != null) {
+      callback.checkpoint();
+    }
+  }
+
+  private void reportProgress(CsvImportProgressCallback callback, int totalRows, int batchNumber) {
+    if (callback != null) {
+      int rowsProcessed = recordIndex - 1; // Exclude header row from count
+      String message =
+          String.format(
+              "Processed %d of %d rows (batch %d)", rowsProcessed, totalRows, batchNumber);
+      callback.onProgress(rowsProcessed, totalRows, batchNumber, message);
+    }
   }
 
   /** Implement this method to a CSV record and turn it into an entity */
@@ -357,8 +398,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   }
 
   public static CsvDocumentation getCsvDocumentation(String entityType, boolean recursive) {
-    String effectiveEntityType =
-        recursive ? "entity" : CSV_DOCUMENTATION_TYPES.getOrDefault(entityType, entityType);
+    String effectiveEntityType = documentationType(entityType, recursive);
     LOG.info("Initializing CSV documentation for entity {}", effectiveEntityType);
 
     String path =
@@ -382,6 +422,19 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
               effectiveEntityType, path),
           e);
     }
+  }
+
+  // The services that list their assets share one layout, recursive or not.
+  private static String documentationType(String entityType, boolean recursive) {
+    String documentationType;
+    if (ServiceAssetsCsv.hasAssetCsv(entityType)) {
+      documentationType = ServiceAssetsCsv.DOCUMENTATION_TYPE;
+    } else if (recursive) {
+      documentationType = "entity";
+    } else {
+      documentationType = CSV_DOCUMENTATION_TYPES.getOrDefault(entityType, entityType);
+    }
+    return documentationType;
   }
 
   /** Implement this method to export an entity into a list of fields to create a CSV record */
@@ -772,6 +825,8 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
                 printer, csvRecord, fieldNumber, fieldName, customPropertyType, fieldValue);
         case "table-cp" -> fieldValue =
             parseTableType(printer, csvRecord, fieldNumber, fieldName, fieldValue, propertyConfig);
+        case "hyperlink-cp" -> fieldValue =
+            parseHyperlink(csvRecord, fieldNumber, fieldName, fieldValue.toString());
 
         default -> {}
       }
@@ -889,6 +944,37 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       return null;
     }
     return timestampMap;
+  }
+
+  /**
+   * A hyperlink is its URL, then optionally {@code |} and its display text
+   * (ADR:2026-12-04-a-csv-writes-a-hyperlink-as-its-url-then-its-display-text). A URL cannot hold
+   * a raw {@code |}, so the first one ends it, and the display text may contain more. The URL must
+   * use http or https, as the API requires.
+   */
+  private Map<String, String> parseHyperlink(
+      CSVRecord csvRecord, int fieldNumber, String fieldName, String fieldValue) {
+    int separator = fieldValue.indexOf(INTERNAL_ARRAY_SEPARATOR);
+    String url = (separator < 0 ? fieldValue : fieldValue.substring(0, separator)).trim();
+    String displayText = separator < 0 ? "" : fieldValue.substring(separator + 1);
+    Map<String, String> hyperlink = null;
+    try {
+      if (url.isEmpty()) {
+        throw new IllegalArgumentException("a hyperlink needs a URL");
+      }
+      EntityRepository.validateHyperlinkUrl(JsonUtils.valueToTree(Map.of("url", url)), fieldName);
+      hyperlink = new LinkedHashMap<>();
+      hyperlink.put("url", url);
+      if (!displayText.isBlank()) {
+        hyperlink.put("displayText", displayText);
+      }
+    } catch (IllegalArgumentException e) {
+      deferredFailure(
+          csvRecord,
+          invalidCustomPropertyValue(
+              fieldNumber, fieldName, "hyperlink-cp", fieldValue + " (" + e.getMessage() + ")"));
+    }
+    return hyperlink;
   }
 
   private Object parseNumberField(
@@ -1182,10 +1268,29 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     return false;
   }
 
+  /**
+   * Processes one row. A row that throws fails on its own and the import goes on: one bad value in
+   * a large file must not abort every other row. Cancellation and a lost database connection still
+   * stop the import.
+   */
   private void processRecord(CSVPrinter resultsPrinter, List<CSVRecord> csvRecords)
       throws IOException {
     processRecord = true;
-    createEntity(resultsPrinter, csvRecords); // Convert record into entity for
+    int rowIndex = recordIndex;
+    try {
+      createEntity(resultsPrinter, csvRecords);
+    } catch (CsvJobCancelledException | ConnectionException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      // An importer that takes several rows in one call (TableCsv) fails its own rows; what still
+      // escapes such a call cannot be pinned on one row, so it fails the import as before.
+      if (recordIndex > rowIndex + 1) {
+        throw e;
+      }
+      LOG.debug("CSV row {} failed", rowIndex, e);
+      recordIndex = Math.max(recordIndex, rowIndex + 1);
+      deferredFailure(csvRecords.get(rowIndex), failed(failureMessage(e), CsvErrorType.UNKNOWN));
+    }
   }
 
   public final CSVRecord getNextRecord(
@@ -1242,6 +1347,9 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       authorizeRow(original, entity);
       boolean isUpdate = original != null;
       authorizeRow(entityType, original, entity);
+      if (rejectBlankedUpdate(resultsPrinter, csvRecord, original, entity)) {
+        return;
+      }
 
       // Validate entity against platform rules (for BOTH dry run and actual import)
       if (isUpdate) {
@@ -1292,7 +1400,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         dryRunCreatedEntities.put(entity.getFullyQualifiedName(), entity);
       }
     } catch (Exception ex) {
-      failRow(csvRecord, ex.getMessage());
+      failRow(csvRecord, failureMessage(ex));
       return;
     }
 
@@ -1343,6 +1451,9 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       authorizeRow(original, (T) entity);
       boolean isUpdate = original != null;
       authorizeRow(type, original, entity);
+      if (rejectBlankedUpdate(resultsPrinter, csvRecord, original, entity)) {
+        return;
+      }
 
       // Validate entity against platform rules (for BOTH dry run and actual import)
       if (isUpdate) {
@@ -1390,7 +1501,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         dryRunCreatedEntities.put(entity.getFullyQualifiedName(), (T) entity);
       }
     } catch (Exception ex) {
-      failRow(csvRecord, ex.getMessage());
+      failRow(csvRecord, failureMessage(ex));
       return;
     }
 
@@ -1464,6 +1575,20 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       changeEvent.setEntity(JsonUtils.pojoToMaskedJson(eventEntity));
       pendingChangeEvents.add(JsonUtils.pojoToJson(changeEvent));
       pendingSearchIndexUpdates.add(response.getEntity());
+    }
+  }
+
+  /**
+   * Queues the change event of a write the importer made with {@code patch}. The REST layer records
+   * one from its response, which an import does not have, so without this a CSV edit reaches no
+   * audit log, alert or activity feed. A write held for approval records nothing until it applies.
+   */
+  protected void recordPatchEvent(PatchResponse<? extends EntityInterface<?>> response) {
+    EventType changeType = response.changeType();
+    if (response.pendingChangeRequestId() == null
+        && changeType != null
+        && changeType != EventType.ENTITY_NO_CHANGE) {
+      createChangeEventForBatchedEntity(response.entity(), changeType);
     }
   }
 
@@ -1763,10 +1888,16 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     return "%s: change request %s".formatted(ENTITY_PENDING_APPROVAL, changeRequestId);
   }
 
+  /** A row failure's message; some exceptions (a bare NullPointerException) carry none. */
+  protected static String failureMessage(Throwable e) {
+    return e.getMessage() == null ? e.toString() : e.getMessage();
+  }
+
   protected void flushPendingCsvResults(CSVPrinter printer) throws IOException {
     for (Map.Entry<CSVRecord, String> entry : pendingCsvResults.entrySet()) {
       CSVRecord csvRecord = entry.getKey();
-      String result = entry.getValue();
+      // A failure recorded without a message still fails its row alone, never the import.
+      String result = Objects.requireNonNullElse(entry.getValue(), "Failed without a message");
 
       if (ENTITY_CREATED.equals(result)
           || ENTITY_UPDATED.equals(result)
@@ -1884,7 +2015,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
           } catch (Exception ex) {
             LOG.error("Failed to persist entity {}", op.entity.getFullyQualifiedName(), ex);
             // Update the CSV result to reflect the failure
-            pendingCsvResults.put(op.csvRecord, ex.getMessage());
+            pendingCsvResults.put(op.csvRecord, failureMessage(ex));
             // Count failures
             importResult.withNumberOfRowsFailed(importResult.getNumberOfRowsFailed() + 1);
           }
@@ -1978,7 +2109,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         responseStatus = response.getStatus();
         createChangeEventForUserAndUpdateInES(response, importedBy);
       } catch (Exception ex) {
-        pendingCsvResults.put(csvRecord, ex.getMessage());
+        pendingCsvResults.put(csvRecord, failureMessage(ex));
         importResult.withNumberOfRowsProcessed((int) csvRecord.getRecordNumber() - 1);
         importResult.withNumberOfRowsFailed(importResult.getNumberOfRowsFailed() + 1);
         importResult.setStatus(ApiStatus.FAILURE);
@@ -2157,11 +2288,13 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       // Fetch tableConstraints/tablePartition too: the recursive CSV has no column for them, so
       // they must be carried through the createOrUpdate below or they would be dropped.
       try {
+        // The row is written back whole: without its columns' tags loaded, the write would remove
+        // them, and the column rows that used to put them back may be skipped as unchanged.
         table =
             getEntityWithDependencyResolution(
                 TABLE,
                 tableFqn,
-                "owners,tags,domains,extension,tableConstraints,tablePartition",
+                "owners,tags,domains,extension,tableConstraints,tablePartition,columns",
                 Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         // Table not found, create a new one
@@ -2464,58 +2597,80 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     }
   }
 
-  /** Flush all pending table updates - applies batched column changes with a single patch per table */
+  /**
+   * Writes the column rows queued since the last batch as one PATCH per table; a dry run checks and
+   * previews each PATCH instead.
+   */
   protected void flushPendingTableUpdates(CSVPrinter printer) {
-    if (pendingTableUpdates.isEmpty()) {
-      return;
-    }
-
-    TableRepository tableRepo = (TableRepository) Entity.getEntityRepository(TABLE);
-
-    for (Map.Entry<String, TableUpdateContext> entry : pendingTableUpdates.entrySet()) {
-      TableUpdateContext context = entry.getValue();
-      String tableFQN = entry.getKey();
-
-      if (context.csvRecords.isEmpty()) {
-        continue;
-      }
-
+    if (!pendingTableUpdates.isEmpty()) {
+      TableRepository tableRepo = (TableRepository) Entity.getEntityRepository(TABLE);
       if (Boolean.FALSE.equals(importResult.getDryRun())) {
-        try {
-          JsonPatch jsonPatch = JsonUtils.getJsonPatch(context.originalTable, context.updatedTable);
-          authorizeColumnPatch(context, () -> jsonPatch);
-          UUID pendingChangeRequestId =
-              tableRepo
-                  .patch(null, context.updatedTable.getId(), importedBy, jsonPatch)
-                  .pendingChangeRequestId();
-          if (pendingChangeRequestId != null) {
-            markPendingApproval(context.csvRecords, pendingApprovalDetail(pendingChangeRequestId));
-          }
-          LOG.info(
-              "Batch patched table {} with {} column updates", tableFQN, context.csvRecords.size());
-        } catch (Exception ex) {
-          LOG.error("Failed to batch patch table {}: {}", tableFQN, ex.getMessage());
-          failTableRows(context, ex.getMessage());
-        }
+        writeTableUpdates(tableRepo);
       } else {
-        try {
-          authorizeColumnPatch(
-              context, () -> JsonUtils.getJsonPatch(context.originalTable, context.updatedTable));
-        } catch (Exception ex) {
-          failTableRows(context, ex.getMessage());
-          continue;
-        }
-        // Dry run mode: track the updated table
-        tableRepo.setFullyQualifiedName(context.updatedTable);
-        dryRunCreatedEntities.put(
-            context.updatedTable.getFullyQualifiedName(), (T) context.updatedTable);
-        if (wouldBeHeld(tableRepo, context)) {
-          markPendingApproval(context.csvRecords, ENTITY_PENDING_APPROVAL);
-        }
+        tableUpdatesWithRows().forEach(context -> previewTableUpdate(tableRepo, context));
+      }
+      pendingTableUpdates.clear();
+    }
+  }
+
+  private List<TableUpdateContext> tableUpdatesWithRows() {
+    return pendingTableUpdates.values().stream()
+        .filter(context -> !context.csvRecords.isEmpty())
+        .toList();
+  }
+
+  // The tables' search documents are indexed with the batch's bulk request (TableSearchBatch).
+  private void writeTableUpdates(TableRepository tableRepo) {
+    TableSearchBatch searchBatch = TableSearchBatch.open();
+    try {
+      tableUpdatesWithRows().forEach(context -> writeTableUpdate(tableRepo, context, searchBatch));
+    } finally {
+      pendingSearchIndexUpdates.addAll(searchBatch.close());
+    }
+  }
+
+  private void writeTableUpdate(
+      TableRepository tableRepo, TableUpdateContext context, TableSearchBatch searchBatch) {
+    String tableFQN = context.updatedTable.getFullyQualifiedName();
+    try {
+      JsonPatch jsonPatch = JsonUtils.getJsonPatch(context.originalTable, context.updatedTable);
+      authorizeColumnPatch(context, () -> jsonPatch);
+      PatchResponse<Table> response =
+          searchBatch.patch(
+              context.updatedTable,
+              () -> tableRepo.patch(null, context.updatedTable.getId(), importedBy, jsonPatch));
+      UUID pendingChangeRequestId = response.pendingChangeRequestId();
+      if (pendingChangeRequestId != null) {
+        markPendingApproval(context.csvRecords, pendingApprovalDetail(pendingChangeRequestId));
+      }
+      recordPatchEvent(response);
+      LOG.info(
+          "Batch patched table {} with {} column updates", tableFQN, context.csvRecords.size());
+    } catch (Exception ex) {
+      LOG.error("Failed to batch patch table {}", tableFQN, ex);
+      failTableRows(context, failureMessage(ex));
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private void previewTableUpdate(TableRepository tableRepo, TableUpdateContext context) {
+    boolean authorized = true;
+    try {
+      authorizeColumnPatch(
+          context, () -> JsonUtils.getJsonPatch(context.originalTable, context.updatedTable));
+    } catch (Exception ex) {
+      failTableRows(context, failureMessage(ex));
+      authorized = false;
+    }
+    if (authorized) {
+      // Dry run mode: track the updated table
+      tableRepo.setFullyQualifiedName(context.updatedTable);
+      dryRunCreatedEntities.put(
+          context.updatedTable.getFullyQualifiedName(), (T) context.updatedTable);
+      if (wouldBeHeld(tableRepo, context)) {
+        markPendingApproval(context.csvRecords, ENTITY_PENDING_APPROVAL);
       }
     }
-
-    pendingTableUpdates.clear();
   }
 
   // A failed row is reported with the batch, and the rest of the import continues
@@ -2570,6 +2725,25 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     return held;
   }
 
+  /**
+   * The cells a column row of the database hierarchy writes to a column that exists, as read by
+   * {@link #updateColumnsFromCsvRecursive}. The row's owner, tier, domain and other cells belong to
+   * tables (an Explore export repeats the table's values there), and its name only names a new
+   * column, so an import compares an existing column on these cells alone.
+   */
+  public static final Map<String, Set<String>> COLUMN_ROW_UPDATABLE_HEADERS =
+      Map.of(
+          "column",
+          Set.of(
+              "displayName",
+              "description",
+              "tags",
+              "glossaryTerms",
+              "column.dataTypeDisplay",
+              "column.dataType",
+              "column.arrayDataType",
+              "column.dataLength"));
+
   private void updateColumnsFromCsvRecursive(Table table, CSVRecord csvRecord, CSVPrinter printer) {
     String columnFqn = csvRecord.get(0);
     String columnFullyQualifiedName = csvRecord.get(13);
@@ -2590,48 +2764,47 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
               .withFullyQualifiedName(table.getFullyQualifiedName() + Entity.SEPARATOR + columnFqn);
     }
 
-    column.withDisplayName(csvRecord.get(1));
-    column.withDescription(csvRecord.get(2));
-    column.withDataTypeDisplay(csvRecord.get(14));
-    String dataTypeStr = csvRecord.get(15);
-    if (nullOrEmpty(dataTypeStr)) {
-      throw new IllegalArgumentException(
-          "Column dataType is mandatory for column: " + csvRecord.get(0));
+    // Everything that can reject the row is resolved before the column, which may belong to a
+    // table other rows are still editing, is changed.
+    Column stored = columnExists ? column : null;
+    // A table outside the target's export (another schema's, or one the importer cannot view) can
+    // still hold the column, which the row's blank cells would clear.
+    List<String> blanked = stored == null ? List.of() : blankedColumns(csvRecord);
+    if (!blanked.isEmpty()) {
+      deferredFailure(
+          csvRecord, blankedUpdateDetails("column", stored.getFullyQualifiedName(), blanked));
+      return;
     }
-
-    try {
-      column.withDataType(ColumnDataType.fromValue(dataTypeStr));
-    } catch (IllegalArgumentException e) {
-      throw new IllegalArgumentException(
-          "Invalid dataType '" + dataTypeStr + "' for column: " + csvRecord.get(0));
-    }
-
-    if (column.getDataType() == ColumnDataType.ARRAY) {
-      if (nullOrEmpty(csvRecord.get(16))) {
-        throw new IllegalArgumentException(
-            "Array data type is mandatory for ARRAY columns: " + csvRecord.get(0));
-      }
-      column.withArrayDataType(ColumnDataType.fromValue(csvRecord.get(16)));
-    }
-
-    if (column.getDataType() == ColumnDataType.STRUCT && column.getChildren() == null) {
-      column.withChildren(new ArrayList<>());
-    }
-
-    column.withDataLength(
-        parseDataLength(csvRecord.get(17), column.getDataType(), column.getName()));
-
+    ColumnDataType dataType = columnDataType(csvRecord, csvRecord.get(15), stored);
+    ColumnDataType arrayDataType =
+        dataType == ColumnDataType.ARRAY
+            ? arrayDataType(csvRecord, csvRecord.get(16), stored)
+            : null;
+    Integer dataLength = parseDataLength(csvRecord.get(17), dataType, column.getName());
     List<TagLabel> tagLabels =
         getTagLabels(
             printer,
             csvRecord,
             List.of(Pair.of(4, TagSource.CLASSIFICATION), Pair.of(5, TagSource.GLOSSARY)));
-    column.withTags(nullOrEmpty(tagLabels) ? null : tagLabels);
-    column.withOrdinalPosition((int) csvRecord.getRecordNumber() - 1);
+    if (processRecord) {
+      column.withDisplayName(csvRecord.get(1));
+      column.withDescription(csvRecord.get(2));
+      column.withDataTypeDisplay(csvRecord.get(14));
+      column.withDataType(dataType);
+      if (arrayDataType != null) {
+        column.withArrayDataType(arrayDataType);
+      }
+      if (dataType == ColumnDataType.STRUCT && column.getChildren() == null) {
+        column.withChildren(new ArrayList<>());
+      }
+      column.withDataLength(dataLength);
+      column.withTags(nullOrEmpty(tagLabels) ? null : tagLabels);
+    }
 
-    if (!columnExists) {
+    if (processRecord && !columnExists) {
       String[] parts = FullyQualifiedName.split(columnFqn);
       if (parts.length == 1) {
+        column.withOrdinalPosition(nextOrdinalPosition(table.getColumns()));
         table.getColumns().add(column);
       } else {
         String parentFqn = String.join(Entity.SEPARATOR, Arrays.copyOf(parts, parts.length - 1));
@@ -2653,9 +2826,67 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         }
         column.withName(parts[parts.length - 1]);
         if (parent.getChildren() == null) parent.setChildren(new ArrayList<>());
+        column.withOrdinalPosition(nextOrdinalPosition(parent.getChildren()));
         parent.getChildren().add(column);
       }
     }
+  }
+
+  /**
+   * A column the import adds goes after its siblings, and an existing one keeps its stored
+   * position: the file has no position column, its row numbers count rows of every table, and the
+   * planner drops a row that only moved. See
+   * ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write.
+   */
+  protected static int nextOrdinalPosition(List<Column> siblings) {
+    int highest =
+        listOrEmpty(siblings).stream()
+            .map(Column::getOrdinalPosition)
+            .filter(Objects::nonNull)
+            .max(Comparator.naturalOrder())
+            .orElse(0);
+    return highest + 1;
+  }
+
+  /** An empty dataType keeps an existing column's type; a new column must name one. */
+  private static ColumnDataType columnDataType(
+      CSVRecord csvRecord, String dataType, Column stored) {
+    ColumnDataType resolved;
+    if (nullOrEmpty(dataType) && stored != null && stored.getDataType() != null) {
+      resolved = stored.getDataType();
+    } else if (nullOrEmpty(dataType)) {
+      throw new IllegalArgumentException(
+          "Column dataType is mandatory for new column: " + csvRecord.get(0));
+    } else {
+      resolved = parseColumnDataType(csvRecord, dataType);
+    }
+    return resolved;
+  }
+
+  /** An ARRAY column's element type: an empty cell keeps the stored one, if the column has one. */
+  protected static ColumnDataType arrayDataType(
+      CSVRecord csvRecord, String arrayDataType, Column stored) {
+    ColumnDataType resolved;
+    if (nullOrEmpty(arrayDataType) && stored != null && stored.getArrayDataType() != null) {
+      resolved = stored.getArrayDataType();
+    } else if (nullOrEmpty(arrayDataType)) {
+      throw new IllegalArgumentException(
+          "Array data type is mandatory for ARRAY columns: " + csvRecord.get(0));
+    } else {
+      resolved = parseColumnDataType(csvRecord, arrayDataType);
+    }
+    return resolved;
+  }
+
+  protected static ColumnDataType parseColumnDataType(CSVRecord csvRecord, String dataType) {
+    ColumnDataType parsed;
+    try {
+      parsed = ColumnDataType.fromValue(dataType);
+    } catch (IllegalArgumentException e) {
+      throw new IllegalArgumentException(
+          "Invalid dataType '" + dataType + "' for column: " + csvRecord.get(0), e);
+    }
+    return parsed;
   }
 
   private Column createMissingParentHierarchyForDryRun(Table table, String parentFqn) {
@@ -2836,6 +3067,75 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     processRecord = false;
   }
 
+  /**
+   * A hierarchy row names its entity twice: by fullyQualifiedName, on which the import matches it
+   * to the current export, and by name, with which the importer finds the entity. Fails a row
+   * whose two disagree, which would fill one entity's absent columns from another's export row. A
+   * column row is found by its fullyQualifiedName alone, and its name is its path in the table.
+   * Returns whether the row failed.
+   */
+  protected boolean rejectNameOutsideFqn(
+      CSVPrinter printer, CSVRecord csvRecord, String entityType, String fqn) throws IOException {
+    String name = csvRecord.get(0);
+    boolean mismatched = false;
+    if (!"column".equals(entityType) && !nullOrEmpty(fqn) && !nullOrEmpty(name)) {
+      String[] parts = FullyQualifiedName.split(fqn);
+      // The name as the importer puts it in a fullyQualifiedName, quoted where it must be.
+      mismatched =
+          parts.length == 0 || !FullyQualifiedName.quoteName(name).equals(parts[parts.length - 1]);
+    }
+    if (mismatched) {
+      importFailure(
+          printer,
+          invalidField(
+              1,
+              String.format(
+                  "%s is not the name its fullyQualifiedName %s ends with, so the row names two"
+                      + " entities",
+                  name, fqn)),
+          csvRecord);
+    }
+    return mismatched;
+  }
+
+  /**
+   * Fails a row whose absent columns the import planner left blank, because the current export
+   * holds no row with its key, when the importer found an existing entity for it anyway (a glossary
+   * term moved to another parent, a user outside the importing team, a name differing in case):
+   * importing it would clear columns the file never had. Returns whether the row failed. It runs
+   * after the row is authorized, and names the entity the row names, not the one found: the found
+   * one may be hidden from the importer.
+   * ADR:2026-12-03-csv-import-runs-through-duckdb
+   */
+  protected boolean rejectBlankedUpdate(
+      CSVPrinter printer, CSVRecord csvRecord, EntityInterface<?> existing, EntityInterface<?> row)
+      throws IOException {
+    List<String> blanked = existing == null ? List.of() : blankedColumns(csvRecord);
+    if (!blanked.isEmpty()) {
+      EntityReference named = row.getEntityReference();
+      importFailure(
+          printer,
+          blankedUpdateDetails(named.getType(), named.getFullyQualifiedName(), blanked),
+          csvRecord);
+    }
+    return !blanked.isEmpty();
+  }
+
+  /** The columns the planner left blank on this row; see {@link #rejectBlankedUpdate}. */
+  protected List<String> blankedColumns(CSVRecord csvRecord) {
+    return importCallback == null
+        ? List.of()
+        : importCallback.blankedColumns(csvRecord.getRecordNumber());
+  }
+
+  protected static String blankedUpdateDetails(String type, String fqn, List<String> blanked) {
+    return String.format(
+        "No row of the current export has this row's key, yet the %s %s it names matches an"
+            + " existing one. Importing it would clear the columns the file lacks (%s); add them to"
+            + " the file to change it.",
+        type, fqn, String.join(", ", blanked));
+  }
+
   protected void importFailure(CSVPrinter printer, String failedReason, CSVRecord inputRecord)
       throws IOException {
     List<String> recordList = listOf(IMPORT_FAILED, failedReason);
@@ -2866,6 +3166,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       List<CSVRecord> records, boolean dryRun, CsvImportProgressCallback callback)
       throws IOException {
     importResult.withDryRun(dryRun);
+    importCallback = callback;
     StringWriter writer = new StringWriter();
     CSVPrinter resultsPrinter = getResultsCsv(csvHeaders, writer);
     if (resultsPrinter == null) {
@@ -2881,44 +3182,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       return importResult;
     }
 
-    int totalRows = records.size() - 1; // Exclude header row
-    int batchNumber = 0;
-    int rowsInBatch = 0;
-
-    // Validate and load each record with batch progress tracking
-    while (recordIndex < records.size()) {
-      processRecord(resultsPrinter, records);
-      rowsInBatch++;
-
-      // Send progress notification after each batch
-      if (rowsInBatch >= DEFAULT_BATCH_SIZE || recordIndex >= records.size()) {
-        // Flush pending entity operations using batch DB operations
-        flushPendingEntityOperations();
-        // Flush any pending batched updates (e.g., column updates for tables)
-        flushPendingTableUpdates(resultsPrinter);
-        // Write final CSV results after table batch operations complete
-        flushPendingCsvResults(resultsPrinter);
-        // Flush pending search index updates using bulk API
-        flushPendingSearchIndexUpdates();
-        // Flush pending change events using batch insert
-        flushPendingChangeEvents();
-
-        batchNumber++;
-        int rowsProcessed = recordIndex - 1; // Exclude header row from count
-        if (callback != null) {
-          String message =
-              String.format(
-                  "Processed %d of %d rows (batch %d)", rowsProcessed, totalRows, batchNumber);
-          callback.onProgress(rowsProcessed, totalRows, batchNumber, message);
-        }
-        rowsInBatch = 0;
-      }
-    }
-
-    // Flush any remaining pending updates
-    flushPendingEntityOperations();
-    flushPendingTableUpdates(resultsPrinter);
-    flushPendingSearchIndexUpdates();
+    importRecords(resultsPrinter, records, callback);
 
     // Finally, create the entities parsed from the record
     setFinalStatus();

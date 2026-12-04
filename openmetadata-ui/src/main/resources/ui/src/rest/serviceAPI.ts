@@ -269,6 +269,24 @@ export const restoreService = async (serviceCategory: string, id: string) => {
   return response.data;
 };
 
+/** Starts a CSV export of a service's assets; any service at /services/{entityType}s. */
+export const exportServiceDetailsInCSV = async (
+  serviceEntityType: string,
+  fqn: string,
+  params?: {
+    recursive?: boolean;
+  }
+) => {
+  const res = await APIClient.get(
+    `services/${serviceEntityType}s/name/${getEncodedFqn(fqn)}/exportAsync`,
+    {
+      params,
+    }
+  );
+
+  return res.data;
+};
+
 export const exportDatabaseServiceDetailsInCSV = async (
   fqn: string,
   params?: {
