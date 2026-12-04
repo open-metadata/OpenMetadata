@@ -41,7 +41,8 @@ import org.openmetadata.service.socket.WebSocketManager;
  *   <li>Writes to the partitioned activity_stream table</li>
  *   <li>Stores domain references for domain-scoped filtering</li>
  *   <li>Persists lightweight records instead of full Thread/Post structures</li>
- *   <li>Relies on partition management for retention</li>
+ *   <li>Is bounded by Data Retention's batched row deletes, not partition drops (see
+ *       ADR:2026-12-04-activity-stream-retention-is-opt-in-row-deletes-that-keep-commented-events)</li>
  * </ul>
  */
 @Slf4j

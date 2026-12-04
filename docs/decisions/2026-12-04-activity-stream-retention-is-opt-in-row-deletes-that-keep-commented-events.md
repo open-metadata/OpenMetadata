@@ -29,8 +29,10 @@ Conversation V2 (#30909) decided they are kept forever unless an administrator s
 - `activityStreamRetentionPeriod` defaults to **0 (keep forever)**. A stored configuration without
   the field reads back as 0, so an upgrade never starts deleting activity history on its own.
 - An expired event that owns a comment thread (a `conversation_entity` row whose `activityEventId`
-  is the event id) is **never** deleted by this step. It goes on the first run after activity
-  comment retention has removed its thread.
+  is the event id) is skipped by this step. It goes on the first run after activity comment
+  retention has removed its thread. A first reply posted to an expired event while a batch is
+  deleting it can still create a thread for a deleted event: the reply path reads the event
+  without a lock. The window is one batch on a weekly run, so it is accepted rather than locked.
 
 ## Consequences
 
