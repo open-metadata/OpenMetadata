@@ -2,6 +2,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -664,6 +665,85 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     Tag fetched = client.tags().get(updated.getId().toString(), "owners");
     assertNotNull(fetched.getOwners());
     assertFalse(fetched.getOwners().isEmpty());
+  }
+
+  /**
+   * A tag's owner finds it among their assets: the user profile's My Data tab searches every index
+   * for documents whose {@code owners.id} is the user.
+   */
+  @Test
+  void patch_tagOwner_listsTheTagAmongTheOwnersAssets(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Classification classification = createClassification(ns);
+    Tag tag =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("owned_tag"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Tag a user owns"));
+    UUID ownerId = testUser1().getId();
+
+    tag.setOwners(java.util.List.of(testUser1().getEntityReference()));
+    patchEntity(tag.getId().toString(), tag);
+
+    String ownedBy =
+        "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"owners.id\":\"" + ownerId + "\"}}]}}}";
+    ObjectMapper mapper = new ObjectMapper();
+    Awaitility.await("The owner's assets should include the tag")
+        .atMost(java.time.Duration.ofSeconds(30))
+        .pollInterval(java.time.Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              JsonNode hits =
+                  mapper
+                      .readTree(
+                          client
+                              .search()
+                              .query("*")
+                              .index("all")
+                              .queryFilter(ownedBy)
+                              .size(100)
+                              .execute())
+                      .path("hits")
+                      .path("hits");
+              assertTrue(
+                  StreamSupport.stream(hits.spliterator(), false)
+                      .anyMatch(
+                          hit ->
+                              tag.getId()
+                                  .toString()
+                                  .equals(hit.path("_source").path("id").asText())),
+                  "The tag should be listed among its owner's assets");
+            });
+  }
+
+  /** A tag created with a domain keeps it, as the Add Tag form's domain picker sends it. */
+  @Test
+  void post_tagWithDomain_keepsTheDomain(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    org.openmetadata.schema.entity.domains.Domain domain =
+        client
+            .domains()
+            .create(
+                new org.openmetadata.schema.api.domains.CreateDomain()
+                    .withName(ns.shortPrefix("tag_create_domain"))
+                    .withDomainType(
+                        org.openmetadata.schema.api.domains.CreateDomain.DomainType.AGGREGATE)
+                    .withDescription("Domain the new tag is created in"));
+    Classification classification = createClassification(ns);
+
+    Tag tag =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("tag_with_domain"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Tag created with a domain")
+                .withDomains(java.util.List.of(domain.getFullyQualifiedName())));
+
+    Tag fetched = client.tags().get(tag.getId().toString(), "domains");
+    assertEquals(1, fetched.getDomains().size());
+    assertEquals(domain.getId(), fetched.getDomains().get(0).getId());
+    assertNotEquals(Boolean.TRUE, fetched.getDomains().get(0).getInherited());
   }
 
   @Test

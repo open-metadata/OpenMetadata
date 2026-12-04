@@ -12,6 +12,7 @@
  */
 import { Page } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
@@ -123,97 +124,119 @@ test.describe('Tag Page with Admin Roles', () => {
     await afterAction();
   });
 
-  test('Verify Tag UI', async ({ adminPage }) => {
-    await verifyTagPageUI(adminPage, classification.data.name, tag);
-  });
+  test(
+    'Verify Tag UI',
+    migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'),
+    async ({ adminPage }) => {
+      await verifyTagPageUI(adminPage, classification.data.name, tag);
+    }
+  );
 
-  test('Certification Page should not have Asset button', async ({
-    adminPage,
-  }) => {
-    await verifyCertificationTagPageUI(adminPage);
-  });
+  test(
+    'Certification Page should not have Asset button',
+    migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'),
+    async ({ adminPage }) => {
+      await verifyCertificationTagPageUI(adminPage);
+    }
+  );
 
-  test('Rename Tag name', async ({ adminPage }) => {
-    await redirectToHomePage(adminPage);
-    await tag.visitPage(adminPage);
+  test(
+    'Rename Tag name',
+    migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'),
+    async ({ adminPage }) => {
+      await redirectToHomePage(adminPage);
+      await tag.visitPage(adminPage);
 
-    await adminPage.getByTestId('manage-button').click();
+      await adminPage.getByTestId('manage-button').click();
 
-    await expect(
-      adminPage.getByTestId('manage-dropdown-list-container')
-    ).toBeVisible();
+      await expect(
+        adminPage.getByTestId('manage-dropdown-list-container')
+      ).toBeVisible();
 
-    await adminPage.getByRole('menuitem', { name: 'Rename' }).click();
+      await adminPage.getByRole('menuitem', { name: 'Rename' }).click();
 
-    await expect(adminPage.getByTestId('entity-name-modal')).toBeVisible();
+      await expect(adminPage.getByTestId('entity-name-modal')).toBeVisible();
 
-    await adminPage
-      .getByPlaceholder('Enter display name')
-      .fill('TestDisplayName');
+      await adminPage
+        .getByPlaceholder('Enter display name')
+        .fill('TestDisplayName');
 
-    const updateName = adminPage.waitForResponse(`/api/v1/tags/*`);
-    await adminPage.getByTestId('save-button').click();
-    await updateName;
+      const updateName = adminPage.waitForResponse(`/api/v1/tags/*`);
+      await adminPage.getByTestId('save-button').click();
+      await updateName;
 
-    await expect(
-      adminPage.getByTestId('entity-header-display-name')
-    ).toHaveText('TestDisplayName');
-  });
+      await expect(
+        adminPage.getByTestId('entity-header-display-name')
+      ).toHaveText('TestDisplayName');
+    }
+  );
 
-  test('Restyle Tag', async ({ adminPage }) => {
-    await redirectToHomePage(adminPage);
-    await tag.visitPage(adminPage);
+  test(
+    'Restyle Tag',
+    migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'),
+    async ({ adminPage }) => {
+      await redirectToHomePage(adminPage);
+      await tag.visitPage(adminPage);
 
-    await adminPage.getByTestId('manage-button').click();
+      await adminPage.getByTestId('manage-button').click();
 
-    await expect(
-      adminPage.getByTestId('manage-dropdown-list-container')
-    ).toBeVisible();
+      await expect(
+        adminPage.getByTestId('manage-dropdown-list-container')
+      ).toBeVisible();
 
-    await adminPage.getByRole('menuitem', { name: 'Style' }).click();
+      await adminPage.getByRole('menuitem', { name: 'Style' }).click();
 
-    await expect(adminPage.getByTestId('icon-color-modal')).toBeVisible();
+      await expect(adminPage.getByTestId('icon-color-modal')).toBeVisible();
 
-    await adminPage.getByTestId('icon-picker-btn').click();
-    await adminPage
-      .getByRole('button', { name: 'Cube01', exact: true })
-      .click();
-    await adminPage
-      .getByRole('button', { name: 'Select color #1470EF' })
-      .click();
+      await adminPage.getByTestId('icon-picker-btn').click();
+      await adminPage
+        .getByRole('button', { name: 'Cube01', exact: true })
+        .click();
+      await adminPage
+        .getByRole('button', { name: 'Select color #1470EF' })
+        .click();
 
-    const updateColor = adminPage.waitForResponse(`/api/v1/tags/*`);
-    await adminPage.getByTestId('save-button').click();
-    await updateColor;
+      const updateColor = adminPage.waitForResponse(`/api/v1/tags/*`);
+      await adminPage.getByTestId('save-button').click();
+      await updateColor;
 
-    await expect(adminPage.getByText(tag.data.name)).toBeVisible();
-  });
+      await expect(adminPage.getByText(tag.data.name)).toBeVisible();
+    }
+  );
 
-  test('Edit Tag Description', async ({ adminPage }) => {
-    await editTagPageDescription(adminPage, tag);
-  });
+  test(
+    'Edit Tag Description',
+    migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'),
+    async ({ adminPage }) => {
+      await editTagPageDescription(adminPage, tag);
+    }
+  );
 
-  test('Delete a Tag', async ({ adminPage }) => {
-    await redirectToHomePage(adminPage);
-    await tag.visitPage(adminPage);
-    await adminPage.getByTestId('manage-button').click();
+  test(
+    'Delete a Tag',
+    migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'),
+    async ({ adminPage }) => {
+      await redirectToHomePage(adminPage);
+      await tag.visitPage(adminPage);
+      await adminPage.getByTestId('manage-button').click();
 
-    await expect(
-      adminPage.getByTestId('manage-dropdown-list-container')
-    ).toBeVisible();
+      await expect(
+        adminPage.getByTestId('manage-dropdown-list-container')
+      ).toBeVisible();
 
-    await adminPage.getByRole('menuitem', { name: 'Delete' }).click();
+      await adminPage.getByRole('menuitem', { name: 'Delete' }).click();
 
-    await expect(adminPage.getByTestId('delete-modal')).toBeVisible();
+      await expect(adminPage.getByTestId('delete-modal')).toBeVisible();
 
-    const deleteTag = adminPage.waitForResponse(`/api/v1/tags/*`);
-    await adminPage.getByTestId('confirm-button').click();
-    await deleteTag;
+      const deleteTag = adminPage.waitForResponse(`/api/v1/tags/*`);
+      await adminPage.getByTestId('confirm-button').click();
+      await deleteTag;
 
-    await expect(
-      adminPage.getByText(classification.data.description)
-    ).toBeVisible();
-  });
+      await expect(
+        adminPage.getByText(classification.data.description)
+      ).toBeVisible();
+    }
+  );
 
   test('Add and Remove Assets', async ({ adminPage }) => {
     test.slow();
@@ -234,221 +257,251 @@ test.describe('Tag Page with Admin Roles', () => {
     });
   });
 
-  test('Create tag with domain', async ({ adminPage }) => {
-    await redirectToHomePage(adminPage);
-    await adminPage.goto(
-      `/tags/${encodeURIComponent(
-        classification.responseData.fullyQualifiedName ??
-          classification.responseData.name
-      )}`,
-      { waitUntil: 'domcontentloaded' }
-    );
-    await waitForAllLoadersToDisappear(adminPage.getByTestId('tags-container'));
-
-    await expect(adminPage.getByTestId('add-new-tag-button')).toBeVisible();
-
-    await adminPage.getByTestId('add-new-tag-button').click();
-
-    await expect(adminPage.getByTestId('tags-form')).toBeVisible();
-
-    await validateForm(adminPage);
-
-    await fillTagForm(adminPage, domain);
-
-    const createTagResponse = waitForResponseWithStatus(
-      adminPage,
-      (response) =>
-        response.url().includes('/api/v1/tags') &&
-        response.request().method() === 'POST',
-      'ok'
-    );
-
-    await submitForm(adminPage);
-
-    const createdTagResponse = await createTagResponse;
-    const createdTagData = await createdTagResponse.json();
-
-    await adminPage.goto(
-      `/tag/${encodeURIComponent(
-        createdTagData.fullyQualifiedName ?? NEW_TAG.name
-      )}`,
-      { waitUntil: 'domcontentloaded' }
-    );
-    await waitForAllLoadersToDisappear(adminPage.getByTestId('tags-container'));
-
-    await expect(adminPage.getByTestId('domain-link')).toContainText(
-      domain.data.displayName
-    );
-  });
-
-  test('Verify Owner Add Delete', async ({ adminPage }) => {
-    await tag1.visitPage(adminPage);
-    const OWNER1 = user1.getUserDisplayName();
-
-    await addMultiOwner({
-      page: adminPage,
-      ownerNames: [OWNER1],
-      activatorBtnDataTestId: 'add-owner',
-      resultTestId: 'owner-link',
-      endpoint: EntityTypeEndpoint.Tag,
-      isSelectableInsideForm: false,
-      type: 'Users',
-    });
-
-    // Verify in My Data page
-    await visitUserProfilePage(adminPage, user1.responseData.name);
-
-    const myDataRes = adminPage.waitForResponse(
-      `/api/v1/search/query?q=*&index=all&*`
-    );
-    await adminPage.getByTestId('mydata').click();
-    await myDataRes;
-
-    await expect(
-      adminPage.getByTestId(
-        `table-data-card_${tag1?.responseData?.fullyQualifiedName}`
-      )
-    ).toBeVisible();
-
-    await tag1.visitPage(adminPage);
-
-    await removeOwner({
-      page: adminPage,
-      endpoint: EntityTypeEndpoint.Tag,
-      ownerName: OWNER1,
-      type: 'Users',
-      dataTestId: 'owner-link',
-    });
-  });
-
-  test('Verify tag enable/disable toggle', async ({ adminPage }) => {
-    await classification1.visitPage(adminPage);
-
-    const tagToggle = adminPage.getByTestId(
-      `tag-disable-toggle-${tag1.data.name}`
-    );
-
-    // Verify initial state using role locator separately
-    const switchInput = tagToggle.getByRole('switch');
-
-    await expect(switchInput).toBeVisible();
-    await expect(switchInput).toBeChecked();
-
-    // Disable
-    await Promise.all([
-      adminPage.waitForResponse(
-        (response) =>
-          response.request().method() === 'PATCH' &&
-          response.url().includes('/api/v1/tags/')
-      ),
-      tagToggle.click(), // <-- click wrapper, NOT hidden input
-    ]);
-
-    await expect(switchInput).not.toBeChecked();
-
-    // Enable
-    await Promise.all([
-      adminPage.waitForResponse(
-        (response) =>
-          response.request().method() === 'PATCH' &&
-          response.url().includes('/api/v1/tags/')
-      ),
-      tagToggle.click(),
-    ]);
-
-    await expect(switchInput).toBeChecked();
-  });
-
-  test('Tag toggle should be disabled when classification is disabled', async ({
-    adminPage,
-  }) => {
-    const tagToggleTestId = `tag-disable-toggle-${tag1.data.name}`;
-
-    const openClassification = async () => {
+  test(
+    'Create tag with domain',
+    migratedTo.split(
+      'src/test/browser/tags/ClassificationTags.browser.test.tsx',
+      'TagResourceIT#post_tagWithDomain_keepsTheDomain'
+    ),
+    async ({ adminPage }) => {
       await redirectToHomePage(adminPage);
-      await sidebarClick(adminPage, SidebarItem.TAGS);
+      await adminPage.goto(
+        `/tags/${encodeURIComponent(
+          classification.responseData.fullyQualifiedName ??
+            classification.responseData.name
+        )}`,
+        { waitUntil: 'domcontentloaded' }
+      );
       await waitForAllLoadersToDisappear(
-        adminPage.locator('[data-testid="tags-container"] .table-container')
+        adminPage.getByTestId('tags-container')
       );
 
-      const classificationEntry = adminPage
-        .locator('[data-testid="side-panel-classification"]')
-        .getByText(classification1.responseData.displayName, {
-          exact: true,
-        })
-        .first();
-      await expect(classificationEntry).toBeVisible({
-        timeout: ACTION_TIMEOUT,
+      await expect(adminPage.getByTestId('add-new-tag-button')).toBeVisible();
+
+      await adminPage.getByTestId('add-new-tag-button').click();
+
+      await expect(adminPage.getByTestId('tags-form')).toBeVisible();
+
+      await validateForm(adminPage);
+
+      await fillTagForm(adminPage, domain);
+
+      const createTagResponse = waitForResponseWithStatus(
+        adminPage,
+        (response) =>
+          response.url().includes('/api/v1/tags') &&
+          response.request().method() === 'POST',
+        'ok'
+      );
+
+      await submitForm(adminPage);
+
+      const createdTagResponse = await createTagResponse;
+      const createdTagData = await createdTagResponse.json();
+
+      await adminPage.goto(
+        `/tag/${encodeURIComponent(
+          createdTagData.fullyQualifiedName ?? NEW_TAG.name
+        )}`,
+        { waitUntil: 'domcontentloaded' }
+      );
+      await waitForAllLoadersToDisappear(
+        adminPage.getByTestId('tags-container')
+      );
+
+      await expect(adminPage.getByTestId('domain-link')).toContainText(
+        domain.data.displayName
+      );
+    }
+  );
+
+  test(
+    'Verify Owner Add Delete',
+    migratedTo.split(
+      'src/test/browser/tags/TagPage.browser.test.tsx',
+      'TagResourceIT#patch_tagOwner_listsTheTagAmongTheOwnersAssets'
+    ),
+    async ({ adminPage }) => {
+      await tag1.visitPage(adminPage);
+      const OWNER1 = user1.getUserDisplayName();
+
+      await addMultiOwner({
+        page: adminPage,
+        ownerNames: [OWNER1],
+        activatorBtnDataTestId: 'add-owner',
+        resultTestId: 'owner-link',
+        endpoint: EntityTypeEndpoint.Tag,
+        isSelectableInsideForm: false,
+        type: 'Users',
       });
-      await classificationEntry.click();
+
+      // Verify in My Data page
+      await visitUserProfilePage(adminPage, user1.responseData.name);
+
+      const myDataRes = adminPage.waitForResponse(
+        `/api/v1/search/query?q=*&index=all&*`
+      );
+      await adminPage.getByTestId('mydata').click();
+      await myDataRes;
+
       await expect(
-        adminPage.locator(
-          '[data-testid="tags-left-panel"] [aria-current="page"]'
+        adminPage.getByTestId(
+          `table-data-card_${tag1?.responseData?.fullyQualifiedName}`
         )
-      ).toContainText(classification1.responseData.displayName);
-    };
+      ).toBeVisible();
 
-    await openClassification();
+      await tag1.visitPage(adminPage);
 
-    const tagToggle = adminPage
-      .getByTestId(tagToggleTestId)
-      .getByRole('switch');
+      await removeOwner({
+        page: adminPage,
+        endpoint: EntityTypeEndpoint.Tag,
+        ownerName: OWNER1,
+        type: 'Users',
+        dataTestId: 'owner-link',
+      });
+    }
+  );
 
-    // Verify toggle is enabled when classification is enabled
-    await expect(tagToggle).toBeVisible({ timeout: 60000 });
-    await expect(tagToggle).toBeEnabled();
+  test(
+    'Verify tag enable/disable toggle',
+    migratedTo.split(
+      'src/test/browser/tags/ClassificationTags.browser.test.tsx',
+      'TagResourceIT#patch_tagDisabledIndividually_survivesClassificationDisableCycle'
+    ),
+    async ({ adminPage }) => {
+      await classification1.visitPage(adminPage);
 
-    const { apiContext, afterAction } = await getApiContext(adminPage);
-    try {
-      await apiContext.patch(
-        `/api/v1/classifications/${classification1.responseData.id}`,
-        {
-          data: [
-            {
-              op: 'replace',
-              path: '/disabled',
-              value: true,
-            },
-          ],
-          headers: {
-            'Content-Type': 'application/json-patch+json',
-          },
-        }
+      const tagToggle = adminPage.getByTestId(
+        `tag-disable-toggle-${tag1.data.name}`
       );
 
-      await adminPage.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(
-        adminPage.locator('[data-testid="tags-container"] .table-container')
-      );
-      await expect(tagToggle).toBeVisible({ timeout: 60000 });
-      await expect(tagToggle).toBeDisabled();
+      // Verify initial state using role locator separately
+      const switchInput = tagToggle.getByRole('switch');
 
-      await apiContext.patch(
-        `/api/v1/classifications/${classification1.responseData.id}`,
-        {
-          data: [
-            {
-              op: 'replace',
-              path: '/disabled',
-              value: false,
-            },
-          ],
-          headers: {
-            'Content-Type': 'application/json-patch+json',
-          },
-        }
-      );
+      await expect(switchInput).toBeVisible();
+      await expect(switchInput).toBeChecked();
 
-      await adminPage.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(
-        adminPage.locator('[data-testid="tags-container"] .table-container')
-      );
+      // Disable
+      await Promise.all([
+        adminPage.waitForResponse(
+          (response) =>
+            response.request().method() === 'PATCH' &&
+            response.url().includes('/api/v1/tags/')
+        ),
+        tagToggle.click(), // <-- click wrapper, NOT hidden input
+      ]);
+
+      await expect(switchInput).not.toBeChecked();
+
+      // Enable
+      await Promise.all([
+        adminPage.waitForResponse(
+          (response) =>
+            response.request().method() === 'PATCH' &&
+            response.url().includes('/api/v1/tags/')
+        ),
+        tagToggle.click(),
+      ]);
+
+      await expect(switchInput).toBeChecked();
+    }
+  );
+
+  test(
+    'Tag toggle should be disabled when classification is disabled',
+    migratedTo.split(
+      'src/test/browser/tags/ClassificationTags.browser.test.tsx',
+      'TagResourceIT#test_disableClassification_disablesAllTags'
+    ),
+    async ({ adminPage }) => {
+      const tagToggleTestId = `tag-disable-toggle-${tag1.data.name}`;
+
+      const openClassification = async () => {
+        await redirectToHomePage(adminPage);
+        await sidebarClick(adminPage, SidebarItem.TAGS);
+        await waitForAllLoadersToDisappear(
+          adminPage.locator('[data-testid="tags-container"] .table-container')
+        );
+
+        const classificationEntry = adminPage
+          .locator('[data-testid="side-panel-classification"]')
+          .getByText(classification1.responseData.displayName, {
+            exact: true,
+          })
+          .first();
+        await expect(classificationEntry).toBeVisible({
+          timeout: ACTION_TIMEOUT,
+        });
+        await classificationEntry.click();
+        await expect(
+          adminPage.locator(
+            '[data-testid="tags-left-panel"] [aria-current="page"]'
+          )
+        ).toContainText(classification1.responseData.displayName);
+      };
+
+      await openClassification();
+
+      const tagToggle = adminPage
+        .getByTestId(tagToggleTestId)
+        .getByRole('switch');
+
+      // Verify toggle is enabled when classification is enabled
       await expect(tagToggle).toBeVisible({ timeout: 60000 });
       await expect(tagToggle).toBeEnabled();
-    } finally {
-      await afterAction();
+
+      const { apiContext, afterAction } = await getApiContext(adminPage);
+      try {
+        await apiContext.patch(
+          `/api/v1/classifications/${classification1.responseData.id}`,
+          {
+            data: [
+              {
+                op: 'replace',
+                path: '/disabled',
+                value: true,
+              },
+            ],
+            headers: {
+              'Content-Type': 'application/json-patch+json',
+            },
+          }
+        );
+
+        await adminPage.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(
+          adminPage.locator('[data-testid="tags-container"] .table-container')
+        );
+        await expect(tagToggle).toBeVisible({ timeout: 60000 });
+        await expect(tagToggle).toBeDisabled();
+
+        await apiContext.patch(
+          `/api/v1/classifications/${classification1.responseData.id}`,
+          {
+            data: [
+              {
+                op: 'replace',
+                path: '/disabled',
+                value: false,
+              },
+            ],
+            headers: {
+              'Content-Type': 'application/json-patch+json',
+            },
+          }
+        );
+
+        await adminPage.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(
+          adminPage.locator('[data-testid="tags-container"] .table-container')
+        );
+        await expect(tagToggle).toBeVisible({ timeout: 60000 });
+        await expect(tagToggle).toBeEnabled();
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 });
 
 test.describe('Tag Page with Data Consumer Roles', () => {
@@ -467,26 +520,34 @@ test.describe('Tag Page with Data Consumer Roles', () => {
     await afterAction();
   });
 
-  test('Verify Tag UI for Data Consumer', async ({ dataConsumerPage }) => {
-    await verifyTagPageUI(
-      dataConsumerPage,
-      classification.data.name,
-      tag,
-      true
-    );
-  });
+  test(
+    'Verify Tag UI for Data Consumer',
+    migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'),
+    async ({ dataConsumerPage }) => {
+      await verifyTagPageUI(
+        dataConsumerPage,
+        classification.data.name,
+        tag,
+        true
+      );
+    }
+  );
 
-  test('Certification Page should not have Asset button for Data Consumer', async ({
-    dataConsumerPage,
-  }) => {
-    await verifyCertificationTagPageUI(dataConsumerPage);
-  });
+  test(
+    'Certification Page should not have Asset button for Data Consumer',
+    migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'),
+    async ({ dataConsumerPage }) => {
+      await verifyCertificationTagPageUI(dataConsumerPage);
+    }
+  );
 
-  test('Edit Tag Description for Data Consumer', async ({
-    dataConsumerPage,
-  }) => {
-    await editTagPageDescription(dataConsumerPage, tag);
-  });
+  test(
+    'Edit Tag Description for Data Consumer',
+    migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'),
+    async ({ dataConsumerPage }) => {
+      await editTagPageDescription(dataConsumerPage, tag);
+    }
+  );
 
   test('Add and Remove Assets for Data Consumer', async ({
     adminPage,
@@ -513,19 +574,23 @@ test.describe('Tag Page with Data Consumer Roles', () => {
     });
   });
 
-  test('Tag toggle should be disabled for user without EditAll permission', async ({
-    dataConsumerPage,
-  }) => {
-    await classification.visitPage(dataConsumerPage);
+  test(
+    'Tag toggle should be disabled for user without EditAll permission',
+    migratedTo.browser(
+      'src/test/browser/tags/ClassificationTags.browser.test.tsx'
+    ),
+    async ({ dataConsumerPage }) => {
+      await classification.visitPage(dataConsumerPage);
 
-    // Verify toggle is visible but disabled for data consumer user (no EditAll permission)
-    const tagToggle = dataConsumerPage
-      .getByTestId(`tag-disable-toggle-${tag.data.name}`)
-      .getByRole('switch');
+      // Verify toggle is visible but disabled for data consumer user (no EditAll permission)
+      const tagToggle = dataConsumerPage
+        .getByTestId(`tag-disable-toggle-${tag.data.name}`)
+        .getByRole('switch');
 
-    await expect(tagToggle).toBeVisible();
-    await expect(tagToggle).toBeDisabled();
-  });
+      await expect(tagToggle).toBeVisible();
+      await expect(tagToggle).toBeDisabled();
+    }
+  );
 });
 
 test.describe('Tag Page with Data Steward Roles', () => {
@@ -544,19 +609,34 @@ test.describe('Tag Page with Data Steward Roles', () => {
     await afterAction();
   });
 
-  test('Verify Tag UI for Data Steward', async ({ dataStewardPage }) => {
-    await verifyTagPageUI(dataStewardPage, classification.data.name, tag, true);
-  });
+  test(
+    'Verify Tag UI for Data Steward',
+    migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'),
+    async ({ dataStewardPage }) => {
+      await verifyTagPageUI(
+        dataStewardPage,
+        classification.data.name,
+        tag,
+        true
+      );
+    }
+  );
 
-  test('Certification Page should not have Asset button for Data Steward', async ({
-    dataStewardPage,
-  }) => {
-    await verifyCertificationTagPageUI(dataStewardPage);
-  });
+  test(
+    'Certification Page should not have Asset button for Data Steward',
+    migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'),
+    async ({ dataStewardPage }) => {
+      await verifyCertificationTagPageUI(dataStewardPage);
+    }
+  );
 
-  test('Edit Tag Description for Data Steward', async ({ dataStewardPage }) => {
-    await editTagPageDescription(dataStewardPage, tag);
-  });
+  test(
+    'Edit Tag Description for Data Steward',
+    migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'),
+    async ({ dataStewardPage }) => {
+      await editTagPageDescription(dataStewardPage, tag);
+    }
+  );
 
   test('Add and Remove Assets for Data Steward', async ({
     adminPage,
