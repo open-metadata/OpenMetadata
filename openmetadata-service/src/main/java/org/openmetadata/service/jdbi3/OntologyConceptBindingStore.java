@@ -230,6 +230,27 @@ public final class OntologyConceptBindingStore {
         .toList();
   }
 
+  /** The live properties with these ids, in one statement. */
+  public List<OntologyProperty> liveProperties(final Collection<UUID> ids) {
+    return ids.isEmpty()
+        ? List.of()
+        : dao.ontologyPropertyDAO().findEntitiesByIds(List.copyOf(ids), Include.NON_DELETED);
+  }
+
+  /**
+   * Every table row of these concepts, whether or not the table exists, in one statement for each
+   * chunk of ids. A concept's rows are never cut short.
+   */
+  public List<BindingRow> allTableRows(final Collection<UUID> conceptIds) {
+    return conceptIds.isEmpty()
+        ? List.of()
+        : EntityDAO.queryInChunks(
+            conceptIds.stream().map(UUID::toString).distinct().toList(),
+            chunk ->
+                dao.ontologyConceptBindingDAO()
+                    .listFirstTablesForConcepts(chunk, Integer.MAX_VALUE));
+  }
+
   /** The live classes with these ids, in one statement. */
   public List<OntologyConcept> liveConcepts(final Collection<UUID> ids) {
     return ids.isEmpty()

@@ -120,15 +120,32 @@ final class OntologyMappingReader {
    * @param withContributing the classes whose contributing table rows the statement reads
    */
   Bindings bindings(final Collection<UUID> classes, final Collection<UUID> withContributing) {
+    return between(
+        classes,
+        "The table bindings changed while the statement was built. Ask again",
+        revisions ->
+            new Bindings(revisions, identityRows(classes), contributingRows(withContributing)));
+  }
+
+  /**
+   * Runs {@code read} between two reads of the binding revisions of {@code classes} and returns
+   * its result when the two reads agree. After {@value #BINDING_READ_ATTEMPTS} attempts that never
+   * agree, it is a 409 with {@code refusal}.
+   *
+   * @param read takes the first revision read
+   */
+  <T> T between(
+      final Collection<UUID> classes,
+      final String refusal,
+      final Function<Map<UUID, Long>, T> read) {
     for (int attempt = 0; attempt < BINDING_READ_ATTEMPTS; attempt++) {
       final Map<UUID, Long> revisions = store.revisions(classes);
-      final Bindings read =
-          new Bindings(revisions, identityRows(classes), contributingRows(withContributing));
+      final T result = read.apply(revisions);
       if (revisions.equals(store.revisions(classes))) {
-        return read;
+        return result;
       }
     }
-    throw conflict("The table bindings changed while the statement was built. Ask again");
+    throw conflict(refusal);
   }
 
   /**
