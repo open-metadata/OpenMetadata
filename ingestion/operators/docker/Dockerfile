@@ -237,8 +237,6 @@ RUN pip uninstall -y mysqlclient
 # 3.5.6-1~deb13u2, while trixie-security carries the CVE-2026-14457 fix in
 # 3.5.7-1~deb13u2. Querying the source package upgrades openssl, libssl3t64,
 # and libssl-dev together so no scanner-visible binary is left behind.
-# shadow (passwd, login.defs) is in cve_pkgs for CVE-2026-135901 (DSA-6661-1): the
-# trixie base ships 1:4.17.4-2 and trixie-security has 1:4.17.4-2+deb13u1.
 # linux-libc-dev is the third, and the reason CVE-2026-68082 is reported against
 # this image: libc6-dev pulls the kernel headers in for build-essential, a
 # container runs the host kernel so they are a build artifact whose kernel CVEs
@@ -247,6 +245,8 @@ RUN pip uninstall -y mysqlclient
 # finding on the next build rather than being a speculative no-op. Purging it
 # instead would cascade through libc6-dev, which the -dev packages installed at
 # the top of this file still depend on.
+# shadow (passwd, login.defs) is in cve_pkgs for CVE-2026-135901 (DSA-6661-1): the
+# trixie base ships 1:4.17.4-2 and trixie-security has 1:4.17.4-2+deb13u1.
 # The JRE (src:openjdk-NN, via default-jre-headless) sits in the same early apt
 # layer as expat, so trixie-security JDK point releases only land through here.
 # The package sets are computed from dpkg rather than hand-listed. One source
