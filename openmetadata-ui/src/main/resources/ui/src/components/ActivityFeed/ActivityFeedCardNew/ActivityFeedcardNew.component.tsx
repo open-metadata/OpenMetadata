@@ -113,6 +113,9 @@ const getFeedCardWrapperClassName = (
     { 'active-card is-active': isActive }
   );
 
+const getLinkedOwnerType = (entityType: EntityType): OwnerType =>
+  entityType === EntityType.TEAM ? OwnerType.TEAM : OwnerType.USER;
+
 interface ThreadPanelEntityLinkProps {
   about: string;
   entityFQN: string;
@@ -303,7 +306,7 @@ const ActivityFeedCardNew = ({
         <UserPopOverCard
           showUserName
           showUserProfile={false}
-          type={entityType === EntityType.TEAM ? OwnerType.TEAM : OwnerType.USER}
+          type={getLinkedOwnerType(entityType)}
           userName={entityFQN}>
           <Link
             className="break-all text-body header-link"

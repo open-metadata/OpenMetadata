@@ -35,8 +35,8 @@ import {
   isRecognizerFeedbackTask,
   isTagsTaskType,
 } from '../../../utils/TaskActionUtils';
-import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
 import { showSuccessToast } from '../../../utils/ToastUtils';
+import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
 import TaskFeedCardFromTask from './TaskFeedCardFromTask.component';
 
 const MOCK_TASK: Task = {

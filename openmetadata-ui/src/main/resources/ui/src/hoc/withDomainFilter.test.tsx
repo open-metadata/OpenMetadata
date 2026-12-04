@@ -212,8 +212,14 @@ describe('withDomainFilter', () => {
         '/activity/entity/table/7f8baaa6-6bf2-4b57-9a16-dcc0a38746b6',
         { days: 30 },
       ],
-      ['/activity/about', { entityLink: '<#E::table::svc.db.sch.orders>', days: 30, limit: 200 }],
-      ['/activity/mentions', { entityLink: '<#E::table::svc.db.sch.orders>', days: 30, limit: 200 }],
+      [
+        '/activity/about',
+        { entityLink: '<#E::table::svc.db.sch.orders>', days: 30, limit: 200 },
+      ],
+      [
+        '/activity/mentions',
+        { entityLink: '<#E::table::svc.db.sch.orders>', days: 30, limit: 200 },
+      ],
     ])("should leave an asset's own activity unscoped (%s)", (url, params) => {
       (getPathNameFromWindowLocation as jest.Mock).mockReturnValue(
         '/table/svc.db.sch.orders'
