@@ -69,15 +69,12 @@ import { EntityReference } from '../../../generated/type/entityReference';
 import { LifeCycle } from '../../../generated/type/lifeCycle';
 import { Style } from '../../../generated/type/schema';
 import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
+import { useActiveAnnouncements } from '../../../hooks/useActiveAnnouncements';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import { QueryVoteType } from '../../../interface/entity/vote.interface';
-import {
-  AnnouncementEntity,
-  getActiveAnnouncements,
-} from '../../../rest/announcementsAPI';
 import { triggerOnDemandApp } from '../../../rest/applicationAPI';
 import { getDataQualityLineage } from '../../../rest/lineageAPI';
 import { getContainerAncestors } from '../../../rest/storageAPI';
@@ -262,9 +259,10 @@ export const DataAssetsHeader = ({
 
   const [isAnnouncementDrawerOpen, setIsAnnouncementDrawerOpen] =
     useState<boolean>(false);
-  const [activeAnnouncements, setActiveAnnouncements] = useState<
-    AnnouncementEntity[]
-  >([]);
+  const { announcements: activeAnnouncements } = useActiveAnnouncements(
+    entityType,
+    isCustomizedView ? undefined : dataAsset.fullyQualifiedName
+  );
 
   const fetchDQFailureCount = useCallback(async () => {
     if (!tableClassBase.getAlertEnableStatus() || !isDqAlertSupported) {
@@ -344,18 +342,6 @@ export const DataAssetsHeader = ({
     );
   }, [dqFailureCount, isDqAlertSupported, dataAsset, entityType, navigate, t]);
 
-  const fetchActiveAnnouncement = useCallback(async () => {
-    try {
-      const announcements = await getActiveAnnouncements(
-        getEntityFeedLink(entityType, dataAsset.fullyQualifiedName ?? '')
-      );
-
-      setActiveAnnouncements(announcements.data ?? []);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    }
-  }, [entityType, dataAsset.fullyQualifiedName]);
-
   const fetchContainerAncestors = useCallback(
     async (fqn: string) => {
       if (isEmpty(fqn)) {
@@ -376,7 +362,6 @@ export const DataAssetsHeader = ({
 
   useEffect(() => {
     if (dataAsset.fullyQualifiedName && !isCustomizedView) {
-      void fetchActiveAnnouncement();
       void fetchDQFailureCount();
     }
     if (entityType === EntityType.CONTAINER && !isCustomizedView) {
@@ -386,7 +371,6 @@ export const DataAssetsHeader = ({
     dataAsset.fullyQualifiedName,
     entityType,
     isCustomizedView,
-    fetchActiveAnnouncement,
     fetchDQFailureCount,
     fetchContainerAncestors,
   ]);

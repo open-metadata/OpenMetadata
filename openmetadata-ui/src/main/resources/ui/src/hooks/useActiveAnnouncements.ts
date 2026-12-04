@@ -12,19 +12,22 @@
  */
 import { AxiosError } from 'axios';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { EntityType } from '../../../enums/entity.enum';
+import { EntityType } from '../enums/entity.enum';
 import {
   AnnouncementEntity,
   getActiveAnnouncements,
-} from '../../../rest/announcementsAPI';
-import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
-import { showErrorToast } from '../../../utils/ToastUtils';
+} from '../rest/announcementsAPI';
+import { getEntityFeedLink } from '../utils/EntityPureUtils';
+import { showErrorToast } from '../utils/ToastUtils';
 
 /**
  * The entity's announcements that are active now, for the banner under its header. `refetch`
  * reloads them, e.g. once the announcement drawer has closed after an edit.
  */
-export const useActiveAnnouncements = (entityType: EntityType, fqn: string) => {
+export const useActiveAnnouncements = (
+  entityType: EntityType,
+  fqn?: string
+) => {
   const [announcements, setAnnouncements] = useState<AnnouncementEntity[]>([]);
   // Only the latest request may write: a slower one for the previous service would replace it.
   const latestRequestRef = useRef(0);
