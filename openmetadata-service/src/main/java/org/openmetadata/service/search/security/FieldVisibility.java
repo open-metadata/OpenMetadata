@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.openmetadata.search.IndexMapping;
@@ -82,19 +83,29 @@ public final class FieldVisibility {
 
   private final List<RestrictedField> rules;
   private final Function<String, IndexMapping> mappingLookup;
+  private final Supplier<String> clusterAlias;
 
   public FieldVisibility(SearchRepository searchRepository) {
-    this(DEFAULT_RULES, resolveLookup(searchRepository));
+    this(DEFAULT_RULES, resolveLookup(searchRepository), searchRepository::getClusterAlias);
   }
 
   public FieldVisibility(
       List<RestrictedField> rules, Function<String, IndexMapping> mappingLookup) {
+    this(rules, mappingLookup, () -> "");
+  }
+
+  public FieldVisibility(
+      List<RestrictedField> rules,
+      Function<String, IndexMapping> mappingLookup,
+      Supplier<String> clusterAlias) {
     this.rules = List.copyOf(Objects.requireNonNull(rules, "rules"));
     this.mappingLookup = Objects.requireNonNull(mappingLookup, "mappingLookup");
+    this.clusterAlias = Objects.requireNonNull(clusterAlias, "clusterAlias");
   }
 
   public static FieldVisibility defaults() {
-    return new FieldVisibility(DEFAULT_RULES, entityType -> lookupMapping(entityType));
+    return new FieldVisibility(
+        DEFAULT_RULES, FieldVisibility::lookupMapping, FieldVisibility::currentClusterAlias);
   }
 
   /** Fields that must be excluded from {@code _source} for {@code scope} reading {@code index}. */
@@ -137,17 +148,30 @@ public final class FieldVisibility {
     return Collections.unmodifiableSet(hidden);
   }
 
+  /**
+   * Whether an index expression reaches the entity's documents. Each part is compared without its
+   * remote-cluster and cluster-alias prefixes, which callers add through getIndexOrAliasName; an
+   * excluded part ({@code -name}) never reaches.
+   */
   private boolean targetsEntityType(String index, String entityType) {
     boolean targets = false;
     if (!nullOrEmpty(index)) {
       Set<String> names = entityIndexNames(entityType);
-      for (String rawPart : index.split(",")) {
-        if (partMatchesEntity(rawPart.trim(), names)) {
-          targets = true;
-        }
-      }
+      targets =
+          Arrays.stream(index.split(","))
+              .map(String::trim)
+              .filter(part -> !part.startsWith("-"))
+              .map(this::withoutClusterPrefixes)
+              .anyMatch(part -> partMatchesEntity(part, names));
     }
     return targets;
+  }
+
+  private String withoutClusterPrefixes(String part) {
+    String local = part.substring(part.lastIndexOf(':') + 1);
+    String alias = clusterAlias.get();
+    String prefix = nullOrEmpty(alias) ? "" : alias + IndexMapping.INDEX_NAME_SEPARATOR;
+    return !prefix.isEmpty() && local.startsWith(prefix) ? local.substring(prefix.length()) : local;
   }
 
   private boolean partMatchesEntity(String part, Set<String> entityIndexNames) {
@@ -207,6 +231,11 @@ public final class FieldVisibility {
   private static IndexMapping lookupMapping(String entityType) {
     SearchRepository repository = Entity.getSearchRepository();
     return repository != null ? repository.getIndexMapping(entityType) : null;
+  }
+
+  private static String currentClusterAlias() {
+    SearchRepository repository = Entity.getSearchRepository();
+    return repository != null ? repository.getClusterAlias() : "";
   }
 
   private static SearchAggregationNode copyWithTopHitsExcludes(

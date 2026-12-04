@@ -46,6 +46,29 @@ class FieldVisibilityTest {
   }
 
   @Test
+  void emailIsHiddenOnIndexesNamedWithTheClusterAlias() {
+    FieldVisibility aliased =
+        new FieldVisibility(FieldVisibility.DEFAULT_RULES, type -> null, () -> "openmetadata");
+    SubjectContext plain = user(false, false);
+
+    assertEquals(
+        Set.of("email"),
+        aliased.hiddenFields(AccessScope.forUser(plain), "openmetadata_user_search_index"));
+    assertEquals(
+        Set.of("email"),
+        aliased.hiddenFields(AccessScope.forUser(plain), "remote:openmetadata_user_search_index"));
+    assertEquals(
+        Set.of("email"),
+        aliased.hiddenFields(
+            AccessScope.forUser(plain), "openmetadata_table_search_index,openmetadata_user*"));
+  }
+
+  @Test
+  void anExcludedIndexDoesNotHideItsFields() {
+    assertTrue(hidden(user(false, false), "table_search_index,-user_search_index").isEmpty());
+  }
+
+  @Test
   void emailIsVisibleToAdminsAndBots() {
     assertTrue(hidden(user(true, false), "user_search_index").isEmpty());
     assertTrue(hidden(user(false, true), "user_search_index").isEmpty());
