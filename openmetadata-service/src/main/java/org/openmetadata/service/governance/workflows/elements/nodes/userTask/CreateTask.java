@@ -94,6 +94,7 @@ import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.Inp
 import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.helper.WorkflowVariableResolver;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
+import org.openmetadata.service.governance.workflows.util.ApprovalCycle.PriorStart;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycleHistory;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycleHistory.CycleChanges;
@@ -1371,16 +1372,24 @@ public class CreateTask implements TaskListener {
               Entity.getEntityRepository(entityType), entity.getId());
       Object triggeringVersion =
           variables.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE);
+      List<PriorStart> priorStarts =
+          priors.stream()
+              .map(
+                  prior -> WorkflowHandler.getInstance().priorApprovalStart(prior.getId(), current))
+              .toList();
       double base =
           ApprovalCycle.baseVersion(
               TriggeringChange.baseVersion(current, triggeringVersion),
-              carriedApprovalBases(ownRange, priors, current),
+              carriedApprovalBases(ownRange, priorStarts),
               () -> ApprovalCycleHistory.previousVersion(current));
       CycleChanges changes = history.changesSince(current, base);
       ApprovalCycle.recordReviewedRange(
           variables,
           new ReviewedRange(current.getId(), base, current.getVersion(), current.getUpdatedAt()));
-      preview = new CyclePreview(base, changes.changes(), changes.complete());
+      // A prior whose start is unknown may hold an edit this cycle cannot see, so the preview
+      // warns.
+      boolean priorStartsKnown = priorStarts.stream().allMatch(PriorStart::known);
+      preview = new CyclePreview(base, changes.changes(), changes.complete() && priorStartsKnown);
     }
     return preview;
   }
@@ -1395,13 +1404,11 @@ public class CreateTask implements TaskListener {
 
   // Only runtime state may widen the rollback interval. Task payloads can be edited through REST.
   private static List<Double> carriedApprovalBases(
-      Optional<ReviewedRange> ownRange, List<Task> priors, EntityInterface<?> current) {
+      Optional<ReviewedRange> ownRange, List<PriorStart> priorStarts) {
     return Stream.concat(
             ownRange.stream().map(ReviewedRange::base),
-            priors.stream()
-                .map(
-                    prior ->
-                        WorkflowHandler.getInstance().priorApprovalBase(prior.getId(), current))
+            priorStarts.stream()
+                .map(PriorStart::base)
                 .filter(OptionalDouble::isPresent)
                 .map(OptionalDouble::getAsDouble))
         .toList();

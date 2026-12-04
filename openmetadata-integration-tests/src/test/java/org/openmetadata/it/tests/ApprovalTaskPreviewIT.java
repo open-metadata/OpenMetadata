@@ -27,6 +27,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -192,6 +193,28 @@ public class ApprovalTaskPreviewIT {
                 SYNONYMS,
                 added("Alias")));
     assertNotEquals(opened.getId(), superseding.getId());
+  }
+
+  // A task opened on 1.13 recorded neither a reviewed range nor its triggering edit, so the next
+  // task cannot see where the earlier cycle began and marks its preview incomplete.
+  @Test
+  void aPriorTaskWithoutARangeOrTriggeringEditMarksTheNextPreviewIncomplete(TestNamespace ns)
+      throws Exception {
+    GlossaryTerm term = approvedTerm(ns, "norun", "Original definition");
+
+    editDescription(SdkClients.adminClient(), term, "Edited definition");
+    Task opened =
+        awaitPreview(
+            term, Map.of(DESCRIPTION, replaced("Edited definition", "Original definition")));
+    forgetRunVariables(opened, ApprovalCycle.REVIEWED_RANGE_VARIABLE, "triggeringVersion");
+    addSynonym(SdkClients.adminClient(), term, "Alias");
+
+    Task superseding = awaitPreview(term, Map.of(SYNONYMS, added("Alias")));
+    assertNotEquals(opened.getId(), superseding.getId());
+    assertEquals(
+        Boolean.TRUE,
+        JsonUtils.getMap(superseding.getPayload())
+            .get(ChangePreviewUtils.PROPOSED_CHANGES_INCOMPLETE_KEY));
   }
 
   // Task payloads can carry stale display data, including a start from an earlier approval cycle.
@@ -699,6 +722,11 @@ public class ApprovalTaskPreviewIT {
 
   // Earlier servers recorded no reviewed range on the run, so this removes it from every execution.
   private static void forgetReviewedRange(Task task) {
+    forgetRunVariables(task, ApprovalCycle.REVIEWED_RANGE_VARIABLE);
+  }
+
+  // Removes every variable of the task's run whose name ends with one of the given names.
+  private static void forgetRunVariables(Task task, String... names) {
     RuntimeService runtime = WorkflowHandler.getInstance().getRuntimeService();
     String root =
         runtime
@@ -709,7 +737,7 @@ public class ApprovalTaskPreviewIT {
     for (org.flowable.engine.runtime.Execution execution :
         runtime.createExecutionQuery().rootProcessInstanceId(root).list()) {
       runtime.getVariablesLocal(execution.getId()).keySet().stream()
-          .filter(name -> name.endsWith(ApprovalCycle.REVIEWED_RANGE_VARIABLE))
+          .filter(name -> Arrays.stream(names).anyMatch(name::endsWith))
           .forEach(name -> runtime.removeVariableLocal(execution.getId(), name));
     }
   }

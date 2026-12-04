@@ -1,7 +1,7 @@
 # Approval rejection restores the reviewed edit
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-27 (initial); v2 2026-12-04 (a prior task without a recorded interval carries its triggering edit, a CSV import version is read against its predecessor, the prior decision lookup shares the read cap)
+- **Revisions:** v1 2026-11-27 (initial); v2 2026-12-04 (a prior task without a recorded interval carries its triggering edit, a CSV import version is read against its predecessor, the prior decision lookup shares the read cap, a 1.13 prior marks the preview incomplete)
 - **Deciders:** Vamsi-klu, yan-3005
 - **Guard:** `ApprovalTaskPreviewIT`, `ApprovalCycleHistoryTest`
 - **Related:** #35456, #38857, ADR:2026-11-26-an-approval-preview-lists-the-change-since-its-cycle-began
@@ -45,7 +45,9 @@ automation did outside review.
    the base, as a whole snapshot rollback would; a later edit to the same field still wins, and an
    edit by automation that ends the gap is kept. Without a readable base, only the reached changes
    are previewed and undone. A prior task whose run recorded no interval, one opened before the
-   upgrade, carries the predecessor of its run's triggering edit, read from the run's variables.
+   upgrade, carries the predecessor of its run's triggering edit, read from the run's variables. A
+   run that recorded neither (opened on 1.13) leaves its start unknown, so the new task previews
+   its own cycle and is marked incomplete.
    If a prior task's recorded interval cannot be read, open the task with any carried preview and
    mark it incomplete without recording a new interval.
 

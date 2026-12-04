@@ -42,6 +42,15 @@ public final class ApprovalCycle {
         .orElseGet(unknownBase);
   }
 
+  /**
+   * Where a prior approval task's cycle began. A run from a server that recorded neither its
+   * reviewed range nor its triggering edit (1.13) leaves the start unknown.
+   */
+  public record PriorStart(OptionalDouble base, boolean known) {
+    public static final PriorStart NONE = new PriorStart(OptionalDouble.empty(), true);
+    public static final PriorStart UNKNOWN = new PriorStart(OptionalDouble.empty(), false);
+  }
+
   /** The exact history interval the approval task displayed. */
   public record ReviewedRange(UUID entityId, double base, double tip, Long tipUpdatedAt) {
     ReviewedRange(double base, double tip) {

@@ -36,6 +36,7 @@ import java.time.ZonedDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalDouble;
 import java.util.UUID;
 import org.flowable.common.engine.api.FlowableException;
 import org.flowable.engine.delegate.DelegateExecution;
@@ -43,6 +44,7 @@ import org.flowable.task.service.delegate.DelegateTask;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -50,8 +52,10 @@ import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.changeRequest.ReviewPolicy;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.DataAccessRequestPayload;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
@@ -61,11 +65,13 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
+import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
+import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils.CyclePreview;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
@@ -1322,7 +1328,7 @@ class CreateTaskTest {
     Mockito.doReturn(term).when(repository).find(termId, Include.ALL, false);
     Mockito.doReturn(term).when(repository).getVersion(termId, "0.3");
     WorkflowHandler workflowHandler = Mockito.mock(WorkflowHandler.class);
-    when(workflowHandler.priorApprovalBase(prior.getId(), term))
+    when(workflowHandler.priorApprovalStart(prior.getId(), term))
         .thenThrow(new FlowableException("Prior task completed before its range could be read"));
 
     try (MockedStatic<Entity> entity = mockStatic(Entity.class);
@@ -1389,6 +1395,78 @@ class CreateTaskTest {
     assertTrue(ApprovalCycle.reviewedRange(variables, "review", termId).isEmpty());
     assertNull(store.get("review_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE));
     assertNull(store.get("global_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE));
+  }
+
+  // A prior task opened on a server that recorded neither its reviewed range nor its triggering
+  // edit (1.13) may hold an edit this cycle cannot see, so the preview is marked incomplete.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void testPriorWithAnUnknownStartMarksThePreviewIncomplete(boolean priorStartKnown) {
+    UUID termId = UUID.randomUUID();
+    ChangeDescription edit =
+        new ChangeDescription()
+            .withPreviousVersion(0.2)
+            .withFieldsUpdated(
+                List.of(
+                    new FieldChange()
+                        .withName("description")
+                        .withOldValue("D0")
+                        .withNewValue("D1")));
+    GlossaryTerm term =
+        new GlossaryTerm()
+            .withId(termId)
+            .withName("term")
+            .withFullyQualifiedName("glossary.term")
+            .withVersion(0.3)
+            .withUpdatedBy("alice")
+            .withChangeDescription(edit);
+    GlossaryTerm before =
+        new GlossaryTerm()
+            .withId(termId)
+            .withName("term")
+            .withFullyQualifiedName("glossary.term")
+            .withVersion(0.2)
+            .withUpdatedBy("alice");
+    Task prior = openApproval(UUID.randomUUID(), 1_000L);
+    Map<String, Object> store = new HashMap<>();
+    DelegateExecution execution = Mockito.mock(DelegateExecution.class);
+    when(execution.getCurrentActivityId()).thenReturn("review.task");
+    when(execution.getVariable(Mockito.anyString()))
+        .thenAnswer(invocation -> store.get(invocation.getArgument(0)));
+    Mockito.doAnswer(invocation -> store.put(invocation.getArgument(0), invocation.getArgument(1)))
+        .when(execution)
+        .setVariable(Mockito.anyString(), Mockito.any());
+    EntityRepository<?> repository = Mockito.mock(EntityRepository.class);
+    Mockito.doReturn(term).when(repository).find(termId, Include.ALL, false);
+    Mockito.doReturn(term).when(repository).getVersion(termId, "0.3");
+    Mockito.doReturn(before).when(repository).getVersion(termId, "0.2");
+    WorkflowHandler workflowHandler = Mockito.mock(WorkflowHandler.class);
+    when(workflowHandler.priorApprovalStart(prior.getId(), term))
+        .thenReturn(
+            priorStartKnown
+                ? new ApprovalCycle.PriorStart(OptionalDouble.of(0.2), true)
+                : ApprovalCycle.PriorStart.UNKNOWN);
+
+    CyclePreview preview;
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class);
+        MockedStatic<WorkflowHandler> workflows = mockStatic(WorkflowHandler.class);
+        MockedStatic<WorkflowEventConsumer> events = mockStatic(WorkflowEventConsumer.class)) {
+      entity.when(() -> Entity.getEntityTypeFromObject(term)).thenReturn(Entity.GLOSSARY_TERM);
+      entity.when(() -> Entity.getEntityRepository(Entity.GLOSSARY_TERM)).thenReturn(repository);
+      workflows.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
+
+      preview =
+          CreateTask.cyclePreview(
+              new WorkflowVariableHandler(execution),
+              "GlossaryTermApprovalWorkflow",
+              term,
+              List.of(prior),
+              false);
+    }
+
+    assertEquals(0.2, preview.baseVersion());
+    assertEquals(List.of(edit), preview.changes());
+    assertEquals(priorStartKnown, preview.complete());
   }
 
   private static Task openApproval(UUID workflowDefinitionId, long createdAt) {

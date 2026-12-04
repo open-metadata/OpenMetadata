@@ -1,6 +1,7 @@
 package org.openmetadata.service.governance.workflows;
 
 import static org.openmetadata.service.governance.workflows.Workflow.APPROVE_CONDITION;
+import static org.openmetadata.service.governance.workflows.Workflow.CHANGE_REQUEST_ID_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.FAILURE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
@@ -29,7 +30,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.UUID;
@@ -98,6 +98,7 @@ import org.openmetadata.service.governance.workflows.flowable.sql.SqlMapper;
 import org.openmetadata.service.governance.workflows.flowable.sql.UnlockExecutionSql;
 import org.openmetadata.service.governance.workflows.flowable.sql.UnlockJobSql;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
+import org.openmetadata.service.governance.workflows.util.ApprovalCycle.PriorStart;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.DeadlockRetry;
@@ -1332,33 +1333,39 @@ public class WorkflowHandler {
       String processInstanceId, String nodeName, List<String> voters) {}
 
   /**
-   * The version a prior approval task's cycle began at, from its run's runtime state: the range it
-   * recorded, or, for a task opened by a server that recorded none, the version before its run's
-   * triggering edit, so that edit stays in the new task's cycle.
+   * Where a prior approval task's cycle began, from its run's runtime state: the range it recorded,
+   * or, for a task opened by a server that recorded none, the version before its run's triggering
+   * edit, so that edit stays in the new task's cycle. A run that carries neither (opened on 1.13)
+   * leaves the start unknown. A change request run records neither by design.
    */
-  public OptionalDouble priorApprovalBase(UUID customTaskId, EntityInterface<?> entity) {
+  public PriorStart priorApprovalStart(UUID customTaskId, EntityInterface<?> entity) {
     final Task task = getTaskFromCustomTaskId(customTaskId);
-    OptionalDouble base = OptionalDouble.empty();
+    PriorStart start = PriorStart.NONE;
     if (task != null) {
       TaskService taskService = processEngine.getTaskService();
       String node = getParentActivityId(task.getExecutionId());
       String variable = getNamespacedVariableName(node, ApprovalCycle.REVIEWED_RANGE_VARIABLE);
       Object recorded = variable == null ? null : taskService.getVariable(task.getId(), variable);
+      Object triggeringVersion =
+          taskService.getVariable(
+              task.getId(),
+              getNamespacedVariableName(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE));
       if (recorded != null) {
-        base =
-            ApprovalCycle.rangeFor(recorded, entity.getId()).stream()
-                .mapToDouble(ReviewedRange::base)
-                .findFirst();
-      } else {
-        base =
-            TriggeringChange.baseVersion(
-                entity,
-                taskService.getVariable(
-                    task.getId(),
-                    getNamespacedVariableName(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE)));
+        start =
+            new PriorStart(
+                ApprovalCycle.rangeFor(recorded, entity.getId()).stream()
+                    .mapToDouble(ReviewedRange::base)
+                    .findFirst(),
+                true);
+      } else if (triggeringVersion != null) {
+        start = new PriorStart(TriggeringChange.baseVersion(entity, triggeringVersion), true);
+      } else if (taskService.getVariable(
+              task.getId(), getNamespacedVariableName(GLOBAL_NAMESPACE, CHANGE_REQUEST_ID_VARIABLE))
+          == null) {
+        start = PriorStart.UNKNOWN;
       }
     }
-    return base;
+    return start;
   }
 
   public ApprovalTaskContext approvalTaskContext(UUID customTaskId) {
