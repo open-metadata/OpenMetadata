@@ -35,7 +35,9 @@ or from admins and Data Stewards.
 ## Consequences
 - Users with the default roles claim the listed types as before. Admins and Data Stewards set the
   owner of other items. Owners set before the upgrade stay.
-- A claim rule an admin changed is not migrated: it keeps whatever it names.
+- A claim rule an admin changed is not migrated: it keeps whatever it names. Admins learn of the
+  change from the release notes, which say the rule now lists the data asset types and ask admins
+  who changed it to review its resources. The upgrade logs no warning.
 - A new data asset type can be claimed once it is added to the seed and, for upgraded
   installations, to a migration statement guarded the same way. `OrganizationPolicyDefaultsTest`
   fails when a type with owners and a service is neither listed nor named as an exception.
