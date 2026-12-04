@@ -235,6 +235,14 @@ def test_variant_discovery_is_queryable_json_with_physical_display(describe_json
         pytest.warns(sa.exc.SAWarning, match="future_type"),
     ):
         reflected = get_columns(dialect, connection, "events", "fixture", db_name="catalog")
+        engine = sa.create_engine("databricks://", creator=Mock())
+        try:
+            inspected = sa.inspect(engine).get_columns("events", "fixture", db_name="catalog")
+            assert type(inspected[0]["type"]) is sa.JSON
+            assert isinstance(inspected[0]["type"].dialect_impl(engine.dialect), DatabricksVariant)
+            assert isinstance(inspected[1]["type"], sa.types.NullType)
+        finally:
+            engine.dispose()
 
     variant_type = reflected[0]["type"]
     assert type(variant_type) is sa.JSON
