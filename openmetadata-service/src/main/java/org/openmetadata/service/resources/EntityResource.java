@@ -1458,16 +1458,6 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       List<AuthRequest> authRequests,
       AuthorizationLogic authorizationLogic,
       T entity) {
-    return createOrUpdate(uriInfo, securityContext, authRequests, authorizationLogic, entity, true);
-  }
-
-  private Response createOrUpdate(
-      UriInfo uriInfo,
-      SecurityContext securityContext,
-      List<AuthRequest> authRequests,
-      AuthorizationLogic authorizationLogic,
-      T entity,
-      boolean replayIfCreatedConcurrently) {
     try (var populateGuard = EntityRepository.skipPopulateOnUpsert()) {
       repository.prepareInternal(entity, true);
       // If entity does not exist, this is a create operation, else update operation
@@ -1481,26 +1471,14 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         limits.enforceLimits(securityContext, createResourceContext, operationContext);
         authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
         authorizeCreateOrUpdate(securityContext, entity, null);
-        return createForPut(
-            entity,
-            replayIfCreatedConcurrently,
-            () -> {
-              T createdEntity =
-                  addHref(
-                      uriInfo,
-                      repository.create(
-                          uriInfo,
-                          entity,
-                          securityContext.getUserPrincipal().getName(),
-                          impersonatedBy));
-              return withViewableReferences(
-                  securityContext,
-                  new PutResponse<>(Response.Status.CREATED, createdEntity, ENTITY_CREATED)
-                      .toResponse());
-            },
-            request ->
-                createOrUpdate(
-                    uriInfo, securityContext, authRequests, authorizationLogic, request, false));
+        T createdEntity =
+            addHref(
+                uriInfo,
+                repository.create(
+                    uriInfo, entity, securityContext.getUserPrincipal().getName(), impersonatedBy));
+        return withViewableReferences(
+            securityContext,
+            new PutResponse<>(Response.Status.CREATED, createdEntity, ENTITY_CREATED).toResponse());
       }
       authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
       T stored = entityClass.cast(resourceContext.getEntity());
@@ -1518,7 +1496,9 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * Runs the create of a PUT. Two PUTs for a name that does not exist yet both pass the existence
    * check and both insert, and the loser's duplicate key would fail an upsert that is meant to be
    * idempotent. The loser is replayed once as a PUT, which now finds the stored entity, so it is
-   * authorized and applied as the update it has become.
+   * authorized and applied as the update it has become. Only the overload that derives its own
+   * edit checks replays: one given caller-built auth requests would reuse the create's checks
+   * (ADR:2026-12-04-a-put-that-loses-a-concurrent-create-is-replayed-as-an-update).
    */
   private Response createForPut(
       T entity,
