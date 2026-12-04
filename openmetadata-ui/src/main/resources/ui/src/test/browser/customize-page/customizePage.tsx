@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
 import { applyPatch, deepClone, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { expect } from 'vitest';
@@ -26,7 +25,8 @@ import { queryClient } from '../../../queryClient';
 import { uid } from '../fixtures/entities';
 import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
-import { renderApp, RenderAppOptions } from '../renderWithApp';
+import { RenderAppOptions } from '../renderWithApp';
+import { closeToasts, renderWithToasts } from '../session';
 import { scaled } from '../timeouts';
 
 const persona = (i: number, name: string, displayName: string): Persona => ({
@@ -137,26 +137,6 @@ export const serveDocStore = (p: Persona = PERSONA): DocStore => {
 /** The page of `type` in the persona's stored document. */
 export const savedPage = (store: DocStore, type: PageType): Page | undefined =>
   store.current()?.data.pages?.find((saved: Page) => saved.pageType === type);
-
-/** Mounts the app with the real toast host, so a save's toast shows. */
-export const renderWithToasts = (
-  url: string,
-  user?: User,
-  options: RenderAppOptions = {}
-) =>
-  renderApp(url, user, {
-    ...options,
-    wrap: (app) => (
-      <>
-        <ToastProvider />
-        {options.wrap ? options.wrap(app) : app}
-      </>
-    ),
-  });
-
-/** Toasts live in a module-level queue that outlives the page. */
-export const closeToasts = () =>
-  toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
 
 /** Opens the persona's Customize UI tab at `category` (e.g. `Data Assets`). */
 export const openCustomizeUI = async (

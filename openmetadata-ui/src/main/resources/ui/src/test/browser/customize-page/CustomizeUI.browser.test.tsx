@@ -32,15 +32,14 @@ import '../entity-matrix/entityMatrix';
 import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
+import { closeToasts, renderWithToasts } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
-  closeToasts,
   DocStore,
   NAVIGATION_PERSONA,
   openCustomizeUI,
   PERSONA,
   PERSONA_USER,
-  renderWithToasts,
   saveLayout,
   serveDocStore,
   switchToPersonaUser,

@@ -284,6 +284,9 @@ jobs:
           persist-credentials: false
       - name: Build the Java integration test runtime
         uses: ./.github/actions/java-integration-build
+        with:
+          # The maven_profile of each it-* job below; a test keeps the two in step.
+          profiles: '["mysql-elasticsearch", "postgres-opensearch", "cache-tests"]'
 
   it-mysql-elasticsearch:
     needs: [plan, backend-checks, integration-test-build]
@@ -296,7 +299,6 @@ jobs:
     permissions:
       contents: read
       checks: write
-      packages: read
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
       profile_label: mysql-elasticsearch
@@ -316,7 +318,6 @@ jobs:
     permissions:
       contents: read
       checks: write
-      packages: read
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
       profile_label: postgres-opensearch
@@ -335,7 +336,6 @@ jobs:
     permissions:
       contents: read
       checks: write
-      packages: read
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
       profile_label: postgres-elasticsearch-redis
