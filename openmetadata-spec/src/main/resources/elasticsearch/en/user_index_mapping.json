@@ -169,9 +169,13 @@
         "type": "text"
       },
       "email": {
-        "type": "keyword",
-        "index": false,
-        "doc_values": false
+        "type": "text",
+        "fields": {
+          "keyword": {
+            "type": "keyword",
+            "ignore_above": 256
+          }
+        }
       },
       "isAdmin": {
         "type": "boolean"

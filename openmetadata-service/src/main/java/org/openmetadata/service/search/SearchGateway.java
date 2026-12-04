@@ -69,6 +69,7 @@ public final class SearchGateway {
         policies.forRead(
             scope, operation.index(), operation.memoryStatuses(), operation.pinnedMemoryAnchors());
     requireExactWhenNeeded(operation, policy);
+    refuseHiddenValueReads(operation, policy);
     recordRead(scope, operation);
     return disabledIndexes.isDisabled(operation.index())
         ? engine.empty(operation)
@@ -150,6 +151,18 @@ public final class SearchGateway {
               + " on index '"
               + operation.index()
               + "' because the caller's access policy is approximated",
+          Response.Status.FORBIDDEN);
+    }
+  }
+
+  private static void refuseHiddenValueReads(ReadOperation<?> operation, ReadPolicy policy) {
+    if (operation.valueReads().reveals(policy.hiddenFields())) {
+      throw new SearchException(
+          "Fields "
+              + policy.hiddenFields()
+              + " of index '"
+              + operation.index()
+              + "' can be searched but not sorted, aggregated or scripted on by this caller",
           Response.Status.FORBIDDEN);
     }
   }

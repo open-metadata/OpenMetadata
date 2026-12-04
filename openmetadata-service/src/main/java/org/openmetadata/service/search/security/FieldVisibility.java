@@ -38,11 +38,11 @@ import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
- * Declarative registry of search fields whose {@code _source} values are hidden from callers
- * outside their permitted {@link Audience}. Indexing and doc-values are disabled in the index
- * mapping itself ({@code "index": false, "doc_values": false}), so restricted fields cannot be
- * matched, sorted, or aggregated regardless of query syntax
- * (ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads).
+ * Declarative registry of search fields whose values are hidden from callers outside their
+ * permitted {@link Audience}. A hidden field is left out of returned {@code _source} documents and
+ * top hits, and {@link org.openmetadata.service.search.SearchGateway} refuses sorting, aggregating
+ * or scripting on it. Matching on it stays open: every caller can find a user by email
+ * (ADR:2026-12-04-every-caller-searches-user-email).
  */
 public final class FieldVisibility {
   public static final String EMAIL_FIELD = "email";

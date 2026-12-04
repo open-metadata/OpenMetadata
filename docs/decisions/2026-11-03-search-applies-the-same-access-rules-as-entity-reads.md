@@ -2,7 +2,8 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-03 (initial); v2 2026-11-04 (a script is refused); v3 2026-11-04
-  (query-string field names are read as the engine reads them)
+  (query-string field names are read as the engine reads them); v4 2026-12-04 (matching on email
+  moved to ADR:2026-12-04-every-caller-searches-user-email)
 - **Deciders:** Mohit Yadav
 - **Guard:** `SearchAccessRulesIT`, `McpSearchEmailIT`, `PrivateFieldReferencesTest`,
   `PrivateSearchFieldsTest`, `ElasticSearchPrivateFieldsTest`, `OpenSearchPrivateFieldsTest`,
@@ -68,3 +69,9 @@ entity reads, a user's email, is masked in search and in the event listings too.
   non-admin allowed to view bots gets an error there until it sends that clause for admins only.
 - A new index that copies part of an entity copies the fields that entity's rules read and is
   registered as its child for search access control.
+
+## Amendment (v4, 2026-12-04)
+Every caller may now match on user email; the value is still hidden from callers who are neither
+admins nor bots, and sorting, aggregating or scripting on it is refused. The refusal of searches that
+name an email field, search every field, run a script or carry a non-JSON filter is withdrawn. See
+ADR:2026-12-04-every-caller-searches-user-email. The other rules of this record stand.

@@ -47,6 +47,11 @@ public sealed interface ReadOperation<R> {
     return List.of();
   }
 
+  /** The fields whose values this read returns outside {@code _source}. */
+  default ValueReads valueReads() {
+    return ValueReads.NONE;
+  }
+
   /** Offset/size page specification. */
   record Page(int from, int size) {}
 
@@ -83,6 +88,11 @@ public sealed interface ReadOperation<R> {
   record DeepSpec(SearchSortFilter sort, Cursor cursor) {}
 
   record Search(SearchRequest request) implements ReadOperation<Response> {
+    @Override
+    public ValueReads valueReads() {
+      return ValueReads.ofFields(request.getSortFieldParam());
+    }
+
     public Search {
       Objects.requireNonNull(request, "request");
     }
@@ -99,6 +109,11 @@ public sealed interface ReadOperation<R> {
   }
 
   record SearchForExport(SearchRequest request) implements ReadOperation<SearchResultListMapper> {
+    @Override
+    public ValueReads valueReads() {
+      return ValueReads.ofFields(request.getSortFieldParam());
+    }
+
     public SearchForExport {
       Objects.requireNonNull(request, "request");
     }
@@ -116,6 +131,11 @@ public sealed interface ReadOperation<R> {
 
   record PreviewSearch(SearchRequest request, SearchSettings searchSettings)
       implements ReadOperation<Response> {
+    @Override
+    public ValueReads valueReads() {
+      return ValueReads.ofFields(request.getSortFieldParam());
+    }
+
     public PreviewSearch {
       Objects.requireNonNull(request, "request");
     }
@@ -158,6 +178,11 @@ public sealed interface ReadOperation<R> {
 
   record OffsetPage(String index, String query, String queryString, String filter, OffsetSpec spec)
       implements ReadOperation<SearchResultListMapper> {
+    @Override
+    public ValueReads valueReads() {
+      return ValueReads.ofSort(spec.sort());
+    }
+
     public OffsetPage {
       Objects.requireNonNull(spec, "spec");
     }
@@ -175,6 +200,11 @@ public sealed interface ReadOperation<R> {
 
   record DeepPage(String index, String query, String filter, String[] fields, DeepSpec spec)
       implements ReadOperation<SearchResultListMapper> {
+    @Override
+    public ValueReads valueReads() {
+      return ValueReads.ofSort(spec.sort());
+    }
+
     public DeepPage {
       Objects.requireNonNull(spec, "spec");
     }
@@ -186,6 +216,11 @@ public sealed interface ReadOperation<R> {
   }
 
   record Aggregate(AggregationRequest request) implements ReadOperation<Response> {
+    @Override
+    public ValueReads valueReads() {
+      return ValueReads.ofFields(request.getFieldName());
+    }
+
     public Aggregate {
       Objects.requireNonNull(request, "request");
     }
@@ -204,6 +239,11 @@ public sealed interface ReadOperation<R> {
   record RawAggregate(String query, String index, SearchAggregation aggregation, String filter)
       implements ReadOperation<JsonObject> {
     @Override
+    public ValueReads valueReads() {
+      return ValueReads.ofAggregation(aggregation);
+    }
+
+    @Override
     public boolean needsExactRows() {
       return true;
     }
@@ -211,6 +251,11 @@ public sealed interface ReadOperation<R> {
 
   record GenericAggregate(String query, String index, SearchAggregation aggregation)
       implements ReadOperation<DataQualityReport> {
+    @Override
+    public ValueReads valueReads() {
+      return ValueReads.ofAggregation(aggregation);
+    }
+
     @Override
     public boolean needsExactRows() {
       return true;
