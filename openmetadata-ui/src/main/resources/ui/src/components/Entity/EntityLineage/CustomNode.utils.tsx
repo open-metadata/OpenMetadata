@@ -208,8 +208,15 @@ const ColumnNameLabel = ({
       excludeTriggerFromTabOrder
       title={`${parentPath}.${name}`}
       triggerClassName="custom-node-column-label tw:flex tw:min-w-0 tw:max-w-full">
-      <span className="tw:min-w-0 tw:truncate tw:text-tertiary">{`${parentPath}.`}</span>
-      <span className="tw:max-w-3/4 tw:shrink-0 tw:truncate">{name}</span>
+      <Typography
+        as="span"
+        className="tw:min-w-0 tw:truncate"
+        color="secondary">
+        {`${parentPath}.`}
+      </Typography>
+      <Typography as="span" className="tw:max-w-3/4 tw:shrink-0 tw:truncate">
+        {name}
+      </Typography>
     </Tooltip>
   ) : (
     <Typography
