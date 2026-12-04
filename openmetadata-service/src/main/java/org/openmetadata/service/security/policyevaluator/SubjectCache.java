@@ -331,7 +331,8 @@ public class SubjectCache {
   private static User loadUserContextFresh(String userName) {
     try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
       LOG.debug("Loading user context from database for user: {}", userName);
-      return Entity.getEntityByName(Entity.USER, userName, USER_CONTEXT_FIELDS, NON_DELETED);
+      return TeamHierarchyResolver.walkingOnce(
+          () -> Entity.getEntityByName(Entity.USER, userName, USER_CONTEXT_FIELDS, NON_DELETED));
     }
   }
 

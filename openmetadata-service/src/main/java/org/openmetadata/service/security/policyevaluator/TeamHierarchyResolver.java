@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -79,6 +80,10 @@ public final class TeamHierarchyResolver {
    */
   private static volatile EntityReference organization;
 
+  // Hierarchies already walked inside walkingOnce, keyed by the starting team ids.
+  private static final ThreadLocal<Map<Set<UUID>, Map<UUID, TeamNode>>> WALKED =
+      new ThreadLocal<>();
+
   private TeamHierarchyResolver() {}
 
   /**
@@ -86,8 +91,31 @@ public final class TeamHierarchyResolver {
    * starting teams themselves.
    */
   public static Map<UUID, TeamNode> closure(final Collection<EntityReference> teams) {
+    final Map<Set<UUID>, Map<UUID, TeamNode>> walked = WALKED.get();
+    return walked == null
+        ? walk(idsOf(teams))
+        : walked.computeIfAbsent(idsOf(teams), ids -> Collections.unmodifiableMap(walk(ids)));
+  }
+
+  /**
+   * Runs {@code load} walking each set of teams at most once, so the lookups of one load share a
+   * walk (e.g. a user's inherited roles and inherited domains).
+   */
+  public static <T> T walkingOnce(final Supplier<T> load) {
+    if (WALKED.get() != null) {
+      return load.get();
+    }
+    WALKED.set(new HashMap<>());
+    try {
+      return load.get();
+    } finally {
+      WALKED.remove();
+    }
+  }
+
+  private static Map<UUID, TeamNode> walk(final Set<UUID> start) {
     final Map<UUID, TeamNode> resolved = new LinkedHashMap<>();
-    Set<UUID> frontier = idsOf(teams);
+    Set<UUID> frontier = start;
     while (!frontier.isEmpty()) {
       final Map<UUID, TeamNode> level = loadNodes(frontier);
       resolved.putAll(level);

@@ -874,18 +874,13 @@ public class UserRepository extends EntityRepository<User> {
         daoCollection
             .relationshipDAO()
             .findToBatch(teamIds, Relationship.HAS.ordinal(), TEAM, Entity.PERSONA);
-    Set<UUID> seen = new HashSet<>();
-    List<EntityReference> inherited = new ArrayList<>();
-    for (CollectionDAO.EntityRelationshipObject record : personaRecords) {
-      UUID personaId = UUID.fromString(record.getToId());
-      if (seen.add(personaId)) {
-        EntityReference ref = Entity.getEntityReferenceById(Entity.PERSONA, personaId, Include.ALL);
-        if (!Boolean.TRUE.equals(ref.getDeleted())) {
-          inherited.add(ref);
-        }
-      }
-    }
-    return inherited;
+    List<UUID> personaIds =
+        personaRecords.stream().map(r -> UUID.fromString(r.getToId())).distinct().toList();
+    Map<UUID, EntityReference> refs = batchResolveRefs(Entity.PERSONA, personaIds);
+    return personaIds.stream()
+        .map(refs::get)
+        .filter(ref -> !Boolean.TRUE.equals(ref.getDeleted()))
+        .toList();
   }
 
   private void assignRoles(User user, List<EntityReference> roles) {
