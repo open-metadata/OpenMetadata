@@ -13,7 +13,10 @@
 import type { Operation } from 'fast-json-patch';
 import type { TestCaseFormType } from '../../components/DataQuality/AddDataQualityTest/AddDataQualityTest.interface';
 import type { TestCase } from '../../generated/tests/testCase';
-import { createUpdatedTestCasePatch } from './DataQualityPureUtils';
+import {
+  createUpdatedTestCasePatch,
+  getNotCoveredTablesQueryFilter,
+} from './DataQualityPureUtils';
 
 const baseTestCase = {
   name: 'tc',
@@ -69,5 +72,22 @@ describe('createUpdatedTestCasePatch description branch', () => {
     });
 
     expect(findDescriptionOp(ops)?.op).toBe('remove');
+  });
+});
+
+describe('getNotCoveredTablesQueryFilter', () => {
+  it('scopes a domain to its sub-domains, matching the coverage count', () => {
+    const { must } = getNotCoveredTablesQueryFilter({
+      domainFqn: 'Parent',
+    }).query.bool;
+
+    expect(must).toContainEqual({
+      bool: {
+        should: [
+          { term: { 'domains.fullyQualifiedName': 'Parent' } },
+          { prefix: { 'domains.fullyQualifiedName': 'Parent.' } },
+        ],
+      },
+    });
   });
 });

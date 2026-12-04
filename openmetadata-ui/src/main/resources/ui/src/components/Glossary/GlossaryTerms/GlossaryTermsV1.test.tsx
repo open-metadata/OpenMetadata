@@ -20,6 +20,7 @@ import {
   MOCK_ASSETS_DATA,
   MOCK_PERMISSIONS,
 } from '../../../mocks/Glossary.mock';
+import { searchQuery } from '../../../rest/searchAPI';
 import {
   fetchEntityActivityCountInto,
   fetchEntityTaskCountsInto,
@@ -283,6 +284,22 @@ describe('Test Glossary-term component', () => {
     expect(fetchActivityCountSpy).not.toHaveBeenCalled();
 
     restoreFeedCountFetchers();
+  });
+
+  it('searches for the term’s assets only while its page is open', () => {
+    jest.useFakeTimers();
+    try {
+      (searchQuery as jest.Mock).mockClear();
+      // One page left before the asset search fires, one that stays.
+      render(<GlossaryTerms {...mockProps} />).unmount();
+      render(<GlossaryTerms {...mockProps} />);
+
+      jest.advanceTimersByTime(500);
+
+      expect(searchQuery).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 
