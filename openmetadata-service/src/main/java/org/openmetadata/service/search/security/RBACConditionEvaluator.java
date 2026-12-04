@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
@@ -555,6 +556,26 @@ public class RBACConditionEvaluator {
       for (EntityReference domain : user.getDomains()) {
         String domainId = domain.getId().toString();
         domainQueries.add(queryBuilderFactory.termQuery("domains.id", domainId));
+        // Entity-level hasDomain() grants a parent domain's users its sub-domains' assets
+        // (SubjectContext.hasDomains); match them by FQN prefix so a new sub-domain is covered
+        // without re-resolving ids.
+        String fqn = domain.getFullyQualifiedName();
+        if (!nullOrEmpty(fqn)) {
+          domainQueries.add(
+              queryBuilderFactory.prefixQuery(
+                  "domains.fullyQualifiedName", fqn + Entity.SEPARATOR));
+          // The sub-domain documents themselves; the domain index normalizes fullyQualifiedName
+          // to lowercase, so the prefix must be lowercased too.
+          domainQueries.add(
+              queryBuilderFactory
+                  .boolQuery()
+                  .must(
+                      List.of(
+                          queryBuilderFactory.termQuery("entityType", Entity.DOMAIN),
+                          queryBuilderFactory.prefixQuery(
+                              "fullyQualifiedName",
+                              (fqn + Entity.SEPARATOR).toLowerCase(Locale.ROOT)))));
+        }
         userDomainIds.add(domainId);
       }
       // A Domain entity is not itself domain-tagged, so the domains.id clauses never match a Domain
