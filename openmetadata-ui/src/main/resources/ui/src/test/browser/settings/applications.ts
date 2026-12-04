@@ -51,6 +51,7 @@ export const dataRetentionApp = (): App =>
       changeEventRetentionPeriod: 7,
       activityThreadsRetentionPeriod: 60,
       activityCommentsRetentionPeriod: 0,
+      activityStreamRetentionPeriod: 90,
       profileDataRetentionPeriod: 1440,
       testCaseResultsRetentionPeriod: 1440,
       auditLogRetentionPeriod: 90,
