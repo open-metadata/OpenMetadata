@@ -219,11 +219,11 @@ jobs:
 
       # Fail-fast checkstyle: if formatting fails, skip unit tests and report
       # the exact files in the summary below.
-      - name: "1/3: Java checkstyle"
+      - name: "1/2: Java checkstyle"
         id: checkstyle
         uses: ./.github/actions/java-checkstyle
 
-      - name: "2/3: Service unit tests"
+      - name: "2/2: Service unit tests"
         id: unit-tests
         if: ${{ steps.checkstyle.outcome == 'success' && needs.plan.outputs.java-unit == 'true' }}
         uses: ./.github/actions/java-service-unit-tests
@@ -234,11 +234,6 @@ jobs:
         with:
           checkstyle-outcome: ${{ steps.checkstyle.outcome }}
           unit-tests-outcome: ${{ steps.unit-tests.outcome }}
-
-      - name: "3/3: TLA+ formal verification"
-        id: tla-check
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && needs.plan.outputs.java-unit == 'true' }}
-        uses: ./.github/actions/tla-check
 
   k8s_operator-unit-tests:
     runs-on: ubuntu-latest

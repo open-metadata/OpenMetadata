@@ -221,10 +221,6 @@ jobs:
         id: docker-smoke
         if: ${{ !cancelled() && needs.plan.outputs.docker-smoke == 'true' && steps.backend-image.outcome == 'success' }}
         run: ./scripts/docker_smoke_test.sh
-      - name: TLA+ formal verification
-        id: tla-check
-        if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.java-unit == 'true' }}
-        uses: ./.github/actions/tla-check
       # The checks run as steps here, so the gate gets their outcomes in the
       # shape of `needs`.
       - name: Verify selected backend checks
@@ -238,8 +234,7 @@ jobs:
               "unit-tests": {"result": "${{ steps.unit-tests.outcome }}"},
               "k8s-operator": {"result": "${{ steps.k8s-operator.outcome }}"},
               "backend-image": {"result": "${{ steps.backend-image.outcome }}"},
-              "docker-smoke": {"result": "${{ steps.docker-smoke.outcome }}"},
-              "tla-check": {"result": "${{ steps.tla-check.outcome }}"}
+              "docker-smoke": {"result": "${{ steps.docker-smoke.outcome }}"}
             }
           expected: |
             {
@@ -248,6 +243,5 @@ jobs:
               "unit-tests": "${{ needs.plan.outputs.java-unit == 'true' && 'success' || 'skipped' }}",
               "k8s-operator": "${{ needs.plan.outputs.java-operator == 'true' && 'success' || 'skipped' }}",
               "backend-image": "${{ needs.plan.outputs.docker-smoke == 'true' && 'success' || 'skipped' }}",
-              "docker-smoke": "${{ needs.plan.outputs.docker-smoke == 'true' && 'success' || 'skipped' }}",
-              "tla-check": "${{ needs.plan.outputs.java-unit == 'true' && 'success' || 'skipped' }}"
+              "docker-smoke": "${{ needs.plan.outputs.docker-smoke == 'true' && 'success' || 'skipped' }}"
             }

@@ -1,6 +1,6 @@
 # OpenMetadata TLA+ Formal Specifications
 
-This directory holds executable [TLA+](https://lamport.azurewebsites.net/tla/tla.html) specifications verified by the **TLC** model checker (`scripts/run_tla_check.sh`) and enforced on every backend PR in `.github/workflows/ci-pr.yml` and `.github/workflows/ci-merge-queue.yml`.
+This directory holds executable [TLA+](https://lamport.azurewebsites.net/tla/tla.html) specifications verified by the **TLC** model checker. `TlaSpecificationsTest` model-checks every spec as part of the `openmetadata-service` unit tests, so a broken invariant fails the backend unit-test check on every PR.
 
 ## When to write or update a TLA+ spec
 
@@ -16,10 +16,10 @@ Use TLA+ for **stateful, concurrent, or protocol-level invariants** where interl
 ## Running TLC locally
 
 ```bash
-./scripts/run_tla_check.sh
+mvn test -pl openmetadata-service -Dtest=TlaSpecificationsTest
 ```
 
-The script downloads and SHA-256-verifies a pinned `tla2tools.jar` under `${XDG_CACHE_HOME:-$HOME/.cache}/openmetadata-tla/` and runs TLC against every `*.cfg` under `specs/tla/`.
+The test downloads and SHA-256-verifies a pinned `tla2tools.jar` under `~/.cache/openmetadata-tla/`, then runs TLC in a child JVM against every `*.cfg` under `specs/tla/` (one JUnit test per model). A failure prints TLC's counterexample trace.
 
 ## Specifications
 

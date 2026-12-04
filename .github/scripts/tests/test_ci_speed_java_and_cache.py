@@ -917,16 +917,9 @@ def test_pr_backend_steps_after_checkstyle_still_run_when_it_fails() -> None:
     # checkstyle; as steps they keep running after an earlier step fails.
     steps = steps_of("ci-pr.yml", "backend-checks-status")
     order = [s.get("id") for s in steps if s.get("id")]
-    assert order == [
-        "checkstyle",
-        "unit-tests",
-        "k8s-operator",
-        "backend-image",
-        "docker-smoke",
-        "tla-check",
-    ]
+    assert order == ["checkstyle", "unit-tests", "k8s-operator", "backend-image", "docker-smoke"]
     for step in steps:
-        if step.get("id") in {"k8s-operator", "backend-image", "docker-smoke", "tla-check"}:
+        if step.get("id") in {"k8s-operator", "backend-image", "docker-smoke"}:
             assert step["if"].startswith("${{ !cancelled() && "), step["id"]
     # Maven and the JDK are set up once, before the first Java step, whenever
     # any Java step is selected.
@@ -939,12 +932,3 @@ def test_pr_backend_steps_after_checkstyle_still_run_when_it_fails() -> None:
         assert step["if"] == (
             "${{ needs.plan.result == 'success' && needs.plan.outputs.java == 'true' }}"
         )
-
-
-def test_merge_queue_runs_tla_check_at_end_of_backend_checks() -> None:
-    steps = steps_of("ci-merge-queue.yml", "backend-checks")
-    tla_steps = [step for step in steps if step.get("id") == "tla-check"]
-    assert len(tla_steps) == 1
-    assert tla_steps[0]["uses"] == "./.github/actions/tla-check"
-    assert tla_steps[0]["if"].startswith("${{ !cancelled() && ")
-    assert steps[-1].get("id") == "tla-check"

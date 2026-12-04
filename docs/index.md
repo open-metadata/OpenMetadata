@@ -57,7 +57,7 @@ index, so only the entry point is listed here. A comment citing `ADR:<date>-<slu
 | Doc | Purpose | Read when | Modified | Freshness |
 |---|---|---|---|---|
 | `docs/decisions/README.md` | When a PR needs a record, the record format, `ADR:` citations (also into Collate's repos), and what checks them | Writing or citing a record; a choice in the code looks arbitrary | 2026-10-08 | CURRENT |
-| `specs/tla/README.md` | Executable TLA+ formal specifications (`PolicyPushdownBounds`, `RbacAuthorizationModel`, `RbacCacheConsistency`) verified by TLC (`./scripts/run_tla_check.sh`) and backend CI `tla-check` | Modifying RBAC policy compilation, `SubjectCache`/`PolicyPushdownCache` invalidation, or adding formal specs for stateful/concurrent protocols | 2026-11-30 | CURRENT |
+| `specs/tla/README.md` | Executable TLA+ formal specifications (`PolicyPushdownBounds`, `RbacAuthorizationModel`, `RbacCacheConsistency`) verified by TLC in the backend unit tests (`TlaSpecificationsTest`) | Modifying RBAC policy compilation, `SubjectCache`/`PolicyPushdownCache` invalidation, or adding formal specs for stateful/concurrent protocols | 2026-11-30 | CURRENT |
 
 ## Plans & specs (`docs/plans/`, `docs/superpowers/`)
 
