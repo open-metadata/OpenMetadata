@@ -233,7 +233,7 @@ base_requirements = {
     "oauthlib>=4.0.1",  # GHSA-3jp2-3mrg-2vxc: device-code grant issues a token for any device_code
     # The fixes below need Python 3.11, so the Python 3.10 fork keeps the vulnerable releases.
     'dnspython>=2.9.2; python_version >= "3.11"',  # GHSA-45c3-73f7-pv4m: name decompression CPU DoS; CVE-2026-128089
-    'filelock>=4.2.1; python_version >= "3.11"',  # GHSA-v4x8-3wr5-3wq8: ReadWriteLock follows planted symlinks
+    'filelock>=4.3.0; python_version >= "3.11"',  # GHSA-v4x8-3wr5-3wq8 (symlinks); GHSA-jcf5-mpj4-xfg8 (ReadWriteLock removes unrelated empty dirs)
 }
 
 plugins: Dict[str, Set[str]] = {  # noqa: UP006
