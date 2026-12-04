@@ -34,10 +34,10 @@ import {
   serveDocStore,
   switchToPersonaUser,
 } from '../customize-page/customizePage';
-import { closeToasts } from '../session';
 import { uid } from '../fixtures/entities';
 import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
+import { closeToasts } from '../session';
 import { suiteTimeout } from '../timeouts';
 import {
   openLandingPage,

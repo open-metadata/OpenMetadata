@@ -29,11 +29,11 @@ import {
   serveDocStore,
   switchToPersonaUser,
 } from '../customize-page/customizePage';
-import { closeToasts } from '../session';
 import { uid } from '../fixtures/entities';
 import { searchPage } from '../fixtures/paging';
 import { worker } from '../msw';
 import { currentUrl } from '../renderWithApp';
+import { closeToasts } from '../session';
 import { suiteTimeout } from '../timeouts';
 import {
   addWidget,

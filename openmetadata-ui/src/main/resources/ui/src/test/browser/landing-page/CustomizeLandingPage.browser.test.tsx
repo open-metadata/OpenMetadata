@@ -29,8 +29,8 @@ import {
   serveDocStore,
   switchToPersonaUser,
 } from '../customize-page/customizePage';
-import { closeToasts } from '../session';
 import { currentUrl } from '../renderWithApp';
+import { closeToasts } from '../session';
 import { suiteTimeout } from '../timeouts';
 import {
   addWidget,
