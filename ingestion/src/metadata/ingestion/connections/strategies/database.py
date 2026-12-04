@@ -27,6 +27,7 @@ from metadata.ingestion.connections.builders import (
     get_connection_args_common,
     get_connection_url_common,
 )
+from metadata.ingestion.connections.secrets import copy_connection_settings
 from metadata.ingestion.connections.strategies.base import ClientStrategy
 from metadata.utils.credentials import get_azure_access_token
 
@@ -69,8 +70,7 @@ class AzureAdStrategy(ClientStrategy[ConnectionConfig, "Engine"]):
         # Copy with the token swapped in as a basic-auth password so the caller's
         # service_connection keeps its Azure authType (and the short-lived token
         # never leaks back into it).
-        connection = self._connection.model_copy(
-            update={"authType": BasicAuth.model_validate({"password": access_token})},
-            deep=True,
-        )
+        connection = copy_connection_settings(self._connection)
+        # Concrete database configs carry authType; the generic BaseModel bound cannot express it.
+        connection.authType = BasicAuth.model_validate({"password": access_token})  # pyright: ignore[reportAttributeAccessIssue]
         return BasicAuthStrategy(connection).build()

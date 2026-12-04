@@ -22,7 +22,7 @@ from metadata.generated.schema.entity.services.connections.messaging.redpandaCon
 from metadata.generated.schema.entity.services.connections.testConnectionResult import (
     TestConnectionResult,
 )
-from metadata.ingestion.connections.connection import BaseConnection
+from metadata.ingestion.connections.connection import IsolatedConnection
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.messaging.kafka.connection import KafkaClient
 from metadata.ingestion.source.messaging.kafka.connection import (
@@ -37,9 +37,9 @@ from metadata.utils.logger import ingestion_logger
 logger = ingestion_logger()
 
 
-class RedpandaConnection(BaseConnection[RedpandaConnectionConfig, KafkaClient]):
-    def _get_client(self) -> KafkaClient:
-        client = get_kafka_connection(self.service_connection)
+class RedpandaConnection(IsolatedConnection[RedpandaConnectionConfig, KafkaClient]):
+    def _get_client_from_settings(self, connection) -> KafkaClient:
+        client = get_kafka_connection(connection)
         self._on_close(client.close_consumer)
         return client
 

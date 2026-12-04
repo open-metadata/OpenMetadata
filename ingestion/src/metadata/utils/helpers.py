@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import inspect
 import io
 import itertools
 import pprint
@@ -26,6 +27,7 @@ import sys
 import tokenize
 from collections.abc import Iterable  # noqa: TC003
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 from math import floor, log
 from pathlib import Path
 from typing import Any
@@ -44,6 +46,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 )
 from metadata.generated.schema.type.basic import EntityLink  # noqa: TC001
 from metadata.generated.schema.type.tagLabel import TagLabel  # noqa: TC001
+from metadata.ingestion.connections.secrets import copy_connection_settings
 from metadata.utils.constants import DEFAULT_DATABASE
 from metadata.utils.logger import utils_logger
 
@@ -671,39 +674,55 @@ def init_staging_dir(directory: str) -> None:
     location.mkdir(parents=True, exist_ok=True)
 
 
+def with_service_connection(source: WorkflowSource, connection: Any) -> WorkflowSource:
+    """Replace settings in a detached source, preserving the configured source."""
+    working = copy_connection_settings(source)
+    assert working.serviceConnection is not None
+    working.serviceConnection.root = working.serviceConnection.root.model_copy(
+        update={"config": copy_connection_settings(connection)}
+    )
+    return working
+
+
+def with_docker_host(connection: Any) -> Any:
+    """Derive fallback settings without changing the previous attempt."""
+    working = copy_connection_settings(connection)
+    host = getattr(working, "hostPort", None)
+    if host is not None and "localhost" in str(host):
+        working.hostPort = type(host)(str(host).replace("localhost", "host.docker.internal"))
+    return working
+
+
 def retry_with_docker_host(config: WorkflowSource | None = None):
-    """
-    Retries the function on exception, replacing "localhost" with "host.docker.internal"
-    in the `hostPort` config if applicable. Raises the original exception if no `config` is found.
-    """
+    """Retry each invocation with its own detached fallback source."""
 
     def decorator(func):
+        signature = inspect.signature(func)
+
+        @wraps(func)
         def wrapper(*args, **kwargs):
-            nonlocal config
+            bound = signature.bind(*args, **kwargs)
+            source_name = next(
+                (name for name, value in bound.arguments.items() if isinstance(value, WorkflowSource)),
+                "config" if "config" in signature.parameters else None,
+            )
+            source = bound.arguments.get(source_name, config) if source_name is not None else config
+            if source_name is not None and isinstance(source, WorkflowSource):
+                bound.arguments[source_name] = copy_connection_settings(source)
             try:
-                func(*args, **kwargs)
-            except Exception as error:
-                config = config or kwargs.get("config")
-                if not config:
-                    for argument in args:
-                        if isinstance(argument, WorkflowSource):
-                            config = argument
-                            break
-                    else:
-                        raise error  # noqa: TRY201
-
-                service_connection = getattr(config, "serviceConnection", None)
-                connection_config = getattr(getattr(service_connection, "root", None), "config", None)
-                host_port = getattr(connection_config, "hostPort", None)
-                host_port_str = str(host_port or "")
-                if connection_config is None or host_port is None or "localhost" not in host_port_str:
-                    raise error  # noqa: TRY201
-
-                docker_host_port_str = host_port_str.replace("localhost", "host.docker.internal")
-                setattr(  # noqa: B010
-                    connection_config, "hostPort", type(host_port)(docker_host_port_str)
-                )
-                func(*args, **kwargs)
+                return func(*bound.args, **bound.kwargs)
+            except Exception:
+                connection = getattr(getattr(getattr(source, "serviceConnection", None), "root", None), "config", None)
+                host = getattr(connection, "hostPort", None)
+                if (
+                    source_name is None
+                    or not isinstance(source, WorkflowSource)
+                    or host is None
+                    or "localhost" not in str(host)
+                ):
+                    raise
+                bound.arguments[source_name] = with_service_connection(source, with_docker_host(connection))
+                return func(*bound.args, **bound.kwargs)
 
         return wrapper
 
