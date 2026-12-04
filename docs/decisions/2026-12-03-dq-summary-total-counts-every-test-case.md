@@ -7,8 +7,14 @@
 
 ## Context
 
-A table's data quality summary includes test cases that have not produced a result. The status cards
-show only test cases with a result, so their counts do not necessarily add up to Total.
+In [#39451](https://github.com/open-metadata/OpenMetadata/issues/39451), the table's Test Cases list
+and Total Tests summary disagreed. The summary's entity aggregation used the default 10-bucket
+limit and omitted test cases without a result. The fix uses 10,000 entity buckets, consistent with
+the backend's `EntityBuilderConstant.MAX_AGGREGATE_SIZE`, and a missing-result bucket. The entity
+aggregation remains bounded; suites exceeding that limit may still be undercounted.
+
+The status cards count only their respective execution statuses, so their counts do not necessarily
+add up to Total.
 
 ## Decision
 
