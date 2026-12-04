@@ -32,8 +32,6 @@ const FeedPanelBodyV1: FC<FeedPanelBodyPropV1> = ({
   showActivityFeedEditor = false,
   isForFeedTab = false,
   isOpenInDrawer = false,
-  isFeedWidget = false,
-  isFullSizeWidget = false,
   isThreadPanel,
 }) => {
   const isActivityEvent = !isUndefined(activity);
@@ -63,11 +61,8 @@ const FeedPanelBodyV1: FC<FeedPanelBodyPropV1> = ({
         <ActivityFeedCardNew
           activity={activity}
           isActive={isActive}
-          isFeedWidget={isFeedWidget}
           isForFeedTab={isForFeedTab}
-          isFullSizeWidget={isFullSizeWidget}
           isOpenInDrawer={isOpenInDrawer}
-          isPost={false}
           showActivityFeedEditor={showActivityFeedEditor}
           showThread={showThread}
           onActivityClick={onActivityClick}
@@ -92,7 +87,6 @@ const FeedPanelBodyV1: FC<FeedPanelBodyPropV1> = ({
           isThreadPanel
           feed={feed}
           isActive={isActive}
-          isPost={false}
           showThread={showThread}
           onReplyPress={handleFeedClick}
         />
@@ -112,10 +106,7 @@ const FeedPanelBodyV1: FC<FeedPanelBodyPropV1> = ({
       <ActivityFeedCardNew
         feed={feed}
         isActive={isActive}
-        isFeedWidget={isFeedWidget}
         isForFeedTab={isForFeedTab}
-        isFullSizeWidget={isFullSizeWidget}
-        isPost={false}
         showActivityFeedEditor={showActivityFeedEditor}
         showThread={showThread}
       />

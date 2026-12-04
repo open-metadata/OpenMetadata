@@ -12,6 +12,7 @@
  */
 import test, { expect } from '@playwright/test';
 import { get } from 'lodash';
+import { migratedTo } from '../../constant/migration';
 import { GLOSSARY_ROUTE } from '../../constant/sidebar';
 import { Domain } from '../../support/domain/Domain';
 import { DashboardClass } from '../../support/entity/DashboardClass';
@@ -272,171 +273,189 @@ test.describe('Glossary tests', () => {
     await afterAction();
   });
 
-  test('Update Glossary and Glossary Term', async ({ browser }) => {
-    test.slow(true);
+  test(
+    'Update Glossary and Glossary Term',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryEdit.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      test.slow(true);
 
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary1);
-    glossary1.data.terms = [glossaryTerm1];
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(glossary1);
+      glossary1.data.terms = [glossaryTerm1];
 
-    /* We are creating another Glossary in order to avoid glossaryTerm2 to be moved to IN_REVIEW Status. */
-    const glossary2 = new Glossary();
-    const glossaryTerm2 = new GlossaryTerm(glossary2);
-    glossary2.data.terms = [glossaryTerm2];
+      /* We are creating another Glossary in order to avoid glossaryTerm2 to be moved to IN_REVIEW Status. */
+      const glossary2 = new Glossary();
+      const glossaryTerm2 = new GlossaryTerm(glossary2);
+      glossary2.data.terms = [glossaryTerm2];
 
-    const user3 = new UserClass();
-    const user4 = new UserClass();
+      const user3 = new UserClass();
+      const user4 = new UserClass();
 
-    await glossary1.create(apiContext);
-    await glossary2.create(apiContext);
-    await glossaryTerm1.create(apiContext);
-    await glossaryTerm2.create(apiContext);
-    await user3.create(apiContext);
-    await user4.create(apiContext);
+      await glossary1.create(apiContext);
+      await glossary2.create(apiContext);
+      await glossaryTerm1.create(apiContext);
+      await glossaryTerm2.create(apiContext);
+      await user3.create(apiContext);
+      await user4.create(apiContext);
 
-    try {
-      await test.step('Update Glossary', async () => {
-        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-        await selectActiveGlossary(page, glossary1.data.displayName);
+      try {
+        await test.step('Update Glossary', async () => {
+          await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+          await selectActiveGlossary(page, glossary1.data.displayName);
 
-        // Update description
-        await updateDescription(page, 'Demo description to be updated');
+          // Update description
+          await updateDescription(page, 'Demo description to be updated');
 
-        // Update Owners
-        await addMultiOwner({
-          page,
-          ownerNames: [user3.getUserDisplayName()],
-          activatorBtnDataTestId: 'add-owner',
-          resultTestId: 'glossary-right-panel-owner-link',
-          endpoint: EntityTypeEndpoint.Glossary,
-          isSelectableInsideForm: false,
-          type: 'Users',
+          // Update Owners
+          await addMultiOwner({
+            page,
+            ownerNames: [user3.getUserDisplayName()],
+            activatorBtnDataTestId: 'add-owner',
+            resultTestId: 'glossary-right-panel-owner-link',
+            endpoint: EntityTypeEndpoint.Glossary,
+            isSelectableInsideForm: false,
+            type: 'Users',
+          });
+
+          // Update Reviewer
+          await addMultiOwner({
+            page,
+            ownerNames: [user3.getUserDisplayName()],
+            activatorBtnDataTestId: 'Add',
+            resultTestId: 'glossary-reviewer-name',
+            endpoint: EntityTypeEndpoint.Glossary,
+            type: 'Users',
+          });
+
+          await assignTag(
+            page,
+            'PersonalData.Personal',
+            'Add',
+            EntityTypeEndpoint.Glossary,
+            'tabs'
+          );
         });
 
-        // Update Reviewer
-        await addMultiOwner({
-          page,
-          ownerNames: [user3.getUserDisplayName()],
-          activatorBtnDataTestId: 'Add',
-          resultTestId: 'glossary-reviewer-name',
-          endpoint: EntityTypeEndpoint.Glossary,
-          type: 'Users',
+        await test.step('Update Glossary Term', async () => {
+          await redirectToHomePage(page);
+          await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+          await selectActiveGlossary(page, glossary1.data.displayName);
+          await selectActiveGlossaryTerm(page, glossaryTerm1.data.displayName);
+          // Update description
+          await updateDescription(page, 'Demo description to be updated');
+
+          // Update Synonyms
+          await addSynonyms(page, [getRandomLastName(), getRandomLastName()]);
+
+          // Update References
+          const references = [
+            { name: getRandomLastName(), url: 'http://example.com' },
+            { name: getRandomLastName(), url: 'http://trial.com' },
+          ];
+          await addReferences(page, references);
+
+          // Update Related Terms
+          await addRelatedTerms(page, [glossaryTerm2]);
+
+          // Update Tag
+          await assignTagToGlossaryTerm(
+            page,
+            'PersonalData.Personal',
+            'Add',
+            'glossary-term'
+          );
         });
+      } finally {
+        await glossaryTerm1.delete(apiContext);
+        await glossaryTerm2.delete(apiContext);
+        await glossary1.delete(apiContext);
+        await glossary2.delete(apiContext);
+        await user3.delete(apiContext);
+        await user4.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
 
-        await assignTag(
-          page,
-          'PersonalData.Personal',
-          'Add',
-          EntityTypeEndpoint.Glossary,
-          'tabs'
-        );
-      });
+  test(
+    'Add, Update and Verify Data Glossary Term',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermsTable.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      test.slow(true);
 
-      await test.step('Update Glossary Term', async () => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(glossary1);
+      const owner1 = new UserClass();
+      const reviewer1 = new UserClass();
+
+      try {
+        await glossary1.create(apiContext);
+        await glossaryTerm1.create(apiContext);
+        await owner1.create(apiContext);
+        await reviewer1.create(apiContext);
         await redirectToHomePage(page);
         await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
         await selectActiveGlossary(page, glossary1.data.displayName);
-        await selectActiveGlossaryTerm(page, glossaryTerm1.data.displayName);
-        // Update description
-        await updateDescription(page, 'Demo description to be updated');
 
-        // Update Synonyms
-        await addSynonyms(page, [getRandomLastName(), getRandomLastName()]);
+        await updateGlossaryTermOwners(page, glossaryTerm1.data, [
+          {
+            name: `${owner1.data.firstName}${owner1.data.lastName}`,
+            type: 'user',
+          },
+        ]);
 
-        // Update References
-        const references = [
-          { name: getRandomLastName(), url: 'http://example.com' },
-          { name: getRandomLastName(), url: 'http://trial.com' },
-        ];
-        await addReferences(page, references);
+        await updateGlossaryTermReviewers(page, glossaryTerm1.data, [
+          {
+            name: `${reviewer1.data.firstName}${reviewer1.data.lastName}`,
+            type: 'user',
+          },
+        ]);
 
-        // Update Related Terms
-        await addRelatedTerms(page, [glossaryTerm2]);
+        await openColumnDropdown(page);
+        await selectColumns(page, ['reviewers']);
+        await verifyColumnsVisibility(page, ['Reviewer'], true);
 
-        // Update Tag
-        await assignTagToGlossaryTerm(
+        // Verify the Reviewer
+        await expect(
+          page.getByTestId(reviewer1.responseData?.['displayName'])
+        ).toBeVisible();
+
+        // Verify the Owner
+        await expect(
+          page.getByTestId(owner1.responseData?.['displayName'])
+        ).toBeVisible();
+
+        await checkGlossaryTermDetails(
           page,
-          'PersonalData.Personal',
-          'Add',
-          'glossary-term'
+          glossaryTerm1.data,
+          owner1,
+          reviewer1
         );
-      });
-    } finally {
-      await glossaryTerm1.delete(apiContext);
-      await glossaryTerm2.delete(apiContext);
-      await glossary1.delete(apiContext);
-      await glossary2.delete(apiContext);
-      await user3.delete(apiContext);
-      await user4.delete(apiContext);
-      await afterAction();
+      } finally {
+        await glossaryTerm1.delete(apiContext);
+        await glossary1.delete(apiContext);
+        await owner1.delete(apiContext);
+        await reviewer1.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
-
-  test('Add, Update and Verify Data Glossary Term', async ({ browser }) => {
-    test.slow(true);
-
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary1);
-    const owner1 = new UserClass();
-    const reviewer1 = new UserClass();
-
-    try {
-      await glossary1.create(apiContext);
-      await glossaryTerm1.create(apiContext);
-      await owner1.create(apiContext);
-      await reviewer1.create(apiContext);
-      await redirectToHomePage(page);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
-
-      await updateGlossaryTermOwners(page, glossaryTerm1.data, [
-        {
-          name: `${owner1.data.firstName}${owner1.data.lastName}`,
-          type: 'user',
-        },
-      ]);
-
-      await updateGlossaryTermReviewers(page, glossaryTerm1.data, [
-        {
-          name: `${reviewer1.data.firstName}${reviewer1.data.lastName}`,
-          type: 'user',
-        },
-      ]);
-
-      await openColumnDropdown(page);
-      await selectColumns(page, ['reviewers']);
-      await verifyColumnsVisibility(page, ['Reviewer'], true);
-
-      // Verify the Reviewer
-      await expect(
-        page.getByTestId(reviewer1.responseData?.['displayName'])
-      ).toBeVisible();
-
-      // Verify the Owner
-      await expect(
-        page.getByTestId(owner1.responseData?.['displayName'])
-      ).toBeVisible();
-
-      await checkGlossaryTermDetails(
-        page,
-        glossaryTerm1.data,
-        owner1,
-        reviewer1
-      );
-    } finally {
-      await glossaryTerm1.delete(apiContext);
-      await glossary1.delete(apiContext);
-      await owner1.delete(apiContext);
-      await reviewer1.delete(apiContext);
-      await afterAction();
-    }
-  });
+  );
 
   test('Approve and reject glossary term from Glossary Listing', async ({
     browser,
@@ -878,284 +897,324 @@ test.describe('Glossary tests', () => {
     }
   });
 
-  test('Verify asset selection modal filters are shown upfront', async ({
-    browser,
-  }) => {
-    test.slow(true);
+  test(
+    'Verify asset selection modal filters are shown upfront',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermAssets.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      test.slow(true);
 
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary1);
-    glossary1.data.terms = [glossaryTerm1];
-    await glossary1.create(apiContext);
-    await glossaryTerm1.create(apiContext);
-
-    try {
-      await test.step('Verify filters are visible upfront and can be applied', async () => {
-        await redirectToHomePage(page);
-        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-        await selectActiveGlossary(page, glossary1.data.displayName);
-        await goToAssetsTab(page, glossaryTerm1.data.displayName);
-        await verifyAssetModalFilters(page);
-      });
-    } finally {
-      await glossaryTerm1.delete(apiContext);
-      await glossary1.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Drag and Drop Glossary Term', async ({ browser }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary1);
-    const glossaryTerm2 = new GlossaryTerm(glossary1);
-    glossary1.data.terms = [glossaryTerm1, glossaryTerm2];
-
-    try {
-      await glossary1.create(apiContext);
-      await glossaryTerm1.create(apiContext);
-      await glossaryTerm2.create(apiContext);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
-
-      await test.step('Drag and Drop Glossary Term', async () => {
-        await dragAndDropTerm(
-          page,
-          glossaryTerm1.data.displayName,
-          glossaryTerm2.data.displayName
-        );
-
-        await confirmationDragAndDropGlossary(
-          page,
-          glossaryTerm1.data.name,
-          glossaryTerm2.data.name
-        );
-
-        await expect(
-          page.getByRole('rowheader', {
-            name: glossaryTerm1.responseData.displayName,
-          })
-        ).not.toBeVisible();
-
-        await performExpandAll(page);
-
-        await expect(
-          page.getByRole('rowheader', {
-            name: glossaryTerm1.responseData.displayName,
-          })
-        ).toBeVisible();
-      });
-
-      await test.step('Drag and Drop Glossary Term back at parent level', async () => {
-        await redirectToHomePage(page);
-        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-        await selectActiveGlossary(page, glossary1.data.displayName);
-        await performExpandAll(page);
-
-        await dragAndDropTerm(
-          page,
-          glossaryTerm1.data.displayName,
-          'Terms' // Header Cell
-        );
-
-        await confirmationDragAndDropGlossary(
-          page,
-          glossaryTerm1.data.name,
-          glossary1.responseData.displayName,
-          true
-        );
-
-        // verify the term is moved back at parent level
-        await expect(
-          page.getByRole('rowheader', {
-            name: glossaryTerm1.responseData.displayName,
-          })
-        ).toBeVisible();
-      });
-    } finally {
-      await glossary1.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Drag and Drop Glossary Term Approved Terms having reviewer', async ({
-    browser,
-  }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary1);
-    const glossaryTerm2 = new GlossaryTerm(glossary1);
-    const user1 = new UserClass();
-    glossary1.data.terms = [glossaryTerm1, glossaryTerm2];
-
-    try {
-      await user1.create(apiContext);
-      await glossary1.create(apiContext);
-      await glossaryTerm1.create(apiContext);
-      await glossaryTerm2.create(apiContext);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
-
-      await test.step('Update Glossary Term Reviewer', async () => {
-        await updateGlossaryReviewer(page, [
-          `${user1.data.firstName}${user1.data.lastName}`,
-        ]);
-      });
-
-      await test.step('Drag and Drop Glossary Term', async () => {
-        await dragAndDropTerm(
-          page,
-          glossaryTerm1.data.displayName,
-          glossaryTerm2.data.displayName
-        );
-
-        await confirmationDragAndDropGlossary(
-          page,
-          glossaryTerm1.data.name,
-          glossaryTerm2.data.name,
-          false,
-          true
-        );
-
-        await expect(
-          page.getByRole('rowheader', {
-            name: glossaryTerm1.responseData.displayName,
-          })
-        ).not.toBeVisible();
-
-        await performExpandAll(page);
-
-        await expect(
-          page.getByRole('rowheader', {
-            name: glossaryTerm1.responseData.displayName,
-          })
-        ).toBeVisible();
-      });
-    } finally {
-      await user1.delete(apiContext);
-      await glossary1.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Change glossary term hierarchy using menu options', async ({
-    browser,
-  }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary1);
-    const glossaryTerm2 = new GlossaryTerm(glossary1);
-    glossary1.data.terms = [glossaryTerm1, glossaryTerm2];
-
-    try {
-      await glossary1.create(apiContext);
-      await glossaryTerm1.create(apiContext);
-      await glossaryTerm2.create(apiContext);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
-      await selectActiveGlossaryTerm(page, glossaryTerm1.data.displayName);
-
-      await changeTermHierarchyFromModal(
-        page,
-        glossaryTerm2.responseData.displayName,
-        glossaryTerm2.responseData.fullyQualifiedName
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
       );
 
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
-
-      await expect(
-        page.getByRole('rowheader', {
-          name: glossaryTerm1.responseData.displayName,
-        })
-      ).not.toBeVisible();
-
-      await performExpandAll(page);
-
-      await expect(
-        page.getByRole('rowheader', {
-          name: glossaryTerm1.responseData.displayName,
-        })
-      ).toBeVisible();
-    } finally {
-      await glossary1.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Change glossary term hierarchy using menu options across glossary', async ({
-    browser,
-  }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary1);
-    const glossary2 = new Glossary();
-    const glossaryTerm2 = new GlossaryTerm(glossary2);
-    glossary1.data.terms = [glossaryTerm1];
-    glossary2.data.terms = [glossaryTerm2];
-
-    try {
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(glossary1);
+      glossary1.data.terms = [glossaryTerm1];
       await glossary1.create(apiContext);
-      await glossary2.create(apiContext);
       await glossaryTerm1.create(apiContext);
-      await glossaryTerm2.create(apiContext);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
-      await selectActiveGlossaryTerm(page, glossaryTerm1.data.displayName);
 
-      await changeTermHierarchyFromModal(
-        page,
-        glossaryTerm2.responseData.displayName,
-        glossaryTerm2.responseData.fullyQualifiedName,
-        true
-      );
-
-      // Verify the term is no longer in the source glossary (glossary1)
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
-
-      await expect(
-        page.getByRole('rowheader', {
-          name: glossaryTerm1.responseData.displayName,
-        })
-      ).not.toBeVisible();
-
-      await selectActiveGlossary(page, glossary2.data.displayName);
-
-      await performExpandAll(page);
-
-      await expect(
-        page.getByRole('rowheader', {
-          name: glossaryTerm1.responseData.displayName,
-        })
-      ).toBeVisible();
-
-      await test.step('Delete glossary to verify broken relation', async () => {
+      try {
+        await test.step('Verify filters are visible upfront and can be applied', async () => {
+          await redirectToHomePage(page);
+          await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+          await selectActiveGlossary(page, glossary1.data.displayName);
+          await goToAssetsTab(page, glossaryTerm1.data.displayName);
+          await verifyAssetModalFilters(page);
+        });
+      } finally {
+        await glossaryTerm1.delete(apiContext);
         await glossary1.delete(apiContext);
-        await redirectToHomePage(page);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Drag and Drop Glossary Term',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryTermsTable.browser.test.tsx',
+      'GlossaryTermResourceIT#test_moveTermToSameGlossary'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(glossary1);
+      const glossaryTerm2 = new GlossaryTerm(glossary1);
+      glossary1.data.terms = [glossaryTerm1, glossaryTerm2];
+
+      try {
+        await glossary1.create(apiContext);
+        await glossaryTerm1.create(apiContext);
+        await glossaryTerm2.create(apiContext);
         await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+
+        await test.step('Drag and Drop Glossary Term', async () => {
+          await dragAndDropTerm(
+            page,
+            glossaryTerm1.data.displayName,
+            glossaryTerm2.data.displayName
+          );
+
+          await confirmationDragAndDropGlossary(
+            page,
+            glossaryTerm1.data.name,
+            glossaryTerm2.data.name
+          );
+
+          await expect(
+            page.getByRole('rowheader', {
+              name: glossaryTerm1.responseData.displayName,
+            })
+          ).not.toBeVisible();
+
+          await performExpandAll(page);
+
+          await expect(
+            page.getByRole('rowheader', {
+              name: glossaryTerm1.responseData.displayName,
+            })
+          ).toBeVisible();
+        });
+
+        await test.step('Drag and Drop Glossary Term back at parent level', async () => {
+          await redirectToHomePage(page);
+          await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+          await selectActiveGlossary(page, glossary1.data.displayName);
+          await performExpandAll(page);
+
+          await dragAndDropTerm(
+            page,
+            glossaryTerm1.data.displayName,
+            'Terms' // Header Cell
+          );
+
+          await confirmationDragAndDropGlossary(
+            page,
+            glossaryTerm1.data.name,
+            glossary1.responseData.displayName,
+            true
+          );
+
+          // verify the term is moved back at parent level
+          await expect(
+            page.getByRole('rowheader', {
+              name: glossaryTerm1.responseData.displayName,
+            })
+          ).toBeVisible();
+        });
+      } finally {
+        await glossary1.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Drag and Drop Glossary Term Approved Terms having reviewer',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermsTable.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(glossary1);
+      const glossaryTerm2 = new GlossaryTerm(glossary1);
+      const user1 = new UserClass();
+      glossary1.data.terms = [glossaryTerm1, glossaryTerm2];
+
+      try {
+        await user1.create(apiContext);
+        await glossary1.create(apiContext);
+        await glossaryTerm1.create(apiContext);
+        await glossaryTerm2.create(apiContext);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+
+        await test.step('Update Glossary Term Reviewer', async () => {
+          await updateGlossaryReviewer(page, [
+            `${user1.data.firstName}${user1.data.lastName}`,
+          ]);
+        });
+
+        await test.step('Drag and Drop Glossary Term', async () => {
+          await dragAndDropTerm(
+            page,
+            glossaryTerm1.data.displayName,
+            glossaryTerm2.data.displayName
+          );
+
+          await confirmationDragAndDropGlossary(
+            page,
+            glossaryTerm1.data.name,
+            glossaryTerm2.data.name,
+            false,
+            true
+          );
+
+          await expect(
+            page.getByRole('rowheader', {
+              name: glossaryTerm1.responseData.displayName,
+            })
+          ).not.toBeVisible();
+
+          await performExpandAll(page);
+
+          await expect(
+            page.getByRole('rowheader', {
+              name: glossaryTerm1.responseData.displayName,
+            })
+          ).toBeVisible();
+        });
+      } finally {
+        await user1.delete(apiContext);
+        await glossary1.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Change glossary term hierarchy using menu options',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryHeaderActions.browser.test.tsx',
+      'GlossaryTermResourceIT#test_moveTermToSameGlossary'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(glossary1);
+      const glossaryTerm2 = new GlossaryTerm(glossary1);
+      glossary1.data.terms = [glossaryTerm1, glossaryTerm2];
+
+      try {
+        await glossary1.create(apiContext);
+        await glossaryTerm1.create(apiContext);
+        await glossaryTerm2.create(apiContext);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+        await selectActiveGlossaryTerm(page, glossaryTerm1.data.displayName);
+
+        await changeTermHierarchyFromModal(
+          page,
+          glossaryTerm2.responseData.displayName,
+          glossaryTerm2.responseData.fullyQualifiedName
+        );
+
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+
+        await expect(
+          page.getByRole('rowheader', {
+            name: glossaryTerm1.responseData.displayName,
+          })
+        ).not.toBeVisible();
+
+        await performExpandAll(page);
+
+        await expect(
+          page.getByRole('rowheader', {
+            name: glossaryTerm1.responseData.displayName,
+          })
+        ).toBeVisible();
+      } finally {
+        await glossary1.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Change glossary term hierarchy using menu options across glossary',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryHeaderActions.browser.test.tsx',
+      'GlossaryTermResourceIT#test_moveTermToAnotherGlossaryRoot'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(glossary1);
+      const glossary2 = new Glossary();
+      const glossaryTerm2 = new GlossaryTerm(glossary2);
+      glossary1.data.terms = [glossaryTerm1];
+      glossary2.data.terms = [glossaryTerm2];
+
+      try {
+        await glossary1.create(apiContext);
+        await glossary2.create(apiContext);
+        await glossaryTerm1.create(apiContext);
+        await glossaryTerm2.create(apiContext);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+        await selectActiveGlossaryTerm(page, glossaryTerm1.data.displayName);
+
+        await changeTermHierarchyFromModal(
+          page,
+          glossaryTerm2.responseData.displayName,
+          glossaryTerm2.responseData.fullyQualifiedName,
+          true
+        );
+
+        // Verify the term is no longer in the source glossary (glossary1)
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+
+        await expect(
+          page.getByRole('rowheader', {
+            name: glossaryTerm1.responseData.displayName,
+          })
+        ).not.toBeVisible();
+
         await selectActiveGlossary(page, glossary2.data.displayName);
 
-        // Other workers' success toasts reach this page too; only an error means a broken relation.
-        await expectNoErrorToast(page);
-      });
-    } finally {
-      await glossary2.delete(apiContext);
-      await afterAction();
+        await performExpandAll(page);
+
+        await expect(
+          page.getByRole('rowheader', {
+            name: glossaryTerm1.responseData.displayName,
+          })
+        ).toBeVisible();
+
+        await test.step('Delete glossary to verify broken relation', async () => {
+          await glossary1.delete(apiContext);
+          await redirectToHomePage(page);
+          await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+          await selectActiveGlossary(page, glossary2.data.displayName);
+
+          // Other workers' success toasts reach this page too; only an error means a broken relation.
+          await expectNoErrorToast(page);
+        });
+      } finally {
+        await glossary2.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
   test('Assign Glossary Term to entity and check assets', async ({
     browser,
@@ -1333,668 +1392,773 @@ test.describe('Glossary tests', () => {
     }
   });
 
-  test('Delete Glossary and Glossary Term using Delete Modal', async ({
-    browser,
-  }) => {
-    const { page, afterAction, apiContext } = await performUserLogin(
-      browser,
-      adminUser
-    );
-    await redirectToHomePage(page);
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary1);
-    glossary1.data.terms = [glossaryTerm1];
-    await glossary1.create(apiContext);
-    await glossaryTerm1.create(apiContext);
-    await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-    await selectActiveGlossary(page, glossary1.data.displayName);
-
-    // Delete Glossary Term
-    await selectActiveGlossaryTerm(page, glossaryTerm1.data.displayName);
-    await deleteGlossaryOrGlossaryTerm(page, glossaryTerm1.data.name, true);
-
-    // Delete Glossary
-    await deleteGlossaryOrGlossaryTerm(page, glossary1.data.name);
-    await afterAction();
-  });
-
-  test('Async Delete - single delete success', async ({ browser }) => {
-    const { page, afterAction, apiContext } = await performUserLogin(
-      browser,
-      adminUser
-    );
-    await redirectToHomePage(page);
-    const glossary1 = new Glossary();
-
-    try {
-      await glossary1.create(apiContext);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
-      await expectGlossaryVisible(page, glossary1.data.displayName);
-
-      await initiateDelete(page);
-
-      await expect(
-        page
-          .getByTestId('glossary-left-panel')
-          .getByRole('link', { name: glossary1.data.displayName })
-      ).not.toBeVisible();
-    } finally {
-      await afterAction();
-    }
-  });
-
-  test('Async Delete - WebSocket failure triggers recovery', async ({
-    browser,
-  }) => {
-    // Create page and set up mocked WebSocket BEFORE navigation
-    const page = await browser.newPage();
-    await setupMockedWebSocket(page);
-
-    // Login on this page (WebSocket is fully mocked, no real server connection)
-    const admin = new AdminClass();
-    await admin.signIn(page);
-    await redirectToHomePage(page);
-    const token = await getToken(page);
-    const apiContext = await getAuthContext(token);
-
-    const glossary1 = new Glossary();
-
-    try {
-      await glossary1.create(apiContext);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
-      await expectGlossaryVisible(page, glossary1.data.displayName);
-
-      // Mock API to return success with jobId (but don't actually delete)
-      const jobId = await mockDeleteApiSuccess(page, 'glossaries');
-
-      // Initiate delete - UI will optimistically remove the glossary
-      await initiateDelete(page);
-      await expectGlossaryNotVisible(page, glossary1.data.displayName);
-
-      // Simulate WebSocket failure event - this should trigger recovery
-      const refetch = waitForGlossaryListRefetch(page);
-      emitDeleteFailure(jobId, glossary1.data.name);
-      const refetchRes = await refetch;
-      expect(refetchRes.status()).toBe(200);
-
-      // Item should be restored after failure
-      await expectGlossaryVisible(page, glossary1.data.displayName);
-    } finally {
-      clearMockedWebSocket();
-      await glossary1.delete(apiContext);
-      await apiContext.dispose();
-      await page.close();
-    }
-  });
-
-  test('Async Delete - multiple deletes all succeed', async ({ browser }) => {
-    const { page, afterAction, apiContext } = await performUserLogin(
-      browser,
-      adminUser
-    );
-    await redirectToHomePage(page);
-    const glossaryA = new Glossary();
-    const glossaryB = new Glossary();
-    const glossaryC = new Glossary();
-
-    try {
-      await glossaryA.create(apiContext);
-      await glossaryB.create(apiContext);
-      await glossaryC.create(apiContext);
-
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await expectGlossaryVisible(page, glossaryA.data.displayName);
-      await expectGlossaryVisible(page, glossaryB.data.displayName);
-      await expectGlossaryVisible(page, glossaryC.data.displayName);
-
-      // Delete A
-      await selectActiveGlossary(page, glossaryA.data.displayName);
-      await initiateDelete(page);
-
-      // Delete B
-      await selectActiveGlossary(page, glossaryB.data.displayName);
-      await initiateDelete(page);
-
-      // A and B deleted, C remains
-      await expect(
-        page
-          .getByTestId('glossary-left-panel')
-          .getByRole('link', { name: glossaryA.data.displayName })
-      ).not.toBeVisible();
-      await expect(
-        page
-          .getByTestId('glossary-left-panel')
-          .getByRole('link', { name: glossaryB.data.displayName })
-      ).not.toBeVisible();
-
-      await expectGlossaryVisible(page, glossaryC.data.displayName);
-    } finally {
-      await glossaryC.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Async Delete - multiple deletes with mixed results', async ({
-    browser,
-  }) => {
-    test.slow(true);
-
-    // Create page and set up mocked WebSocket BEFORE navigation
-    const page = await browser.newPage();
-    await setupMockedWebSocket(page);
-
-    // Login on this page
-    const admin = new AdminClass();
-    await admin.signIn(page);
-    await redirectToHomePage(page);
-    const token = await getToken(page);
-    const apiContext = await getAuthContext(token);
-
-    const glossaryA = new Glossary();
-    const glossaryB = new Glossary();
-    const glossaryC = new Glossary();
-
-    try {
-      await glossaryA.create(apiContext);
-      await glossaryB.create(apiContext);
-      await glossaryC.create(apiContext);
-
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await expectGlossaryVisible(page, glossaryA.data.displayName);
-      await expectGlossaryVisible(page, glossaryB.data.displayName);
-      await expectGlossaryVisible(page, glossaryC.data.displayName);
-
-      // Delete A via API — the WS is mocked so UI-initiated async delete cannot
-      // be confirmed without emitting a WS event; the synchronous API delete
-      // guarantees A is gone before we navigate and verify.
-      await glossaryA.delete(apiContext);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await expectGlossaryVisible(page, glossaryB.data.displayName);
-      await expectGlossaryVisible(page, glossaryC.data.displayName);
-      await expectGlossaryNotVisible(page, glossaryA.data.displayName);
-
-      // Delete B (fails via mocked WebSocket event)
-      await selectActiveGlossary(page, glossaryB.data.displayName);
-      const jobIdB = await mockDeleteApiSuccess(page, 'glossaries');
-      await initiateDelete(page);
-
-      const refetch = waitForGlossaryListRefetch(page);
-      emitDeleteFailure(jobIdB, glossaryB.data.name);
-      const refetchRes = await refetch;
-      expect(refetchRes.status()).toBe(200);
-
-      // No navigation — the client already has the correct state after the refetch.
-      // A full reload would wipe the mock and fetch server state instead of testing
-      // that the UI correctly handled the failure event.
-
-      // A deleted, B restored, C untouched
-      await expectGlossaryVisible(page, glossaryB.data.displayName);
-      await expectGlossaryVisible(page, glossaryC.data.displayName);
-      await expect(
-        page
-          .getByTestId('glossary-left-panel')
-          .getByRole('link', { name: glossaryA.data.displayName })
-      ).not.toBeVisible();
-    } finally {
-      clearMockedWebSocket();
-      await glossaryB.delete(apiContext);
-      await glossaryC.delete(apiContext);
-      await apiContext.dispose();
-      await page.close();
-    }
-  });
-
-  test('Verify Expand All For Nested Glossary Terms', async ({ browser }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary1);
-    await glossary1.create(apiContext);
-    await glossaryTerm1.create(apiContext);
-    const glossaryTerm2 = new GlossaryTerm(
-      glossary1,
-      glossaryTerm1.responseData.fullyQualifiedName
-    );
-    await glossaryTerm2.create(apiContext);
-    const glossaryTerm3 = new GlossaryTerm(
-      glossary1,
-      glossaryTerm2.responseData.fullyQualifiedName
-    );
-    await glossaryTerm3.create(apiContext);
-
-    try {
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
-      await selectActiveGlossaryTerm(page, glossaryTerm1.data.displayName);
-      await page.getByTestId('terms').click();
-
-      await waitForAllLoadersToDisappear(page);
-
-      await performExpandAll(page);
-
-      await expect(
-        page.getByRole('rowheader', { name: glossaryTerm2.data.displayName })
-      ).toBeVisible();
-      await expect(
-        page.getByRole('rowheader', { name: glossaryTerm3.data.displayName })
-      ).toBeVisible();
-    } finally {
-      await glossaryTerm3.delete(apiContext);
-      await glossaryTerm2.delete(apiContext);
-      await glossaryTerm1.delete(apiContext);
-      await glossary1.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Column selection and visibility for Glossary Terms table', async ({
-    browser,
-  }) => {
-    test.slow(true);
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary1);
-    const glossaryTerm2 = new GlossaryTerm(glossary1);
-    glossary1.data.terms = [glossaryTerm1, glossaryTerm2];
-
-    try {
-      await glossary1.create(apiContext);
-      await glossaryTerm1.create(apiContext);
-      await glossaryTerm2.create(apiContext);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
-
-      await test.step('Open column dropdown and select columns and check if they are visible', async () => {
-        await openColumnDropdown(page);
-        const columnKeys = ['reviewers', 'synonyms'];
-        const columnLabels = ['Reviewer', 'Synonyms'];
-        await selectColumns(page, columnKeys);
-        await verifyColumnsVisibility(page, columnLabels, true);
-
-        await page.reload({ waitUntil: 'domcontentloaded' });
-
-        await verifyColumnsVisibility(page, columnLabels, true);
-      });
-
-      await test.step('Open column dropdown and deselect columns and check if they are hidden', async () => {
-        await openColumnDropdown(page);
-        const columnKeys = ['reviewers', 'owners'];
-        const columnLabels = ['Reviewer', 'Owners'];
-        await deselectColumns(page, columnKeys);
-        await verifyColumnsVisibility(page, columnLabels, false);
-
-        await page.reload({ waitUntil: 'domcontentloaded' });
-
-        await verifyColumnsVisibility(page, columnLabels, false);
-      });
-
-      await test.step('View All columns selection', async () => {
-        await toggleBulkActionColumnsSelection(page, false);
-        const tableColumns = [
-          'TERMS',
-          'DESCRIPTION',
-          'REVIEWER',
-          'SYNONYMS',
-          'OWNERS',
-          'STATUS',
-          'ACTIONS',
-        ];
-        await verifyAllColumns(page, tableColumns, true);
-
-        await page.reload({ waitUntil: 'domcontentloaded' });
-
-        await verifyAllColumns(page, tableColumns, true);
-      });
-
-      await test.step('Hide All columns selection', async () => {
-        await toggleBulkActionColumnsSelection(page, true);
-        const tableColumns = [
-          'DESCRIPTION',
-          'REVIEWER',
-          'SYNONYMS',
-          'OWNERS',
-          'STATUS',
-        ];
-        await verifyAllColumns(page, tableColumns, false);
-
-        await page.reload({ waitUntil: 'domcontentloaded' });
-
-        await verifyAllColumns(page, tableColumns, false);
-      });
-    } finally {
-      await glossaryTerm1.delete(apiContext);
-      await glossaryTerm2.delete(apiContext);
-      await glossary1.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Glossary Terms Table Status filtering', async ({ browser }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary1);
-    const glossaryTerm2 = new GlossaryTerm(glossary1);
-    glossary1.data.terms = [glossaryTerm1, glossaryTerm2];
-
-    try {
-      await glossary1.create(apiContext);
-      await glossaryTerm1.create(apiContext);
-      await glossaryTerm2.create(apiContext);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
-
-      await test.step('Deselect status and check if the table has filtered rows', async () => {
-        await filterStatus(page, ['Draft'], ['Approved']);
-      });
-
-      await test.step('Re-select the status and check if it appears again', async () => {
-        await filterStatus(page, ['Draft'], ['Draft', 'Approved']);
-      });
-    } finally {
-      await glossaryTerm1.delete(apiContext);
-      await glossaryTerm2.delete(apiContext);
-      await glossary1.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Column dropdown drag-and-drop functionality for Glossary Terms table', async ({
-    browser,
-  }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary1);
-    glossary1.data.terms = [glossaryTerm1];
-    try {
-      await glossary1.create(apiContext);
-      await glossaryTerm1.create(apiContext);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
-      await openColumnDropdown(page);
-      await ensureColumnsVisible(page, [
-        { key: 'owners', label: 'Owners' },
-        { key: 'status', label: 'Status' },
-      ]);
-      const dragColumnKey = 'status';
-      const dropColumnKey = 'owners';
-      await dragAndDropColumn(page, dragColumnKey, dropColumnKey);
-      await page.locator('thead th').first().waitFor({ state: 'visible' });
-      const columnHeaders = page.locator('thead th');
-      // eslint-disable-next-line playwright/prefer-web-first-assertions
-      const columnText = await columnHeaders.allTextContents();
-
-      expect(columnText).toEqual(
-        columnText.includes('Actions')
-          ? ['Terms', 'Description', 'Owners', 'Status', 'Actions']
-          : ['Terms', 'Description', 'Owners', 'Status']
+  test(
+    'Delete Glossary and Glossary Term using Delete Modal',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryDelete.browser.test.tsx',
+      'GlossaryResourceIT#delete_async_with_recursive_hardDelete'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performUserLogin(
+        browser,
+        adminUser
       );
-    } finally {
-      await glossaryTerm1.delete(apiContext);
-      await glossary1.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Glossary Term Update in Glossary Page should persist tree', async ({
-    browser,
-  }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary1);
-    await glossary1.create(apiContext);
-    await glossaryTerm1.create(apiContext);
-    const glossaryTerm2 = new GlossaryTerm(
-      glossary1,
-      glossaryTerm1.responseData.fullyQualifiedName
-    );
-    await glossaryTerm2.create(apiContext);
-    const glossaryTerm3 = new GlossaryTerm(
-      glossary1,
-      glossaryTerm2.responseData.fullyQualifiedName
-    );
-    await glossaryTerm3.create(apiContext);
-
-    try {
+      await redirectToHomePage(page);
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(glossary1);
+      glossary1.data.terms = [glossaryTerm1];
+      await glossary1.create(apiContext);
+      await glossaryTerm1.create(apiContext);
       await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
       await selectActiveGlossary(page, glossary1.data.displayName);
 
-      await performExpandAll(page);
+      // Delete Glossary Term
+      await selectActiveGlossaryTerm(page, glossaryTerm1.data.displayName);
+      await deleteGlossaryOrGlossaryTerm(page, glossaryTerm1.data.name, true);
 
-      await expect(
-        page.getByRole('rowheader', { name: glossaryTerm1.data.displayName })
-      ).toBeVisible();
+      // Delete Glossary
+      await deleteGlossaryOrGlossaryTerm(page, glossary1.data.name);
+      await afterAction();
+    }
+  );
 
-      await expect(
-        page.getByRole('rowheader', { name: glossaryTerm2.data.displayName })
-      ).toBeVisible();
+  test(
+    'Async Delete - single delete success',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryDelete.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performUserLogin(
+        browser,
+        adminUser
+      );
+      await redirectToHomePage(page);
+      const glossary1 = new Glossary();
 
-      await expect(
-        page.getByRole('rowheader', { name: glossaryTerm3.data.displayName })
-      ).toBeVisible();
+      try {
+        await glossary1.create(apiContext);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+        await expectGlossaryVisible(page, glossary1.data.displayName);
 
-      await updateGlossaryTermDataFromTree(
-        page,
+        await initiateDelete(page);
+
+        await expect(
+          page
+            .getByTestId('glossary-left-panel')
+            .getByRole('link', { name: glossary1.data.displayName })
+        ).not.toBeVisible();
+      } finally {
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Async Delete - WebSocket failure triggers recovery',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryDelete.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      // Create page and set up mocked WebSocket BEFORE navigation
+      const page = await browser.newPage();
+      await setupMockedWebSocket(page);
+
+      // Login on this page (WebSocket is fully mocked, no real server connection)
+      const admin = new AdminClass();
+      await admin.signIn(page);
+      await redirectToHomePage(page);
+      const token = await getToken(page);
+      const apiContext = await getAuthContext(token);
+
+      const glossary1 = new Glossary();
+
+      try {
+        await glossary1.create(apiContext);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+        await expectGlossaryVisible(page, glossary1.data.displayName);
+
+        // Mock API to return success with jobId (but don't actually delete)
+        const jobId = await mockDeleteApiSuccess(page, 'glossaries');
+
+        // Initiate delete - UI will optimistically remove the glossary
+        await initiateDelete(page);
+        await expectGlossaryNotVisible(page, glossary1.data.displayName);
+
+        // Simulate WebSocket failure event - this should trigger recovery
+        const refetch = waitForGlossaryListRefetch(page);
+        emitDeleteFailure(jobId, glossary1.data.name);
+        const refetchRes = await refetch;
+        expect(refetchRes.status()).toBe(200);
+
+        // Item should be restored after failure
+        await expectGlossaryVisible(page, glossary1.data.displayName);
+      } finally {
+        clearMockedWebSocket();
+        await glossary1.delete(apiContext);
+        await apiContext.dispose();
+        await page.close();
+      }
+    }
+  );
+
+  test(
+    'Async Delete - multiple deletes all succeed',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryDelete.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performUserLogin(
+        browser,
+        adminUser
+      );
+      await redirectToHomePage(page);
+      const glossaryA = new Glossary();
+      const glossaryB = new Glossary();
+      const glossaryC = new Glossary();
+
+      try {
+        await glossaryA.create(apiContext);
+        await glossaryB.create(apiContext);
+        await glossaryC.create(apiContext);
+
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await expectGlossaryVisible(page, glossaryA.data.displayName);
+        await expectGlossaryVisible(page, glossaryB.data.displayName);
+        await expectGlossaryVisible(page, glossaryC.data.displayName);
+
+        // Delete A
+        await selectActiveGlossary(page, glossaryA.data.displayName);
+        await initiateDelete(page);
+
+        // Delete B
+        await selectActiveGlossary(page, glossaryB.data.displayName);
+        await initiateDelete(page);
+
+        // A and B deleted, C remains
+        await expect(
+          page
+            .getByTestId('glossary-left-panel')
+            .getByRole('link', { name: glossaryA.data.displayName })
+        ).not.toBeVisible();
+        await expect(
+          page
+            .getByTestId('glossary-left-panel')
+            .getByRole('link', { name: glossaryB.data.displayName })
+        ).not.toBeVisible();
+
+        await expectGlossaryVisible(page, glossaryC.data.displayName);
+      } finally {
+        await glossaryC.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Async Delete - multiple deletes with mixed results',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryDelete.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      test.slow(true);
+
+      // Create page and set up mocked WebSocket BEFORE navigation
+      const page = await browser.newPage();
+      await setupMockedWebSocket(page);
+
+      // Login on this page
+      const admin = new AdminClass();
+      await admin.signIn(page);
+      await redirectToHomePage(page);
+      const token = await getToken(page);
+      const apiContext = await getAuthContext(token);
+
+      const glossaryA = new Glossary();
+      const glossaryB = new Glossary();
+      const glossaryC = new Glossary();
+
+      try {
+        await glossaryA.create(apiContext);
+        await glossaryB.create(apiContext);
+        await glossaryC.create(apiContext);
+
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await expectGlossaryVisible(page, glossaryA.data.displayName);
+        await expectGlossaryVisible(page, glossaryB.data.displayName);
+        await expectGlossaryVisible(page, glossaryC.data.displayName);
+
+        // Delete A via API — the WS is mocked so UI-initiated async delete cannot
+        // be confirmed without emitting a WS event; the synchronous API delete
+        // guarantees A is gone before we navigate and verify.
+        await glossaryA.delete(apiContext);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await expectGlossaryVisible(page, glossaryB.data.displayName);
+        await expectGlossaryVisible(page, glossaryC.data.displayName);
+        await expectGlossaryNotVisible(page, glossaryA.data.displayName);
+
+        // Delete B (fails via mocked WebSocket event)
+        await selectActiveGlossary(page, glossaryB.data.displayName);
+        const jobIdB = await mockDeleteApiSuccess(page, 'glossaries');
+        await initiateDelete(page);
+
+        const refetch = waitForGlossaryListRefetch(page);
+        emitDeleteFailure(jobIdB, glossaryB.data.name);
+        const refetchRes = await refetch;
+        expect(refetchRes.status()).toBe(200);
+
+        // No navigation — the client already has the correct state after the refetch.
+        // A full reload would wipe the mock and fetch server state instead of testing
+        // that the UI correctly handled the failure event.
+
+        // A deleted, B restored, C untouched
+        await expectGlossaryVisible(page, glossaryB.data.displayName);
+        await expectGlossaryVisible(page, glossaryC.data.displayName);
+        await expect(
+          page
+            .getByTestId('glossary-left-panel')
+            .getByRole('link', { name: glossaryA.data.displayName })
+        ).not.toBeVisible();
+      } finally {
+        clearMockedWebSocket();
+        await glossaryB.delete(apiContext);
+        await glossaryC.delete(apiContext);
+        await apiContext.dispose();
+        await page.close();
+      }
+    }
+  );
+
+  test(
+    'Verify Expand All For Nested Glossary Terms',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermsTable.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(glossary1);
+      await glossary1.create(apiContext);
+      await glossaryTerm1.create(apiContext);
+      const glossaryTerm2 = new GlossaryTerm(
+        glossary1,
+        glossaryTerm1.responseData.fullyQualifiedName
+      );
+      await glossaryTerm2.create(apiContext);
+      const glossaryTerm3 = new GlossaryTerm(
+        glossary1,
         glossaryTerm2.responseData.fullyQualifiedName
       );
-    } finally {
-      await glossaryTerm3.delete(apiContext);
-      await glossaryTerm2.delete(apiContext);
-      await glossaryTerm1.delete(apiContext);
-      await glossary1.delete(apiContext);
-      await afterAction();
+      await glossaryTerm3.create(apiContext);
+
+      try {
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+        await selectActiveGlossaryTerm(page, glossaryTerm1.data.displayName);
+        await page.getByTestId('terms').click();
+
+        await waitForAllLoadersToDisappear(page);
+
+        await performExpandAll(page);
+
+        await expect(
+          page.getByRole('rowheader', { name: glossaryTerm2.data.displayName })
+        ).toBeVisible();
+        await expect(
+          page.getByRole('rowheader', { name: glossaryTerm3.data.displayName })
+        ).toBeVisible();
+      } finally {
+        await glossaryTerm3.delete(apiContext);
+        await glossaryTerm2.delete(apiContext);
+        await glossaryTerm1.delete(apiContext);
+        await glossary1.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('Add Glossary Term inside another Term', async ({ browser }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary1);
-    const glossary2 = new Glossary();
-    glossary2.data.terms = [new GlossaryTerm(glossary2)];
+  test(
+    'Column selection and visibility for Glossary Terms table',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermsTable.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      test.slow(true);
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(glossary1);
+      const glossaryTerm2 = new GlossaryTerm(glossary1);
+      glossary1.data.terms = [glossaryTerm1, glossaryTerm2];
 
-    try {
+      try {
+        await glossary1.create(apiContext);
+        await glossaryTerm1.create(apiContext);
+        await glossaryTerm2.create(apiContext);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+
+        await test.step('Open column dropdown and select columns and check if they are visible', async () => {
+          await openColumnDropdown(page);
+          const columnKeys = ['reviewers', 'synonyms'];
+          const columnLabels = ['Reviewer', 'Synonyms'];
+          await selectColumns(page, columnKeys);
+          await verifyColumnsVisibility(page, columnLabels, true);
+
+          await page.reload({ waitUntil: 'domcontentloaded' });
+
+          await verifyColumnsVisibility(page, columnLabels, true);
+        });
+
+        await test.step('Open column dropdown and deselect columns and check if they are hidden', async () => {
+          await openColumnDropdown(page);
+          const columnKeys = ['reviewers', 'owners'];
+          const columnLabels = ['Reviewer', 'Owners'];
+          await deselectColumns(page, columnKeys);
+          await verifyColumnsVisibility(page, columnLabels, false);
+
+          await page.reload({ waitUntil: 'domcontentloaded' });
+
+          await verifyColumnsVisibility(page, columnLabels, false);
+        });
+
+        await test.step('View All columns selection', async () => {
+          await toggleBulkActionColumnsSelection(page, false);
+          const tableColumns = [
+            'TERMS',
+            'DESCRIPTION',
+            'REVIEWER',
+            'SYNONYMS',
+            'OWNERS',
+            'STATUS',
+            'ACTIONS',
+          ];
+          await verifyAllColumns(page, tableColumns, true);
+
+          await page.reload({ waitUntil: 'domcontentloaded' });
+
+          await verifyAllColumns(page, tableColumns, true);
+        });
+
+        await test.step('Hide All columns selection', async () => {
+          await toggleBulkActionColumnsSelection(page, true);
+          const tableColumns = [
+            'DESCRIPTION',
+            'REVIEWER',
+            'SYNONYMS',
+            'OWNERS',
+            'STATUS',
+          ];
+          await verifyAllColumns(page, tableColumns, false);
+
+          await page.reload({ waitUntil: 'domcontentloaded' });
+
+          await verifyAllColumns(page, tableColumns, false);
+        });
+      } finally {
+        await glossaryTerm1.delete(apiContext);
+        await glossaryTerm2.delete(apiContext);
+        await glossary1.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Glossary Terms Table Status filtering',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(glossary1);
+      const glossaryTerm2 = new GlossaryTerm(glossary1);
+      glossary1.data.terms = [glossaryTerm1, glossaryTerm2];
+
+      try {
+        await glossary1.create(apiContext);
+        await glossaryTerm1.create(apiContext);
+        await glossaryTerm2.create(apiContext);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+
+        await test.step('Deselect status and check if the table has filtered rows', async () => {
+          await filterStatus(page, ['Draft'], ['Approved']);
+        });
+
+        await test.step('Re-select the status and check if it appears again', async () => {
+          await filterStatus(page, ['Draft'], ['Draft', 'Approved']);
+        });
+      } finally {
+        await glossaryTerm1.delete(apiContext);
+        await glossaryTerm2.delete(apiContext);
+        await glossary1.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Column dropdown drag-and-drop functionality for Glossary Terms table',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermsTable.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(glossary1);
+      glossary1.data.terms = [glossaryTerm1];
+      try {
+        await glossary1.create(apiContext);
+        await glossaryTerm1.create(apiContext);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+        await openColumnDropdown(page);
+        await ensureColumnsVisible(page, [
+          { key: 'owners', label: 'Owners' },
+          { key: 'status', label: 'Status' },
+        ]);
+        const dragColumnKey = 'status';
+        const dropColumnKey = 'owners';
+        await dragAndDropColumn(page, dragColumnKey, dropColumnKey);
+        await page.locator('thead th').first().waitFor({ state: 'visible' });
+        const columnHeaders = page.locator('thead th');
+        // eslint-disable-next-line playwright/prefer-web-first-assertions
+        const columnText = await columnHeaders.allTextContents();
+
+        expect(columnText).toEqual(
+          columnText.includes('Actions')
+            ? ['Terms', 'Description', 'Owners', 'Status', 'Actions']
+            : ['Terms', 'Description', 'Owners', 'Status']
+        );
+      } finally {
+        await glossaryTerm1.delete(apiContext);
+        await glossary1.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Glossary Term Update in Glossary Page should persist tree',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermsTable.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(glossary1);
       await glossary1.create(apiContext);
       await glossaryTerm1.create(apiContext);
-      await redirectToHomePage(page);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
-      await selectActiveGlossaryTerm(page, glossaryTerm1.data.displayName);
-      await page.getByTestId('terms').click();
-
-      await waitForAllLoadersToDisappear(page);
-
-      await createGlossaryTerm(
-        page,
-        glossary2.data.terms[0].data,
-        'Approved',
-        false,
-        true
+      const glossaryTerm2 = new GlossaryTerm(
+        glossary1,
+        glossaryTerm1.responseData.fullyQualifiedName
       );
-    } finally {
-      await glossaryTerm1.delete(apiContext);
-      await glossary1.delete(apiContext);
-      await afterAction();
-    }
-  });
+      await glossaryTerm2.create(apiContext);
+      const glossaryTerm3 = new GlossaryTerm(
+        glossary1,
+        glossaryTerm2.responseData.fullyQualifiedName
+      );
+      await glossaryTerm3.create(apiContext);
 
-  test('Check for duplicate Glossary Term', async ({ browser }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary1 = new Glossary('PW_TEST_GLOSSARY');
-    const glossaryTerm1 = new GlossaryTerm(
-      glossary1,
-      undefined,
-      'PW_TEST_TERM'
-    );
-    const glossaryTerm2 = new GlossaryTerm(
-      glossary1,
-      undefined,
-      'Pw_test_term'
-    );
-    await glossary1.create(apiContext);
+      try {
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
 
-    try {
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
+        await performExpandAll(page);
 
-      await test.step('Create Glossary Term One', async () => {
-        await fillGlossaryTermDetails(page, glossaryTerm1.data, false, false);
-        await saveGlossaryTermForm(page, 'create');
-      });
+        await expect(
+          page.getByRole('rowheader', { name: glossaryTerm1.data.displayName })
+        ).toBeVisible();
 
-      await test.step('Create Glossary Term Two', async () => {
-        await fillGlossaryTermDetails(page, glossaryTerm2.data, false, false);
-        await saveGlossaryFormExpectingError(
+        await expect(
+          page.getByRole('rowheader', { name: glossaryTerm2.data.displayName })
+        ).toBeVisible();
+
+        await expect(
+          page.getByRole('rowheader', { name: glossaryTerm3.data.displayName })
+        ).toBeVisible();
+
+        await updateGlossaryTermDataFromTree(
           page,
-          'glossaryTerm',
-          `Glossary Term "${glossaryTerm2.data.name}" already exists. Duplicated glossary terms are not allowed.`
+          glossaryTerm2.responseData.fullyQualifiedName
         );
-      });
-    } finally {
-      await glossary1.delete(apiContext);
-      await afterAction();
+      } finally {
+        await glossaryTerm3.delete(apiContext);
+        await glossaryTerm2.delete(apiContext);
+        await glossaryTerm1.delete(apiContext);
+        await glossary1.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('Check for duplicate Glossary Term with Glossary having dot in name', async ({
-    browser,
-  }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary1 = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(
-      glossary1,
-      undefined,
-      'PW_TEST_TERM'
-    );
-    const glossaryTerm2 = new GlossaryTerm(
-      glossary1,
-      undefined,
-      'Pw_test_term'
-    );
-    await glossary1.create(apiContext);
+  test(
+    'Add Glossary Term inside another Term',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermCreate.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(glossary1);
+      const glossary2 = new Glossary();
+      glossary2.data.terms = [new GlossaryTerm(glossary2)];
 
-    try {
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary1.data.displayName);
+      try {
+        await glossary1.create(apiContext);
+        await glossaryTerm1.create(apiContext);
+        await redirectToHomePage(page);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+        await selectActiveGlossaryTerm(page, glossaryTerm1.data.displayName);
+        await page.getByTestId('terms').click();
 
-      await test.step('Create Glossary Term One', async () => {
-        await fillGlossaryTermDetails(page, glossaryTerm1.data, false, false);
-        await saveGlossaryTermForm(page, 'create');
-      });
+        await waitForAllLoadersToDisappear(page);
 
-      await test.step('Create Glossary Term Two', async () => {
-        await fillGlossaryTermDetails(page, glossaryTerm2.data, false, false);
-        await saveGlossaryFormExpectingError(
+        await createGlossaryTerm(
           page,
-          'glossaryTerm',
-          `Glossary Term "${glossaryTerm2.data.name}" already exists. Duplicated glossary terms are not allowed.`
+          glossary2.data.terms[0].data,
+          'Approved',
+          false,
+          true
         );
-      });
-    } finally {
-      await glossary1.delete(apiContext);
-      await afterAction();
+      } finally {
+        await glossaryTerm1.delete(apiContext);
+        await glossary1.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('Verify Glossary Deny Permission', async ({ browser }) => {
-    const { afterAction, apiContext } = await performAdminLogin(browser);
-
-    const { dataConsumerUser, glossary1, cleanup } =
-      await setupGlossaryDenyPermissionTest(apiContext, true);
-
-    const { page: dataConsumerPage, afterAction: consumerAfterAction } =
-      await performUserLogin(browser, dataConsumerUser);
-
-    try {
-      await redirectToHomePage(dataConsumerPage);
-      // Listings leave out rows a deny rule refuses (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read),
-      // so the denied glossary is reachable only by its URL.
-      const fqn = glossary1.responseData.fullyQualifiedName;
-      const deniedResponse = dataConsumerPage.waitForResponse(
-        (response) =>
-          response.request().method() === 'GET' &&
-          decodeURIComponent(new URL(response.url()).pathname) ===
-            `/api/v1/glossaries/name/${fqn}`
+  test(
+    'Check for duplicate Glossary Term',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryFormValidation.browser.test.tsx',
+      'GlossaryTermResourceIT#test_createDuplicateGlossaryTerm'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
       );
-      await dataConsumerPage.goto(`${GLOSSARY_ROUTE}/${getEncodedFqn(fqn)}`, {
-        waitUntil: 'commit',
-      });
-      expect((await deniedResponse).status()).toBe(403);
-      await expect(dataConsumerPage).toHaveURL(/\/403$/);
+      const glossary1 = new Glossary('PW_TEST_GLOSSARY');
+      const glossaryTerm1 = new GlossaryTerm(
+        glossary1,
+        undefined,
+        'PW_TEST_TERM'
+      );
+      const glossaryTerm2 = new GlossaryTerm(
+        glossary1,
+        undefined,
+        'Pw_test_term'
+      );
+      await glossary1.create(apiContext);
 
-      await expect(
-        dataConsumerPage.getByTestId('permission-error-placeholder')
-      ).toBeVisible();
-    } finally {
-      await consumerAfterAction();
-      await cleanup(apiContext);
-      await afterAction();
+      try {
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+
+        await test.step('Create Glossary Term One', async () => {
+          await fillGlossaryTermDetails(page, glossaryTerm1.data, false, false);
+          await saveGlossaryTermForm(page, 'create');
+        });
+
+        await test.step('Create Glossary Term Two', async () => {
+          await fillGlossaryTermDetails(page, glossaryTerm2.data, false, false);
+          await saveGlossaryFormExpectingError(
+            page,
+            'glossaryTerm',
+            `Glossary Term "${glossaryTerm2.data.name}" already exists. Duplicated glossary terms are not allowed.`
+          );
+        });
+      } finally {
+        await glossary1.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('Verify Glossary Term Deny Permission', async ({ browser }) => {
-    const { afterAction, apiContext } = await performAdminLogin(browser);
-
-    const { dataConsumerUser, glossary1, glossaryTerm1, cleanup } =
-      await setupGlossaryDenyPermissionTest(apiContext, false);
-
-    const {
-      page: dataConsumerPage,
-      apiContext: dataConsumerApiContext,
-      afterAction: consumerAfterAction,
-    } = await performUserLogin(browser, dataConsumerUser);
-
-    try {
-      await redirectToHomePage(dataConsumerPage);
-      // Listings leave out rows a deny rule refuses (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read).
-      const termList = await okJson<{ data: { id: string }[] }>(
-        await dataConsumerApiContext.get(
-          `/api/v1/glossaryTerms?glossary=${glossary1.responseData.id}&limit=50`
-        ),
-        'glossaryTerms list as data consumer'
+  test(
+    'Check for duplicate Glossary Term with Glossary having dot in name',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryFormValidation.browser.test.tsx',
+      'GlossaryTermResourceIT#test_duplicateTermInGlossaryWithDottedName'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
       );
-
-      expect(termList.data.map((term) => term.id)).not.toContain(
-        glossaryTerm1.responseData.id
+      const glossary1 = new Glossary();
+      const glossaryTerm1 = new GlossaryTerm(
+        glossary1,
+        undefined,
+        'PW_TEST_TERM'
       );
-      const fqn = glossaryTerm1.responseData.fullyQualifiedName;
-      const deniedResponse = dataConsumerPage.waitForResponse(
-        (response) =>
-          response.request().method() === 'GET' &&
-          decodeURIComponent(new URL(response.url()).pathname) ===
-            `/api/v1/glossaryTerms/name/${fqn}`
+      const glossaryTerm2 = new GlossaryTerm(
+        glossary1,
+        undefined,
+        'Pw_test_term'
       );
-      await dataConsumerPage.goto(`${GLOSSARY_ROUTE}/${getEncodedFqn(fqn)}`, {
-        waitUntil: 'commit',
-      });
-      expect((await deniedResponse).status()).toBe(403);
-      await expect(dataConsumerPage).toHaveURL(/\/403$/);
+      await glossary1.create(apiContext);
 
-      await expect(
-        dataConsumerPage.getByTestId('permission-error-placeholder')
-      ).toBeVisible();
-    } finally {
-      await consumerAfterAction();
-      await cleanup(apiContext);
-      await afterAction();
+      try {
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary1.data.displayName);
+
+        await test.step('Create Glossary Term One', async () => {
+          await fillGlossaryTermDetails(page, glossaryTerm1.data, false, false);
+          await saveGlossaryTermForm(page, 'create');
+        });
+
+        await test.step('Create Glossary Term Two', async () => {
+          await fillGlossaryTermDetails(page, glossaryTerm2.data, false, false);
+          await saveGlossaryFormExpectingError(
+            page,
+            'glossaryTerm',
+            `Glossary Term "${glossaryTerm2.data.name}" already exists. Duplicated glossary terms are not allowed.`
+          );
+        });
+      } finally {
+        await glossary1.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
+
+  test(
+    'Verify Glossary Deny Permission',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryHeaderActions.browser.test.tsx',
+      'GlossaryResourceIT#getByName_aDenyRuleOnATagRefusesTheGlossary'
+    ),
+    async ({ browser }) => {
+      const { afterAction, apiContext } = await performAdminLogin(browser);
+
+      const { dataConsumerUser, glossary1, cleanup } =
+        await setupGlossaryDenyPermissionTest(apiContext, true);
+
+      const { page: dataConsumerPage, afterAction: consumerAfterAction } =
+        await performUserLogin(browser, dataConsumerUser);
+
+      try {
+        await redirectToHomePage(dataConsumerPage);
+        // Listings leave out rows a deny rule refuses (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read),
+        // so the denied glossary is reachable only by its URL.
+        const fqn = glossary1.responseData.fullyQualifiedName;
+        const deniedResponse = dataConsumerPage.waitForResponse(
+          (response) =>
+            response.request().method() === 'GET' &&
+            decodeURIComponent(new URL(response.url()).pathname) ===
+              `/api/v1/glossaries/name/${fqn}`
+        );
+        await dataConsumerPage.goto(`${GLOSSARY_ROUTE}/${getEncodedFqn(fqn)}`, {
+          waitUntil: 'commit',
+        });
+        expect((await deniedResponse).status()).toBe(403);
+        await expect(dataConsumerPage).toHaveURL(/\/403$/);
+
+        await expect(
+          dataConsumerPage.getByTestId('permission-error-placeholder')
+        ).toBeVisible();
+      } finally {
+        await consumerAfterAction();
+        await cleanup(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Verify Glossary Term Deny Permission',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryHeaderActions.browser.test.tsx',
+      'GlossaryTermResourceIT#listing_leavesOutATermADenyRuleRefuses'
+    ),
+    async ({ browser }) => {
+      const { afterAction, apiContext } = await performAdminLogin(browser);
+
+      const { dataConsumerUser, glossary1, glossaryTerm1, cleanup } =
+        await setupGlossaryDenyPermissionTest(apiContext, false);
+
+      const {
+        page: dataConsumerPage,
+        apiContext: dataConsumerApiContext,
+        afterAction: consumerAfterAction,
+      } = await performUserLogin(browser, dataConsumerUser);
+
+      try {
+        await redirectToHomePage(dataConsumerPage);
+        // Listings leave out rows a deny rule refuses (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read).
+        const termList = await okJson<{ data: { id: string }[] }>(
+          await dataConsumerApiContext.get(
+            `/api/v1/glossaryTerms?glossary=${glossary1.responseData.id}&limit=50`
+          ),
+          'glossaryTerms list as data consumer'
+        );
+
+        expect(termList.data.map((term) => term.id)).not.toContain(
+          glossaryTerm1.responseData.id
+        );
+        const fqn = glossaryTerm1.responseData.fullyQualifiedName;
+        const deniedResponse = dataConsumerPage.waitForResponse(
+          (response) =>
+            response.request().method() === 'GET' &&
+            decodeURIComponent(new URL(response.url()).pathname) ===
+              `/api/v1/glossaryTerms/name/${fqn}`
+        );
+        await dataConsumerPage.goto(`${GLOSSARY_ROUTE}/${getEncodedFqn(fqn)}`, {
+          waitUntil: 'commit',
+        });
+        expect((await deniedResponse).status()).toBe(403);
+        await expect(dataConsumerPage).toHaveURL(/\/403$/);
+
+        await expect(
+          dataConsumerPage.getByTestId('permission-error-placeholder')
+        ).toBeVisible();
+      } finally {
+        await consumerAfterAction();
+        await cleanup(apiContext);
+        await afterAction();
+      }
+    }
+  );
 
   test('Term should stay approved when changes made by reviewer', async ({
     browser,
@@ -2101,166 +2265,180 @@ test.describe('Glossary tests', () => {
     }
   });
 
-  test('Glossary creation with domain selection', async ({ browser }) => {
-    test.slow(true);
+  test(
+    'Glossary creation with domain selection',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryCreate.browser.test.tsx',
+      'GlossaryResourceIT#test_glossaryWithDomain'
+    ),
+    async ({ browser }) => {
+      test.slow(true);
 
-    const { afterAction, apiContext } = await performAdminLogin(browser);
-    // Picks a navbar domain, which is saved per user: use a throwaway admin so it can't leak.
-    const { page: page1, afterAction: afterActionUser1 } =
-      await loginAsIsolatedAdmin(browser);
-    const domain = new Domain();
-    const glossary = new Glossary();
+      const { afterAction, apiContext } = await performAdminLogin(browser);
+      // Picks a navbar domain, which is saved per user: use a throwaway admin so it can't leak.
+      const { page: page1, afterAction: afterActionUser1 } =
+        await loginAsIsolatedAdmin(browser);
+      const domain = new Domain();
+      const glossary = new Glossary();
 
-    try {
-      await test.step('Create domain', async () => {
-        await domain.create(apiContext);
-      });
-
-      await test.step('Navigate to Glossary page', async () => {
-        await redirectToHomePage(page1);
-        await page1.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-
-        await page1.getByTestId('domain-dropdown').click();
-
-        const searchDomain = page1.waitForResponse(
-          `/api/v1/search/query?q=*${encodeURIComponent(domain.data.name)}*`
-        );
-        await page1
-          .getByTestId('domain-dropdown-search')
-          .fill(domain.data.name);
-        await searchDomain;
-
-        // The pick saves on the user and reloads; wait for both before filling the form.
-        await switchNavbarDomain(page1, () =>
-          page1.getByTestId(`tree-node-"${domain.data.name}"`).click()
-        );
-      });
-
-      await test.step('Open Add Glossary form', async () => {
-        // Asserts the drawer title "Add Glossary" before resolving the form.
-        const glossaryForm = await openAddGlossaryForm(page1);
-
-        // The active domain pre-fills the domain field.
-        await expect(
-          getGlossaryFormOptionField(glossaryForm, 'domains')
-        ).toContainText(domain.data.displayName);
-
-        await fillGlossaryForm(page1, glossaryForm, {
-          name: glossary.data.name,
-          description: glossary.data.description,
+      try {
+        await test.step('Create domain', async () => {
+          await domain.create(apiContext);
         });
-      });
 
-      await test.step('Save glossary and verify creation with domain', async () => {
-        await saveGlossaryForm(page1);
+        await test.step('Navigate to Glossary page', async () => {
+          await redirectToHomePage(page1);
+          await page1.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
 
-        await expect(page1).toHaveURL(/\/glossary\//);
+          await page1.getByTestId('domain-dropdown').click();
 
-        await expect(
-          page1.locator('[data-testid="entity-header-name"]')
-        ).toContainText(glossary.data.name);
+          const searchDomain = page1.waitForResponse(
+            `/api/v1/search/query?q=*${encodeURIComponent(domain.data.name)}*`
+          );
+          await page1
+            .getByTestId('domain-dropdown-search')
+            .fill(domain.data.name);
+          await searchDomain;
 
-        await expect(
-          page1.locator('[data-testid="domain-link"]')
-        ).toContainText(domain.data.displayName);
-      });
-    } finally {
-      await afterAction();
-      await afterActionUser1();
+          // The pick saves on the user and reloads; wait for both before filling the form.
+          await switchNavbarDomain(page1, () =>
+            page1.getByTestId(`tree-node-"${domain.data.name}"`).click()
+          );
+        });
+
+        await test.step('Open Add Glossary form', async () => {
+          // Asserts the drawer title "Add Glossary" before resolving the form.
+          const glossaryForm = await openAddGlossaryForm(page1);
+
+          // The active domain pre-fills the domain field.
+          await expect(
+            getGlossaryFormOptionField(glossaryForm, 'domains')
+          ).toContainText(domain.data.displayName);
+
+          await fillGlossaryForm(page1, glossaryForm, {
+            name: glossary.data.name,
+            description: glossary.data.description,
+          });
+        });
+
+        await test.step('Save glossary and verify creation with domain', async () => {
+          await saveGlossaryForm(page1);
+
+          await expect(page1).toHaveURL(/\/glossary\//);
+
+          await expect(
+            page1.locator('[data-testid="entity-header-name"]')
+          ).toContainText(glossary.data.name);
+
+          await expect(
+            page1.locator('[data-testid="domain-link"]')
+          ).toContainText(domain.data.displayName);
+        });
+      } finally {
+        await afterAction();
+        await afterActionUser1();
+      }
     }
-  });
+  );
 
-  test('Create glossary, change language to Dutch, and delete glossary', async ({
-    browser,
-  }) => {
-    test.slow(true);
+  test(
+    'Create glossary, change language to Dutch, and delete glossary',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryDelete.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      test.slow(true);
 
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary = new Glossary();
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary = new Glossary();
 
-    try {
-      await test.step('Create Glossary via API', async () => {
-        await glossary.create(apiContext);
-      });
-
-      await test.step('Navigate to Glossary page', async () => {
-        await redirectToHomePage(page);
-        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-        await waitForAllLoadersToDisappear(page);
-
-        await selectActiveGlossary(page, glossary.data.displayName);
-        await waitForAllLoadersToDisappear(page);
-
-        await expect(page.getByTestId('entity-header-display-name')).toHaveText(
-          glossary.data.displayName
-        );
-      });
-
-      await test.step('Change application language to German', async () => {
-        await waitForAllLoadersToDisappear(page);
-
-        const languageDropdown = page.getByTestId('language-selector-button');
-        await expect(languageDropdown).toContainText('EN');
-        await languageDropdown.click();
-
-        const germanOption = page.getByRole('menuitem', {
-          name: 'Deutsch - DE',
+      try {
+        await test.step('Create Glossary via API', async () => {
+          await glossary.create(apiContext);
         });
-        await expect(germanOption).toBeVisible();
 
-        // NavBar calls navigate(0) after language change, which triggers a
-        // full-page reload followed by a client-side navigation to the
-        // selected glossary. Wait for both to settle before proceeding.
-        const reloadPromise = page.waitForEvent('domcontentloaded');
-        await germanOption.click();
-        await reloadPromise;
-        await waitForAllLoadersToDisappear(page);
+        await test.step('Navigate to Glossary page', async () => {
+          await redirectToHomePage(page);
+          await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+          await waitForAllLoadersToDisappear(page);
 
-        // After reload the app auto-navigates to the selected glossary.
-        // Wait for the entity header to confirm the page has fully settled.
-        await expect(page.getByTestId('entity-header-display-name')).toHaveText(
-          glossary.data.displayName
-        );
-      });
+          await selectActiveGlossary(page, glossary.data.displayName);
+          await waitForAllLoadersToDisappear(page);
 
-      await test.step('Open delete modal and verify delete confirmation', async () => {
-        await page.getByTestId('manage-button').click();
-        await page.getByTestId('delete-button').click();
-
-        await page.getByTestId('delete-modal').waitFor();
-
-        await expect(page.getByTestId('modal-header')).toContainText(
-          glossary.data.name
-        );
-
-        await page.getByTestId('confirm-button').click();
-      });
-
-      await test.step('Change language back to English', async () => {
-        await waitForAllLoadersToDisappear(page);
-
-        const languageDropdown = page.getByTestId('language-selector-button');
-        await expect(languageDropdown).toContainText('DE');
-        await languageDropdown.click();
-
-        const englishOption = page.getByRole('menuitem', {
-          name: 'English - EN',
+          await expect(
+            page.getByTestId('entity-header-display-name')
+          ).toHaveText(glossary.data.displayName);
         });
-        await expect(englishOption).toBeVisible();
 
-        // NavBar calls navigate(0) after language change — hoist the load listener
-        // before the click so the full-page reload is properly awaited.
-        const reloadPromise = page.waitForEvent('domcontentloaded');
-        await englishOption.click();
-        await reloadPromise;
-        await waitForAllLoadersToDisappear(page);
-      });
-    } finally {
-      await afterAction();
+        await test.step('Change application language to German', async () => {
+          await waitForAllLoadersToDisappear(page);
+
+          const languageDropdown = page.getByTestId('language-selector-button');
+          await expect(languageDropdown).toContainText('EN');
+          await languageDropdown.click();
+
+          const germanOption = page.getByRole('menuitem', {
+            name: 'Deutsch - DE',
+          });
+          await expect(germanOption).toBeVisible();
+
+          // NavBar calls navigate(0) after language change, which triggers a
+          // full-page reload followed by a client-side navigation to the
+          // selected glossary. Wait for both to settle before proceeding.
+          const reloadPromise = page.waitForEvent('domcontentloaded');
+          await germanOption.click();
+          await reloadPromise;
+          await waitForAllLoadersToDisappear(page);
+
+          // After reload the app auto-navigates to the selected glossary.
+          // Wait for the entity header to confirm the page has fully settled.
+          await expect(
+            page.getByTestId('entity-header-display-name')
+          ).toHaveText(glossary.data.displayName);
+        });
+
+        await test.step('Open delete modal and verify delete confirmation', async () => {
+          await page.getByTestId('manage-button').click();
+          await page.getByTestId('delete-button').click();
+
+          await page.getByTestId('delete-modal').waitFor();
+
+          await expect(page.getByTestId('modal-header')).toContainText(
+            glossary.data.name
+          );
+
+          await page.getByTestId('confirm-button').click();
+        });
+
+        await test.step('Change language back to English', async () => {
+          await waitForAllLoadersToDisappear(page);
+
+          const languageDropdown = page.getByTestId('language-selector-button');
+          await expect(languageDropdown).toContainText('DE');
+          await languageDropdown.click();
+
+          const englishOption = page.getByRole('menuitem', {
+            name: 'English - EN',
+          });
+          await expect(englishOption).toBeVisible();
+
+          // NavBar calls navigate(0) after language change — hoist the load listener
+          // before the click so the full-page reload is properly awaited.
+          const reloadPromise = page.waitForEvent('domcontentloaded');
+          await englishOption.click();
+          await reloadPromise;
+          await waitForAllLoadersToDisappear(page);
+        });
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 
   /**
    * Tests that verify UI handles entities with deleted descriptions gracefully.
@@ -2270,737 +2448,848 @@ test.describe('Glossary tests', () => {
    * 3. The API returns the entity without a description field (due to @JsonInclude(NON_NULL))
    * 4. UI should handle this gracefully instead of crashing
    */
-  test('should handle glossary after description is deleted', async ({
-    browser,
-  }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary = new Glossary();
-
-    try {
-      await glossary.create(apiContext);
-
-      // Delete the description via API PATCH
-      await apiContext.patch(`/api/v1/glossaries/${glossary.responseData.id}`, {
-        data: [
-          {
-            op: 'remove',
-            path: '/description',
-          },
-        ],
-        headers: {
-          'Content-Type': 'application/json-patch+json',
-        },
-      });
-
-      // Navigate to the glossary page using displayName
-      await visitGlossaryPage(page, glossary.responseData.displayName);
-
-      // Verify the glossary page loads without error
-      await expect(
-        page.getByTestId('entity-header-display-name')
-      ).toBeVisible();
-
-      // Verify no error page is shown
-      await expect(page.locator('text=Something went wrong')).not.toBeVisible();
-      await expect(
-        page.locator('text=Cannot read properties of undefined')
-      ).not.toBeVisible();
-    } finally {
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('should handle glossary term after description is deleted', async ({
-    browser,
-  }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary = new Glossary();
-    const glossaryTerm = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm.create(apiContext);
-
-      // Delete the description via API PATCH to simulate the scenario
-      await apiContext.patch(
-        `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}`,
+  test(
+    'should handle glossary after description is deleted',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryHeaderActions.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
         {
-          data: [
-            {
-              op: 'remove',
-              path: '/description',
-            },
-          ],
-          headers: {
-            'Content-Type': 'application/json-patch+json',
-          },
+          navigate: true,
         }
       );
+      const glossary = new Glossary();
 
-      // Navigate to the glossary page using displayName
-      await visitGlossaryPage(page, glossary.responseData.displayName);
+      try {
+        await glossary.create(apiContext);
 
-      // Wait for the table to load
-      await page.getByTestId('glossary-terms-table').waitFor();
-
-      // Verify the table renders without crashing
-      const table = page.getByTestId('glossary-terms-table');
-
-      await expect(table).toBeVisible();
-
-      // Verify no error page is shown
-      await expect(page.locator('text=Something went wrong')).not.toBeVisible();
-      await expect(
-        page.locator('text=Cannot read properties of undefined')
-      ).not.toBeVisible();
-
-      // Click on the term to view details
-      await page.getByTestId(glossaryTerm.responseData.displayName).click();
-
-      // Verify the term details page loads without error
-      await expect(
-        page.getByTestId('entity-header-display-name')
-      ).toBeVisible();
-
-      // Verify no error on details page
-      await expect(page.locator('text=Something went wrong')).not.toBeVisible();
-    } finally {
-      await glossaryTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Create glossary with all optional fields (tags, owners, reviewers, domain)', async ({
-    browser,
-  }) => {
-    test.slow(true);
-
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const domain = new Domain();
-    const glossary = new Glossary();
-    const tagFqn = 'PersonalData.Personal';
-
-    glossary.data.tags = [tagFqn];
-    glossary.data.owners = [{ name: user1.getUserDisplayName(), type: 'user' }];
-    glossary.data.reviewers = [
-      { name: user3.getUserDisplayName(), type: 'user' },
-    ];
-
-    try {
-      await domain.create(apiContext);
-
-      await redirectToHomePage(page);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-
-      await createGlossaryFromForm(page, {
-        name: glossary.data.name,
-        description: glossary.data.description,
-        tags: [tagFqn],
-        owners: [user1.getUserDisplayName()],
-        reviewers: [user3.getUserDisplayName()],
-        domains: [domain.data.displayName],
-      });
-
-      await expect(page.locator('[data-testid="domain-link"]')).toContainText(
-        domain.data.displayName
-      );
-      await expect(
-        page
-          .getByTestId('glossary-right-panel-owner-link')
-          .getByTestId(user1.getUserDisplayName())
-      ).toBeVisible();
-      await expect(
-        page.getByTestId('glossary-reviewer').getByTestId('owner-link')
-      ).toContainText(user3.getUserDisplayName());
-      await expect(page.getByTestId(`tag-${tagFqn}`)).toBeVisible();
-    } finally {
-      await glossary.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Create glossary term via row action (+) button', async ({
-    browser,
-  }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary = new Glossary();
-    const parentTerm = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await parentTerm.create(apiContext);
-
-      await redirectToHomePage(page);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary.data.displayName);
-      await performExpandAll(page);
-
-      const termForm = await openAddChildGlossaryTermForm(
-        page,
-        parentTerm.responseData.fullyQualifiedName
-      );
-
-      const childTermName = `ChildTerm_${uuid()}`;
-      await fillGlossaryTermForm(page, termForm, {
-        name: childTermName,
-        description: 'Child term created via row action',
-      });
-      await saveGlossaryTermForm(page, 'create');
-
-      await performExpandAll(page);
-
-      await expect(page.getByTestId(childTermName)).toBeVisible();
-    } finally {
-      await parentTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Create term with synonyms during creation', async ({ browser }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary = new Glossary();
-
-    let createdTermFqn: string | undefined;
-
-    try {
-      await glossary.create(apiContext);
-
-      await redirectToHomePage(page);
-      await page.goto(
-        `/glossary/${encodeURIComponent(
-          glossary.responseData.fullyQualifiedName
-        )}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-
-      const termName = `P1TermSyn_${uuid()}`;
-      const synonyms = [`Syn_${uuid()}`, `Syn_${uuid()}`];
-
-      const createdResponse = await createGlossaryTermFromForm(page, {
-        name: termName,
-        description: 'Term created with synonyms',
-        synonyms,
-      });
-      const createdTerm = await createdResponse.json();
-      createdTermFqn = createdTerm.fullyQualifiedName;
-
-      const createdSynonyms = (createdTerm.synonyms ?? []).map(
-        (s: string | { name?: string; value?: string }) =>
-          typeof s === 'string' ? s : s?.name ?? s?.value ?? String(s)
-      );
-
-      expect(createdSynonyms).toEqual(expect.arrayContaining(synonyms));
-    } finally {
-      if (createdTermFqn) {
-        await apiContext.delete(
-          `/api/v1/glossaryTerms/name/${encodeURIComponent(
-            createdTermFqn
-          )}?recursive=true&hardDelete=true`
+        // Delete the description via API PATCH
+        await apiContext.patch(
+          `/api/v1/glossaries/${glossary.responseData.id}`,
+          {
+            data: [
+              {
+                op: 'remove',
+                path: '/description',
+              },
+            ],
+            headers: {
+              'Content-Type': 'application/json-patch+json',
+            },
+          }
         );
+
+        // Navigate to the glossary page using displayName
+        await visitGlossaryPage(page, glossary.responseData.displayName);
+
+        // Verify the glossary page loads without error
+        await expect(
+          page.getByTestId('entity-header-display-name')
+        ).toBeVisible();
+
+        // Verify no error page is shown
+        await expect(
+          page.locator('text=Something went wrong')
+        ).not.toBeVisible();
+        await expect(
+          page.locator('text=Cannot read properties of undefined')
+        ).not.toBeVisible();
+      } finally {
+        await glossary.delete(apiContext);
+        await afterAction();
       }
-      await glossary.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
 
-  test('Create term with references during creation', async ({ browser }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary = new Glossary();
-
-    let createdTermFqn: string | undefined;
-
-    try {
-      await glossary.create(apiContext);
-
-      await redirectToHomePage(page);
-      await page.goto(
-        `/glossary/${encodeURIComponent(
-          glossary.responseData.fullyQualifiedName
-        )}`,
-        { waitUntil: 'domcontentloaded' }
+  test(
+    'should handle glossary term after description is deleted',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryHeaderActions.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
       );
-      await waitForAllLoadersToDisappear(page);
+      const glossary = new Glossary();
+      const glossaryTerm = new GlossaryTerm(glossary);
 
-      const termName = `P1TermRef_${uuid()}`;
-      const references = [
-        { name: `Ref_${uuid()}`, endpoint: 'https://example.com/ref-1' },
-        { name: `Ref_${uuid()}`, endpoint: 'https://example.com/ref-2' },
+      try {
+        await glossary.create(apiContext);
+        await glossaryTerm.create(apiContext);
+
+        // Delete the description via API PATCH to simulate the scenario
+        await apiContext.patch(
+          `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}`,
+          {
+            data: [
+              {
+                op: 'remove',
+                path: '/description',
+              },
+            ],
+            headers: {
+              'Content-Type': 'application/json-patch+json',
+            },
+          }
+        );
+
+        // Navigate to the glossary page using displayName
+        await visitGlossaryPage(page, glossary.responseData.displayName);
+
+        // Wait for the table to load
+        await page.getByTestId('glossary-terms-table').waitFor();
+
+        // Verify the table renders without crashing
+        const table = page.getByTestId('glossary-terms-table');
+
+        await expect(table).toBeVisible();
+
+        // Verify no error page is shown
+        await expect(
+          page.locator('text=Something went wrong')
+        ).not.toBeVisible();
+        await expect(
+          page.locator('text=Cannot read properties of undefined')
+        ).not.toBeVisible();
+
+        // Click on the term to view details
+        await page.getByTestId(glossaryTerm.responseData.displayName).click();
+
+        // Verify the term details page loads without error
+        await expect(
+          page.getByTestId('entity-header-display-name')
+        ).toBeVisible();
+
+        // Verify no error on details page
+        await expect(
+          page.locator('text=Something went wrong')
+        ).not.toBeVisible();
+      } finally {
+        await glossaryTerm.delete(apiContext);
+        await glossary.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Create glossary with all optional fields (tags, owners, reviewers, domain)',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryCreate.browser.test.tsx',
+      'GlossaryResourceIT#test_glossaryWithTagsAndOwner'
+    ),
+    async ({ browser }) => {
+      test.slow(true);
+
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const domain = new Domain();
+      const glossary = new Glossary();
+      const tagFqn = 'PersonalData.Personal';
+
+      glossary.data.tags = [tagFqn];
+      glossary.data.owners = [
+        { name: user1.getUserDisplayName(), type: 'user' },
+      ];
+      glossary.data.reviewers = [
+        { name: user3.getUserDisplayName(), type: 'user' },
       ];
 
-      const createdResponse = await createGlossaryTermFromForm(page, {
-        name: termName,
-        description: 'Term created with references',
-        references,
-      });
-      const createdTerm = await createdResponse.json();
-      createdTermFqn = createdTerm.fullyQualifiedName;
+      try {
+        await domain.create(apiContext);
 
-      const verifyRes = await apiContext.get(
-        `/api/v1/glossaryTerms/${createdTerm.id}`
-      );
-      const updatedTerm = await verifyRes.json();
+        await redirectToHomePage(page);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
 
-      for (const reference of references) {
-        expect(updatedTerm.references ?? []).toEqual(
-          expect.arrayContaining([expect.objectContaining(reference)])
-        );
-      }
-    } finally {
-      if (createdTermFqn) {
-        await apiContext.delete(
-          `/api/v1/glossaryTerms/name/${encodeURIComponent(
-            createdTermFqn
-          )}?recursive=true&hardDelete=true`
-        );
-      }
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Create term with related terms, tags and owners during creation', async ({
-    browser,
-  }) => {
-    test.slow(true);
-
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary = new Glossary();
-    const glossaryId = uuid();
-    glossary.data.name = `PW_GLOSSARY_P1_${glossaryId}`;
-    glossary.data.displayName = glossary.data.name;
-
-    const relatedTerm = EntityDataClass.glossaryTerm1;
-    const ownerDisplayName = user1.getUserDisplayName();
-    const tagFqn = 'PersonalData.Personal';
-
-    let createdTermFqn: string | undefined;
-
-    try {
-      const glossaryCreateRes = await apiContext.post('/api/v1/glossaries', {
-        data: {
+        await createGlossaryFromForm(page, {
           name: glossary.data.name,
-          displayName: glossary.data.displayName,
           description: glossary.data.description,
-          reviewers: [{ id: user3.responseData.id, type: 'user' }],
-        },
-      });
-      glossary.responseData = await glossaryCreateRes.json();
+          tags: [tagFqn],
+          owners: [user1.getUserDisplayName()],
+          reviewers: [user3.getUserDisplayName()],
+          domains: [domain.data.displayName],
+        });
 
-      await redirectToHomePage(page);
-      await page.goto(
-        `/glossary/${encodeURIComponent(
-          glossary.responseData.fullyQualifiedName
-        )}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-
-      const termName = `P1Term_${uuid()}`;
-      const createdResponse = await createGlossaryTermFromForm(page, {
-        name: termName,
-        description: 'Term created with multiple optional fields',
-        tags: [tagFqn],
-        relatedTerms: [
-          {
-            name: relatedTerm.responseData.name,
-            displayName: relatedTerm.responseData.displayName,
-            fullyQualifiedName: relatedTerm.responseData.fullyQualifiedName,
-          },
-        ],
-        owners: [ownerDisplayName],
-      });
-      const createdTerm = await createdResponse.json();
-      createdTermFqn = createdTerm.fullyQualifiedName;
-      await waitForAllLoadersToDisappear(page);
-      expect(
-        (createdTerm.tags ?? []).map((t: { tagFQN: string }) => t.tagFQN)
-      ).toContain(tagFqn);
-      expect(
-        (createdTerm.relatedTerms ?? []).map(
-          (t: { relationType: string; term: { fullyQualifiedName: string } }) =>
-            t.term?.fullyQualifiedName
-        )
-      ).toContain(relatedTerm.responseData.fullyQualifiedName);
-      expect(
-        (createdTerm.owners ?? []).some(
-          (o: { displayName?: string; name?: string }) =>
-            o.displayName === ownerDisplayName || o.name === ownerDisplayName
-        )
-      ).toBe(true);
-
-      expect(
-        (createdTerm.reviewers ?? []).some(
-          (r: { id?: string; displayName?: string; name?: string }) =>
-            r.id === user3.responseData.id ||
-            r.displayName === user3.getUserDisplayName() ||
-            r.name === user3.getUserName()
-        )
-      ).toBe(true);
-    } finally {
-      if (createdTermFqn) {
-        await apiContext.delete(
-          `/api/v1/glossaryTerms/name/${encodeURIComponent(
-            createdTermFqn
-          )}?recursive=true&hardDelete=true`
+        await expect(page.locator('[data-testid="domain-link"]')).toContainText(
+          domain.data.displayName
         );
+        await expect(
+          page
+            .getByTestId('glossary-right-panel-owner-link')
+            .getByTestId(user1.getUserDisplayName())
+        ).toBeVisible();
+        await expect(
+          page.getByTestId('glossary-reviewer').getByTestId('owner-link')
+        ).toContainText(user3.getUserDisplayName());
+        await expect(page.getByTestId(`tag-${tagFqn}`)).toBeVisible();
+      } finally {
+        await glossary.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
       }
-      await glossary.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
 
-  test('Update glossary term display name via edit modal', async ({
-    browser,
-  }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary = new Glossary();
-    const glossaryTerm = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm.create(apiContext);
-
-      await redirectToHomePage(page);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary.data.displayName);
-      await performExpandAll(page);
-
-      const updatedDisplayName = `${glossaryTerm.data.displayName}-updated`;
-      await editGlossaryTermFromForm(
-        page,
-        glossaryTerm.responseData.fullyQualifiedName,
-        { displayName: updatedDisplayName }
+  test(
+    'Create glossary term via row action (+) button',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermCreate.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
       );
+      const glossary = new Glossary();
+      const parentTerm = new GlossaryTerm(glossary);
 
-      const verifyRes = await apiContext.get(
-        `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}`
-      );
-      const updatedTerm = await verifyRes.json();
+      try {
+        await glossary.create(apiContext);
+        await parentTerm.create(apiContext);
 
-      expect(updatedTerm.displayName).toBe(updatedDisplayName);
-    } finally {
-      await glossaryTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
+        await redirectToHomePage(page);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary.data.displayName);
+        await performExpandAll(page);
 
-  // G-U02: Update glossary display name via rename modal
-  test('Update glossary display name via rename modal', async ({ browser }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary = new Glossary();
-
-    try {
-      await glossary.create(apiContext);
-
-      await redirectToHomePage(page);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      await page.getByTestId('manage-button').click();
-      const renameItem = page
-        .getByRole('menuitem')
-        .filter({ has: page.getByTestId('rename-button') });
-      await expect(renameItem).toBeVisible();
-      await renameItem.click();
-
-      const renameModal = page.getByRole('dialog');
-      await expect(renameModal.locator('#name')).toBeVisible();
-
-      const newName = `${glossary.data.name}-renamed`;
-      await renameModal.locator('#name').fill(newName);
-
-      const updateNameResponse = page.waitForResponse(
-        (response) =>
-          response.request().method() === 'PATCH' &&
-          new URL(response.url()).pathname ===
-            `/api/v1/glossaries/${glossary.responseData.id}`
-      );
-      await renameModal.getByTestId('save-button').click();
-      glossary.responseData = await okJson(
-        await updateNameResponse,
-        'Rename glossary'
-      );
-
-      expect(glossary.responseData.name).toBe(newName);
-
-      await waitForAllLoadersToDisappear(page);
-
-      // Verify the name was updated in the header
-      await expect(
-        page.locator('[data-testid="entity-header-name"]')
-      ).toHaveText(newName);
-    } finally {
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // G-D04: Cancel glossary delete operation
-  test('Cancel glossary delete operation', async ({ browser }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary = new Glossary();
-
-    try {
-      await glossary.create(apiContext);
-
-      await redirectToHomePage(page);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      // Open delete modal
-      await page.click('[data-testid="manage-button"]');
-      await page.click('[data-testid="delete-button"]');
-
-      // Verify delete modal is visible
-      await expect(page.getByTestId('delete-modal')).toBeVisible();
-      await expect(page.locator('[data-testid="modal-header"]')).toContainText(
-        glossary.data.name
-      );
-
-      // Click cancel/discard button
-      await page.click('[data-testid="cancel-button"]');
-
-      // Verify modal is closed
-      await expect(page.getByTestId('delete-modal')).not.toBeVisible();
-
-      // Verify glossary still exists
-      await expect(
-        page.locator('[data-testid="entity-header-name"]')
-      ).toBeVisible();
-    } finally {
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // T-D04: Cancel term delete operation
-  test('Cancel glossary term delete operation', async ({ browser }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const glossary = new Glossary();
-    const glossaryTerm = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm.create(apiContext);
-
-      await redirectToHomePage(page);
-      await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
-      await selectActiveGlossary(page, glossary.data.displayName);
-      await selectActiveGlossaryTerm(page, glossaryTerm.data.displayName);
-
-      // Open delete modal
-      await page.click('[data-testid="manage-button"]');
-      await page.click('[data-testid="delete-button"]');
-
-      // Verify delete modal is visible
-      await expect(page.getByTestId('delete-modal')).toBeVisible();
-      await expect(page.locator('[data-testid="modal-header"]')).toContainText(
-        glossaryTerm.data.name
-      );
-
-      // Click cancel/discard button
-      await page.click('[data-testid="cancel-button"]');
-
-      // Verify modal is closed
-      await expect(page.getByTestId('delete-modal')).not.toBeVisible();
-
-      // Verify term still exists by checking header
-      await expect(
-        page.locator('[data-testid="entity-header-name"]')
-      ).toBeVisible();
-    } finally {
-      await glossaryTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Expanding a matching parent term in search results renders child term once without crashing', async ({
-    browser,
-  }) => {
-    const { page, afterAction, apiContext } = await performAdminLogin(browser, {
-      navigate: true,
-    });
-    const runId = uuid();
-    const glossary = new Glossary(`PWGlossary37909_${runId}`);
-    const parentTerm = new GlossaryTerm(
-      glossary,
-      undefined,
-      `AcmeParent_${runId}`
-    );
-    parentTerm.data.displayName = 'Acme Platform';
-
-    let childTerm: GlossaryTerm | undefined;
-    let siblingTerm: GlossaryTerm | undefined;
-
-    try {
-      await glossary.create(apiContext);
-      await parentTerm.create(apiContext);
-
-      childTerm = new GlossaryTerm(
-        glossary,
-        parentTerm.responseData.fullyQualifiedName,
-        `AcmeChild_${runId}`
-      );
-      childTerm.data.displayName = 'ACME:Platform data';
-      await childTerm.create(apiContext);
-
-      siblingTerm = new GlossaryTerm(
-        glossary,
-        parentTerm.responseData.fullyQualifiedName,
-        `PlatformMetrics_${runId}`
-      );
-      siblingTerm.data.displayName = 'Platform Metrics';
-      await siblingTerm.create(apiContext);
-
-      const parentFqn = parentTerm.responseData.fullyQualifiedName;
-      const childFqn = childTerm.responseData.fullyQualifiedName;
-      const siblingFqn = siblingTerm.responseData.fullyQualifiedName;
-
-      await test.step('Open glossary Terms tab and search for acme', async () => {
-        const initialTermsPromise = page.waitForResponse(
-          (response) =>
-            response.request().method() === 'GET' &&
-            new URL(response.url()).pathname === '/api/v1/glossaryTerms' &&
-            new URL(response.url()).searchParams.get('directChildrenOf') ===
-              glossary.responseData.fullyQualifiedName
+        const termForm = await openAddChildGlossaryTermForm(
+          page,
+          parentTerm.responseData.fullyQualifiedName
         );
+
+        const childTermName = `ChildTerm_${uuid()}`;
+        await fillGlossaryTermForm(page, termForm, {
+          name: childTermName,
+          description: 'Child term created via row action',
+        });
+        await saveGlossaryTermForm(page, 'create');
+
+        await performExpandAll(page);
+
+        await expect(page.getByTestId(childTermName)).toBeVisible();
+      } finally {
+        await parentTerm.delete(apiContext);
+        await glossary.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Create term with synonyms during creation',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryTermCreate.browser.test.tsx',
+      'GlossaryTermResourceIT#test_glossaryTermWithMultipleSynonyms'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary = new Glossary();
+
+      let createdTermFqn: string | undefined;
+
+      try {
+        await glossary.create(apiContext);
+
+        await redirectToHomePage(page);
         await page.goto(
           `/glossary/${encodeURIComponent(
             glossary.responseData.fullyQualifiedName
           )}`,
           { waitUntil: 'domcontentloaded' }
         );
-        const initialTermsRes = await initialTermsPromise;
-
-        expect(initialTermsRes.status()).toBe(200);
-
         await waitForAllLoadersToDisappear(page);
 
-        const searchInput = page.getByTestId('search-glossary-terms-input');
+        const termName = `P1TermSyn_${uuid()}`;
+        const synonyms = [`Syn_${uuid()}`, `Syn_${uuid()}`];
 
-        await expect(searchInput).toBeVisible();
+        const createdResponse = await createGlossaryTermFromForm(page, {
+          name: termName,
+          description: 'Term created with synonyms',
+          synonyms,
+        });
+        const createdTerm = await createdResponse.json();
+        createdTermFqn = createdTerm.fullyQualifiedName;
 
-        const searchResponsePromise = page.waitForResponse(
-          (response) =>
-            response.request().method() === 'GET' &&
-            new URL(response.url()).pathname ===
-              '/api/v1/glossaryTerms/search' &&
-            new URL(response.url()).searchParams.get('q') === 'acme'
+        const createdSynonyms = (createdTerm.synonyms ?? []).map(
+          (s: string | { name?: string; value?: string }) =>
+            typeof s === 'string' ? s : s?.name ?? s?.value ?? String(s)
         );
-        await searchInput.fill('acme');
-        const searchResponse = await searchResponsePromise;
 
-        expect(searchResponse.status()).toBe(200);
-
-        await waitForAllLoadersToDisappear(page);
-      });
-
-      const parentRow = page.locator(
-        `[data-row-key=${JSON.stringify(parentFqn)}]`
-      );
-      const childRow = page.locator(
-        `[data-row-key=${JSON.stringify(childFqn)}]`
-      );
-      const siblingRow = page.locator(
-        `[data-row-key=${JSON.stringify(siblingFqn)}]`
-      );
-
-      // react-aria overwrites data-level with its own (flat) collection level,
-      // so nesting is asserted through row order: an expanded parent's
-      // children are rendered directly after it.
-      const getRowKeys = () =>
-        page
-          .locator('[role="row"][data-row-key]')
-          .evaluateAll((rows) =>
-            rows.map((row) => row.getAttribute('data-row-key'))
-          );
-
-      await test.step('Verify both matching rows are listed once before expansion', async () => {
-        await expect(parentRow).toHaveCount(1);
-        await expect(childRow).toHaveCount(1);
-        await expect(siblingRow).toHaveCount(0);
-      });
-
-      await test.step('Expand parent term and verify child term renders once under it', async () => {
-        const childrenResponsePromise = page.waitForResponse(
-          (response) =>
-            response.request().method() === 'GET' &&
-            new URL(response.url()).pathname === '/api/v1/glossaryTerms' &&
-            new URL(response.url()).searchParams.get('directChildrenOf') ===
-              parentFqn
-        );
-        await parentRow.getByTestId('expand-icon').click();
-        const childrenResponse = await childrenResponsePromise;
-
-        expect(childrenResponse.status()).toBe(200);
-
-        await expect(siblingRow).toHaveCount(1);
-        await expect(childRow).toHaveCount(1);
-        await expect
-          .poll(async () => {
-            const keys = await getRowKeys();
-            const parentIndex = keys.indexOf(parentFqn);
-
-            return keys.slice(parentIndex + 1, parentIndex + 3).sort();
-          })
-          .toEqual([childFqn, siblingFqn].sort());
-      });
-
-      await test.step('Collapse parent term and verify child term returns to the root list', async () => {
-        await parentRow.getByTestId('expand-icon').click();
-
-        await expect(siblingRow).toHaveCount(0);
-        await expect(childRow).toHaveCount(1);
-        await expect
-          .poll(async () => {
-            const keys = await getRowKeys();
-
-            return keys[keys.indexOf(parentFqn) + 1];
-          })
-          .not.toBe(childFqn);
-      });
-    } finally {
-      try {
-        await Promise.allSettled([
-          ...(siblingTerm ? [siblingTerm.delete(apiContext)] : []),
-          ...(childTerm ? [childTerm.delete(apiContext)] : []),
-        ]);
-        await Promise.allSettled([parentTerm.delete(apiContext)]);
-        await Promise.allSettled([glossary.delete(apiContext)]);
+        expect(createdSynonyms).toEqual(expect.arrayContaining(synonyms));
       } finally {
+        if (createdTermFqn) {
+          await apiContext.delete(
+            `/api/v1/glossaryTerms/name/${encodeURIComponent(
+              createdTermFqn
+            )}?recursive=true&hardDelete=true`
+          );
+        }
+        await glossary.delete(apiContext);
         await afterAction();
       }
     }
-  });
+  );
+
+  test(
+    'Create term with references during creation',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryTermCreate.browser.test.tsx',
+      'GlossaryTermResourceIT#test_createGlossaryTermWithReferences'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary = new Glossary();
+
+      let createdTermFqn: string | undefined;
+
+      try {
+        await glossary.create(apiContext);
+
+        await redirectToHomePage(page);
+        await page.goto(
+          `/glossary/${encodeURIComponent(
+            glossary.responseData.fullyQualifiedName
+          )}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
+
+        const termName = `P1TermRef_${uuid()}`;
+        const references = [
+          { name: `Ref_${uuid()}`, endpoint: 'https://example.com/ref-1' },
+          { name: `Ref_${uuid()}`, endpoint: 'https://example.com/ref-2' },
+        ];
+
+        const createdResponse = await createGlossaryTermFromForm(page, {
+          name: termName,
+          description: 'Term created with references',
+          references,
+        });
+        const createdTerm = await createdResponse.json();
+        createdTermFqn = createdTerm.fullyQualifiedName;
+
+        const verifyRes = await apiContext.get(
+          `/api/v1/glossaryTerms/${createdTerm.id}`
+        );
+        const updatedTerm = await verifyRes.json();
+
+        for (const reference of references) {
+          expect(updatedTerm.references ?? []).toEqual(
+            expect.arrayContaining([expect.objectContaining(reference)])
+          );
+        }
+      } finally {
+        if (createdTermFqn) {
+          await apiContext.delete(
+            `/api/v1/glossaryTerms/name/${encodeURIComponent(
+              createdTermFqn
+            )}?recursive=true&hardDelete=true`
+          );
+        }
+        await glossary.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Create term with related terms, tags and owners during creation',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryTermCreate.browser.test.tsx',
+      'GlossaryTermResourceIT#test_glossaryTermWithMultipleRelatedTerms'
+    ),
+    async ({ browser }) => {
+      test.slow(true);
+
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary = new Glossary();
+      const glossaryId = uuid();
+      glossary.data.name = `PW_GLOSSARY_P1_${glossaryId}`;
+      glossary.data.displayName = glossary.data.name;
+
+      const relatedTerm = EntityDataClass.glossaryTerm1;
+      const ownerDisplayName = user1.getUserDisplayName();
+      const tagFqn = 'PersonalData.Personal';
+
+      let createdTermFqn: string | undefined;
+
+      try {
+        const glossaryCreateRes = await apiContext.post('/api/v1/glossaries', {
+          data: {
+            name: glossary.data.name,
+            displayName: glossary.data.displayName,
+            description: glossary.data.description,
+            reviewers: [{ id: user3.responseData.id, type: 'user' }],
+          },
+        });
+        glossary.responseData = await glossaryCreateRes.json();
+
+        await redirectToHomePage(page);
+        await page.goto(
+          `/glossary/${encodeURIComponent(
+            glossary.responseData.fullyQualifiedName
+          )}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
+
+        const termName = `P1Term_${uuid()}`;
+        const createdResponse = await createGlossaryTermFromForm(page, {
+          name: termName,
+          description: 'Term created with multiple optional fields',
+          tags: [tagFqn],
+          relatedTerms: [
+            {
+              name: relatedTerm.responseData.name,
+              displayName: relatedTerm.responseData.displayName,
+              fullyQualifiedName: relatedTerm.responseData.fullyQualifiedName,
+            },
+          ],
+          owners: [ownerDisplayName],
+        });
+        const createdTerm = await createdResponse.json();
+        createdTermFqn = createdTerm.fullyQualifiedName;
+        await waitForAllLoadersToDisappear(page);
+        expect(
+          (createdTerm.tags ?? []).map((t: { tagFQN: string }) => t.tagFQN)
+        ).toContain(tagFqn);
+        expect(
+          (createdTerm.relatedTerms ?? []).map(
+            (t: {
+              relationType: string;
+              term: { fullyQualifiedName: string };
+            }) => t.term?.fullyQualifiedName
+          )
+        ).toContain(relatedTerm.responseData.fullyQualifiedName);
+        expect(
+          (createdTerm.owners ?? []).some(
+            (o: { displayName?: string; name?: string }) =>
+              o.displayName === ownerDisplayName || o.name === ownerDisplayName
+          )
+        ).toBe(true);
+
+        expect(
+          (createdTerm.reviewers ?? []).some(
+            (r: { id?: string; displayName?: string; name?: string }) =>
+              r.id === user3.responseData.id ||
+              r.displayName === user3.getUserDisplayName() ||
+              r.name === user3.getUserName()
+          )
+        ).toBe(true);
+      } finally {
+        if (createdTermFqn) {
+          await apiContext.delete(
+            `/api/v1/glossaryTerms/name/${encodeURIComponent(
+              createdTermFqn
+            )}?recursive=true&hardDelete=true`
+          );
+        }
+        await glossary.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Update glossary term display name via edit modal',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermsTable.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary = new Glossary();
+      const glossaryTerm = new GlossaryTerm(glossary);
+
+      try {
+        await glossary.create(apiContext);
+        await glossaryTerm.create(apiContext);
+
+        await redirectToHomePage(page);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary.data.displayName);
+        await performExpandAll(page);
+
+        const updatedDisplayName = `${glossaryTerm.data.displayName}-updated`;
+        await editGlossaryTermFromForm(
+          page,
+          glossaryTerm.responseData.fullyQualifiedName,
+          { displayName: updatedDisplayName }
+        );
+
+        const verifyRes = await apiContext.get(
+          `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}`
+        );
+        const updatedTerm = await verifyRes.json();
+
+        expect(updatedTerm.displayName).toBe(updatedDisplayName);
+      } finally {
+        await glossaryTerm.delete(apiContext);
+        await glossary.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  // G-U02: Update glossary display name via rename modal
+  test(
+    'Update glossary display name via rename modal',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryHeaderActions.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary = new Glossary();
+
+      try {
+        await glossary.create(apiContext);
+
+        await redirectToHomePage(page);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary.data.displayName);
+
+        await page.getByTestId('manage-button').click();
+        const renameItem = page
+          .getByRole('menuitem')
+          .filter({ has: page.getByTestId('rename-button') });
+        await expect(renameItem).toBeVisible();
+        await renameItem.click();
+
+        const renameModal = page.getByRole('dialog');
+        await expect(renameModal.locator('#name')).toBeVisible();
+
+        const newName = `${glossary.data.name}-renamed`;
+        await renameModal.locator('#name').fill(newName);
+
+        const updateNameResponse = page.waitForResponse(
+          (response) =>
+            response.request().method() === 'PATCH' &&
+            new URL(response.url()).pathname ===
+              `/api/v1/glossaries/${glossary.responseData.id}`
+        );
+        await renameModal.getByTestId('save-button').click();
+        glossary.responseData = await okJson(
+          await updateNameResponse,
+          'Rename glossary'
+        );
+
+        expect(glossary.responseData.name).toBe(newName);
+
+        await waitForAllLoadersToDisappear(page);
+
+        // Verify the name was updated in the header
+        await expect(
+          page.locator('[data-testid="entity-header-name"]')
+        ).toHaveText(newName);
+      } finally {
+        await glossary.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  // G-D04: Cancel glossary delete operation
+  test(
+    'Cancel glossary delete operation',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryHeaderActions.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary = new Glossary();
+
+      try {
+        await glossary.create(apiContext);
+
+        await redirectToHomePage(page);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary.data.displayName);
+
+        // Open delete modal
+        await page.click('[data-testid="manage-button"]');
+        await page.click('[data-testid="delete-button"]');
+
+        // Verify delete modal is visible
+        await expect(page.getByTestId('delete-modal')).toBeVisible();
+        await expect(
+          page.locator('[data-testid="modal-header"]')
+        ).toContainText(glossary.data.name);
+
+        // Click cancel/discard button
+        await page.click('[data-testid="cancel-button"]');
+
+        // Verify modal is closed
+        await expect(page.getByTestId('delete-modal')).not.toBeVisible();
+
+        // Verify glossary still exists
+        await expect(
+          page.locator('[data-testid="entity-header-name"]')
+        ).toBeVisible();
+      } finally {
+        await glossary.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  // T-D04: Cancel term delete operation
+  test(
+    'Cancel glossary term delete operation',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryHeaderActions.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const glossary = new Glossary();
+      const glossaryTerm = new GlossaryTerm(glossary);
+
+      try {
+        await glossary.create(apiContext);
+        await glossaryTerm.create(apiContext);
+
+        await redirectToHomePage(page);
+        await page.goto(GLOSSARY_ROUTE, { waitUntil: 'commit' });
+        await selectActiveGlossary(page, glossary.data.displayName);
+        await selectActiveGlossaryTerm(page, glossaryTerm.data.displayName);
+
+        // Open delete modal
+        await page.click('[data-testid="manage-button"]');
+        await page.click('[data-testid="delete-button"]');
+
+        // Verify delete modal is visible
+        await expect(page.getByTestId('delete-modal')).toBeVisible();
+        await expect(
+          page.locator('[data-testid="modal-header"]')
+        ).toContainText(glossaryTerm.data.name);
+
+        // Click cancel/discard button
+        await page.click('[data-testid="cancel-button"]');
+
+        // Verify modal is closed
+        await expect(page.getByTestId('delete-modal')).not.toBeVisible();
+
+        // Verify term still exists by checking header
+        await expect(
+          page.locator('[data-testid="entity-header-name"]')
+        ).toBeVisible();
+      } finally {
+        await glossaryTerm.delete(apiContext);
+        await glossary.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Expanding a matching parent term in search results renders child term once without crashing',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermsTable.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, afterAction, apiContext } = await performAdminLogin(
+        browser,
+        {
+          navigate: true,
+        }
+      );
+      const runId = uuid();
+      const glossary = new Glossary(`PWGlossary37909_${runId}`);
+      const parentTerm = new GlossaryTerm(
+        glossary,
+        undefined,
+        `AcmeParent_${runId}`
+      );
+      parentTerm.data.displayName = 'Acme Platform';
+
+      let childTerm: GlossaryTerm | undefined;
+      let siblingTerm: GlossaryTerm | undefined;
+
+      try {
+        await glossary.create(apiContext);
+        await parentTerm.create(apiContext);
+
+        childTerm = new GlossaryTerm(
+          glossary,
+          parentTerm.responseData.fullyQualifiedName,
+          `AcmeChild_${runId}`
+        );
+        childTerm.data.displayName = 'ACME:Platform data';
+        await childTerm.create(apiContext);
+
+        siblingTerm = new GlossaryTerm(
+          glossary,
+          parentTerm.responseData.fullyQualifiedName,
+          `PlatformMetrics_${runId}`
+        );
+        siblingTerm.data.displayName = 'Platform Metrics';
+        await siblingTerm.create(apiContext);
+
+        const parentFqn = parentTerm.responseData.fullyQualifiedName;
+        const childFqn = childTerm.responseData.fullyQualifiedName;
+        const siblingFqn = siblingTerm.responseData.fullyQualifiedName;
+
+        await test.step('Open glossary Terms tab and search for acme', async () => {
+          const initialTermsPromise = page.waitForResponse(
+            (response) =>
+              response.request().method() === 'GET' &&
+              new URL(response.url()).pathname === '/api/v1/glossaryTerms' &&
+              new URL(response.url()).searchParams.get('directChildrenOf') ===
+                glossary.responseData.fullyQualifiedName
+          );
+          await page.goto(
+            `/glossary/${encodeURIComponent(
+              glossary.responseData.fullyQualifiedName
+            )}`,
+            { waitUntil: 'domcontentloaded' }
+          );
+          const initialTermsRes = await initialTermsPromise;
+
+          expect(initialTermsRes.status()).toBe(200);
+
+          await waitForAllLoadersToDisappear(page);
+
+          const searchInput = page.getByTestId('search-glossary-terms-input');
+
+          await expect(searchInput).toBeVisible();
+
+          const searchResponsePromise = page.waitForResponse(
+            (response) =>
+              response.request().method() === 'GET' &&
+              new URL(response.url()).pathname ===
+                '/api/v1/glossaryTerms/search' &&
+              new URL(response.url()).searchParams.get('q') === 'acme'
+          );
+          await searchInput.fill('acme');
+          const searchResponse = await searchResponsePromise;
+
+          expect(searchResponse.status()).toBe(200);
+
+          await waitForAllLoadersToDisappear(page);
+        });
+
+        const parentRow = page.locator(
+          `[data-row-key=${JSON.stringify(parentFqn)}]`
+        );
+        const childRow = page.locator(
+          `[data-row-key=${JSON.stringify(childFqn)}]`
+        );
+        const siblingRow = page.locator(
+          `[data-row-key=${JSON.stringify(siblingFqn)}]`
+        );
+
+        // react-aria overwrites data-level with its own (flat) collection level,
+        // so nesting is asserted through row order: an expanded parent's
+        // children are rendered directly after it.
+        const getRowKeys = () =>
+          page
+            .locator('[role="row"][data-row-key]')
+            .evaluateAll((rows) =>
+              rows.map((row) => row.getAttribute('data-row-key'))
+            );
+
+        await test.step('Verify both matching rows are listed once before expansion', async () => {
+          await expect(parentRow).toHaveCount(1);
+          await expect(childRow).toHaveCount(1);
+          await expect(siblingRow).toHaveCount(0);
+        });
+
+        await test.step('Expand parent term and verify child term renders once under it', async () => {
+          const childrenResponsePromise = page.waitForResponse(
+            (response) =>
+              response.request().method() === 'GET' &&
+              new URL(response.url()).pathname === '/api/v1/glossaryTerms' &&
+              new URL(response.url()).searchParams.get('directChildrenOf') ===
+                parentFqn
+          );
+          await parentRow.getByTestId('expand-icon').click();
+          const childrenResponse = await childrenResponsePromise;
+
+          expect(childrenResponse.status()).toBe(200);
+
+          await expect(siblingRow).toHaveCount(1);
+          await expect(childRow).toHaveCount(1);
+          await expect
+            .poll(async () => {
+              const keys = await getRowKeys();
+              const parentIndex = keys.indexOf(parentFqn);
+
+              return keys.slice(parentIndex + 1, parentIndex + 3).sort();
+            })
+            .toEqual([childFqn, siblingFqn].sort());
+        });
+
+        await test.step('Collapse parent term and verify child term returns to the root list', async () => {
+          await parentRow.getByTestId('expand-icon').click();
+
+          await expect(siblingRow).toHaveCount(0);
+          await expect(childRow).toHaveCount(1);
+          await expect
+            .poll(async () => {
+              const keys = await getRowKeys();
+
+              return keys[keys.indexOf(parentFqn) + 1];
+            })
+            .not.toBe(childFqn);
+        });
+      } finally {
+        try {
+          await Promise.allSettled([
+            ...(siblingTerm ? [siblingTerm.delete(apiContext)] : []),
+            ...(childTerm ? [childTerm.delete(apiContext)] : []),
+          ]);
+          await Promise.allSettled([parentTerm.delete(apiContext)]);
+          await Promise.allSettled([glossary.delete(apiContext)]);
+        } finally {
+          await afterAction();
+        }
+      }
+    }
+  );
 
   test.afterAll(async ({ browser }) => {
     const { afterAction, apiContext } = await performAdminLogin(browser);
