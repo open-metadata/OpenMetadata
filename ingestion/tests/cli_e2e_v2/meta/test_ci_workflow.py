@@ -130,6 +130,7 @@ def _run_workflow(tmp_path, connector, command_exit=0, caller="v2", workload="")
         ("v2", "snowflake", 0, "v2", False),
         ("v2", "redshift", 0, "v2", False),
         ("v2", "exasol", 0, "v2", False),
+        ("v2", "metabase", 0, "v2", False),
     ],
 )
 def test_ci_forwards_caller_inputs_and_command_status(
