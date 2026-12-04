@@ -681,6 +681,10 @@ class JsonPatchUtilsTest {
                 .formatted(op)));
   }
 
+  /**
+   * A location missing, not a string, or at the root writes the whole document, custom property
+   * values included (ADR:2026-12-03-custom-property-values-need-view-custom-fields).
+   */
   @ParameterizedTest
   @ValueSource(
       strings = {
@@ -695,7 +699,19 @@ class JsonPatchUtilsTest {
         """,
         """
         [{"op": "add", "path": 7, "value": "x"}]
-        """,
+        """
+      })
+  void aLocationOfTheWholeDocumentNeedsEditAllAndViewCustomFields(String patch) {
+    termAuthorizedByChange();
+
+    assertEquals(
+        Set.of(MetadataOperation.EDIT_ALL, MetadataOperation.VIEW_CUSTOM_FIELDS),
+        operations(patch));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
         """
         [{"op": "add", "path": "/propertyValues~1tier", "value": ["x"]}]
         """,
