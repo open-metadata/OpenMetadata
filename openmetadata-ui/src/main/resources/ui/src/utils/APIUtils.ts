@@ -33,6 +33,7 @@ export const formatUsersResponse = (
       id: d._source.id,
       teams: d._source.teams,
       roles: d._source.roles,
+      isAdmin: d._source.isAdmin,
       href: d._source.href,
       isBot: d._source.isBot,
     };
