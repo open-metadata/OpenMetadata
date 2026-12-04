@@ -310,7 +310,7 @@ fastavro==1.12.2
 fastcore==2.2.23
 fastjsonschema==2.22.2
 fastuuid==0.14.0
-filelock==4.2.10
+filelock==4.3.2
 flask-appbuilder==5.2.2
 flask-babel==4.0.0
 flower==2.1.0
