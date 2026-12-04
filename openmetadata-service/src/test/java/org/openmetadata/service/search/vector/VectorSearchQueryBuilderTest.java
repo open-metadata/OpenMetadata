@@ -8,10 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.jayway.jsonpath.JsonPath;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.teams.User;
@@ -1454,6 +1457,34 @@ class VectorSearchQueryBuilderTest {
       assertFalse(
           branches.get(2).toString().contains("anchorId"),
           "a pinned anchor never widens the file branch");
+    }
+  }
+
+  @Test
+  void testLargeReadableAnchorSetsStayCompleteWhenBatchedOnBothEngines() throws Exception {
+    final Set<String> readable =
+        IntStream.rangeClosed(1, 1025)
+            .mapToObj(id -> new UUID(0, id).toString())
+            .collect(Collectors.toSet());
+    final VectorSearchParameters parameters =
+        new VectorSearchParameters(null, Map.of(), 5, 0, 5, 0.0, null, nonAdminSubject(), null);
+    final float[] vector = {0.1f};
+    final List<JsonNode> filters =
+        List.of(
+            memoryVisibilityClause(
+                MAPPER
+                    .readTree(VectorSearchQueryBuilder.build(vector, parameters, readable))
+                    .path("query")),
+            memoryVisibilityClause(
+                MAPPER.readTree(
+                    VectorSearchQueryBuilder.buildNativeESQuery(vector, parameters, 2, readable))));
+
+    for (JsonNode filter : filters) {
+      final List<List<String>> batches =
+          JsonPath.parse(filter.toString()).read("$..bool.should[*].terms.anchorId");
+      assertEquals(2, batches.size());
+      assertTrue(batches.stream().allMatch(batch -> batch.size() <= 1024));
+      assertEquals(readable, batches.stream().flatMap(List::stream).collect(Collectors.toSet()));
     }
   }
 
