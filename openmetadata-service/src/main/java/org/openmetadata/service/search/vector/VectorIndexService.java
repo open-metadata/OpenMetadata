@@ -174,6 +174,10 @@ public interface VectorIndexService {
   List<ChunkHit> searchChunkHitsByParent(
       String parentId, String query, int k, SubjectContext subjectContext);
 
+  /** Ranked chunks of one parent, propagating embedding and search failures. */
+  List<ChunkHit> requireChunkHitsByParent(
+      String parentId, String query, int k, SubjectContext subjectContext) throws IOException;
+
   /**
    * Begins a staged recreate of the chunk index for a full-recreate run and returns the staged
    * generation, or null when nothing was staged and the run reindexes in place.

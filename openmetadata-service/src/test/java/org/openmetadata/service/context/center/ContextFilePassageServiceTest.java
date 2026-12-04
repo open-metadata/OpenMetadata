@@ -1,6 +1,7 @@
 package org.openmetadata.service.context.center;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -10,16 +11,22 @@ import static org.mockito.Mockito.when;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.ServiceUnavailableException;
 import jakarta.ws.rs.core.SecurityContext;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.schema.api.data.ContextFilePassage;
+import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.service.jdbi3.ContextFileRepository;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorIndexService.ChunkHit;
+import org.openmetadata.service.search.vector.client.EmbeddingUnavailableException;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
@@ -33,30 +40,24 @@ class ContextFilePassageServiceTest {
   private final SearchRepository search = mock(SearchRepository.class);
   private final VectorIndexService vectors = mock(VectorIndexService.class);
   private final SecurityContext securityContext = mock(SecurityContext.class);
+  private final SubjectContext subject = new SubjectContext(new User().withName("reader"), null);
   private final ContextFilePassageService service =
       new ContextFilePassageService(repository, () -> search);
 
   @Test
-  void keepsMatchingHitsInRankOrder() {
+  void keepsMatchingHitsInRankOrder() throws IOException {
     when(repository.getCanonicalText(file)).thenReturn(TEXT);
     enableEmbeddings();
-    final SubjectContext subject = new SubjectContext(new User().withName("reader"), null);
-    when(vectors.searchChunkHitsByParent(file.getId().toString(), QUERY, 5, subject))
+    when(vectors.requireChunkHitsByParent(file.getId().toString(), QUERY, 5, subject))
         .thenReturn(rankedHits());
 
-    try (var authorizer = mockStatic(DefaultAuthorizer.class)) {
-      authorizer
-          .when(() -> DefaultAuthorizer.getSubjectContext(securityContext))
-          .thenReturn(subject);
-      final var result = service.searchPassages(file, securityContext, QUERY, 5);
-      assertEquals(file.getId(), result.getFileId());
-      assertEquals(file.getName(), result.getFileName());
-      assertEquals(2, result.getPassageCount());
-      assertEquals(
-          List.of(1, 0), result.getPassages().stream().map(ContextFilePassage::getIndex).toList());
-      assertEquals(
-          "The recovery site is Oslo | Norway.", result.getPassages().getFirst().getText());
-    }
+    final var result = searchAsReader();
+    assertEquals(file.getId(), result.getFileId());
+    assertEquals(file.getName(), result.getFileName());
+    assertEquals(2, result.getPassageCount());
+    assertEquals(
+        List.of(1, 0), result.getPassages().stream().map(ContextFilePassage::getIndex).toList());
+    assertEquals("The recovery site is Oslo | Norway.", result.getPassages().getFirst().getText());
   }
 
   private static List<ChunkHit> rankedHits() {
@@ -95,6 +96,49 @@ class ContextFilePassageServiceTest {
     assertSearchIsUnavailable();
     when(search.isVectorEmbeddingEnabled()).thenReturn(true);
     assertSearchIsUnavailable();
+  }
+
+  @ParameterizedTest
+  @MethodSource("searchFailures")
+  void searchReturns503WhenPassageRetrievalFails(Exception failure) throws IOException {
+    when(repository.getCanonicalText(file)).thenReturn(TEXT);
+    enableEmbeddings();
+    when(vectors.requireChunkHitsByParent(file.getId().toString(), QUERY, 5, subject))
+        .thenThrow(failure);
+
+    final var error = assertThrows(ServiceUnavailableException.class, this::searchAsReader);
+    assertEquals(503, error.getResponse().getStatus());
+    assertEquals("File passage search is temporarily unavailable.", error.getMessage());
+    assertSame(failure, error.getCause());
+  }
+
+  private static List<Exception> searchFailures() {
+    return List.of(
+        new IOException("invalid search response"),
+        new UncheckedIOException(new IOException("chunk index unavailable")),
+        new EmbeddingUnavailableException("embedding circuit is open"));
+  }
+
+  @Test
+  void searchPropagatesProgrammingErrors() throws IOException {
+    when(repository.getCanonicalText(file)).thenReturn(TEXT);
+    enableEmbeddings();
+    final var failure = new IllegalStateException("unexpected search state");
+    when(vectors.requireChunkHitsByParent(file.getId().toString(), QUERY, 5, subject))
+        .thenThrow(failure);
+
+    assertSame(failure, assertThrows(IllegalStateException.class, this::searchAsReader));
+  }
+
+  private ContextFilePassages searchAsReader() {
+    final ContextFilePassages result;
+    try (var authorizer = mockStatic(DefaultAuthorizer.class)) {
+      authorizer
+          .when(() -> DefaultAuthorizer.getSubjectContext(securityContext))
+          .thenReturn(subject);
+      result = service.searchPassages(file, securityContext, QUERY, 5);
+    }
+    return result;
   }
 
   private void enableEmbeddings() {

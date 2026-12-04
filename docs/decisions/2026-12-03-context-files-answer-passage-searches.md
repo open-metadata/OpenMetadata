@@ -23,7 +23,8 @@ text beyond the 200,000-character copy on the drive file.
   recalculating the embeddings.
 - `GET /v1/contextCenter/drive/files/{id}/passages` runs KNN over the file's chunks as the caller.
   Return ranked hits whose indexed text matches the current chunk. Search returns 503 when
-  embeddings are disabled or the vector service is absent.
+  embeddings are disabled, the vector service is absent, or the query embedding or chunk search
+  fails.
 - `GET /v1/contextCenter/drive/files/{id}/passages/{index}` reads the current chunk by its
   zero-based index and works without embeddings.
 

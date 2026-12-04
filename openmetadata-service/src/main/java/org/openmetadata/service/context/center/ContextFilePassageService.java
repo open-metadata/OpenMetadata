@@ -4,9 +4,13 @@ import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectCont
 
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.ServiceUnavailableException;
+import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.function.Supplier;
+import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.data.ContextFilePassage;
 import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.entity.data.ContextFile;
@@ -17,12 +21,16 @@ import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorIndexService.ChunkHit;
+import org.openmetadata.service.search.vector.client.EmbeddingUnavailableException;
 import org.openmetadata.service.search.vector.utils.TextChunkManager;
 
 /** Search and read passages from a file already authorized for the caller. */
+@Slf4j
 public final class ContextFilePassageService {
   private static final String EMBEDDINGS_UNAVAILABLE =
       "File passage search requires vector embeddings, which are unavailable.";
+  private static final String PASSAGE_SEARCH_UNAVAILABLE =
+      "File passage search is temporarily unavailable.";
   private static final String PASSAGE_NOT_FOUND = "Passage %d was not found in file %s.";
 
   private final ContextFileRepository repository;
@@ -43,13 +51,22 @@ public final class ContextFilePassageService {
     ContextFileVisibility.enforceVisibility(file, securityContext);
     final VectorIndexService vectors = requireVectorIndex();
     final List<String> chunks = currentChunks(file);
-    final List<ContextFilePassage> passages =
-        chunks.isEmpty()
-            ? List.of()
-            : matchingPassages(
-                chunks,
-                vectors.searchChunkHitsByParent(
-                    file.getId().toString(), query, limit, getSubjectContext(securityContext)));
+    final List<ContextFilePassage> passages;
+    try {
+      passages =
+          chunks.isEmpty()
+              ? List.of()
+              : matchingPassages(
+                  chunks,
+                  vectors.requireChunkHitsByParent(
+                      file.getId().toString(), query, limit, getSubjectContext(securityContext)));
+    } catch (EmbeddingUnavailableException | IOException | UncheckedIOException e) {
+      LOG.warn("Passage search failed for file {}", file.getId(), e);
+      throw new ServiceUnavailableException(
+          PASSAGE_SEARCH_UNAVAILABLE,
+          Response.status(Response.Status.SERVICE_UNAVAILABLE).build(),
+          e);
+    }
     return response(file, chunks, passages);
   }
 
