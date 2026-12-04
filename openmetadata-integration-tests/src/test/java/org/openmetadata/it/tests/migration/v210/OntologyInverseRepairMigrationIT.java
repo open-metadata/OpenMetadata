@@ -121,6 +121,23 @@ class OntologyInverseRepairMigrationIT implements ScratchDatabasePerTest.Target 
   }
 
   @Test
+  void aNameDefinedTwiceConvertsToOneType() {
+    ScratchDatabasePerTest.jdbi()
+        .useHandle(
+            handle -> {
+              seedSettings(
+                  handle,
+                  List.of(
+                      relationType("owns", "Owns", null),
+                      relationType("owns", "Owns Again", null)));
+
+              migrate(handle);
+
+              assertEquals(1, relationshipTypeCount(handle, "owns"));
+            });
+  }
+
+  @Test
   void namesWithASpaceOrADotConvertUnderTheHashTheirLookupComputes() {
     ScratchDatabasePerTest.jdbi()
         .useHandle(

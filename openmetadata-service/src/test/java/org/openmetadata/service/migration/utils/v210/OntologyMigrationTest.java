@@ -224,6 +224,26 @@ class OntologyMigrationTest {
   }
 
   @Test
+  void aNameDefinedTwiceKeepsTheSystemDefinitionElseTheFirst() {
+    ObjectNode settings =
+        settingsOf(
+            baseType().withName("relatedTo").withDescription("custom copy"),
+            baseType().withName("owns").withDescription("first"),
+            baseType().withName("relatedTo").withIsSystemDefined(true).withDescription("system"),
+            baseType().withName("owns").withDescription("second"));
+
+    List<String> duplicates = OntologyMigration.dropDuplicateNames(settings);
+
+    GlossaryTermRelationSettings deduplicated = toSettings(settings);
+    assertEquals(List.of("relatedTo", "owns"), duplicates);
+    assertEquals(
+        List.of("relatedTo", "owns"),
+        deduplicated.getRelationTypes().stream().map(GlossaryTermRelationType::getName).toList());
+    assertEquals("system", typeNamed(deduplicated, "relatedTo").getDescription());
+    assertEquals("first", typeNamed(deduplicated, "owns").getDescription());
+  }
+
+  @Test
   void everyTypeTheRepairCreatesPassesTheChecksA21SaveRuns() {
     ObjectNode settings =
         settingsOf(

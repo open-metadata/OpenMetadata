@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-04 (initial)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** OntologyMigrationTest#createsTheInverseTypeAFreeTextInverseNamed; OntologyMigrationTest#resolvesAnInverseThatNamesAnExistingTypeInAnotherCaseOrByDisplayName; OntologyMigrationTest#generatedNameNeverCollidesWithAnExistingType; OntologyMigrationTest#aSymmetricTypesFreeTextInverseIsTheTypeItself; LegacyRelationshipTypeMapperTest#aNameWithASpaceGetsAnEncodedDefaultPredicate; LegacyRelationshipTypeMapperTest#aDottedNameIsStoredUnderTheQuotedFqnItIsLookedUpBy; OntologyInverseRepairMigrationIT
+- **Guard:** OntologyMigrationTest#createsTheInverseTypeAFreeTextInverseNamed; OntologyMigrationTest#resolvesAnInverseThatNamesAnExistingTypeInAnotherCaseOrByDisplayName; OntologyMigrationTest#generatedNameNeverCollidesWithAnExistingType; OntologyMigrationTest#aSymmetricTypesFreeTextInverseIsTheTypeItself; OntologyMigrationTest#aNameDefinedTwiceKeepsTheSystemDefinitionElseTheFirst; LegacyRelationshipTypeMapperTest#aNameWithASpaceGetsAnEncodedDefaultPredicate; LegacyRelationshipTypeMapperTest#aDottedNameIsStoredUnderTheQuotedFqnItIsLookedUpBy; OntologyInverseRepairMigrationIT
 - **Related:** ADR:2026-11-19-relationship-type-references-carry-their-name; ADR:2026-12-04-upgrade-repairs-relationship-types-2-1-rejects
 
 ## Context
@@ -24,8 +24,10 @@ saying so, and would discard the inverse label they chose.
 
 ## Decision
 
-Before mapping the settings, the 2.1.0 data migration resolves every inverse that does not match
-a configured type name exactly:
+Before mapping the settings, the 2.1.0 data migration keeps one definition per name, since each
+name becomes one stored type: the system-defined one, else the first. The others are dropped from
+the settings row and logged. It then resolves every inverse that does not match a configured type
+name exactly:
 
 1. A blank inverse is removed.
 2. A symmetric type's inverse points at the type itself, since a symmetric relation is its own

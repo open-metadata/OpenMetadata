@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-04 (initial)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** RelationshipTypeRepairTest; RelationshipTypeRepairMigrationIT; RelationshipTypeResolverTest#requireLooksUpADottedNameAsOneQuotedSegment
+- **Guard:** RelationshipTypeRepairTest; RelationshipTypeRepairMigrationIT; RelationshipTypeResolverTest#requireLooksUpADottedNameAsOneQuotedSegment; LegacyRelationshipTypeSynchronizerTest#upsertFindsADottedNameUnderItsQuotedFqn; RelationshipTypeResourceIT#putUpdatesATypeWhoseNameHoldsADotInPlace
 - **Related:** ADR:2026-12-04-upgrade-turns-free-text-relation-inverses-into-relationship-types; ADR:2026-11-11-a-data-migration-carries-its-own-logic
 
 ## Context
@@ -48,14 +48,19 @@ In one transaction, each stored type is changed only as far as a 2.1 save requir
 The step works on rows and JSON trees, as every step after 2.1.0 does: the seed predicates it
 reserves, a created type's shape and id, and the default predicate are its own constants, frozen
 at the 2.1.2 seeds and formats. A type the repair does not need is not written, and a second run
-changes nothing. The runtime
-lookup by name quotes the name, as the stored FQN is quoted.
+changes nothing. Every runtime lookup of a type by name (the resolver, the settings synchronizer,
+PUT `/relationshipTypes`) quotes the name, as the stored FQN is quoted.
 
 ## Consequences
 
 Every upgraded type can be saved again, the seed types are created on the next start, and every
-link reads under a stored type. Changes are logged per type; changed predicates need an RDF
-reindex to show in the graph store. Left alone on purpose: names that differ only in case (2.1
-allows them) and links of a soft-deleted type, which 2.1 refuses until the type is restored. A link 2.0
-stored under another type, as a symmetric type's inverse, keeps reading as that type: 2.0 kept no
-trace of the type it was saved under.
+link reads under a stored type. Changes are logged per type. When the log reports changed
+predicates or moved links, reindex the RDF store and the glossary term search index: search
+documents carry each term's related terms with their relation type and are not rewritten here.
+
+Left alone on purpose: names that differ only in case (2.1 allows them) and links of a
+soft-deleted type, which 2.1 refuses until the type is restored. A link 2.0 stored under another
+type, as a symmetric type's inverse, keeps reading as that type: 2.0 kept no trace of the type it
+was saved under. The deprecated `/system/settings` relation type endpoints still read the 2.0
+settings row, which this step does not rewrite; a write through them maps that row again. The UI
+no longer calls them.

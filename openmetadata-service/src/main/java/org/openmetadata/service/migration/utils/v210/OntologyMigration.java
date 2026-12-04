@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -135,12 +136,42 @@ public final class OntologyMigration {
       final Handle handle, final ConnectionType connectionType) {
     final ObjectNode settings = (ObjectNode) JsonUtils.readTree(readSettingsJson(handle));
     final String stored = settings.toString();
+    final List<String> duplicates = dropDuplicateNames(settings);
+    if (!duplicates.isEmpty()) {
+      LOG.warn("Glossary term relation types defined more than once keep one each: {}", duplicates);
+    }
     final List<InverseRename> renames = resolveUnresolvedInverses(settings);
     renames.forEach(rename -> renameStoredRelationType(handle, connectionType, rename));
     if (!stored.equals(settings.toString())) {
       writeSettings(handle, connectionType, settings);
       LOG.warn("Resolved glossary term relation inverses that named no type: {}", renames);
     }
+  }
+
+  /**
+   * Keeps one definition per name, as each name becomes one stored type: the system-defined one,
+   * else the first. Returns the names that had more than one.
+   */
+  static List<String> dropDuplicateNames(final ObjectNode settings) {
+    final List<String> duplicates = new ArrayList<>();
+    if (settings.path(RELATION_TYPES) instanceof ArrayNode types) {
+      final Map<String, ObjectNode> kept = new LinkedHashMap<>();
+      for (final ObjectNode type : objectsOf(types)) {
+        final String name = type.path(NAME).asText();
+        final ObjectNode first = kept.putIfAbsent(name, type);
+        if (first != null) {
+          duplicates.add(name);
+          kept.put(name, !isSystemDefined(first) && isSystemDefined(type) ? type : first);
+        }
+      }
+      types.removeAll();
+      kept.values().forEach(types::add);
+    }
+    return List.copyOf(duplicates);
+  }
+
+  private static boolean isSystemDefined(final ObjectNode type) {
+    return type.path(IS_SYSTEM_DEFINED).asBoolean(false);
   }
 
   static List<InverseRename> resolveUnresolvedInverses(final ObjectNode settings) {
