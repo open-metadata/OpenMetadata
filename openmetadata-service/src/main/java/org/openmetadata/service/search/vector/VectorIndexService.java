@@ -159,9 +159,19 @@ public interface VectorIndexService {
 
   /**
    * The {@code textToLLMContext} of the {@code k} chunks of one parent entity most relevant to
-   * {@code query}, resolving context memory visibility for {@code subjectContext}.
+   * {@code query}, applying visibility for {@code subjectContext}.
    */
-  List<String> searchChunksByParent(
+  default List<String> searchChunksByParent(
+      String parentId, String query, int k, SubjectContext subjectContext) {
+    return searchChunkHitsByParent(parentId, query, k, subjectContext).stream()
+        .map(ChunkHit::textToLLMContext)
+        .toList();
+  }
+
+  record ChunkHit(int chunkIndex, int chunkCount, String textToLLMContext) {}
+
+  /** Ranked chunks of one parent, including their stored coordinates. */
+  List<ChunkHit> searchChunkHitsByParent(
       String parentId, String query, int k, SubjectContext subjectContext);
 
   /**

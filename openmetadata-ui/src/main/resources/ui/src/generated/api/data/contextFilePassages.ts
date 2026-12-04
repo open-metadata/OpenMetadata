@@ -11,18 +11,22 @@
  *  limitations under the License.
  */
 /**
- * A slice of the extracted text of a Context Center file.
+ * Passages from a Context Center file.
  */
-export interface ContextFileTextResponse {
+export interface ContextFilePassages {
     fileId:   string;
     fileName: string;
     /**
-     * Zero-based start of the slice, clamped to totalChars, in UTF-16 code units.
+     * Number of passages in the current extracted text.
      */
-    offset: number;
-    text:   string;
+    passageCount: number;
+    passages:     Passage[];
+}
+
+export interface Passage {
     /**
-     * Length of the extracted text in UTF-16 code units.
+     * Zero-based index in the current extracted text's passages.
      */
-    totalChars: number;
+    index: number;
+    text:  string;
 }

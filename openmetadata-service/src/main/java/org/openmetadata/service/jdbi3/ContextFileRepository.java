@@ -52,6 +52,7 @@ import org.openmetadata.service.jdbi3.KnowledgeAssetDAOs.ContextFileDAO.FolderCo
 import org.openmetadata.service.jdbi3.KnowledgeAssetDAOs.ContextFileDAO.FolderFile;
 import org.openmetadata.service.resources.drive.ContextFileResource;
 import org.openmetadata.service.resources.drive.ContextFileVisibility;
+import org.openmetadata.service.search.vector.ContextFileBodyTextContributor;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -65,6 +66,11 @@ import org.openmetadata.service.util.RestUtil;
 @Repository(name = "ContextFileRepository")
 public class ContextFileRepository extends EntityRepository<ContextFile> {
   public static final String CONTEXT_FILE_ENTITY = "contextFile";
+
+  static {
+    ContextFileBodyTextContributor.INSTANCE.register();
+  }
+
   // The folder is kept out of the stored JSON, so a patch loads it to derive the file's FQN.
   private static final String PATCH_FIELDS = "folder";
   private static final String DUPLICATE_FILE_NAME_MESSAGE =
@@ -670,7 +676,7 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     return contentId == null ? null : contentRepository.getById(contentId);
   }
 
-  /** Reads the current extracted text for a file the caller has already been allowed to read. */
+  /** Reads the current extracted text shared by indexing and authorized passage reads. */
   public String getCanonicalText(ContextFile file) {
     String text = file.getExtractedText();
     try {

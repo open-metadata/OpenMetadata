@@ -683,43 +683,42 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         first.getValue().getMessage());
   }
 
-  /**
-   * Progressive disclosure for a single knowledge entity (the issue #4789 payoff): KNN over just
-   * this parent's chunks in the dedicated chunk index, returning the {@code textToLLMContext} of the
-   * top {@code k} chunks most relevant to {@code query}. Unlike {@link #search}, results are not
-   * collapsed by parent, so this yields several passages of one long article rather than a single
-   * representative — the mechanism that lets a get_asset_context bundle carry only excerpts.
-   *
-   * <p>Context memory visibility is resolved for {@code subjectContext} even though the parent is
-   * known: a parent may be a restricted memory, which yields no passages without it.
-   */
   @Override
-  public List<String> searchChunksByParent(
+  public List<ChunkHit> searchChunkHitsByParent(
       String parentId, String query, int k, SubjectContext subjectContext) {
-    List<String> passages = new ArrayList<>();
+    List<ChunkHit> passages = List.of();
     try {
-      Map<String, List<String>> filters = Map.of("parentId", List.of(parentId));
-      VectorSearchParameters parameters =
+      final Map<String, List<String>> filters = Map.of("parentId", List.of(parentId));
+      final VectorSearchParameters parameters =
           new VectorSearchParameters(null, filters, k, 0, k, 0.0, null, subjectContext, null);
-      String rbacFilterJson = rbacFilter.apply(parameters);
+      final String rbacFilterJson = rbacFilter.apply(parameters);
       if (!VectorSearchRbacFilter.MATCH_NONE_JSON.equals(rbacFilterJson)) {
-        ensureChunkIndex();
-        float[] vector = embeddingClient.embedQuery(query);
-        String queryJson = buildKnnSearch(vector, parameters, Set.of(), rbacFilterJson);
-        String response =
-            executeGenericRequest("POST", "/" + getChunkIndexName() + "/_search", queryJson);
-        JsonNode hits = MAPPER.readTree(response).path("hits").path("hits");
-        for (JsonNode hit : hits) {
-          String text = hit.path("_source").path("textToLLMContext").asText(null);
-          if (text != null && !text.isBlank()) {
-            passages.add(text);
-          }
-        }
+        passages = fetchChunkHits(query, parameters, rbacFilterJson);
       }
-    } catch (Exception e) {
+    } catch (IOException | RuntimeException e) {
       LOG.warn("Chunk retrieval failed for parent {}: {}", parentId, e.getMessage());
     }
     return passages;
+  }
+
+  private List<ChunkHit> fetchChunkHits(
+      String query, VectorSearchParameters parameters, String rbacFilterJson) throws IOException {
+    ensureChunkIndex();
+    final float[] vector = embeddingClient.embedQuery(query);
+    final String queryJson = buildKnnSearch(vector, parameters, Set.of(), rbacFilterJson);
+    final String response =
+        executeGenericRequest("POST", "/" + getChunkIndexName() + "/_search", queryJson);
+    final List<ChunkHit> passages = new ArrayList<>();
+    for (JsonNode hit : MAPPER.readTree(response).path("hits").path("hits")) {
+      final JsonNode source = hit.path("_source");
+      final String text = source.path("textToLLMContext").asText(null);
+      if (text != null && !text.isBlank()) {
+        passages.add(
+            new ChunkHit(
+                source.path("chunkIndex").asInt(-1), source.path("chunkCount").asInt(0), text));
+      }
+    }
+    return List.copyOf(passages);
   }
 
   // --- Staged chunk-index recreate: generation indexes promoted behind the read alias ---

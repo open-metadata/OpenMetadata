@@ -3,8 +3,11 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-03 (initial)
 - **Deciders:** OpenMetadata and Collate maintainers
-- **Guard:** `ContextFilePassageSearchTest`, `ContextFileTextServiceTest`, `DriveFileUploadIT`, `ContextFileIT`
-- **Related:** ADR:2026-10-30-context-file-metadata-edits-preserve-content
+- **Guard:** `ContextFileBodyTextContributorTest`, `EmbeddedEntityTypesConsistencyTest`,
+  `VectorDocBuilderChunkTest`, `ContextFilePassageServiceTest`, `ContextFileResourceTest`,
+  `DriveFileUploadIT`, `ContextFileIT`
+- **Related:** ADR:2026-10-30-context-file-metadata-edits-preserve-content,
+  ADR:2026-11-26-mcp-article-passages-match-indexed-chunks
 
 ## Context
 
@@ -13,28 +16,19 @@ text beyond the 200,000-character copy on the drive file.
 
 ## Decision
 
-`GET /v1/contextCenter/drive/files/{id}/passages` and `/{id}/text` use the file GET's authorization
-and visibility checks before reading the current content snapshot. Files without a snapshot use
-their stored metadata text. Both responses use zero-based UTF-16 offsets into the same text.
-
-Passage search uses BM25 over roughly 1,200-character windows with roughly 200 characters of
-overlap. Fullwidth sentence endings work without trailing whitespace. Length normalization uses
-at least the average window length. Search returns up to five matches by default and ten at most,
-preferring earlier offsets in a tie. It clips lower-ranked windows to uncovered text and keeps
-them only if a query term remains. Scores come from the original windows.
-
-Search applies NFKD, removes marks following Latin, Greek, Cyrillic, Arabic, or Hebrew letters,
-then applies NFC, locale-independent lowercase, and a small set of letter folds such as ł to l
-and ß to ss. Runs of Han, kana (including the prolonged sound mark), Hangul, Thai, Lao, Khmer, and
-Myanmar use overlapping bigrams of base characters with their following marks. A single-unit run
-stays one term. Other words keep their marks. Numbers keep periods and commas between digits,
-and single digits are terms.
-
-Text reads default to 4,000 UTF-16 code units, allow up to 8,000, and clamp offsets beyond the end
-to EOF. Either slice boundary moves back one code unit if it falls inside a surrogate pair.
+- Embed files like pages. `TextChunkManager` splits the canonical text from the current snapshot
+  or, if absent, the stored copy. Files join `dataAssetEmbeddings` and appear in semantic and
+  hybrid search subject to file visibility.
+- Copy the file's share config onto each chunk. Sharing changes refresh those fields without
+  recalculating the embeddings.
+- `GET /v1/contextCenter/drive/files/{id}/passages` runs KNN over the file's chunks as the caller.
+  Return ranked hits whose indexed text matches the current chunk. Search returns 503 when
+  embeddings are disabled or the vector service is absent.
+- `GET /v1/contextCenter/drive/files/{id}/passages/{index}` reads the current chunk by its
+  zero-based index and works without embeddings.
 
 ## Consequences
 
-Agents can quote passages and fetch surrounding text using the returned offsets. Search work is
-local to one file and uses the existing 1,000,000-character extraction limit. A new extraction can
-change the offsets.
+Existing files get chunks on the next reindex with embeddings. As with pages,
+`TextChunkManager` drops whitespace-free runs of 600 characters or more, so unspaced Chinese
+and Japanese text can lose chunks.

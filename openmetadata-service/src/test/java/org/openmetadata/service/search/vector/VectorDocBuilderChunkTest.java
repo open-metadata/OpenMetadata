@@ -33,6 +33,7 @@ import org.openmetadata.schema.entity.context.ContextMemoryType;
 import org.openmetadata.schema.entity.context.MemoryShareConfig;
 import org.openmetadata.schema.entity.context.MemorySharedPrincipal;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
+import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.Column;
@@ -53,6 +54,53 @@ import org.openmetadata.service.search.vector.utils.TextChunkManager;
  * relevant chunk.
  */
 class VectorDocBuilderChunkTest {
+
+  @Test
+  void fileChunksCarryTheFileShareConfig() {
+    final UUID reader = UUID.randomUUID();
+    final ContextFile file = passageFile().withShareConfig(sharedWith(reader));
+    final var chunk = VectorDocBuilder.buildChunkFields(file, new MockEmbeddingClient()).getFirst();
+
+    assertEquals(MemoryVisibility.SHARED.value(), chunk.get("visibility"));
+    assertEquals(List.of(reader.toString()), chunk.get("sharedWithIds"));
+  }
+
+  @Test
+  void fileSharingChangesAccessFingerprintWithoutChangingTextFingerprint() {
+    final UUID firstReader = UUID.randomUUID();
+    final UUID secondReader = UUID.randomUUID();
+    final ContextFile file = passageFile().withShareConfig(sharedWith(firstReader, secondReader));
+    final String access = VectorDocBuilder.computeAccessFingerprint(file);
+    final String text = VectorDocBuilder.computeFingerprintForEntity(file);
+
+    file.setShareConfig(sharedWith(secondReader, firstReader));
+    assertEquals(access, VectorDocBuilder.computeAccessFingerprint(file));
+    file.setShareConfig(sharedWith(secondReader));
+    assertNotEquals(access, VectorDocBuilder.computeAccessFingerprint(file));
+    final String shared = VectorDocBuilder.computeAccessFingerprint(file);
+    file.getShareConfig().setVisibility(MemoryVisibility.PRIVATE);
+    assertNotEquals(shared, VectorDocBuilder.computeAccessFingerprint(file));
+    assertEquals(text, VectorDocBuilder.computeFingerprintForEntity(file));
+  }
+
+  private static ContextFile passageFile() {
+    return new ContextFile()
+        .withId(UUID.randomUUID())
+        .withName("recovery-plan")
+        .withFullyQualifiedName("recovery-plan")
+        .withDescription("Recovery sites");
+  }
+
+  private static MemoryShareConfig sharedWith(UUID... readers) {
+    return new MemoryShareConfig()
+        .withVisibility(MemoryVisibility.SHARED)
+        .withSharedWith(
+            List.of(readers).stream()
+                .map(
+                    id ->
+                        new MemorySharedPrincipal().withPrincipal(new EntityReference().withId(id)))
+                .toList());
+  }
 
   private static final class MockEmbeddingClient extends EmbeddingClient {
     final AtomicInteger embedCalls = new AtomicInteger();

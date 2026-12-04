@@ -52,8 +52,7 @@ import java.util.zip.ZipOutputStream;
 import lombok.extern.slf4j.Slf4j;
 import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
 import org.glassfish.jersey.media.multipart.FormDataParam;
-import org.openmetadata.schema.api.data.ContextFilePassageSearchResponse;
-import org.openmetadata.schema.api.data.ContextFileTextResponse;
+import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.api.data.MoveContextFileRequest;
 import org.openmetadata.schema.api.data.RestoreEntity;
@@ -77,8 +76,8 @@ import org.openmetadata.service.attachments.AssetService;
 import org.openmetadata.service.attachments.AssetServiceFactory;
 import org.openmetadata.service.attachments.AzureAssetService;
 import org.openmetadata.service.attachments.S3AssetService;
+import org.openmetadata.service.context.center.ContextFilePassageService;
 import org.openmetadata.service.context.center.ContextFileProcessingService;
-import org.openmetadata.service.context.center.ContextFileTextService;
 import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -122,13 +121,13 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
 
   private final ContextFileMapper mapper = new ContextFileMapper();
   private final ContextFileProcessingService extractionService;
-  private final ContextFileTextService textService;
+  private final ContextFilePassageService passageService;
   private long maxFileSize = 5 * 1024 * 1024L;
 
   public ContextFileResource(Authorizer authorizer, Limits limits) {
     super(CONTEXT_FILE_ENTITY, authorizer, limits);
     this.extractionService = new ContextFileProcessingService(repository);
-    this.textService = new ContextFileTextService(repository);
+    this.passageService = new ContextFilePassageService(repository);
   }
 
   @Override
@@ -326,27 +325,26 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
   @GET
   @Path("/{id}/passages")
   @Operation(operationId = "searchDriveFilePassages", summary = "Search a file's extracted text")
-  public ContextFilePassageSearchResponse searchPassages(
+  public ContextFilePassages searchPassages(
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @PathParam("id") UUID id,
       @QueryParam("q") @NotBlank String query,
       @QueryParam("limit") @DefaultValue("5") @Min(1) @Max(10) int limit) {
     final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
-    return textService.searchPassages(file, query, limit);
+    return passageService.searchPassages(file, securityContext, query, limit);
   }
 
   @GET
-  @Path("/{id}/text")
-  @Operation(operationId = "readDriveFileText", summary = "Read a slice of a file's extracted text")
-  public ContextFileTextResponse readText(
+  @Path("/{id}/passages/{index}")
+  @Operation(operationId = "readDriveFilePassage", summary = "Read a file passage by index")
+  public ContextFilePassages readPassage(
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @PathParam("id") UUID id,
-      @QueryParam("offset") @DefaultValue("0") @Min(0) int offset,
-      @QueryParam("length") @DefaultValue("4000") @Min(1) @Max(8000) int length) {
+      @PathParam("index") @Min(0) int index) {
     final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
-    return textService.readText(file, offset, length);
+    return passageService.readPassage(file, securityContext, index);
   }
 
   @GET
