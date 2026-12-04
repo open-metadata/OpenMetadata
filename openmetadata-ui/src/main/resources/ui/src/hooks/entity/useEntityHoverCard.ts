@@ -12,6 +12,7 @@
  */
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { ClientErrors } from '../../enums/Axios.enum';
 import {
@@ -21,7 +22,11 @@ import {
   HOVER_CARD_QUERY_KEY,
   MINIMAL_HOVER_CARD_FIELDS,
 } from '../../utils/entity/hover-card/hoverCard.constants';
-import type { HoverCardView } from '../../utils/entity/hover-card/hoverCard.types';
+import type {
+  HoverCardConfig,
+  HoverCardFactResult,
+  HoverCardView,
+} from '../../utils/entity/hover-card/hoverCard.types';
 import {
   applyHoverCardFacts,
   getHoverCardViewFromFqn,
@@ -48,6 +53,76 @@ export interface EntityHoverCardData {
   isUnavailable: boolean;
   viewMoreHref?: string;
 }
+
+interface FactQuery {
+  isLoadingError: boolean;
+  isPending: boolean;
+  error: unknown;
+  data?: HoverCardFactResult | null;
+}
+
+const toFactState = (
+  query: FactQuery,
+  t: TFunction
+): HoverCardFactState | undefined => {
+  let state: HoverCardFactState | undefined;
+
+  // A failed background refetch keeps the fact it already loaded.
+  if (query.isLoadingError) {
+    state = {
+      state: 'error',
+      reason: isForbidden(query.error)
+        ? t('message.no-permission-to-view')
+        : t('message.hover-card-fact-unavailable'),
+    };
+  } else if (query.isPending) {
+    state = { state: 'loading' };
+  } else if (query.data) {
+    state = { state: 'success', result: query.data };
+  }
+
+  return state;
+};
+
+/**
+ * The card as data: the header from the FQN while the entity loads (with
+ * skeleton pills), then the config's view, or the minimal card, with the facts.
+ */
+const buildView = ({
+  entityType,
+  fqn,
+  config,
+  entity,
+  isPending,
+  factStates,
+  t,
+}: {
+  entityType: string;
+  fqn: string;
+  config?: HoverCardConfig;
+  entity: unknown;
+  isPending: boolean;
+  factStates: Array<HoverCardFactState | undefined>;
+  t: TFunction;
+}): HoverCardView => {
+  let view = getHoverCardViewFromFqn(entityType, fqn);
+
+  if (entity !== undefined) {
+    const base = config
+      ? config.toCard(entity, fqn, t)
+      : getMinimalHoverCardView(
+          entity as HoverCardEntityFields,
+          entityType,
+          fqn,
+          t
+        );
+    view = applyHoverCardFacts(base, config?.liveFacts ?? [], factStates, t);
+  } else if (isPending) {
+    view = { ...view, pills: LOADING_PILLS };
+  }
+
+  return view;
+};
 
 /**
  * A type's config, loaded once per session. It never changes, and a failed
@@ -117,43 +192,17 @@ export const useEntityHoverCard = (
     })),
   });
 
-  const factStates = factQueries.map(
-    (query): HoverCardFactState | undefined => {
-      let state: HoverCardFactState | undefined;
+  const factStates = factQueries.map((query) => toFactState(query, t));
 
-      // A failed background refetch keeps the fact it already loaded.
-      if (query.isLoadingError) {
-        state = {
-          state: 'error',
-          reason: isForbidden(query.error)
-            ? t('message.no-permission-to-view')
-            : t('message.hover-card-fact-unavailable'),
-        };
-      } else if (query.isPending) {
-        state = { state: 'loading' };
-      } else if (query.data) {
-        state = { state: 'success', result: query.data };
-      }
-
-      return state;
-    }
-  );
-
-  let view = getHoverCardViewFromFqn(entityType, fqn);
-
-  if (entity !== undefined) {
-    const base = config
-      ? config.toCard(entity, fqn, t)
-      : getMinimalHoverCardView(
-          entity as HoverCardEntityFields,
-          entityType,
-          fqn,
-          t
-        );
-    view = applyHoverCardFacts(base, facts, factStates, t);
-  } else if (entityQuery.isPending) {
-    view = { ...view, pills: LOADING_PILLS };
-  }
+  const view = buildView({
+    entityType,
+    fqn,
+    config,
+    entity,
+    isPending: entityQuery.isPending,
+    factStates,
+    t,
+  });
 
   // A failed background refetch keeps the stale card the ADR promises, so only
   // a request that never loaded counts as a failure.
