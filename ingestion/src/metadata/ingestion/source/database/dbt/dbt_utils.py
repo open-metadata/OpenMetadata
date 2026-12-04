@@ -691,12 +691,12 @@ def get_manifest_column_name(manifest_node) -> str | None:
     if not column_name:
         kwargs = getattr(getattr(manifest_node, "test_metadata", None), "kwargs", None)
         column_name = kwargs.get("column_name") if isinstance(kwargs, dict) else None
-    is_column = (
-        bool(column_name)
-        and not any(c in column_name for c in _ENTITY_LINK_FORBIDDEN_CHARS)
-        and _COLUMN_REFERENCE_PATTERN.fullmatch(column_name) is not None
-    )
-    return _unquote_backticks(column_name) if is_column else None
+    if column_name and (
+        any(c in column_name for c in _ENTITY_LINK_FORBIDDEN_CHARS)
+        or not _COLUMN_REFERENCE_PATTERN.fullmatch(column_name)
+    ):
+        column_name = None
+    return _unquote_backticks(column_name) if column_name else None
 
 
 def get_dbt_test_definition_name(manifest_node, entity_type: EntityType) -> str:
