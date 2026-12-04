@@ -204,6 +204,19 @@ describe('data asset hover-card configs', () => {
     expect(rowIds(view)).toEqual(['owners']);
   });
 
+  it('topic: a retention of -1 (no time limit) reads as unlimited, not as missing', () => {
+    expect(
+      pillValues(
+        toCard(TOPIC_HOVER_CARD_CONFIG, {
+          id: 't',
+          name: 'audit_log',
+          partitions: 1,
+          retentionTime: -1,
+        })
+      ).retention
+    ).toBe('label.unlimited');
+  });
+
   it('dashboard, chart and data model count their charts, models, dashboards and columns', () => {
     expect(
       pillValues(
