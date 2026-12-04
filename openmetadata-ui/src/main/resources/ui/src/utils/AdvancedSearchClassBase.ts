@@ -35,6 +35,7 @@ import {
   TAG_LABEL_TYPE_LIST_VALUES,
   TEXT_FIELD_OPERATORS,
 } from '../constants/AdvancedSearch.constants';
+import { PAGE_SIZE_LARGE } from '../constants/constants';
 import {
   EntityFields,
   EntityReferenceFields,
@@ -235,6 +236,41 @@ class AdvancedSearchClassBase {
     sourceFields,
     sourceFieldOptionType,
   }) => {
+    // The aggregate API takes a size but no offset, so a later page asks for every bucket up to its end and keeps
+    // the ones past the offset. Buckets are ordered by key, so the earlier ones come back unchanged.
+    const fetchPage = (
+      search: string,
+      offset: number
+    ): Promise<AsyncFetchListValuesResult> => {
+      const size = offset + PAGE_SIZE_LARGE;
+
+      return getAggregateFieldOptions(
+        searchIndex,
+        entityField,
+        search,
+        q,
+        sourceFields,
+        false,
+        false,
+        undefined,
+        size
+      )
+        .then((response) => {
+          const buckets =
+            response.data.aggregations[`sterms#${entityField}`].buckets;
+
+          return {
+            values: parseBucketsData(
+              buckets.slice(offset),
+              sourceFields,
+              sourceFieldOptionType
+            ) as ListItem[],
+            hasMore: buckets.length >= size,
+          };
+        })
+        .catch(() => ({ values: [] as ListItem[], hasMore: false }));
+    };
+
     let pendingResolve: ((result: AsyncFetchListValuesResult) => void) | null =
       null;
     const debouncedFetch = debounce((search: string) => {
@@ -242,34 +278,15 @@ class AdvancedSearchClassBase {
       const resolve = pendingResolve;
       pendingResolve = null;
 
-      getAggregateFieldOptions(
-        searchIndex,
-        entityField,
-        search ?? '',
-        q,
-        sourceFields
-      )
-        .then((response) => {
-          const buckets =
-            response.data.aggregations[`sterms#${entityField}`].buckets;
-
-          const bucketsData = parseBucketsData(
-            buckets,
-            sourceFields,
-            sourceFieldOptionType
-          );
-
-          resolve?.({
-            values: bucketsData as ListItem[],
-            hasMore: false,
-          });
-        })
-        .catch(() => {
-          resolve?.({ values: [] as ListItem[], hasMore: false });
-        });
+      fetchPage(search, 0).then((result) => resolve?.(result));
     }, 300);
 
-    return (search) => {
+    return (search, offset = 0) => {
+      // Scrolling for the next page is not typing, so it skips the debounce.
+      if (offset > 0) {
+        return fetchPage((search as string) ?? '', offset);
+      }
+
       return new Promise((resolve) => {
         // Settle searches cancelled before their debounced request starts.
         if (pendingResolve) {
