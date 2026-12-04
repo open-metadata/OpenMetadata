@@ -324,11 +324,12 @@ jest.mock('../../../../context/PermissionProvider/PermissionProvider', () => ({
 }));
 
 const mockFetchUpdatedThread = jest.fn().mockResolvedValue({});
+const mockPostFeed = jest.fn().mockResolvedValue({});
 jest.mock(
   '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider',
   () => ({
     useActivityFeedProvider: jest.fn().mockImplementation(() => ({
-      postFeed: jest.fn().mockResolvedValue({}),
+      postFeed: mockPostFeed,
       updateTask: jest.fn(),
       fetchUpdatedThread: mockFetchUpdatedThread,
       updateTestCaseIncidentStatus: jest.fn(),
@@ -456,11 +457,12 @@ jest.mock(
   }
 );
 
-jest.mock(
-  '../../../ActivityFeed/ActivityFeedEditor/ActivityFeedEditorNew',
-  () => {
-    return jest.fn().mockImplementation(() => <p>ActivityFeedEditorNew</p>);
-  }
+jest.mock('../../../common/CommentComposer/CommentComposer', () =>
+  jest.fn(({ onSave }) => (
+    <button data-testid="comment-composer" onClick={() => onSave('hello')}>
+      CommentComposer
+    </button>
+  ))
 );
 
 // The edit modal's form (the one with `onChange`) as a plain comment field the
@@ -981,7 +983,24 @@ describe('TaskTabNew Component', () => {
       commentInput.focus();
     });
 
-    expect(screen.getByText('ActivityFeedEditorNew')).toBeInTheDocument();
+    expect(screen.getByTestId('comment-composer')).toBeInTheDocument();
+  });
+
+  it('posts the comment the composer sends to the task', async () => {
+    await act(async () => {
+      render(<TaskTabNew {...mockProps} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+
+    act(() => {
+      screen.getByTestId('comments-input-field').focus();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('comment-composer'));
+    });
+
+    expect(mockPostFeed).toHaveBeenCalledWith('hello', MOCK_TASK.id, true);
   });
 
   it('should only allow reviewers to approve/reject recognizer feedback', async () => {
