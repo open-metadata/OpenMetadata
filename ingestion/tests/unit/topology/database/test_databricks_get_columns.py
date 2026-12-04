@@ -193,3 +193,63 @@ class TestDatabricksGetColumnsSectionBoundary:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+@pytest.mark.parametrize("describe_json", [False, True])
+def test_variant_discovery_is_queryable_json_with_physical_display(describe_json):
+    import sqlalchemy as sa
+    from databricks.sqlalchemy import DatabricksVariant
+    from databricks.sqlalchemy.base import DatabricksDialect
+
+    from metadata.generated.schema.entity.data.table import DataType
+    from metadata.ingestion.source.database.databricks.models import DescribeJsonPayload
+    from metadata.ingestion.source.database.sql_column_handler import SqlColumnHandlerMixin
+
+    class ColumnHandler(SqlColumnHandlerMixin):
+        def get_column_tag_labels(self, **kwargs):
+            return None
+
+    connection = Mock()
+    connection.info = {}
+    dialect = DatabricksDialect()
+    payload = (
+        DescribeJsonPayload.model_validate(
+            {
+                "columns": [
+                    {"name": "payload", "type": {"name": "variant"}},
+                    {"name": "unknown", "type": {"name": "future_type"}},
+                ]
+            }
+        )
+        if describe_json
+        else None
+    )
+    with (
+        patch(
+            "metadata.ingestion.source.database.databricks.metadata._fetch_table_describe_json", return_value=payload
+        ),
+        patch(
+            "metadata.ingestion.source.database.databricks.metadata._get_column_rows",
+            return_value=[("payload", "variant", None), ("unknown", "future_type", None)],
+        ),
+        pytest.warns(sa.exc.SAWarning, match="future_type"),
+    ):
+        reflected = get_columns(dialect, connection, "events", "fixture", db_name="catalog")
+
+    variant_type = reflected[0]["type"]
+    assert type(variant_type) is sa.JSON
+    native_type = variant_type.dialect_impl(dialect)
+    assert isinstance(native_type, DatabricksVariant)
+    assert native_type.result_processor(dialect, "variant") is None
+    assert reflected[1]["type"] is sa.types.NullType
+    for column in reflected:
+        column["type"] = sa.types.to_instance(column["type"])
+    inspector = Mock()
+    inspector.get_columns.return_value = reflected
+    inspector.get_unique_constraints.return_value = []
+    inspector.get_foreign_keys.return_value = []
+    inspector.get_pk_constraint.return_value = {}
+    columns, _, _ = ColumnHandler().get_columns_and_constraints("fixture", "events", "catalog", inspector)
+    assert columns[0].dataType == DataType.JSON
+    assert columns[0].dataTypeDisplay == "variant"
+    assert columns[1].dataType == DataType.NULL

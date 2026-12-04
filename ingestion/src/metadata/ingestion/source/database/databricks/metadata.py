@@ -80,6 +80,7 @@ from metadata.ingestion.source.database.external_table_lineage_mixin import (
     ExternalTableLineageMixin,
 )
 from metadata.ingestion.source.database.multi_db_source import MultiDBSource
+from metadata.profiler.orm.types.databricks import databricks_variant_type
 from metadata.utils import fqn
 from metadata.utils.constants import DEFAULT_DATABASE
 from metadata.utils.filters import filter_by_database
@@ -179,6 +180,7 @@ _type_map = {
     "void": create_sqlalchemy_type("VOID"),
     "interval": create_sqlalchemy_type("INTERVAL"),
     "uniontype": types.String,
+    "variant": databricks_variant_type(),
 }
 
 
