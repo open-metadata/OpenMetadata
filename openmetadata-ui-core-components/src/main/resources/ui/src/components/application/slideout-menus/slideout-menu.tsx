@@ -8,7 +8,6 @@ import {
   type ComponentPropsWithRef,
   type CSSProperties,
   createContext,
-  type MutableRefObject,
   type ReactNode,
   type RefAttributes,
   useContext,
@@ -236,31 +235,16 @@ const Menu = ({
 };
 Menu.displayName = 'SlideoutMenu';
 
-const Content = ({
-  role = 'main',
-  ref,
-  ...props
-}: ComponentPropsWithRef<'div'>) => {
+const Content = ({ role = 'main', ...props }: ComponentPropsWithRef<'div'>) => {
   const { variant, setEdges } = useContext(SlideoutLayoutContext);
   const isGuide = variant !== 'default';
-  const { ref: edgesRef, edges } = useOverflowEdges(isGuide, 'y');
+  const { ref, edges } = useOverflowEdges(isGuide, 'y');
 
   useEffect(() => {
     if (isGuide) {
       setEdges(edges);
     }
   }, [isGuide, edges, setEdges]);
-
-  // Assigned by hand rather than with `mergeRefs`: app tests mock
-  // `@react-aria/utils` down to the one export they need.
-  const attachRef = (element: HTMLDivElement | null) => {
-    (edgesRef as MutableRefObject<HTMLDivElement | null>).current = element;
-    if (typeof ref === 'function') {
-      ref(element);
-    } else if (ref) {
-      (ref as MutableRefObject<HTMLDivElement | null>).current = element;
-    }
-  };
 
   return (
     <div
@@ -273,7 +257,7 @@ const Content = ({
           'tw:min-h-0 tw:flex-1 tw:overscroll-contain tw:p-6 tw:md:px-6',
         props.className
       )}
-      ref={attachRef}
+      ref={ref}
     />
   );
 };

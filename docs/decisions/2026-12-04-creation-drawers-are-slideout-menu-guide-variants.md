@@ -19,7 +19,8 @@ been a second drawer beside both of them.
 ## Decision
 - The guide lives in core `SlideoutMenu` as `variant="floating" | "attached"`. `variant="default"`
   is unchanged and stays the panel for previews, feeds and filters.
-- `useDrawer` (and so `useFormDrawer` and every create/edit flow) renders `floating`.
+- `useDrawer` (and so `useFormDrawer` and every create/edit flow) renders `floating`. The Alerts
+  add/edit drawer, which composes `useDrawerHeader` on its own `SlideoutMenu`, passes it too.
 - `useDrawer`'s `closeOnBackdrop` defaults to `false`: a backdrop click no longer closes a form
   drawer. Esc and the close button do. A form drawer holds unsaved input, and a stray click outside
   must not discard it. A caller with nothing to lose passes `closeOnBackdrop: true`.
@@ -27,6 +28,9 @@ been a second drawer beside both of them.
   the guide's 560 / 980px, because the Data Quality form needs a ~772px column.
 
 ## Consequences
+Edge shadows follow `SlideoutMenu.Content`'s scroll. In Form Hint drawers the form column scrolls
+instead, so those drawers show the header and footer borders without the shadows.
+
 New creation flows get the guide by using `useFormDrawer`; no flow builds its own header or footer.
 A new drawer concept extends `SlideoutMenu` with a variant rather than adding a component. Revisit
 the widths if the forms are redesigned to fit 560px.

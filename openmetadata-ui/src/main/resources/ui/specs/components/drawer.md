@@ -80,7 +80,7 @@ backdrop click unless `closeOnBackdrop` is set.
 | Scrim | `bg-overlay/30` | `bg-overlay/70` |
 | Width | `width` prop (default 560) from 768px; full width below | same |
 | Header | 72px min, `py-4 pl-6 pr-5`, bottom border, inline close; shadow once the body scrolls | same |
-| Body (`.Content`) | `p-6`, 24px gap, the only scroller | same |
+| Body (`.Content`) | `p-6`, 24px gap, the only scroller (Form Hint drawers scroll the form column instead, so they get no edge shadows) | same |
 | Footer | 72px min, `px-6 py-4`, top border; shadow while content is below | same |
 
 See ADR:2026-12-04-creation-drawers-are-slideout-menu-guide-variants.

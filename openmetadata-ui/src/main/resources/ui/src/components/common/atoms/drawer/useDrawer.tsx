@@ -11,10 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  SlideoutMenu,
-  SlideoutMenuVariant,
-} from '@openmetadata/ui-core-components';
+import { SlideoutMenu } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import { ReactNode, useCallback, useMemo, useState } from 'react';
 
@@ -37,8 +34,6 @@ export interface DrawerConfig {
    * (ADR:2026-12-04-creation-drawers-are-slideout-menu-guide-variants).
    */
   closeOnBackdrop?: boolean;
-  /** Container from the side drawer guide. Default `floating`. */
-  variant?: SlideoutMenuVariant;
   children?: ReactNode;
   defaultOpen?: boolean;
   testId?: string;
@@ -97,7 +92,7 @@ export const useDrawer = (config: DrawerConfig = {}) => {
         isDismissable={config.closeOnBackdrop === true}
         isKeyboardDismissDisabled={config.closeOnEscape === false}
         isOpen={open}
-        variant={config.variant ?? 'floating'}
+        variant="floating"
         width={config.width}
         onOpenChange={handleOpenChange}>
         {config.children}
@@ -108,7 +103,6 @@ export const useDrawer = (config: DrawerConfig = {}) => {
       config.children,
       config.testId,
       config.closeOnBackdrop,
-      config.variant,
       config.className,
       config.animateWidth,
       config.closeOnEscape,
