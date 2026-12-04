@@ -68,6 +68,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.openmetadata.csv.CsvImportProgressCallback;
 import org.openmetadata.schema.BulkAssetsRequestInterface;
 import org.openmetadata.schema.CreateEntity;
@@ -1395,6 +1396,14 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   }
 
   public Response createOrUpdate(UriInfo uriInfo, SecurityContext securityContext, T entity) {
+    return createOrUpdate(uriInfo, securityContext, entity, true);
+  }
+
+  private Response createOrUpdate(
+      UriInfo uriInfo,
+      SecurityContext securityContext,
+      T entity,
+      boolean replayIfCreatedConcurrently) {
     try (var populateGuard = EntityRepository.skipPopulateOnUpsert()) {
       repository.prepareInternal(entity, true);
       // If entity does not exist, this is a create operation, else update operation
@@ -1408,14 +1417,24 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         limits.enforceLimits(securityContext, createResourceContext, operationContext);
         authorizer.authorize(securityContext, operationContext, createResourceContext);
         authorizeCreateOrUpdate(securityContext, entity, null);
-        T createdEntity =
-            addHref(
-                uriInfo,
-                repository.create(
-                    uriInfo, entity, securityContext.getUserPrincipal().getName(), impersonatedBy));
-        return withViewableReferences(
-            securityContext,
-            new PutResponse<>(Response.Status.CREATED, createdEntity, ENTITY_CREATED).toResponse());
+        return createForPut(
+            entity,
+            replayIfCreatedConcurrently,
+            () -> {
+              T createdEntity =
+                  addHref(
+                      uriInfo,
+                      repository.create(
+                          uriInfo,
+                          entity,
+                          securityContext.getUserPrincipal().getName(),
+                          impersonatedBy));
+              return withViewableReferences(
+                  securityContext,
+                  new PutResponse<>(Response.Status.CREATED, createdEntity, ENTITY_CREATED)
+                      .toResponse());
+            },
+            request -> createOrUpdate(uriInfo, securityContext, request, false));
       }
       // Already loaded by createOrUpdateOperation, so handing it over costs no read.
       T stored = entityClass.cast(resourceContext.getEntity());
@@ -1439,6 +1458,16 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       List<AuthRequest> authRequests,
       AuthorizationLogic authorizationLogic,
       T entity) {
+    return createOrUpdate(uriInfo, securityContext, authRequests, authorizationLogic, entity, true);
+  }
+
+  private Response createOrUpdate(
+      UriInfo uriInfo,
+      SecurityContext securityContext,
+      List<AuthRequest> authRequests,
+      AuthorizationLogic authorizationLogic,
+      T entity,
+      boolean replayIfCreatedConcurrently) {
     try (var populateGuard = EntityRepository.skipPopulateOnUpsert()) {
       repository.prepareInternal(entity, true);
       // If entity does not exist, this is a create operation, else update operation
@@ -1452,14 +1481,26 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         limits.enforceLimits(securityContext, createResourceContext, operationContext);
         authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
         authorizeCreateOrUpdate(securityContext, entity, null);
-        T createdEntity =
-            addHref(
-                uriInfo,
-                repository.create(
-                    uriInfo, entity, securityContext.getUserPrincipal().getName(), impersonatedBy));
-        return withViewableReferences(
-            securityContext,
-            new PutResponse<>(Response.Status.CREATED, createdEntity, ENTITY_CREATED).toResponse());
+        return createForPut(
+            entity,
+            replayIfCreatedConcurrently,
+            () -> {
+              T createdEntity =
+                  addHref(
+                      uriInfo,
+                      repository.create(
+                          uriInfo,
+                          entity,
+                          securityContext.getUserPrincipal().getName(),
+                          impersonatedBy));
+              return withViewableReferences(
+                  securityContext,
+                  new PutResponse<>(Response.Status.CREATED, createdEntity, ENTITY_CREATED)
+                      .toResponse());
+            },
+            request ->
+                createOrUpdate(
+                    uriInfo, securityContext, authRequests, authorizationLogic, request, false));
       }
       authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
       T stored = entityClass.cast(resourceContext.getEntity());
@@ -1471,6 +1512,30 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       addHref(uriInfo, response.getEntity());
       return withViewableReferences(securityContext, response.toResponse());
     }
+  }
+
+  /**
+   * Runs the create of a PUT. Two PUTs for a name that does not exist yet both pass the existence
+   * check and both insert, and the loser's duplicate key would fail an upsert that is meant to be
+   * idempotent. The loser is replayed once as a PUT, which now finds the stored entity, so it is
+   * authorized and applied as the update it has become.
+   */
+  private Response createForPut(
+      T entity,
+      boolean replayIfCreatedConcurrently,
+      Supplier<Response> create,
+      Function<T, Response> replay) {
+    T request = replayIfCreatedConcurrently ? JsonUtils.deepCopy(entity, entityClass) : null;
+    Response response;
+    try {
+      response = create.get();
+    } catch (UnableToExecuteStatementException e) {
+      if (request == null || !EntityRepository.isDuplicateKeyException(e)) {
+        throw e;
+      }
+      response = replay.apply(request);
+    }
+    return response;
   }
 
   /** Deprecated: use method with changeContext

@@ -14,6 +14,11 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -304,6 +309,57 @@ public class ClassificationResourceIT extends BaseEntityIT<Classification, Creat
     Classification reloaded = SdkClients.adminClient().classifications().getByName("Tier");
     assertEquals(
         ProviderType.SYSTEM, reloaded.getProvider(), "System provider must remain unchanged");
+  }
+
+  @Test
+  void put_concurrentCreatesOfOneNewClassificationAndTag_allSucceed(TestNamespace ns)
+      throws Exception {
+    // Ingestion workers PUT the same new classification and tag at once when their sources share
+    // a label key. Every PUT must succeed on the one entity, not fail with 409 for losing the
+    // insert race.
+    for (int round = 0; round < 3; round++) {
+      String name = ns.prefix("racedClassification" + round);
+      List<Classification> classifications =
+          putConcurrently(
+              "/v1/classifications",
+              new CreateClassification().withName(name).withDescription("raced"),
+              Classification.class);
+      List<Tag> tags =
+          putConcurrently(
+              "/v1/tags",
+              new CreateTag().withName("raced").withClassification(name).withDescription("raced"),
+              Tag.class);
+
+      assertEquals(1, classifications.stream().map(Classification::getId).distinct().count());
+      assertEquals(1, tags.stream().map(Tag::getId).distinct().count());
+    }
+  }
+
+  private static <E> List<E> putConcurrently(String path, Object body, Class<E> type)
+      throws Exception {
+    int writers = 8;
+    CyclicBarrier start = new CyclicBarrier(writers);
+    ExecutorService pool = Executors.newFixedThreadPool(writers);
+    List<E> responses = new ArrayList<>();
+    try {
+      List<Future<E>> calls = new ArrayList<>();
+      for (int i = 0; i < writers; i++) {
+        calls.add(
+            pool.submit(
+                () -> {
+                  start.await();
+                  return SdkClients.adminClient()
+                      .getHttpClient()
+                      .execute(HttpMethod.PUT, path, body, type);
+                }));
+      }
+      for (Future<E> call : calls) {
+        responses.add(call.get(2, TimeUnit.MINUTES));
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+    return responses;
   }
 
   @Test
