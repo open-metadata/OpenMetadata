@@ -47,7 +47,8 @@ Every row then ran the per-row pipeline three times (preview, validate, import),
    the database hierarchy, whose owner, tier and domain cells an Explore export fills with its
    table's values, and a nested service-asset row are compared on the cells they write.
    Rows are skipped only for an admin importer: a skipped row is never authorized, and for anyone
-   else "unchanged" against "refused" would tell them which guesses match the catalog. An import
+   else "unchanged" against "refused" would tell them which guesses match the catalog. Only a
+   skipped row is reported unchanged; any other row reports what the pipeline did with it. An import
    in which no more than one row changes records no bulk-import version. A row with more values
    than the file's header has columns (a separator inside an unquoted value) fails, rather than
    importing with its last value cut short; this holds for every importer.

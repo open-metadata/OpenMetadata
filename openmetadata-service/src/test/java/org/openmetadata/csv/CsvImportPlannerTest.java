@@ -515,6 +515,31 @@ class CsvImportPlannerTest {
     }
   }
 
+  @Test
+  void withoutSkippingARowEqualToTheCatalogReportsItsPipelineResult() throws Exception {
+    // A non-admin's import: rows are compared to fill absent columns, but none is skipped.
+    String export = CURRENT_EXPORT + "t2,,,,storedProcedure,svc.db.sch.t.A_BEZ,\r\n";
+    try (DuckDbCsv duckDb = DuckDbCsv.open()) {
+      CsvImportPlan plan =
+          plan(
+              duckDb,
+              "FQN,Description\nsvc.db.sch.t.A_BEZ,x\nsvc.db.sch.t.C,\n",
+              () -> export,
+              false);
+      List<CSVRecord> imported = parse(plan.csvToImport());
+
+      CsvImportResult merged = plan.mergeResults(passed(HEADERS, imported));
+      List<CSVRecord> rows = parse(merged.getImportResultsCsv());
+
+      assertEquals(3, rows.size(), "one result row per uploaded row");
+      assertEquals("failure", rows.get(1).get(0));
+      assertEquals(
+          List.of("success", "Entity updated", "svc.db.sch.t.C"),
+          List.of(rows.get(2).get(0), rows.get(2).get(1), rows.get(2).get(7)),
+          "the equal row went through the pipeline, so its result is the pipeline's");
+    }
+  }
+
   // The pipeline's result when every row it was given passed.
   private static CsvImportResult passed(List<String> headers, List<CSVRecord> imported)
       throws IOException {

@@ -238,7 +238,9 @@ public final class CsvImportPlan {
     int values = Integer.parseInt(row.get(2));
     if (values > 0) {
       printer.printRecord(withStatus(IMPORT_FAILED, overflowDetails(values), cells));
-    } else if (Boolean.parseBoolean(row.getFirst())) {
+    } else if (settings.skipUnchanged() && Boolean.parseBoolean(row.getFirst())) {
+      // Equal to the catalog and kept out of the pipeline. Without skipping, the row went
+      // through the pipeline like any other, and its own result follows below.
       printer.printRecord(withStatus(IMPORT_SUCCESS, ENTITY_UNCHANGED, cells));
     } else if (matches > 0) {
       printer.printRecord(withStatus(IMPORT_FAILED, settings.ambiguity().details(matches), cells));
