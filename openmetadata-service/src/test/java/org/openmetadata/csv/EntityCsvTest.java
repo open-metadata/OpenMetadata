@@ -1987,6 +1987,47 @@ public class EntityCsvTest {
   }
 
   @Test
+  void test_flushPendingTableUpdatesNamesAPatchFailureWithoutAMessage() {
+    TestCsv testCsv = new TestCsv();
+    testCsv.setDryRun(false);
+
+    Table original =
+        new Table().withId(UUID.randomUUID()).withFullyQualifiedName("service.db.schema.orders");
+    Table updated =
+        new Table().withId(original.getId()).withFullyQualifiedName("service.db.schema.orders");
+    CSVRecord record =
+        columnRecord(
+            testCsv,
+            "customer_id",
+            "",
+            "",
+            "service.db.schema.orders.customer_id",
+            "",
+            "INT",
+            "",
+            "");
+
+    TableRepository repository = mock(TableRepository.class);
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+      Mockito.doThrow(new IllegalStateException())
+          .when(repository)
+          .patch(
+              Mockito.isNull(), Mockito.eq(original.getId()), Mockito.eq("admin"), Mockito.any());
+      testCsv.queuePendingTableUpdate("service.db.schema.orders", original, updated, record);
+
+      testCsv.flushPendingTableUpdates(mock(CSVPrinter.class));
+
+      assertEquals(ApiStatus.PARTIAL_SUCCESS, testCsv.importResult.getStatus());
+      assertEquals(0, testCsv.importResult.getNumberOfRowsPassed());
+      assertEquals(1, testCsv.importResult.getNumberOfRowsFailed());
+      assertEquals("java.lang.IllegalStateException", testCsv.pendingCsvResults.get(record));
+      assertTrue(testCsv.pendingTableUpdates.isEmpty());
+    }
+  }
+
+  @Test
   void test_createColumnEntityUsesPendingTableFromCurrentBatch() {
     TestCsv testCsv = new TestCsv();
     testCsv.enableProcessing();

@@ -2752,7 +2752,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
           }
 
         } catch (Exception ex) {
-          importFailure(printer, ex.getMessage(), csvRecord);
+          importFailure(printer, failureMessage(ex), csvRecord);
           importResult.withStatus(ApiStatus.FAILURE);
         }
       }

@@ -957,22 +957,22 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     int separator = fieldValue.indexOf(INTERNAL_ARRAY_SEPARATOR);
     String url = (separator < 0 ? fieldValue : fieldValue.substring(0, separator)).trim();
     String displayText = separator < 0 ? "" : fieldValue.substring(separator + 1);
+    Map<String, String> hyperlink = null;
     try {
       if (url.isEmpty()) {
         throw new IllegalArgumentException("a hyperlink needs a URL");
       }
       EntityRepository.validateHyperlinkUrl(JsonUtils.valueToTree(Map.of("url", url)), fieldName);
+      hyperlink = new LinkedHashMap<>();
+      hyperlink.put("url", url);
+      if (!displayText.isBlank()) {
+        hyperlink.put("displayText", displayText);
+      }
     } catch (IllegalArgumentException e) {
       deferredFailure(
           csvRecord,
           invalidCustomPropertyValue(
               fieldNumber, fieldName, "hyperlink-cp", fieldValue + " (" + e.getMessage() + ")"));
-      return null;
-    }
-    Map<String, String> hyperlink = new LinkedHashMap<>();
-    hyperlink.put("url", url);
-    if (!displayText.isBlank()) {
-      hyperlink.put("displayText", displayText);
     }
     return hyperlink;
   }
@@ -1400,7 +1400,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         dryRunCreatedEntities.put(entity.getFullyQualifiedName(), entity);
       }
     } catch (Exception ex) {
-      failRow(csvRecord, ex.getMessage());
+      failRow(csvRecord, failureMessage(ex));
       return;
     }
 
@@ -1501,7 +1501,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         dryRunCreatedEntities.put(entity.getFullyQualifiedName(), (T) entity);
       }
     } catch (Exception ex) {
-      failRow(csvRecord, ex.getMessage());
+      failRow(csvRecord, failureMessage(ex));
       return;
     }
 
@@ -2109,7 +2109,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         responseStatus = response.getStatus();
         createChangeEventForUserAndUpdateInES(response, importedBy);
       } catch (Exception ex) {
-        pendingCsvResults.put(csvRecord, ex.getMessage());
+        pendingCsvResults.put(csvRecord, failureMessage(ex));
         importResult.withNumberOfRowsProcessed((int) csvRecord.getRecordNumber() - 1);
         importResult.withNumberOfRowsFailed(importResult.getNumberOfRowsFailed() + 1);
         importResult.setStatus(ApiStatus.FAILURE);
@@ -2647,8 +2647,8 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       LOG.info(
           "Batch patched table {} with {} column updates", tableFQN, context.csvRecords.size());
     } catch (Exception ex) {
-      LOG.error("Failed to batch patch table {}: {}", tableFQN, ex.getMessage());
-      failTableRows(context, ex.getMessage());
+      LOG.error("Failed to batch patch table {}", tableFQN, ex);
+      failTableRows(context, failureMessage(ex));
     }
   }
 
@@ -2659,7 +2659,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       authorizeColumnPatch(
           context, () -> JsonUtils.getJsonPatch(context.originalTable, context.updatedTable));
     } catch (Exception ex) {
-      failTableRows(context, ex.getMessage());
+      failTableRows(context, failureMessage(ex));
       authorized = false;
     }
     if (authorized) {

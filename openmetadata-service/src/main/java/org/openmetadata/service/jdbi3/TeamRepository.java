@@ -1684,7 +1684,7 @@ public class TeamRepository extends EntityRepository<Team> {
         try {
           repository.validateForDryRun(entity, dryRunCreatedEntities);
         } catch (Exception ex) {
-          importFailure(resultsPrinter, ex.getMessage(), csvRecord);
+          importFailure(resultsPrinter, failureMessage(ex), csvRecord);
           processRecord = false;
           // Remove from dryRunCreatedEntities since validation failed
           dryRunCreatedEntities.remove(entity.getName());

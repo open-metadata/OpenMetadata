@@ -2827,7 +2827,7 @@ public class TableRepository extends EntityRepository<Table> {
           recordPatchEvent(response);
         } catch (Exception ex) {
           for (CSVRecord csvRecord : records) {
-            importFailure(resultsPrinter, ex.getMessage(), csvRecord);
+            importFailure(resultsPrinter, failureMessage(ex), csvRecord);
             importResult.setStatus(ApiStatus.FAILURE);
           }
           return;
