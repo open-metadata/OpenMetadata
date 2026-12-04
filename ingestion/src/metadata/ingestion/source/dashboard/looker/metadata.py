@@ -116,7 +116,10 @@ from metadata.ingestion.source.dashboard.dashboard_service import (
     DashboardUsage,
 )
 from metadata.ingestion.source.dashboard.looker.bulk_parser import BulkLkmlParser
-from metadata.ingestion.source.dashboard.looker.columns import get_columns_from_model
+from metadata.ingestion.source.dashboard.looker.columns import (
+    get_columns_from_model,
+    get_model_fields,
+)
 from metadata.ingestion.source.dashboard.looker.links import get_path_from_link
 from metadata.ingestion.source.dashboard.looker.measures import (
     MeasureCandidate,
@@ -1265,11 +1268,7 @@ class LookerSource(DashboardServiceSource):
         column_lineage = []
         try:
             # Build a map: field_name → sql block
-            field_sql_map = {}
-            for field_type in ["dimensions", "measures", "dimension_groups"]:
-                for field in getattr(view, field_type, []):
-                    if hasattr(field, "sql") and field.sql is not None:
-                        field_sql_map[field.name] = field.sql
+            field_sql_map = {field.name: field.sql for field in get_model_fields(view) if field.sql is not None}
 
             # Regex to extract ${TABLE}.col and ${field}. The identifier may be delimited,
             # and the delimiter is dialect specific: Snowflake uses ", Databricks/BigQuery `,

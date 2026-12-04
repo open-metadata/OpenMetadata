@@ -12,6 +12,7 @@
 Looker general utilities
 """
 
+import re
 from collections.abc import Sequence
 from functools import singledispatch
 from typing import cast
@@ -32,30 +33,30 @@ LOOKER_TYPE_MAP = {
     "date": DataType.DATE,
     "date_date": DataType.DATE,
     "date_day_of_month": DataType.NUMBER,
-    "date_day_of_week": DataType.NUMBER,
+    "date_day_of_week": DataType.STRING,
     "date_day_of_week_index": DataType.NUMBER,
     "date_fiscal_month_num": DataType.NUMBER,
-    "date_fiscal_quarter": DataType.DATE,
-    "date_fiscal_quarter_of_year": DataType.NUMBER,
-    "date_hour": DataType.TIME,
+    "date_fiscal_quarter": DataType.STRING,
+    "date_fiscal_quarter_of_year": DataType.STRING,
+    "date_hour": DataType.TIMESTAMP,
     "date_hour_of_day": DataType.NUMBER,
     "date_month": DataType.DATE,
     "date_month_num": DataType.NUMBER,
-    "date_month_name": DataType.NUMBER,
-    "date_quarter": DataType.DATE,
-    "date_quarter_of_year": DataType.DATE,
-    "date_time": DataType.TIME,
+    "date_month_name": DataType.STRING,
+    "date_quarter": DataType.STRING,
+    "date_quarter_of_year": DataType.STRING,
+    "date_time": DataType.TIMESTAMP,
     "date_time_of_day": DataType.TIME,
-    "date_microsecond": DataType.TIME,
-    "date_millisecond": DataType.TIME,
-    "date_minute": DataType.TIME,
-    "date_raw": DataType.STRING,
-    "date_second": DataType.TIME,
-    "date_week": DataType.TIME,
-    "date_year": DataType.TIME,
+    "date_microsecond": DataType.TIMESTAMP,
+    "date_millisecond": DataType.TIMESTAMP,
+    "date_minute": DataType.TIMESTAMP,
+    "date_raw": DataType.TIMESTAMP,
+    "date_second": DataType.TIMESTAMP,
+    "date_week": DataType.DATE,
+    "date_year": DataType.NUMBER,
     "date_day_of_year": DataType.NUMBER,
     "date_week_of_year": DataType.NUMBER,
-    "date_fiscal_year": DataType.DATE,
+    "date_fiscal_year": DataType.STRING,
     "duration_day": DataType.STRING,
     "duration_hour": DataType.STRING,
     "duration_minute": DataType.STRING,
@@ -90,6 +91,27 @@ LOOKER_TYPE_MAP = {
     "zipcode": DataType.STRING,
 }
 
+DEFAULT_TIMEFRAMES = (
+    "date",
+    "day_of_month",
+    "day_of_week",
+    "day_of_week_index",
+    "day_of_year",
+    "hour",
+    "hour_of_day",
+    "minute",
+    "month",
+    "month_name",
+    "month_num",
+    "quarter",
+    "quarter_of_year",
+    "time",
+    "time_of_day",
+    "week",
+    "week_of_year",
+    "year",
+)
+
 
 def get_columns_from_model(model: LookmlModelExplore | LookMlView) -> list[Column]:
     """
@@ -99,6 +121,8 @@ def get_columns_from_model(model: LookmlModelExplore | LookMlView) -> list[Colum
     all_fields = get_model_fields(model)
     for field in cast(Sequence[LookmlModelExploreField], all_fields):  # noqa: TC006
         type_ = LOOKER_TYPE_MAP.get(field.type, DataType.UNKNOWN)
+        if type_ == DataType.UNKNOWN and re.fullmatch(r"date_(?:hour|minute|millisecond)\d+", field.type or ""):
+            type_ = DataType.TIMESTAMP
         columns.append(
             Column(
                 name=truncate_column_name(field.name),
@@ -126,8 +150,26 @@ def _(model: LookmlModelExplore) -> list[LookmlModelExploreField]:
 
 @get_model_fields.register
 def _(model: LookMlView) -> list[LookMlField]:
-    # Dimension groups are columns too. The explore side already gets them -- the API expands a
-    # group into one dimension per timeframe -- so without this a view data model silently drops
-    # every time dimension, and the column lineage `_extract_column_lineage` builds for them is
-    # discarded because `_get_data_model_column_fqn` finds no column to point at.
-    return (model.dimensions or []) + (model.dimension_groups or []) + (model.measures or [])
+    fields = list(model.dimensions or [])
+    for group in model.dimension_groups or []:
+        if group.type != "time":
+            fields.append(group)
+            continue
+        for timeframe in dict.fromkeys(group.timeframes or DEFAULT_TIMEFRAMES):
+            # Looker addresses the yesno timeframe by the group name without a suffix.
+            name = group.name if timeframe == "yesno" else f"{group.name}_{timeframe}"
+            label = group.label or group.name.replace("_", " ").title()
+            if timeframe != "yesno":
+                suffix = timeframe.replace("_", " ").title().replace(" Of ", " of ")
+                label = f"{label} {suffix}"
+            fields.append(
+                group.model_copy(
+                    update={
+                        "name": name,
+                        "label": label,
+                        "type": "yesno" if timeframe == "yesno" else f"date_{timeframe}",
+                        "sql": group.sql or f"${{TABLE}}.{group.name}",
+                    }
+                )
+            )
+    return fields + (model.measures or [])
