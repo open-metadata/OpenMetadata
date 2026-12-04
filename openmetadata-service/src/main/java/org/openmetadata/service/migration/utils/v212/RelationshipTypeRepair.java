@@ -125,7 +125,11 @@ public final class RelationshipTypeRepair {
   }
 
   private static void repairWithin(final Handle handle, final ConnectionType connectionType) {
-    final Plan plan = plan(loadTypes(handle), storedLinkTypes(handle, connectionType));
+    final Plan plan =
+        plan(
+            loadTypes(handle),
+            storedLinkTypes(handle, connectionType),
+            typesLinkedFromHigherTerm(handle, connectionType));
     plan.changed().forEach(type -> update(handle, connectionType, type));
     plan.created().forEach(type -> insert(handle, connectionType, type));
     plan.renames().forEach(rename -> renameTermLinks(handle, connectionType, rename));
@@ -137,11 +141,19 @@ public final class RelationshipTypeRepair {
         plan.renames());
   }
 
-  /** Repairs {@code types} in place and returns what to write. */
-  static Plan plan(final List<ObjectNode> types, final Set<String> storedLinkTypes) {
+  /**
+   * Repairs {@code types} in place and returns what to write. {@code linkedFromHigherTerm} names
+   * the types with a link authored from its higher term id, which 2.1 stored under the type itself
+   * while it had no inverse.
+   */
+  static Plan plan(
+      final List<ObjectNode> types,
+      final Set<String> storedLinkTypes,
+      final Set<String> linkedFromHigherTerm) {
     final Map<String, ObjectNode> before = new HashMap<>();
     types.forEach(type -> before.put(id(type), type.deepCopy()));
     types.forEach(RelationshipTypeRepair::repairDefinition);
+    pairOneWayInverses(types, linkedFromHigherTerm);
     refreshInverseReferences(types);
     final Set<String> taken = assignPredicates(types);
     final List<ObjectNode> created = new ArrayList<>();
@@ -200,6 +212,44 @@ public final class RelationshipTypeRepair {
       removeCharacteristics(type, List.of(ASYMMETRIC));
       LOG.warn("Relationship type '{}' is its own inverse; asymmetric is cleared", name(type));
     }
+  }
+
+  /**
+   * Gives a live type with no inverse the one live type naming it, as a 2.1 restore relinks a
+   * partner. Not when it holds a link authored from the higher term: a pair would read that link
+   * the other way round (e.g. a link authored as "B controls A" would show B controlledBy A).
+   */
+  private static void pairOneWayInverses(
+      final List<ObjectNode> types, final Set<String> linkedFromHigherTerm) {
+    final List<ObjectNode> live =
+        types.stream().filter(type -> !type.path(DELETED).asBoolean(false)).toList();
+    for (final ObjectNode type : live) {
+      final List<ObjectNode> naming = typesNamingAsInverse(live, type);
+      final boolean unpaired =
+          !type.hasNonNull(INVERSE) && !has(type, SYMMETRIC) && naming.size() == 1;
+      final boolean pairable = unpaired && !linkedFromHigherTerm.contains(name(type));
+      if (pairable) {
+        type.set(INVERSE, referenceTo(naming.get(0)));
+        LOG.warn(
+            "Relationship type '{}' had no inverse; it now pairs with '{}'",
+            name(type),
+            name(naming.get(0)));
+      }
+      if (unpaired && !pairable) {
+        LOG.warn(
+            "Relationship type '{}' has no inverse while '{}' names it, and holds links authored"
+                + " from the higher term; set its inverse once those links are checked",
+            name(type),
+            name(naming.get(0)));
+      }
+    }
+  }
+
+  private static List<ObjectNode> typesNamingAsInverse(
+      final List<ObjectNode> live, final ObjectNode type) {
+    return live.stream()
+        .filter(other -> other != type && isSelf(type, other.path(INVERSE)))
+        .toList();
   }
 
   /** An inverse reference keeps the name and FQN of the type it points at. */
@@ -477,6 +527,31 @@ public final class RelationshipTypeRepair {
         .bind("relation", Relationship.RELATED_TO.ordinal())
         .mapTo(String.class)
         .collect(Collectors.toSet());
+  }
+
+  /** 2.1.0 set an older link's source to its fromId, so a source equal to toId came from 2.1. */
+  private static Set<String> typesLinkedFromHigherTerm(
+      final Handle handle, final ConnectionType connectionType) {
+    return handle
+        .createQuery(
+            "SELECT DISTINCT "
+                + exactRelationType(connectionType, "link")
+                + " AS relationType FROM entity_relationship link WHERE link.fromEntity = :entity"
+                + " AND link.toEntity = :entity AND link.relation = :relation AND "
+                + authoredFromHigherTerm(connectionType))
+        .bind("entity", GLOSSARY_TERM)
+        .bind("relation", Relationship.RELATED_TO.ordinal())
+        .mapTo(String.class)
+        .collect(Collectors.toSet());
+  }
+
+  // Both sides in one collation, so the column's character set cannot fail the compare.
+  private static String authoredFromHigherTerm(final ConnectionType connectionType) {
+    return switch (connectionType) {
+      case MYSQL -> "JSON_UNQUOTE(JSON_EXTRACT(link.json, '$.sourceTermId')) COLLATE utf8mb4_bin"
+          + " = CONVERT(link.toId USING utf8mb4) COLLATE utf8mb4_bin";
+      case POSTGRES -> "link.json->>'sourceTermId' = link.toId";
+    };
   }
 
   private static void update(
