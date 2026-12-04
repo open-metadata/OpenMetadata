@@ -13,6 +13,8 @@
 Tests for path_pattern.py — glob matching, partition detection, table grouping.
 """
 
+import re
+
 from metadata.generated.schema.entity.data.table import DataType
 from metadata.utils.path_pattern import (
     detect_hive_partitions,
@@ -22,6 +24,8 @@ from metadata.utils.path_pattern import (
     infer_structure_format,
     pattern_to_regex,
 )
+
+YEAR_FOLDER = re.compile(r"(19|20)\d{2}")
 
 
 class TestExtractStaticPrefix:
@@ -171,22 +175,20 @@ class TestExtractTableRoot:
         # We treat 8+ digits as partition but not 4 digits alone
         assert extract_table_root("data/2024/file.parquet") == "data/2024"
 
-    def test_year_folder_starts_partition_when_detecting_year_folders(self):
-        assert extract_table_root("dim_branch/2026/dim_branch_20260206.json.gz", detect_year_folders=True) == (
-            "dim_branch"
-        )
-        assert extract_table_root("fact/2026/01/15/f.json.gz", detect_year_folders=True) == "fact"
+    def test_partition_folder_pattern_starts_partition(self):
+        assert extract_table_root("dim_branch/2026/dim_branch_20260206.json.gz", YEAR_FOLDER) == "dim_branch"
+        assert extract_table_root("fact/2026/01/15/f.json.gz", YEAR_FOLDER) == "fact"
+        assert extract_table_root("sales/2025/ES/f.json", re.compile(r"\d{4}")) == "sales"
 
-    def test_top_level_year_folder_stays_in_root_when_detecting_year_folders(self):
-        assert extract_table_root("2026/01/15/f.json.gz", detect_year_folders=True) == "2026/01/15"
+    def test_top_level_folder_matching_partition_folder_pattern_stays_in_root(self):
+        assert extract_table_root("2026/01/15/f.json.gz", YEAR_FOLDER) == "2026/01/15"
 
-    def test_only_19xx_and_20xx_folders_start_partition_when_detecting_year_folders(self):
-        assert extract_table_root("stores/1001/f.json", detect_year_folders=True) == "stores/1001"
-        assert extract_table_root("stores/1899/f.json", detect_year_folders=True) == "stores/1899"
-        assert extract_table_root("stores/1900/f.json", detect_year_folders=True) == "stores"
-        assert extract_table_root("stores/2099/f.json", detect_year_folders=True) == "stores"
-        assert extract_table_root("stores/2100/f.json", detect_year_folders=True) == "stores/2100"
-        assert extract_table_root("data/2024.json", detect_year_folders=True) == "data"
+    def test_partition_folder_pattern_must_match_the_whole_folder_name(self):
+        assert extract_table_root("stores/1001/f.json", YEAR_FOLDER) == "stores/1001"
+        assert extract_table_root("stores/20261/f.json", YEAR_FOLDER) == "stores/20261"
+        assert extract_table_root("stores/v2026/f.json", YEAR_FOLDER) == "stores/v2026"
+        assert extract_table_root("stores/2099/f.json", YEAR_FOLDER) == "stores"
+        assert extract_table_root("data/2024.json", YEAR_FOLDER) == "data"
 
 
 class TestDetectHivePartitions:
@@ -279,13 +281,13 @@ class TestDetectHivePartitions:
 
 
 class TestGroupFilesByTable:
-    def test_year_folders_group_under_dataset_when_detecting_year_folders(self):
+    def test_year_folders_group_under_dataset_with_partition_folder_pattern(self):
         keys = [
             ("dim_branch/2026/dim_branch_20260206.json.gz", 1),
             ("dim_branch/2025/dim_branch_20251206.json.gz", 1),
             ("dim_branch/dim_branch_20240101.json.gz", 1),
         ]
-        assert list(group_files_by_table(keys, detect_year_folders=True)) == ["dim_branch"]
+        assert list(group_files_by_table(keys, YEAR_FOLDER)) == ["dim_branch"]
         assert sorted(group_files_by_table(keys)) == ["dim_branch", "dim_branch/2025", "dim_branch/2026"]
 
     def test_groups_by_partition_root(self):

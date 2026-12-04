@@ -611,8 +611,8 @@ class StorageUnitTest(TestCase):
             default_manifest={"entries": [{"containerName": "lake", "dataPath": "*/**/*.json.gz", **flags}]},
         )
 
-    def test_get_containers_groups_year_folders_with_year_folder_partitions(self):
-        containers = self._ingest_year_foldered_bucket(yearFolderPartitions=True)
+    def test_get_containers_groups_year_folders_with_partition_folder_pattern(self):
+        containers = self._ingest_year_foldered_bucket(partitionFolderPattern=r"(19|20)\d{2}")
 
         self.assertListEqual(sorted(containers), ["dim_branch", "dim_store", "fact_sales", "lake"])
         self.assertTrue(containers["dim_branch"].data_model.isPartitioned)

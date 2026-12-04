@@ -27,7 +27,6 @@ HIVE_PARTITION_PATTERN = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_]*)=(.+)$")
 # Non-Hive partition-like segments: pure digits (20230412), dates (2024-01-15),
 # timestamps (20240115T000000Z), or digit-only names that look like partition values
 NON_HIVE_PARTITION_PATTERN = re.compile(r"^(\d{4}[-/]?\d{2}[-/]?\d{2}(T\d+Z?)?|\d{8,})$")
-YEAR_FOLDER_PATTERN = re.compile(r"^(19|20)\d{2}$")
 
 # Map file extensions to structure formats (matching SupportedTypes enum values)
 EXTENSION_TO_FORMAT = {
@@ -160,23 +159,23 @@ def pattern_to_regex(pattern: str) -> re.Pattern:
     return re.compile(f"^{escaped}$")
 
 
-def _is_partition_segment(segment: str, detect_year_folders: bool = False) -> bool:
+def _is_partition_segment(segment: str, partition_folder_pattern: re.Pattern[str] | None = None) -> bool:
     """Check if a path segment looks like a partition value.
 
     Matches:
     - Hive-style: year=2024, State=AL
     - Date prefixes: 20230412, 2024-01-15
     - Timestamps: 20240115T000000Z
-    - Year folders (19xx/20xx), only when detect_year_folders is set
+    - Any folder fully matching partition_folder_pattern, when given
     """
     return bool(
         HIVE_PARTITION_PATTERN.match(segment)
         or NON_HIVE_PARTITION_PATTERN.match(segment)
-        or (detect_year_folders and YEAR_FOLDER_PATTERN.match(segment))
+        or (partition_folder_pattern and partition_folder_pattern.fullmatch(segment))
     )
 
 
-def extract_table_root(key: str, detect_year_folders: bool = False) -> str:
+def extract_table_root(key: str, partition_folder_pattern: re.Pattern[str] | None = None) -> str:
     """Extract the logical table root from a file path.
 
     The table root is the deepest directory before any partition-like
@@ -184,10 +183,11 @@ def extract_table_root(key: str, detect_year_folders: bool = False) -> str:
     partitions (date prefixes like 20230412, 2024-01-15).
 
     This MUST produce the same name as manifest dataPath to ensure
-    FQN compatibility during migration. That is why a bare year folder
-    (``2024``) only starts the partition path on opt-in
-    (``yearFolderPartitions``): turning it on for existing pipelines would
-    rename their containers (ADR:2026-12-03-year-folders-start-glob-partitions-only-on-opt-in).
+    FQN compatibility during migration. That is why other folder layouts
+    (``sales/2026/01``) only start the partition path through a user-supplied
+    ``partitionFolderPattern``: widening the built-in patterns would rename
+    the containers existing pipelines already ingested
+    (ADR:2026-12-03-glob-partition-folders-come-from-a-user-regex).
 
     Examples:
         "data/events/year=2024/month=01/file.parquet"       -> "data/events"
@@ -200,8 +200,8 @@ def extract_table_root(key: str, detect_year_folders: bool = False) -> str:
     # Find the first partition-like segment (Hive or non-Hive)
     partition_start = None
     for i, part in enumerate(parts[:-1]):  # Exclude filename
-        # A top-level year folder has no dataset folder above it to name the container
-        if _is_partition_segment(part, detect_year_folders and i > 0):
+        # A top-level folder has no dataset folder above it to name the container
+        if _is_partition_segment(part, partition_folder_pattern if i > 0 else None):
             partition_start = i
             break
 
@@ -329,7 +329,7 @@ def _is_integer(value: str) -> bool:
 
 def group_files_by_table(
     keys: list[tuple[str, int]],
-    detect_year_folders: bool = False,
+    partition_folder_pattern: re.Pattern[str] | None = None,
 ) -> dict[str, list[tuple[str, int]]]:
     """Group matched file keys by their logical table root.
 
@@ -337,6 +337,6 @@ def group_files_by_table(
     """
     groups: dict[str, list[tuple[str, int]]] = {}
     for key, size in keys:
-        root = extract_table_root(key, detect_year_folders)
+        root = extract_table_root(key, partition_folder_pattern)
         groups.setdefault(root, []).append((key, size))
     return groups

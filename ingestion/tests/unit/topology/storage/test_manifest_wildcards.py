@@ -137,6 +137,16 @@ class TestGlobExpansion:
         assert stub.expand_entries("bucket", [MetadataEntry(dataPath="data/*", structureFormat="parquet")]) == []
         assert stub._listing_incomplete is True
 
+    def test_invalid_partition_folder_pattern_fails_only_its_entry(self, caplog):
+        stub = _Stub([("data/a/f.parquet", 1), ("logs/a/f.csv", 1)])
+        entries = [
+            MetadataEntry(dataPath="data/*/*.parquet", structureFormat="parquet", partitionFolderPattern="(19|20"),
+            MetadataEntry(dataPath="logs/*/*.csv", structureFormat="csv"),
+        ]
+        assert _names(stub.expand_entries("bucket", entries)) == ["logs/a"]
+        assert stub._listing_incomplete is True
+        assert "Failed to expand manifest entry with dataPath 'data/*/*.parquet'" in caplog.text
+
     def test_structure_format_auto_detected_from_extension(self):
         stub = _Stub([("data/us/file.csv", 10)])
         entry = MetadataEntry(dataPath="data/*/*.csv")

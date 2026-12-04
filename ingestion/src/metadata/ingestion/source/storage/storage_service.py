@@ -13,6 +13,7 @@ Base class for ingesting Object Storage services
 """
 
 import json
+import re
 import traceback
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
@@ -186,7 +187,7 @@ def _resolve_partitioning(
             if k.startswith(table_root)
         )
         is_partitioned = bool(partition_columns) or has_subdirs
-    if entry.yearFolderPartitions and not is_partitioned:
+    if entry.partitionFolderPattern and not is_partitioned:
         is_partitioned = any(KEY_SEPARATOR in k[len(table_root) :].lstrip(KEY_SEPARATOR) for k in file_keys)
     return partition_columns, is_partitioned
 
@@ -516,7 +517,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
                 unstructuredFormats=entry.unstructuredFormats,
                 unstructuredData=entry.unstructuredData,
                 autoPartitionDetection=entry.autoPartitionDetection,
-                yearFolderPartitions=entry.yearFolderPartitions,
+                partitionFolderPattern=entry.partitionFolderPattern,
                 excludePaths=entry.excludePaths,
                 excludePatterns=entry.excludePatterns,
             )
@@ -648,6 +649,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         compiled_regex = pattern_to_regex(pattern)
         exclude_paths = set(entry.excludePaths) if entry.excludePaths is not None else DEFAULT_EXCLUDE_PATHS
         exclude_regexes = [pattern_to_regex(ep) for ep in (entry.excludePatterns or [])]
+        partition_folder_regex = re.compile(entry.partitionFolderPattern) if entry.partitionFolderPattern else None
 
         matched: list[tuple[str, int]] = []
         scanned = 0
@@ -693,7 +695,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
                 )
             return
 
-        for table_root, files in group_files_by_table(matched, bool(entry.yearFolderPartitions)).items():
+        for table_root, files in group_files_by_table(matched, partition_folder_regex).items():
             container_name = table_root.strip(KEY_SEPARATOR)
             if not container_name:
                 logger.warning(

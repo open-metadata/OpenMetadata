@@ -61,6 +61,14 @@ export interface ManifestMetadataEntry {
      */
     partitionColumns?: PartitionColumn[];
     /**
+     * Regular expression matched against each folder name below the top level of a glob
+     * dataPath. The first matching folder starts the partition path, so the files under it
+     * group into one container named after the folders above it. For example, (19|20)\d{2}
+     * groups sales/2026/01/f.json into the sales container. Hive-style (year=2024) and date
+     * (20240115, 2024-01-15) folders always start a partition. Ignored for literal paths.
+     */
+    partitionFolderPattern?: string;
+    /**
      * For delimited files such as CSV, what is the separator being used?
      */
     separator?: string;
@@ -80,12 +88,6 @@ export interface ManifestMetadataEntry {
      * configurations.
      */
     unstructuredFormats?: string[];
-    /**
-     * When true and dataPath is a glob, a 19xx/20xx folder starts the partition path, so files
-     * under year folders (e.g. sales/2026/01/f.json) group into one container named after the
-     * folder above them (sales). Ignored for literal paths.
-     */
-    yearFolderPartitions?: boolean;
     [property: string]: any;
 }
 
