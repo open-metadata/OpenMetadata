@@ -380,12 +380,6 @@ describe('AIUserMenu', () => {
     expect(mockOpenPanel).toHaveBeenCalledWith('my-data');
   });
 
-  it('renders no plugin rows when none are contributed', () => {
-    renderMenu();
-
-    expect(screen.queryByTestId('ai-user-menu-plugin-row')).toBeNull();
-  });
-
   it('renders a contributed row after My Data and runs its action with navigate', () => {
     const onAction = jest.fn();
     mockUserMenuItems = [

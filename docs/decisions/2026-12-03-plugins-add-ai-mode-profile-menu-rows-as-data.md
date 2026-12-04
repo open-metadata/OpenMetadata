@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-03 (initial)
 - **Deciders:** UI
-- **Guard:** `AIUserMenu.test.tsx` ("renders a contributed row after My Data and runs its action with navigate")
+- **Guard:** `AIUserMenu.browser.test.tsx` (real react-aria menu: Arrow Down from "My Data & Following" lands on the contributed row, Enter runs its action)
 - **Related:** open-metadata/openmetadata-collate#9233
 
 ## Context
