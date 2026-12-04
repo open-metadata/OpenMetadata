@@ -15,6 +15,7 @@ import base, { expect, Page } from '@playwright/test';
 import { get } from 'lodash';
 import { Query } from '../../../src/generated/entity/data/query';
 import { ACTION_TIMEOUT, EXTENDED_TEST_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
@@ -133,302 +134,330 @@ test.describe('Domain Filter - User Behavior Tests', () => {
   // API fixture build needs more than the 60s default.
   test.describe.configure({ timeout: EXTENDED_TEST_TIMEOUT });
 
-  test('Assets from selected domain should be visible in explore page', async ({
-    page,
-  }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
-    const domainTable = new TableClass();
-    const nonDomainTable = new TableClass();
+  test(
+    'Assets from selected domain should be visible in explore page',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainExploreScope.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
+      const domainTable = new TableClass();
+      const nonDomainTable = new TableClass();
 
-    try {
-      await domain.create(apiContext);
-      await domainTable.create(apiContext);
-      await nonDomainTable.create(apiContext);
+      try {
+        await domain.create(apiContext);
+        await domainTable.create(apiContext);
+        await nonDomainTable.create(apiContext);
 
-      await assignDomainToEntity(apiContext, domainTable, domain);
+        await assignDomainToEntity(apiContext, domainTable, domain);
 
-      await redirectToExplorePage(page);
-      await waitForAllLoadersToDisappear(page);
+        await redirectToExplorePage(page);
+        await waitForAllLoadersToDisappear(page);
 
-      await selectDomainFromNavbar(page, domain.responseData);
+        await selectDomainFromNavbar(page, domain.responseData);
 
-      await searchAndExpectEntityVisible(page, domainTable);
-      await searchAndExpectEntityNotVisible(page, nonDomainTable);
-    } finally {
-      await domainTable.delete(apiContext);
-      await nonDomainTable.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
+        await searchAndExpectEntityVisible(page, domainTable);
+        await searchAndExpectEntityNotVisible(page, nonDomainTable);
+      } finally {
+        await domainTable.delete(apiContext);
+        await nonDomainTable.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('Queries should inherit every associated table domain', async ({
-    page,
-  }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const firstDomain = new Domain();
-    const secondDomain = new Domain();
-    const firstTable = new TableClass();
-    const secondTable = new TableClass();
-    const queryText = `select query_domain_inheritance_${Date.now()}`;
-    let queryId: string | undefined;
+  test(
+    'Queries should inherit every associated table domain',
+    migratedTo.javaIT(
+      'QueryResourceIT#queryInheritsDomainsFromEveryTableUsedIn'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const firstDomain = new Domain();
+      const secondDomain = new Domain();
+      const firstTable = new TableClass();
+      const secondTable = new TableClass();
+      const queryText = `select query_domain_inheritance_${Date.now()}`;
+      let queryId: string | undefined;
 
-    try {
-      await firstDomain.create(apiContext);
-      await secondDomain.create(apiContext);
-      await firstTable.create(apiContext);
-      await secondTable.create(apiContext);
-      await assignDomainToEntity(apiContext, firstTable, firstDomain);
-      await assignDomainToEntity(apiContext, secondTable, secondDomain);
+      try {
+        await firstDomain.create(apiContext);
+        await secondDomain.create(apiContext);
+        await firstTable.create(apiContext);
+        await secondTable.create(apiContext);
+        await assignDomainToEntity(apiContext, firstTable, firstDomain);
+        await assignDomainToEntity(apiContext, secondTable, secondDomain);
 
-      const response = await apiContext.post('/api/v1/queries', {
-        data: {
-          query: queryText,
-          queryUsedIn: [
-            { id: firstTable.entityResponseData.id, type: 'table' },
-            { id: secondTable.entityResponseData.id, type: 'table' },
-          ],
-          queryDate: Date.now(),
-          service: firstTable.serviceResponseData.name,
-        },
-      });
-      const query = await okJson<Query>(response, 'create multi-table query');
-      queryId = query.id;
+        const response = await apiContext.post('/api/v1/queries', {
+          data: {
+            query: queryText,
+            queryUsedIn: [
+              { id: firstTable.entityResponseData.id, type: 'table' },
+              { id: secondTable.entityResponseData.id, type: 'table' },
+            ],
+            queryDate: Date.now(),
+            service: firstTable.serviceResponseData.name,
+          },
+        });
+        const query = await okJson<Query>(response, 'create multi-table query');
+        queryId = query.id;
 
-      // Wait for both inherited domains to land on the query document.
-      for (const domain of [firstDomain, secondDomain]) {
-        await waitForSearchIndexed(
-          apiContext,
-          query.fullyQualifiedName,
-          'query_search_index',
-          {
-            queryFilter: domainQueryFilter(
-              domain.responseData.fullyQualifiedName ?? ''
-            ),
-          }
+        // Wait for both inherited domains to land on the query document.
+        for (const domain of [firstDomain, secondDomain]) {
+          await waitForSearchIndexed(
+            apiContext,
+            query.fullyQualifiedName,
+            'query_search_index',
+            {
+              queryFilter: domainQueryFilter(
+                domain.responseData.fullyQualifiedName ?? ''
+              ),
+            }
+          );
+        }
+
+        // The same query must remain discoverable under both inherited domains,
+        // including when the selected domain came from its other associated table.
+        await firstTable.visitEntityPage(page);
+        await expectQueryVisibleForDomain(page, firstDomain, queryText);
+        await expectQueryVisibleForDomain(page, secondDomain, queryText);
+      } finally {
+        if (queryId) {
+          await apiContext.delete(
+            `/api/v1/queries/${queryId}?recursive=true&hardDelete=true`
+          );
+        }
+        await firstTable.delete(apiContext);
+        await secondTable.delete(apiContext);
+        await firstDomain.delete(apiContext);
+        await secondDomain.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Subdomain assets should be visible when parent domain is selected',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainExploreScope.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
+      const parentDomainTable = new TableClass();
+      const subDomainTable = new TableClass();
+
+      let subDomain: SubDomain | undefined;
+
+      try {
+        await domain.create(apiContext);
+        subDomain = new SubDomain(domain);
+        await subDomain.create(apiContext);
+
+        await parentDomainTable.create(apiContext);
+        await subDomainTable.create(apiContext);
+
+        await assignDomainToEntity(apiContext, parentDomainTable, domain);
+        await assignDomainToEntity(apiContext, subDomainTable, subDomain);
+
+        await redirectToExplorePage(page);
+        await waitForAllLoadersToDisappear(page);
+
+        await selectDomainFromNavbar(page, domain.responseData);
+
+        await searchAndExpectEntityVisible(page, parentDomainTable);
+        await searchAndExpectEntityVisible(page, subDomainTable, 15000);
+      } finally {
+        await parentDomainTable.delete(apiContext);
+        await subDomainTable.delete(apiContext);
+        if (subDomain) {
+          await subDomain.delete(apiContext);
+        }
+        await domain.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Domain filter should persist across page navigation',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainExploreScope.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
+      const domainTable = new TableClass();
+      const nonDomainTable = new TableClass();
+
+      try {
+        await domain.create(apiContext);
+        await domainTable.create(apiContext);
+        await nonDomainTable.create(apiContext);
+
+        await assignDomainToEntity(apiContext, domainTable, domain);
+
+        await redirectToExplorePage(page);
+        await waitForAllLoadersToDisappear(page);
+
+        await selectDomainFromNavbar(page, domain.responseData);
+
+        await sidebarClick(page, SidebarItem.GLOSSARY);
+        await waitForAllLoadersToDisappear(page);
+
+        await sidebarClick(page, SidebarItem.EXPLORE);
+        await waitForAllLoadersToDisappear(page);
+
+        await searchAndExpectEntityVisible(page, domainTable);
+        await searchAndExpectEntityNotVisible(page, nonDomainTable);
+
+        await expect(page.getByTestId('domain-dropdown')).toContainText(
+          domain.responseData.displayName
         );
+      } finally {
+        await domainTable.delete(apiContext);
+        await nonDomainTable.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
       }
+    }
+  );
 
-      // The same query must remain discoverable under both inherited domains,
-      // including when the selected domain came from its other associated table.
-      await firstTable.visitEntityPage(page);
-      await expectQueryVisibleForDomain(page, firstDomain, queryText);
-      await expectQueryVisibleForDomain(page, secondDomain, queryText);
-    } finally {
-      if (queryId) {
-        await apiContext.delete(
-          `/api/v1/queries/${queryId}?recursive=true&hardDelete=true`
-        );
+  test(
+    'Domain filter should work with different asset types',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainExploreScope.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
+      const domainTable = new TableClass();
+      const domainTopic = new TopicClass();
+      const nonDomainTable = new TableClass();
+
+      try {
+        await domain.create(apiContext);
+        await domainTable.create(apiContext);
+        await domainTopic.create(apiContext);
+        await nonDomainTable.create(apiContext);
+
+        await assignDomainToEntity(apiContext, domainTable, domain);
+        await assignDomainToEntity(apiContext, domainTopic, domain);
+
+        await redirectToExplorePage(page);
+        await waitForAllLoadersToDisappear(page);
+
+        await selectDomainFromNavbar(page, domain.responseData);
+
+        await searchAndExpectEntityVisible(page, domainTable);
+        await searchAndExpectEntityVisible(page, domainTopic);
+        await searchAndExpectEntityNotVisible(page, nonDomainTable);
+      } finally {
+        await domainTable.delete(apiContext);
+        await domainTopic.delete(apiContext);
+        await nonDomainTable.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
       }
-      await firstTable.delete(apiContext);
-      await secondTable.delete(apiContext);
-      await firstDomain.delete(apiContext);
-      await secondDomain.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
 
-  test('Subdomain assets should be visible when parent domain is selected', async ({
-    page,
-  }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
-    const parentDomainTable = new TableClass();
-    const subDomainTable = new TableClass();
+  test(
+    'Domain page assets tab should show only domain assets',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainAssetsScope.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
+      const domainTable = new TableClass();
 
-    let subDomain: SubDomain | undefined;
+      try {
+        await domain.create(apiContext);
+        await domainTable.create(apiContext);
 
-    try {
-      await domain.create(apiContext);
-      subDomain = new SubDomain(domain);
-      await subDomain.create(apiContext);
+        await assignDomainToEntity(apiContext, domainTable, domain);
 
-      await parentDomainTable.create(apiContext);
-      await subDomainTable.create(apiContext);
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await redirectToHomePage(page);
 
-      await assignDomainToEntity(apiContext, parentDomainTable, domain);
-      await assignDomainToEntity(apiContext, subDomainTable, subDomain);
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await selectDomain(page, domain.data);
 
-      await redirectToExplorePage(page);
-      await waitForAllLoadersToDisappear(page);
+        await page.getByTestId('assets').click();
+        await waitForAllLoadersToDisappear(page);
 
-      await selectDomainFromNavbar(page, domain.responseData);
+        await expect(
+          page.locator(
+            `[data-testid="table-data-card_${domainTable.entityResponseData.fullyQualifiedName}"]`
+          )
+        ).toBeVisible();
 
-      await searchAndExpectEntityVisible(page, parentDomainTable);
-      await searchAndExpectEntityVisible(page, subDomainTable, 15000);
-    } finally {
-      await parentDomainTable.delete(apiContext);
-      await subDomainTable.delete(apiContext);
-      if (subDomain) {
-        await subDomain.delete(apiContext);
+        await checkAssetsCount(page, 1);
+      } finally {
+        await domainTable.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
       }
-      await domain.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
 
-  test('Domain filter should persist across page navigation', async ({
-    page,
-  }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
-    const domainTable = new TableClass();
-    const nonDomainTable = new TableClass();
+  test(
+    '3-level domain hierarchy: SubSubDomain assets visible when SubDomain selected',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainExploreScope.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
+      const domainTable = new TableClass();
+      const subDomainTable = new TableClass();
+      const subSubDomainTable = new TableClass();
 
-    try {
-      await domain.create(apiContext);
-      await domainTable.create(apiContext);
-      await nonDomainTable.create(apiContext);
+      let subDomain: SubDomain | undefined;
+      let subSubDomain: SubDomain | undefined;
 
-      await assignDomainToEntity(apiContext, domainTable, domain);
+      try {
+        await domain.create(apiContext);
+        subDomain = new SubDomain(domain);
+        await subDomain.create(apiContext);
+        subSubDomain = new SubDomain(subDomain);
+        await subSubDomain.create(apiContext);
 
-      await redirectToExplorePage(page);
-      await waitForAllLoadersToDisappear(page);
+        await domainTable.create(apiContext);
+        await subDomainTable.create(apiContext);
+        await subSubDomainTable.create(apiContext);
 
-      await selectDomainFromNavbar(page, domain.responseData);
+        await assignDomainToEntity(apiContext, domainTable, domain);
+        await assignDomainToEntity(apiContext, subDomainTable, subDomain);
+        await assignDomainToEntity(apiContext, subSubDomainTable, subSubDomain);
 
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await waitForAllLoadersToDisappear(page);
+        await redirectToExplorePage(page);
+        await waitForAllLoadersToDisappear(page);
 
-      await sidebarClick(page, SidebarItem.EXPLORE);
-      await waitForAllLoadersToDisappear(page);
+        // Domain search returns sub-domains; no tree expansion needed.
+        await selectDomainFromNavbar(page, subDomain.responseData);
 
-      await searchAndExpectEntityVisible(page, domainTable);
-      await searchAndExpectEntityNotVisible(page, nonDomainTable);
-
-      await expect(page.getByTestId('domain-dropdown')).toContainText(
-        domain.responseData.displayName
-      );
-    } finally {
-      await domainTable.delete(apiContext);
-      await nonDomainTable.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Domain filter should work with different asset types', async ({
-    page,
-  }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
-    const domainTable = new TableClass();
-    const domainTopic = new TopicClass();
-    const nonDomainTable = new TableClass();
-
-    try {
-      await domain.create(apiContext);
-      await domainTable.create(apiContext);
-      await domainTopic.create(apiContext);
-      await nonDomainTable.create(apiContext);
-
-      await assignDomainToEntity(apiContext, domainTable, domain);
-      await assignDomainToEntity(apiContext, domainTopic, domain);
-
-      await redirectToExplorePage(page);
-      await waitForAllLoadersToDisappear(page);
-
-      await selectDomainFromNavbar(page, domain.responseData);
-
-      await searchAndExpectEntityVisible(page, domainTable);
-      await searchAndExpectEntityVisible(page, domainTopic);
-      await searchAndExpectEntityNotVisible(page, nonDomainTable);
-    } finally {
-      await domainTable.delete(apiContext);
-      await domainTopic.delete(apiContext);
-      await nonDomainTable.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Domain page assets tab should show only domain assets', async ({
-    page,
-  }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
-    const domainTable = new TableClass();
-
-    try {
-      await domain.create(apiContext);
-      await domainTable.create(apiContext);
-
-      await assignDomainToEntity(apiContext, domainTable, domain);
-
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await redirectToHomePage(page);
-
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectDomain(page, domain.data);
-
-      await page.getByTestId('assets').click();
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(
-        page.locator(
-          `[data-testid="table-data-card_${domainTable.entityResponseData.fullyQualifiedName}"]`
-        )
-      ).toBeVisible();
-
-      await checkAssetsCount(page, 1);
-    } finally {
-      await domainTable.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('3-level domain hierarchy: SubSubDomain assets visible when SubDomain selected', async ({
-    page,
-  }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
-    const domainTable = new TableClass();
-    const subDomainTable = new TableClass();
-    const subSubDomainTable = new TableClass();
-
-    let subDomain: SubDomain | undefined;
-    let subSubDomain: SubDomain | undefined;
-
-    try {
-      await domain.create(apiContext);
-      subDomain = new SubDomain(domain);
-      await subDomain.create(apiContext);
-      subSubDomain = new SubDomain(subDomain);
-      await subSubDomain.create(apiContext);
-
-      await domainTable.create(apiContext);
-      await subDomainTable.create(apiContext);
-      await subSubDomainTable.create(apiContext);
-
-      await assignDomainToEntity(apiContext, domainTable, domain);
-      await assignDomainToEntity(apiContext, subDomainTable, subDomain);
-      await assignDomainToEntity(apiContext, subSubDomainTable, subSubDomain);
-
-      await redirectToExplorePage(page);
-      await waitForAllLoadersToDisappear(page);
-
-      // Domain search returns sub-domains; no tree expansion needed.
-      await selectDomainFromNavbar(page, subDomain.responseData);
-
-      await searchAndExpectEntityVisible(page, subDomainTable);
-      await searchAndExpectEntityVisible(page, subSubDomainTable);
-      await searchAndExpectEntityNotVisible(page, domainTable);
-    } finally {
-      await domainTable.delete(apiContext);
-      await subDomainTable.delete(apiContext);
-      await subSubDomainTable.delete(apiContext);
-      if (subSubDomain) {
-        await subSubDomain.delete(apiContext);
+        await searchAndExpectEntityVisible(page, subDomainTable);
+        await searchAndExpectEntityVisible(page, subSubDomainTable);
+        await searchAndExpectEntityNotVisible(page, domainTable);
+      } finally {
+        await domainTable.delete(apiContext);
+        await subDomainTable.delete(apiContext);
+        await subSubDomainTable.delete(apiContext);
+        if (subSubDomain) {
+          await subSubDomain.delete(apiContext);
+        }
+        if (subDomain) {
+          await subDomain.delete(apiContext);
+        }
+        await domain.delete(apiContext);
+        await afterAction();
       }
-      if (subDomain) {
-        await subDomain.delete(apiContext);
-      }
-      await domain.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
 
   test('Search suggestions should be filtered by selected domain', async ({
     page,
@@ -493,315 +522,331 @@ test.describe('Domain Filter - User Behavior Tests', () => {
     }
   });
 
-  test('Domain filter should use exact match and prefix with dot to prevent false positives', async ({
-    page,
-  }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
+  test(
+    'Domain filter should use exact match and prefix with dot to prevent false positives',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainExploreScope.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
 
-    const engineeringDomain = new Domain();
-    const engineering123Domain = new Domain();
+      const engineeringDomain = new Domain();
+      const engineering123Domain = new Domain();
 
-    const engineeringTable = new TableClass();
-    const engineering123Table = new TableClass();
-    const engineeringDataTable = new TableClass();
+      const engineeringTable = new TableClass();
+      const engineering123Table = new TableClass();
+      const engineeringDataTable = new TableClass();
 
-    let engineeringDataSubDomain: SubDomain | undefined;
+      let engineeringDataSubDomain: SubDomain | undefined;
 
-    try {
-      await engineeringDomain.create(apiContext);
-      await engineering123Domain.create(apiContext);
+      try {
+        await engineeringDomain.create(apiContext);
+        await engineering123Domain.create(apiContext);
 
-      engineeringDataSubDomain = new SubDomain(engineeringDomain);
-      await engineeringDataSubDomain.create(apiContext);
+        engineeringDataSubDomain = new SubDomain(engineeringDomain);
+        await engineeringDataSubDomain.create(apiContext);
 
-      await engineeringTable.create(apiContext);
-      await engineering123Table.create(apiContext);
-      await engineeringDataTable.create(apiContext);
+        await engineeringTable.create(apiContext);
+        await engineering123Table.create(apiContext);
+        await engineeringDataTable.create(apiContext);
 
-      await assignDomainToEntity(
-        apiContext,
-        engineeringTable,
-        engineeringDomain
-      );
-      await assignDomainToEntity(
-        apiContext,
-        engineering123Table,
-        engineering123Domain
-      );
-      await assignDomainToEntity(
-        apiContext,
-        engineeringDataTable,
-        engineeringDataSubDomain
-      );
+        await assignDomainToEntity(
+          apiContext,
+          engineeringTable,
+          engineeringDomain
+        );
+        await assignDomainToEntity(
+          apiContext,
+          engineering123Table,
+          engineering123Domain
+        );
+        await assignDomainToEntity(
+          apiContext,
+          engineeringDataTable,
+          engineeringDataSubDomain
+        );
 
-      await redirectToExplorePage(page);
-      await waitForAllLoadersToDisappear(page);
+        await redirectToExplorePage(page);
+        await waitForAllLoadersToDisappear(page);
 
-      await selectDomainFromNavbar(page, engineeringDomain.responseData);
+        await selectDomainFromNavbar(page, engineeringDomain.responseData);
 
-      await searchAndExpectEntityVisible(page, engineeringTable);
-      await searchAndExpectEntityVisible(page, engineeringDataTable);
-      await searchAndExpectEntityNotVisible(page, engineering123Table);
-    } finally {
-      await engineeringTable.delete(apiContext);
-      await engineering123Table.delete(apiContext);
-      await engineeringDataTable.delete(apiContext);
-      if (engineeringDataSubDomain) {
-        await engineeringDataSubDomain.delete(apiContext);
+        await searchAndExpectEntityVisible(page, engineeringTable);
+        await searchAndExpectEntityVisible(page, engineeringDataTable);
+        await searchAndExpectEntityNotVisible(page, engineering123Table);
+      } finally {
+        await engineeringTable.delete(apiContext);
+        await engineering123Table.delete(apiContext);
+        await engineeringDataTable.delete(apiContext);
+        if (engineeringDataSubDomain) {
+          await engineeringDataSubDomain.delete(apiContext);
+        }
+        await engineeringDomain.delete(apiContext);
+        await engineering123Domain.delete(apiContext);
+        await afterAction();
       }
-      await engineeringDomain.delete(apiContext);
-      await engineering123Domain.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
 
-  test('Quick filters should persist when domain filter is applied and cleared', async ({
-    page,
-  }) => {
-    // Measured 53-65s idle -- the longest test here, and it exceeded the
-    // describe's budget on a loaded runner.
-    test.slow();
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
-    const domainTable1 = new TableClass();
-    const domainTable2 = new TableClass();
-    const nonDomainTable = new TableClass();
+  test(
+    'Quick filters should persist when domain filter is applied and cleared',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainExploreScope.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      // Measured 53-65s idle -- the longest test here, and it exceeded the
+      // describe's budget on a loaded runner.
+      test.slow();
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
+      const domainTable1 = new TableClass();
+      const domainTable2 = new TableClass();
+      const nonDomainTable = new TableClass();
 
-    try {
-      await domain.create(apiContext);
-      await domainTable1.create(apiContext);
-      await domainTable2.create(apiContext);
-      await nonDomainTable.create(apiContext);
+      try {
+        await domain.create(apiContext);
+        await domainTable1.create(apiContext);
+        await domainTable2.create(apiContext);
+        await nonDomainTable.create(apiContext);
 
-      await assignDomainToEntity(apiContext, domainTable1, domain);
-      await assignDomainToEntity(apiContext, domainTable2, domain);
+        await assignDomainToEntity(apiContext, domainTable1, domain);
+        await assignDomainToEntity(apiContext, domainTable2, domain);
 
-      await domainTable1.visitEntityPage(page);
-      await assignTier(page, 'Tier1', domainTable1.endpoint);
+        await domainTable1.visitEntityPage(page);
+        await assignTier(page, 'Tier1', domainTable1.endpoint);
 
-      await domainTable2.visitEntityPage(page);
-      await assignTier(page, 'Tier1', domainTable2.endpoint);
+        await domainTable2.visitEntityPage(page);
+        await assignTier(page, 'Tier1', domainTable2.endpoint);
 
-      await nonDomainTable.visitEntityPage(page);
-      await assignTier(page, 'Tier1', nonDomainTable.endpoint);
+        await nonDomainTable.visitEntityPage(page);
+        await assignTier(page, 'Tier1', nonDomainTable.endpoint);
 
-      await redirectToExplorePage(page);
-      await waitForAllLoadersToDisappear(page);
+        await redirectToExplorePage(page);
+        await waitForAllLoadersToDisappear(page);
 
-      // Step 1: Apply Tier1 quick filter
-      await page.getByTestId('search-dropdown-Tier').click();
-      await waitForAllLoadersToDisappear(page);
-      const tier1Option = page.getByTestId('tier.tier1');
-      await tier1Option.waitFor({ state: 'visible' });
+        // Step 1: Apply Tier1 quick filter
+        await page.getByTestId('search-dropdown-Tier').click();
+        await waitForAllLoadersToDisappear(page);
+        const tier1Option = page.getByTestId('tier.tier1');
+        await tier1Option.waitFor({ state: 'visible' });
 
-      // Arm before selecting: immediate-apply fires the query on the click
-      const quickFilterApplyRes = page.waitForResponse(
-        '/api/v1/search/query?*index=dataAsset*'
-      );
-      await tier1Option.click();
-      await clickUpdateButtonIfVisible(page);
-      await quickFilterApplyRes;
-      await waitForAllLoadersToDisappear(page);
+        // Arm before selecting: immediate-apply fires the query on the click
+        const quickFilterApplyRes = page.waitForResponse(
+          '/api/v1/search/query?*index=dataAsset*'
+        );
+        await tier1Option.click();
+        await clickUpdateButtonIfVisible(page);
+        await quickFilterApplyRes;
+        await waitForAllLoadersToDisappear(page);
 
-      // Verify all 3 tables are visible with tier filter applied
-      await searchAndExpectEntityVisible(page, domainTable1);
-      await searchAndExpectEntityVisible(page, domainTable2);
-      await searchAndExpectEntityVisible(page, nonDomainTable);
+        // Verify all 3 tables are visible with tier filter applied
+        await searchAndExpectEntityVisible(page, domainTable1);
+        await searchAndExpectEntityVisible(page, domainTable2);
+        await searchAndExpectEntityVisible(page, nonDomainTable);
 
-      // Step 2: Apply domain filter from navbar
-      await selectDomainFromNavbar(page, domain.responseData);
+        // Step 2: Apply domain filter from navbar
+        await selectDomainFromNavbar(page, domain.responseData);
 
-      // Verify only 2 domain tables are visible (tier filter + domain filter)
-      await searchAndExpectEntityVisible(page, domainTable1);
-      await searchAndExpectEntityVisible(page, domainTable2);
-      await searchAndExpectEntityNotVisible(page, nonDomainTable);
+        // Verify only 2 domain tables are visible (tier filter + domain filter)
+        await searchAndExpectEntityVisible(page, domainTable1);
+        await searchAndExpectEntityVisible(page, domainTable2);
+        await searchAndExpectEntityNotVisible(page, nonDomainTable);
 
-      // Step 3: Clear domain filter by selecting "All Domains"
-      await waitForAllLoadersToDisappear(page);
-      await page.getByTestId('domain-dropdown').click();
-      const domainSearch = page.getByTestId('domain-dropdown-search');
-      await domainSearch.waitFor({ state: 'visible' });
-      // Step 2 left its search term in the box, which filters "All Domains" out of the tree.
-      await domainSearch.clear();
-      const allDomainsNode = page.getByTestId('tree-node-All Domains');
-      await expect(allDomainsNode).toBeVisible();
-      // The clear saves on the user and reloads; wait for both before asserting.
-      await switchNavbarDomain(page, () =>
-        allDomainsNode.click({ timeout: ACTION_TIMEOUT })
-      );
+        // Step 3: Clear domain filter by selecting "All Domains"
+        await waitForAllLoadersToDisappear(page);
+        await page.getByTestId('domain-dropdown').click();
+        const domainSearch = page.getByTestId('domain-dropdown-search');
+        await domainSearch.waitFor({ state: 'visible' });
+        // Step 2 left its search term in the box, which filters "All Domains" out of the tree.
+        await domainSearch.clear();
+        const allDomainsNode = page.getByTestId('tree-node-All Domains');
+        await expect(allDomainsNode).toBeVisible();
+        // The clear saves on the user and reloads; wait for both before asserting.
+        await switchNavbarDomain(page, () =>
+          allDomainsNode.click({ timeout: ACTION_TIMEOUT })
+        );
 
-      await verifyActiveDomainIsDefault(page);
+        await verifyActiveDomainIsDefault(page);
 
-      // Verify all 3 tables are visible again (tier filter persists)
-      await searchAndExpectEntityVisible(page, domainTable1);
-      await searchAndExpectEntityVisible(page, domainTable2);
-      await searchAndExpectEntityVisible(page, nonDomainTable);
-    } finally {
-      await domainTable1.delete(apiContext);
-      await domainTable2.delete(apiContext);
-      await nonDomainTable.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Domain assets tab should NOT show assets from other domains', async ({
-    page,
-  }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-
-    const domainA = new Domain();
-    const domainB = new Domain();
-
-    let subDomainA: SubDomain | undefined;
-
-    const tableInDomainA = new TableClass();
-    const tableInSubDomainA = new TableClass();
-    const tableInDomainB = new TableClass();
-
-    try {
-      await domainA.create(apiContext);
-      await domainB.create(apiContext);
-      subDomainA = new SubDomain(domainA);
-      await subDomainA.create(apiContext);
-
-      await tableInDomainA.create(apiContext);
-      await tableInSubDomainA.create(apiContext);
-      await tableInDomainB.create(apiContext);
-
-      await assignDomainToEntity(apiContext, tableInDomainA, domainA);
-      await assignDomainToEntity(apiContext, tableInSubDomainA, subDomainA);
-      await assignDomainToEntity(apiContext, tableInDomainB, domainB);
-
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectDomain(page, domainA.data);
-
-      await page.getByTestId('assets').click();
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(
-        page.locator(
-          `[data-testid="table-data-card_${tableInDomainA.entityResponseData.fullyQualifiedName}"]`
-        )
-      ).toBeVisible();
-
-      await expect(
-        page.locator(
-          `[data-testid="table-data-card_${tableInSubDomainA.entityResponseData.fullyQualifiedName}"]`
-        )
-      ).toBeVisible();
-
-      await expect(
-        page.locator(
-          `[data-testid="table-data-card_${tableInDomainB.entityResponseData.fullyQualifiedName}"]`
-        )
-      ).not.toBeVisible();
-
-      await checkAssetsCount(page, 2);
-    } finally {
-      await tableInDomainA.delete(apiContext);
-      await tableInSubDomainA.delete(apiContext);
-      await tableInDomainB.delete(apiContext);
-      if (subDomainA) {
-        await subDomainA.delete(apiContext);
+        // Verify all 3 tables are visible again (tier filter persists)
+        await searchAndExpectEntityVisible(page, domainTable1);
+        await searchAndExpectEntityVisible(page, domainTable2);
+        await searchAndExpectEntityVisible(page, nonDomainTable);
+      } finally {
+        await domainTable1.delete(apiContext);
+        await domainTable2.delete(apiContext);
+        await nonDomainTable.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
       }
-      await domainA.delete(apiContext);
-      await domainB.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
 
-  test('Domain Data Products tab should NOT show data products from other domains', async ({
-    page,
-  }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
+  test(
+    'Domain assets tab should NOT show assets from other domains',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainAssetsScope.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
 
-    // Create two separate domains
-    const domainA = new Domain();
-    const domainB = new Domain();
+      const domainA = new Domain();
+      const domainB = new Domain();
 
-    let subDomainA: SubDomain | undefined;
-    let dataProductInDomainA: DataProduct | undefined;
-    let dataProductInSubDomainA: DataProduct | undefined;
-    let dataProductInDomainB: DataProduct | undefined;
+      let subDomainA: SubDomain | undefined;
 
-    try {
-      // Setup: Create both domains and subdomain
-      await domainA.create(apiContext);
-      await domainB.create(apiContext);
-      subDomainA = new SubDomain(domainA);
-      await subDomainA.create(apiContext);
+      const tableInDomainA = new TableClass();
+      const tableInSubDomainA = new TableClass();
+      const tableInDomainB = new TableClass();
 
-      // Create data products for each domain
-      dataProductInDomainA = new DataProduct([domainA]);
-      await dataProductInDomainA.create(apiContext);
+      try {
+        await domainA.create(apiContext);
+        await domainB.create(apiContext);
+        subDomainA = new SubDomain(domainA);
+        await subDomainA.create(apiContext);
 
-      dataProductInSubDomainA = new DataProduct([], undefined, [subDomainA]);
-      await dataProductInSubDomainA.create(apiContext);
+        await tableInDomainA.create(apiContext);
+        await tableInSubDomainA.create(apiContext);
+        await tableInDomainB.create(apiContext);
 
-      dataProductInDomainB = new DataProduct([domainB]);
-      await dataProductInDomainB.create(apiContext);
+        await assignDomainToEntity(apiContext, tableInDomainA, domainA);
+        await assignDomainToEntity(apiContext, tableInSubDomainA, subDomainA);
+        await assignDomainToEntity(apiContext, tableInDomainB, domainB);
 
-      // Navigate to domainA's page
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectDomain(page, domainA.data);
+        await redirectToHomePage(page);
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await selectDomain(page, domainA.data);
 
-      // Go to Data Products tab
-      await page.getByTestId('data_products').click();
-      await waitForAllLoadersToDisappear(page);
+        await page.getByTestId('assets').click();
+        await waitForAllLoadersToDisappear(page);
 
-      // Verify the Data Products count is 2 (domainA + subDomainA)
-      await expect(
-        page.getByTestId('data_products').getByTestId('count')
-      ).toHaveText('2');
+        await expect(
+          page.locator(
+            `[data-testid="table-data-card_${tableInDomainA.entityResponseData.fullyQualifiedName}"]`
+          )
+        ).toBeVisible();
 
-      // Verify domainA's data product IS visible (use first link to avoid summary panel duplicate)
-      await expect(
-        page
-          .getByRole('link', {
-            name: dataProductInDomainA.data.displayName,
+        await expect(
+          page.locator(
+            `[data-testid="table-data-card_${tableInSubDomainA.entityResponseData.fullyQualifiedName}"]`
+          )
+        ).toBeVisible();
+
+        await expect(
+          page.locator(
+            `[data-testid="table-data-card_${tableInDomainB.entityResponseData.fullyQualifiedName}"]`
+          )
+        ).not.toBeVisible();
+
+        await checkAssetsCount(page, 2);
+      } finally {
+        await tableInDomainA.delete(apiContext);
+        await tableInSubDomainA.delete(apiContext);
+        await tableInDomainB.delete(apiContext);
+        if (subDomainA) {
+          await subDomainA.delete(apiContext);
+        }
+        await domainA.delete(apiContext);
+        await domainB.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'Domain Data Products tab should NOT show data products from other domains',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainAssetCounts.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+
+      // Create two separate domains
+      const domainA = new Domain();
+      const domainB = new Domain();
+
+      let subDomainA: SubDomain | undefined;
+      let dataProductInDomainA: DataProduct | undefined;
+      let dataProductInSubDomainA: DataProduct | undefined;
+      let dataProductInDomainB: DataProduct | undefined;
+
+      try {
+        // Setup: Create both domains and subdomain
+        await domainA.create(apiContext);
+        await domainB.create(apiContext);
+        subDomainA = new SubDomain(domainA);
+        await subDomainA.create(apiContext);
+
+        // Create data products for each domain
+        dataProductInDomainA = new DataProduct([domainA]);
+        await dataProductInDomainA.create(apiContext);
+
+        dataProductInSubDomainA = new DataProduct([], undefined, [subDomainA]);
+        await dataProductInSubDomainA.create(apiContext);
+
+        dataProductInDomainB = new DataProduct([domainB]);
+        await dataProductInDomainB.create(apiContext);
+
+        // Navigate to domainA's page
+        await redirectToHomePage(page);
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await selectDomain(page, domainA.data);
+
+        // Go to Data Products tab
+        await page.getByTestId('data_products').click();
+        await waitForAllLoadersToDisappear(page);
+
+        // Verify the Data Products count is 2 (domainA + subDomainA)
+        await expect(
+          page.getByTestId('data_products').getByTestId('count')
+        ).toHaveText('2');
+
+        // Verify domainA's data product IS visible (use first link to avoid summary panel duplicate)
+        await expect(
+          page
+            .getByRole('link', {
+              name: dataProductInDomainA.data.displayName,
+              exact: true,
+            })
+            .filter({ visible: true })
+        ).not.toHaveCount(0);
+
+        // Verify subDomainA's data product IS visible (subdomain data products should be included)
+        await expect(
+          page
+            .getByRole('link', {
+              name: dataProductInSubDomainA.data.displayName,
+              exact: true,
+            })
+            .filter({ visible: true })
+        ).not.toHaveCount(0);
+
+        // Verify domainB's data product is NOT visible
+        await expect(
+          page.getByRole('link', {
+            name: dataProductInDomainB.data.displayName,
             exact: true,
           })
-          .filter({ visible: true })
-      ).not.toHaveCount(0);
-
-      // Verify subDomainA's data product IS visible (subdomain data products should be included)
-      await expect(
-        page
-          .getByRole('link', {
-            name: dataProductInSubDomainA.data.displayName,
-            exact: true,
-          })
-          .filter({ visible: true })
-      ).not.toHaveCount(0);
-
-      // Verify domainB's data product is NOT visible
-      await expect(
-        page.getByRole('link', {
-          name: dataProductInDomainB.data.displayName,
-          exact: true,
-        })
-      ).not.toBeVisible();
-    } finally {
-      if (dataProductInDomainA) {
-        await dataProductInDomainA.delete(apiContext);
+        ).not.toBeVisible();
+      } finally {
+        if (dataProductInDomainA) {
+          await dataProductInDomainA.delete(apiContext);
+        }
+        if (dataProductInSubDomainA) {
+          await dataProductInSubDomainA.delete(apiContext);
+        }
+        if (dataProductInDomainB) {
+          await dataProductInDomainB.delete(apiContext);
+        }
+        if (subDomainA) {
+          await subDomainA.delete(apiContext);
+        }
+        await domainA.delete(apiContext);
+        await domainB.delete(apiContext);
+        await afterAction();
       }
-      if (dataProductInSubDomainA) {
-        await dataProductInSubDomainA.delete(apiContext);
-      }
-      if (dataProductInDomainB) {
-        await dataProductInDomainB.delete(apiContext);
-      }
-      if (subDomainA) {
-        await subDomainA.delete(apiContext);
-      }
-      await domainA.delete(apiContext);
-      await domainB.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
 });
 
 /**
@@ -1119,36 +1164,42 @@ test.describe('Domain Filter - Multi-nested domain hierarchy', () => {
   });
 
   for (const { scope, path, filter, visible } of HIERARCHY_SCENARIOS) {
-    test(`${scope} assets${
-      filter ? ` with ${filter.name} filter` : ''
-    } should scope correctly`, async ({ page }) => {
-      await rootDomain.visitEntityPage(page);
-      for (const subDomain of path) {
-        await navigateToSubDomain(page, subDomains[subDomain].data);
+    test(
+      `${scope} assets${
+        filter ? ` with ${filter.name} filter` : ''
+      } should scope correctly`,
+      migratedTo.browser(
+        'src/test/browser/domains/DomainAssetsScope.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await rootDomain.visitEntityPage(page);
+        for (const subDomain of path) {
+          await navigateToSubDomain(page, subDomains[subDomain].data);
+          await waitForAllLoadersToDisappear(page);
+        }
+        await page.getByTestId('assets').click();
         await waitForAllLoadersToDisappear(page);
-      }
-      await page.getByTestId('assets').click();
-      await waitForAllLoadersToDisappear(page);
 
-      await filter?.apply(page);
+        await filter?.apply(page);
 
-      const visibleAssetLinks = (key: HierarchyTable) =>
-        page
-          .locator(
-            `a[href*="${tables[key].entityResponseData.fullyQualifiedName}"]`
-          )
-          .filter({ visible: true });
+        const visibleAssetLinks = (key: HierarchyTable) =>
+          page
+            .locator(
+              `a[href*="${tables[key].entityResponseData.fullyQualifiedName}"]`
+            )
+            .filter({ visible: true });
 
-      // Visible assertions first: they wait for results to render, so the
-      // hidden assertions cannot pass early against an empty list.
-      for (const key of visible) {
-        await expect(visibleAssetLinks(key)).not.toHaveCount(0);
-      }
-      for (const key of HIERARCHY_TABLE_KEYS) {
-        if (!visible.includes(key)) {
-          await expect(visibleAssetLinks(key)).toHaveCount(0);
+        // Visible assertions first: they wait for results to render, so the
+        // hidden assertions cannot pass early against an empty list.
+        for (const key of visible) {
+          await expect(visibleAssetLinks(key)).not.toHaveCount(0);
+        }
+        for (const key of HIERARCHY_TABLE_KEYS) {
+          if (!visible.includes(key)) {
+            await expect(visibleAssetLinks(key)).toHaveCount(0);
+          }
         }
       }
-    });
+    );
   }
 });
