@@ -343,8 +343,18 @@ jobs:
       # reportOnFailure writes its coverage, and skipping it would leave the trend
       # on an older run's figure. Kept 30 days, since a week with no UI change
       # starts no full run.
-      - uses: actions/upload-artifact@v7
+      # A shard that timed out or was cancelled writes no blob, and the merge
+      # still succeeds on the rest, so count them before trusting the total.
+      - name: Check every shard reported
+        id: shards
         if: always() && needs.select.outputs.mode == 'all' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          SHARD_COUNT: ${{ needs.select.outputs.shard-count }}
+        run: |
+          blobs=$(find "$UI_DIR/.vitest-reports" -type f 2>/dev/null | wc -l)
+          echo "complete=$([ "$blobs" -eq "$SHARD_COUNT" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.shards.outputs.complete == 'true'
         with:
           name: browser-coverage
           path: ${{ env.UI_DIR }}/src/test/browser/coverage/coverage-final.json
