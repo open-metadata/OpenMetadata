@@ -21,7 +21,15 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.schema.api.data.CreateDashboardDataModel;
+import org.openmetadata.schema.api.data.CreateDashboardDataModel.DashboardServiceType;
+import org.openmetadata.schema.api.services.CreateDashboardService;
+import org.openmetadata.schema.entity.data.DashboardDataModel;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.services.DashboardService;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.DataModelType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 
@@ -123,6 +131,82 @@ public class McpIntegrationIT extends McpTestBase {
     String responseText = responseJson.get("result").get("content").get(0).get("text").asText();
     assertThat(responseText).contains("extension");
     assertThat(responseText).contains(propertyValue);
+  }
+
+  @Test
+  void testGetEntityDetailsFitsLookMlBatchAndCapsLargeModelSql() throws Exception {
+    String serviceName = "mcp_lookml_" + UUID.randomUUID().toString().substring(0, 8);
+    DashboardService service =
+        post(
+            "services/dashboardServices",
+            new CreateDashboardService()
+                .withName(serviceName)
+                .withServiceType(DashboardServiceType.Looker),
+            DashboardService.class);
+    String sql = "view: orders {} ".repeat(1_250);
+    String largeSql = "view: orders {} ".repeat(9_375);
+    List<DashboardDataModel> models = new ArrayList<>();
+    for (int i = 0; i < 7; i++) {
+      models.add(
+          post(
+              "dashboard/datamodels",
+              new CreateDashboardDataModel()
+                  .withName("model_" + i)
+                  .withService(service.getFullyQualifiedName())
+                  .withDataModelType(DataModelType.LookMlView)
+                  .withColumns(
+                      List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)))
+                  .withSql(i == 6 ? largeSql : sql),
+              DashboardDataModel.class));
+    }
+    List<String> references =
+        models.stream()
+            .map(model -> Entity.DASHBOARD_DATA_MODEL + ":" + model.getFullyQualifiedName())
+            .toList();
+
+    Map<String, Object> batch =
+        McpTestUtils.createToolCallRequest(
+            "get_entity_details", Map.of("entities", references.subList(0, 6)));
+    JsonNode partial = readSuccessfulEntityDetails(batch);
+    assertThat(partial.path("truncated").asBoolean()).isTrue();
+    assertThat(partial.path("requested").asInt()).isEqualTo(6);
+    assertThat(partial.path("returned").asInt()).isEqualTo(6);
+    assertThat(partial.path("omitted").asInt()).isEqualTo(2);
+    JsonNode slots = partial.path("entities");
+    assertThat(slots.size()).isEqualTo(6);
+    for (int i = 0; i < 4; i++) {
+      JsonNode model = slots.get(i);
+      assertThat(model.path("fullyQualifiedName").asText())
+          .isEqualTo(models.get(i).getFullyQualifiedName());
+      assertThat(model.path("sql").asText()).isEqualTo(sql);
+      assertThat(model.has("sqlTruncated")).isFalse();
+    }
+    for (int i = 4; i < 6; i++) {
+      assertThat(slots.get(i))
+          .isEqualTo(
+              OBJECT_MAPPER.valueToTree(
+                  Map.of("index", i, "requested", references.get(i), "omitted", true)));
+    }
+
+    String largeFqn = models.getLast().getFullyQualifiedName();
+    JsonNode large =
+        readSuccessfulEntityDetails(
+            McpTestUtils.createGetEntityToolCall(Entity.DASHBOARD_DATA_MODEL, largeFqn));
+    assertThat(large.path("fullyQualifiedName").asText()).isEqualTo(largeFqn);
+    assertThat(large.path("sql").asText()).isEqualTo(largeSql.substring(0, 60_000) + "...");
+    assertThat(large.path("sqlTruncated").asBoolean()).isTrue();
+  }
+
+  private JsonNode readSuccessfulEntityDetails(Map<String, Object> request) throws Exception {
+    JsonNode response = executeMcpRequest(request);
+    assertThat(response.has("error")).isFalse();
+    JsonNode result = response.path("result");
+    assertThat(result.path("isError").isBoolean()).isTrue();
+    assertThat(result.path("isError").asBoolean()).isFalse();
+    JsonNode structured = result.path("structuredContent");
+    assertThat(structured.isObject()).isTrue();
+    assertThat(OBJECT_MAPPER.readTree(result.at("/content/0/text").asText())).isEqualTo(structured);
+    return structured;
   }
 
   @Test
