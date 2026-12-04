@@ -299,8 +299,8 @@ describe('ActivityThread', () => {
       expect(onChanged).toHaveBeenCalled();
     });
 
-    it('closes the confirmation and toasts once when the delete fails', async () => {
-      mockDeleteReply.mockRejectedValue(new Error('403'));
+    it('keeps the confirmation open to retry when the delete fails', async () => {
+      mockDeleteReply.mockRejectedValueOnce(new Error('403'));
       renderThread();
 
       fireEvent.click(screen.getByTestId('delete-message'));
@@ -309,6 +309,13 @@ describe('ActivityThread', () => {
       });
 
       expect(mockShowErrorToast).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('confirm-delete-message')).toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('confirm-delete-message'));
+      });
+
+      expect(mockDeleteReply).toHaveBeenCalledTimes(2);
       expect(
         screen.queryByTestId('confirm-delete-message')
       ).not.toBeInTheDocument();
