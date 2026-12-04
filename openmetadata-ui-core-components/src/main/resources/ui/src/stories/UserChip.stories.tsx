@@ -11,10 +11,11 @@
  *  limitations under the License.
  */
 import type { Meta, StoryObj } from '@storybook/react';
+import { UserAvatar } from '../components/application/user/user-avatar';
 import { UserChip } from '../components/application/user/user-chip';
 
 const meta = {
-  title: 'Application/UserChip',
+  title: 'Application/User',
   component: UserChip,
   parameters: {
     layout: 'centered',
@@ -22,6 +23,13 @@ const meta = {
   tags: ['autodocs'],
   args: {
     name: 'Shrabanti Paul',
+  },
+  argTypes: {
+    variant: {
+      control: 'inline-radio',
+      options: ['person', 'agent', 'deactivated'],
+    },
+    size: { control: 'inline-radio', options: ['sm', 'md', 'lg'] },
   },
 } satisfies Meta<typeof UserChip>;
 
@@ -34,6 +42,10 @@ export const Agent: Story = {
   args: { name: 'Glossary Agent', variant: 'agent' },
 };
 
+export const Deactivated: Story = {
+  args: { name: 'Former Member', variant: 'deactivated' },
+};
+
 export const OneWordName: Story = {
   args: { name: 'admin' },
 };
@@ -42,9 +54,42 @@ export const LongName: Story = {
   args: { name: 'Sample Name That Runs Very Long' },
 };
 
+export const ChipSizes: Story = {
+  render: () => (
+    <div className="tw:flex tw:flex-col tw:items-start tw:gap-3">
+      {(['sm', 'md', 'lg'] as const).map((size) => (
+        <div className="tw:flex tw:items-center tw:gap-2" key={size}>
+          <UserChip name="Karthick Sharan" size={size} />
+          <UserChip name="Glossary Agent" size={size} variant="agent" />
+          <UserChip name="Former Member" size={size} variant="deactivated" />
+        </div>
+      ))}
+    </div>
+  ),
+};
+
+export const AvatarSizes: Story = {
+  render: () => (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      {(['person', 'agent', 'deactivated'] as const).map((variant) => (
+        <div className="tw:flex tw:items-center tw:gap-4" key={variant}>
+          {([20, 24, 32] as const).map((size) => (
+            <UserAvatar
+              key={size}
+              name={variant === 'agent' ? 'Glossary Agent' : 'Shrabanti Paul'}
+              size={size}
+              variant={variant}
+            />
+          ))}
+        </div>
+      ))}
+    </div>
+  ),
+};
+
 export const Colours: Story = {
   render: () => (
-    <div className="tw:flex tw:flex-wrap tw:gap-2">
+    <div className="tw:flex tw:max-w-120 tw:flex-wrap tw:gap-2">
       {[
         'Karan Hotchandani',
         'Keya',
@@ -57,7 +102,6 @@ export const Colours: Story = {
       ].map((name) => (
         <UserChip key={name} name={name} />
       ))}
-      <UserChip name="Glossary Agent" variant="agent" />
     </div>
   ),
 };

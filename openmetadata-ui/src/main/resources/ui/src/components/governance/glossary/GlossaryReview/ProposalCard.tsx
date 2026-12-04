@@ -59,6 +59,11 @@ const ProposedBy = ({ proposal }: { proposal: GlossaryProposal }) => {
             ? proposal.derivation?.evidence?.agent || t('label.ai-agent')
             : getProposalAuthor(proposal) ?? ''
         }
+        userName={
+          isAi
+            ? undefined
+            : proposal.approvalTask?.createdBy?.name ?? proposal.term.updatedBy
+        }
         variant={isAi ? 'agent' : 'person'}
       />
       <span className="tw:text-xs tw:whitespace-nowrap tw:text-tertiary">

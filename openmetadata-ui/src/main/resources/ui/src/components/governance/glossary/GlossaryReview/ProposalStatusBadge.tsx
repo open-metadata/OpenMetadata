@@ -56,8 +56,10 @@ const ProposalStatusBadge = ({
             <BadgeWithDot color="warning" key="status" size="sm" type="color">
               {null}
             </BadgeWithDot>,
+            // The whole cell already opens the workflow history on hover.
             <UserChip
               data-testid={isAi ? 'proposer-agent' : 'proposer-person'}
+              interactive={false}
               key="proposer"
               name={
                 isAi

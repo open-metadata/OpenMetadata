@@ -10,80 +10,98 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { AiAgent } from '@/icons/AiAgent';
 import { cx } from '@/utils/cx';
+import { getOwnerRenderer } from '../owner/owner-renderer';
+import type { UserAvatarSize, UserVariant } from './user-avatar';
+import { UserAvatar } from './user-avatar';
 
-export type UserChipVariant = 'person' | 'agent';
+export type UserChipSize = 'sm' | 'md' | 'lg';
 
 export interface UserChipProps {
   /** Display name shown in the chip; also the source of a person's initials. */
   name: string;
-  /** A person shows initials; an agent shows the agent icon. @default 'person' */
-  variant?: UserChipVariant;
+  /** @default 'person' */
+  variant?: UserVariant;
+  /** `sm` is the 26px chip with a 20px avatar. @default 'sm' */
+  size?: UserChipSize;
   /** Stable key (e.g. the user's id) that picks the colour; falls back to `name`. */
   colorKey?: string;
+  /**
+   * The person's login name. With it, hovering the chip opens the app's user card
+   * (registered through `setOwnerRenderer`).
+   */
+  userName?: string;
+  /**
+   * Set false where the chip sits inside another hover or press target, so it
+   * opens nothing of its own. @default true
+   */
+  interactive?: boolean;
   className?: string;
   'data-testid'?: string;
 }
 
-// Eight colours shared by people and agents, each a 100 background with 700 text.
-const USER_COLORS = [
-  'tw:bg-utility-orange-100 tw:text-utility-orange-700',
-  'tw:bg-utility-pink-100 tw:text-utility-pink-700',
-  'tw:bg-utility-indigo-100 tw:text-utility-indigo-700',
-  'tw:bg-utility-blue-100 tw:text-utility-blue-700',
-  'tw:bg-utility-blue-light-100 tw:text-utility-blue-light-700',
-  'tw:bg-utility-teal-100 tw:text-utility-teal-700',
-  'tw:bg-utility-success-100 tw:text-utility-success-700',
-  'tw:bg-utility-moss-100 tw:text-utility-moss-700',
-];
-
-/** At most two capitals: the first letters of the first and last word ("Pere Miquel Brull" → "PB"). */
-export const getUserInitials = (name: string): string => {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  const first = words[0]?.charAt(0) ?? '';
-  const last = words.length > 1 ? words[words.length - 1].charAt(0) : '';
-
-  return (first + last).toUpperCase();
+const sizeStyles: Record<
+  UserChipSize,
+  { root: string; avatar: UserAvatarSize }
+> = {
+  sm: {
+    root: 'tw:max-w-50 tw:gap-1.5 tw:py-0.5 tw:pr-2.5 tw:pl-0.75 tw:text-[13px] tw:leading-5',
+    avatar: 20,
+  },
+  md: {
+    root: 'tw:max-w-60 tw:gap-2 tw:py-0.5 tw:pr-3 tw:pl-0.75 tw:text-sm',
+    avatar: 24,
+  },
+  lg: {
+    root: 'tw:max-w-72 tw:gap-2 tw:py-1 tw:pr-3.5 tw:pl-1 tw:text-md',
+    avatar: 32,
+  },
 };
 
-/** The colour classes for a key, so the same user keeps one colour everywhere. */
-export const getUserColorClasses = (key: string): string => {
-  let hash = 0;
-  for (let i = 0; i < key.length; i++) {
-    hash = (hash * 31 + key.charCodeAt(i)) | 0;
-  }
-
-  return USER_COLORS[Math.abs(hash) % USER_COLORS.length];
-};
-
-/** Who did something: a person's initials, or the agent icon, beside their name. */
+/** Who did something: a person, an agent or a deactivated account, as avatar and name in a pill. */
 export const UserChip = ({
   name,
   variant = 'person',
+  size = 'sm',
   colorKey,
+  userName,
+  interactive = true,
   className,
   'data-testid': dataTestId,
 }: UserChipProps) => {
-  const isAgent = variant === 'agent';
+  const isDeactivated = variant === 'deactivated';
+  const { root, avatar } = sizeStyles[size] ?? sizeStyles.sm;
 
-  return (
+  const chip = (
     <span
       className={cx(
-        'tw:inline-flex tw:max-w-50 tw:items-center tw:gap-1.5 tw:whitespace-nowrap tw:rounded-full tw:border tw:border-secondary tw:bg-surface tw:py-0.5 tw:pr-2.5 tw:pl-0.75 tw:text-[13px] tw:leading-5 tw:font-medium tw:text-primary tw:shadow-xs',
+        'tw:inline-flex tw:items-center tw:whitespace-nowrap tw:rounded-full tw:border tw:border-secondary tw:font-medium',
+        isDeactivated
+          ? 'tw:bg-secondary tw:text-tertiary'
+          : 'tw:bg-surface tw:text-primary tw:shadow-xs',
+        root,
         className
       )}
       data-testid={dataTestId}
       title={name}>
-      <span
-        aria-hidden="true"
-        className={cx(
-          'tw:flex tw:size-5 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:text-[9px] tw:leading-none tw:font-semibold',
-          getUserColorClasses(colorKey || name)
-        )}>
-        {isAgent ? <AiAgent size={14} /> : getUserInitials(name)}
-      </span>
+      <UserAvatar
+        colorKey={colorKey}
+        name={name}
+        showTitle={false}
+        size={avatar}
+        variant={variant}
+      />
       <span className="tw:min-w-0 tw:truncate">{name}</span>
     </span>
   );
+
+  // Only an active person has a user card to show; agents and deactivated accounts stay flat.
+  const render =
+    interactive && userName && variant === 'person'
+      ? getOwnerRenderer()
+      : undefined;
+
+  return render && userName
+    ? render({ id: userName, name: userName, type: 'user' }, chip)
+    : chip;
 };

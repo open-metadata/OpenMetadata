@@ -700,9 +700,11 @@
   --color-utility-pink-700: var(--color-utility-pink-700, theme(--color-pink-700));
 
   --color-utility-teal-100: var(--color-utility-teal-100, theme(--color-teal-100));
+  --color-utility-teal-200: var(--color-utility-teal-200, theme(--color-teal-200));
   --color-utility-teal-700: var(--color-utility-teal-700, theme(--color-teal-700));
 
   --color-utility-moss-100: var(--color-utility-moss-100, theme(--color-moss-100));
+  --color-utility-moss-200: var(--color-utility-moss-200, theme(--color-moss-200));
   --color-utility-moss-700: var(--color-utility-moss-700, theme(--color-moss-700));
 
   --color-utility-purple-50: var(--color-utility-purple-50, theme(--color-purple-50));
@@ -1171,9 +1173,11 @@
     --color-utility-pink-700: theme(--color-pink-300);
 
     --color-utility-teal-100: --alpha(theme(--color-teal-500) / 16%);
+    --color-utility-teal-200: --alpha(theme(--color-teal-500) / 35%);
     --color-utility-teal-700: theme(--color-teal-300);
 
     --color-utility-moss-100: --alpha(theme(--color-moss-500) / 16%);
+    --color-utility-moss-200: --alpha(theme(--color-moss-500) / 35%);
     --color-utility-moss-700: theme(--color-moss-300);
 
     --color-utility-purple-50: --alpha(theme(--color-purple-500) / 16%);
@@ -1746,8 +1750,10 @@
     --tw-color-utility-pink-600: var(--color-utility-pink-600);
     --tw-color-utility-pink-700: var(--color-utility-pink-700);
     --tw-color-utility-teal-100: var(--color-utility-teal-100);
+    --tw-color-utility-teal-200: var(--color-utility-teal-200);
     --tw-color-utility-teal-700: var(--color-utility-teal-700);
     --tw-color-utility-moss-100: var(--color-utility-moss-100);
+    --tw-color-utility-moss-200: var(--color-utility-moss-200);
     --tw-color-utility-moss-700: var(--color-utility-moss-700);
     --tw-color-utility-purple-50: var(--color-utility-purple-50);
     --tw-color-utility-purple-100: var(--color-utility-purple-100);
