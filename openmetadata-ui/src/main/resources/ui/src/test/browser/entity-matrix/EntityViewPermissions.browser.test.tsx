@@ -272,18 +272,34 @@ describe('Entity view permissions', suiteTimeout(90_000), () => {
         await expectTab('sample_data', denied, 'View Sample Data');
 
         await userEvent.click(page.getByTestId('profiler'));
-        for (const [tab, permission] of [
-          ['Table Profile', 'View Data Observability'],
-          ['Column Profile', 'ViewDataProfile'],
-          ['Data Quality', 'View Data Observability'],
+        // Each tab, the permission that closes it, and what it shows when open.
+        for (const [tab, permission, content] of [
+          [
+            'Table Profile',
+            'View Data Observability',
+            'table-profiler-chart-container',
+          ],
+          [
+            'Column Profile',
+            'ViewDataProfile',
+            'column-profile-table-container',
+          ],
+          [
+            'Data Quality',
+            'View Data Observability',
+            `action-dropdown-${TEST_CASE.name}`,
+          ],
         ]) {
           await userEvent.click(page.getByRole('tab', { name: tab }));
 
-          await (denied
-            ? expect
-                .element(placeholder())
-                .toHaveTextContent(deniedMessage(permission))
-            : expect.element(placeholder()).not.toBeInTheDocument());
+          if (denied) {
+            await expect
+              .element(placeholder())
+              .toHaveTextContent(deniedMessage(permission));
+          } else {
+            await expect.element(page.getByTestId(content)).toBeVisible();
+            await expect.element(placeholder()).not.toBeInTheDocument();
+          }
         }
 
         await expectHeaderUsage(denied);

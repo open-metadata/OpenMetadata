@@ -761,26 +761,28 @@ public class PermissionsResourceIT {
   void anExplicitFieldEditDenyBeatsAnEditAllAllow() throws Exception {
     final OpenMetadataClient adminClient = SdkClients.adminClient();
     final TestNamespace ns = new TestNamespace("PermissionsResourceIT");
-    final Principal principal =
-        createPrincipalWithRules(
-            adminClient,
-            ns,
-            "editAllAllowed",
-            List.of(
-                rule("editAll", Rule.Effect.ALLOW, MetadataOperation.EDIT_ALL),
-                rule("fieldEdits", Rule.Effect.DENY, HEADER_FIELD_EDITS)));
     final Table table = createTestTable(adminClient, ns, "edit_all_allowed_table");
-
     try {
-      final Map<MetadataOperation, Permission.Access> access =
-          accessByOperation(principal.client(), table);
-      HEADER_FIELD_EDITS.forEach(
-          operation ->
-              assertEquals(Permission.Access.DENY, access.get(operation), operation.value()));
-      assertEquals(Permission.Access.ALLOW, access.get(MetadataOperation.EDIT_DISPLAY_NAME));
+      final Principal principal =
+          createPrincipalWithRules(
+              adminClient,
+              ns,
+              "editAllAllowed",
+              List.of(
+                  rule("editAll", Rule.Effect.ALLOW, MetadataOperation.EDIT_ALL),
+                  rule("fieldEdits", Rule.Effect.DENY, HEADER_FIELD_EDITS)));
+      try {
+        final Map<MetadataOperation, Permission.Access> access =
+            accessByOperation(principal.client(), table);
+        HEADER_FIELD_EDITS.forEach(
+            operation ->
+                assertEquals(Permission.Access.DENY, access.get(operation), operation.value()));
+        assertEquals(Permission.Access.ALLOW, access.get(MetadataOperation.EDIT_DISPLAY_NAME));
+      } finally {
+        cleanupPrincipal(adminClient, principal);
+      }
     } finally {
       cleanupTable(adminClient, table);
-      cleanupPrincipal(adminClient, principal);
     }
   }
 
@@ -789,25 +791,27 @@ public class PermissionsResourceIT {
   void anEditAllDenyRefusesFieldEditsAllowedByName() throws Exception {
     final OpenMetadataClient adminClient = SdkClients.adminClient();
     final TestNamespace ns = new TestNamespace("PermissionsResourceIT");
-    final Principal principal =
-        createPrincipalWithRules(
-            adminClient,
-            ns,
-            "editAllDenied",
-            List.of(
-                rule("editAll", Rule.Effect.DENY, MetadataOperation.EDIT_ALL),
-                rule("fieldEdits", Rule.Effect.ALLOW, HEADER_FIELD_EDITS)));
     final Table table = createTestTable(adminClient, ns, "edit_all_denied_table");
-
     try {
-      final Map<MetadataOperation, Permission.Access> access =
-          accessByOperation(principal.client(), table);
-      HEADER_FIELD_EDITS.forEach(
-          operation ->
-              assertEquals(Permission.Access.DENY, access.get(operation), operation.value()));
+      final Principal principal =
+          createPrincipalWithRules(
+              adminClient,
+              ns,
+              "editAllDenied",
+              List.of(
+                  rule("editAll", Rule.Effect.DENY, MetadataOperation.EDIT_ALL),
+                  rule("fieldEdits", Rule.Effect.ALLOW, HEADER_FIELD_EDITS)));
+      try {
+        final Map<MetadataOperation, Permission.Access> access =
+            accessByOperation(principal.client(), table);
+        HEADER_FIELD_EDITS.forEach(
+            operation ->
+                assertEquals(Permission.Access.DENY, access.get(operation), operation.value()));
+      } finally {
+        cleanupPrincipal(adminClient, principal);
+      }
     } finally {
       cleanupTable(adminClient, table);
-      cleanupPrincipal(adminClient, principal);
     }
   }
 

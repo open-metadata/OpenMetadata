@@ -18,6 +18,7 @@ import {
   userWithTagPermission,
 } from '../../constant/conditionalPermissions';
 import { migratedTo } from '../../constant/migration';
+import { ServiceTypes } from '../../constant/settings';
 import { test as base } from '../../support/fixtures/base';
 import { performAdminLogin } from '../../utils/admin';
 import {
@@ -29,6 +30,22 @@ import {
 
 const BROWSER_TEST =
   'src/test/browser/entity-matrix/ConditionalView.browser.test.tsx';
+
+/**
+ * PolicyEnforcementIT covers the database service, database and schema chain
+ * only. Owner inheritance differs by repository, so the other pages' children
+ * listings under a conditional rule stay checked here.
+ */
+const IT_COVERED_ASSETS: string[] = [
+  ServiceTypes.DATABASE_SERVICES,
+  'database',
+  'databaseSchema',
+];
+
+const migratedWith = (asset: string, testRef: string) =>
+  IT_COVERED_ASSETS.includes(asset)
+    ? migratedTo.split(BROWSER_TEST, testRef)
+    : {};
 
 const test = base.extend<{
   user1Page: Page;
@@ -78,8 +95,8 @@ for (const serviceData of assetsData) {
 
   test(
     `User with owner permission can only view owned ${startCase(asset)}`,
-    migratedTo.split(
-      BROWSER_TEST,
+    migratedWith(
+      asset,
       'PolicyEnforcementIT#aViewAllForOwnersOpensOnlyTheOwnedServiceAndItsChildren'
     ),
     async ({ user1Page: page }) => {
@@ -105,8 +122,8 @@ for (const serviceData of assetsData) {
     `User with matchAnyTag permission can only view ${startCase(
       asset
     )} with the tag`,
-    migratedTo.split(
-      BROWSER_TEST,
+    migratedWith(
+      asset,
       'PolicyEnforcementIT#aViewAllForATagOpensOnlyTheTaggedServiceAndItsChildren'
     ),
     async ({ user2Page: page }) => {
