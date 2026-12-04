@@ -140,7 +140,7 @@ const entitySupportsSchema = (entityType: string): boolean => {
 /**
  * The editor half of `Create Data Contract and validate for <type>`, per entity
  * type (keyed by `getType()`). Table keeps running here for its data quality
- * run; API Collection, Database and Database Schema have no browser test yet.
+ * run, so it is left out; its lifecycle file still covers the persona test.
  */
 const DATA_CONTRACT_LIFECYCLE_BROWSER_TESTS: Record<string, string> =
   Object.fromEntries(
@@ -159,6 +159,9 @@ const DATA_CONTRACT_LIFECYCLE_BROWSER_TESTS: Record<string, string> =
       ['File', 'File'],
       ['Spreadsheet', 'Spreadsheet'],
       ['Worksheet', 'Worksheet'],
+      ['Api Collection', 'ApiCollection'],
+      ['Database', 'Database'],
+      ['Database Schema', 'DatabaseSchema'],
     ].map(([type, file]) => [
       type,
       `src/test/browser/data-contracts/DataContractLifecycle.${file}.browser.test.tsx`,
@@ -2515,6 +2518,10 @@ dataContractEntities.forEach((EntityClass) => {
 
     testPersona(
       'Contract Status badge should be visible on condition if Contract Tab is present/hidden by Persona',
+      migratedTo.browser(
+        DATA_CONTRACT_LIFECYCLE_BROWSER_TESTS[entityType] ??
+          'src/test/browser/data-contracts/DataContractLifecycle.Table.browser.test.tsx'
+      ),
       async ({ page }) => {
         testPersona.slow(true);
         const { apiContext } = await getApiContext(page);
