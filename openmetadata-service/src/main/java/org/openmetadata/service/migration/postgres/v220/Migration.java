@@ -53,5 +53,10 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         RbacPreferencesMigration.STEP_NAME,
         () -> RbacPreferencesMigration.migrate(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        PersonalDateRecognizerMigration.EMPTY_ENTITIES_STEP_NAME,
+        () -> PersonalDateRecognizerMigration.migrateEmptyEntities(handle, POSTGRES));
   }
 }
