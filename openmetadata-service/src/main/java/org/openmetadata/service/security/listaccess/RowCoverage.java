@@ -10,9 +10,11 @@ import static org.openmetadata.service.security.listaccess.RowPredicate.unknown;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.listaccess.RowPredicate.And;
 import org.openmetadata.service.security.listaccess.RowPredicate.Approx;
+import org.openmetadata.service.security.listaccess.RowPredicate.AuditReportVisibleTo;
 import org.openmetadata.service.security.listaccess.RowPredicate.CertifiedAny;
 import org.openmetadata.service.security.listaccess.RowPredicate.Cond;
 import org.openmetadata.service.security.listaccess.RowPredicate.Const;
+import org.openmetadata.service.security.listaccess.RowPredicate.ContextMemoryVisibleTo;
 import org.openmetadata.service.security.listaccess.RowPredicate.ExactDomains;
 import org.openmetadata.service.security.listaccess.RowPredicate.InDomains;
 import org.openmetadata.service.security.listaccess.RowPredicate.InResources;
@@ -73,6 +75,8 @@ final class RowCoverage {
       case InResources ignored -> unknown(UNTRANSLATED_CONDITION);
       case IsAdminUser ignored -> Entity.USER.equals(storage.entityType()) ? leaf : FALSE;
       case IsBotUser ignored -> Entity.USER.equals(storage.entityType()) ? leaf : FALSE;
+      case AuditReportVisibleTo ignored -> unknown(UNTRANSLATED_CONDITION);
+      case ContextMemoryVisibleTo ignored -> unknown(UNTRANSLATED_CONDITION);
     };
   }
 
