@@ -10,8 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Tooltip } from '@openmetadata/ui-core-components';
 import { Dataflow01, Plus } from '@untitledui/icons';
-import { Button, Skeleton, Tooltip, Typography } from 'antd';
+import { Button, Skeleton, Typography } from 'antd';
 import classNames from 'classnames';
 import { Fragment, memo, useCallback, useMemo, useState } from 'react';
 import { Handle, HandleProps, HandleType, Position } from 'reactflow';
@@ -171,6 +172,8 @@ export const getCollapseHandle = (
 
 // The parent path gives way first, so a deep path never hides the column name;
 // the name keeps at most 3/4 so some of the path always shows.
+// The tooltip trigger is a button; continuePropagation lets the press reach the
+// row so it still selects the column, as core Typography does for its ellipsis.
 const ColumnNameLabel = ({
   name,
   parentPath,
@@ -179,15 +182,16 @@ const ColumnNameLabel = ({
   parentPath?: string;
 }) =>
   parentPath ? (
-    <Tooltip title={`${parentPath}.${name}`}>
-      <span className="custom-node-column-label tw:flex tw:min-w-0 tw:max-w-full">
-        <Typography.Text className="tw:min-w-0 tw:truncate" type="secondary">
-          {`${parentPath}.`}
-        </Typography.Text>
-        <Typography.Text className="tw:max-w-3/4 tw:shrink-0 tw:truncate">
-          {name}
-        </Typography.Text>
-      </span>
+    <Tooltip
+      title={`${parentPath}.${name}`}
+      triggerClassName="custom-node-column-label tw:flex tw:min-w-0 tw:max-w-full"
+      onTriggerPress={(e) => e.continuePropagation()}>
+      <Typography.Text className="tw:min-w-0 tw:truncate" type="secondary">
+        {`${parentPath}.`}
+      </Typography.Text>
+      <Typography.Text className="tw:max-w-3/4 tw:shrink-0 tw:truncate">
+        {name}
+      </Typography.Text>
     </Tooltip>
   ) : (
     <Typography.Text
