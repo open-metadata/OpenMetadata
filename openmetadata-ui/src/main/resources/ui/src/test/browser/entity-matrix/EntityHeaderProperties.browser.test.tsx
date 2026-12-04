@@ -20,6 +20,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { Table } from '../../../generated/entity/data/table';
+import { Operation } from '../../../generated/entity/policies/policy';
 import { ADMIN, DATA_CONSUMER } from '../fixtures/personas';
 import { scaled, suiteTimeout } from '../timeouts';
 import { entityConfig, EntityPage, mountEntityPage } from './entityMatrix';
@@ -157,6 +158,33 @@ describe('Entity header properties', suiteTimeout(60_000), () => {
       expect(new Set(rows.map((row) => row.label.top)).size).toBe(1);
       expect(new Set(rows.map((row) => row.value.top)).size).toBe(1);
       expect(new Set(rows.map((row) => row.value.height)).size).toBe(1);
+    });
+  });
+
+  describe('EditAll allowed, tier, owner and certification edits denied', () => {
+    beforeEach(async () => {
+      await mountEntityPage(entityConfig('Table'), {
+        user: DATA_CONSUMER.user,
+        allowed: [Operation.ViewAll, Operation.EditAll],
+        denied: [
+          Operation.EditTier,
+          Operation.EditOwners,
+          Operation.EditCertification,
+        ],
+      });
+    }, scaled(90_000));
+
+    test('offers no tier, owner or certification edit', async () => {
+      await expect.element(page.getByTestId('edit-description')).toBeVisible();
+      await expect
+        .element(page.getByTestId('edit-tier'))
+        .not.toBeInTheDocument();
+      await expect
+        .element(page.getByTestId('edit-owner'))
+        .not.toBeInTheDocument();
+      await expect
+        .element(page.getByTestId('edit-certification'))
+        .not.toBeInTheDocument();
     });
   });
 

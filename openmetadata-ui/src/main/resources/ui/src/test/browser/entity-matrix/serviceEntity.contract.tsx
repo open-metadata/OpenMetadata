@@ -48,6 +48,7 @@ import {
 } from '../fixtures/services';
 import { worker } from '../msw';
 import { scaled, suiteTimeout } from '../timeouts';
+import { describeDeniedEveryOperation } from './entityDataConsumer.contract';
 import {
   addReplaceRemoveTeamOwner,
   addReplaceRemoveUserOwners,
@@ -329,4 +330,8 @@ export const describeServiceEntityFlows = (label: ServiceLabel) => {
       }
     );
   });
+
+  if (label === 'Database') {
+    describeDeniedEveryOperation(label, config, 'database');
+  }
 };

@@ -31,12 +31,15 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
@@ -70,6 +73,11 @@ import org.openmetadata.service.security.policyevaluator.PermissionDebugInfo;
 public class PermissionsResourceIT {
 
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+  private static final List<MetadataOperation> HEADER_FIELD_EDITS =
+      List.of(
+          MetadataOperation.EDIT_TIER,
+          MetadataOperation.EDIT_OWNERS,
+          MetadataOperation.EDIT_CERTIFICATION);
 
   @Test
   void testServiceResourcesExposeTrigger() throws Exception {
@@ -746,6 +754,111 @@ public class PermissionsResourceIT {
     ResourcePermissionListWrapper wrapper =
         OBJECT_MAPPER.readValue(response, ResourcePermissionListWrapper.class);
     return wrapper.getData();
+  }
+
+  /** The header's tier, owner and certification edits stay closed when only EditAll is allowed. */
+  @Test
+  void anExplicitFieldEditDenyBeatsAnEditAllAllow() throws Exception {
+    final OpenMetadataClient adminClient = SdkClients.adminClient();
+    final TestNamespace ns = new TestNamespace("PermissionsResourceIT");
+    final Principal principal =
+        createPrincipalWithRules(
+            adminClient,
+            ns,
+            "editAllAllowed",
+            List.of(
+                rule("editAll", Rule.Effect.ALLOW, MetadataOperation.EDIT_ALL),
+                rule("fieldEdits", Rule.Effect.DENY, HEADER_FIELD_EDITS)));
+    final Table table = createTestTable(adminClient, ns, "edit_all_allowed_table");
+
+    final Map<MetadataOperation, Permission.Access> access =
+        accessByOperation(principal.client(), table);
+    HEADER_FIELD_EDITS.forEach(
+        operation ->
+            assertEquals(Permission.Access.DENY, access.get(operation), operation.value()));
+    assertEquals(Permission.Access.ALLOW, access.get(MetadataOperation.EDIT_DISPLAY_NAME));
+
+    cleanupTable(adminClient, table);
+    cleanupPrincipal(adminClient, principal);
+  }
+
+  /** Allowing the header's field edits by name does not survive an EditAll deny. */
+  @Test
+  void anEditAllDenyRefusesFieldEditsAllowedByName() throws Exception {
+    final OpenMetadataClient adminClient = SdkClients.adminClient();
+    final TestNamespace ns = new TestNamespace("PermissionsResourceIT");
+    final Principal principal =
+        createPrincipalWithRules(
+            adminClient,
+            ns,
+            "editAllDenied",
+            List.of(
+                rule("editAll", Rule.Effect.DENY, MetadataOperation.EDIT_ALL),
+                rule("fieldEdits", Rule.Effect.ALLOW, HEADER_FIELD_EDITS)));
+    final Table table = createTestTable(adminClient, ns, "edit_all_denied_table");
+
+    final Map<MetadataOperation, Permission.Access> access =
+        accessByOperation(principal.client(), table);
+    HEADER_FIELD_EDITS.forEach(
+        operation ->
+            assertEquals(Permission.Access.DENY, access.get(operation), operation.value()));
+
+    cleanupTable(adminClient, table);
+    cleanupPrincipal(adminClient, principal);
+  }
+
+  private record Principal(OpenMetadataClient client, User user, Role role, Policy policy) {}
+
+  private static Rule rule(String name, Rule.Effect effect, MetadataOperation operation) {
+    return rule(name, effect, List.of(operation));
+  }
+
+  private static Rule rule(String name, Rule.Effect effect, List<MetadataOperation> operations) {
+    return new Rule()
+        .withName(name)
+        .withResources(List.of(Entity.ALL_RESOURCES))
+        .withOperations(operations)
+        .withEffect(effect);
+  }
+
+  private static Principal createPrincipalWithRules(
+      OpenMetadataClient adminClient, TestNamespace ns, String label, List<Rule> rules) {
+    final String name = ns.prefix(label);
+    final Policy policy =
+        adminClient
+            .policies()
+            .create(new CreatePolicy().withName(name + "_policy").withRules(rules));
+    final Role role =
+        adminClient
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(name + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    final String userName = ns.shortPrefix() + label.toLowerCase();
+    final String email = userName + "@test.openmetadata.org";
+    final User user =
+        adminClient
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(userName)
+                    .withEmail(email)
+                    .withRoles(List.of(role.getId())));
+    return new Principal(
+        SdkClients.createClient(email, email, new String[] {}), user, role, policy);
+  }
+
+  private static void cleanupPrincipal(OpenMetadataClient adminClient, Principal principal) {
+    adminClient.users().delete(principal.user().getId().toString());
+    adminClient.roles().delete(principal.role().getId().toString());
+    adminClient.policies().delete(principal.policy().getId().toString());
+  }
+
+  private Map<MetadataOperation, Permission.Access> accessByOperation(
+      OpenMetadataClient client, Table table) throws Exception {
+    return getPermissionForEntity(client, "table", table.getId()).getPermissions().stream()
+        .collect(Collectors.toMap(Permission::getOperation, Permission::getAccess));
   }
 
   private Table createTestTable(OpenMetadataClient client, TestNamespace ns, String tableName)

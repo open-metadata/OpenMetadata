@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DatabaseTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -19,14 +21,17 @@ import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
@@ -40,6 +45,8 @@ import org.openmetadata.service.Entity;
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 public class PolicyEnforcementIT {
+
+  private static final String PERSONAL_TAG = "PersonalData.Personal";
 
   @Test
   void aDisabledPolicyGrantsNothing(TestNamespace ns) {
@@ -136,6 +143,103 @@ public class PolicyEnforcementIT {
     assertThrows(
         ForbiddenException.class,
         () -> clientFor(namesake).glossaries().patch(glossary.getId(), renameTo("By namesake")));
+  }
+
+  /**
+   * OrganizationPolicy lets every user view everything, so "ViewAll only for owners" is modelled
+   * the way it takes effect on a seeded server: a ViewAll deny for everything the user does not
+   * own. The owner set on the service reaches the database below it.
+   */
+  @Test
+  void aViewAllForOwnersOpensOnlyTheOwnedServiceAndItsChildren(TestNamespace ns) {
+    User user = createUser(ns, "viewowned", viewOnlyWhereRole(ns, "viewOwned", "isOwner()"), null);
+    ServiceWithDatabase owned = createServiceWithDatabase(ns);
+    ServiceWithDatabase other = createServiceWithDatabase(ns);
+    SdkClients.adminClient()
+        .databaseServices()
+        .patch(
+            owned.service().getId(),
+            addPatch("/owners", List.of(Map.of("id", user.getId(), "type", Entity.USER))));
+
+    assertViewOnlyThe(clientFor(user), owned, other);
+  }
+
+  /** Same as the owner case, with the condition on a tag set on the service. */
+  @Test
+  void aViewAllForATagOpensOnlyTheTaggedServiceAndItsChildren(TestNamespace ns) {
+    User user =
+        createUser(
+            ns,
+            "viewtagged",
+            viewOnlyWhereRole(ns, "viewTagged", "matchAnyTag('" + PERSONAL_TAG + "')"),
+            null);
+    ServiceWithDatabase tagged = createServiceWithDatabase(ns);
+    ServiceWithDatabase other = createServiceWithDatabase(ns);
+    SdkClients.adminClient()
+        .databaseServices()
+        .patch(
+            tagged.service().getId(),
+            addPatch(
+                "/tags",
+                List.of(
+                    new TagLabel()
+                        .withTagFQN(PERSONAL_TAG)
+                        .withSource(TagLabel.TagSource.CLASSIFICATION)
+                        .withLabelType(TagLabel.LabelType.MANUAL)
+                        .withState(TagLabel.State.CONFIRMED))));
+
+    assertViewOnlyThe(clientFor(user), tagged, other);
+  }
+
+  private record ServiceWithDatabase(DatabaseService service, Database database) {}
+
+  private static ServiceWithDatabase createServiceWithDatabase(TestNamespace ns) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    return new ServiceWithDatabase(
+        service, DatabaseTestFactory.create(ns, service.getFullyQualifiedName()));
+  }
+
+  private static void assertViewOnlyThe(
+      OpenMetadataClient asUser, ServiceWithDatabase visible, ServiceWithDatabase hidden) {
+    assertDoesNotThrow(() -> asUser.databaseServices().get(visible.service().getId()));
+    assertDoesNotThrow(() -> asUser.databases().get(visible.database().getId()));
+    assertThrows(
+        ForbiddenException.class, () -> asUser.databaseServices().get(hidden.service().getId()));
+    assertThrows(ForbiddenException.class, () -> asUser.databases().get(hidden.database().getId()));
+  }
+
+  private static Role viewOnlyWhereRole(TestNamespace ns, String name, String condition) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Rule denyElsewhere =
+        new Rule()
+            .withName(name + "Rule")
+            .withResources(List.of(Entity.ALL_RESOURCES))
+            .withOperations(List.of(MetadataOperation.VIEW_ALL))
+            .withEffect(Rule.Effect.DENY)
+            .withCondition("!" + condition);
+    Policy policy =
+        ns.trackRoot(
+            Entity.POLICY,
+            admin
+                .policies()
+                .create(
+                    new CreatePolicy()
+                        .withName(ns.prefix(name + "Policy"))
+                        .withDescription("Hides what the condition does not match")
+                        .withRules(List.of(denyElsewhere))));
+    return ns.trackRoot(
+        Entity.ROLE,
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(ns.prefix(name + "Role"))
+                    .withDescription("Role carrying " + name + "Policy")
+                    .withPolicies(List.of(policy.getFullyQualifiedName()))));
+  }
+
+  private static JsonNode addPatch(String path, Object value) {
+    return JsonUtils.valueToTree(List.of(Map.of("op", "add", "path", path, "value", value)));
   }
 
   private static Rule allowRule(String name, MetadataOperation operation) {

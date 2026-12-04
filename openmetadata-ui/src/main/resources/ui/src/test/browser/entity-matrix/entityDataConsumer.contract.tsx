@@ -26,8 +26,9 @@
  * `entityMatrix.ts`.
  */
 import { beforeEach, describe, expect, test } from 'vitest';
-import { page } from 'vitest/browser';
-import { DATA_CONSUMER } from '../fixtures/personas';
+import { page, userEvent } from 'vitest/browser';
+import { customProperty, serveEntityType } from '../fixtures/customProperties';
+import { DATA_CONSUMER, DENIED_EVERY_OPERATION } from '../fixtures/personas';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
   addUpdateRemoveChildDescription,
@@ -42,6 +43,8 @@ import {
   followThenUnfollow,
   mountEntityPage,
   openChildrenTab,
+  openPicker,
+  PageConfig,
   setReplaceClearTier,
   setUserOwners,
   tagFqns,
@@ -49,6 +52,96 @@ import {
   upVoteThenDownVote,
   USERS,
 } from './entityMatrix';
+
+/**
+ * The deny half of playwright/e2e/Features/Permissions/EntityPermissions.spec.ts:
+ * a user whose role denies every entity operation finds every edit control on
+ * the page closed. One custom property is served so its card is there to
+ * offer no edit.
+ */
+export const describeDeniedEveryOperation = (
+  label: string,
+  config: PageConfig,
+  entityType: string
+) => {
+  const property = customProperty('string', 'cp-denied');
+
+  describe(`A ${label} denied every operation`, suiteTimeout(60_000), () => {
+    beforeEach(async () => {
+      serveEntityType(entityType, [property]);
+      await mountEntityPage(config, DENIED_EVERY_OPERATION);
+    }, scaled(90_000));
+
+    test('no edit control on the header, tags, glossary terms or custom properties', async () => {
+      for (const panel of [
+        'KnowledgePanel.Tags',
+        'KnowledgePanel.GlossaryTerms',
+      ]) {
+        await expect.element(page.getByTestId(panel)).toBeVisible();
+        await expect
+          .element(page.getByTestId(panel).getByTestId('add-tag'))
+          .not.toBeInTheDocument();
+      }
+      for (const control of [
+        'edit-description',
+        'edit-tier',
+        'edit-owner',
+        'edit-certification',
+      ]) {
+        await expect.element(page.getByTestId(control)).not.toBeInTheDocument();
+      }
+
+      // The manage menu renders only when some action in it is allowed (a
+      // table's export); where it does, it must not offer rename or delete.
+      if (page.getByTestId('manage-button').query()) {
+        await openPicker(
+          page.getByTestId('manage-button'),
+          page.getByRole('menu')
+        );
+
+        for (const action of ['rename-button', 'delete-button']) {
+          await expect
+            .element(page.getByRole('menu').getByTestId(action))
+            .not.toBeInTheDocument();
+        }
+        await userEvent.keyboard('{Escape}');
+
+        await expect.element(page.getByRole('menu')).not.toBeInTheDocument();
+      }
+
+      await userEvent.click(page.getByTestId('custom_properties'));
+      const card = page.getByTestId(`custom-property-${property.name}-card`);
+
+      await expect.element(card).toBeVisible();
+      await expect
+        .element(card.getByTestId('edit-icon'))
+        .not.toBeInTheDocument();
+      await expect
+        .element(card.getByTestId('add-value-button'))
+        .not.toBeInTheDocument();
+    });
+  });
+};
+
+/** The entity type a label's custom properties and permissions belong to. */
+const ENTITY_TYPES: Record<EntityLabel, string> = {
+  ApiEndpoint: 'apiEndpoint',
+  Chart: 'chart',
+  Container: 'container',
+  Dashboard: 'dashboard',
+  DashboardDataModel: 'dashboardDataModel',
+  Directory: 'directory',
+  File: 'file',
+  Metric: 'metric',
+  MlModel: 'mlmodel',
+  Pipeline: 'pipeline',
+  SearchIndex: 'searchIndex',
+  Spreadsheet: 'spreadsheet',
+  StoredProcedure: 'storedProcedure',
+  Table: 'table',
+  Topic: 'topic',
+  Worksheet: 'worksheet',
+};
 
 export const describeDataConsumerFlows = (label: EntityLabel) => {
   const config = entityConfig(label);
@@ -140,4 +233,6 @@ export const describeDataConsumerFlows = (label: EntityLabel) => {
         addUpdateRemoveChildDescription(row, child()));
     });
   });
+
+  describeDeniedEveryOperation(label, config, ENTITY_TYPES[label]);
 };
