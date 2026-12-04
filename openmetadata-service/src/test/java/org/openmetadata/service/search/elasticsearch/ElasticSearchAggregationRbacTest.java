@@ -41,10 +41,15 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.search.ReadOperation;
+import org.openmetadata.service.search.ReadPolicy;
+import org.openmetadata.service.search.ReadPolicyFactory;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.search.security.RBACConditionEvaluator.CompiledPredicate;
 import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.RowPredicate;
 import org.openmetadata.service.security.policyevaluator.CompiledRule;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
@@ -124,7 +129,7 @@ class ElasticSearchAggregationRbacTest {
   void nonAdminSubjectWithAccessControlOnAppliesRbacFilter() throws Exception {
     ElasticSearchAggregationManager manager =
         new ElasticSearchAggregationManager(client, evaluator);
-    aggregate(manager, domainScopedSubject(false));
+    aggregate(manager, evaluator, domainScopedSubject(false));
     JsonNode json = json(sent.getFirst());
     assertTrue(
         json.toString().contains("domains.id"),
@@ -138,7 +143,7 @@ class ElasticSearchAggregationRbacTest {
   void adminSubjectIsNotRbacFiltered() throws Exception {
     ElasticSearchAggregationManager manager =
         new ElasticSearchAggregationManager(client, evaluator);
-    aggregate(manager, domainScopedSubject(true));
+    aggregate(manager, evaluator, domainScopedSubject(true));
     JsonNode json = json(sent.getFirst());
     assertFalse(
         json.toString().contains("domains.id"),
@@ -149,7 +154,9 @@ class ElasticSearchAggregationRbacTest {
   void systemScopeIsNotRbacFiltered() throws Exception {
     ElasticSearchAggregationManager manager =
         new ElasticSearchAggregationManager(client, evaluator);
-    manager.aggregate(baseRequest(), AccessScope.system("test-aggregation")).close();
+    manager
+        .executeAggregate(new ReadOperation.Aggregate(baseRequest()), ReadPolicy.UNRESTRICTED)
+        .close();
     JsonNode json = json(sent.getFirst());
     assertFalse(
         json.toString().contains("domains.id"),
@@ -163,7 +170,7 @@ class ElasticSearchAggregationRbacTest {
         .thenReturn(aclOffSettings);
     ElasticSearchAggregationManager manager =
         new ElasticSearchAggregationManager(client, evaluator);
-    aggregate(manager, domainScopedSubject(false));
+    aggregate(manager, evaluator, domainScopedSubject(false));
     JsonNode json = json(sent.getFirst());
     assertFalse(
         json.toString().contains("domains.id"),
@@ -173,22 +180,15 @@ class ElasticSearchAggregationRbacTest {
   @Test
   void nonAdminSubjectWhosePoliciesYieldNoQueryMatchesNothing() throws Exception {
     RBACConditionEvaluator noQueryEvaluator = mock(RBACConditionEvaluator.class);
-    when(noQueryEvaluator.evaluateConditions(any(SubjectContext.class))).thenReturn(null);
+    when(noQueryEvaluator.compileCachedPredicate(any(SubjectContext.class)))
+        .thenReturn(new CompiledPredicate(RowPredicate.FALSE, true));
     ElasticSearchAggregationManager manager =
         new ElasticSearchAggregationManager(client, noQueryEvaluator);
-    aggregate(manager, domainScopedSubject(false));
+    aggregate(manager, noQueryEvaluator, domainScopedSubject(false));
     JsonNode json = json(sent.getFirst());
     assertTrue(
-        json.toString().contains("match_none"),
+        json.toString().contains("must_not"),
         "a non-admin whose policies produce no query must fail closed: " + json);
-  }
-
-  @Test
-  void missingScopeIsRejectedBeforeExecuting() {
-    var manager = new ElasticSearchAggregationManager(client, evaluator);
-    org.junit.jupiter.api.Assertions.assertThrows(
-        NullPointerException.class, () -> manager.aggregate(baseRequest(), null));
-    assertTrue(sent.isEmpty());
   }
 
   @ParameterizedTest
@@ -198,7 +198,8 @@ class ElasticSearchAggregationRbacTest {
         new ElasticSearchAggregationManager(client, evaluator);
     AggregationRequest request =
         baseRequest().withIndex(index).withQuery("vacation options").withFieldName("pageType");
-    try (Response response = manager.aggregate(request, AccessScope.system("test-aggregation"))) {
+    try (Response response =
+        manager.executeAggregate(new ReadOperation.Aggregate(request), ReadPolicy.UNRESTRICTED)) {
       assertEquals(200, response.getStatus());
     }
     JsonNode query = json(sent.getFirst()).path("query");
@@ -222,10 +223,16 @@ class ElasticSearchAggregationRbacTest {
         .withSize(10);
   }
 
-  private void aggregate(ElasticSearchAggregationManager manager, SubjectContext subjectContext)
+  private void aggregate(
+      ElasticSearchAggregationManager manager,
+      RBACConditionEvaluator evaluatorUnderTest,
+      SubjectContext subjectContext)
       throws Exception {
+    ReadPolicy policy =
+        ReadPolicyFactory.withDefaultVisibility(evaluatorUnderTest)
+            .forRead(AccessScope.forUser(subjectContext), TABLE_INDEX);
     try (Response response =
-        manager.aggregate(baseRequest(), AccessScope.forUser(subjectContext))) {
+        manager.executeAggregate(new ReadOperation.Aggregate(baseRequest()), policy)) {
       assertEquals(200, response.getStatus());
     }
   }

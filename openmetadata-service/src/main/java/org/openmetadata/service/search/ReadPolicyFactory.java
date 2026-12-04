@@ -53,6 +53,18 @@ public final class ReadPolicyFactory {
         Objects.requireNonNull(accessControlEnabled, "accessControlEnabled");
   }
 
+  /** A factory over the default {@link FieldVisibility} rules, for managers outside the gateway. */
+  public static ReadPolicyFactory withDefaultVisibility(
+      RBACConditionEvaluator rbacConditionEvaluator) {
+    return new ReadPolicyFactory(rbacConditionEvaluator, FieldVisibility.defaults());
+  }
+
+  /** Builds the policy {@code operation} reads under for {@code scope}. */
+  public ReadPolicy forRead(AccessScope scope, ReadOperation<?> operation) {
+    return forRead(
+        scope, operation.index(), operation.memoryStatuses(), operation.pinnedMemoryAnchors());
+  }
+
   /** Builds a {@link ReadPolicy} for {@code scope} reading {@code index}. */
   public ReadPolicy forRead(AccessScope scope, String index) {
     return forRead(scope, index, ContextMemorySearchVisibility.SEARCHABLE_STATUSES, List.of());

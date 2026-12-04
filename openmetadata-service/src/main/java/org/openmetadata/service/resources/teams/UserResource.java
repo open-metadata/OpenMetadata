@@ -616,49 +616,6 @@ public class UserResource extends EntityResource<User, UserRepository> {
 
   @GET
   @Valid
-  @Path("/email/{email}")
-  @Operation(
-      operationId = "getUserByEmail",
-      summary = "Get a user by email",
-      description =
-          "Get a user by `email`. Restricted to admins and bots since user emails are not indexed"
-              + " in search.",
-      responses = {
-        @ApiResponse(
-            responseCode = "200",
-            description = "The user",
-            content =
-                @Content(
-                    mediaType = "application/json",
-                    schema = @Schema(implementation = User.class))),
-        @ApiResponse(responseCode = "403", description = "Forbidden"),
-        @ApiResponse(responseCode = "404", description = "User for email {email} is not found")
-      })
-  public User getByEmail(
-      @Context UriInfo uriInfo,
-      @Context SecurityContext securityContext,
-      @Parameter(description = "Email of the user", schema = @Schema(type = "string"))
-          @PathParam("email")
-          String email,
-      @Parameter(
-              description = "Fields requested in the returned resource",
-              schema = @Schema(type = "string", example = FIELDS))
-          @QueryParam("fields")
-          String fieldsParam,
-      @Parameter(
-              description = "Include all, deleted, or non-deleted entities.",
-              schema = @Schema(implementation = Include.class))
-          @QueryParam("include")
-          @DefaultValue("non-deleted")
-          Include include) {
-    authorizer.authorizeAdminOrBot(securityContext);
-    User user = repository.getByEmail(uriInfo, email, getFields(fieldsParam), include);
-    decryptOrNullify(securityContext, user);
-    return user;
-  }
-
-  @GET
-  @Valid
   @Path("/loggedInUser")
   @Operation(
       operationId = "getCurrentLoggedInUser",

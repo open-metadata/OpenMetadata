@@ -5,8 +5,8 @@
   (query-string field names are read as the engine reads them); v4 2026-12-04 (matching on email
   moved to ADR:2026-12-04-every-caller-searches-user-email)
 - **Deciders:** Mohit Yadav
-- **Guard:** `SearchAccessRulesIT`, `McpSearchEmailIT`, `PrivateFieldReferencesTest`,
-  `PrivateSearchFieldsTest`, `ElasticSearchPrivateFieldsTest`, `OpenSearchPrivateFieldsTest`,
+- **Guard:** `SearchAccessRulesIT`, `McpSearchEmailIT`, `FieldVisibilityTest`,
+  `SearchGatewayTest`, `ValueReadsTest`,
   `ElasticSearchRBACConditionEvaluatorTest.aTagConditionMatchesADocumentsOwnLabelsOrItsPolicyTags`,
   `BuildSearchIndexDocTest.aRunDocumentCarriesItsPipelinesAccessFields`,
   `SearchRepositoryBehaviorTest` (`bulkIndexPipelineExecutionsBuildsExecutionDocuments`,

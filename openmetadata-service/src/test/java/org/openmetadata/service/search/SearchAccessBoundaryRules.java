@@ -78,23 +78,34 @@ public final class SearchAccessBoundaryRules {
           "aggregate",
           "genericAggregation",
           "getEntityTypeCounts",
-          "buildDIChart");
+          "buildDIChart",
+          "searchWithNLQ",
+          "searchWithDirectQuery",
+          "searchDataQualityLineage");
 
   private static final Set<String> SEARCH_OWNER_INTERNAL_NAMES =
       Set.of(
           Type.getInternalName(SearchClient.class),
           Type.getInternalName(SearchManagementClient.class),
-          Type.getInternalName(AggregationManagementClient.class),
           Type.getInternalName(DataInsightAggregatorClient.class),
           Type.getInternalName(SearchRepository.class),
-          Type.getInternalName(ScopedSearchClient.class),
+          Type.getInternalName(SearchGateway.class),
           Type.getInternalName(AccessScope.class));
+
+  private static final Set<String> ENGINE_CLASSES =
+      Set.of(
+          "org.openmetadata.service.search.elasticsearch.ElasticSearchEngine",
+          "org.openmetadata.service.search.opensearch.OpenSearchEngine");
+
+  private static final Set<String> CLIENT_CLASSES =
+      Set.of(
+          "org.openmetadata.service.search.elasticsearch.ElasticSearchClient",
+          "org.openmetadata.service.search.opensearch.OpenSearchClient");
 
   private static final String SUBJECT_CONTEXT_DESC = Type.getDescriptor(SubjectContext.class);
   private static final String ACCESS_SCOPE_DESC = Type.getDescriptor(AccessScope.class);
   private static final String ACCESS_SCOPE_INTERNAL = Type.getInternalName(AccessScope.class);
-  private static final String SCOPED_CLIENT_INTERNAL =
-      Type.getInternalName(ScopedSearchClient.class);
+  private static final String GATEWAY_INTERNAL = Type.getInternalName(SearchGateway.class);
 
   public record BytecodeViolations(
       Map<String, List<String>> nullScopeCallsByClass,
@@ -168,6 +179,46 @@ public final class SearchAccessBoundaryRules {
       }
     }
     return counts;
+  }
+
+  /**
+   * Finds calls to {@link SearchEngine#execute} from classes other than {@link SearchGateway}, the
+   * only place that builds the policy the engine enforces.
+   */
+  public static List<String> findEngineExecutionsOutsideGateway(JavaClasses classes) {
+    List<String> violations = new ArrayList<>();
+    for (JavaClass javaClass : classes) {
+      if (!javaClass.isEquivalentTo(SearchGateway.class)) {
+        for (JavaMethodCall call : javaClass.getMethodCallsFromSelf()) {
+          if ("execute".equals(call.getName())
+              && call.getTargetOwner().isEquivalentTo(SearchEngine.class)) {
+            violations.add(javaClass.getName() + "." + call.getOrigin().getName());
+          }
+        }
+      }
+    }
+    violations.sort(String::compareTo);
+    return violations;
+  }
+
+  /**
+   * Finds constructions of the Elasticsearch or OpenSearch {@code SearchEngine} outside the client
+   * that owns it, so no caller can hold an engine and skip the gateway.
+   */
+  public static List<String> findEngineConstructionsOutsideClients(JavaClasses classes) {
+    List<String> violations = new ArrayList<>();
+    for (JavaClass javaClass : classes) {
+      for (var call : javaClass.getConstructorCallsFromSelf()) {
+        String target = call.getTargetOwner().getName();
+        boolean engine = ENGINE_CLASSES.contains(target);
+        boolean owner = CLIENT_CLASSES.contains(topLevelClassName(javaClass));
+        if (engine && !owner) {
+          violations.add(javaClass.getName() + " -> " + target);
+        }
+      }
+    }
+    violations.sort(String::compareTo);
+    return violations;
   }
 
   /**
@@ -265,7 +316,6 @@ public final class SearchAccessBoundaryRules {
   private static boolean isSearchClientInterface(JavaClass javaClass) {
     return javaClass.isEquivalentTo(SearchClient.class)
         || javaClass.isEquivalentTo(SearchManagementClient.class)
-        || javaClass.isEquivalentTo(AggregationManagementClient.class)
         || javaClass.isEquivalentTo(DataInsightAggregatorClient.class);
   }
 
@@ -297,7 +347,6 @@ public final class SearchAccessBoundaryRules {
       boolean searchReadOwner =
           owner.isAssignableTo(SearchClient.class)
               || owner.isAssignableTo(SearchManagementClient.class)
-              || owner.isAssignableTo(AggregationManagementClient.class)
               || owner.isAssignableTo(DataInsightAggregatorClient.class)
               || owner.isAssignableTo(SearchRepository.class);
       if (searchReadOwner) {
@@ -375,12 +424,7 @@ public final class SearchAccessBoundaryRules {
   }
 
   private static boolean guardedCall(Path classesDir, MethodInsnNode call) {
-    return (READ_METHODS.contains(call.name)
-            || call.name.equals("forScope")
-            || call.name.equals("forUser")
-            || call.name.equals("aggregateScoped")
-            || call.name.equals("getEntityTypeCountsScoped")
-            || call.name.equals("buildDIChartScoped"))
+    return (READ_METHODS.contains(call.name) || call.name.equals("forUser"))
         && Arrays.stream(Type.getArgumentTypes(call.desc))
             .anyMatch(SearchAccessBoundaryRules::isScopeParameter)
         && isSearchOwner(classesDir, call.owner);
@@ -409,7 +453,7 @@ public final class SearchAccessBoundaryRules {
                 .noneMatch(SearchAccessBoundaryRules::isScopeParameter);
     return system
         || ((ESCAPE_METHODS.contains(name) || unscopedRead)
-            && !SCOPED_CLIENT_INTERNAL.equals(owner)
+            && !GATEWAY_INTERNAL.equals(owner)
             && isSearchOwner(classesDir, owner));
   }
 

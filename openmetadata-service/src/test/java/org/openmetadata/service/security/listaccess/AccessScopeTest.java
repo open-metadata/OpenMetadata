@@ -14,6 +14,7 @@ package org.openmetadata.service.security.listaccess;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -22,8 +23,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mockStatic;
 
-import io.micrometer.core.instrument.Metrics;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -33,17 +32,18 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.search.security.PrivateSearchFields;
+import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.security.CatalogPrincipal;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class AccessScopeTest {
 
   @Test
-  void userScopeRequiresNonNullSubjectAndDetectsAdmin() {
+  void userScopeRequiresNonNullSubject() {
     assertThrows(NullPointerException.class, () -> AccessScope.forUser(null));
     assertThrows(NullPointerException.class, () -> AccessScope.forSecurityContext(null));
 
@@ -51,17 +51,15 @@ class AccessScopeTest {
         new SubjectContext(
             new User().withId(UUID.randomUUID()).withName("alice").withIsAdmin(false), null);
     AccessScope userScope = AccessScope.forUser(regular);
-    assertFalse(userScope.isSystem());
+    assertInstanceOf(AccessScope.User.class, userScope);
     assertEquals(regular, userScope.subjectOrNull());
-    assertTrue(userScope.requiresUserPolicyPushdown());
 
     SubjectContext admin =
         new SubjectContext(
             new User().withId(UUID.randomUUID()).withName("admin").withIsAdmin(true), null);
     AccessScope adminScope = AccessScope.forUser(admin);
-    assertFalse(adminScope.isSystem());
+    assertInstanceOf(AccessScope.User.class, adminScope);
     assertEquals(admin, adminScope.subjectOrNull());
-    assertFalse(adminScope.requiresUserPolicyPushdown());
   }
 
   @Test
@@ -114,14 +112,13 @@ class AccessScopeTest {
               mcpBot.getName());
 
       AccessScope scope = AccessScope.forSecurityContext(impersonatedContext);
-      assertFalse(scope.isSystem());
-      assertTrue(scope.requiresUserPolicyPushdown());
+      assertInstanceOf(AccessScope.User.class, scope);
       assertEquals(alice.getName(), scope.subjectOrNull().user().getName());
       assertFalse(scope.subjectOrNull().isBot(), "Impersonated human must not inherit bot flag");
       assertEquals(mcpBot.getName(), scope.subjectOrNull().impersonatedBy());
-      assertFalse(
-          PrivateSearchFields.matchesPrivateFields(scope.subjectOrNull(), Entity.USER),
-          "Impersonated non-admin human must not inherit the bot's private-field access");
+      assertTrue(
+          new FieldVisibility(searchRepo).hiddenFields(scope, Entity.USER).contains("email"),
+          "Impersonated non-admin human must not inherit the bot's access to user email");
     } finally {
       ImpersonationContext.clear();
       SubjectCache.invalidateUser(alice.getName());
@@ -130,25 +127,13 @@ class AccessScopeTest {
   }
 
   @Test
-  void systemScopeRequiresNonBlankReasonAndRecordsAuditMetric() {
+  void systemScopeRequiresReasonAndCarriesNoSubject() {
     assertThrows(NullPointerException.class, () -> AccessScope.system(null));
-    assertThrows(IllegalArgumentException.class, () -> AccessScope.system(""));
-    assertThrows(IllegalArgumentException.class, () -> AccessScope.system("   "));
 
-    SimpleMeterRegistry registry = new SimpleMeterRegistry();
-    Metrics.addRegistry(registry);
-    try {
-      AccessScope systemScope = AccessScope.system("background-reindexing");
-      assertTrue(systemScope.isSystem());
-      assertNull(systemScope.subjectOrNull());
-      assertFalse(systemScope.requiresUserPolicyPushdown());
-      assertEquals(
-          1.0,
-          registry
-              .counter(AccessScope.SYSTEM_SCOPE_METRIC, "reason", "background-reindexing")
-              .count());
-    } finally {
-      Metrics.removeRegistry(registry);
-    }
+    AccessScope systemScope = AccessScope.system(SystemReason.SEARCH_REINDEXING);
+
+    assertInstanceOf(AccessScope.System.class, systemScope);
+    assertNull(systemScope.subjectOrNull());
+    assertEquals(SystemReason.SEARCH_REINDEXING, ((AccessScope.System) systemScope).reason());
   }
 }

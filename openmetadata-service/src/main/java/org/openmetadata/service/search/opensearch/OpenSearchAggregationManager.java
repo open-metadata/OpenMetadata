@@ -20,23 +20,18 @@ import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.tests.DataQualityReport;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.resources.settings.SettingsCache;
-import org.openmetadata.service.search.AggregationManagementClient;
 import org.openmetadata.service.search.ReadOperation;
 import org.openmetadata.service.search.ReadPolicy;
-import org.openmetadata.service.search.ReadPolicyFactory;
 import org.openmetadata.service.search.SearchAggregation;
-import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchIndexUtils;
 import org.openmetadata.service.search.SearchSourceBuilderFactory;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.opensearch.aggregations.OpenAggregationsBuilder;
 import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
-import org.openmetadata.service.security.listaccess.AccessScope;
 import os.org.opensearch.client.json.JsonData;
 import os.org.opensearch.client.opensearch.OpenSearchClient;
 import os.org.opensearch.client.opensearch._types.FieldValue;
@@ -47,7 +42,7 @@ import os.org.opensearch.client.opensearch.core.SearchRequest;
 import os.org.opensearch.client.opensearch.core.SearchResponse;
 
 @Slf4j
-public class OpenSearchAggregationManager implements AggregationManagementClient {
+public class OpenSearchAggregationManager {
   private static final String MATCH_ALL_TEXT = "*";
   private static final String DEFAULT_TIMEOUT = "30s";
 
@@ -66,42 +61,6 @@ public class OpenSearchAggregationManager implements AggregationManagementClient
     this.isClientAvailable = client != null;
     this.rbacConditionEvaluator = rbacConditionEvaluator;
     this.mapper = new ObjectMapper();
-  }
-
-  @Override
-  public Response aggregate(AggregationRequest request, AccessScope scope) throws IOException {
-    ReadOperation.Aggregate op = new ReadOperation.Aggregate(request);
-    return executeAggregate(op, policyFor(scope, op));
-  }
-
-  @Override
-  public DataQualityReport genericAggregation(
-      String query, String index, SearchAggregation aggregationMetadata, AccessScope scope)
-      throws IOException {
-    ReadOperation.GenericAggregate op =
-        new ReadOperation.GenericAggregate(query, index, aggregationMetadata);
-    return executeGenericAggregate(op, policyFor(scope, op));
-  }
-
-  @Override
-  public JsonObject aggregate(
-      String query,
-      String index,
-      SearchAggregation searchAggregation,
-      String filter,
-      AccessScope scope)
-      throws IOException {
-    ReadOperation.RawAggregate op =
-        new ReadOperation.RawAggregate(query, index, searchAggregation, filter);
-    return executeRawAggregate(op, policyFor(scope, op));
-  }
-
-  @Override
-  public Response getEntityTypeCounts(
-      org.openmetadata.schema.search.SearchRequest request, String index, AccessScope scope)
-      throws IOException {
-    ReadOperation.CountByType op = new ReadOperation.CountByType(request, index);
-    return executeCountByType(op, policyFor(scope, op));
   }
 
   Response executeAggregate(ReadOperation.Aggregate operation, ReadPolicy policy)
@@ -221,50 +180,6 @@ public class OpenSearchAggregationManager implements AggregationManagementClient
     return result;
   }
 
-  Response executeCountByType(ReadOperation.CountByType operation, ReadPolicy policy)
-      throws IOException {
-    requireClientAvailable();
-    org.openmetadata.schema.search.SearchRequest request = operation.request();
-    String index = operation.index();
-    try {
-      SearchSettings searchSettings =
-          SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class);
-      OpenSearchRequestBuilder requestBuilder =
-          new OpenSearchSourceBuilderFactory(searchSettings)
-              .getSearchSourceBuilderV2(
-                  index,
-                  request.getQuery() != null ? request.getQuery() : MATCH_ALL_TEXT,
-                  0,
-                  0,
-                  false);
-      appendCountFilters(request, requestBuilder);
-      requestBuilder.query(OpenSearchRbacQueries.applyPolicy(requestBuilder.query(), policy));
-      requestBuilder.auditReportVisibilityResolved();
-      requestBuilder.contextMemoryVisibilityResolved();
-      requestBuilder.from(0).size(0).trackTotalHits(true);
-
-      String resolvedIndex =
-          Entity.getSearchRepository()
-              .getIndexOrAliasName(index != null ? index : SearchClient.GLOBAL_SEARCH_ALIAS);
-      SearchResponse<JsonData> searchResponse =
-          executeTimedSearch(requestBuilder.build(resolvedIndex));
-      return Response.status(Response.Status.OK).entity(searchResponse.toJsonString()).build();
-    } catch (Exception e) {
-      LOG.error(
-          "Error executing entity type counts search for index: {}, query: {}",
-          index,
-          request.getQuery(),
-          e);
-      throw new SearchException(
-          String.format("Failed to get entity type counts: %s", e.getMessage()));
-    }
-  }
-
-  private ReadPolicy policyFor(AccessScope scope, ReadOperation<?> op) {
-    return new ReadPolicyFactory(rbacConditionEvaluator, FieldVisibility.defaults())
-        .forRead(scope, op.index(), op.memoryStatuses(), op.pinnedMemoryAnchors());
-  }
-
   private void requireClientAvailable() throws IOException {
     if (!isClientAvailable) {
       LOG.error("OpenSearch client is not available. Cannot perform aggregation.");
@@ -289,29 +204,6 @@ public class OpenSearchAggregationManager implements AggregationManagementClient
       query = andMust(query, deletedQuery);
     }
     return query;
-  }
-
-  private void appendCountFilters(
-      org.openmetadata.schema.search.SearchRequest request,
-      OpenSearchRequestBuilder requestBuilder) {
-    if (Boolean.TRUE.equals(request.getDeleted())) {
-      Query deletedQuery =
-          Query.of(q -> q.term(t -> t.field("deleted").value(FieldValue.of(request.getDeleted()))));
-      requestBuilder.query(andMust(requestBuilder.query(), deletedQuery));
-    }
-    if (!CommonUtil.nullOrEmpty(request.getQueryFilter())
-        && !"{}".equals(request.getQueryFilter())) {
-      try {
-        String queryToProcess = OsUtils.parseJsonQuery(request.getQueryFilter());
-        Query filter = Query.of(q -> q.wrapper(w -> w.query(queryToProcess)));
-        requestBuilder.query(andMust(requestBuilder.query(), filter));
-      } catch (Exception ex) {
-        LOG.error(
-            "Error parsing query_filter from query parameters, ignoring filter: {}",
-            request.getQueryFilter(),
-            ex);
-      }
-    }
   }
 
   private Query parseTextOrJsonQuery(String index, String text) throws IOException {

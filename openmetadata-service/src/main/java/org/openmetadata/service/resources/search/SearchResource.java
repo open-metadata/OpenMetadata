@@ -82,14 +82,14 @@ import org.openmetadata.service.monitoring.LatencyPhase;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.search.IndexManagementClient.IndexStats;
 import org.openmetadata.service.search.OntologyTermSearch;
-import org.openmetadata.service.search.ScopedSearchClient;
+import org.openmetadata.service.search.ReadOperation;
 import org.openmetadata.service.search.SearchClient;
+import org.openmetadata.service.search.SearchGateway;
 import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchResultCsvExporter;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.SearchIndex;
-import org.openmetadata.service.search.security.PrivateSearchFields;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
@@ -434,10 +434,11 @@ public class SearchResource {
   private Response executeSearch(
       SearchRequest request, SubjectContext subjectContext, CachedSearchLayer.Operation operation)
       throws IOException {
-    ScopedSearchClient scoped = searchRepository.forScope(AccessScope.forUser(subjectContext));
+    SearchGateway gateway = searchRepository.getSearchGateway();
+    AccessScope scope = AccessScope.forUser(subjectContext);
     return operation == CachedSearchLayer.Operation.ENTITY_TYPE_COUNTS
-        ? scoped.getEntityTypeCounts(request, request.getIndex())
-        : scoped.search(request);
+        ? gateway.countByType(request, request.getIndex(), scope)
+        : gateway.search(request, scope);
   }
 
   @GET
@@ -598,17 +599,20 @@ public class SearchResource {
     SubjectContext subjectContext = getSubjectContext(securityContext);
     // The job searches later, so a search it would refuse is refused now rather than as a failed
     // job.
-    PrivateSearchFields.refuseReferences(
-        subjectContext,
-        buildExportSearchRequest(
-            subjectContext,
-            query,
-            index,
-            deleted,
-            queryFilter,
-            postFilter,
-            sortFieldParam,
-            sortOrder));
+    searchRepository
+        .getSearchGateway()
+        .requireReadable(
+            new ReadOperation.SearchForExport(
+                buildExportSearchRequest(
+                    subjectContext,
+                    query,
+                    index,
+                    deleted,
+                    queryFilter,
+                    postFilter,
+                    sortFieldParam,
+                    sortOrder)),
+            AccessScope.forUser(subjectContext));
     CsvAsyncJobArgs.SearchExportArgs searchExport =
         new CsvAsyncJobArgs.SearchExportArgs()
             .setQuery(query)
@@ -677,8 +681,9 @@ public class SearchResource {
             .withExplain(previewRequest.getExplain());
 
     return searchRepository
-        .forScope(AccessScope.forUser(subjectContext))
-        .previewSearch(searchRequest, previewRequest.getSearchSettings());
+        .getSearchGateway()
+        .previewSearch(
+            searchRequest, previewRequest.getSearchSettings(), AccessScope.forUser(subjectContext));
   }
 
   private static void requireNonNegative(String fieldName, Integer value) {
@@ -874,8 +879,9 @@ public class SearchResource {
     final var subject = getSubjectContext(securityContext);
     return filterSearchResponses(
         searchRepository
-            .forScope(AccessScope.forUser(subject))
-            .searchByField(fieldName, fieldValue, index, deleted, from, size),
+            .getSearchGateway()
+            .searchByField(
+                fieldName, fieldValue, index, deleted, from, size, AccessScope.forUser(subject)),
         securityContext,
         new SearchRequest().withIndex(index),
         subject);
@@ -903,8 +909,8 @@ public class SearchResource {
 
     return filterTestCaseResponses(
         searchRepository
-            .forScope(AccessScope.forSecurityContext(securityContext))
-            .searchBySourceUrl(sourceUrl),
+            .getSearchGateway()
+            .searchBySourceUrl(sourceUrl, AccessScope.forSecurityContext(securityContext)),
         securityContext,
         new SearchRequest().withIndex("all"));
   }

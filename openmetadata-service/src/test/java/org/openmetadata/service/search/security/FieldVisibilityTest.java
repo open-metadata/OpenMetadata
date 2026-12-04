@@ -1,0 +1,88 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+package org.openmetadata.service.search.security;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchClient;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
+
+class FieldVisibilityTest {
+  private final FieldVisibility visibility =
+      new FieldVisibility(FieldVisibility.DEFAULT_RULES, type -> null);
+
+  @Test
+  void emailIsHiddenFromAPlainUserOnTheUserIndex() {
+    assertEquals(Set.of("email"), hidden(user(false, false), "user_search_index"));
+    assertEquals(Set.of("email"), hidden(user(false, false), Entity.USER));
+  }
+
+  @Test
+  void emailIsHiddenFromAPlainUserOnTheGlobalIndexes() {
+    assertEquals(
+        Set.of("email", "boundAssets"),
+        hidden(user(false, false), SearchClient.GLOBAL_SEARCH_ALIAS));
+    assertEquals(
+        Set.of("email"), hidden(user(false, false), "table_search_index,user_search_index"));
+    assertEquals(Set.of("email"), hidden(user(false, false), "user*"));
+  }
+
+  @Test
+  void emailIsVisibleToAdminsAndBots() {
+    assertTrue(hidden(user(true, false), "user_search_index").isEmpty());
+    assertTrue(hidden(user(false, true), "user_search_index").isEmpty());
+    assertEquals(Set.of("boundAssets"), hidden(user(false, true), "all"));
+    assertTrue(hidden(user(true, false), "all").isEmpty());
+  }
+
+  @Test
+  void nothingIsHiddenOnIndexesThatCarryNoRestrictedField() {
+    assertTrue(hidden(user(false, false), "table_search_index").isEmpty());
+    assertTrue(hidden(user(false, false), null).isEmpty());
+  }
+
+  @Test
+  void boundAssetsAreAdminOnlyIncludingForBots() {
+    String index = Entity.ONTOLOGY_CONCEPT + "_search_index";
+
+    assertEquals(Set.of("boundAssets"), hidden(user(false, false), index));
+    assertEquals(Set.of("boundAssets"), hidden(user(false, true), index));
+    assertTrue(hidden(user(true, false), index).isEmpty());
+  }
+
+  @Test
+  void systemScopeHidesNothing() {
+    assertTrue(
+        visibility
+            .hiddenFields(AccessScope.system(SystemReason.UNIT_TEST), "user_search_index")
+            .isEmpty());
+  }
+
+  private Set<String> hidden(SubjectContext subject, String index) {
+    return visibility.hiddenFields(AccessScope.forUser(subject), index);
+  }
+
+  private static SubjectContext user(boolean admin, boolean bot) {
+    return new SubjectContext(
+        new User().withId(UUID.randomUUID()).withName("subject").withIsAdmin(admin).withIsBot(bot),
+        null);
+  }
+}

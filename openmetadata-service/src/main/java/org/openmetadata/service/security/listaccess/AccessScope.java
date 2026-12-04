@@ -37,6 +37,8 @@ public sealed interface AccessScope permits AccessScope.User, AccessScope.System
     INHERITED_FIELD_SEARCH,
     VECTOR_MAINTENANCE,
     LINEAGE_COUNTS,
+    INTERNAL_AGGREGATION,
+    INTERNAL_QUALITY_LINEAGE,
     DATA_INSIGHT_SYSTEM_CHART,
     RDF_INTERNAL_READ,
     UNIT_TEST
@@ -67,5 +69,10 @@ public sealed interface AccessScope permits AccessScope.User, AccessScope.System
 
   static AccessScope system(SystemReason reason) {
     return new System(reason);
+  }
+
+  /** The caller behind a user scope; {@code null} for a system read. */
+  default SubjectContext subjectOrNull() {
+    return this instanceof User user ? user.subject() : null;
   }
 }

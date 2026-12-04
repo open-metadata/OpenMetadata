@@ -114,7 +114,7 @@ public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
 
   private ObjectNode failClosedSearchOnlyLeaf(Exactness exactness) {
     exactness.exact = false;
-    return constNode(false);
+    return op("FALSE");
   }
 
   private ObjectNode renderOwnerUnderTeams(

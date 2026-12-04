@@ -65,15 +65,28 @@ public final class SearchGateway {
   public <R> R execute(ReadOperation<R> operation, AccessScope scope) throws IOException {
     Objects.requireNonNull(operation, "operation");
     Objects.requireNonNull(scope, "scope");
-    ReadPolicy policy =
-        policies.forRead(
-            scope, operation.index(), operation.memoryStatuses(), operation.pinnedMemoryAnchors());
-    requireExactWhenNeeded(operation, policy);
-    refuseHiddenValueReads(operation, policy);
+    ReadPolicy policy = readablePolicy(operation, scope);
     recordRead(scope, operation);
     return disabledIndexes.isDisabled(operation.index())
         ? engine.empty(operation)
         : engine.execute(operation, policy);
+  }
+
+  /**
+   * Refuses, as {@link #execute} would, a read this caller may not run, without running it. For a
+   * caller that accepts the request now and runs it later, as an export job does.
+   */
+  public void requireReadable(ReadOperation<?> operation, AccessScope scope) {
+    Objects.requireNonNull(operation, "operation");
+    Objects.requireNonNull(scope, "scope");
+    readablePolicy(operation, scope);
+  }
+
+  private ReadPolicy readablePolicy(ReadOperation<?> operation, AccessScope scope) {
+    ReadPolicy policy = policies.forRead(scope, operation);
+    requireExactWhenNeeded(operation, policy);
+    refuseHiddenValueReads(operation, policy);
+    return policy;
   }
 
   public Response search(SearchRequest request, AccessScope scope) throws IOException {
@@ -97,6 +110,25 @@ public final class SearchGateway {
   public Response searchByField(ReadOperation.FieldLookup lookup, AccessScope scope)
       throws IOException {
     return execute(lookup, scope);
+  }
+
+  public Response searchByField(
+      String fieldName,
+      String fieldValue,
+      String index,
+      Boolean deleted,
+      int from,
+      int size,
+      AccessScope scope)
+      throws IOException {
+    return searchByField(
+        new ReadOperation.FieldLookup(
+            fieldName,
+            fieldValue,
+            index,
+            new ReadOperation.Page(from, size),
+            ReadOperation.FieldOptions.simple(deleted)),
+        scope);
   }
 
   public Response searchByTerms(ReadOperation.TermsLookup lookup, AccessScope scope)
@@ -145,25 +177,25 @@ public final class SearchGateway {
 
   private void requireExactWhenNeeded(ReadOperation<?> operation, ReadPolicy policy) {
     if (operation.needsExactRows() && !policy.exact()) {
-      throw new SearchException(
+      throw SearchException.withStatus(
+          Response.Status.FORBIDDEN,
           "Cannot compute exact results for "
               + operation.getClass().getSimpleName()
               + " on index '"
               + operation.index()
-              + "' because the caller's access policy is approximated",
-          Response.Status.FORBIDDEN);
+              + "' because the caller's access policy is approximated");
     }
   }
 
   private static void refuseHiddenValueReads(ReadOperation<?> operation, ReadPolicy policy) {
     if (operation.valueReads().reveals(policy.hiddenFields())) {
-      throw new SearchException(
+      throw SearchException.withStatus(
+          Response.Status.FORBIDDEN,
           "Fields "
               + policy.hiddenFields()
               + " of index '"
               + operation.index()
-              + "' can be searched but not sorted, aggregated or scripted on by this caller",
-          Response.Status.FORBIDDEN);
+              + "' can be searched but not sorted, aggregated or scripted on by this caller");
     }
   }
 

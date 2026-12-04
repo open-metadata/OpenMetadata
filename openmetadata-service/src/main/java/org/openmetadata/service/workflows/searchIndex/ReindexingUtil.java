@@ -53,6 +53,7 @@ import org.openmetadata.service.jdbi3.TestSuiteRepository;
 import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
@@ -325,8 +326,8 @@ public class ReindexingUtil {
     List<EntityReference> entities = new ArrayList<>();
     Response response =
         Entity.getSearchRepository()
-            .forScope(AccessScope.system("search-reindexing"))
-            .search(searchRequest);
+            .getSearchGateway()
+            .search(searchRequest, AccessScope.system(SystemReason.SEARCH_REINDEXING));
     String json = (String) response.getEntity();
 
     for (Iterator<JsonNode> it =

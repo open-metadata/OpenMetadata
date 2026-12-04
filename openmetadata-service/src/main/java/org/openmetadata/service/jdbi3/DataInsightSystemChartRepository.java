@@ -47,8 +47,10 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.resources.datainsight.system.DataInsightSystemChartResource;
 import org.openmetadata.service.search.SearchClient;
+import org.openmetadata.service.search.SearchGateway;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.socket.messages.ChartDataStreamMessage;
@@ -350,15 +352,16 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
           // Search for ingestion pipelines with the service name, paging through all results.
           for (int from = 0; from < maxResults; from += pageSize) {
             var response =
-                searchClient
-                    .forScope(AccessScope.system("data-insights-service-pipeline-status"))
+                Entity.getSearchRepository()
+                    .getSearchGateway()
                     .searchByField(
                         "service.name.keyword",
                         serviceName,
                         INGESTION_PIPELINE,
                         false,
                         from,
-                        pageSize);
+                        pageSize,
+                        AccessScope.system(SystemReason.DI_PIPELINE_STATUS));
 
             if (response == null || response.getStatus() != 200) {
               break;
@@ -568,9 +571,8 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
         }
       }
     }
-    return searchClient()
-        .forScope(AccessScope.forUser(caller))
-        .buildDIChart(chart, startTimestamp, endTimestamp, false);
+    return gateway()
+        .buildDIChart(chart, startTimestamp, endTimestamp, false, AccessScope.forUser(caller));
   }
 
   private static boolean underSearchAccessControl(SubjectContext caller) {
@@ -602,15 +604,19 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
    * touches the class before the application is up (start-up hooks, unit tests reading {@link
    * #DATA_ASSET_FILTER}).
    */
-  private static SearchClient searchClient() {
-    return Entity.getSearchRepository().getSearchClient();
+  private static SearchGateway gateway() {
+    return Entity.getSearchRepository().getSearchGateway();
   }
 
   public DataInsightCustomChartResultList getPreviewData(
       DataInsightCustomChart chart, long startTimestamp, long endTimestamp) throws IOException {
-    return searchClient()
-        .forScope(AccessScope.system("data-insight-system-chart"))
-        .buildDIChart(chart, startTimestamp, endTimestamp, false);
+    return gateway()
+        .buildDIChart(
+            chart,
+            startTimestamp,
+            endTimestamp,
+            false,
+            AccessScope.system(SystemReason.DATA_INSIGHT_SYSTEM_CHART));
   }
 
   /** Chart data for a system report, computed on no caller's behalf. */
@@ -630,7 +636,7 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
         null,
         live,
         serviceName,
-        AccessScope.system("data-insight-system-chart"));
+        AccessScope.system(SystemReason.DATA_INSIGHT_SYSTEM_CHART));
   }
 
   /**
@@ -700,7 +706,7 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
           chartDetails.put("includeXAxisFiled", serviceName.toLowerCase());
         }
         DataInsightCustomChartResultList data =
-            searchClient().forScope(access).buildDIChart(chart, startTimestamp, endTimestamp, live);
+            gateway().buildDIChart(chart, startTimestamp, endTimestamp, live, access);
         result.put(chartName, data);
       }
     }

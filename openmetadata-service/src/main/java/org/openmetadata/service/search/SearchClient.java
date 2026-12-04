@@ -26,7 +26,6 @@ public interface SearchClient
     extends IndexManagementClient,
         EntityManagementClient,
         GenericClient,
-        AggregationManagementClient,
         DataInsightAggregatorClient,
         SearchManagementClient {
   String UPSTREAM_LINEAGE_FIELD = "upstreamLineage";

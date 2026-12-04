@@ -26,7 +26,6 @@ import es.co.elastic.clients.json.jackson.JacksonJsonpMapper;
 import es.co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5ClientBuilder;
-import jakarta.json.JsonObject;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.security.KeyStoreException;
@@ -50,7 +49,6 @@ import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
-import org.jetbrains.annotations.NotNull;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
@@ -60,17 +58,11 @@ import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
-import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.dataInsight.DataInsightChartResult;
-import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
-import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChartResultList;
-import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.entity.data.PageHierarchy;
 import org.openmetadata.schema.entity.data.QueryCostSearchResult;
-import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
-import org.openmetadata.schema.tests.DataQualityReport;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LayerPaging;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -80,8 +72,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkConnectionBudget;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
 import org.openmetadata.service.search.EntityManagementClient.ChildUpdateStatus;
-import org.openmetadata.service.search.SearchAggregation;
 import org.openmetadata.service.search.SearchClient;
+import org.openmetadata.service.search.SearchEngine;
 import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchResultListMapper;
@@ -128,6 +120,7 @@ public class ElasticSearchClient implements SearchClient {
   private final ElasticSearchAggregationManager aggregationManager;
   private final ElasticSearchDataInsightAggregatorManager dataInsightAggregatorManager;
   private final ElasticSearchSearchManager searchManager;
+  private final SearchEngine searchEngine;
 
   private static final Set<String> FIELDS_TO_REMOVE =
       Set.of(
@@ -183,6 +176,18 @@ public class ElasticSearchClient implements SearchClient {
         new ElasticSearchDataInsightAggregatorManager(newClient, rbacConditionEvaluator);
     searchManager =
         new ElasticSearchSearchManager(newClient, rbacConditionEvaluator, clusterAlias, nlqService);
+    searchEngine =
+        new ElasticSearchEngine(searchManager, aggregationManager, dataInsightAggregatorManager);
+  }
+
+  @Override
+  public SearchEngine searchEngine() {
+    return searchEngine;
+  }
+
+  @Override
+  public RBACConditionEvaluator getRbacConditionEvaluator() {
+    return rbacConditionEvaluator;
   }
 
   private ElasticsearchClient createElasticSearchNewClient(Rest5Client lowLevelClient) {
@@ -378,62 +383,14 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
-  public Response search(SearchRequest request, AccessScope scope) throws IOException {
-    return searchManager.search(request, scope);
-  }
-
-  @Override
-  public SearchResultListMapper searchForExport(SearchRequest request, AccessScope scope)
-      throws IOException {
-    return searchManager.searchForExport(request, scope);
-  }
-
-  @Override
   public SearchResultListMapper searchSimilarContextMemories(
       String text, String filterJson, int size) throws IOException {
     return searchManager.searchSimilarContextMemories(text, filterJson, size);
   }
 
   @Override
-  public Response previewSearch(
-      SearchRequest request, AccessScope scope, SearchSettings searchSettings) throws IOException {
-    return searchManager.previewSearch(request, scope, searchSettings);
-  }
-
-  @Override
   public Response getDocByID(String indexName, String entityId) throws IOException {
     return entityManager.getDocByID(indexName, entityId);
-  }
-
-  @Override
-  public SearchResultListMapper listWithOffset(
-      String filter,
-      int limit,
-      int offset,
-      String index,
-      SearchSortFilter searchSortFilter,
-      String q,
-      String queryString,
-      AccessScope scope,
-      List<ContextMemoryStatus> memoryStatuses)
-      throws IOException {
-    return searchManager.listWithOffset(
-        filter, limit, offset, index, searchSortFilter, q, queryString, scope, memoryStatuses);
-  }
-
-  @Override
-  public SearchResultListMapper listWithDeepPagination(
-      String index,
-      String query,
-      String filter,
-      String[] fields,
-      SearchSortFilter searchSortFilter,
-      int size,
-      Object[] searchAfter,
-      AccessScope scope)
-      throws IOException {
-    return searchManager.listWithDeepPagination(
-        index, query, filter, fields, searchSortFilter, size, searchAfter, scope);
   }
 
   @Override
@@ -550,98 +507,8 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
-  public Response searchBySourceUrl(String sourceUrl, AccessScope scope) throws IOException {
-    return searchManager.searchBySourceUrl(sourceUrl, scope);
-  }
-
-  @Override
-  public Response searchByField(
-      String fieldName,
-      String fieldValue,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      AccessScope scope)
-      throws IOException {
-    return searchManager.searchByField(fieldName, fieldValue, index, deleted, from, size, scope);
-  }
-
-  @Override
-  public Response searchByFieldWithOptions(
-      String fieldName,
-      String fieldValue,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      String requiredExistsField,
-      boolean trackTotalHits,
-      AccessScope scope)
-      throws IOException {
-    return searchManager.searchByFieldWithOptions(
-        fieldName,
-        fieldValue,
-        index,
-        deleted,
-        from,
-        size,
-        sourceIncludes,
-        requiredExistsField,
-        trackTotalHits,
-        scope);
-  }
-
-  @Override
-  public Response searchByTerms(
-      String fieldName,
-      List<String> fieldValues,
-      String index,
-      Boolean deleted,
-      int from,
-      int size,
-      List<String> sourceIncludes,
-      boolean trackTotalHits,
-      AccessScope scope)
-      throws IOException {
-    return searchManager.searchByTerms(
-        fieldName, fieldValues, index, deleted, from, size, sourceIncludes, trackTotalHits, scope);
-  }
-
-  @Override
   public boolean isFieldMappedInIndex(String index, String fieldPath) throws IOException {
     return searchManager.isFieldMappedInIndex(index, fieldPath);
-  }
-
-  @Override
-  public Response getEntityTypeCounts(SearchRequest request, String index, AccessScope scope)
-      throws IOException {
-    SubjectContext subjectContext = scope.subjectOrNull();
-    return searchManager.getEntityTypeCounts(request, index, subjectContext);
-  }
-
-  @Override
-  public Response aggregate(AggregationRequest request, AccessScope scope) throws IOException {
-    return aggregationManager.aggregate(request, scope);
-  }
-
-  @Override
-  public DataQualityReport genericAggregation(
-      String query, String index, SearchAggregation aggregationMetadata, AccessScope scope)
-      throws IOException {
-    return aggregationManager.genericAggregation(query, index, aggregationMetadata, scope);
-  }
-
-  @Override
-  public JsonObject aggregate(
-      String query,
-      String index,
-      SearchAggregation searchAggregation,
-      String filter,
-      AccessScope scope)
-      throws IOException {
-    return aggregationManager.aggregate(query, index, searchAggregation, filter, scope);
   }
 
   @Override
@@ -893,17 +760,6 @@ public class ElasticSearchClient implements SearchClient {
   @Override
   public List<Map<String, String>> fetchDIChartFields() {
     return dataInsightAggregatorManager.fetchDIChartFields();
-  }
-
-  @Override
-  public DataInsightCustomChartResultList buildDIChart(
-      @NotNull DataInsightCustomChart diChart,
-      long start,
-      long end,
-      boolean live,
-      AccessScope scope)
-      throws IOException {
-    return dataInsightAggregatorManager.buildDIChart(diChart, start, end, live, scope);
   }
 
   @Override

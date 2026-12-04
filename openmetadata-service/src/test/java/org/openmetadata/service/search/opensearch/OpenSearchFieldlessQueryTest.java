@@ -30,6 +30,8 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.search.ReadOperation;
+import org.openmetadata.service.search.ReadPolicy;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.security.listaccess.AccessScope;
@@ -178,14 +180,15 @@ class OpenSearchFieldlessQueryTest {
 
   private void aggregate(String index, String query) throws Exception {
     new OpenSearchAggregationManager(client)
-        .aggregate(
-            new AggregationRequest()
-                .withIndex(index)
-                .withQuery(query)
-                .withFieldName("entityType")
-                .withFieldValue("")
-                .withSize(10),
-            AccessScope.system("test-aggregation"))
+        .executeAggregate(
+            new ReadOperation.Aggregate(
+                new AggregationRequest()
+                    .withIndex(index)
+                    .withQuery(query)
+                    .withFieldName("entityType")
+                    .withFieldValue("")
+                    .withSize(10)),
+            ReadPolicy.UNRESTRICTED)
         .close();
   }
 

@@ -53,7 +53,7 @@ final class ElasticSearchEngine implements SearchEngine {
           case ReadOperation.RawAggregate op -> aggregationManager.executeRawAggregate(op, policy);
           case ReadOperation.GenericAggregate op -> aggregationManager.executeGenericAggregate(
               op, policy);
-          case ReadOperation.CountByType op -> aggregationManager.executeCountByType(op, policy);
+          case ReadOperation.CountByType op -> searchManager.executeCountByType(op, policy);
           case ReadOperation.DataInsightChart op -> dataInsightManager.executeBuildDIChart(
               op, policy);
         };

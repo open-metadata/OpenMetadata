@@ -16,7 +16,6 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.text.WordUtils;
-import org.jetbrains.annotations.NotNull;
 import org.openmetadata.schema.dataInsight.DataInsightChartResult;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChartResultList;
@@ -31,7 +30,6 @@ import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.search.DataInsightAggregatorClient;
 import org.openmetadata.service.search.ReadOperation;
 import org.openmetadata.service.search.ReadPolicy;
-import org.openmetadata.service.search.ReadPolicyFactory;
 import org.openmetadata.service.search.opensearch.dataInsightAggregator.OpenSearchAggregatedUnusedAssetsCountAggregator;
 import org.openmetadata.service.search.opensearch.dataInsightAggregator.OpenSearchAggregatedUnusedAssetsSizeAggregator;
 import org.openmetadata.service.search.opensearch.dataInsightAggregator.OpenSearchAggregatedUsedvsUnusedAssetsCountAggregator;
@@ -45,9 +43,7 @@ import org.openmetadata.service.search.opensearch.dataInsightAggregator.OpenSear
 import org.openmetadata.service.search.opensearch.dataInsightAggregator.OpenSearchPageViewsByEntitiesAggregator;
 import org.openmetadata.service.search.opensearch.dataInsightAggregator.OpenSearchUnusedAssetsAggregator;
 import org.openmetadata.service.search.opensearch.dataInsightAggregator.QueryCostRecordsAggregator;
-import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
-import org.openmetadata.service.security.listaccess.AccessScope;
 import os.org.opensearch.client.json.JsonData;
 import os.org.opensearch.client.opensearch.OpenSearchClient;
 import os.org.opensearch.client.opensearch._types.FieldValue;
@@ -75,15 +71,6 @@ public class OpenSearchDataInsightAggregatorManager implements DataInsightAggreg
     this.client = client;
     this.isClientAvailable = client != null;
     this.rbacConditionEvaluator = rbacConditionEvaluator;
-  }
-
-  @Override
-  public DataInsightCustomChartResultList buildDIChart(
-      @NotNull DataInsightChartQuery chartQuery, @NotNull AccessScope scope) throws IOException {
-    ReadPolicy policy =
-        new ReadPolicyFactory(rbacConditionEvaluator, FieldVisibility.defaults())
-            .forRead(scope, chartQuery.index());
-    return executeBuildDIChart(new ReadOperation.DataInsightChart(chartQuery), policy);
   }
 
   DataInsightCustomChartResultList executeBuildDIChart(
