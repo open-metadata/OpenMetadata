@@ -1,0 +1,525 @@
+{
+ "metadata": {
+  "dbt_schema_version": "https://schemas.getdbt.com/dbt/catalog/v1.json",
+  "dbt_version": "1.12.8",
+  "generated_at": "__E2E_GENERATED_AT__",
+  "invocation_id": "00000000-0000-0000-0000-000000000000"
+ },
+ "nodes": {
+  "model.e2e_shop.stg_orders": {
+   "metadata": {
+    "type": "VIEW",
+    "schema": "__E2E_SCHEMA__",
+    "name": "stg_orders",
+    "database": "__E2E_DATABASE__",
+    "comment": null,
+    "owner": "__E2E_CATALOG_OWNER__"
+   },
+   "columns": {
+    "order_id": {
+     "type": "integer",
+     "index": 1,
+     "name": "order_id",
+     "comment": null
+    },
+    "customer_id": {
+     "type": "integer",
+     "index": 2,
+     "name": "customer_id",
+     "comment": null
+    },
+    "order_date": {
+     "type": "date",
+     "index": 3,
+     "name": "order_date",
+     "comment": null
+    },
+    "status": {
+     "type": "character varying(16)",
+     "index": 4,
+     "name": "status",
+     "comment": null
+    },
+    "amount": {
+     "type": "numeric(10,2)",
+     "index": 5,
+     "name": "amount",
+     "comment": null
+    }
+   },
+   "stats": {
+    "has_stats": {
+     "id": "has_stats",
+     "label": "Has Stats?",
+     "value": false,
+     "include": false,
+     "description": "Indicates whether there are statistics for this table"
+    }
+   },
+   "unique_id": "model.e2e_shop.stg_orders"
+  },
+  "model.e2e_shop.orders": {
+   "metadata": {
+    "type": "BASE TABLE",
+    "schema": "__E2E_SCHEMA__",
+    "name": "orders",
+    "database": "__E2E_DATABASE__",
+    "comment": null,
+    "owner": "__E2E_CATALOG_OWNER__"
+   },
+   "columns": {
+    "order_id": {
+     "type": "integer",
+     "index": 1,
+     "name": "order_id",
+     "comment": null
+    },
+    "customer_id": {
+     "type": "integer",
+     "index": 2,
+     "name": "customer_id",
+     "comment": null
+    },
+    "order_date": {
+     "type": "date",
+     "index": 3,
+     "name": "order_date",
+     "comment": null
+    },
+    "status": {
+     "type": "character varying(16)",
+     "index": 4,
+     "name": "status",
+     "comment": null
+    },
+    "amount": {
+     "type": "numeric(10,2)",
+     "index": 5,
+     "name": "amount",
+     "comment": null
+    }
+   },
+   "stats": {
+    "max_varchar": {
+     "id": "max_varchar",
+     "label": "Max Varchar",
+     "value": 16,
+     "include": true,
+     "description": "Size of the largest column that uses a VARCHAR data type."
+    },
+    "size": {
+     "id": "size",
+     "label": "Approximate Size",
+     "value": 8000000,
+     "include": true,
+     "description": "Approximate size of the table, calculated from a count of 1MB blocks"
+    },
+    "rows": {
+     "id": "rows",
+     "label": "Approximate Row Count",
+     "value": 4.0,
+     "include": true,
+     "description": "Approximate number of rows in the table. This value includes rows marked for deletion, but not yet vacuumed."
+    },
+    "encoded": {
+     "id": "encoded",
+     "label": "Encoded",
+     "value": "Y, AUTO(ENCODE)",
+     "include": true,
+     "description": "Indicates whether any column in the table has compression encoding defined."
+    },
+    "sortkey1": {
+     "id": "sortkey1",
+     "label": "Sort Key 1",
+     "value": "AUTO(SORTKEY)",
+     "include": true,
+     "description": "First column in the sort key."
+    },
+    "diststyle": {
+     "id": "diststyle",
+     "label": "Dist Style",
+     "value": "AUTO(EVEN)",
+     "include": true,
+     "description": "Distribution style or distribution key column, if key distribution is defined."
+    },
+    "stats_off": {
+     "id": "stats_off",
+     "label": "Stats Off",
+     "value": 0.0,
+     "include": true,
+     "description": "Number that indicates how stale the table statistics are; 0 is current, 100 is out of date."
+    },
+    "pct_used": {
+     "id": "pct_used",
+     "label": "Disk Utilization",
+     "value": 8e-06,
+     "include": true,
+     "description": "Percent of available space that is used by the table."
+    },
+    "has_stats": {
+     "id": "has_stats",
+     "label": "Has Stats?",
+     "value": true,
+     "include": false,
+     "description": "Indicates whether there are statistics for this table"
+    }
+   },
+   "unique_id": "model.e2e_shop.orders"
+  },
+  "model.e2e_shop.stg_customers": {
+   "metadata": {
+    "type": "VIEW",
+    "schema": "__E2E_SCHEMA__",
+    "name": "stg_customers",
+    "database": "__E2E_DATABASE__",
+    "comment": null,
+    "owner": "__E2E_CATALOG_OWNER__"
+   },
+   "columns": {
+    "customer_id": {
+     "type": "integer",
+     "index": 1,
+     "name": "customer_id",
+     "comment": null
+    },
+    "first_name": {
+     "type": "character varying(64)",
+     "index": 2,
+     "name": "first_name",
+     "comment": null
+    },
+    "last_name": {
+     "type": "character varying(64)",
+     "index": 3,
+     "name": "last_name",
+     "comment": null
+    }
+   },
+   "stats": {
+    "has_stats": {
+     "id": "has_stats",
+     "label": "Has Stats?",
+     "value": false,
+     "include": false,
+     "description": "Indicates whether there are statistics for this table"
+    }
+   },
+   "unique_id": "model.e2e_shop.stg_customers"
+  },
+  "model.e2e_shop.customers": {
+   "metadata": {
+    "type": "BASE TABLE",
+    "schema": "__E2E_SCHEMA__",
+    "name": "customers",
+    "database": "__E2E_DATABASE__",
+    "comment": null,
+    "owner": "__E2E_CATALOG_OWNER__"
+   },
+   "columns": {
+    "customer_id": {
+     "type": "integer",
+     "index": 1,
+     "name": "customer_id",
+     "comment": null
+    },
+    "first_name": {
+     "type": "character varying(64)",
+     "index": 2,
+     "name": "first_name",
+     "comment": null
+    },
+    "last_name": {
+     "type": "character varying(64)",
+     "index": 3,
+     "name": "last_name",
+     "comment": null
+    },
+    "number_of_orders": {
+     "type": "bigint",
+     "index": 4,
+     "name": "number_of_orders",
+     "comment": null
+    },
+    "lifetime_value": {
+     "type": "numeric(38,2)",
+     "index": 5,
+     "name": "lifetime_value",
+     "comment": null
+    }
+   },
+   "stats": {
+    "max_varchar": {
+     "id": "max_varchar",
+     "label": "Max Varchar",
+     "value": 64,
+     "include": true,
+     "description": "Size of the largest column that uses a VARCHAR data type."
+    },
+    "size": {
+     "id": "size",
+     "label": "Approximate Size",
+     "value": 8000000,
+     "include": true,
+     "description": "Approximate size of the table, calculated from a count of 1MB blocks"
+    },
+    "rows": {
+     "id": "rows",
+     "label": "Approximate Row Count",
+     "value": 3.0,
+     "include": true,
+     "description": "Approximate number of rows in the table. This value includes rows marked for deletion, but not yet vacuumed."
+    },
+    "encoded": {
+     "id": "encoded",
+     "label": "Encoded",
+     "value": "Y, AUTO(ENCODE)",
+     "include": true,
+     "description": "Indicates whether any column in the table has compression encoding defined."
+    },
+    "sortkey1": {
+     "id": "sortkey1",
+     "label": "Sort Key 1",
+     "value": "AUTO(SORTKEY)",
+     "include": true,
+     "description": "First column in the sort key."
+    },
+    "diststyle": {
+     "id": "diststyle",
+     "label": "Dist Style",
+     "value": "AUTO(EVEN)",
+     "include": true,
+     "description": "Distribution style or distribution key column, if key distribution is defined."
+    },
+    "stats_off": {
+     "id": "stats_off",
+     "label": "Stats Off",
+     "value": 0.0,
+     "include": true,
+     "description": "Number that indicates how stale the table statistics are; 0 is current, 100 is out of date."
+    },
+    "pct_used": {
+     "id": "pct_used",
+     "label": "Disk Utilization",
+     "value": 8e-06,
+     "include": true,
+     "description": "Percent of available space that is used by the table."
+    },
+    "has_stats": {
+     "id": "has_stats",
+     "label": "Has Stats?",
+     "value": true,
+     "include": false,
+     "description": "Indicates whether there are statistics for this table"
+    }
+   },
+   "unique_id": "model.e2e_shop.customers"
+  }
+ },
+ "sources": {
+  "source.e2e_shop.raw.raw_customers": {
+   "metadata": {
+    "type": "BASE TABLE",
+    "schema": "__E2E_SCHEMA__",
+    "name": "raw_customers",
+    "database": "__E2E_DATABASE__",
+    "comment": null,
+    "owner": "__E2E_CATALOG_OWNER__"
+   },
+   "columns": {
+    "id": {
+     "type": "integer",
+     "index": 1,
+     "name": "id",
+     "comment": null
+    },
+    "first_name": {
+     "type": "character varying(64)",
+     "index": 2,
+     "name": "first_name",
+     "comment": null
+    },
+    "last_name": {
+     "type": "character varying(64)",
+     "index": 3,
+     "name": "last_name",
+     "comment": null
+    }
+   },
+   "stats": {
+    "max_varchar": {
+     "id": "max_varchar",
+     "label": "Max Varchar",
+     "value": 64,
+     "include": true,
+     "description": "Size of the largest column that uses a VARCHAR data type."
+    },
+    "size": {
+     "id": "size",
+     "label": "Approximate Size",
+     "value": 6000000,
+     "include": true,
+     "description": "Approximate size of the table, calculated from a count of 1MB blocks"
+    },
+    "rows": {
+     "id": "rows",
+     "label": "Approximate Row Count",
+     "value": 3.0,
+     "include": true,
+     "description": "Approximate number of rows in the table. This value includes rows marked for deletion, but not yet vacuumed."
+    },
+    "encoded": {
+     "id": "encoded",
+     "label": "Encoded",
+     "value": "Y, AUTO(ENCODE)",
+     "include": true,
+     "description": "Indicates whether any column in the table has compression encoding defined."
+    },
+    "sortkey1": {
+     "id": "sortkey1",
+     "label": "Sort Key 1",
+     "value": "AUTO(SORTKEY)",
+     "include": true,
+     "description": "First column in the sort key."
+    },
+    "diststyle": {
+     "id": "diststyle",
+     "label": "Dist Style",
+     "value": "AUTO(ALL)",
+     "include": true,
+     "description": "Distribution style or distribution key column, if key distribution is defined."
+    },
+    "stats_off": {
+     "id": "stats_off",
+     "label": "Stats Off",
+     "value": 100.0,
+     "include": true,
+     "description": "Number that indicates how stale the table statistics are; 0 is current, 100 is out of date."
+    },
+    "pct_used": {
+     "id": "pct_used",
+     "label": "Disk Utilization",
+     "value": 6e-06,
+     "include": true,
+     "description": "Percent of available space that is used by the table."
+    },
+    "has_stats": {
+     "id": "has_stats",
+     "label": "Has Stats?",
+     "value": true,
+     "include": false,
+     "description": "Indicates whether there are statistics for this table"
+    }
+   },
+   "unique_id": "source.e2e_shop.raw.raw_customers"
+  },
+  "source.e2e_shop.raw.raw_orders": {
+   "metadata": {
+    "type": "BASE TABLE",
+    "schema": "__E2E_SCHEMA__",
+    "name": "raw_orders",
+    "database": "__E2E_DATABASE__",
+    "comment": "Orders as the shop exports them.",
+    "owner": "__E2E_CATALOG_OWNER__"
+   },
+   "columns": {
+    "id": {
+     "type": "integer",
+     "index": 1,
+     "name": "id",
+     "comment": null
+    },
+    "user_id": {
+     "type": "integer",
+     "index": 2,
+     "name": "user_id",
+     "comment": null
+    },
+    "order_date": {
+     "type": "date",
+     "index": 3,
+     "name": "order_date",
+     "comment": null
+    },
+    "status": {
+     "type": "character varying(16)",
+     "index": 4,
+     "name": "status",
+     "comment": null
+    },
+    "amount": {
+     "type": "numeric(10,2)",
+     "index": 5,
+     "name": "amount",
+     "comment": null
+    }
+   },
+   "stats": {
+    "max_varchar": {
+     "id": "max_varchar",
+     "label": "Max Varchar",
+     "value": 16,
+     "include": true,
+     "description": "Size of the largest column that uses a VARCHAR data type."
+    },
+    "size": {
+     "id": "size",
+     "label": "Approximate Size",
+     "value": 8000000,
+     "include": true,
+     "description": "Approximate size of the table, calculated from a count of 1MB blocks"
+    },
+    "rows": {
+     "id": "rows",
+     "label": "Approximate Row Count",
+     "value": 4.0,
+     "include": true,
+     "description": "Approximate number of rows in the table. This value includes rows marked for deletion, but not yet vacuumed."
+    },
+    "encoded": {
+     "id": "encoded",
+     "label": "Encoded",
+     "value": "Y, AUTO(ENCODE)",
+     "include": true,
+     "description": "Indicates whether any column in the table has compression encoding defined."
+    },
+    "sortkey1": {
+     "id": "sortkey1",
+     "label": "Sort Key 1",
+     "value": "AUTO(SORTKEY)",
+     "include": true,
+     "description": "First column in the sort key."
+    },
+    "diststyle": {
+     "id": "diststyle",
+     "label": "Dist Style",
+     "value": "AUTO(ALL)",
+     "include": true,
+     "description": "Distribution style or distribution key column, if key distribution is defined."
+    },
+    "stats_off": {
+     "id": "stats_off",
+     "label": "Stats Off",
+     "value": 100.0,
+     "include": true,
+     "description": "Number that indicates how stale the table statistics are; 0 is current, 100 is out of date."
+    },
+    "pct_used": {
+     "id": "pct_used",
+     "label": "Disk Utilization",
+     "value": 8e-06,
+     "include": true,
+     "description": "Percent of available space that is used by the table."
+    },
+    "has_stats": {
+     "id": "has_stats",
+     "label": "Has Stats?",
+     "value": true,
+     "include": false,
+     "description": "Indicates whether there are statistics for this table"
+    }
+   },
+   "unique_id": "source.e2e_shop.raw.raw_orders"
+  }
+ },
+ "errors": null
+}

@@ -57,13 +57,14 @@ export const AutoClassificationTag: FC<
     <TagChipContent
       defaultIcon={
         <AutomatedTag
-          className="tw:shrink-0"
+          className="tw:shrink-0 tag-color-text"
           height={ICON_PX[size]}
           width={ICON_PX[size]}
         />
       }
       iconSize={ICON_PX[size]}
       label={label}
+      labelClassName="tag-color-text"
       maxWidth={maxWidth}
     />
   );

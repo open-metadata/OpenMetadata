@@ -113,8 +113,6 @@ export const getChartDetailPageTabs = ({
       key: EntityTabs.ACTIVITY_FEED,
       children: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.CHART}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}
