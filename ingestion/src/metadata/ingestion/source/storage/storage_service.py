@@ -161,7 +161,7 @@ def _resolve_partitioning(
 ) -> tuple[list[PartitionColumn] | None, bool]:
     """Partition columns and isPartitioned for one glob-matched table root."""
     partition_columns = None
-    is_partitioned = entry.isPartitioned
+    is_partitioned = bool(entry.isPartitioned)
     if entry.partitionColumns:
         # Explicit partition columns are already lightweight
         # PartitionColumn objects — pass through unchanged.
