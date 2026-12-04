@@ -343,18 +343,26 @@ const SchemaTable = () => {
     [handlePageChange]
   );
 
-  const fetchTestCaseSummary = async () => {
+  const testSuiteId = table?.testSuite?.id;
+
+  const fetchTestCaseSummary = async (id: string) => {
     try {
-      const response = await getTestCaseExecutionSummary(table?.testSuite?.id);
+      const response = await getTestCaseExecutionSummary(id);
       setTestCaseSummary(response);
     } catch {
       setTestCaseSummary(undefined);
     }
   };
 
+  // Without a test suite id the endpoint summarises every test suite, not
+  // this table's.
   useEffect(() => {
-    void fetchTestCaseSummary();
-  }, [tableFqn]);
+    if (testSuiteId) {
+      void fetchTestCaseSummary(testSuiteId);
+    } else {
+      setTestCaseSummary(undefined);
+    }
+  }, [testSuiteId]);
 
   useEffect(() => {
     if (searchText || hasTagFilter) {
