@@ -1,5 +1,11 @@
-import type { ReactNode, RefObject, RefAttributes } from 'react';
-import { isValidElement, useContext, useMemo, useRef } from 'react';
+import type { ReactNode, RefObject, RefAttributes, UIEvent } from 'react';
+import {
+  isValidElement,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react';
 import { ChevronDown, Search as SearchIcon, XClose } from '../../../icons';
 import type {
   ComboBoxProps as AriaComboBoxProps,
@@ -269,6 +275,21 @@ export const ComboBox = ({
 
   const isVirtualized = (items?.length ?? 0) > SELECT_VIRTUALIZATION_THRESHOLD;
 
+  // Crossing the threshold moves scrolling from the popover to a newly mounted listbox. The offset is carried over so
+  // a caller that loads the next page at the end of the list keeps the user there instead of jumping back to the top.
+  const listBoxRef = useRef<HTMLDivElement>(null);
+  const scrollTopRef = useRef(0);
+
+  const handleScroll = (event: UIEvent<HTMLElement>) => {
+    scrollTopRef.current = event.currentTarget.scrollTop;
+  };
+
+  useLayoutEffect(() => {
+    if (isVirtualized && listBoxRef.current) {
+      listBoxRef.current.scrollTop = scrollTopRef.current;
+    }
+  }, [isVirtualized]);
+
   return (
     <SelectContext.Provider value={selectContextValue}>
       {/* items must live on the ComboBox (not the inner ListBox) so React
@@ -308,13 +329,16 @@ export const ComboBox = ({
                 otherProps.popoverClassName
               )}
               size={size}
-              triggerRef={triggerRef}>
+              triggerRef={triggerRef}
+              onScroll={isVirtualized ? undefined : handleScroll}>
               <SelectListBox
+                ref={listBoxRef}
                 renderEmptyState={() => (
                   <SelectEmptyState emptyState={emptyState} />
                 )}
                 size={size}
-                virtualize={isVirtualized}>
+                virtualize={isVirtualized}
+                onScroll={isVirtualized ? handleScroll : undefined}>
                 {children}
               </SelectListBox>
             </Popover>
