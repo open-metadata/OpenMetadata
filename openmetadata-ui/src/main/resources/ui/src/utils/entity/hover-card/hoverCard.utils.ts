@@ -23,7 +23,7 @@ import type { TagLabel } from '../../../generated/type/tagLabel';
 import { TagSource } from '../../../generated/type/tagLabel';
 import { EntityTypeName } from '../../EntityNameUtils';
 import Fqn from '../../Fqn';
-import { isTierTag } from '../../governance/tagCategory.utils';
+import { isTierTag } from '../../TablePureUtils';
 import {
   DEFAULT_HOVER_CARD_FAMILY,
   HOVER_CARD_FAMILY_BY_TYPE,
