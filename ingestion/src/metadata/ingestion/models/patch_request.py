@@ -446,6 +446,7 @@ def build_patch(  # noqa: C901
                 # snapshot, so one sent only because _sort_array_entity_fields
                 # renumbered ordinalPosition would overwrite anything written to
                 # these items since that snapshot was read.
+                # ADR:2026-12-04-ingestion-replaces-columns-only-when-more-than-ordinal-position-changed
                 if _without_ordinal_positions(src_json.get(field)) != _without_ordinal_positions(dst_json.get(field)):
                     patch.patch = [
                         *patch.patch,
