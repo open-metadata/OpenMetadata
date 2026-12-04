@@ -173,11 +173,12 @@ describe('Domains list search', suiteTimeout(150_000), () => {
       DOMAINS[0].name
     );
 
+    // The search is debounced and the list empties while it loads, so wait for
+    // the request before checking which rows came back.
+    await expect.poll(() => queries).toContain(DOMAINS[0].name);
     await expect.element(page.getByTestId(DOMAINS[0].name)).toBeVisible();
     await expect
       .element(page.getByTestId(DOMAINS[1].name))
       .not.toBeInTheDocument();
-
-    expect(queries).toContain(DOMAINS[0].name);
   });
 });
