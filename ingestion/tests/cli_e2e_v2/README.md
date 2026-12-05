@@ -1,7 +1,7 @@
 # CLI E2E v2
 
 Real source → `metadata` subprocess → real OpenMetadata sink/server → persisted SDK observations.
-MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)). Redash reuses that module and adds dashboard tags to it (see [Redash](#redash)).
+MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)). Redash reuses that module and adds dashboard tags to it (see [Redash](#redash)). Hive runs a disposable HiveServer2 with no authorization layer, so its owned databases are scoped by filter alone (see [Hive](#hive)).
 
 | Connector | Source ownership | v1 path it replaces |
 |---|---|---|
@@ -18,6 +18,7 @@ MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is th
 | `powerbi` | one workspace per test in the shared tenant, filled by importing the reviewed fixture reports; one check-only tile dashboard | `cli_e2e/test_cli_powerbi.py` |
 | `tableau` | shared Tableau site: a checked, read-only template workbook for catalog and lineage, plus a fresh project of published copies per test for mutations and filters | `cli_e2e/test_cli_tableau.py` |
 | `dbt_redshift` | fresh Redshift schema per test, dbt artifacts rendered for it, owned users and tag classification | `cli_e2e/test_cli_dbt_redshift.py` |
+| `hive` | disposable HiveServer2 container (no authorization layer), fresh Hive database per test | `cli_e2e/test_cli_hive.py` |
 
 ## Run
 
@@ -83,6 +84,7 @@ cli_e2e_v2/
   powerbi/             owned workspace per test copied from a reviewed fixture, metabase/ layout
   tableau/             checked shared template, owned project of copies per test, Redshift lineage
   dbt_redshift/        owned Redshift schema plus a committed dbt project and its artifact templates
+  hive/                owned HiveServer2 container and one Hive database per test, same layout as exasol/
   meta/                offline runtime and framework behavior tests
   server.py            explicit OM configuration and authentication
   conftest.py          shared fixtures and thin pytest hooks
@@ -941,3 +943,42 @@ own `Run dbt Redshift CLI E2E v2 tests` step with four workers. It receives the 
 `E2E_REDSHIFT_*` secrets as the Redshift v2 step and `E2E_REDSHIFT_DB: dev`; v1's
 `E2E_REDSHIFT_DBT_*_HTTP_FILE_PATH` secrets reach no v2 step. Remove the v1 dbt Redshift test,
 its configs and those three secrets only after this suite has passed for the agreed stability window.
+
+## Hive
+
+`hive/` boots a disposable HiveServer2 via testcontainers (`apache/hive:4.2.1`, digest-pinned,
+multi-arch, embedded metastore) and owns one Hive database per test, dropped with `CASCADE` on
+success and failure. OpenMetadata files every Hive database as a schema under its `default`
+database. The image has no authentication or authorization layer, so there is no restricted
+ingestion user: every workflow carries an anchored `schemaFilterPattern` for the owned databases,
+because `SHOW DATABASES` lists every database in the instance. No secrets, so the `E2E_HIVE_*`
+secrets v1 read from a hosted server are gone.
+
+```bash
+python -m pytest ingestion/tests/cli_e2e_v2/hive --e2e-contract-check -v
+```
+
+Hive enforces no keys and its SQLAlchemy dialect cannot render constraint DDL, so `hive/baseline.py`
+renders the declared tables as Hive DDL and seeds each table with one multi-row `INSERT`. Plain Hive
+tables are not transactional, so the sample mutation rewrites the table with `INSERT OVERWRITE`
+instead of `UPDATE`, and the description change uses `ALTER TABLE ... SET TBLPROPERTIES`.
+
+v1 → v2 mapping:
+
+| v1 behaviour | v2 contract |
+|---|---|
+| vanilla ingestion, no failures, 3 tables | `catalog.metadata` (complete inventory, types, comments, view) |
+| create table + profiler | `profile.metrics` (row counts of every owned table, numeric column metrics) |
+| TIME-UNIT partition profile on `birthdate`, 50-YEAR window over every row | `profile.partition.time-unit` (a 30-YEAR window that leaves half the rows out) |
+| auto-classification, 6 sample rows | `sample.values.original`, `sample.values.updated`, `sample.values.replacement`, `sample.limit`, `classification.tags` |
+| deleted view marked deleted | `deletion.tables` (the table and the view built on it) |
+| schema include / exclude filters | `filter.schema.include-one`, `filter.schema.exclude-wins` |
+| table include / exclude / mix filters (filtered counts) | `filter.table.include-one`, `filter.table.exclude-one`, `filter.table.mix`, `filter.table.regex-exclude-wins`, `filter.table.exclude-wins` |
+| view lineage, 3 column edges | `lineage.view` — the table edge and every projected column |
+
+Added beyond v1: `ingest.repeat`. Hive has no foreign keys, stored procedures or query log the
+connector reads, so `fk.relationships`, `procedure.code` and `usage.queries` do not apply.
+
+The `hive` matrix job runs in the generic `Run CLI E2E v2 tests` step. v1's Hive test is not in the
+`ci-nightly.yml` default connectors, so there is no nightly entry to remove; remove the v1 test after
+this suite has passed for the agreed stability window.
