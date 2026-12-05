@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
 import { TagClass } from '../../support/tag/TagClass';
@@ -37,7 +38,7 @@ test.describe('Tier Dropdown', () => {
     await afterAction();
   });
 
-  test('should show enabled tier tag in dropdown', async ({
+  test('should show enabled tier tag in dropdown', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#list_disabledFalse_leavesOutADisabledTagUntilItIsEnabled'), async ({
     page,
     browser,
   }) => {
@@ -63,7 +64,7 @@ test.describe('Tier Dropdown', () => {
     }
   });
 
-  test('should NOT show disabled tier tag in dropdown', async ({
+  test('should NOT show disabled tier tag in dropdown', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#list_disabledFalse_leavesOutADisabledTagUntilItIsEnabled'), async ({
     page,
     browser,
   }) => {
@@ -100,7 +101,7 @@ test.describe('Tier Dropdown', () => {
     }
   });
 
-  test('should show tier again after re-enabling disabled tag', async ({
+  test('should show tier again after re-enabling disabled tag', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#list_disabledFalse_leavesOutADisabledTagUntilItIsEnabled'), async ({
     page,
     browser,
   }) => {

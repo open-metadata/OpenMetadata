@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.StreamSupport;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -690,8 +691,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
         "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"owners.id\":\"" + ownerId + "\"}}]}}}";
     ObjectMapper mapper = new ObjectMapper();
     Awaitility.await("The owner's assets should include the tag")
-        .atMost(java.time.Duration.ofSeconds(30))
-        .pollInterval(java.time.Duration.ofMillis(500))
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(500))
         .untilAsserted(
             () -> {
               JsonNode hits =
@@ -787,7 +788,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
         .getData()
         .stream()
         .map(Tag::getId)
-        .collect(java.util.stream.Collectors.toSet());
+        .collect(Collectors.toSet());
   }
 
   /**
@@ -838,8 +839,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
             + classificationName
             + "\"}},{\"term\":{\"disabled\":\"false\"}}]}}}";
     Awaitility.await("The picker should list exactly the enabled tags")
-        .atMost(java.time.Duration.ofSeconds(30))
-        .pollInterval(java.time.Duration.ofMillis(500))
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(500))
         .untilAsserted(
             () -> {
               JsonNode hits =
@@ -857,7 +858,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
               Set<UUID> found =
                   StreamSupport.stream(hits.spliterator(), false)
                       .map(hit -> UUID.fromString(hit.path("_source").path("id").asText()))
-                      .collect(java.util.stream.Collectors.toSet());
+                      .collect(Collectors.toSet());
               assertEquals(ids, found);
             });
   }

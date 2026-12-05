@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
 import {
@@ -50,7 +51,7 @@ test.describe.serial('System Level Certification Tags', () => {
     await afterAction();
   });
 
-  test('should NOT show disabled system certification tag in dropdown', async ({
+  test('should NOT show disabled system certification tag in dropdown', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'), async ({
     page,
     browser,
   }) => {
@@ -80,7 +81,7 @@ test.describe.serial('System Level Certification Tags', () => {
     }
   });
 
-  test('should NOT show any system certification tags when classification is disabled', async ({
+  test('should NOT show any system certification tags when classification is disabled', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'), async ({
     page,
     browser,
   }) => {
@@ -105,7 +106,7 @@ test.describe.serial('System Level Certification Tags', () => {
     }
   });
 
-  test('should show certifications after re-enabling classification', async ({
+  test('should show certifications after re-enabling classification', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'), async ({
     page,
     browser,
   }) => {

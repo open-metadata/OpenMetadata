@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
 import { TagClass } from '../../support/tag/TagClass';
@@ -41,7 +42,7 @@ test.describe.serial('Certification Dropdown', () => {
     await afterAction();
   });
 
-  test('should show enabled certification tag in dropdown', async ({
+  test('should show enabled certification tag in dropdown', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'), async ({
     page,
     browser,
   }) => {
@@ -67,7 +68,7 @@ test.describe.serial('Certification Dropdown', () => {
     }
   });
 
-  test('should NOT show disabled certification tag in dropdown', async ({
+  test('should NOT show disabled certification tag in dropdown', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'), async ({
     page,
     browser,
   }) => {
@@ -104,7 +105,7 @@ test.describe.serial('Certification Dropdown', () => {
     }
   });
 
-  test('should show certification after re-enabling disabled tag', async ({
+  test('should show certification after re-enabling disabled tag', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'), async ({
     page,
     browser,
   }) => {
@@ -145,7 +146,7 @@ test.describe.serial('Certification Dropdown', () => {
     }
   });
 
-  test('should handle multiple disabled tags correctly', async ({
+  test('should handle multiple disabled tags correctly', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'), async ({
     page,
     browser,
   }) => {

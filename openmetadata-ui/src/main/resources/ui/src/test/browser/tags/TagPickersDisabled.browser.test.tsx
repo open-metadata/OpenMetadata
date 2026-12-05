@@ -64,13 +64,15 @@ const serveCertificationIndex = (tags: () => Tag[]) => {
 };
 
 /** The tier picker's list over `tags`, honouring `disabled=false`. */
-const serveTierList = (tags: () => Tag[]) =>
+const serveTierList = (tags: () => Tag[]) => {
+  const lists: URLSearchParams[] = [];
   worker.use(
     http.get('/api/v1/tags', ({ request }) => {
       const params = new URL(request.url).searchParams;
       if (params.get('parent') !== 'Tier') {
         return undefined;
       }
+      lists.push(params);
       const data = tags().filter(
         (t) => params.get('disabled') !== 'false' || !t.disabled
       );
@@ -79,33 +81,37 @@ const serveTierList = (tags: () => Tag[]) =>
     })
   );
 
-const openPicker = async (trigger: string) => {
+  return lists;
+};
+
+/**
+ * Opens a picker and waits for the request it sends on opening, so the menu
+ * shows this answer rather than an earlier one.
+ */
+const openPicker = async (trigger: string, requests: unknown[]) => {
+  const before = requests.length;
   await userEvent.click(page.getByTestId(trigger));
 
   await expect.element(menu()).toBeVisible();
-
+  await expect.poll(() => requests.length).toBeGreaterThan(before);
   await networkIdle();
-};
-
-const closePicker = async () => {
-  await userEvent.keyboard('{Escape}');
-
-  await expect.element(menu()).not.toBeInTheDocument();
 };
 
 const shown = (fqn?: string) => menu().getByTestId(fqn ?? '');
 
+// Each state opens the page afresh, as the user revisits it after the tag or
+// classification is disabled or enabled again elsewhere.
 describe('Pickers leave out disabled tags', suiteTimeout(150_000), () => {
   test('the certification picker asks for enabled tags and shows them again once enabled', async () => {
     const [bronze, silver, gold] = CERTIFICATIONS;
     let disabled = new Set([gold.id]);
     // After the mount, so these answer the pickers rather than its defaults.
-    await mountEntityPage(entityConfig('Table'), ADMIN);
+    const entity = await mountEntityPage(entityConfig('Table'), ADMIN);
     const filters = serveCertificationIndex(() =>
       CERTIFICATIONS.map((t) => ({ ...t, disabled: disabled.has(t.id) }))
     );
 
-    await openPicker('edit-certification');
+    await openPicker('edit-certification', filters);
 
     await expect.element(shown(silver.fullyQualifiedName)).toBeVisible();
     await expect.element(shown(bronze.fullyQualifiedName)).toBeVisible();
@@ -122,18 +128,18 @@ describe('Pickers leave out disabled tags', suiteTimeout(150_000), () => {
       },
     });
 
-    await closePicker();
     // Disabling the classification disables every tag in the index.
     disabled = new Set(CERTIFICATIONS.map((t) => t.id));
-    await openPicker('edit-certification');
+    await entity.reload();
+    await openPicker('edit-certification', filters);
 
-    for (const tag of CERTIFICATIONS) {
-      expect(shown(tag.fullyQualifiedName).query()).toBeNull();
-    }
+    await expect
+      .element(menu().getByText('No certifications are available'))
+      .toBeVisible();
 
-    await closePicker();
     disabled = new Set();
-    await openPicker('edit-certification');
+    await entity.reload();
+    await openPicker('edit-certification', filters);
 
     for (const tag of CERTIFICATIONS) {
       await expect.element(shown(tag.fullyQualifiedName)).toBeVisible();
@@ -143,20 +149,21 @@ describe('Pickers leave out disabled tags', suiteTimeout(150_000), () => {
   test('the tier picker asks for enabled tiers and shows one again once enabled', async () => {
     const [tier1, tier2] = TIERS;
     let disabled = new Set([tier2.id]);
-    await mountEntityPage(entityConfig('Table'), ADMIN);
-    serveTierList(() =>
+    const entity = await mountEntityPage(entityConfig('Table'), ADMIN);
+    const lists = serveTierList(() =>
       TIERS.map((t) => ({ ...t, disabled: disabled.has(t.id) }))
     );
 
-    await openPicker('edit-tier');
+    await openPicker('edit-tier', lists);
 
     await expect.element(shown(tier1.fullyQualifiedName)).toBeVisible();
 
     expect(shown(tier2.fullyQualifiedName).query()).toBeNull();
+    expect(lists[0].get('disabled')).toBe('false');
 
-    await closePicker();
     disabled = new Set();
-    await openPicker('edit-tier');
+    await entity.reload();
+    await openPicker('edit-tier', lists);
 
     await expect.element(shown(tier2.fullyQualifiedName)).toBeVisible();
   });
