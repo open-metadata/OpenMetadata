@@ -21,8 +21,15 @@ const AppLogo = ({
   appName: string;
 }) => {
   const [appLogo, setAppLogo] = useState<JSX.Element | null>(null);
+  // Same full-colour core icon as the settings modal's app cards; it carries its own tile.
+  const ColoredIcon = logo
+    ? undefined
+    : applicationsClassBase.getAppColoredIcon(appName);
 
   const fetchLogo = useCallback(async () => {
+    if (ColoredIcon) {
+      return;
+    }
     if (!logo) {
       const data = await applicationsClassBase.importAppLogo(appName);
       const Icon = data.ReactComponent as React.ComponentType<
@@ -32,11 +39,15 @@ const AppLogo = ({
     } else {
       setAppLogo(logo);
     }
-  }, [logo, appName]);
+  }, [logo, appName, ColoredIcon]);
 
   useEffect(() => {
     fetchLogo();
   }, [appName]);
+
+  if (ColoredIcon) {
+    return <ColoredIcon className="tw:size-16 tw:shrink-0" />;
+  }
 
   return (
     <div

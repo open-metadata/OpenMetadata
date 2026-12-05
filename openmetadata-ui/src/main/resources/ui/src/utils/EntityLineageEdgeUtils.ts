@@ -34,6 +34,7 @@ import { getEntityReferenceFromEntity } from './EntityReferenceUtils';
 import Fqn from './Fqn';
 import { getPartialNameFromTableFQN } from './FqnUtils';
 import { t } from './i18next/LocalUtil';
+import { hasColumnTransformations } from './Lineage/columnTransformation.utils';
 
 interface EdgeAlignmentPathDataProps {
   sourceX: number;
@@ -299,29 +300,82 @@ export const getUpdatedColumnsFromEdge = (
   const columnConnection = source !== sourceHandle && target !== targetHandle;
 
   if (columnConnection) {
-    const updatedColumns: ColumnLineage[] =
-      currentEdge.columns?.map((lineage) => {
-        if (lineage.toColumn === targetHandle) {
-          return {
-            ...lineage,
-            fromColumns: [...(lineage.fromColumns ?? []), sourceHandle ?? ''],
-          };
-        }
+    const columns = currentEdge.columns ?? [];
+    // An OpenLineage edge can hold several mappings for one target column,
+    // one per transformation label. The new source joins the first mapping
+    // that carries no such label; a labelled mapping keeps only its inputs.
+    const joinIndex = columns.findIndex(
+      (lineage) =>
+        lineage.toColumn === targetHandle && !hasColumnTransformations(lineage)
+    );
 
-        return lineage;
-      }) ?? [];
-
-    if (!updatedColumns.find((lineage) => lineage.toColumn === targetHandle)) {
-      updatedColumns.push({
-        fromColumns: [sourceHandle ?? ''],
-        toColumn: targetHandle ?? '',
-      });
+    if (joinIndex < 0) {
+      return [
+        ...columns,
+        { fromColumns: [sourceHandle ?? ''], toColumn: targetHandle ?? '' },
+      ];
     }
 
-    return updatedColumns;
+    return columns.map((lineage, index) =>
+      index === joinIndex
+        ? {
+            ...lineage,
+            fromColumns: [...(lineage.fromColumns ?? []), sourceHandle ?? ''],
+          }
+        : lineage
+    );
   }
 
   return [];
+};
+
+/**
+ * Sets the function of the single column edge `sourceColumn -> targetColumn`.
+ *
+ * A mapping that carries OpenLineage transformation labels can group several
+ * inputs under one label. Editing one of those inputs moves it into a mapping
+ * of its own, so the other inputs keep their labels. Any other mapping is a
+ * function over all of its inputs and is edited in place, as before.
+ */
+export const updateColumnLineageFunction = (
+  columns: ColumnLineage[],
+  sourceColumn: string,
+  targetColumn: string,
+  updatedFunction: string
+): ColumnLineage[] => {
+  const columnIndex = columns.findIndex(
+    (column) =>
+      column.toColumn === targetColumn &&
+      column.fromColumns?.includes(sourceColumn)
+  );
+
+  if (columnIndex < 0) {
+    return columns;
+  }
+
+  const column = columns[columnIndex];
+  const otherSources =
+    column.fromColumns?.filter((fromColumn) => fromColumn !== sourceColumn) ??
+    [];
+
+  if (otherSources.length === 0 || !hasColumnTransformations(column)) {
+    return columns.map((current, index) =>
+      index === columnIndex
+        ? { ...current, function: updatedFunction }
+        : current
+    );
+  }
+
+  return [
+    ...columns.slice(0, columnIndex),
+    { ...column, fromColumns: otherSources },
+    {
+      fromColumns: [sourceColumn],
+      toColumn: targetColumn,
+      function: updatedFunction,
+    },
+    ...columns.slice(columnIndex + 1),
+  ];
 };
 
 export const getColumnLineageData = (
@@ -433,11 +487,37 @@ const getEdgePath = (
     : edgePath;
 };
 
+const SIDE_LOOP_WIDTH = 40;
+
+// A column edge inside one node starts and ends on the node's right side, so it
+// loops out to the right and back in, instead of the node-level arc over the
+// header that would run behind the node body.
+const getSideLoopPathData = ({
+  sourceX,
+  sourceY,
+  targetY,
+}: EdgeAlignmentPathDataProps) => {
+  const loopX = sourceX + SIDE_LOOP_WIDTH;
+
+  return {
+    edgePath: `M ${sourceX} ${sourceY} C ${loopX} ${sourceY} ${loopX} ${targetY} ${sourceX} ${targetY}`,
+    edgeCenterX: sourceX + SIDE_LOOP_WIDTH * 0.75,
+    edgeCenterY: (sourceY + targetY) / 2,
+  };
+};
+
 export const getEdgePathData = (
   source: string,
   target: string,
   edgePathData: EdgeAlignmentPathDataProps
 ) => {
+  if (
+    isSelfConnectingEdge(source, target) &&
+    edgePathData.sourceX === edgePathData.targetX
+  ) {
+    return getSideLoopPathData(edgePathData);
+  }
+
   const { sourceX, sourceY, targetX, targetY } = getEdgePathAlignmentData(
     source,
     target,

@@ -190,6 +190,12 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   // never ran; that responsibility now belongs to isPermissionsLoading.
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [knowledgePage, setKnowledgePage] = useState<KnowledgePage>();
+  // BlockEditor resets to its content prop whenever they differ, so save responses
+  // (which update knowledgePage, the server's copy) must never reach it. It is
+  // seeded on load and, since leaving the Content tab unmounts it, with the last
+  // text it emitted when a tab change brings it back.
+  const [editorSeed, setEditorSeed] = useState('');
+  const editorTextRef = useRef('');
   const [activeTab, setActiveTab] = useState<string>(
     tab ?? EntityTabs.OVERVIEW
   );
@@ -307,9 +313,13 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
 
       if (pageWithDraft) {
         setKnowledgePage(pageWithDraft);
+        editorTextRef.current = pageWithDraft.description ?? '';
+        setEditorSeed(editorTextRef.current);
         await syncDraftedKnowledgePage(response, pageWithDraft);
       } else {
         setKnowledgePage(response);
+        editorTextRef.current = response.description ?? '';
+        setEditorSeed(editorTextRef.current);
         removeDraft(response.id);
       }
 
@@ -545,9 +555,21 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     ]
   );
 
-  const handleContentSave = useCallback(
-    debounce(updatedPageContent, updateDelay),
-    [updatedPageContent, updateDelay, canEditDescription]
+  // One debouncer per delay, so no orphaned instance saves older text later. The
+  // ref moves in an effect so the switch-time flush below still runs the previous
+  // article's handler, not one built on the next article's unloaded permissions.
+  const updatedPageContentRef = useRef(updatedPageContent);
+  useEffect(() => {
+    updatedPageContentRef.current = updatedPageContent;
+  }, [updatedPageContent]);
+
+  const handleContentSave = useMemo(
+    () =>
+      debounce(
+        (content: string) => updatedPageContentRef.current(content),
+        updateDelay
+      ),
+    [updateDelay]
   );
 
   const saveDraftContent = useCallback(
@@ -562,6 +584,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
 
   const handleContentOnChange = useCallback(
     (content: string) => {
+      editorTextRef.current = content;
       const persistableContent = stripPendingUploadNodes(content);
       const isChanged = !isEqual(
         knowledgePage?.description ?? '',
@@ -710,9 +733,27 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     ]
   );
 
-  const handleDisplayNameSave = useCallback(
-    debounce(handleDisplayNameUpdate, updateDelay),
-    [handleDisplayNameUpdate, updateDelay, canEditDisplayName]
+  const handleDisplayNameUpdateRef = useRef(handleDisplayNameUpdate);
+  useEffect(() => {
+    handleDisplayNameUpdateRef.current = handleDisplayNameUpdate;
+  }, [handleDisplayNameUpdate]);
+
+  const handleDisplayNameSave = useMemo(
+    () =>
+      debounce(
+        (name: string) => handleDisplayNameUpdateRef.current(name),
+        updateDelay
+      ),
+    [updateDelay]
+  );
+
+  // Pending text belongs to the article and delay it was typed under.
+  useEffect(
+    () => () => {
+      handleContentSave.flush();
+      handleDisplayNameSave.flush();
+    },
+    [handleContentSave, handleDisplayNameSave, fqn]
   );
 
   const saveDraftDisplayName = useCallback(
@@ -830,6 +871,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     if (activeKey !== activeTab) {
       navigate(contextCenterClassBase.getArticlePath(fqn, activeKey));
       setActiveTab(activeKey);
+      setEditorSeed(editorTextRef.current);
     }
   };
 
@@ -868,7 +910,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
               entityFqn={knowledgePage?.fullyQualifiedName ?? ''}
               entityType={EntityType.KNOWLEDGE_PAGE}>
               <BlockEditor
-                content={knowledgePage?.description ?? ''}
+                content={editorSeed}
                 editable={canEditDescription}
                 ref={editorRef}
                 showInlineAlert={false}
@@ -925,6 +967,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     return items;
   }, [
     knowledgePage,
+    editorSeed,
     feedCount,
     activeTab,
     canEditDisplayName,
@@ -950,6 +993,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   useEffect(() => {
     if (tab) {
       setActiveTab(tab);
+      setEditorSeed(editorTextRef.current);
     }
   }, [tab]);
 

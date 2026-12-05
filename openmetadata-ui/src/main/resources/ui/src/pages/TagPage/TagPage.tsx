@@ -61,7 +61,6 @@ import { TabProps } from '../../components/common/TabsLabel/TabsLabel.interface'
 import { GenericProvider } from '../../components/Customization/GenericProvider/GenericProvider';
 import { GenericTab } from '../../components/Customization/GenericTab/GenericTab';
 import { AssetSelectionModal } from '../../components/DataAssets/AssetsSelectionModal/AssetSelectionModal';
-import DataQualityDashboard from '../../components/DataQuality/DataQualityDashboard/DataQualityDashboard.component';
 import { EntityPageTitle } from '../../components/Entity/EntityPageTitle/EntityPageTitle';
 import { EntityStatusBadge } from '../../components/Entity/EntityStatusBadge/EntityStatusBadge.component';
 import { EntityDetailsObjectInterface } from '../../components/Explore/ExplorePage.interface';
@@ -104,6 +103,7 @@ import {
 import { searchQuery } from '../../rest/searchAPI';
 import { deleteTag, patchTag } from '../../rest/tagAPI';
 import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
+import { LazyDataQualityDashboard } from '../../utils/Domain/LazyDomainComponents';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
@@ -122,6 +122,7 @@ import {
   getExcludedIndexesBasedOnEntityTypeEditTagPermission,
   getQueryFilterToExcludeTermsAndEntities,
   getTagAssetsQueryFilter,
+  getTagRenameRules,
 } from '../../utils/TagsPureUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
@@ -706,8 +707,6 @@ const TagPage = () => {
         key: EntityTabs.ACTIVITY_FEED,
         children: (
           <ActivityFeedTab
-            refetchFeed
-            entityFeedTotalCount={feedCount.totalCount}
             entityType={EntityType.TAG}
             feedCount={feedCount}
             layoutType={ActivityFeedLayoutType.THREE_PANEL}
@@ -730,7 +729,7 @@ const TagPage = () => {
         ),
         children: (
           <div className="tag-page-dq-tab-pane">
-            <DataQualityDashboard
+            <LazyDataQualityDashboard
               isGovernanceView
               className="data-quality-governance-tab-wrapper"
               hiddenFilters={
@@ -983,17 +982,7 @@ const TagPage = () => {
       <EntityNameModal
         allowRename
         entity={tagItem}
-        nameValidationRules={[
-          {
-            min: 1,
-            max: 128,
-            message: t('message.entity-size-in-between', {
-              entity: t('label.name'),
-              min: 1,
-              max: 128,
-            }),
-          },
-        ]}
+        nameValidationRules={getTagRenameRules(t)}
         title={t('label.edit-entity', {
           entity: t('label.name'),
         })}

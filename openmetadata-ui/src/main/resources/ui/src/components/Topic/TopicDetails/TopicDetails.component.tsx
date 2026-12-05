@@ -393,8 +393,6 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
       schemaCount: topicDetails.messageSchema?.schemaFields?.length ?? 0,
       activityFeedTab: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.TOPIC}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}
@@ -513,7 +511,7 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateTopicDetailsState}
+            afterEntityUpdateAction={updateTopicDetailsState}
             dataAsset={topicDetails}
             entityType={EntityType.TOPIC}
             openTaskCount={feedCount.openTaskCount}

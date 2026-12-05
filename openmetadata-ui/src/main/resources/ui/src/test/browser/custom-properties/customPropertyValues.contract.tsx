@@ -24,30 +24,155 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { APICollection } from '../../../generated/entity/data/apiCollection';
+import {
+  EntityStatus,
+  GlossaryTerm,
+} from '../../../generated/entity/data/glossaryTerm';
 import {
   entityConfig,
   EntityLabel,
   EntityLike,
   mountEntityPage,
+  PageConfig,
+  servePickers,
 } from '../entity-matrix/entityMatrix';
+import { serviceConfigOf } from '../entity-matrix/serviceEntity.contract';
 import {
   customProperty,
   FieldTypeName,
   serveEntityType,
   SPEC_CONFIG,
 } from '../fixtures/customProperties';
+import { UNTOUCHED } from '../fixtures/dataAssets';
+import { DATA_PRODUCTS } from '../fixtures/domains';
 import { EntityServer, serveEntity } from '../fixtures/entityPage';
-import { ADMIN } from '../fixtures/personas';
+import { API_COLLECTION, serveEmptyLists } from '../fixtures/hierarchy';
+import { ADMIN, servePersona } from '../fixtures/personas';
 import { serveSearch } from '../fixtures/search';
 import { EMPTY_LIST, worker } from '../msw';
 import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import { expectCardShows, setValue, VALUES } from './customPropertyEditors';
 
+/** Data assets plus the service children whose pages carry custom properties. */
+type ValuesLabel =
+  | EntityLabel
+  | 'Database'
+  | 'DatabaseSchema'
+  | 'ApiCollection'
+  | 'GlossaryTerm'
+  | 'DataProduct';
+
+/** An API collection's page; it lists its endpoints, none here. */
+const API_COLLECTION_PAGE: PageConfig = {
+  url: `/apiCollection/${API_COLLECTION.fullyQualifiedName}`,
+  endpoint: 'apiCollections',
+  make: () => ({ ...UNTOUCHED, ...API_COLLECTION } as APICollection),
+  serveExtras: () => serveEmptyLists(['/api/v1/apiEndpoints']),
+};
+
+const GLOSSARY_TERM = (): GlossaryTerm => ({
+  id: '3d4b5c6e-0000-4000-8000-000000000202',
+  name: 'pw_term',
+  displayName: 'pw_term',
+  fullyQualifiedName: 'pw_glossary.pw_term',
+  description: 'A term with custom properties',
+  glossary: {
+    id: '3d4b5c6e-0000-4000-8000-000000000201',
+    type: 'glossary',
+    name: 'pw_glossary',
+    fullyQualifiedName: 'pw_glossary',
+  },
+  entityStatus: EntityStatus.Approved,
+  childrenCount: 0,
+});
+
+/**
+ * Pages whose header is not `data-assets-header`, so `mountEntityPage`
+ * cannot wait on it: they are mounted here and waited on by their name.
+ */
+const OWN_PAGES: Partial<Record<ValuesLabel, PageConfig>> = {
+  GlossaryTerm: {
+    url: `/glossary/${GLOSSARY_TERM().fullyQualifiedName}`,
+    endpoint: 'glossaryTerms',
+    make: GLOSSARY_TERM as () => EntityLike,
+    // Its glossary in the list; no sibling terms or relation types.
+    serveExtras: () =>
+      worker.use(
+        http.get('/api/v1/glossaries', () =>
+          HttpResponse.json({
+            data: [{ ...GLOSSARY_TERM().glossary, description: 'Glossary' }],
+            paging: { total: 1 },
+          })
+        ),
+        http.get('/api/v1/glossaryTerms', () => HttpResponse.json(EMPTY_LIST)),
+        http.get('/api/v1/relationshipTypes', () =>
+          HttpResponse.json(EMPTY_LIST)
+        )
+      ),
+  },
+  DataProduct: {
+    url: `/dataProduct/${DATA_PRODUCTS[0].fullyQualifiedName}`,
+    endpoint: 'dataProducts',
+    make: () => DATA_PRODUCTS[0] as EntityLike,
+    // Its ports: none.
+    serveExtras: () =>
+      worker.use(
+        http.get('/api/v1/dataProducts/name/:fqn/portsView', () =>
+          HttpResponse.json({
+            entity: { id: DATA_PRODUCTS[0].id, type: 'dataProduct' },
+            inputPorts: EMPTY_LIST,
+            outputPorts: EMPTY_LIST,
+          })
+        )
+      ),
+  },
+};
+
+const mountPage = async (label: ValuesLabel, config: PageConfig) => {
+  if (!OWN_PAGES[label]) {
+    return mountEntityPage(config, ADMIN);
+  }
+  servePickers();
+  const server = serveEntity(config.endpoint, config.make(), {
+    ...ADMIN.user,
+    type: 'user',
+  });
+  servePersona(ADMIN, () => server.current());
+  config.serveExtras(server);
+  await renderApp(config.url, ADMIN.user);
+
+  await expect
+    .element(page.getByTestId('entity-header-display-name'), {
+      timeout: scaled(60_000),
+    })
+    .toBeVisible();
+
+  return { server };
+};
+
+const configOf = (label: ValuesLabel): PageConfig => {
+  const own = OWN_PAGES[label];
+  if (own) {
+    return own;
+  }
+  if (label === 'ApiCollection') {
+    return API_COLLECTION_PAGE;
+  }
+
+  return label === 'Database' || label === 'DatabaseSchema'
+    ? serviceConfigOf(label)
+    : entityConfig(label as EntityLabel);
+};
+
 /** The entity type each page's custom properties belong to, and its Explore tab. */
 const EXPLORE: Partial<
-  Record<EntityLabel, { entityType: string; tab: string }>
+  Record<ValuesLabel, { entityType: string; tab: string }>
 > = {
+  ApiCollection: { entityType: 'apiCollection', tab: 'apiCollection' },
+  Database: { entityType: 'database', tab: 'database' },
+  DatabaseSchema: { entityType: 'databaseSchema', tab: 'databaseSchema' },
   Table: { entityType: 'table', tab: 'tables' },
   ApiEndpoint: { entityType: 'apiEndpoint', tab: 'apiEndpoint' },
   StoredProcedure: { entityType: 'storedProcedure', tab: 'storedProcedure' },
@@ -63,6 +188,8 @@ const EXPLORE: Partial<
   },
   Metric: { entityType: 'metric', tab: 'metric' },
   Chart: { entityType: 'chart', tab: 'charts' },
+  GlossaryTerm: { entityType: 'glossaryTerm', tab: 'glossaries' },
+  DataProduct: { entityType: 'dataProduct', tab: 'dataProducts' },
 };
 
 /** The property of `type` these flows edit, named as the spec names it. */
@@ -108,11 +235,11 @@ const panelRow = (name: string) =>
  * changed to their second value.
  */
 export const describeCustomPropertyValues = (
-  label: EntityLabel,
+  label: ValuesLabel,
   types: FieldTypeName[] = ['string'],
   updated: FieldTypeName[] = ['string']
 ) => {
-  const config = entityConfig(label);
+  const config = configOf(label);
   const { entityType, tab } = EXPLORE[label] ?? { entityType: '', tab: '' };
   const properties = types.map(propertyFor);
 
@@ -123,7 +250,7 @@ export const describeCustomPropertyValues = (
       ' and '
     )} on the Custom Properties tab`, async () => {
       serveEntityType(entityType, properties);
-      const { server } = await mountEntityPage(config, ADMIN);
+      const { server } = await mountPage(label, config);
       await userEvent.click(page.getByTestId('custom_properties'));
 
       await expect
@@ -162,9 +289,6 @@ export const describeCustomPropertyValues = (
         // The panel's overview tab: lineage counts and data quality.
         http.get('/api/v1/lineage/getPaginationInfo', () =>
           HttpResponse.json({ upstreamDepthInfo: [], downstreamDepthInfo: [] })
-        ),
-        http.get('/api/v1/dataQuality/testCases', () =>
-          HttpResponse.json(EMPTY_LIST)
         ),
         http.get('/api/v1/dataQuality/testCases/testCaseIncidentStatus', () =>
           HttpResponse.json(EMPTY_LIST)

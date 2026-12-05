@@ -243,12 +243,15 @@ const GlossaryTermsV1 = ({
 
   useEffect(() => {
     // Adding manual wait for ES to update assets when glossary term is renamed
-    setTimeout(() => {
+    const assetCountTimer = setTimeout(() => {
       fetchGlossaryTermAssets();
     }, 500);
     if (!isVersionView) {
       Promise.all([fetchTaskCounts(), fetchActivityCount()]);
     }
+
+    // A term left within the wait must not search for its assets afterwards.
+    return () => clearTimeout(assetCountTimer);
   }, [glossaryFqn, isVersionView]);
 
   const updatedGlossaryTerm = useMemo(() => {
