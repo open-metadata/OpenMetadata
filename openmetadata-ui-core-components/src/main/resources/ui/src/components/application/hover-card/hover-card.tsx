@@ -25,6 +25,9 @@ import {
 } from 'react-aria-components';
 import { cx } from '@/utils/cx';
 
+/** Long enough for the pointer to cross the gap between the trigger and the card. */
+export const HOVER_CARD_CLOSE_DELAY = 200;
+
 export interface HoverCardProps {
   /** The trigger element. */
   children: ReactNode;
@@ -59,7 +62,7 @@ export const HoverCard = ({
   content,
   placement = 'bottom',
   openDelay = 300,
-  closeDelay = 200,
+  closeDelay = HOVER_CARD_CLOSE_DELAY,
   isDisabled,
   isExternalTriggerHovered,
   onCloseComplete,

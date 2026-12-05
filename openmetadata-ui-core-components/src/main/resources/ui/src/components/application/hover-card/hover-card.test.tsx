@@ -12,7 +12,7 @@
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HoverCard } from './hover-card';
+import { HOVER_CARD_CLOSE_DELAY, HoverCard } from './hover-card';
 
 const card = (props: Partial<Parameters<typeof HoverCard>[0]> = {}) => (
   <HoverCard content={<a href="/profile">Profile</a>} {...props}>
@@ -136,6 +136,33 @@ describe('HoverCard', () => {
 
     act(() => link.blur());
     advance(200);
+
+    expect(screen.queryByText('Profile')).toBeNull();
+    expect(onCloseComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an externally triggered card open past closeDelay while only the pointer is in it', () => {
+    const onCloseComplete = vi.fn();
+    const { rerender } = renderCard({
+      isExternalTriggerHovered: true,
+      onCloseComplete,
+    });
+    advance(300);
+    const surface = screen.getByText('Profile').parentElement as HTMLElement;
+
+    rerender(card({ isExternalTriggerHovered: false, onCloseComplete }));
+    fireEvent.mouseEnter(surface, { pointerType: 'mouse' });
+    advance(HOVER_CARD_CLOSE_DELAY + 1);
+
+    expect(screen.getByText('Profile')).toBeInTheDocument();
+    expect(onCloseComplete).not.toHaveBeenCalled();
+
+    fireEvent.mouseLeave(surface, { pointerType: 'mouse' });
+    advance(HOVER_CARD_CLOSE_DELAY - 1);
+
+    expect(screen.getByText('Profile')).toBeInTheDocument();
+
+    advance(1);
 
     expect(screen.queryByText('Profile')).toBeNull();
     expect(onCloseComplete).toHaveBeenCalledTimes(1);
