@@ -20,6 +20,17 @@
       "resources" : ["All"],
       "operations": ["EditDisplayName"],
       "effect": "deny"
+    },
+    {
+      "name": "DeleteTestCaseFailedRowsSample-Allow",
+      "description": "Allow bots to clear failed rows samples for test cases",
+      "resources": [
+        "testCase"
+      ],
+      "operations": [
+        "DeleteTestCaseFailedRowsSample"
+      ],
+      "effect": "allow"
     }
   ]
 }

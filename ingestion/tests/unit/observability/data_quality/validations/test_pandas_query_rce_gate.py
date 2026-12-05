@@ -49,7 +49,9 @@ def build_validator(cls, parameter_values=None):
     """Minimal validator built the way the runner does, without an OM client."""
     validator = cls.__new__(cls)
     validator.runner = PandasRunnerStub([DataFrame({"a": [1, 2, 3], "ts": [20260101, 20260102, 20260103]})])
-    validator.test_case = type("TestCase", (), {"parameterValues": list(parameter_values or [])})()
+    validator.test_case = type(
+        "TestCase", (), {"parameterValues": list(parameter_values or []), "computePassedFailedRowCount": False}
+    )()
     validator.execution_date = datetime.now(timezone.utc)
     return validator
 
