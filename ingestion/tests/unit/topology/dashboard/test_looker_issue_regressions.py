@@ -387,15 +387,13 @@ def _view_data_model(view: LookMlView) -> DashboardDataModel:
     )
 
 
-def test_a_dimension_group_is_a_column_of_the_view_data_model() -> None:
-    """The explore side gets one dimension per timeframe from the API; a parsed view only has
-    the group, so dropping it leaves the view data model with no time dimension at all."""
+def test_a_dimension_group_expands_to_columns_of_the_view_data_model() -> None:
     view = LkmlFile.model_validate(lkml.load(VIEW_WITH_DIMENSION_GROUP)).views[0]
 
     columns = get_columns_from_model(view)
 
-    assert [model_str(column.name) for column in columns] == ["id", "created"]
-    assert columns[1].dataType is DataType.TIME
+    assert [model_str(column.name) for column in columns] == ["id", "created_date", "created_month"]
+    assert all(column.dataType is DataType.DATE for column in columns[1:])
 
 
 def test_dimension_group_column_lineage_reaches_the_data_model_column() -> None:
@@ -420,9 +418,12 @@ def test_dimension_group_column_lineage_reaches_the_data_model_column() -> None:
         source._extract_column_lineage(view), table, _view_data_model(view)
     )
 
-    assert [([model_str(column) for column in edge.fromColumns], model_str(edge.toColumn)) for edge in edges] == [
-        (["trino.db.public.orders.created_at"], "looker.orders_view.created")
-    ]
+    assert {
+        tuple([model_str(column) for column in edge.fromColumns] + [model_str(edge.toColumn)]) for edge in edges
+    } == {
+        ("trino.db.public.orders.created_at", "looker.orders_view.created_date"),
+        ("trino.db.public.orders.created_at", "looker.orders_view.created_month"),
+    }
 
 
 TABLE_FQN = "trino_service.demo_db.schema_prod.table_name"
@@ -493,7 +494,7 @@ def _derived_lineage(view: LookMlView) -> list:
         pytest.param(
             "SELECT created_at",
             "dimension_group: created { type: time timeframes: [date, month] sql: ${TABLE}.created_at ;; }",
-            {("created_at", "created")},
+            {("created_at", "created_date"), ("created_at", "created_month")},
             id="dimension_group",
         ),
         pytest.param(
