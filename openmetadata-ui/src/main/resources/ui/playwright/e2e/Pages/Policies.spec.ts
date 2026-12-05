@@ -26,6 +26,7 @@ import {
   UPDATED_POLICY_NAME,
   UPDATED_RULE_NAME,
 } from '../../constant/permission';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import {
   PolicyClass,
@@ -45,6 +46,9 @@ import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { validateFormNameFieldInput } from '../../utils/form';
 import { getElementWithPagination } from '../../utils/roles';
 import { settingClick } from '../../utils/sidebar';
+
+const BROWSER_TEST =
+  'src/test/browser/access-control/PoliciesSettings.browser.test.tsx';
 
 // use the admin user to login
 test.use({ storageState: 'playwright/.auth/admin.json' });
@@ -109,7 +113,13 @@ test.describe(
       await waitForAllLoadersToDisappear(page);
     });
 
-    test('Add new policy with invalid condition', async ({ page }) => {
+    test(
+      'Add new policy with invalid condition',
+      migratedTo.split(
+        BROWSER_TEST,
+        'PolicyResourceIT#{test_removingThePolicysLastRuleIsRejected,test_validateConditionAcceptsAValidConditionAndRejectsAnInvalidOne}'
+      ),
+      async ({ page }) => {
       test.slow(true);
 
       await test.step('Default Policies and Roles should be displayed', async () => {
@@ -339,7 +349,10 @@ test.describe(
       });
     });
 
-    test('Policy should have associated rules and teams', async ({ page }) => {
+    test(
+      'Policy should have associated rules and teams',
+      migratedTo.browser(BROWSER_TEST),
+      async ({ page }) => {
       const policyElement = page.locator('[data-testid="policy-name"]', {
         hasText: DEFAULT_POLICIES.organizationPolicy,
       });
@@ -384,7 +397,7 @@ test.describe(
       ).toBeVisible();
     });
 
-    test('Delete policy action from manage button options', async ({
+    test('Delete policy action from manage button options', migratedTo.browser(BROWSER_TEST), async ({
       page,
     }) => {
       // API-create + full page reload + paginated list scan + manage/delete
