@@ -24,6 +24,7 @@ import {
 import QueryString from 'qs';
 import {
   FunctionComponent,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -32,15 +33,16 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import withSuspenseFallback, {
+  TAB_CONTENT_FALLBACK,
+} from '../../components/AppRouter/withSuspenseFallback';
 import AirflowMessageBanner from '../../components/common/AirflowMessageBanner/AirflowMessageBanner';
 import { PagingHandlerParams } from '../../components/common/NextPrevious/NextPrevious.interface';
 import TabsLabel from '../../components/common/TabsLabel/TabsLabel.component';
-import TestConnection from '../../components/common/TestConnection/TestConnection';
-import DataModelTable from '../../components/Dashboard/DataModel/DataModels/DataModelsTable';
+import TestConnection from '../../components/common/TestConnection/TestConnection.lazy';
+import DataModelTable from '../../components/Dashboard/DataModel/DataModels/DataModelsTable.lazy';
 import { DataAssetsHeader } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.component';
 import { DataAssetWithDomains } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.interface';
-import FilesTable from '../../components/DriveService/File/FilesTable/FilesTable';
-import SpreadsheetsTable from '../../components/DriveService/Spreadsheet/SpreadsheetsTable/SpreadsheetsTable';
 import EntityDetailsPageSkeleton from '../../components/Entity/EntityDetailsPageSkeleton/EntityDetailsPageSkeleton';
 import { useEntityExportModalProvider } from '../../components/Entity/EntityExportModalProvider/EntityExportModalProvider.component';
 import { EntityName } from '../../components/Modals/EntityNameModal/EntityNameModal.interface';
@@ -49,7 +51,6 @@ import { useMetadataAgents } from '../../components/ServiceAgents/hooks/useMetad
 import ServiceInsightsTab from '../../components/ServiceInsights/ServiceInsightsTab';
 import { WorkflowStatesData } from '../../components/ServiceInsights/ServiceInsightsTab.interface';
 import { useApplicationsProvider } from '../../components/Settings/Applications/ApplicationsProvider/ApplicationsProvider';
-import Ingestion from '../../components/Settings/Services/Ingestion/Ingestion.component';
 import ServiceAttributesCard from '../../components/Settings/Services/ServiceAttributes/ServiceAttributesCard';
 import ServiceConnectionDetails from '../../components/Settings/Services/ServiceConnectionDetails/ServiceConnectionDetails.component';
 import ServiceSectionCard from '../../components/Settings/Services/ServiceSectionCard/ServiceSectionCard';
@@ -185,7 +186,36 @@ import { updateTierTag } from '../../utils/TagsPureUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import './service-details-page.less';
-import ServiceMainTabContent from './ServiceMainTabContent';
+
+const ServiceMainTabContent = withSuspenseFallback(
+  lazy(() => import('./ServiceMainTabContent')),
+  TAB_CONTENT_FALLBACK
+);
+
+const FilesTable = withSuspenseFallback(
+  lazy(
+    () => import('../../components/DriveService/File/FilesTable/FilesTable')
+  ),
+  TAB_CONTENT_FALLBACK
+);
+
+const SpreadsheetsTable = withSuspenseFallback(
+  lazy(
+    () =>
+      import(
+        '../../components/DriveService/Spreadsheet/SpreadsheetsTable/SpreadsheetsTable'
+      )
+  ),
+  TAB_CONTENT_FALLBACK
+);
+
+const Ingestion = withSuspenseFallback(
+  lazy(
+    () =>
+      import('../../components/Settings/Services/Ingestion/Ingestion.component')
+  ),
+  TAB_CONTENT_FALLBACK
+);
 
 const CUSTOM_SERVICE_TYPES = new Set<string>([
   DashboardServiceType.CustomDashboard,
@@ -2198,7 +2228,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
             <DataAssetsHeader
               isRecursiveDelete
               afterDeleteAction={afterDeleteAction}
-              afterDomainUpdateAction={afterDomainUpdateAction}
+              afterEntityUpdateAction={afterDomainUpdateAction}
               afterTriggerAction={afterAutoPilotAppTrigger}
               dataAsset={serviceDetails}
               disableRunAgentsButton={disableRunAgentsButton}

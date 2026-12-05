@@ -83,6 +83,7 @@ export * from './base/select/tag-select';
 export * from './base/skeleton/skeleton';
 export * from './base/skeleton/skeleton-paragraph';
 export * from './base/slider/slider';
+export * from './base/sparkline/sparkline';
 export * from './base/tags/base-components/tag-checkbox';
 export * from './base/tags/base-components/tag-close-x';
 export * from './base/tags/tags';
@@ -162,6 +163,9 @@ export * from './application/date-picker/date-range-picker';
 export * from './application/date-picker/range-calendar';
 export * from './application/date-picker/range-preset';
 export * from './application/empty-placeholder/empty-placeholder';
+export * from './application/context-card/context-card';
+export * from './application/context-card/context-card.types';
+export * from './application/context-card/context-hover-card';
 export * from './application/hover-card/hover-card';
 export * from './application/modals/modal';
 export * from './application/modals/simple-modal';
@@ -196,6 +200,10 @@ export * from './common/document-title/document-title';
 
 // Page header
 export * from './application/page-header/page-header';
+export * from './application/stat-card/stat-card';
+export * from './application/user/user-avatar';
+export * from './application/user/user-avatar-stack';
+export * from './application/user/user-badge';
 
 // Foundations
 export * from './foundations/dot-icon';

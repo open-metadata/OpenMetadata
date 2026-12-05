@@ -20,6 +20,7 @@ java-unit:
   - '.github/actions/java-backend-report/**'
   - '.github/actions/hydrate-maven-cache/**'
   - '.github/scripts/summarize_surefire.py'
+  - 'specs/tla/**'
   - 'openmetadata-service/**'
   - 'openmetadata-spec/**'
   - 'openmetadata-shaded-deps/**'
@@ -178,6 +179,7 @@ ui-unit:
   - openmetadata-ui/src/main/resources/ui/src/**
   - openmetadata-ui/src/main/resources/ui/scripts/sso-dev-server*
   - openmetadata-ui/src/main/resources/ui/scripts/emoji-shortcodes*
+  - openmetadata-ui/src/main/resources/ui/scripts/bundle-route-budget*
   - openmetadata-ui/src/main/resources/ui/jest.config.js
   - openmetadata-ui/src/main/resources/ui/package.json
   - openmetadata-ui/src/main/resources/ui/yarn.lock

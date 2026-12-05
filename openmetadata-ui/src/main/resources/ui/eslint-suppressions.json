@@ -732,7 +732,7 @@
   },
   "playwright/utils/taskWorkflow.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 2
+      "count": 1
     },
     "playwright/no-wait-for-selector": {
       "count": 1
@@ -799,11 +799,6 @@
     }
   },
   "src/components/DataQuality/TestSuite/TestSuiteList/TestSuites.component.tsx": {
-    "openmetadata-ui-patterns/no-new-om-tokens": {
-      "count": 1
-    }
-  },
-  "src/components/Database/RetentionPeriod/RetentionPeriod.component.tsx": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
       "count": 1
     }

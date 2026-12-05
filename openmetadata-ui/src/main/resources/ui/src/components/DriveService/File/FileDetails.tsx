@@ -249,8 +249,6 @@ function FileDetails({
     const tabs = fileClassBase.getFileDetailPageTabs({
       activityFeedTab: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.FILE}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}
@@ -336,7 +334,7 @@ function FileDetails({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateFileDetailsState}
+            afterEntityUpdateAction={updateFileDetailsState}
             dataAsset={fileDetails}
             entityType={EntityType.FILE}
             openTaskCount={feedCount.openTaskCount}

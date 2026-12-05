@@ -7,10 +7,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import lombok.experimental.UtilityClass;
+import org.openmetadata.schema.entity.context.ContextMemorySourceType;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.teams.User;
@@ -33,6 +35,7 @@ public class VectorSearchQueryBuilder {
   public static final int DEFAULT_KNN_NUM_CANDIDATES_MULTIPLIER = 2;
   private static final ObjectMapper CLAUSE_MAPPER = new ObjectMapper();
   public static final int ES_MAX_KNN_NUM_CANDIDATES = 10_000;
+  static final int FILE_MEMORY_CANDIDATE_LIMIT = 100;
 
   /**
    * Consulted only for its engine-independent predicates ({@code isSubjectResolvable}) and field
@@ -81,6 +84,15 @@ public class VectorSearchQueryBuilder {
   /** As above, with the anchors the request pins already evaluated for its subject. */
   static String build(
       float[] vector, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
+    return build(vector, parameters, readableAnchorIds, null);
+  }
+
+  /** As above, additionally pushing a compiled RBAC filter clause into {@code knn.filter}. */
+  static String build(
+      float[] vector,
+      VectorSearchParameters parameters,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
     StringBuilder sb =
         new StringBuilder(512)
             .append("{\"size\":")
@@ -89,7 +101,7 @@ public class VectorSearchQueryBuilder {
             .append(parameters.from())
             .append(",\"_source\":{\"excludes\":[\"embedding\"]}")
             .append(",\"query\":");
-    appendKnnQuery(sb, vector, parameters, readableAnchorIds);
+    appendKnnQuery(sb, vector, parameters, readableAnchorIds, rbacFilterJson);
     sb.append('}');
     return sb.toString();
   }
@@ -120,8 +132,17 @@ public class VectorSearchQueryBuilder {
   /** As above, with the anchors the request pins already evaluated for its subject. */
   public static String buildQuery(
       float[] vector, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
+    return buildQuery(vector, parameters, readableAnchorIds, null);
+  }
+
+  /** As above, additionally pushing a compiled RBAC filter clause into {@code knn.filter}. */
+  public static String buildQuery(
+      float[] vector,
+      VectorSearchParameters parameters,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
     StringBuilder sb = new StringBuilder(512);
-    appendKnnQuery(sb, vector, parameters, readableAnchorIds);
+    appendKnnQuery(sb, vector, parameters, readableAnchorIds, rbacFilterJson);
     return sb.toString();
   }
 
@@ -129,7 +150,8 @@ public class VectorSearchQueryBuilder {
       StringBuilder sb,
       float[] vector,
       VectorSearchParameters parameters,
-      Set<String> readableAnchorIds) {
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
     sb.append("{\"knn\":{\"embedding\":{\"vector\":").append(Arrays.toString(vector));
 
     // OpenSearch KNN supports either min_score or k, not both. When min_score is set,
@@ -145,7 +167,7 @@ public class VectorSearchQueryBuilder {
     sb.append(",\"filter\":{\"bool\":{\"must\":[");
     appendFilterMustClauses(sb, parameters.filters(), parameters.queryFilter());
     sb.append("]"); // close must array
-    appendMemoryVisibilityFilter(sb, parameters, readableAnchorIds);
+    appendSecurityFilters(sb, parameters, readableAnchorIds, rbacFilterJson);
     sb.append("}}"); // close bool and filter
 
     sb.append("}}}"); // close embedding, knn, query
@@ -159,7 +181,16 @@ public class VectorSearchQueryBuilder {
    */
   public static String buildQueryClause(
       float[] vector, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
-    ObjectNode root = readObject(buildQuery(vector, parameters, readableAnchorIds));
+    return buildQueryClause(vector, parameters, readableAnchorIds, null);
+  }
+
+  /** As above, additionally pushing a compiled RBAC filter clause into {@code knn.filter}. */
+  public static String buildQueryClause(
+      float[] vector,
+      VectorSearchParameters parameters,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
+    ObjectNode root = readObject(buildQuery(vector, parameters, readableAnchorIds, rbacFilterJson));
     ((ObjectNode) root.path("knn").path("embedding")).put("ignore_unmapped", true);
     return root.toString();
   }
@@ -175,12 +206,23 @@ public class VectorSearchQueryBuilder {
       VectorSearchParameters parameters,
       int numCandidatesMultiplier,
       Set<String> readableAnchorIds) {
+    return buildNativeESQueryClause(
+        vector, parameters, numCandidatesMultiplier, readableAnchorIds, null);
+  }
+
+  /** As above, additionally pushing a compiled RBAC filter clause into {@code knn.filter}. */
+  public static String buildNativeESQueryClause(
+      float[] vector,
+      VectorSearchParameters parameters,
+      int numCandidatesMultiplier,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
     StringBuilder sb = new StringBuilder(512);
     appendNativeKnnHead(sb, vector, parameters, numCandidatesMultiplier);
     sb.append(",\"filter\":{\"bool\":{\"must\":[");
     appendFilterMustClauses(sb, parameters.filters(), parameters.queryFilter());
     sb.append("]");
-    appendMemoryVisibilityFilter(sb, parameters, readableAnchorIds);
+    appendSecurityFilters(sb, parameters, readableAnchorIds, rbacFilterJson);
     sb.append("}}}}");
     return readObject(sb.toString()).toString();
   }
@@ -189,14 +231,12 @@ public class VectorSearchQueryBuilder {
   private static void appendNativeKnnHead(
       StringBuilder sb, float[] vector, VectorSearchParameters parameters, int multiplier) {
     int k = Math.min(parameters.k(), ES_MAX_KNN_NUM_CANDIDATES);
-    long candidates = (long) k * multiplier;
-    int numCandidates = (int) Math.max(100, Math.min(candidates, (long) ES_MAX_KNN_NUM_CANDIDATES));
     sb.append("{\"knn\":{\"field\":\"embedding\",\"query_vector\":")
         .append(Arrays.toString(vector))
         .append(",\"k\":")
         .append(k)
         .append(",\"num_candidates\":")
-        .append(numCandidates);
+        .append(numCandidates(k, multiplier));
     if (parameters.threshold() > 0.0) {
       sb.append(",\"similarity\":").append(2 * parameters.threshold() - 1);
     }
@@ -257,13 +297,20 @@ public class VectorSearchQueryBuilder {
       VectorSearchParameters parameters,
       int numCandidatesMultiplier,
       Set<String> readableAnchorIds) {
+    return buildNativeESQuery(vector, parameters, numCandidatesMultiplier, readableAnchorIds, null);
+  }
+
+  /** As above, additionally pushing a compiled RBAC filter clause into {@code knn.filter}. */
+  static String buildNativeESQuery(
+      float[] vector,
+      VectorSearchParameters parameters,
+      int numCandidatesMultiplier,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
     // Compute in long to avoid int overflow when k * numCandidatesMultiplier exceeds
     // Integer.MAX_VALUE; clamp to Elasticsearch's engine maximum of 10,000 so any admitted k
     // (MAX_K = 10_000) yields a valid request — Elasticsearch rejects num_candidates above
     // 10,000 with a 400.
-    long candidatesLong = (long) parameters.k() * (long) numCandidatesMultiplier;
-    int numCandidates =
-        (int) Math.max(100, Math.min(candidatesLong, (long) ES_MAX_KNN_NUM_CANDIDATES));
     StringBuilder sb =
         new StringBuilder(512)
             .append("{\"size\":")
@@ -278,37 +325,108 @@ public class VectorSearchQueryBuilder {
             .append(",\"k\":")
             .append(parameters.k())
             .append(",\"num_candidates\":")
-            .append(numCandidates);
+            .append(numCandidates(parameters.k(), numCandidatesMultiplier));
 
     sb.append(",\"filter\":{\"bool\":{\"must\":[");
     appendFilterMustClauses(sb, parameters.filters(), parameters.queryFilter());
     sb.append("]");
-    appendMemoryVisibilityFilter(sb, parameters, readableAnchorIds);
+    appendSecurityFilters(sb, parameters, readableAnchorIds, rbacFilterJson);
     sb.append("}}");
     sb.append("}}");
     return sb.toString();
   }
 
+  private static int numCandidates(int k, int multiplier) {
+    return (int) Math.max(100, Math.min((long) k * multiplier, ES_MAX_KNN_NUM_CANDIDATES));
+  }
+
+  static String buildOpenSearchFileAnchorProbe(
+      float[] vector, VectorSearchParameters parameters, String rbacFilterJson) {
+    return fileAnchorProbe(
+        "query",
+        Map.of(
+            "knn",
+            Map.of(
+                "embedding",
+                Map.of(
+                    "vector", vector,
+                    "k", FILE_MEMORY_CANDIDATE_LIMIT,
+                    "filter", fileAnchorProbeFilter(parameters, rbacFilterJson)))));
+  }
+
+  static String buildElasticSearchFileAnchorProbe(
+      float[] vector,
+      VectorSearchParameters parameters,
+      String rbacFilterJson,
+      int numCandidatesMultiplier) {
+    return fileAnchorProbe(
+        "knn",
+        Map.of(
+            "field",
+            "embedding",
+            "query_vector",
+            vector,
+            "k",
+            FILE_MEMORY_CANDIDATE_LIMIT,
+            "num_candidates",
+            numCandidates(FILE_MEMORY_CANDIDATE_LIMIT, numCandidatesMultiplier),
+            "filter",
+            fileAnchorProbeFilter(parameters, rbacFilterJson)));
+  }
+
+  private static String fileAnchorProbe(String queryKey, Map<String, Object> query) {
+    return JsonUtils.pojoToJson(
+        Map.of(
+            "size",
+            FILE_MEMORY_CANDIDATE_LIMIT,
+            "_source",
+            List.of(ContextMemoryIndex.FIELD_ANCHOR_ID),
+            "track_total_hits",
+            false,
+            "timeout",
+            "30s",
+            queryKey,
+            query));
+  }
+
+  private static JsonNode fileAnchorProbeFilter(
+      VectorSearchParameters parameters, String rbacFilterJson) {
+    final Map<String, List<String>> filters =
+        new HashMap<>(parameters.filters() == null ? Map.of() : parameters.filters());
+    filters.put(ContextMemorySearchVisibility.FIELD_ENTITY_TYPE, List.of(Entity.CONTEXT_MEMORY));
+    filters.put("sourceType", List.of(ContextMemorySourceType.FILE_EXTRACTION.value()));
+    filters.put(ContextMemoryIndex.FIELD_STATUS, List.of(ContextMemoryStatus.APPROVED.value()));
+    filters.put(
+        ContextMemorySearchVisibility.FIELD_VISIBILITY, List.of(MemoryVisibility.ENTITY.value()));
+    final StringBuilder query = new StringBuilder("{\"bool\":{\"filter\":[");
+    appendFilterMustClauses(query, filters, parameters.queryFilter());
+    query
+        .append(",{\"exists\":{\"field\":\"")
+        .append(ContextMemoryIndex.FIELD_ANCHOR_ID)
+        .append("\"}}");
+    if (!nullOrEmpty(rbacFilterJson)) {
+      query.append(',').append(rbacFilterJson);
+    }
+    query
+        .append("],\"must_not\":[")
+        .append(termClause(ContextMemoryIndex.FIELD_ANCHOR_ID, ContextMemoryIndex.UNANCHORED))
+        .append("]}}");
+    return readObject(query.toString());
+  }
+
   /**
-   * Constrain context memory documents to those the subject may see. Non-memory documents always
-   * pass, so this is safe to AND into every vector query — and it is applied unconditionally,
-   * because a caller cannot be trusted to remember a privacy filter.
-   *
-   * <p>Note the deliberate difference from {@link
-   * ContextMemorySearchVisibility#buildVisibilityFilter}, where a null or unresolvable subject means
-   * "no filter" and each call site opts into {@code buildOrgWideOnlyFilter}: this builder serves
-   * callers that pass no identity at all, so the safe default lives here rather than in call-site
-   * discipline. Unknown subject means org-wide memories only; admins still see only Approved
-   * memories in normal search, plus their own pending ones when the filters ask for them.
+   * Appends the non-scoring security {@code filter} clauses: context-memory visibility first (index
+   * 0) followed by the compiled RBAC policy filter when present.
    */
-  private static void appendMemoryVisibilityFilter(
-      StringBuilder sb, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
+  private static void appendSecurityFilters(
+      StringBuilder sb,
+      VectorSearchParameters parameters,
+      Set<String> readableAnchorIds,
+      String rbacFilterJson) {
     SubjectContext subjectContext = parameters.subjectContext();
     boolean enforceVisibility = MEMORY_VISIBILITY.isVisibilityEnforced(subjectContext);
-    // A sibling `filter` array rather than another `must` entry: a security constraint must not
-    // contribute to the relevance score, and keeping it out of `must` also keeps the
-    // caller-supplied
-    // filter list exactly as the caller expressed it.
+    // A sibling `filter` array rather than another `must` entry: security constraints must not
+    // contribute to the relevance score, and keeping them out of `must` preserves caller filters.
     sb.append(",\"filter\":[{\"bool\":{\"should\":[");
     // Branch 1: anything governed by neither rule.
     sb.append("{\"bool\":{\"must_not\":[{\"terms\":{\"")
@@ -347,7 +465,19 @@ public class VectorSearchQueryBuilder {
     if (MEMORY_VISIBILITY.isSubjectResolvable(subjectContext) && !ownerStatuses.isEmpty()) {
       appendOwnMemoriesInBranch(sb, subjectContext.user(), ownerStatuses);
     }
-    sb.append("]}}]");
+    sb.append("]}}");
+    if (!nullOrEmpty(rbacFilterJson)) {
+      // Fail closed on chunk docs written before CHUNK_DOC_VERSION carried the full RBAC field set
+      // (policyTags, domains.{id,fullyQualifiedName}, owners.type, reviewers.id, service.id):
+      // admit only v9+ chunks or entity-index docs (which carry id.keyword and have no docVersion).
+      sb.append(',').append(rbacFilterJson);
+      sb.append(",{\"bool\":{\"should\":[{\"range\":{\"docVersion\":{\"gte\":")
+          .append(VectorDocBuilder.CHUNK_DOC_VERSION)
+          .append(
+              "}}},{\"bool\":{\"must\":[{\"exists\":{\"field\":\"id.keyword\"}}],"
+                  + "\"must_not\":[{\"exists\":{\"field\":\"docVersion\"}}]}}]}}");
+    }
+    sb.append(']');
   }
 
   /**

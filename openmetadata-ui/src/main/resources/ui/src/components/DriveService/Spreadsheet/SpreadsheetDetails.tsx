@@ -315,8 +315,6 @@ function SpreadsheetDetails({
       childrenCount: 0,
       activityFeedTab: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.SPREADSHEET}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}
@@ -409,7 +407,7 @@ function SpreadsheetDetails({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateSpreadsheetDetailsState}
+            afterEntityUpdateAction={updateSpreadsheetDetailsState}
             dataAsset={spreadsheetDetails}
             entityType={EntityType.SPREADSHEET}
             openTaskCount={feedCount.openTaskCount}

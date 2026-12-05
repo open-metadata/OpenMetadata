@@ -1,5 +1,6 @@
 package org.openmetadata.service.governance.workflows.elements.triggers;
 
+import static org.openmetadata.service.governance.workflows.Workflow.CHANGED_BY_BOT_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.CHANGE_REQUEST_ID_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.CHANGE_REQUEST_REVISION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.CHANGE_REQUEST_WORKFLOW_VARIABLE;
@@ -253,6 +254,9 @@ public class EventBasedEntityTrigger implements TriggerInterface {
     }
     if (!triggerOutputs.contains(TRIGGERING_EVENT_TYPE_VARIABLE)) {
       inputParameters.add(passThrough(TRIGGERING_EVENT_TYPE_VARIABLE));
+    }
+    if (!triggerOutputs.contains(CHANGED_BY_BOT_VARIABLE)) {
+      inputParameters.add(passThrough(CHANGED_BY_BOT_VARIABLE));
     }
 
     // Dynamically add any additional outputs declared in trigger - Eg updatedBy in

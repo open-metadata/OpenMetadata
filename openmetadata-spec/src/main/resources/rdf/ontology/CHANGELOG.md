@@ -20,6 +20,14 @@ this repository.
   active release. The asset owns both edges: its writes replace them and its delete removes them.
   See ADR:2026-10-19-native-concept-bindings-remain-operational-metadata.
 
+### Added — Access-policy literals
+
+- `om:policyTagFQN` (entity → tag FQN): every tag access policies match on, including nested
+  child tags such as column tags, written directly on the entity so the Fuseki policy filter needs
+  no traversal.
+- `om:serviceEnvironment` (service → environment, such as `Production`), from the service's
+  attributes, for policies that match on service environment.
+
 ### Added — Test suite and test definition links
 
 - `om:belongsToTestSuite` (test case → `om:TestSuite`) and `om:hasTestDefinition` (test case →

@@ -112,8 +112,6 @@ export const getStoredProcedureDetailsPageTabs = ({
       key: EntityTabs.ACTIVITY_FEED,
       children: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.STORED_PROCEDURE}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}
