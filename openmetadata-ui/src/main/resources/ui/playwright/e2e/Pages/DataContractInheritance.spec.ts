@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { expect, Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
@@ -31,6 +32,9 @@ import { addAssetsToDataProduct, selectDataProduct } from '../../utils/domain';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { sidebarClick } from '../../utils/sidebar';
 import { test } from '../fixtures/pages';
+
+const BROWSER_TEST =
+  'src/test/browser/data-contracts/DataContractInheritance.browser.test.tsx';
 
 const DATA_PRODUCT_CONTRACT_DETAILS = {
   name: `dp_contract_${uuid()}`,
@@ -410,7 +414,7 @@ test.describe('Data Contract Inheritance', () => {
     await redirectToHomePage(page);
   });
 
-  test('Full Contract Inheritance - Asset inherits full contract from Data Product', async ({
+  test('Full Contract Inheritance - Asset inherits full contract from Data Product', migratedTo.split(BROWSER_TEST, 'DataContractInheritanceIT#anAssetWithoutAContractInheritsTheDataProductsWholeContract'), async ({
     page,
   }) => {
     test.setTimeout(300000);
@@ -505,7 +509,7 @@ test.describe('Data Contract Inheritance', () => {
     });
   });
 
-  test('Partial Contract Inheritance - Asset contract merges with Data Product contract', async ({
+  test('Partial Contract Inheritance - Asset contract merges with Data Product contract', migratedTo.split(BROWSER_TEST, 'DataContractInheritanceIT#anAssetContractKeepsItsOwnPartsAndInheritsTheRest'), async ({
     page,
   }) => {
     test.setTimeout(300000);
@@ -634,7 +638,7 @@ test.describe('Data Contract Inheritance', () => {
     });
   });
 
-  test('Edit Asset Contract - Add SLA when inheriting SLA from Data Product (PATCH should use /add not /replace)', async ({
+  test('Edit Asset Contract - Add SLA when inheriting SLA from Data Product (PATCH should use /add not /replace)', migratedTo.split(BROWSER_TEST, 'DataContractInheritanceIT#addingAnSlaToAnAssetContractReplacesTheInheritedOne'), async ({
     page,
   }) => {
     test.setTimeout(300000);
@@ -808,7 +812,7 @@ test.describe('Data Contract Inheritance', () => {
     });
   });
 
-  test('Edit Inherited Contract - Creates new asset contract instead of modifying parent', async ({
+  test('Edit Inherited Contract - Creates new asset contract instead of modifying parent', migratedTo.browser(BROWSER_TEST), async ({
     page,
   }) => {
     test.setTimeout(300000);
@@ -958,7 +962,7 @@ test.describe('Data Contract Inheritance', () => {
     });
   });
 
-  test('Delete Button Disabled - Fully inherited contracts cannot be deleted', async ({
+  test('Delete Button Disabled - Fully inherited contracts cannot be deleted', migratedTo.browser(BROWSER_TEST), async ({
     page,
   }) => {
     test.setTimeout(300000);
@@ -1028,7 +1032,7 @@ test.describe('Data Contract Inheritance', () => {
     });
   });
 
-  test('Run Validation - Inherited contract validation uses entity-based validation', async ({
+  test('Run Validation - Inherited contract validation uses entity-based validation', migratedTo.split(BROWSER_TEST, 'DataContractInheritanceIT#validatingAnAssetThatOnlyInheritsStoresTheResultOnTheAsset'), async ({
     page,
   }) => {
     test.setTimeout(300000);
@@ -1110,7 +1114,7 @@ test.describe('Data Contract Inheritance', () => {
     });
   });
 
-  test('Remove Asset - Inherited contract no longer shown when asset is removed from Data Product', async ({
+  test('Remove Asset - Inherited contract no longer shown when asset is removed from Data Product', migratedTo.javaIT('DataContractInheritanceIT#removingTheAssetFromTheDataProductDropsTheInheritedContract'), async ({
     page,
   }) => {
     test.setTimeout(300000);
@@ -1206,7 +1210,7 @@ test.describe('Data Contract Inheritance', () => {
     });
   });
 
-  test('Delete Asset Contract - Falls back to showing inherited contract from Data Product', async ({
+  test('Delete Asset Contract - Falls back to showing inherited contract from Data Product', migratedTo.split(BROWSER_TEST, 'DataContractInheritanceIT#deletingTheAssetContractFallsBackToTheInheritedOne'), async ({
     page,
   }) => {
     test.setTimeout(300000);

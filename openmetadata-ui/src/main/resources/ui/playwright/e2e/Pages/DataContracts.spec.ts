@@ -189,6 +189,8 @@ test.describe('Data Contracts', () => {
     const entity = new EntityClass();
     const entityType = entity.getType();
     const lifecycleTest = DATA_CONTRACT_LIFECYCLE_BROWSER_TESTS[entityType];
+    // Table stays in Playwright: its contract's quality tests run through a
+    // real ingestion pipeline, which waitForDataContractExecution waits out.
     const testDetails = entitySupportsQuality(entityType)
       ? { tag: [PLAYWRIGHT_INGESTION_TAG_OBJ.tag] }
       : lifecycleTest
