@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Box, HookForm } from '@openmetadata/ui-core-components';
+import { HookForm } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import { noop } from 'lodash';
 import React, {
@@ -144,6 +144,9 @@ export const useFormDrawer = <T,>(config: FormDrawerConfig<T>) => {
         label: cancelLabel,
         color: 'tertiary',
         testId: cancelTestId,
+        // Only this hook's own save: callers' `loading`/`submitLoading` can
+        // mean data loading, which must stay cancellable.
+        disabled: isSubmitting,
         onClick: () => closeRef.current(),
       },
       primaryButton: {
@@ -338,7 +341,7 @@ export const useFormDrawerWithHook = <T extends FieldValues>(
             // The form column, not the drawer body, scrolls, so it carries the
             // padding and is the scroll-to-error target.
             formClassName={classNames(
-              'drawer-form-content tw:px-4 tw:py-6 tw:md:px-6',
+              'drawer-form-content tw:p-6',
               formHint.formClassName
             )}
             renderFieldDoc={formHint.renderDoc ?? renderDefaultFormHintDoc}
@@ -355,10 +358,7 @@ export const useFormDrawerWithHook = <T extends FieldValues>(
           <>
             {rest.headerActions}
             {isHintShown && (
-              // pr-10 clears the header's absolutely positioned close button.
-              <Box className="tw:pr-10">
-                <ShowHintToggle isSelected={showHint} onChange={setShowHint} />
-              </Box>
+              <ShowHintToggle isSelected={showHint} onChange={setShowHint} />
             )}
           </>
         ),
@@ -367,7 +367,7 @@ export const useFormDrawerWithHook = <T extends FieldValues>(
         body: {
           ...rest.body,
           className: classNames(
-            'tw:flex-row tw:gap-0 tw:px-0 tw:md:px-0',
+            'tw:flex-row tw:gap-0 tw:p-0 tw:md:px-0',
             rest.body?.className
           ),
         },
