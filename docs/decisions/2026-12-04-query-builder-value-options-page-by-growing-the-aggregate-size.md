@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-04 (initial)
 - **Deciders:** Vansh0310
-- **Guard:** `AdvancedSearchClassBase.test.ts` (one page of `PAGE_SIZE_LARGE`; a later page skips the debounce and keeps only the buckets past the offset), `OMSelectWidget.browser.test.tsx` and `OMMultiSelectWidget.browser.test.tsx` (scrolling pages in the rest, a typed search pages through itself, a late page for an old search is dropped, the list keeps its place past 100 options), core `combobox.test.tsx` (offset carried across the threshold, reset by a cleared search); the server's bucket order: reviewer
+- **Guard:** `AdvancedSearchClassBase.test.ts` (one page of `PAGE_SIZE_LARGE`; a later page skips the debounce and keeps only the buckets past the offset), `OMSelectWidget.browser.test.tsx` and `OMMultiSelectWidget.browser.test.tsx` (scrolling pages in the rest, a typed search pages through itself, a late page for an old search is dropped, the list keeps its place past 100 options), core `combobox.test.tsx` (offset carried across the threshold, reset by a cleared search); the server's bucket order: `SearchUtilsTest#mergeBestMatchAggregationsOnlyAppendsAsTheLimitGrows` (the merge at one limit opens the merge at a larger one)
 - **Related:** #26789
 
 ## Context

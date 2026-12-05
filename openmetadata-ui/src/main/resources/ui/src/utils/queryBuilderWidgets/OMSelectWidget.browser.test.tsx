@@ -116,9 +116,14 @@ describe('OMSelectWidget async paging', () => {
       .toBeInTheDocument();
 
     for (const offset of [50, 100, 150]) {
-      scrollOptionsToEnd();
+      // Scroll on every poll: a scroll that lands while the previous page is still in flight is ignored.
+      await expect
+        .poll(() => {
+          scrollOptionsToEnd();
 
-      await expect.poll(() => pagedOffsets(asyncFetch).at(-1)).toBe(offset);
+          return pagedOffsets(asyncFetch).at(-1);
+        })
+        .toBe(offset);
     }
 
     scrollOptionsToEnd();
@@ -139,9 +144,14 @@ describe('OMSelectWidget async paging', () => {
       .toBeInTheDocument();
 
     for (const offset of [50, 100]) {
-      scrollOptionsToEnd();
+      // Scroll on every poll: a scroll that lands while the previous page is still in flight is ignored.
+      await expect
+        .poll(() => {
+          scrollOptionsToEnd();
 
-      await expect.poll(() => pagedOffsets(asyncFetch).at(-1)).toBe(offset);
+          return pagedOffsets(asyncFetch).at(-1);
+        })
+        .toBe(offset);
     }
 
     // The page at offset 100 takes the list to 150 options, and a virtualized listbox takes over the scrolling.
