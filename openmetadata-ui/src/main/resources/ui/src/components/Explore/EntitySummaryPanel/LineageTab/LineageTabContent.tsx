@@ -213,6 +213,7 @@ const LineageTabContent: React.FC<LineageTabContentProps> = ({
       </Tabs>
       <div className="tw:mb-2.5">
         <SearchBarComponent
+          removeMargin
           containerClassName="searchbar-container"
           placeholder={t('label.search-for-type', {
             type: t('label.entity-plural'),
