@@ -110,8 +110,19 @@ final class OntologyBindingAccess {
     try {
       return Optional.of(authorized(access, type, id, MetadataOperation.VIEW_BASIC));
     } catch (final AuthorizationException | EntityNotFoundException unavailable) {
-      LOG.debug("Binding target {} {} is unavailable to the current reader", type, id);
+      LOG.debug("A binding target of type {} is unavailable to the current reader", type);
       return Optional.empty();
+    }
+  }
+
+  /** As above, and a deleted entity counts when the caller may view it. */
+  boolean viewableEvenIfDeleted(final Access access, final String type, final UUID id) {
+    try {
+      authorizedWorking(access, type, id, MetadataOperation.VIEW_BASIC);
+      return true;
+    } catch (final AuthorizationException | EntityNotFoundException unavailable) {
+      LOG.debug("A binding target of type {} is unavailable to the current reader", type);
+      return false;
     }
   }
 
@@ -218,6 +229,7 @@ final class OntologyBindingAccess {
     // Every attribute a condition reads; setFieldsInBulk clears the fields it is not asked for.
     repository.setFieldsInBulk(ResourceContext.authorizationFields(repository), batch);
     final Map<UUID, EntityInterface<?>> viewable = new HashMap<>();
+    int hidden = 0;
     for (final T entity : batch) {
       try {
         permit(
@@ -225,11 +237,11 @@ final class OntologyBindingAccess {
             new OperationContext(repository.getEntityType(), MetadataOperation.VIEW_BASIC),
             new ResourceContext<>(repository.getEntityType(), entity, repository));
         viewable.put(entity.getId(), entity);
-      } catch (final AuthorizationException hidden) {
-        LOG.debug(
-            "Released {} {} is hidden from the reader", repository.getEntityType(), entity.getId());
+      } catch (final AuthorizationException denied) {
+        hidden++;
       }
     }
+    logHidden("Released", repository.getEntityType(), hidden, batch.size());
     return viewable;
   }
 
@@ -252,6 +264,7 @@ final class OntologyBindingAccess {
       final Access access, final EntityRepository<T> repository, final List<T> entities) {
     final var tags = BulkFieldHydrator.forTags(repository, entities);
     final List<T> viewable = new ArrayList<>();
+    int hidden = 0;
     for (final T entity : entities) {
       try {
         permit(
@@ -259,14 +272,19 @@ final class OntologyBindingAccess {
             new OperationContext(repository.getEntityType(), MetadataOperation.VIEW_BASIC),
             new ResourceContext<>(repository.getEntityType(), entity, repository, tags));
         viewable.add(entity);
-      } catch (final AuthorizationException hidden) {
-        LOG.debug(
-            "Binding target {} {} is hidden from the reader",
-            repository.getEntityType(),
-            entity.getId());
+      } catch (final AuthorizationException denied) {
+        hidden++;
       }
     }
+    logHidden("Binding target", repository.getEntityType(), hidden, entities.size());
     return viewable;
+  }
+
+  private static void logHidden(
+      final String what, final String type, final int hidden, final int total) {
+    if (hidden > 0) {
+      LOG.debug("{} of type {}: {} of {} are hidden from the reader", what, type, hidden, total);
+    }
   }
 
   private <T extends EntityInterface<?>> T authorized(

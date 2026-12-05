@@ -180,7 +180,9 @@ final class OntologyTableMappingRules {
     for (final OntologyColumnBinding column : listOrEmpty(row.columns())) {
       final OntologyProperty property = facts.properties().get(column.getPropertyId());
       if (OntologyBindingRules.resolveColumn(table, column.getColumnPath()) == null) {
-        missing.add(column.getColumnPath());
+        if (property == null || facts.viewableProperties().contains(property.getId())) {
+          missing.add(column.getColumnPath());
+        }
       } else if (property == null) {
         absent.add(column.getColumnPath());
       } else if (facts.viewableProperties().contains(property.getId())) {
