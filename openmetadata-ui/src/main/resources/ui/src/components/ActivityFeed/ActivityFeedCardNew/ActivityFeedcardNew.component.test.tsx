@@ -88,7 +88,13 @@ jest.mock('../ActivityFeedEditor/ActivityFeedEditorNew', () =>
         data-testid="reply-editor-input"
         onChange={(e) => onTextChange?.(e.target.value)}
       />
-      <button data-testid="reply-editor-save" onClick={() => onSave?.()}>
+      <button
+        data-testid="reply-editor-save"
+        onClick={(event) =>
+          onSave?.(
+            event.currentTarget.parentElement?.querySelector('input')?.value
+          )
+        }>
         save
       </button>
     </div>

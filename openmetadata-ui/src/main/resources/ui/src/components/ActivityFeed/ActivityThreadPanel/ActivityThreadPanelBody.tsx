@@ -14,7 +14,6 @@
 import {
   Box,
   Button,
-  Card,
   Toggle,
   Typography,
 } from '@openmetadata/ui-core-components';
@@ -48,11 +47,12 @@ import {
 } from '../../../rest/conversationsAPI';
 import { TaskStatusGroup } from '../../../rest/tasksAPI';
 import { getEntityFQN, getEntityType } from '../../../utils/FeedUtilsPure';
+import { getTaskEntityType } from '../../../utils/TaskUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../common/Loader/Loader';
-import ActivityFeedCardNew from '../ActivityFeedCardNew/ActivityFeedcardNew.component';
+import FeedItemDetail from '../ActivityFeedPanel/FeedItemDetail';
 import FeedPanelBodyV1New from '../ActivityFeedPanel/FeedPanelBodyV1New';
 import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
 import { ActivityThreadPanelBodyProp } from './ActivityThreadPanel.interface';
@@ -239,9 +239,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
           {t('label.back')}
         </Button>
         <TaskTabNew
-          entityType={
-            (selectedTask.about?.type as EntityType) ?? EntityType.TABLE
-          }
+          entityType={getTaskEntityType(selectedTask) ?? EntityType.TABLE}
           hasGlossaryReviewer={false}
           owners={[]}
           task={selectedTask}
@@ -261,18 +259,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
         onClick={onBack}>
         {t('label.back')}
       </Button>
-      {/* Framed like the list's cards, so the open thread reads as the same
-          conversation. Overflow stays visible: the reply composer's mention
-          list opens below the frame. */}
-      <Card className="tw:overflow-visible">
-        <ActivityFeedCardNew
-          isForFeedTab
-          isOpenInDrawer
-          isThreadPanel
-          showThread
-          feed={selectedConversation}
-        />
-      </Card>
+      <FeedItemDetail feed={selectedConversation} />
     </Fragment>
   );
 
