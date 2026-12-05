@@ -365,6 +365,26 @@ export const exportContractToODCSYaml = async (
 };
 
 /**
+ * Export the contract enforced on an asset, inherited parts included, as YAML for the selected
+ * ODCS version. The id of an inherited contract is its parent's, so an asset's export is keyed by
+ * the asset.
+ */
+export const exportEntityContractToODCSYaml = async (
+  entityId: string,
+  entityType: string,
+  fields?: string,
+  odcsVersion?: ODCSExportVersion
+): Promise<string> => {
+  const response = await APIClient.get<string>(`${BASE_URL}/entity/odcs/yaml`, {
+    params: { entityId, entityType, fields, odcsVersion },
+    headers: { Accept: APPLICATION_YAML_CONTENT_TYPE },
+    responseType: 'text',
+  });
+
+  return response.data;
+};
+
+/**
  * Export a data contract by FQN to ODCS v3.1.0 JSON format
  */
 export const exportContractToODCSByFqn = async (

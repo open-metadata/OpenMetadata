@@ -48,12 +48,13 @@ public final class ODCSV22Mapper implements ODCSVersionAdapter {
   }
 
   @Override
-  public JsonNode write(DataContract contract, List<ODCSQualityRule> nativeRules) {
-    ObjectNode canonical = (ObjectNode) new ODCSV31Mapper().write(contract, nativeRules);
+  public JsonNode write(
+      DataContract contract, List<ODCSQualityRule> nativeRules, ODCSExportContext context) {
+    ObjectNode canonical = (ObjectNode) new ODCSV31Mapper().write(contract, nativeRules, context);
     ODCSLegacyQuality quality = new ODCSLegacyQuality(schema, contract);
     for (JsonNode table : canonical.path("schema"))
       legacyQuality((ObjectNode) table, "", (ObjectNode) table, quality);
-    return ODCSExportModelWriter.write(toLegacy(canonical), model);
+    return ODCSExportModelWriter.write(toLegacy(canonical, contract, false), model);
   }
 
   private static void legacyQuality(
@@ -182,22 +183,25 @@ public final class ODCSV22Mapper implements ODCSVersionAdapter {
     for (JsonNode table : document.path("schema")) {
       if (table.isObject()) legacyQuality((ObjectNode) table, "", (ObjectNode) table, quality);
     }
-    return toLegacy(document);
+    return toLegacy(document, contract, true);
   }
 
-  private ObjectNode toLegacy(JsonNode source) {
+  private ObjectNode toLegacy(JsonNode source, DataContract contract, boolean applyFallbacks) {
     ObjectNode document = source.deepCopy();
     document.put("apiVersion", version);
     rename(document, "id", "uuid");
     rename(document, "domain", "datasetDomain");
     rename(document, "dataProduct", "quantumName");
     rename(document, "slaDefaultElement", "slaDefaultColumn");
-    if (!document.has("quantumName")) document.put("quantumName", document.path("name").asText(""));
+    if (applyFallbacks && !document.has("quantumName")) {
+      String fallbackName =
+          contract != null && contract.getName() != null
+              ? contract.getName()
+              : document.path("name").asText("");
+      document.put("quantumName", fallbackName);
+    }
     if (!document.has("datasetName")) {
-      String[] parts = FullyQualifiedName.split(document.path("quantumName").asText());
-      document.put(
-          "datasetName",
-          parts.length >= 2 ? FullyQualifiedName.unquoteName(parts[parts.length - 2]) : "");
+      document.put("datasetName", defaultDatasetName(contract));
     }
     document.remove("name");
     document.put("type", "Tables");
@@ -306,6 +310,19 @@ public final class ODCSV22Mapper implements ODCSVersionAdapter {
       items.put("logicalType", "object");
     }
     return items;
+  }
+
+  private static String defaultDatasetName(DataContract contract) {
+    String datasetName = "";
+    if (contract != null
+        && contract.getEntity() != null
+        && contract.getEntity().getFullyQualifiedName() != null) {
+      String[] parts = FullyQualifiedName.split(contract.getEntity().getFullyQualifiedName());
+      if (parts.length >= 2) {
+        datasetName = FullyQualifiedName.unquoteName(parts[parts.length - 2]);
+      }
+    }
+    return datasetName;
   }
 
   private static void rename(ObjectNode object, String from, String to) {
