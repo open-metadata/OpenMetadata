@@ -1,10 +1,10 @@
 # MCP turns off at request time, when its app is disabled or its setting is off
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-12 (initial); v2 2026-11-18 (app state read in the background, not per request); v3 2026-11-25 (a setting saved through the settings API applies through the watcher on every server)
+- **Revisions:** v1 2026-11-12 (initial); v2 2026-11-18 (app state read in the background, not per request); v3 2026-11-25 (a setting saved through the settings API applies through the watcher on every server); v4 2026-11-30 (mount MCP at startup even when the app is soft-deleted)
 - **Deciders:** Vishnu Jain
-- **Guard:** `McpAvailabilityIT`
-- **Related:** #37687, #29201, #30041
+- **Guard:** `McpAvailabilityIT`, `OpenMetadataApplicationTest`
+- **Related:** #37687, #29201, #30041, #39217
 
 ## Context
 
@@ -54,3 +54,9 @@ its settings watcher picks it up (`watchIntervalSeconds`), and a failed reload i
 reported there. `MCP_CONFIGURATION` is therefore not acknowledged as a local write: before this,
 the saving server never applied it until a restart (#38674). Guard:
 `McpAvailabilityIT#readOnlySavedThroughTheSettingsApiAppliesOnThisServer`.
+
+v4 2026-11-30: `OpenMetadataApplication.registerMCPServer` checks
+`Entity.findEntityByNameOrNull(Entity.APPLICATION, McpAppConstants.MCP_APP_NAME, Include.ALL)`
+instead of `ApplicationContext.getAppIfExists`, so a server started while `McpApplication` is
+soft-deleted still mounts the MCP servlets behind `McpAvailabilityFilter` (answering 404 while
+disabled and serving as soon as the app is re-enabled, with no restart).

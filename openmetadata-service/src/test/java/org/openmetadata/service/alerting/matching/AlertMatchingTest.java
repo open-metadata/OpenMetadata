@@ -46,6 +46,13 @@ class AlertMatchingTest {
     assertTrue(AlertMatching.shouldTriggerAlert(event, config));
   }
 
+  @Test
+  void shouldTriggerAlert_mcpConfigurationSettingEvent_returnsFalse() {
+    ChangeEvent event = entityChangeEvent("mcpConfiguration");
+    assertFalse(AlertMatching.shouldTriggerAlert(event, null));
+    assertFalse(AlertMatching.shouldTriggerAlert(event, filteringRules("all")));
+  }
+
   // ---- shouldTriggerAlert: entity change events ----------------------------
 
   @Test

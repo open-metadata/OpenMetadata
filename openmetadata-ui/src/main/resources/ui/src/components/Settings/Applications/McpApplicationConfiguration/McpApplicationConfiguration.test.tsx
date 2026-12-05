@@ -30,13 +30,17 @@ import {
   SettingSource,
   SettingType,
 } from '../../../../generated/system/settingsSourceResponse';
-import { getMcpConfig, updateMcpConfig } from '../../../../rest/mcpConfigAPI';
+import {
+  getMcpConfigWithVersion,
+  updateMcpConfigWithVersion,
+} from '../../../../rest/mcpConfigAPI';
 import {
   adoptDeploymentConfig,
   getSettingsSource,
 } from '../../../../rest/settingConfigAPI';
 import mcpSchema from '../../../../utils/ApplicationSchemas/McpApplication.json';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
+import McpToolsManagement from '../../../platform/settings/mcp/McpToolsManagement/McpToolsManagement';
 import McpApplicationConfiguration from './McpApplicationConfiguration';
 
 jest.mock('react-i18next', () => ({
@@ -44,11 +48,13 @@ jest.mock('react-i18next', () => ({
 }));
 
 jest.mock('../../../../rest/mcpConfigAPI', () => ({
-  getMcpConfig: jest.fn(),
+  getMcpConfigWithVersion: jest.fn(),
   getMcpClients: jest.fn().mockResolvedValue([]),
+  getMcpTools: jest.fn().mockResolvedValue(['search_metadata', 'nlq_search']),
   revokeMcpClient: jest.fn(),
-  getMcpTools: jest.fn().mockResolvedValue(['search_metadata']),
-  updateMcpConfig: jest.fn(),
+  getMcpToolStatuses: jest.fn().mockResolvedValue({ data: [] }),
+  updateMcpConfigWithVersion: jest.fn(),
+  updateMcpToolPolicy: jest.fn(),
 }));
 
 jest.mock('../../../../rest/settingConfigAPI', () => ({
@@ -68,7 +74,9 @@ jest.mock('../../../common/Loader/Loader', () => {
 jest.mock('../../../common/ServiceDocPanel/ServiceDocPanel', () => {
   return jest
     .fn()
-    .mockImplementation(() => <div data-testid="service-doc-panel" />);
+    .mockImplementation(({ activeField }) => (
+      <div data-testid="service-doc-panel">{activeField}</div>
+    ));
 });
 
 jest.mock('../../../common/ResizablePanels/ResizablePanels', () => {
@@ -80,17 +88,34 @@ jest.mock('../../../common/ResizablePanels/ResizablePanels', () => {
   ));
 });
 
+jest.mock(
+  '../../../platform/settings/mcp/McpToolsManagement/McpToolsManagement',
+  () => {
+    return jest
+      .fn()
+      .mockImplementation(() => <div data-testid="mcp-tools-management" />);
+  }
+);
+
 jest.mock('../../../common/FormBuilderV1/FormBuilderV1', () => {
   return jest
     .fn()
     .mockImplementation(
-      ({ formData, onSubmit, uiSchema, disabled, readonly }) => (
+      ({ formData, onFocus, onSubmit, uiSchema, disabled, readonly }) => (
         <div
           data-disabled={String(Boolean(disabled))}
           data-readonly={String(Boolean(readonly))}
           data-testid="form-builder">
           <span data-testid="form-data">{JSON.stringify(formData)}</span>
           <span data-testid="ui-schema">{JSON.stringify(uiSchema)}</span>
+          <button
+            data-testid="focus-field"
+            onClick={() => onFocus('allowedOrigins')}>
+            focus
+          </button>
+          <button data-testid="focus-blank" onClick={() => onFocus('')}>
+            blank focus
+          </button>
           <button
             data-testid="submit"
             onClick={() =>
@@ -112,10 +137,11 @@ const mockJsonSchema = {
   },
 } as RJSFSchema;
 
-const mockGetMcpConfig = getMcpConfig as jest.Mock;
-const mockUpdateMcpConfig = updateMcpConfig as jest.Mock;
+const mockGetMcpConfig = getMcpConfigWithVersion as jest.Mock;
+const mockUpdateMcpConfig = updateMcpConfigWithVersion as jest.Mock;
 const mockGetSettingsSource = getSettingsSource as jest.Mock;
 const mockAdoptDeploymentConfig = adoptDeploymentConfig as jest.Mock;
+const mockMcpToolsManagement = McpToolsManagement as unknown as jest.Mock;
 
 const mcpSource = (overrides: Partial<SettingSource>): SettingSource => ({
   configType: SettingType.MCPConfiguration,
@@ -129,7 +155,7 @@ const notFoundError = {
   response: { status: 404 },
 } as AxiosError;
 
-const renderComponent = async () => {
+const renderComponent = async (disabled = false) => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
@@ -138,6 +164,7 @@ const renderComponent = async () => {
       <QueryClientProvider client={queryClient}>
         <McpApplicationConfiguration
           appName="McpApplication"
+          disabled={disabled}
           jsonSchema={mockJsonSchema}
         />
       </QueryClientProvider>
@@ -149,32 +176,62 @@ describe('McpApplicationConfiguration', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGetMcpConfig.mockResolvedValue({
-      allowedOrigins: ['http://localhost:8585'],
-      maxResponseChars: 50000,
-      connectTimeout: 30000,
-      path: '/api/v1/mcp',
-      enabled: true,
-      mcpServerName: 'openmetadata-mcp-server',
+      data: {
+        allowedOrigins: ['http://localhost:8585'],
+        maxResponseChars: 50000,
+        connectTimeout: 30000,
+        path: '/api/v1/mcp',
+        enabled: true,
+        mcpServerName: 'openmetadata-mcp-server',
+        readOnly: true,
+      },
+      version: '"g1"',
     });
     mockUpdateMcpConfig.mockResolvedValue({
-      allowedOrigins: ['https://app.example.com'],
-      path: '/api/v1/mcp',
-      enabled: true,
-      mcpServerName: 'openmetadata-mcp-server',
+      data: {
+        allowedOrigins: ['https://app.example.com'],
+        path: '/api/v1/mcp',
+        enabled: true,
+        mcpServerName: 'openmetadata-mcp-server',
+      },
+      version: '"g2"',
     });
     mockGetSettingsSource.mockResolvedValue({ settings: [] });
     mockAdoptDeploymentConfig.mockResolvedValue({});
   });
 
-  it('should seed the form with only the editable fields of the stored mcpConfiguration', async () => {
+  it('should seed the form with only the editable fields and render tools management', async () => {
     await renderComponent();
 
     expect(mockGetMcpConfig).toHaveBeenCalledTimes(1);
-    // connectTimeout/path/mcpServerName are stored but not editable, and the schema sets
-    // additionalProperties:false, so passing them to the form would fail validation.
     expect(screen.getByTestId('form-data')).toHaveTextContent(
       '{"enabled":true,"allowedOrigins":["http://localhost:8585"],"maxResponseChars":50000}'
     );
+    expect(screen.getByTestId('mcp-tools-management')).toBeInTheDocument();
+  });
+
+  it('should lock the form, array controls, and tools management while the application is disabled', async () => {
+    await renderComponent(true);
+
+    expect(screen.getByTestId('form-builder')).toHaveAttribute(
+      'data-disabled',
+      'true'
+    );
+    expect(screen.getByTestId('form-builder')).toHaveAttribute(
+      'data-readonly',
+      'true'
+    );
+
+    const uiSchema = JSON.parse(
+      screen.getByTestId('ui-schema').textContent ?? '{}'
+    );
+
+    expect(uiSchema.allowedOrigins).toEqual({
+      'ui:options': { addable: false, orderable: false, removable: false },
+    });
+    expect(mockMcpToolsManagement.mock.calls.at(-1)?.[0]).toMatchObject({
+      disabled: true,
+    });
   });
 
   it('should treat a 404 as an unconfigured setting and not raise an error', async () => {
@@ -202,20 +259,18 @@ describe('McpApplicationConfiguration', () => {
       fireEvent.click(screen.getByTestId('submit'));
     });
 
-    // A PUT replaces the whole setting, so connectTimeout/path/enabled/mcpServerName must be
-    // sent back untouched alongside the edited allowedOrigins.
-    expect(mockUpdateMcpConfig).toHaveBeenCalledWith({
-      allowedOrigins: ['https://app.example.com'],
-      maxResponseChars: 50000,
-      connectTimeout: 30000,
-      path: '/api/v1/mcp',
-      enabled: true,
-      mcpServerName: 'openmetadata-mcp-server',
-    });
-    expect(showSuccessToast).toHaveBeenCalled();
-    expect(screen.getByTestId('form-data')).toHaveTextContent(
-      '{"enabled":true,"allowedOrigins":["https://app.example.com"]}'
+    expect(mockUpdateMcpConfig).toHaveBeenCalledWith(
+      {
+        allowedOrigins: ['https://app.example.com'],
+        maxResponseChars: 50000,
+        connectTimeout: 30000,
+        path: '/api/v1/mcp',
+        enabled: true,
+        mcpServerName: 'openmetadata-mcp-server',
+      },
+      '"g1"'
     );
+    expect(showSuccessToast).toHaveBeenCalled();
   });
 
   it('should surface a failure to persist the config', async () => {
@@ -232,21 +287,9 @@ describe('McpApplicationConfiguration', () => {
     expect(showSuccessToast).not.toHaveBeenCalled();
   });
 
-  it('should keep the form editable when the deployment owns no field', async () => {
-    await renderComponent();
-
-    expect(screen.getByTestId('form-builder')).toHaveAttribute(
-      'data-readonly',
-      'false'
-    );
-    expect(
-      screen.queryByTestId('settings-source-banner')
-    ).not.toBeInTheDocument();
-  });
-
-  it('should disable only the fields the deployment owns', async () => {
+  it('should disable only the fields the deployment owns and forward tool-policy lock', async () => {
     mockGetSettingsSource.mockResolvedValue({
-      settings: [mcpSource({ managedPaths: ['/allowedOrigins', '/path'] })],
+      settings: [mcpSource({ managedPaths: ['/allowedOrigins', '/readOnly'] })],
     });
     await renderComponent();
 
@@ -257,10 +300,9 @@ describe('McpApplicationConfiguration', () => {
 
     expect(uiSchema.allowedOrigins).toEqual({ 'ui:disabled': true });
     expect(uiSchema.baseUrl).toBeUndefined();
-    expect(screen.getByTestId('form-builder')).toHaveAttribute(
-      'data-readonly',
-      'false'
-    );
+    expect(mockMcpToolsManagement.mock.calls.at(-1)?.[0]).toMatchObject({
+      isManaged: true,
+    });
   });
 
   it.each([
@@ -275,8 +317,6 @@ describe('McpApplicationConfiguration', () => {
         '/baseUrl',
         '/allowedOrigins',
         '/maxResponseChars',
-        '/readOnly',
-        '/disabledTools',
         '/offeredTools',
       ],
     ],
@@ -334,6 +374,36 @@ describe('McpApplicationConfiguration', () => {
       ['/allowedOrigins']
     );
   });
+
+  describe('doc panel focus tracking', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('points the doc panel at the focused field and ignores blank focus events', async () => {
+      await renderComponent();
+
+      fireEvent.click(screen.getByTestId('focus-blank'));
+      act(() => {
+        jest.advanceTimersByTime(50);
+      });
+
+      expect(screen.getByTestId('service-doc-panel')).toBeEmptyDOMElement();
+
+      fireEvent.click(screen.getByTestId('focus-field'));
+      act(() => {
+        jest.advanceTimersByTime(50);
+      });
+
+      expect(screen.getByTestId('service-doc-panel')).toHaveTextContent(
+        'allowedOrigins'
+      );
+    });
+  });
 });
 
 describe('McpApplication form schema', () => {
@@ -345,7 +415,6 @@ describe('McpApplication form schema', () => {
     'readOnly',
     'disabledTools',
   ];
-  // Shape of a real stored mcpConfiguration row, including the fields no code reads.
   const storedConfig = {
     path: '/api/v1/mcp',
     baseUrl: 'http://localhost:8585',

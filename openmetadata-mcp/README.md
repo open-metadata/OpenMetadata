@@ -29,8 +29,8 @@ This module implements a complete OAuth 2.0 Authorization Code Flow with PKCE fo
 - **Rate Limiting** - Registration (10/hour per IP) and token (30/minute per IP) endpoint protection
 - **Thread-Safe Concurrent Processing** - ThreadLocal storage for request isolation
 - **Audit Logging** - OAuth operations logged via SLF4J (oauth_audit_log table available for future use)
-- **Read-only Mode** - Turn on Read-only Mode in the MCP Server app settings to expose only tools annotated `readOnlyHint`, for every user including admins. A change applies at once to tool calls and to the tool list; an MCP client that already listed the tools sees the change when it lists them again. Through the API, send the full configuration: `PUT /api/v1/system/mcp/config` replaces every field.
-- **Disabled Tools** - Pick tools under Disabled Tools in the MCP Server app settings to turn them off for every user including admins. A change applies at once to tool calls and to the tool list; an MCP client that already listed the tools sees the change when it lists them again. `GET /api/v1/system/mcp/tools` lists the tool names the server registered.
+- **Read-only Mode** - Use the **Read-only** preset in the MCP Server **Tools** card (or `PUT /api/v1/system/mcp/tools/policy`) to expose only read-only MCP tools for every user including admins. A change applies at once to tool calls and to the tool list; an MCP client that already listed the tools sees the change when it lists them again. `PUT /api/v1/system/mcp/config` preserves stored `readOnly`, `disabledTools`, `offeredTools`, and `extensions` values whenever those fields are omitted from the request body.
+- **Disabled Tools** - Toggle individual tools in the MCP Server **Tools** card (or pass `disabledTools` to `PUT /api/v1/system/mcp/tools/policy`) to turn them off for every user including admins. A change applies at once to tool calls and to the tool list; an MCP client that already listed the tools sees the change when it lists them again. `GET /api/v1/system/mcp/tools/status` returns tool metadata, annotations, and effective availability (`GET /api/v1/system/mcp/tools` returns registered tool names).
 - **Offered Tools** - Choose the tools the MCP Server offers to every user, including admins. An empty list offers every registered tool, subject to Disabled Tools and Read-only Mode. Each server applies the setting to tool calls and `tools/list` when it reloads the configuration. Clients that already listed the tools see the change when they refresh their tool list.
 
 ### Database-Driven Configuration
@@ -259,11 +259,46 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" \
 - `connectTimeout` - HTTP connection timeout for SSO provider metadata (milliseconds)
 - `readTimeout` - HTTP read timeout for SSO provider metadata (milliseconds)
 - `enabled` - Enable/disable MCP server
+- `readOnly` - When `true`, exposes only read-only MCP tools (excluding write-preparation helpers such as `describe_entity_type`) for every user including admins
+- `disabledTools` - Denylist of MCP tool names to withhold from `tools/list` and reject on `tools/call` (`403`) for every user including admins; unknown tool names are ignored with a warning
 
 **Key Features:**
 - Changes take effect immediately across all cluster instances (10-second polling interval)
 - Configuration persists across server restarts (database-first, YAML fallback)
 - CORS origins update dynamically without restart via listener pattern
+
+### MCP Tool Management & Configuration Auditing
+
+Administrators can inspect effective tool availability and update tool controls without restarting the server:
+
+```bash
+# List registered tools with titles, descriptions, read-only/destructive hints, and effective enabled status
+curl -H "Authorization: Bearer $TOKEN" \
+  http://localhost:8585/api/v1/system/mcp/tools/status
+
+# Read the effective tool policy (deployment defaults included) with its ETag
+curl -i -H "Authorization: Bearer $TOKEN" \
+  http://localhost:8585/api/v1/system/mcp/tools/policy
+
+# Atomically update read-only mode and disabled tools without overwriting concurrent server settings.
+# `readOnly` is required; omitting `disabledTools` keeps the stored list. `If-Match` is optional:
+# send the ETag from GET /tools/policy (or /tools/status) to get 412 instead of overwriting a newer policy.
+curl -X PUT -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -H 'If-Match: "<etag from GET /tools/status>"' \
+  -d '{
+    "readOnly": true,
+    "disabledTools": ["semantic_search"]
+  }' \
+  http://localhost:8585/api/v1/system/mcp/tools/policy
+```
+
+**Transactional Audit Trail & Concurrency:**
+- Successful `mcpConfiguration` and tool-policy updates commit atomically with a `mcpConfiguration` `ChangeEvent` (recording actor, impersonating bot, changed fields, `readOnly` mode, and added/removed `disabledTools` names), feeding Audit Logs (`/api/v1/audit/logs?entityType=mcpConfiguration`).
+- URI credentials, query strings, and fragments in `baseUrl`, `originHeaderUri`, and `allowedOrigins` are redacted before persisting audit events; invalid URIs are masked.
+- Concurrent server configuration and tool-policy saves use compare-and-set retries (`412 Precondition Failed` if conflicting writes persist) so independent edits do not overwrite each other.
+- Lost updates are caught with version tokens: `GET /mcp/config` returns an `ETag` for the general settings, and `GET /mcp/tools/policy` and `GET /mcp/tools/status` return one for the tool policy (`readOnly` + `disabledTools`). Echo it as `If-Match` on the matching `PUT`; a stale token answers `412` before anything is written. The two tokens are independent, so a tool-policy save never invalidates a general-settings token or vice versa. Requests without `If-Match` keep working.
+- Generic `/api/v1/system/settings` writes of `mcpConfiguration` (PUT, PATCH, and `source/mcpConfiguration/adopt`) go through the same store, so they get the same validation, compare-and-set write, and audit event.
 
 ### OAuth Server Configuration
 

@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2014 endpoints** across 75 resource packages · 2004 carry a summary.
+**2020 endpoints** across 75 resource packages · 2010 carry a summary.
 
 ## (root)
 
@@ -2106,6 +2106,9 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/system/mcp/config` | Get MCP server configuration |
 | `PUT` | `/v1/system/mcp/config` | Update MCP server configuration |
 | `GET` | `/v1/system/mcp/tools` | List the MCP server's tools |
+| `GET` | `/v1/system/mcp/tools/policy` | Get the effective MCP tool policy |
+| `PUT` | `/v1/system/mcp/tools/policy` | Update MCP tool availability controls |
+| `GET` | `/v1/system/mcp/tools/status` | List MCP tools and their effective availability |
 | `GET` | `/v1/system/search/fitness` | Diagnose whether the search cluster is sized for current data |
 | `GET` | `/v1/system/search/nlq` | Check if Nlq is enabled in elastic search setting |
 | `GET` | `/v1/system/security/config` | Get complete security configuration |
@@ -2306,6 +2309,9 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/users/resendRegistrationToken` | Resend Registration Token |
 | `PUT` | `/v1/users/restore` | Restore a soft deleted User. |
 | `PUT` | `/v1/users/revokeToken` | Revoke JWT Token for a Bot User |
+| `DELETE` | `/v1/users/security/sessions` | Sign out the current user's other sessions |
+| `GET` | `/v1/users/security/sessions` | List the current user's active sessions |
+| `DELETE` | `/v1/users/security/sessions/{handle}` | Revoke one of the current user's sessions |
 | `GET` | `/v1/users/security/token` | Get personal access token to User |
 | `PUT` | `/v1/users/security/token` | Provide access token to User |
 | `PUT` | `/v1/users/security/token/revoke` | Revoke personal access token to User |

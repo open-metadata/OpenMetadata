@@ -1185,6 +1185,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/aicontext/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/context/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/llm/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/mcp/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/clients/llm/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/ai/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/mcp/**",
