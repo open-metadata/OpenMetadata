@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import {
+  Box,
   Breadcrumbs,
   Button as CoreButton,
   Card,
@@ -414,17 +415,19 @@ const SignalBoostsSection = ({
         </Typography>
       </div>
       {signalBoosts.contributions.map(({ label, value }) => (
-        <div
-          className="ranking-score-contributor tw:grid tw:grid-cols-[56px_minmax(0,1fr)] tw:items-baseline tw:gap-2"
+        <Box
+          align="baseline"
+          className="ranking-score-contributor"
           data-testid="ranking-signal-contributor"
+          gap={2}
           key={`${label}-${value}`}>
-          <Typography className="text-xs font-medium">
+          <Typography className="text-xs font-medium tw:w-14 tw:shrink-0">
             {`+${formatScoreValue(value)}`}
           </Typography>
-          <Typography className="text-xs" color="secondary">
+          <Typography className="text-xs tw:min-w-0" color="secondary">
             {label}
           </Typography>
-        </div>
+        </Box>
       ))}
       {signalBoosts.lexicalScore !== undefined ? (
         <Typography
@@ -459,63 +462,78 @@ const RankingDetailsSection = ({
   }
 
   return (
-    <div
-      className="ranking-details-container tw:mt-2 tw:flex tw:flex-col tw:gap-1.5 tw:rounded-lg tw:border tw:border-secondary tw:bg-surface tw:px-3 tw:py-2"
-      data-testid="ranking-details">
-      <div className="ranking-details-header tw:flex tw:items-center tw:justify-between tw:gap-2">
-        <Typography className="ranking-details-title tw:text-xs tw:leading-4.5 tw:font-semibold tw:text-primary">
-          {t('label.ranking-detail-plural')}
-        </Typography>
-        {score !== undefined && (
+    <Card
+      className="ranking-details-container tw:mt-2"
+      data-testid="ranking-details"
+      size="sm"
+      variant="muted">
+      <Card.Content className="tw:flex tw:flex-col tw:gap-1.5">
+        <div className="ranking-details-header tw:flex tw:items-center tw:justify-between tw:gap-2">
           <Typography
-            className="ranking-details-score tw:text-xs tw:leading-4.5 tw:text-tertiary"
-            data-testid="ranking-score">
-            {t('label.score')}: {formatScoreValue(score)}
+            className="ranking-details-title tw:leading-4.5"
+            size="text-xs"
+            weight="semibold">
+            {t('label.ranking-detail-plural')}
           </Typography>
-        )}
-      </div>
-      {rankingStages.length > 0 ? (
-        <div className="ranking-stage-list tw:flex tw:flex-col tw:gap-1">
-          {rankingStages.map(({ description, label, name }) => (
-            <div
-              className="ranking-stage-item tw:grid tw:grid-cols-[minmax(88px,max-content)_minmax(0,1fr)] tw:items-baseline tw:gap-x-2 tw:gap-y-0.5"
-              data-testid={`ranking-stage-${name}`}
-              key={name}>
-              <Typography className="text-xs font-medium">{label}</Typography>
-              <Typography className="text-xs" color="secondary">
-                {description}
-              </Typography>
-            </div>
-          ))}
+          {score !== undefined && (
+            <Typography
+              className="ranking-details-score tw:leading-4.5"
+              color="secondary"
+              data-testid="ranking-score"
+              size="text-xs">
+              {t('label.score')}: {formatScoreValue(score)}
+            </Typography>
+          )}
         </div>
-      ) : null}
-      {scoreReasons.length > 0 ? (
-        <div
-          className="ranking-score-explanation tw:flex tw:flex-col tw:gap-1"
-          data-testid="ranking-score-explanation">
-          <Typography className="text-xs font-medium">
-            {t('label.reason')}
-          </Typography>
-          {scoreReasons.map(({ description, value }) => (
-            <div
-              className="ranking-score-contributor tw:grid tw:grid-cols-[56px_minmax(0,1fr)] tw:items-baseline tw:gap-2"
-              data-testid="ranking-score-contributor"
-              key={`${description}-${value}`}>
-              <Typography className="text-xs font-medium">
-                {formatScoreValue(value)}
-              </Typography>
-              <Typography className="text-xs" color="secondary">
-                {description}
-              </Typography>
-            </div>
-          ))}
-        </div>
-      ) : null}
-      <SignalBoostsSection signalBoosts={signalBoosts} t={t} />
-      <Typography className="text-xs" color="secondary">
-        {t('message.search-ranking-signals-explanation')}
-      </Typography>
-    </div>
+        {rankingStages.length > 0 ? (
+          <div className="ranking-stage-list tw:flex tw:flex-col tw:gap-1">
+            {rankingStages.map(({ description, label, name }) => (
+              <Box
+                align="baseline"
+                className="ranking-stage-item"
+                colGap={2}
+                data-testid={`ranking-stage-${name}`}
+                key={name}>
+                <Typography className="text-xs font-medium tw:min-w-22 tw:shrink-0">
+                  {label}
+                </Typography>
+                <Typography className="text-xs tw:min-w-0" color="secondary">
+                  {description}
+                </Typography>
+              </Box>
+            ))}
+          </div>
+        ) : null}
+        {scoreReasons.length > 0 ? (
+          <div
+            className="ranking-score-explanation tw:flex tw:flex-col tw:gap-1"
+            data-testid="ranking-score-explanation">
+            <Typography className="text-xs font-medium">
+              {t('label.reason')}
+            </Typography>
+            {scoreReasons.map(({ description, value }) => (
+              <Box
+                align="baseline"
+                className="ranking-score-contributor"
+                data-testid="ranking-score-contributor"
+                gap={2}
+                key={`${description}-${value}`}>
+                <Typography className="text-xs font-medium tw:w-14 tw:shrink-0">
+                  {formatScoreValue(value)}
+                </Typography>
+                <Typography className="text-xs tw:min-w-0" color="secondary">
+                  {description}
+                </Typography>
+              </Box>
+            ))}
+          </div>
+        ) : null}
+        <SignalBoostsSection signalBoosts={signalBoosts} t={t} />
+        <Typography className="text-xs" color="secondary">
+          {t('message.search-ranking-signals-explanation')}
+        </Typography>
+      </Card.Content>
+    </Card>
   );
 };
 

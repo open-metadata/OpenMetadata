@@ -755,7 +755,7 @@ describe('LineageTabContent', () => {
 
       expect(getServiceLogo).toHaveBeenCalledWith(
         'Big query',
-        'service-icon-lineage tw:size-3!'
+        'service-icon-lineage tw:size-3'
       );
     });
 
@@ -778,7 +778,7 @@ describe('LineageTabContent', () => {
 
       expect(getServiceLogo).toHaveBeenCalledWith(
         '',
-        'service-icon-lineage tw:size-3!'
+        'service-icon-lineage tw:size-3'
       );
     });
   });

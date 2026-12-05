@@ -181,7 +181,7 @@ export const getGlossaryTermDetailPageTabs = (
     key: EntityTabs.ASSETS,
     children: (
       <ResizablePanels
-        className="h-full glossary-term-resizable-panel tw:overflow-y-hidden!"
+        className="h-full glossary-term-resizable-panel tw:overflow-y-hidden"
         firstPanel={{
           className:
             'glossary-term-resizable-panel-container tw:h-full tw:overflow-y-auto',

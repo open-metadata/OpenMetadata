@@ -14,6 +14,7 @@
 import {
   Box,
   ButtonUtility,
+  Card,
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
@@ -46,37 +47,50 @@ const AppliedFilterText: FC<AppliedFilterTextProps> = ({
       <Typography className="tw:text-tertiary">
         {t('label.advanced-search')}
       </Typography>
-      <div className="advanced-filter-text tw:flex tw:flex-1 tw:items-center tw:justify-between tw:rounded-sm tw:bg-secondary tw:px-2 tw:py-1">
-        <Box className="w-full" colGap={2}>
-          <span
-            aria-label="success-badge"
-            className="align-middle m-l-xs tw:inline-flex tw:items-center tw:leading-none"
-            role="img">
-            <CheckCircle02 className="tw:text-utility-green-500" size={16} />
-          </span>
-          <span
-            className="tw:text-sm tw:text-primary"
-            data-testid="advance-search-filter-text">
-            {filterText}
-          </span>
-        </Box>
-        <Box>
-          <ButtonUtility
-            data-testid="advance-search-filter-btn"
-            icon={Edit01}
-            size="sm"
-            tooltip={t('label.edit')}
-            onClick={onEdit}
-          />
-          <ButtonUtility
-            data-testid="advance-search-clear-btn"
-            icon={XCircle}
-            size="sm"
-            tooltip={t('label.clear')}
-            onClick={onClear}
-          />
-        </Box>
-      </div>
+      <Card
+        className="advanced-filter-text tw:flex-1"
+        size="sm"
+        variant="muted">
+        <Card.Content>
+          <Box align="center" justify="between">
+            <Box className="w-full" colGap={2}>
+              <span
+                aria-label="success-badge"
+                className="align-middle m-l-xs tw:inline-flex tw:items-center tw:leading-none"
+                role="img">
+                <CheckCircle02
+                  className="tw:text-utility-green-500"
+                  size={16}
+                />
+              </span>
+              <Typography
+                // Typography has no primary colour option, and the inherited body
+                // colour does not flip in dark mode.
+                className="tw:text-primary"
+                data-testid="advance-search-filter-text"
+                size="text-sm">
+                {filterText}
+              </Typography>
+            </Box>
+            <Box>
+              <ButtonUtility
+                data-testid="advance-search-filter-btn"
+                icon={Edit01}
+                size="sm"
+                tooltip={t('label.edit')}
+                onClick={onEdit}
+              />
+              <ButtonUtility
+                data-testid="advance-search-clear-btn"
+                icon={XCircle}
+                size="sm"
+                tooltip={t('label.clear')}
+                onClick={onClear}
+              />
+            </Box>
+          </Box>
+        </Card.Content>
+      </Card>
     </Box>
   );
 };

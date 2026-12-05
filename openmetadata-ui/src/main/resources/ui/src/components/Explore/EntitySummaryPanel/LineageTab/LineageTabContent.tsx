@@ -211,15 +211,17 @@ const LineageTabContent: React.FC<LineageTabContentProps> = ({
           ))}
         </Tabs.List>
       </Tabs>
-      <SearchBarComponent
-        containerClassName="searchbar-container tw:mb-2.5!"
-        placeholder={t('label.search-for-type', {
-          type: t('label.entity-plural'),
-        })}
-        searchValue={searchText}
-        typingInterval={350}
-        onSearch={setSearchText}
-      />
+      <div className="tw:mb-2.5">
+        <SearchBarComponent
+          containerClassName="searchbar-container"
+          placeholder={t('label.search-for-type', {
+            type: t('label.entity-plural'),
+          })}
+          searchValue={searchText}
+          typingInterval={350}
+          onSearch={setSearchText}
+        />
+      </div>
       {/* Lineage Items */}
       <div className="lineage-items-list">
         {filteredLineageItems.length > 0 ? (
@@ -250,7 +252,7 @@ const LineageTabContent: React.FC<LineageTabContentProps> = ({
                     <div className="service-icon tw:flex tw:items-center tw:justify-center">
                       {getServiceLogo(
                         capitalize(item.entity.serviceType) ?? '',
-                        'service-icon-lineage tw:size-3!'
+                        'service-icon-lineage tw:size-3'
                       )}
                     </div>
                     <div className="item-path-container tw:flex tw:h-4.5 tw:min-w-0 tw:items-center tw:overflow-hidden">

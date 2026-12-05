@@ -704,9 +704,9 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
           onFilterChange={handleFilterChange}
         />
         <div className="test-case-cards-section tw:mt-4">
-          <div className="p-b-md p-r-md">
+          <div className="p-r-md tw:pb-5">
             <SearchBarComponent
-              containerClassName="searchbar-container tw:mb-1!"
+              containerClassName="searchbar-container"
               placeholder={t('label.search-for-type', {
                 type: t('label.test-case-plural'),
               })}
@@ -823,9 +823,9 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
           </div>
         </div>
         <div className="test-cases-section">
-          <div className="p-b-md">
+          <div className="tw:pb-5">
             <SearchBarComponent
-              containerClassName="searchbar-container tw:mb-1!"
+              containerClassName="searchbar-container"
               placeholder={t('label.search-for-type', {
                 type: t('label.incident-plural'),
               })}
