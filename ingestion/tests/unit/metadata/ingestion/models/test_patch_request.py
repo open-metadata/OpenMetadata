@@ -20,7 +20,13 @@ from unittest.mock import Mock, patch
 import jsonpatch
 from pydantic import BaseModel
 
+from metadata.generated.schema.entity.data.glossaryTerm import GlossaryTerm, TermReference
 from metadata.generated.schema.entity.data.table import Column, Table
+from metadata.generated.schema.entity.domains.dataProduct import DataProduct
+from metadata.generated.schema.entity.domains.domain import Domain
+from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
+from metadata.generated.schema.type.termRelation import TermRelation
 from metadata.ingestion.models.patch_request import (
     ALLOWED_COMMON_PATCH_FIELDS,
     ARRAY_ENTITY_FIELDS,
@@ -527,3 +533,54 @@ class TestBuildPatchColumnPositions:
                 ],
             }
         ]
+
+
+class TestBuildPatchGovernanceFields:
+    @staticmethod
+    def _paths(source, destination) -> set[str]:
+        result = build_patch(
+            source=source,
+            destination=destination,
+            allowed_fields=ALLOWED_COMMON_PATCH_FIELDS,
+            restrict_update_fields=RESTRICT_UPDATE_LIST,
+            array_entity_fields=ARRAY_ENTITY_FIELDS,
+            override_metadata=True,
+            skip_on_failure=False,
+        )
+        assert result is not None
+        return {operation["path"] for operation in result.patch}
+
+    def test_data_product_experts_and_domains_are_patchable(self):
+        source = DataProduct(id=uuid.uuid4(), name="Orders", description="Curated")
+        destination = source.model_copy(deep=True)
+        destination.experts = EntityReferenceList(
+            root=[EntityReference(id=uuid.uuid4(), type="user", name="expert")]
+        )
+        destination.domains = EntityReferenceList(
+            root=[EntityReference(id=uuid.uuid4(), type="domain", name="Finance")]
+        )
+
+        assert self._paths(source, destination) == {"/experts", "/domains"}
+
+    def test_glossary_term_curation_is_patchable(self):
+        source = GlossaryTerm(
+            id=uuid.uuid4(),
+            name="Revenue",
+            description="Curated",
+            glossary=EntityReference(id=uuid.uuid4(), type="glossary", name="Business"),
+        )
+        destination = source.model_copy(deep=True)
+        destination.synonyms = ["Recognized revenue"]
+        destination.relatedTerms = [
+            TermRelation(term=EntityReference(id=uuid.uuid4(), type="glossaryTerm", name="Sales"))
+        ]
+        destination.references = [TermReference(endpoint="https://example.com/revenue")]
+
+        assert self._paths(source, destination) == {"/synonyms", "/relatedTerms", "/references"}
+
+    def test_domain_type_is_patchable(self):
+        source = Domain(id=uuid.uuid4(), name="Finance", domainType="Source-aligned", description="Curated")
+        destination = source.model_copy(deep=True)
+        destination.domainType = "Consumer-aligned"
+
+        assert self._paths(source, destination) == {"/domainType"}

@@ -12,6 +12,7 @@
  */
 import { ExplorePageTabs } from '../enums/Explore.enum';
 import { ServiceCategory } from '../enums/service.enum';
+import { MetadataServiceType } from '../generated/entity/services/metadataService';
 import { ServiceType } from '../generated/entity/services/serviceType';
 import { ConfigData, ServicesType } from '../interface/service.interface';
 import { getTestConnectionName } from './ServicePureUtils';
@@ -78,6 +79,12 @@ jest.mock('./StringUtils', () => ({ customServiceComparator: jest.fn() }));
 describe('ServiceUtilClassBase', () => {
   it('should create an instance of ServiceUtilClassBase', () => {
     expect(serviceUtilClassBase).toBeInstanceOf(ServiceUtilClassBase);
+  });
+
+  it('should keep the Collate-only Purview source out of the OSS picker', () => {
+    expect(
+      serviceUtilClassBase.getSupportedServiceFromList().metadataServices
+    ).not.toContain(MetadataServiceType.Purview);
   });
 
   it('should return object wih key and value in lowercase for enum', () => {

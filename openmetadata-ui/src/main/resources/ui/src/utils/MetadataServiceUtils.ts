@@ -32,6 +32,8 @@ const metadataSchemaLoaders: Partial<
     loadConnectionSchema('connections/metadata/openMetadataConnection.json'),
   [MetadataServiceType.AlationSink]: () =>
     loadConnectionSchema('connections/metadata/alationSinkConnection.json'),
+  [MetadataServiceType.Purview]: () =>
+    loadConnectionSchema('connections/metadata/purviewConnection.json'),
 };
 
 const resolveSchemaModule = (mod: SchemaModule): Record<string, unknown> => {
