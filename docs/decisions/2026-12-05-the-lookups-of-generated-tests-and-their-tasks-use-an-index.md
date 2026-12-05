@@ -1,7 +1,7 @@
 # The lookups of generated tests and of the tasks that propose them read an index on the generating class
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-05 (initial)
+- **Revisions:** v1 2026-12-05 (initial); v2 2026-12-05 (a value a column cannot read is NULL)
 - **Deciders:** Ontology Studio maintainers
 - **Guard:** `GeneratedLookupIndexMigrationIT`
 - **Related:** ADR:2026-12-01-a-shape-check-reaches-its-table-as-a-proposed-test (the generated tests, their suggestion tasks and the reconcile that reads both)
@@ -35,9 +35,17 @@ the 2.2.0 migration:
 - `test_case.generatedByClassId` is `generatedBy.class.id`. It is NULL for every test case that no
   shape generated.
 - `task_entity.testCaseClassId` is `generatedBy.class.id` of the proposal in the payload, when the
-  payload's `suggestionType` is `TestCase`. It is NULL for every other task. MySQL also leaves it
-  NULL when the value is not JSON; PostgreSQL has no way to test that in a generated expression, so
-  it relies on the API, which refuses a test case suggestion that is not a valid proposal.
+  payload's `suggestionType` is `TestCase`. It is NULL for every other task.
+- **A value a column cannot read is NULL, and never fails a write or the migration.** Both columns
+  keep the class id only when it is 36 characters, which is the width of a UUID and of the column.
+  `testCaseClassId` is also NULL when the proposal is not JSON. MySQL tests `json_valid` in the
+  expression. PostgreSQL cannot catch a cast error inside a generated expression, so the column
+  calls `test_case_proposal_class_id(text)`, an `IMMUTABLE` function the same 2.2.0 file creates
+  with `CREATE OR REPLACE FUNCTION` before the column. It removes the `\u0000` escape, which
+  `jsonb` refuses, casts the text to `jsonb`, reads the class, and returns NULL on any error
+  (`EXCEPTION WHEN others`). Without these guards a task whose value is not JSON, or a class id
+  longer than 36 characters, failed its own write, and the migration failed on a database that
+  already held such a row.
 - `idx_test_case_generated_by_class` and `idx_task_test_case_class` index them. PostgreSQL's are
   partial (`WHERE ... IS NOT NULL`), because all but a few hundred rows are NULL; MySQL has no
   partial index.

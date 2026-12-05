@@ -71,7 +71,7 @@ SET @test_case_generated_by_class_ddl = (
         AND column_name = 'generatedByClassId'
     ),
     'SELECT 1',
-    'ALTER TABLE test_case ADD COLUMN generatedByClassId VARCHAR(36) GENERATED ALWAYS AS (json_unquote(json_extract(`json`, _utf8mb4''$.generatedBy.class.id''))) STORED NULL'
+    'ALTER TABLE test_case ADD COLUMN generatedByClassId VARCHAR(36) GENERATED ALWAYS AS (CASE WHEN char_length(json_unquote(json_extract(`json`, _utf8mb4''$.generatedBy.class.id''))) = 36 THEN json_unquote(json_extract(`json`, _utf8mb4''$.generatedBy.class.id'')) END) STORED NULL'
   )
 );
 PREPARE test_case_generated_by_class_stmt FROM @test_case_generated_by_class_ddl;
@@ -97,7 +97,7 @@ DEALLOCATE PREPARE test_case_generated_by_class_idx_stmt;
 
 -- A task that proposes a test case carries a test case proposal, written as JSON text, in its
 -- payload. The column holds the class that generated the proposal, and stays NULL for every other
--- task and for a payload that is not JSON.
+-- task, for a payload that is not JSON and for a class id that is not 36 characters.
 SET @task_entity_test_case_class_ddl = (
   SELECT IF(
     EXISTS (
@@ -108,7 +108,7 @@ SET @task_entity_test_case_class_ddl = (
         AND column_name = 'testCaseClassId'
     ),
     'SELECT 1',
-    'ALTER TABLE task_entity ADD COLUMN testCaseClassId VARCHAR(36) GENERATED ALWAYS AS (CASE WHEN json_unquote(json_extract(`json`, _utf8mb4''$.payload.suggestionType'')) = ''TestCase'' AND json_valid(json_unquote(json_extract(`json`, _utf8mb4''$.payload.suggestedValue''))) THEN json_unquote(json_extract(CAST(json_unquote(json_extract(`json`, _utf8mb4''$.payload.suggestedValue'')) AS JSON), _utf8mb4''$.generatedBy.class.id'')) END) STORED NULL'
+    'ALTER TABLE task_entity ADD COLUMN testCaseClassId VARCHAR(36) GENERATED ALWAYS AS (CASE WHEN json_unquote(json_extract(`json`, _utf8mb4''$.payload.suggestionType'')) = ''TestCase'' AND json_valid(json_unquote(json_extract(`json`, _utf8mb4''$.payload.suggestedValue''))) AND char_length(json_unquote(json_extract(CAST(json_unquote(json_extract(`json`, _utf8mb4''$.payload.suggestedValue'')) AS JSON), _utf8mb4''$.generatedBy.class.id''))) = 36 THEN json_unquote(json_extract(CAST(json_unquote(json_extract(`json`, _utf8mb4''$.payload.suggestedValue'')) AS JSON), _utf8mb4''$.generatedBy.class.id'')) END) STORED NULL'
   )
 );
 PREPARE task_entity_test_case_class_stmt FROM @task_entity_test_case_class_ddl;
