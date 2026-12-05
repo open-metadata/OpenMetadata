@@ -15,7 +15,7 @@ import { getEntityActivityByFqn } from '../rest/activityAPI';
 import { listConversations } from '../rest/conversationsAPI';
 import { getTaskCounts } from '../rest/tasksAPI';
 import {
-  fetchEntityActivityCountInto,
+  fetchEntityActivityCounts,
   getFeedCounts,
   getFeedTotalCount,
 } from './FeedUtilsPure';
@@ -144,7 +144,7 @@ describe('getFeedTotalCount', () => {
   });
 });
 
-describe('fetchEntityActivityCountInto', () => {
+describe('fetchEntityActivityCounts', () => {
   it('counts the conversations on the entity fields too', async () => {
     (listConversations as jest.Mock).mockResolvedValue({
       data: [],
@@ -155,8 +155,9 @@ describe('fetchEntityActivityCountInto', () => {
       paging: { total: 0 },
     });
 
-    await fetchEntityActivityCountInto('pipeline', 'svc.p', jest.fn());
-
+    await expect(
+      fetchEntityActivityCounts('pipeline', 'svc.p')
+    ).resolves.toEqual({ activityCount: 0, conversationCount: 1 });
     expect(listConversations).toHaveBeenCalledWith({
       entityLink: '<#E::pipeline::svc.p>',
       includeFields: true,
