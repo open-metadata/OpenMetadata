@@ -746,6 +746,122 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     assertNotEquals(Boolean.TRUE, fetched.getDomains().get(0).getInherited());
   }
 
+  /**
+   * The tier picker lists {@code /tags?parent=<classification>&disabled=false}: a tag disabled on
+   * its own drops out of that list and comes back once enabled again.
+   */
+  @Test
+  void list_disabledFalse_leavesOutADisabledTagUntilItIsEnabled(TestNamespace ns) {
+    Classification classification = createClassification(ns);
+    Tag kept =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("tier_kept"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Enabled tag"));
+    Tag toggled =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("tier_toggled"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Tag that is disabled and enabled again"));
+
+    toggled.setDisabled(true);
+    patchEntity(toggled.getId().toString(), toggled);
+    assertEquals(Set.of(kept.getId()), enabledTagIds(classification.getFullyQualifiedName()));
+
+    Tag disabled = getEntityByName(toggled.getFullyQualifiedName());
+    disabled.setDisabled(false);
+    patchEntity(disabled.getId().toString(), disabled);
+    assertEquals(
+        Set.of(kept.getId(), toggled.getId()),
+        enabledTagIds(classification.getFullyQualifiedName()));
+  }
+
+  private Set<UUID> enabledTagIds(String classificationFqn) {
+    return listEntities(
+            new ListParams()
+                .setParent(classificationFqn)
+                .addQueryParam("disabled", "false")
+                .setLimit(50))
+        .getData()
+        .stream()
+        .map(Tag::getId)
+        .collect(java.util.stream.Collectors.toSet());
+  }
+
+  /**
+   * The certification picker searches the tag index for its classification with {@code disabled:
+   * false}: a tag disabled on its own, or every tag of a disabled classification, is left out, and
+   * each comes back once enabled again.
+   */
+  @Test
+  void search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    ObjectMapper mapper = new ObjectMapper();
+    Classification classification = createClassification(ns);
+    Tag kept =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("picker_kept"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Enabled tag"));
+    Tag toggled =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("picker_toggled"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Tag that is disabled and enabled again"));
+    Set<UUID> both = Set.of(kept.getId(), toggled.getId());
+    awaitPickerTags(client, mapper, classification.getName(), both);
+
+    toggled.setDisabled(true);
+    patchEntity(toggled.getId().toString(), toggled);
+    awaitPickerTags(client, mapper, classification.getName(), Set.of(kept.getId()));
+
+    Tag disabled = getEntityByName(toggled.getFullyQualifiedName());
+    disabled.setDisabled(false);
+    patchEntity(disabled.getId().toString(), disabled);
+    awaitPickerTags(client, mapper, classification.getName(), both);
+
+    setClassificationDisabled(classification.getId().toString(), true);
+    awaitPickerTags(client, mapper, classification.getName(), Set.of());
+
+    setClassificationDisabled(classification.getId().toString(), false);
+    awaitPickerTags(client, mapper, classification.getName(), both);
+  }
+
+  private void awaitPickerTags(
+      OpenMetadataClient client, ObjectMapper mapper, String classificationName, Set<UUID> ids) {
+    String filter =
+        "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"classification.name.keyword\":\""
+            + classificationName
+            + "\"}},{\"term\":{\"disabled\":\"false\"}}]}}}";
+    Awaitility.await("The picker should list exactly the enabled tags")
+        .atMost(java.time.Duration.ofSeconds(30))
+        .pollInterval(java.time.Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              JsonNode hits =
+                  mapper
+                      .readTree(
+                          client
+                              .search()
+                              .query("*")
+                              .index("tag_search_index")
+                              .queryFilter(filter)
+                              .size(50)
+                              .execute())
+                      .path("hits")
+                      .path("hits");
+              Set<UUID> found =
+                  StreamSupport.stream(hits.spliterator(), false)
+                      .map(hit -> UUID.fromString(hit.path("_source").path("id").asText()))
+                      .collect(java.util.stream.Collectors.toSet());
+              assertEquals(ids, found);
+            });
+  }
+
   @Test
   void test_ownerInheritance(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
