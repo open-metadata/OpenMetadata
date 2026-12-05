@@ -32,6 +32,8 @@ import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
+import org.openmetadata.schema.type.OntologyBindingChange;
 import org.openmetadata.schema.utils.JsonUtils;
 
 /**
@@ -87,6 +89,33 @@ public final class OntologyDefinitionDigest {
 
   public static String of(final OntologyDefinition definition) {
     return DigestUtils.sha256Hex(canonicalJson(definition));
+  }
+
+  /**
+   * The digest of a table binding, without its class, which a record keeps as its IRI. The columns
+   * and the column pairs of each join are sets and sort by their text. The subject key keeps its
+   * order, because a contributing table pairs its key with the identity table's by position.
+   */
+  public static String ofBinding(final OntologyBindingChange binding) {
+    final ObjectNode content =
+        JsonUtils.valueToTree(
+                JsonUtils.readValue(JsonUtils.pojoToJson(binding), OntologyBindingChange.class))
+            .deepCopy();
+    content.remove("classIri");
+    final JsonNode canonical = OntologyJson.canonical(withoutEmpty(content));
+    sortAsSet(canonical, "columns");
+    canonical.path("columns").forEach(column -> sortAsSet(column.path("join"), "on"));
+    return DigestUtils.sha256Hex(canonical.toString());
+  }
+
+  /** The digest of a shape's constraints, in the order they were authored. */
+  public static String ofShapeConstraints(final OntologyShape shape) {
+    final JsonNode tree =
+        JsonUtils.valueToTree(
+            JsonUtils.readValue(JsonUtils.pojoToJson(shape), OntologyShape.class));
+    final ObjectNode content = JsonUtils.getObjectNode();
+    content.set("constraints", tree.path("constraints").deepCopy());
+    return DigestUtils.sha256Hex(OntologyJson.canonical(withoutEmpty(content)).toString());
   }
 
   static String canonicalJson(final OntologyDefinition definition) {
