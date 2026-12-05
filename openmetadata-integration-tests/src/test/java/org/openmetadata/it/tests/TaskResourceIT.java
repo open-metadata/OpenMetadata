@@ -1729,6 +1729,25 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
+  void testAdminListsTasksAboutAssetsOfEveryDomain(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    for (String domainName : List.of("admin-tasks-a", "admin-tasks-b")) {
+      Domain domain = createDomain(ns, domainName);
+      Table table =
+          createTableWithDomainAndOwners(
+              ns, domain.getEntityReference(), List.of(shared.USER1_REF));
+      Task task = createTaskAboutTable(ns, domainName, table);
+
+      ListParams params = new ListParams();
+      params.addFilter("aboutEntity", table.getFullyQualifiedName());
+      assertTrue(
+          SdkClients.adminClient().tasks().list(params).getData().stream()
+              .anyMatch(t -> t.getId().equals(task.getId())),
+          "Admin should list the task about a table in " + domain.getName());
+    }
+  }
+
+  @Test
   void testDomainOnlyUserWithoutDomainsCannotListRequestedDomainTasks(TestNamespace ns) {
     SharedEntities shared = SharedEntities.get();
     Domain requestedDomain = createDomain(ns, "domain-only-requested");
