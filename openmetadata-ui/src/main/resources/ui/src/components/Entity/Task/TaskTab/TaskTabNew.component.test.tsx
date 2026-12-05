@@ -339,9 +339,11 @@ jest.mock(
 );
 
 const mockShowErrorToast = jest.fn();
+const mockShowSuccessToast = jest.fn();
 jest.mock('../../../../utils/ToastUtils', () => ({
   ...jest.requireActual('../../../../utils/ToastUtils'),
   showErrorToast: (...args: unknown[]) => mockShowErrorToast(...args),
+  showSuccessToast: (...args: unknown[]) => mockShowSuccessToast(...args),
 }));
 
 jest.mock('../../../../rest/tasksAPI', () => ({
@@ -1544,6 +1546,10 @@ describe('TaskTabNew Component', () => {
         },
       });
     });
+
+    expect(mockShowSuccessToast).toHaveBeenCalledWith(
+      'message.vote-recorded-waiting-for-other-approvers'
+    );
   });
 
   it('keeps workflow-driven tasks actionable outside the Open status', async () => {
