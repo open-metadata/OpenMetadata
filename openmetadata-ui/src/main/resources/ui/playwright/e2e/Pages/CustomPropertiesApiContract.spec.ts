@@ -12,6 +12,7 @@
  */
 
 import type { APIRequestContext } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { expect, test, TestNamespace } from '../../fixtures/testNamespace';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
@@ -353,7 +354,14 @@ const REMOVED_PROPERTY_VARIANTS: PropertyVariant[] = [
   },
 ];
 
-test('custom property value contract covers the exact removed browser matrix', () => {
+// The matrix these constants describe runs as BaseEntityIT#put_addEntityCustomAttributes in
+// each entity's IT and ColumnCustomPropertiesIT for table columns.
+test(
+  'custom property value contract covers the exact removed browser matrix',
+  migratedTo.javaIT(
+    'BaseEntityIT#put_addEntityCustomAttributes'
+  ),
+  () => {
   expect(ENTITY_CONTRACTS).toHaveLength(16);
   expect(REMOVED_PROPERTY_VARIANTS).toHaveLength(16);
   expect(

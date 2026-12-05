@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { APIRequestContext } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
 import { TableClass } from '../../support/entity/TableClass';
 import { createNewPage, redirectToHomePage } from '../../utils/common';
@@ -68,7 +69,7 @@ test.describe('Schema table column-level custom property columns', () => {
     await redirectToHomePage(page);
   });
 
-  test('property column is hidden by default, toggleable, inline editable and persisted', async ({
+  test('property column is hidden by default, toggleable, inline editable and persisted', migratedTo.split('src/test/browser/custom-properties/SchemaTableCustomPropertyColumns.browser.test.tsx', 'ColumnCustomPropertiesIT#test_tableColumn_allPropertyTypes_crudViaColumnsApi'), async ({
     page,
   }) => {
     const columnKey = `columnCustomProperty.${propertyName}`;
