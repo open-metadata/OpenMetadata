@@ -77,6 +77,9 @@ from metadata.ingestion.source.database.external_table_lineage_mixin import (
 from metadata.ingestion.source.database.incremental_metadata_extraction import (
     IncrementalConfig,
 )
+from metadata.ingestion.source.database.life_cycle_query_mixin import (
+    LifeCycleQueryMixin,
+)
 from metadata.ingestion.source.database.multi_db_source import MultiDBSource
 from metadata.ingestion.source.database.snowflake.constants import (
     DEFAULT_STREAM_COLUMNS,
@@ -111,6 +114,7 @@ from metadata.ingestion.source.database.snowflake.queries import (
     SNOWFLAKE_GET_STORED_PROCEDURES_AND_FUNCTIONS,
     SNOWFLAKE_GET_STREAM,
     SNOWFLAKE_LIFE_CYCLE_QUERY,
+    _snowflake_string_literal,
 )
 from metadata.ingestion.source.database.snowflake.semantic_view_metrics import (
     build_metric_request,
@@ -237,6 +241,7 @@ def _show_column(row, name: str):
 # pylint: disable=too-many-public-methods
 class SnowflakeSource(
     ExternalTableLineageMixin,
+    LifeCycleQueryMixin,
     CommonDbSourceService,
     MultiDBSource,
 ):
@@ -1358,8 +1363,8 @@ class SnowflakeSource(
         Get the life cycle query
         """
         return self.life_cycle_query.format(
-            database_name=self.context.get().database,
-            schema_name=self.context.get().database_schema,
+            database_name=_snowflake_string_literal(self.context.get().database),
+            schema_name=_snowflake_string_literal(self.context.get().database_schema),
             account_usage=quote_account_usage_schema(self.service_connection.accountUsageSchema),
         )
 
