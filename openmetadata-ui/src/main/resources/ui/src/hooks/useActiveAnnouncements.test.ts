@@ -11,16 +11,16 @@
  *  limitations under the License.
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { EntityType } from '../../../enums/entity.enum';
-import { getActiveAnnouncements } from '../../../rest/announcementsAPI';
-import { showErrorToast } from '../../../utils/ToastUtils';
+import { EntityType } from '../enums/entity.enum';
+import { getActiveAnnouncements } from '../rest/announcementsAPI';
+import { showErrorToast } from '../utils/ToastUtils';
 import { useActiveAnnouncements } from './useActiveAnnouncements';
 
-jest.mock('../../../rest/announcementsAPI', () => ({
+jest.mock('../rest/announcementsAPI', () => ({
   getActiveAnnouncements: jest.fn(),
 }));
 
-jest.mock('../../../utils/ToastUtils', () => ({
+jest.mock('../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
 }));
 
