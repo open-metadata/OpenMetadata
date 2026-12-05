@@ -244,11 +244,7 @@ class GeneratedLookupIndexMigrationIT {
     final TimeSeriesDAOs.TestCaseDAO tests = testDao(handle);
     for (final Shape shape : shapes) {
       final String taskId = UUID.randomUUID().toString();
-      tasks.insert(
-          tasks.getTableName(),
-          tasks.getNameHashColumn(),
-          PREFIX + "late-k-" + shape.name(),
-          shapeTaskJson(taskId, shape));
+      tasks.insertTask(taskId, shapeTaskJson(taskId, shape), PREFIX + "late-k-" + shape.name());
       taskIds.add(taskId);
       final String testId = UUID.randomUUID().toString();
       tests.insert(
