@@ -22,23 +22,23 @@ import { Utils as extendConfigUtils } from '@react-awesome-query-builder/core';
 export const ES_7_SYNTAX = 'ES_7_SYNTAX';
 export const ES_6_SYNTAX = 'ES_6_SYNTAX';
 
-const EXACT_MATCH_OPERATORS = [
+const EXACT_MATCH_OPERATORS = new Set([
   'equal',
   'not_equal',
   'select_equals',
   'select_not_equals',
   'multiselect_equals',
   'multiselect_not_equals',
-];
+]);
 
-const NEGATED_OPERATORS = [
+const NEGATED_OPERATORS = new Set([
   'not_equal',
   'not_between',
   'not_like',
   'select_not_equals',
   'multiselect_not_equals',
   'multiselect_not_contains',
-];
+]);
 
 /**
  * Converts a string representation of top_left and bottom_right cords to
@@ -623,7 +623,7 @@ function getExtensionQueryStrategy(operator, fieldType, nestedField) {
     return 'range';
   }
 
-  return EXACT_MATCH_OPERATORS.includes(operator) ? 'exactMatch' : 'textMatch';
+  return EXACT_MATCH_OPERATORS.has(operator) ? 'exactMatch' : 'textMatch';
 }
 
 // Existence check: query if the property name exists in customPropertiesTyped.
@@ -678,7 +678,7 @@ function buildExtensionExactMatchQuery(basePropertyName, value, omType) {
   const stringValue = String(value);
   const trimmedValue = stringValue.trim();
   const numericValue =
-    typeof value === 'number' ? value : parseFloat(trimmedValue);
+    typeof value === 'number' ? value : Number.parseFloat(trimmedValue);
   const isNumeric =
     !isNaN(numericValue) &&
     isFinite(numericValue) &&
@@ -814,7 +814,7 @@ function buildExtensionQuery(
   });
 
   // Wrap in must_not if negated
-  if (not || NEGATED_OPERATORS.includes(operator)) {
+  if (not || NEGATED_OPERATORS.has(operator)) {
     mainQuery = {
       bool: {
         must_not: mainQuery.nested ? mainQuery : [mainQuery],
@@ -1122,7 +1122,7 @@ function buildEsGroup(
 // clauses — `should` would ask for "not all of these".
 function isNegatedOperator(operator, config) {
   return (
-    NEGATED_OPERATORS.includes(operator) ||
+    NEGATED_OPERATORS.has(operator) ||
     resolveRuleOperator(config, operator)?.not === true
   );
 }

@@ -335,7 +335,11 @@ interface LogoUrlFieldProps {
   onBlockingChange: (name: LogoUrlKey, isBlocking: boolean) => void;
 }
 
-const BLOCKING_STATUSES: ImageStatus[] = ['invalid', 'loading', 'error'];
+const BLOCKING_STATUSES: Set<ImageStatus> = new Set([
+  'invalid',
+  'loading',
+  'error',
+]);
 
 // Only URLs edited in this session block Save, so a saved logo that no longer
 // loads (or is unreachable from this browser) cannot hold up a colour change.
@@ -343,7 +347,7 @@ const blocksSave = (
   dirtyFields: Partial<Record<LogoUrlKey, boolean>>,
   key: LogoUrlKey | undefined,
   { status }: ImageCheck
-) => Boolean(key && dirtyFields[key]) && BLOCKING_STATUSES.includes(status);
+) => Boolean(key && dirtyFields[key]) && BLOCKING_STATUSES.has(status);
 
 /** One logo URL with its light/dark previews and optional dark-mode variant. */
 const LogoUrlField = ({

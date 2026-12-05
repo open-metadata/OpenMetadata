@@ -25,7 +25,10 @@ import type {
 export const QUERY_BUILDER_GROUP_TYPE = 'group';
 
 // RAQB's own node types; a group holds children, a rule is a leaf.
-const QUERY_BUILDER_GROUP_TYPES = [QUERY_BUILDER_GROUP_TYPE, 'rule_group'];
+const QUERY_BUILDER_GROUP_TYPES = new Set([
+  QUERY_BUILDER_GROUP_TYPE,
+  'rule_group',
+]);
 
 // The shape RAQB hands its own `renderField`, and so what OMFieldSelect reads.
 interface QueryBuilderFieldNode {
@@ -144,7 +147,7 @@ const fieldOf = (node: QueryBuilderNode): string | undefined =>
 
 // Whether a node is a level rather than a leaf rule.
 const isGroupNode = (node: QueryBuilderNode): boolean =>
-  QUERY_BUILDER_GROUP_TYPES.includes(node.type ?? '');
+  QUERY_BUILDER_GROUP_TYPES.has(node.type ?? '');
 
 // A level RAQB wrapped around one rule while the user drills into a field.
 const isDrillWrapper = (node: QueryBuilderNode): boolean =>

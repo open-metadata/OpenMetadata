@@ -49,12 +49,12 @@ export const SAFE_EDIT_PATHS: readonly string[] = [
   'authorizerConfiguration.allowedEmailRegistrationDomains',
 ];
 
-const NON_OIDC_PROVIDERS: readonly string[] = [
+const NON_OIDC_PROVIDERS: ReadonlySet<string> = new Set([
   AuthProvider.Basic,
   AuthProvider.LDAP,
   AuthProvider.Openmetadata,
   AuthProvider.Saml,
-];
+]);
 
 const STEP_STATE_BY_STAGE_STATUS: Record<StageStatus, ConnectionStepState> = {
   [StageStatus.Pending]: 'queued',
@@ -138,7 +138,7 @@ export const isBrowserTestLogin = (
   clientType?: ClientType
 ): boolean =>
   !!provider &&
-  !NON_OIDC_PROVIDERS.includes(provider) &&
+  !NON_OIDC_PROVIDERS.has(provider) &&
   clientType !== ClientType.Confidential;
 
 /**

@@ -72,7 +72,11 @@ export const getEntitySearchConfig = (
   );
 };
 
-const PRIMARY_NAME_FIELDS = ['name', 'displayName', 'fullyQualifiedName'];
+const PRIMARY_NAME_FIELDS = new Set([
+  'name',
+  'displayName',
+  'fullyQualifiedName',
+]);
 const RANKING_FIELD_SUFFIXES = ['.keyword', '.ngram', '.compound'];
 
 const normalizeRankingField = (field: string) => {
@@ -86,7 +90,7 @@ const normalizeRankingField = (field: string) => {
 };
 
 const isPrimaryNameField = (field: string) =>
-  PRIMARY_NAME_FIELDS.includes(normalizeRankingField(field));
+  PRIMARY_NAME_FIELDS.has(normalizeRankingField(field));
 
 const isDescriptionContextField = (field: string) => {
   const lowerField = field.toLowerCase();

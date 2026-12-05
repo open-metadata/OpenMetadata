@@ -158,7 +158,7 @@ jest.mock('../../../../../utils/NumberUtils', () => ({
         if (denominator === 0) {
           return format ? '0%' : 0;
         }
-        const value = parseFloat(
+        const value = Number.parseFloat(
           ((numerator / denominator) * 100).toFixed(precision)
         );
 

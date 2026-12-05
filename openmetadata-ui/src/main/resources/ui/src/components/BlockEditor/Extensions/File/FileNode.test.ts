@@ -49,7 +49,7 @@ const mockFileNode = Node.create({
             url: element.getAttribute('data-url') || '',
             fileName: element.getAttribute('data-filename') || '',
             fileSize: element.getAttribute('data-filesize')
-              ? parseInt(element.getAttribute('data-filesize') || '0')
+              ? Number.parseInt(element.getAttribute('data-filesize') || '0')
               : null,
             mimeType: element.getAttribute('data-mimetype') || '',
           };

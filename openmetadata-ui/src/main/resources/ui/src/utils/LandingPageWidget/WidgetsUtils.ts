@@ -66,7 +66,7 @@ export const getVisiblePopupContainer = (
   let node: HTMLElement | null = trigger;
 
   // Acceptable overflow values for scrollable containers
-  const scrollableValues = ['auto', 'scroll', 'overlay'];
+  const scrollableValues = new Set(['auto', 'scroll', 'overlay']);
 
   while (node && node !== document.body) {
     const style = window.getComputedStyle(node);
@@ -76,8 +76,7 @@ export const getVisiblePopupContainer = (
 
     // Check if the element is considered scrollable
     const isScrollable =
-      scrollableValues.includes(overflowY) ||
-      scrollableValues.includes(overflow);
+      scrollableValues.has(overflowY) || scrollableValues.has(overflow);
 
     // Check if the element might clip content (e.g., overflow: hidden)
     const willClip = overflow === 'hidden' || overflowY === 'hidden';

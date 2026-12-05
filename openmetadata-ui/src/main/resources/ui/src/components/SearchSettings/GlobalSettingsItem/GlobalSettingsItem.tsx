@@ -125,7 +125,9 @@ export const GlobalSettingItem = ({
               type="number"
               value={Number.isNaN(updatedValue) ? '' : String(updatedValue)}
               onChange={(value) =>
-                setUpdatedValue(step ? parseFloat(value) : parseInt(value))
+                setUpdatedValue(
+                  step ? Number.parseFloat(value) : Number.parseInt(value)
+                )
               }
             />
           </InlineEdit>

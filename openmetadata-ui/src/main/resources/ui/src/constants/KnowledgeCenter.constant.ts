@@ -23,13 +23,13 @@ export const KNOWLEDGE_CENTER_PAGINATION_OFFSET_INCREMENT = 100;
 export const KNOWLEDGE_CENTER_INSTANCE_NAME_LENGTH = 8;
 
 // Article tabs that render without the page tree and the properties panel.
-const KNOWLEDGE_PAGE_FULL_WIDTH_TABS: string[] = [
+const KNOWLEDGE_PAGE_FULL_WIDTH_TABS: Set<string> = new Set([
   EntityTabs.ACTIVITY_FEED,
   EntityTabs.CUSTOM_PROPERTIES,
-];
+]);
 
 export const isKnowledgePageFullWidthTab = (tab?: string) =>
-  KNOWLEDGE_PAGE_FULL_WIDTH_TABS.includes(tab ?? '');
+  KNOWLEDGE_PAGE_FULL_WIDTH_TABS.has(tab ?? '');
 
 const KNOWLEDGE_PAGE_UN_SAVED_CHANGE_STATE = [
   ContentChangeState.UN_SAVED,
