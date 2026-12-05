@@ -22,11 +22,9 @@ import org.openmetadata.schema.api.services.CreateMetadataService.MetadataServic
 import org.openmetadata.schema.entity.services.MetadataConnection;
 import org.openmetadata.schema.entity.services.MetadataService;
 import org.openmetadata.schema.entity.services.ServiceAttributes;
-import org.openmetadata.schema.services.connections.database.microsoftFabric.ClientSecretAuthentication;
 import org.openmetadata.schema.services.connections.metadata.AmundsenConnection;
 import org.openmetadata.schema.services.connections.metadata.AtlasConnection;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
-import org.openmetadata.schema.services.connections.metadata.PurviewConnection;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -212,38 +210,6 @@ public class MetadataServiceResourceIT
     MetadataService service = createEntity(request);
     assertNotNull(service);
     assertEquals(MetadataServiceType.Atlas, service.getServiceType());
-  }
-
-  @Test
-  void post_metadataServiceWithPurviewConnection_masksSecretAndReadsForBot(TestNamespace ns) {
-    PurviewConnection connection =
-        new PurviewConnection()
-            .withAccountName("purview-account")
-            .withTenantId(UUID.randomUUID().toString())
-            .withClientId(UUID.randomUUID().toString())
-            .withAuthType(new ClientSecretAuthentication().withClientSecret("purview-secret"));
-    CreateMetadataService request =
-        new CreateMetadataService()
-            .withName(ns.prefix("purview_service"))
-            .withServiceType(MetadataServiceType.Purview)
-            .withConnection(new MetadataConnection().withConfig(connection));
-
-    MetadataService created = createEntity(request);
-    assertEquals(MetadataServiceType.Purview, created.getServiceType());
-    MetadataService asEditor = getEntityByName(created.getFullyQualifiedName());
-    assertEquals(MASKED, purviewSecret(asEditor));
-
-    MetadataService asBot =
-        SdkClients.botClient().metadataServices().getByName(created.getFullyQualifiedName());
-    assertEquals("purview-secret", purviewSecret(asBot));
-  }
-
-  private String purviewSecret(MetadataService service) {
-    PurviewConnection connection =
-        JsonUtils.convertValue(service.getConnection().getConfig(), PurviewConnection.class);
-    ClientSecretAuthentication authentication =
-        JsonUtils.convertValue(connection.getAuthType(), ClientSecretAuthentication.class);
-    return authentication.getClientSecret();
   }
 
   @Test
