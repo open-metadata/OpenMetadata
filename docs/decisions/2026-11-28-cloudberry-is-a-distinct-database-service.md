@@ -1,0 +1,74 @@
+# Cloudberry has a distinct database service type and catalog adapter
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-11-28 (initial)
+- **Deciders:** gpby
+- **Guard:** `ingestion/tests/unit/source/database/cloudberry/test_connection.py`, `ingestion/tests/integration/cloudberry/test_catalog.py`, `test_profiler.py`, and `test_data_quality.py` in the same integration directory; cross-language registration is guarded by reviewer
+- **Related:** [#38743](https://github.com/open-metadata/OpenMetadata/issues/38743), [PR #38744](https://github.com/open-metadata/OpenMetadata/pull/38744)
+
+## Context
+
+Apache Cloudberry shares the PostgreSQL connection protocol and Greenplum's MPP architecture,
+but neither existing connector describes its catalog correctly. The tested Cloudberry 2.1.0
+deployment reports PostgreSQL 14.4. Cloudberry's stable 2.x branch uses PostgreSQL 14.x, as
+documented in its [kernel version overview](https://cloudberry.apache.org/docs/introduction/cbdb-vs-gp-features/).
+
+The existing Greenplum connector retains catalog assumptions from Greenplum 6, whose PostgreSQL
+base is 9.4, alongside older-version compatibility handling. In particular:
+
+| Area | Existing connector behavior | Cloudberry requirement |
+| --- | --- | --- |
+| Partition discovery | Greenplum's `GREENPLUM_GET_TABLE_NAMES` joins `pg_catalog.pg_partition_rule`; `GREENPLUM_PARTITION_DETAILS` reads `pg_catalog.pg_partition`. | Both catalogs are absent. Read `pg_partitioned_table.partattrs` and `partstrat`; use `pg_class.relispartition` to exclude child partitions. |
+| External tables | PostgreSQL maps `pg_class.relkind = 'f'` to a foreign table. | Cloudberry also represents external tables through the `gp_exttable_fdw` foreign data wrapper. Inspect the FDW catalogs to distinguish external tables from other foreign tables. |
+| Physical metadata | PostgreSQL has neither `gp_distribution_policy` nor the append-optimized storage catalog. | Read distribution columns from `gp_distribution_policy` and AO compression defaults from `pg_appendonly`; identify heap and AO access methods through `pg_am`. |
+| System schemas | PostgreSQL connection checks exclude PostgreSQL system schemas. | Also exclude `gp_toolkit`, `pg_aoseg`, and `pg_bitmapindex`; the metadata scan skips internal `pg_*` schemas. |
+
+The legacy partition queries live in
+[`greenplum/queries.py`](../../ingestion/src/metadata/ingestion/source/database/greenplum/queries.py)
+and are called by
+[`GreenplumSource`](../../ingestion/src/metadata/ingestion/source/database/greenplum/metadata.py).
+Cloudberry explicitly documents the removal of `pg_partition`, `pg_partition_rule`,
+`pg_partitions`, and related catalogs in its
+[migration incompatibilities](https://cloudberry.apache.org/docs/sys-admin/migration-and-upgrade/backward-incompatible-changes-from-greenplum-6/).
+Selecting Greenplum for Cloudberry therefore fails during catalog discovery, rather than merely
+losing optional partition details. Selecting PostgreSQL can read modern partitions, but misses
+the Cloudberry external-table distinction and MPP physical metadata.
+
+## Decision
+
+Register `Cloudberry` as a distinct `DatabaseServiceType` with its own connection schema and
+service specification. Java connection conversion, Python source discovery, and UI registration
+must use the same service identity.
+
+- Always use the `postgresql+psycopg2` connection scheme and password authentication exposed by
+  the Cloudberry connection schema. Reuse `BasicAuthStrategy`, PostgreSQL TLS handling, and
+  `PostgresChecks`, extended with the Cloudberry system schemas above.
+- Keep Cloudberry catalog SQL in
+  [`cloudberry/metadata.py`](../../ingestion/src/metadata/ingestion/source/database/cloudberry/metadata.py).
+  Reuse `CommonDbSourceService` and the shared PostgreSQL relation mappings and materialized-view
+  support. Do not route Cloudberry through the legacy Greenplum partition queries or add
+  Cloudberry branches to the generic PostgreSQL connector.
+- Use the `POSTGRES` lineage dialect and PostgreSQL-qualified view definitions. Reuse the shared
+  SQLAlchemy profiler, sampler, and `SQATestSuiteInterface` for Data Quality. Resolve the database
+  from each tested table, including when the connection ingests multiple databases. View lineage
+  does not imply database query-log ingestion.
+- Store distribution columns as one `DIST_KEY` table constraint, preserving composite-key order.
+  Random and replicated tables have no distribution-key constraint. Store supported heap/AO
+  compression metadata in the standard `compressionEnabled`, `compressionCodec`, and
+  `compressionStrategy` fields. Flush pending table creation before applying compression PATCHes,
+  because `CreateTableRequest` does not expose those fields. Run this step in
+  `databaseSchema.post_process` on the main thread after all schema workers finish, and limit it
+  to the schemas scanned in the current database so the barrier completes before reading tables
+  to patch, including when `threads > 1`.
+
+## Consequences
+
+Users can select Cloudberry explicitly, while PostgreSQL connection, type-mapping, lineage, and
+profiling code remains shared. The connector owns the catalog differences without changing
+Greenplum's legacy behavior. Changes to Cloudberry catalog compatibility require real-database
+tests, rather than assuming PostgreSQL wire compatibility implies catalog compatibility.
+
+This connector adds no custom properties. Storage orientation and the distinction between random
+and replicated distribution are not persisted. Compression describes table defaults, not
+per-column encoding overrides. Cloudberry ZSTD levels above 9 are omitted from `compressionLevel`
+because the standard OpenMetadata field permits only 1-9; they are not clamped or mislabeled.
