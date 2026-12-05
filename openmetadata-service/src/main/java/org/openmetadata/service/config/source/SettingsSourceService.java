@@ -19,9 +19,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.configuration.ConfigSourceMode;
 import org.openmetadata.schema.settings.Settings;
@@ -30,10 +32,12 @@ import org.openmetadata.schema.system.OverriddenSettingField;
 import org.openmetadata.schema.system.SettingSource;
 import org.openmetadata.schema.system.SettingsSourceResponse;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.exception.SettingsManagedByEnvironmentException;
 import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
+import org.openmetadata.service.mcp.McpConfigurationStore;
 import org.openmetadata.service.security.auth.ActiveProviderValidator;
 
 /**
@@ -46,13 +50,29 @@ public final class SettingsSourceService {
   private final SystemDAO dao;
   private final SystemRepository repository;
   private final SettingsRefresher refresher;
+  private final McpConfigurationStore mcpStore;
   private final SettingsMerge merge = new SettingsMerge();
 
+  /** Kept for existing callers; adopts {@code mcpConfiguration} through the default MCP store. */
   public SettingsSourceService(
       SystemDAO dao, SystemRepository repository, SettingsRefresher refresher) {
+    this(dao, repository, refresher, McpConfigurationStore.create());
+  }
+
+  /**
+   * {@code mcpStore} is required so an adopted {@code mcpConfiguration} is validated, compare-and-set
+   * guarded and audited like every other MCP write
+   * (ADR:2026-11-25-mcp-configuration-writes-are-cas-guarded-and-audited).
+   */
+  public SettingsSourceService(
+      SystemDAO dao,
+      SystemRepository repository,
+      SettingsRefresher refresher,
+      McpConfigurationStore mcpStore) {
     this.dao = dao;
     this.repository = repository;
     this.refresher = refresher;
+    this.mcpStore = Objects.requireNonNull(mcpStore, "mcpStore");
   }
 
   public SettingsSourceResponse status() {
@@ -74,11 +94,15 @@ public final class SettingsSourceService {
    * so the result never mixes two providers.
    */
   public List<String> adopt(SettingsType settingsType, Collection<String> paths) {
+    return adopt(settingsType, paths, Entity.ADMIN_USER_NAME);
+  }
+
+  public List<String> adopt(SettingsType settingsType, Collection<String> paths, String updatedBy) {
     DeploymentSetting setting = requireDeploymentSetting(settingsType);
     requireNotEnvManaged(settingsType);
     Optional<List<String>> adopted = Optional.empty();
     for (int attempt = 0; attempt < MAX_ADOPT_ATTEMPTS && adopted.isEmpty(); attempt++) {
-      adopted = tryAdopt(setting, paths);
+      adopted = tryAdopt(setting, paths, updatedBy);
     }
     return adopted.orElseThrow(
         () ->
@@ -90,15 +114,17 @@ public final class SettingsSourceService {
    * Empty when another writer changed the setting after it was read; the caller then starts over
    * from the new value, so that writer's change is kept.
    */
-  private Optional<List<String>> tryAdopt(DeploymentSetting setting, Collection<String> paths) {
+  private Optional<List<String>> tryAdopt(
+      DeploymentSetting setting, Collection<String> paths, String updatedBy) {
     try {
-      return Optional.of(adoptOnce(setting, paths));
+      return Optional.of(adoptOnce(setting, paths, updatedBy));
     } catch (PreconditionFailedException changed) {
       return Optional.empty();
     }
   }
 
-  private List<String> adoptOnce(DeploymentSetting setting, Collection<String> paths) {
+  private List<String> adoptOnce(
+      DeploymentSetting setting, Collection<String> paths, String updatedBy) {
     String storedJson = requireStoredJson(setting.settingsType());
     MergeInput comparison =
         comparisonInput(
@@ -109,7 +135,7 @@ public final class SettingsSourceService {
     List<MergeUnit> units = unitsToAdopt(context, requested);
     units.forEach(unit -> adoptUnit(context, unit));
     if (!units.isEmpty()) {
-      store(setting, context.result().stored(), storedJson);
+      store(setting, context.result().stored(), storedJson, updatedBy);
     }
     return units.stream().flatMap(unit -> unit.pointers().stream()).toList();
   }
@@ -121,14 +147,19 @@ public final class SettingsSourceService {
   }
 
   /** Writes against the row that was read and fails, rather than reports success, otherwise. */
-  private void store(DeploymentSetting setting, JsonNode value, String storedJson) {
+  private void store(
+      DeploymentSetting setting, JsonNode value, String storedJson, String updatedBy) {
     SettingsType type = setting.settingsType();
     Object adopted = JsonUtils.convertValue(value, setting.setting().valueClass());
     if (adopted instanceof AuthenticationConfiguration authConfig) {
       ActiveProviderValidator.validate(authConfig, authConfig);
     }
-    repository.replaceSettingIfCurrent(
-        new Settings().withConfigType(type).withConfigValue(adopted), storedJson);
+    if (adopted instanceof MCPConfiguration mcpConfig) {
+      mcpStore.replaceIfCurrent(mcpConfig, storedJson, updatedBy);
+    } else {
+      repository.replaceSettingIfCurrent(
+          new Settings().withConfigType(type).withConfigValue(adopted), storedJson);
+    }
     refresher.refresh(type);
   }
 

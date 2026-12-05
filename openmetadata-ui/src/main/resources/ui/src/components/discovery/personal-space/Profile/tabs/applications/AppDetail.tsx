@@ -504,6 +504,7 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
           (configKind === 'mcp' ? (
             <McpConfigForm
               appData={appData}
+              disabled={!isAvailable}
               jsonSchema={jsonSchema as RJSFSchema}
               showHint={showHint}
               onCancel={() => onNavigate({ type: 'list' })}

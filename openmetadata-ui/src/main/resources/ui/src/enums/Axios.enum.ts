@@ -18,6 +18,7 @@ export enum ClientErrors {
   FORBIDDEN = 403,
   NOT_FOUND = 404,
   CONFLICT = 409,
+  PRECONDITION_FAILED = 412,
 }
 
 export enum ErrorTypes {

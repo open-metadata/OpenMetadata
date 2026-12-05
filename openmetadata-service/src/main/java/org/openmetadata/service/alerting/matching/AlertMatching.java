@@ -40,6 +40,7 @@ import org.openmetadata.schema.entity.events.FilteringRules;
 import org.openmetadata.schema.entity.events.PrefixCondition;
 import org.openmetadata.schema.entity.feed.Conversation;
 import org.openmetadata.schema.entity.feed.Thread;
+import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -152,7 +153,22 @@ public final class AlertMatching {
     }
   }
 
+  /**
+   * Audit-only events (system settings recorded in the change log for Audit Logs) never reach
+   * event subscriptions. See ADR:2026-11-25-mcp-configuration-writes-are-cas-guarded-and-audited.
+   */
+  private static final Set<String> AUDIT_ONLY_ENTITY_TYPES =
+      Set.of(SettingsType.MCP_CONFIGURATION.value());
+
   public static boolean shouldTriggerAlert(ChangeEvent event, FilteringRules config) {
+    return !isAuditOnlyEvent(event) && matchesFilteringRules(event, config);
+  }
+
+  private static boolean isAuditOnlyEvent(ChangeEvent event) {
+    return event != null && AUDIT_ONLY_ENTITY_TYPES.contains(event.getEntityType());
+  }
+
+  private static boolean matchesFilteringRules(ChangeEvent event, FilteringRules config) {
     if (config == null) {
       return true;
     }
