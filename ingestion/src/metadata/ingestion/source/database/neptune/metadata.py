@@ -204,7 +204,7 @@ class NeptuneSource(CommonNoSQLSource):
         return columns
 
     def yield_table(self, table_name_and_type) -> Iterable[Either[CreateTableRequest]]:
-        schema_name = self.context.get().database_schema
+        schema_name = self.context.get().database_schema  # pyright: ignore[reportAttributeAccessIssue]
         element = (self._elements or {}).get(schema_name, {}).get(table_name_and_type[0])
         for either in super().yield_table(table_name_and_type):
             if either.right is None or element is None:
