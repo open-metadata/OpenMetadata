@@ -54,6 +54,14 @@ on:
         required: false
         type: boolean
         default: true
+      selection_mode:
+        description: >-
+          `shadow` runs the complete suite on merge_group and records the
+          computed plan beside it; `enforce` runs the plan. Other events are
+          unaffected (ADR:2026-12-04-playwright-specs-are-selected-by-product-area-and-the-queue-runs-the-plan).
+        required: false
+        type: string
+        default: shadow
       protocol:
         description: Application protocol used by Playwright (http | h2).
         required: false
@@ -586,33 +594,49 @@ jobs:
 
       - name: Get all changed files
         id: all-changes
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
+        with:
+          # merge_group plans from the candidate diff, base_sha..head.
+          base_sha: ${{ github.event.merge_group.base_sha }}
 
-      - name: Select PR coverage
+      - name: Select Playwright coverage
         id: select
         env:
           ALL_FILES: ${{ steps.all-changes.outputs.all_changed_files }}
+          SELECTION_MODE: ${{ inputs.selection_mode }}
         run: |
-          mkdir -p "$RUNNER_TEMP/playwright-selection"
+          out="$RUNNER_TEMP/playwright-selection"
+          mkdir -p "$out"
           # shellcheck disable=SC2086
-          printf '%s\n' $ALL_FILES > "$RUNNER_TEMP/playwright-selection/changed-files.txt"
+          printf '%s\n' $ALL_FILES > "$out/changed-files.txt"
+          python3 .github/scripts/generate_playwright_impact_map.py \
+            --output "$out/impact-map.generated.json"
           python3 .github/scripts/select_playwright_tests.py \
             --event-name "${{ github.event_name }}" \
-            --changed-files "$RUNNER_TEMP/playwright-selection/changed-files.txt" \
+            --changed-files "$out/changed-files.txt" \
             --impact-map .github/playwright/impact-map.json \
+            --generated-impact-map "$out/impact-map.generated.json" \
             --full-suite "${{ inputs.full_suite }}" \
-            --output "$RUNNER_TEMP/playwright-selection/selection.json" \
+            --selection-mode "$SELECTION_MODE" \
+            --output "$out/selection.json" \
+            --plan-output "$out/plan.json" \
+            --summary-output "$out/plan.md" \
             --github-output "$GITHUB_OUTPUT"
-          jq '{mode, reason, selected: (.selectors | length)}' \
-            "$RUNNER_TEMP/playwright-selection/selection.json"
+          cat "$out/plan.md" >> "$GITHUB_STEP_SUMMARY"
+          jq '{mode, reason, selected: (.selectors | length)}' "$out/selection.json"
 
+      # selection.json is what runs; plan.json is the computed plan (they differ
+      # only for merge_group in shadow mode); the generated map is kept for audit.
       - name: Upload Playwright selection
         uses: actions/upload-artifact@v7
         with:
           name: playwright-selection
-          path: ${{ runner.temp }}/playwright-selection/selection.json
-          retention-days: 1
+          path: |
+            ${{ runner.temp }}/playwright-selection/selection.json
+            ${{ runner.temp }}/playwright-selection/plan.json
+            ${{ runner.temp }}/playwright-selection/impact-map.generated.json
+          retention-days: 7
 
   plan-playwright:
     # Planning reads no build output, so it runs alongside `build` instead of
