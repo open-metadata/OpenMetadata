@@ -1854,6 +1854,18 @@
       ],
       "projects": ["chromium"],
       "specs": ["playwright/e2e/Flow/IngestionPipelineAlertLink.spec.ts"]
+    },
+    {
+      "sources": [
+        "openmetadata-service/src/main/resources/json/data/testConnections/metadata/**",
+        "openmetadata-spec/src/main/resources/json/schema/entity/services/connections/metadata/**",
+        "openmetadata-ui/src/main/resources/ui/src/constants/ServiceType.constant.ts",
+        "openmetadata-ui/src/main/resources/ui/src/utils/MetadataServiceUtils.ts",
+        "openmetadata-ui/src/main/resources/ui/src/utils/MetadataServiceUtils.test.ts",
+        "openmetadata-ui/src/main/resources/ui/src/utils/ServiceUtilsClassBase.test.ts"
+      ],
+      "projects": ["Ingestion"],
+      "specs": ["playwright/e2e/Flow/ServiceForm.spec.ts"]
     }
   ]
 }

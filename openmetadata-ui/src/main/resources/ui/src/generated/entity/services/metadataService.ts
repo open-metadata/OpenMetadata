@@ -200,6 +200,9 @@ export interface MetadataConnection {
  * Alation Sink Connection Config
  *
  * Collibra Connection Config
+ *
+ * Microsoft Purview curated-metadata migration connection. Only governance objects and
+ * curated fields on existing OpenMetadata assets are processed.
  */
 export interface Connection {
     /**
@@ -468,6 +471,87 @@ export interface Connection {
      * Regex to only include/exclude glossaries that match the pattern.
      */
     glossaryFilterPattern?: FilterPattern;
+    accountName?:           string;
+    assetMappings?:         AssetMapping[];
+    authorityUri?:          string;
+    classificationName?:    string;
+    clientId?:              string;
+    /**
+     * Optional Data Map endpoint override. Defaults to https://<accountName>.purview.azure.com.
+     */
+    dataMapEndpoint?: string;
+    /**
+     * Inventory and validate mappings without writing to OpenMetadata.
+     */
+    dryRun?:               boolean;
+    enableClassicCatalog?: boolean;
+    enableUnifiedCatalog?: boolean;
+    /**
+     * Maximum existing users plus teams indexed for deterministic SCIM identity resolution.
+     */
+    identityLimit?: number;
+    /**
+     * Use classic description when userDescription is absent. Disabled by default because scans
+     * can populate description.
+     */
+    includeLegacyDescriptions?: boolean;
+    maxRetries?:                number;
+    /**
+     * Replace existing curated descriptions when true. Existing owners and labels are retained
+     * and merged.
+     */
+    overwriteMetadata?:      boolean;
+    pageSize?:               number;
+    requestTimeoutSeconds?:  number;
+    tenantId?:               string;
+    unifiedCatalogEndpoint?: string;
+}
+
+/**
+ * Maps a Purview qualified name to an existing OpenMetadata asset. Captures from
+ * qualifiedNamePattern and the service name are available to targetFqnTemplate.
+ */
+export interface AssetMapping {
+    /**
+     * Optional named regex group containing an existing column name. When set, only curated
+     * column descriptions and labels are patched.
+     */
+    columnNameGroup?: string;
+    /**
+     * Purview Data Map entityType or Unified Catalog source.assetType.
+     */
+    purviewType: string;
+    /**
+     * Regular expression matched against the complete Purview qualifiedName. Use named groups
+     * for targetFqnTemplate values.
+     */
+    qualifiedNamePattern: string;
+    /**
+     * Existing OpenMetadata service name used by the target asset.
+     */
+    serviceName:  string;
+    targetEntity: TargetEntity;
+    /**
+     * Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used
+     * for lookup, never for asset creation.
+     */
+    targetFqnTemplate: string;
+}
+
+export enum TargetEntity {
+    APIEndpoint = "APIEndpoint",
+    Chart = "Chart",
+    Container = "Container",
+    Dashboard = "Dashboard",
+    DashboardDataModel = "DashboardDataModel",
+    Database = "Database",
+    DatabaseSchema = "DatabaseSchema",
+    MlModel = "MlModel",
+    Pipeline = "Pipeline",
+    SearchIndex = "SearchIndex",
+    StoredProcedure = "StoredProcedure",
+    Table = "Table",
+    Topic = "Topic",
 }
 
 /**
@@ -495,6 +579,12 @@ export enum AuthProvider {
  * Basic Auth Credentials
  *
  * API Access Token Auth Credentials
+ *
+ * Authenticate the service principal with a client secret of its Microsoft Entra ID
+ * application.
+ *
+ * Authenticate the service principal with an X.509 certificate registered on its Microsoft
+ * Entra ID application.
  */
 export interface AuthenticationTypeForAlation {
     /**
@@ -509,6 +599,26 @@ export interface AuthenticationTypeForAlation {
      * Access Token for the API
      */
     accessToken?: string;
+    /**
+     * Client secret value (not the secret ID) from the application's Certificates & secrets
+     * page in Microsoft Entra ID.
+     */
+    clientSecret?: string;
+    /**
+     * PEM-encoded X.509 certificate uploaded to the application's Certificates & secrets page
+     * in Microsoft Entra ID. It may be followed by its issuing certificate chain.
+     */
+    certificate?: string;
+    /**
+     * PEM-encoded private key of the certificate, as PKCS#8 (`BEGIN PRIVATE KEY` or `BEGIN
+     * ENCRYPTED PRIVATE KEY`) or PKCS#1 (`BEGIN RSA PRIVATE KEY`). A single PEM file holding
+     * both the key and the certificate can be supplied in both fields.
+     */
+    privateKey?: string;
+    /**
+     * Passphrase of an encrypted private key. Leave empty when the private key is not encrypted.
+     */
+    privateKeyPassphrase?: string;
 }
 
 /**
@@ -1040,6 +1150,7 @@ export enum MetadataServiceType {
     Collibra = "Collibra",
     MetadataES = "MetadataES",
     OpenMetadata = "OpenMetadata",
+    Purview = "Purview",
 }
 
 /**
