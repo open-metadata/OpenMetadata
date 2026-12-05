@@ -6538,6 +6538,49 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertTrue(replaced.getDescription().contains("Completely replaced via replace mode"));
   }
 
+  /** Replace mode clears what the new document leaves out: here, the first import's SLA. */
+  @Test
+  void testODCSYamlReplaceModeDropsTheSla(TestNamespace ns) {
+    Table table = createTestTable(ns);
+    String withSla =
+        "apiVersion: v3.1.0\n"
+            + "kind: DataContract\n"
+            + "id: sla-contract\n"
+            + "name: "
+            + ns.prefix("yaml_replace_sla")
+            + "\n"
+            + "version: '1.0.0'\n"
+            + "status: active\n"
+            + "slaProperties:\n"
+            + "  - property: freshness\n"
+            + "    value: '24'\n"
+            + "    unit: hour\n";
+    DataContract created =
+        SdkClients.adminClient()
+            .dataContracts()
+            .createOrUpdateFromODCSYaml(withSla, table.getId(), "table");
+    assertNotNull(
+        SdkClients.adminClient().dataContracts().get(created.getId().toString(), "sla").getSla());
+
+    String withoutSla =
+        "apiVersion: v3.1.0\n"
+            + "kind: DataContract\n"
+            + "id: replace-contract\n"
+            + "name: Replaced Contract\n"
+            + "version: '3.0.0'\n"
+            + "status: active\n"
+            + "description:\n"
+            + "  purpose: Completely replaced via replace mode\n";
+    DataContract replaced =
+        SdkClients.adminClient()
+            .dataContracts()
+            .createOrUpdateFromODCSYaml(withoutSla, table.getId(), "table", "replace");
+
+    assertEquals(created.getId(), replaced.getId());
+    assertNull(
+        SdkClients.adminClient().dataContracts().get(created.getId().toString(), "sla").getSla());
+  }
+
   @Test
   void testODCSImportWithVariousClassifications(TestNamespace ns) {
     // Create table with columns matching the ODCS schema (nested data structure)

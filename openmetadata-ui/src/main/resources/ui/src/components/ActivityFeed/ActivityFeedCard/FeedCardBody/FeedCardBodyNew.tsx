@@ -149,7 +149,6 @@ const FeedCardBodyNew = ({
   onEditCancel,
   showThread,
   isForFeedTab,
-  isFeedWidget,
   isThreadPanel,
 }: FeedCardBodyV1Props) => {
   const { t } = useTranslation();
@@ -267,10 +266,7 @@ const FeedCardBodyNew = ({
       className={classNames(
         'tw:overflow-y-auto',
         showThread
-          ? [
-              'tw:max-h-100',
-              isFeedWidget ? 'tw:mt-2.5 tw:px-4 tw:py-3' : 'tw:mt-5 tw:p-5',
-            ]
+          ? 'tw:mt-5 tw:max-h-100 tw:p-5'
           : 'tw:mt-0.5 tw:max-h-50 tw:p-5 tw:scrollbar-hide',
         // In the thread panels the card shares the drawer's surface, so the
         // message sits recessed into it, as the Inbox's does. Elsewhere it does

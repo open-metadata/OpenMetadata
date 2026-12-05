@@ -757,11 +757,15 @@ const SearchSettingsPage = () => {
       <Grid
         className="layout-row layout-grid p-b-md m-x-0"
         style={getLayoutGutter(16, 16)}>
-        {settingCategoryData?.map((data) => (
+        {settingCategoryData?.map((data, index) => (
           <Grid.Item
             className="layout-column tw:col-span-24 tw:min-[576px]:col-span-24 tw:min-[768px]:col-span-12 tw:min-[992px]:col-span-8"
             key={data.key}>
-            <SettingItemCard data={data} onClick={handleViewDetailClick} />
+            <SettingItemCard
+              data={data}
+              index={index}
+              onClick={handleViewDetailClick}
+            />
           </Grid.Item>
         ))}
       </Grid>

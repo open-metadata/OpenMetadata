@@ -148,7 +148,6 @@ describe('useTestCaseListPage', () => {
 
     expect(typeof current.handleMenuClick).toBe('function');
     expect(typeof current.handleSearchParam).toBe('function');
-    expect(typeof current.handleFilterChange).toBe('function');
     expect(typeof current.fetchTestCases).toBe('function');
     expect(typeof current.sortTestCase).toBe('function');
     expect(typeof current.handleTestCaseUpdate).toBe('function');
@@ -236,24 +235,6 @@ describe('useTestCaseListPage', () => {
     expect(mockNavigate).toHaveBeenCalledWith(
       expect.objectContaining({
         search: expect.stringContaining('tableFqn=svc.db.tbl'),
-      })
-    );
-  });
-
-  it('should write the changed filter to the URL when handleFilterChange is called', async () => {
-    const { result } = renderHook(() => useTestCaseListPage());
-
-    await waitFor(() => expect(getListTestCaseBySearch).toHaveBeenCalled());
-
-    act(() => {
-      result.current.handleFilterChange({
-        testCaseStatus: TestCaseStatus.Failed,
-      });
-    });
-
-    expect(mockNavigate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        search: expect.stringContaining('testCaseStatus=Failed'),
       })
     );
   });

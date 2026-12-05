@@ -5643,6 +5643,50 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             });
   }
 
+  /** The Explore panel's incidents tab lists a table's latest incidents by origin. */
+  @Test
+  void test_failedResultOpensANewIncidentListedForItsTable(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Table table = createTable(ns);
+    final TestCase testCase =
+        TestCaseBuilder.create(client)
+            .name(ns.prefix("incident_by_origin"))
+            .forTable(table)
+            .testDefinition("tableRowCountToEqual")
+            .parameter("value", "10")
+            .create();
+    client
+        .testCaseResults()
+        .create(
+            testCase.getFullyQualifiedName(),
+            new CreateTestCaseResult()
+                .withTimestamp(System.currentTimeMillis())
+                .withTestCaseStatus(TestCaseStatus.Failed)
+                .withResult("Row count 15 exceeded maximum 10"));
+
+    Awaitility.await("the table's latest incidents list the failure as New")
+        .atMost(90, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    List.of(TestCaseResolutionStatusTypes.New),
+                    latestIncidentTypesOf(client, table, testCase)));
+  }
+
+  private List<TestCaseResolutionStatusTypes> latestIncidentTypesOf(
+      OpenMetadataClient client, Table table, TestCase testCase) {
+    final ListParams params =
+        new ListParams()
+            .withLatest(true)
+            .withLimit(100)
+            .addFilter("originEntityFQN", table.getFullyQualifiedName());
+    return client.testCaseResolutionStatuses().list(params).getData().stream()
+        .filter(status -> testCase.getId().equals(status.getTestCaseReference().getId()))
+        .map(TestCaseResolutionStatus::getTestCaseResolutionStatusType)
+        .toList();
+  }
+
   @Test
   void test_incidentReopensAsNewAfterResolveAndNewFailure(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -8320,6 +8364,50 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertFalse(
         singleStatus.contains(failedTestCase.getName()),
         "A single status must keep filtering on that status only");
+  }
+
+  /**
+   * The landing page's Data Quality card, scoped to "My data", lists failing tests with {@code
+   * owner=<user>&testCaseStatus=Failed}. A test inherits its table's owner, so a failing test on a
+   * table the user owns is listed, and one on a table they do not own is not.
+   */
+  @Test
+  void test_searchListByOwnerAndFailedStatus_listsFailingTestsOnOwnedTables(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    Table owned = createTable(ns);
+    Table fetched = client.tables().get(owned.getId().toString(), "owners");
+    fetched.setOwners(List.of(shared.USER1_REF));
+    client.tables().update(fetched.getId().toString(), fetched);
+    Table unowned = createTable(ns);
+
+    TestCase ownedFailure =
+        createTestCaseWithStatus(client, ns, owned, "owned_failed", TestCaseStatus.Failed);
+    TestCase unownedFailure =
+        createTestCaseWithStatus(client, ns, unowned, "unowned_failed", TestCaseStatus.Failed);
+    String mine = "owner=" + shared.USER1.getName() + "&testCaseStatus=Failed";
+
+    String ownedLink = String.format("<#E::table::%s>", owned.getFullyQualifiedName());
+    String unownedLink = String.format("<#E::table::%s>", unowned.getFullyQualifiedName());
+
+    Awaitility.await("search/list scoped to an owner lists the failing test on their table")
+        .atMost(120, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofSeconds(2))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertTrue(
+                  searchListTestCaseNames(client, ownedLink, mine)
+                      .contains(ownedFailure.getName()));
+              // Indexed: without the owner filter the other table's failure is listed.
+              assertTrue(
+                  searchListTestCaseNames(client, unownedLink, "testCaseStatus=Failed")
+                      .contains(unownedFailure.getName()));
+            });
+
+    assertFalse(
+        searchListTestCaseNames(client, unownedLink, mine).contains(unownedFailure.getName()),
+        "a failing test on a table the user does not own is not theirs");
   }
 
   @Test

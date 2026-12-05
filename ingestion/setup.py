@@ -228,7 +228,7 @@ base_requirements = {
     # private in SQLAlchemy 2.1 — importing the Snowflake dialect raises AttributeError there.
     # Raise the ceiling once a snowflake-sqlalchemy release supports 2.1.
     "sqlalchemy>=2.0.0,<2.1",
-    "collate-sqllineage==2.1.10",  # imports collate_sqlfluff, which coexists with upstream sqlfluff
+    "collate-sqllineage==2.1.11",  # imports collate_sqlfluff, which coexists with upstream sqlfluff
     "tabulate==0.9.0",
     "tenacity>=8.0,<10",
     "typing-inspect",
@@ -244,7 +244,7 @@ base_requirements = {
     "oauthlib>=4.0.1",  # GHSA-3jp2-3mrg-2vxc: device-code grant issues a token for any device_code
     # The fixes below need Python 3.11, so the Python 3.10 fork keeps the vulnerable releases.
     'dnspython>=2.9.2; python_version >= "3.11"',  # GHSA-45c3-73f7-pv4m: name decompression CPU DoS; CVE-2026-128089
-    'filelock>=4.2.1; python_version >= "3.11"',  # GHSA-v4x8-3wr5-3wq8: ReadWriteLock follows planted symlinks
+    'filelock>=4.3.0; python_version >= "3.11"',  # GHSA-v4x8-3wr5-3wq8 (symlinks); GHSA-jcf5-mpj4-xfg8 (ReadWriteLock removes unrelated empty dirs)
 }
 
 plugins: dict[str, set[str]] = {
@@ -380,6 +380,11 @@ plugins: dict[str, set[str]] = {
         "thrift-sasl~=0.4",
         "impyla~=0.24.0",
     },
+    "informix": {
+        # JDBC-only: the driver generation must match the server, and the
+        # bson jar is fetched alongside it. See informix/dialect.py.
+        "sqlalchemy-jdbcapi>=2.2.1,<3",
+    },
     "iomete": {
         "iomete-sqlalchemy>=1.0.22",
         # ADBC 1.13 requires Python >=3.11; retain 1.12 for Python 3.10 compatibility.
@@ -407,6 +412,7 @@ plugins: dict[str, set[str]] = {
         VERSIONS["giturlparse"],
         "python-liquid~=2.3",  # 3.x removed Template(source); Looker renders sql_table_name with it
     },
+    "mcp": {"mcp~=2.3"},
     # >=3.13.0 closes CVE-2026-2635 (default creds) + CVE-2026-8147 (missing authz);
     # retains the CVE-2026-4137 (insecure tmp dir) fix from the prior >=3.11.1 floor.
     "mlflow": {"mlflow-skinny>=3.13.0,<3.15"},
@@ -538,6 +544,7 @@ test_unit = {
     "testcontainers",
     VERSIONS["factory-boy"],
     *plugins["exasol"],
+    *plugins["mcp"],
     *plugins["teradata"],
 }
 
