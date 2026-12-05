@@ -167,6 +167,13 @@ public class OpenSearchVectorService extends AbstractVectorIndexService {
   }
 
   @Override
+  protected String buildFileAnchorProbe(
+      float[] vector, VectorSearchParameters parameters, String rbacFilterJson) {
+    return VectorSearchQueryBuilder.buildOpenSearchFileAnchorProbe(
+        vector, parameters, rbacFilterJson);
+  }
+
+  @Override
   protected boolean chunksOntologyTerms() {
     return true;
   }

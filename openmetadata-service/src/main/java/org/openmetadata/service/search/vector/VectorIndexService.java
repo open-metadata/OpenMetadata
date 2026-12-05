@@ -230,6 +230,9 @@ public interface VectorIndexService {
   /** Search with a compiled query filter in addition to the structured vector filters. */
   VectorSearchResponse search(VectorSearchParameters parameters);
 
+  /** Resolve the source anchors of file-extracted memories before ranking and paging. */
+  VectorSearchResponse searchFileMemories(VectorSearchParameters parameters);
+
   String getExistingFingerprint(String indexName, String entityId);
 
   Map<String, String> getExistingFingerprintsBatch(String indexName, List<String> entityIds);

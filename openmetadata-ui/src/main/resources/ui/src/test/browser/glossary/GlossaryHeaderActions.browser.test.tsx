@@ -222,8 +222,30 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
       const parent = (await (
         await fetch(`/api/v1/glossaryTerms/name/${parentFqn}`)
       ).json()) as GlossaryTerm;
+      const fqn = `${GLOSSARY.fullyQualifiedName}.PW_Header_Term`;
+      const term = (await (
+        await fetch(`/api/v1/glossaryTerms/name/${fqn}`)
+      ).json()) as GlossaryTerm;
       const moves: unknown[] = [];
       worker.use(
+        // The dialog polls the term until it sits under the new parent. No
+        // FQN, so the dialog closes in place instead of routing to a new page.
+        http.get('/api/v1/glossaryTerms/:id', ({ params }) => {
+          if (params.id !== term.id || moves.length === 0) {
+            return undefined;
+          }
+
+          return HttpResponse.json({
+            ...term,
+            fullyQualifiedName: undefined,
+            ...(target === 'term'
+              ? { parent: { id: parent.id, type: 'glossaryTerm' } }
+              : {
+                  parent: undefined,
+                  glossary: { id: OTHER.id, type: 'glossary' },
+                }),
+          });
+        }),
         // The picker's term search: matching terms nested under their glossary.
         http.get('/api/v1/search/query', ({ request }) => {
           const params = new URL(request.url).searchParams;
@@ -244,7 +266,6 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
           });
         })
       );
-      const fqn = `${GLOSSARY.fullyQualifiedName}.PW_Header_Term`;
       await renderApp(`/glossary/${fqn}`);
 
       await expect
@@ -271,7 +292,9 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
       await userEvent.click(node);
       await userEvent.click(modal.getByRole('button', { name: 'Save' }));
 
-      await expect.element(modal).not.toBeInTheDocument();
+      await expect
+        .element(modal, { timeout: scaled(15_000) })
+        .not.toBeInTheDocument();
 
       expect(moves).toEqual([
         {
