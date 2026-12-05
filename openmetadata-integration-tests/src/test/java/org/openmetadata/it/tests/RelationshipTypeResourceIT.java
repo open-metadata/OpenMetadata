@@ -95,6 +95,17 @@ public class RelationshipTypeResourceIT
     }
   }
 
+  @Test
+  void putUpdatesATypeWhoseNameHoldsADotInPlace(final TestNamespace ns) {
+    final CreateRelationshipType request = request(ns.prefix("part.of"));
+    final RelationshipType created = service().upsert(request);
+
+    final RelationshipType updated = service().upsert(request.withDescription("Updated by PUT"));
+
+    assertEquals(created.getId(), updated.getId());
+    assertEquals("Updated by PUT", updated.getDescription());
+  }
+
   @Override
   protected RelationshipType createEntity(CreateRelationshipType request) {
     return service().create(request);
