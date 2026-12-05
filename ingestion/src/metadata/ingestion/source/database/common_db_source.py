@@ -429,6 +429,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
                         database_name=self.context.get().database,
                         schema_name=self.context.get().database_schema,
                         table_name=view_name,
+                        skip_es_search=True,
                     )
 
                     if filter_by_table(

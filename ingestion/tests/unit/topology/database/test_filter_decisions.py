@@ -22,7 +22,7 @@ from metadata.ingestion.source.database.common_nosql_source import TableNameAndT
 from metadata.ingestion.source.database.database_service import DatabaseServiceSource
 
 SEARCH = "metadata.utils.fqn.search_table_from_es"
-EXCLUDE_SKIP = FilterPattern(excludes=["skip.*"])
+EXCLUDE_SKIP = FilterPattern(excludes=[".*skip.*"])
 
 
 def _source(**source_config) -> MagicMock:
