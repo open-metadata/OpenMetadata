@@ -42,6 +42,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityDAO;
+import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.ConceptAssetCount;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 
@@ -131,6 +132,30 @@ sealed interface OntologyVersion {
       UUID ontologyId,
       Map<URI, ? extends Collection<UUID>> candidatesByIri);
 
+  /**
+   * The ids of the classes of this version that may bind tables: for a release, every class it
+   * holds, and for the working draft, the live classes that bind any asset.
+   */
+  Set<UUID> boundClassIds(OntologyConceptBindingStore store, UUID ontologyId);
+
+  /** Whether {@link #boundClassIds} always answers the same: true for a release, false for the draft. */
+  boolean fixedClassSet();
+
+  /** The classes among {@code ids} that this version declares, as it declares them. */
+  List<OntologyConcept> classes(
+      OntologyConceptBindingStore store, UUID ontologyId, Collection<UUID> ids);
+
+  /** The properties among {@code ids} that this version declares, as it declares them. */
+  List<OntologyProperty> properties(
+      OntologyConceptBindingStore store, UUID ontologyId, Collection<UUID> ids);
+
+  /**
+   * The named parents, by IRI, of the classes that a walk up from {@code iris} reaches in this
+   * version.
+   */
+  Map<String, Set<String>> namedParents(
+      OntologyConceptBindingStore store, UUID ontologyId, Collection<String> iris);
+
   /** The active release of {@code ontology}, or a 404 that says it has none. */
   static OntologyVersion release(final CollectionDAO dao, final EntityReference ontology) {
     final OntologyState state = dao.ontologyStateDAO().get(ontology.getId());
@@ -152,6 +177,11 @@ sealed interface OntologyVersion {
 
   /** The working draft, whose definitions are the working rows themselves. */
   record Draft(long workingRevision) implements OntologyVersion {
+    @Override
+    public boolean fixedClassSet() {
+      return false;
+    }
+
     @Override
     public OntologyStatementVersionRead read() {
       return new OntologyStatementVersionRead()
@@ -222,6 +252,41 @@ sealed interface OntologyVersion {
     }
 
     @Override
+    public Set<UUID> boundClassIds(final OntologyConceptBindingStore store, final UUID ontologyId) {
+      return store.boundConcepts(ontologyId, Integer.MAX_VALUE, 0).stream()
+          .map(ConceptAssetCount::conceptId)
+          .collect(Collectors.toSet());
+    }
+
+    @Override
+    public List<OntologyConcept> classes(
+        final OntologyConceptBindingStore store,
+        final UUID ontologyId,
+        final Collection<UUID> ids) {
+      return store.liveConcepts(ids).stream()
+          .filter(concept -> ontologyId.equals(concept.getOntology().getId()))
+          .toList();
+    }
+
+    @Override
+    public List<OntologyProperty> properties(
+        final OntologyConceptBindingStore store,
+        final UUID ontologyId,
+        final Collection<UUID> ids) {
+      return store.liveProperties(ids).stream()
+          .filter(property -> ontologyId.equals(property.getOntology().getId()))
+          .toList();
+    }
+
+    @Override
+    public Map<String, Set<String>> namedParents(
+        final OntologyConceptBindingStore store,
+        final UUID ontologyId,
+        final Collection<String> iris) {
+      return store.namedParentsAbove(ontologyId, iris);
+    }
+
+    @Override
     public Set<URI> withSubclassAmong(
         final OntologyConceptBindingStore store,
         final UUID ontologyId,
@@ -253,6 +318,11 @@ sealed interface OntologyVersion {
   /** A sealed release, whose members are stored payloads that never change. */
   record Release(CollectionDAO dao, OntologyRelease release, String ontologyName)
       implements OntologyVersion {
+    @Override
+    public boolean fixedClassSet() {
+      return true;
+    }
+
     @Override
     public OntologyStatementVersionRead read() {
       return new OntologyStatementVersionRead()
@@ -325,6 +395,46 @@ sealed interface OntologyVersion {
           store.workingConcepts(ontologyId, iris).stream().map(OntologyConcept::getId).toList(),
           OntologyConcept.class,
           concept -> iris.contains(concept.getIri()));
+    }
+
+    @Override
+    public Set<UUID> boundClassIds(final OntologyConceptBindingStore store, final UUID ontologyId) {
+      return dao
+          .ontologyReleaseDAO()
+          .listAllMemberVersions(List.of(release.getId().toString()))
+          .stream()
+          .filter(member -> MemberKind.CONCEPT.value().equals(member.memberKind()))
+          .map(member -> UUID.fromString(member.memberId()))
+          .collect(Collectors.toSet());
+    }
+
+    @Override
+    public List<OntologyConcept> classes(
+        final OntologyConceptBindingStore store,
+        final UUID ontologyId,
+        final Collection<UUID> ids) {
+      return released(MemberKind.CONCEPT, List.copyOf(ids), OntologyConcept.class, concept -> true);
+    }
+
+    @Override
+    public List<OntologyProperty> properties(
+        final OntologyConceptBindingStore store,
+        final UUID ontologyId,
+        final Collection<UUID> ids) {
+      return released(
+          MemberKind.PROPERTY, List.copyOf(ids), OntologyProperty.class, property -> true);
+    }
+
+    @Override
+    public Map<String, Set<String>> namedParents(
+        final OntologyConceptBindingStore store,
+        final UUID ontologyId,
+        final Collection<String> iris) {
+      return OntologyClassHierarchy.namedEdges(
+          new OntologyReleaseReader(dao)
+              .read(release, unchecked -> {}).stream()
+                  .map(member -> OntologyReleaseReader.definition(release, member))
+                  .toList());
     }
 
     /**

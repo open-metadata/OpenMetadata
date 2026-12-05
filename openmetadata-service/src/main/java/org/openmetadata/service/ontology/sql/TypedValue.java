@@ -13,6 +13,8 @@
 
 package org.openmetadata.service.ontology.sql;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.Objects;
 import org.openmetadata.schema.type.ColumnDataType;
 
@@ -33,11 +35,13 @@ public final class TypedValue {
   }
 
   /** The column's data type as the catalog records it. */
+  @JsonProperty("type")
   public ColumnDataType type() {
     return type;
   }
 
   /** The value as its data type holds it. An engine family writes SQL from this and nothing else. */
+  @JsonIgnore
   public ParsedValue parsed() {
     return parsed;
   }
@@ -47,6 +51,7 @@ public final class TypedValue {
    * a boolean as {@code true} or {@code false}. It can differ from the parsed value, as {@code -0}
    * differs from zero.
    */
+  @JsonProperty("source")
   public String source() {
     return source;
   }

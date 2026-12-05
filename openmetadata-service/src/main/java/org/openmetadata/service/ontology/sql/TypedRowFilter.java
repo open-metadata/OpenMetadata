@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.ontology.sql;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
 import java.util.Objects;
 import org.openmetadata.schema.type.OntologyRowFilterOperator;
@@ -37,14 +38,17 @@ public final class TypedRowFilter {
   }
 
   /** The path of the compared column. */
+  @JsonProperty("column")
   public List<String> column() {
     return column;
   }
 
+  @JsonProperty("operator")
   public OntologyRowFilterOperator operator() {
     return operator;
   }
 
+  @JsonProperty("values")
   public List<TypedValue> values() {
     return values;
   }
