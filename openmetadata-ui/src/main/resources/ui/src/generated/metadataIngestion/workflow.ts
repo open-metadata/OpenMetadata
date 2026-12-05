@@ -1030,6 +1030,10 @@ export interface AirflowConnectionObject {
      */
     displayTableNameFromSource?: boolean;
     /**
+     * Ingest tables, columns and measures that are marked as hidden in Power BI.
+     */
+    includeHiddenFields?: boolean;
+    /**
      * Entity Limit set here will be used to paginate the PowerBi APIs
      */
     pagination_entity_per_page?: number;
@@ -6839,6 +6843,13 @@ export interface CollateAIAppConfig {
      * activity comments forever.
      */
     activityCommentsRetentionPeriod?: number;
+    /**
+     * Enter the retention period in days for activity stream events: the entity change entries
+     * shown in the activity feed. Events older than this are deleted, except those with
+     * comments, which stay until the Activity Comments retention removes their comments. Use 0
+     * to retain them forever.
+     */
+    activityStreamRetentionPeriod?: number;
     /**
      * Enter the retention period for Activity Threads of type = 'Conversation' records in days
      * (e.g., 30 for one month, 60 for two months).

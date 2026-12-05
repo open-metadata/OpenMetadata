@@ -21,6 +21,7 @@ local composite action or reusable workflow. Writers stay on push / schedule
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import shlex
@@ -483,58 +484,103 @@ def steps_of(workflow: str, job: str) -> list[dict]:
     return load(WORKFLOWS / workflow)["jobs"][job]["steps"]
 
 
+EXPANDED_ACTIONS = ("./.github/actions/java-", "./.github/actions/build-backend-image")
+
+
+def java_steps(workflow: str, job: str) -> list[dict]:
+    # Each Java stage is a composite; expand them in place to see their commands.
+    return [
+        stage
+        for step in steps_of(workflow, job)
+        for stage in (
+            load(ROOT / step["uses"][2:] / "action.yml")["runs"]["steps"]
+            if step.get("uses", "").startswith(EXPANDED_ACTIONS)
+            else [step]
+        )
+    ]
+
+
 def index_of(steps: list[dict], predicate) -> int:
     return next(i for i, step in enumerate(steps) if predicate(step))
 
 
 MAVEN_JOBS = [
-    "backend-checks",
-    "k8s_operator-unit-tests",
-    "docker-image-smoke-test",
-    "maven-sonarcloud-ci",
+    ("ci-pr.yml", "backend-checks-status"),
+    ("ci-merge-queue.yml", "backend-checks"),
+    ("ci-merge-queue.yml", "k8s_operator-unit-tests"),
+    ("reusable-build-backend.yml", "build"),
 ]
 
 
-@pytest.mark.parametrize("job", MAVEN_JOBS)
-def test_unit_test_jobs_still_restore_maven_on_prs_and_save_on_main(job: str) -> None:
-    steps = steps_of("openmetadata-service-unit-tests.yml", job)
+# The Java composites leave Maven and the JDK to their caller, so every job that
+# runs one restores Maven before its first build.
+@pytest.mark.parametrize(("workflow", "job"), MAVEN_JOBS)
+def test_java_jobs_restore_maven_before_build(workflow: str, job: str) -> None:
+    steps = java_steps(workflow, job)
     hydrate = index_of(
         steps, lambda s: s.get("uses") == "./.github/actions/hydrate-maven-cache"
     )
-    save = index_of(
-        steps, lambda s: s.get("uses", "").startswith("actions/cache/save@")
-    )
     first_mvn = index_of(steps, lambda s: "mvn " in s.get("run", ""))
-    assert hydrate < first_mvn < save
-    assert steps[save]["with"]["path"] == "~/.m2"
+    assert hydrate < first_mvn
     assert not excludes_pull_request(steps[hydrate].get("if", ""))
-    # Saved after the build so the entry holds what the build downloaded, and
-    # only from push (main), the scope every PR can read.
-    assert steps[save]["if"].replace(" ", "").startswith("github.event_name=='push'")
+    assert not any(
+        step.get("uses", "").startswith(("actions/cache@", "actions/cache/save@"))
+        for step in steps
+    )
 
 
-def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests() -> (
-    None
-):
-    for retired in (
-        "java-checkstyle.yml",
-        "maven-sonar-build.yml",
-        "integration-tests-mysql-elasticsearch.yml",
-        "integration-tests-postgres-opensearch.yml",
-        "integration-tests-postgres-elasticsearch-redis.yml",
-    ):
-        assert not (WORKFLOWS / retired).exists(), f"{retired} should be consolidated"
+def test_pr_smoke_builds_its_own_image_only_when_selected() -> None:
+    # No other PR check uses the server image, so the backend job builds it
+    # itself instead of waiting for a separate build job and an artifact.
+    jobs = load(WORKFLOWS / "ci-pr.yml")["jobs"]
+    assert "backend" not in jobs
+    steps = steps_of("ci-pr.yml", "backend-checks-status")
+    image = index_of(steps, lambda s: s.get("id") == "backend-image")
+    smoke = index_of(steps, lambda s: s.get("id") == "docker-smoke")
+    assert image < smoke
+    assert steps[image]["uses"] == "./.github/actions/build-backend-image"
+    assert "needs.plan.outputs.docker-smoke == 'true'" in steps[image]["if"]
+    assert "steps.backend-image.outcome == 'success'" in steps[smoke]["if"]
+    # The smoke test reads the image this job built, not a downloaded one.
+    assert not any("load-backend-image" in s.get("uses", "") for s in java_steps("ci-pr.yml", "backend-checks-status"))
 
-    backend = load(WORKFLOWS / "openmetadata-service-unit-tests.yml")
-    jobs = backend["jobs"]
 
-    # SonarCloud stays off PR and merge_group inside the unified backend workflow.
-    sonar_if = jobs["maven-sonarcloud-ci"]["if"]
-    assert excludes_pull_request(sonar_if)
-    assert "github.event_name != 'merge_group'" in sonar_if
+def test_shared_backend_build_saves_the_image_the_loader_reads() -> None:
+    builder = load(WORKFLOWS / "reusable-build-backend.yml")["jobs"]["build"]
+    [build] = [s for s in builder["steps"] if s.get("uses") == "./.github/actions/build-backend-image"]
+    [upload] = [s for s in builder["steps"] if "upload-artifact" in s.get("uses", "")]
+    assert build["with"]["archive"] == upload["with"]["path"]
+
+
+def test_merge_queue_smoke_uses_the_workflow_backend_image() -> None:
+    workflow = "ci-merge-queue.yml"
+    jobs = load(WORKFLOWS / workflow)["jobs"]
+    assert "backend" in jobs["docker-image-smoke-test"]["needs"]
+    assert jobs["backend"]["uses"] == "./.github/workflows/reusable-build-backend.yml"
+    assert "needs.plan.outputs.docker-smoke == 'true'" in jobs["backend"]["if"]
+
+    loader = ROOT / ".github/actions/load-backend-image/action.yml"
+    [download] = [
+        step
+        for step in load(loader)["runs"]["steps"]
+        if "download-artifact" in step.get("uses", "")
+    ]
+    builder = load(WORKFLOWS / "reusable-build-backend.yml")["jobs"]["build"]
+    [upload] = [
+        step for step in builder["steps"] if "upload-artifact" in step.get("uses", "")
+    ]
+    assert download["with"]["name"] == upload["with"]["name"]
+    assert any(
+        step.get("uses") == "./.github/actions/load-backend-image"
+        for step in java_steps(workflow, "docker-image-smoke-test")
+    )
+
+
+def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests() -> None:
+    jobs = load(WORKFLOWS / "ci-merge-queue.yml")["jobs"]
 
     # Integration-test build runs once and shares its artifact across all 3 profiles.
-    build_steps = jobs["integration-test-build"]["steps"]
+    build_steps = java_steps("ci-merge-queue.yml", "integration-test-build")
     assert any(
         s.get("uses") == "./.github/actions/hydrate-maven-cache" for s in build_steps
     )
@@ -544,47 +590,161 @@ def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests
         for s in build_steps
     )
 
-    reusable_steps = load(WORKFLOWS / "java-integration-lanes-reusable.yml")["jobs"][
+    # Lanes run offline from the bundle the build job verified, so they restore no Maven cache
+    # (ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle).
+    reusable_steps = load(WORKFLOWS / "reusable-java-integration-lanes.yml")["jobs"][
         "integration-test-lanes"
     ]["steps"]
-    assert any(
-        s.get("uses") == "./.github/actions/hydrate-maven-cache" for s in reusable_steps
-    )
     assert not any(
-        s.get("uses", "").startswith("actions/cache@")
-        and (s.get("with") or {}).get("path") == "~/.m2"
+        s.get("uses") == "./.github/actions/hydrate-maven-cache"
+        or s.get("uses", "").startswith(("actions/cache@", "actions/cache/restore@"))
         for s in reusable_steps
     )
+    [lane_run] = [s for s in reusable_steps if s.get("id") == "integration-tests"]
+    assert "mvn --offline" in lane_run["run"]
+    settings_index = next(
+        i
+        for i, s in enumerate(reusable_steps)
+        if s.get("uses") == "./.github/actions/maven-ci-settings"
+    )
+    assert settings_index < reusable_steps.index(lane_run)
+    [restore] = [
+        s for s in reusable_steps if s.get("name") == "Restore Integration Test Runtime"
+    ]
+    assert 'rm -rf "$HOME/.m2/repository"' in restore["run"]
+    assert "maven-repository.tar.zst" in restore["run"]
 
+    build_script = "\n".join(s.get("run", "") for s in build_steps)
+    assert "maven-repository.tar.zst" in build_script
+    assert "--offline" in build_script, "the build job must prove the bundle runs offline"
+
+    rollup_needs = jobs["backend-checks-status"]["needs"]
+    assert "integration-test-build" in rollup_needs
     for profile_job in (
         "it-mysql-elasticsearch",
         "it-postgres-opensearch",
         "it-postgres-elasticsearch-redis",
     ):
+        assert profile_job in rollup_needs
         job = jobs[profile_job]
-        assert job["uses"] == "./.github/workflows/java-integration-lanes-reusable.yml"
+        assert job["uses"] == "./.github/workflows/reusable-java-integration-lanes.yml"
         assert "backend-checks" in job["needs"]
         assert "integration-test-build" in job["needs"]
-        assert excludes_pull_request(job["if"])
         # `!cancelled()` overrides GitHub's implicit `success()`, so IT-only paths
         # (where unit tests are legitimately skipped) still run Stage 2.
         assert "!cancelled()" in job["if"]
-        assert "needs.changes.result == 'success'" in job["if"]
+        assert "needs.plan.result == 'success'" in job["if"]
         assert (
             "(needs.backend-checks.result == 'success' || needs.backend-checks.result == 'skipped')"
             in job["if"]
         )
         assert job["with"]["artifact_name"] == "java-it-build-${{ github.run_id }}"
 
-    # Required status check job names stay top-level so merge-rules matches them.
-    for required_check in (
-        "backend-checks",
-        "backend-checks-status",
-        "integration-tests-mysql-elasticsearch",
-        "integration-tests-postgres-opensearch",
-        "integration-tests-postgres-elasticsearch-redis",
-    ):
-        assert required_check in jobs
+
+@pytest.mark.parametrize("workflow", ["ci-merge-queue.yml", "ci-nightly.yml"])
+def test_it_build_checks_offline_every_profile_the_workflow_runs(workflow: str) -> None:
+    """A database profile the build job did not resolve and check offline could miss artifacts."""
+    jobs = load(WORKFLOWS / workflow)["jobs"]
+    [build] = [
+        step
+        for step in jobs["integration-test-build"]["steps"]
+        if step.get("uses") == "./.github/actions/java-integration-build"
+    ]
+    checked = json.loads(build["with"]["profiles"])
+    run = {
+        job["with"]["maven_profile"]
+        for job in jobs.values()
+        if job.get("uses") == "./.github/workflows/reusable-java-integration-lanes.yml"
+    }
+    assert len(checked) == len(set(checked))
+    assert set(checked) == run
+
+
+ACTIONS = ROOT / ".github" / "actions"
+CI_SETTINGS_ACTION = "./.github/actions/maven-ci-settings"
+# Deploys with the server credentials setup-java writes to ~/.m2/settings.xml, which `-s` replaces.
+CI_SETTINGS_EXEMPT = {"publish-maven-package.yml"}
+# `mvn --version` downloads nothing.
+_MVN = re.compile(
+    r"(^|[\s;|&(])(mvn(?!\s+(--version|-v)\b)|\./docker/run_local_docker\S*\.sh)\s",
+    re.MULTILINE,
+)
+
+
+def _runs_maven(step: dict) -> bool:
+    script = "\n".join(
+        line
+        for line in step.get("run", "").splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    return bool(_MVN.search(script))
+
+
+def _local_action(step: dict) -> Path | None:
+    uses = step.get("uses", "")
+    return (
+        ACTIONS / uses.removeprefix("./.github/actions/")
+        if uses.startswith("./.github/actions/")
+        else None
+    )
+
+
+def _action_steps(action: Path) -> list[dict]:
+    return load(action / "action.yml")["runs"].get("steps", [])
+
+
+def _maven_settings_order(steps: list[dict]) -> tuple[int | None, int | None]:
+    """Index of the first step that sets the CI Maven settings and of the first that runs Maven."""
+    settings = maven = None
+    for index, step in enumerate(steps):
+        action = _local_action(step)
+        sets, runs = step.get("uses") == CI_SETTINGS_ACTION, _runs_maven(step)
+        if action is not None and action.name != "maven-ci-settings":
+            inner_settings, inner_maven = _maven_settings_order(_action_steps(action))
+            sets = inner_settings is not None
+            runs = inner_maven is not None and inner_settings is None
+        if sets and settings is None:
+            settings = index
+        if runs and maven is None:
+            maven = index
+    return settings, maven
+
+
+def _maven_jobs() -> list[tuple[str, list[dict]]]:
+    jobs = [
+        (f"{path.name}:{name}", job["steps"])
+        for path in sorted(WORKFLOWS.glob("*.yml"))
+        if path.name not in CI_SETTINGS_EXEMPT
+        for name, job in (load(path).get("jobs") or {}).items()
+        if "steps" in job
+    ]
+    jobs += [
+        (f"actions/{path.parent.name}", _action_steps(path.parent))
+        for path in sorted(ACTIONS.glob("*/action.yml"))
+    ]
+    return jobs
+
+
+def test_every_ci_maven_call_uses_the_ci_settings() -> None:
+    """Mirror, retries and checksums for every Maven download, and caches any job can reuse
+    (ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle)."""
+    unprotected = []
+    for name, steps in _maven_jobs():
+        settings, maven = _maven_settings_order(steps)
+        if (
+            maven is not None
+            and (settings is None or settings > maven)
+            and not name.startswith("actions/")
+        ):
+            unprotected.append(name)
+    assert unprotected == []
+
+
+def test_composite_actions_that_set_the_ci_settings_do_so_before_maven() -> None:
+    for name, steps in _maven_jobs():
+        settings, maven = _maven_settings_order(steps)
+        if name.startswith("actions/") and settings is not None:
+            assert maven is None or settings < maven, name
 
 
 # ---------------------------------------------------------------------------
@@ -601,14 +761,12 @@ def mvn_command(steps: list[dict]) -> list[str]:
     return shlex.split(script.replace("\\\n", " "))
 
 
-def test_service_unit_tests_run_in_one_jvm_without_jacoco() -> None:
-    steps = steps_of(
-        "openmetadata-service-unit-tests.yml", "backend-checks"
-    )
+def test_service_unit_tests_use_pom_forks_without_jacoco() -> None:
+    steps = java_steps("ci-pr.yml", "backend-checks-status")
     command = mvn_command(steps)
-    # Tests share static registries (Entity's repository map); split across forks
-    # they meet another order and fail (RdfLiveWriterTest, PR #37493).
-    assert not any(arg.startswith("-DforkCount") for arg in command)
+    assert not any(
+        arg.startswith(("-DforkCount", "-DunitTests.forkCount")) for arg in command
+    )
     assert not any(
         arg.startswith("-P") and "static-code-analysis" in arg for arg in command
     )
@@ -620,9 +778,7 @@ def test_service_unit_tests_run_in_one_jvm_without_jacoco() -> None:
 
 
 def test_service_unit_tests_skip_the_unused_apt_and_antlr_installs() -> None:
-    steps = steps_of(
-        "openmetadata-service-unit-tests.yml", "backend-checks"
-    )
+    steps = java_steps("ci-pr.yml", "backend-checks-status")
     scripts = " ".join(s.get("run", "") for s in steps)
     assert "apt-get" not in scripts
     assert "install_antlr_cli" not in scripts
@@ -633,73 +789,44 @@ def test_service_unit_tests_skip_the_unused_apt_and_antlr_installs() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_java_checkstyle_is_unified_fail_fast_in_backend_job() -> None:
-    assert not (WORKFLOWS / "java-checkstyle.yml").exists()
-    jobs = load(WORKFLOWS / "openmetadata-service-unit-tests.yml")["jobs"]
-    assert "java-checkstyle" not in jobs
-    assert "openmetadata-service-unit-tests" not in jobs
-    assert "openmetadata-service-unit-tests-status" not in jobs
-    assert "backend-checks" in jobs["backend-checks-status"]["needs"]
+@pytest.mark.parametrize(
+    ("workflow", "job"),
+    [("ci-pr.yml", "backend-checks-status"), ("ci-merge-queue.yml", "backend-checks")],
+)
+def test_java_checkstyle_is_unified_fail_fast_in_backend_job(workflow: str, job: str) -> None:
+    # The queue's gate waits for the job; on PRs the gate is the job itself.
+    if job != "backend-checks-status":
+        assert job in load(WORKFLOWS / workflow)["jobs"]["backend-checks-status"]["needs"]
 
-    steps = steps_of(
-        "openmetadata-service-unit-tests.yml", "backend-checks"
-    )
+    steps = steps_of(workflow, job)
     checkstyle = index_of(steps, lambda s: s.get("id") == "checkstyle")
     unit_tests = index_of(steps, lambda s: s.get("id") == "unit-tests")
-    summarize = index_of(
-        steps, lambda s: "summarize_surefire.py" in s.get("run", "")
-    )
+    report_action = "./.github/actions/java-backend-report"
+    summarize = index_of(steps, lambda s: s.get("uses") == report_action)
     assert checkstyle < unit_tests < summarize
-    assert "spotless:apply" in steps[checkstyle]["run"]
+    # Each stage is its own composite step, so each fails natively.
+    assert steps[checkstyle]["uses"] == "./.github/actions/java-checkstyle"
+    assert steps[unit_tests]["uses"] == "./.github/actions/java-service-unit-tests"
+    stages = {
+        index: load(ROOT / steps[index]["uses"][2:] / "action.yml")["runs"]["steps"]
+        for index in (checkstyle, unit_tests)
+    }
+    assert any("spotless:apply" in s.get("run", "") for s in stages[checkstyle])
     assert "steps.checkstyle.outcome == 'success'" in steps[unit_tests]["if"]
     for index in (checkstyle, unit_tests):
         assert steps[index].get("continue-on-error", "false") == "false"
+        for stage in stages[index]:
+            assert not stage.get("continue-on-error", False)
     assert "always()" in steps[summarize]["if"]
+    assert steps[summarize]["with"] == {
+        "checkstyle-outcome": "${{ steps.checkstyle.outcome }}",
+        "unit-tests-outcome": "${{ steps.unit-tests.outcome }}",
+    }
+    report_steps = load(ROOT / report_action[2:] / "action.yml")["runs"]["steps"]
     reports = next(
-        s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@")
+        s for s in report_steps if s.get("uses", "").startswith("actions/upload-artifact@")
     )
-    assert "failure()" in reports["if"]
-    assert "steps.unit-tests.outcome == 'failure'" in reports["if"]
-    assert not any(s.get("name") == "Enforce Backend CI outcome" for s in steps)
-
-
-@pytest.mark.parametrize(
-    "gate",
-    [
-        "integration-tests-mysql-elasticsearch",
-        "integration-tests-postgres-opensearch",
-        "integration-tests-postgres-elasticsearch-redis",
-    ],
-)
-@pytest.mark.parametrize(
-    ("backend_result", "lane_result", "exit_code"),
-    [
-        ("success", "success", 0),
-        ("skipped", "success", 0),
-        ("failure", "skipped", 1),
-        ("cancelled", "skipped", 1),
-    ],
-)
-def test_integration_gate_enforces_backend_result(
-    gate, backend_result, lane_result, exit_code
-):
-    step = steps_of("openmetadata-service-unit-tests.yml", gate)[0]
-    assert step["env"]["UNIT_RESULT"] == "${{ needs.backend-checks.result }}"
-    result = subprocess.run(
-        ["bash", "-e", "-c", step["run"]],
-        env={
-            **os.environ,
-            "CHANGES_RESULT": "success",
-            "BACKEND_CHANGED": "true",
-            "UNIT_RESULT": backend_result,
-            "BUILD_RESULT": "success",
-            "LANES_RESULT": lane_result,
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == exit_code, result.stdout + result.stderr
+    assert "inputs.unit-tests-outcome == 'failure'" in reports["if"]
 
 
 def test_ghcr_cache_pulls_authenticate_with_github_token() -> None:
@@ -730,9 +857,17 @@ def test_ghcr_cache_pulls_authenticate_with_github_token() -> None:
         s.get("uses", "").startswith("actions/cache/save@") for s in pw_steps
     )
 
+    # The integration-test lanes run offline from the build job's bundle and pull no GHCR cache,
+    # so they get no packages permission (least privilege).
+    lanes = load(WORKFLOWS / "reusable-java-integration-lanes.yml")
+    assert "packages" not in (lanes.get("permissions") or {})
+    for wf in ("ci-merge-queue.yml", "ci-nightly.yml"):
+        for job in load(WORKFLOWS / wf)["jobs"].values():
+            if job.get("uses") == "./.github/workflows/reusable-java-integration-lanes.yml":
+                assert "packages" not in (job.get("permissions") or {}), wf
+
     for wf in (
-        "openmetadata-service-unit-tests.yml",
-        "java-integration-lanes-reusable.yml",
+        "ci-pr.yml",
         "reusable-build-backend.yml",
         "ci-merge-queue.yml",
         "ci-nightly.yml",
@@ -775,3 +910,25 @@ def test_cache_ui_dist_is_restore_only_on_prs_and_signals_hits_from_both_paths()
         "steps.cache.outputs.cache-hit == 'true' || "
         "steps.cache-readonly.outputs.cache-hit == 'true'"
     )
+
+
+def test_pr_backend_steps_after_checkstyle_still_run_when_it_fails() -> None:
+    # The operator tests and the smoke test were separate jobs, independent of
+    # checkstyle; as steps they keep running after an earlier step fails.
+    steps = steps_of("ci-pr.yml", "backend-checks-status")
+    order = [s.get("id") for s in steps if s.get("id")]
+    assert order == ["checkstyle", "unit-tests", "k8s-operator", "backend-image", "docker-smoke"]
+    for step in steps:
+        if step.get("id") in {"k8s-operator", "backend-image", "docker-smoke"}:
+            assert step["if"].startswith("${{ !cancelled() && "), step["id"]
+    # Maven and the JDK are set up once, before the first Java step, whenever
+    # any Java step is selected.
+    setup = [s for s in steps[: index_of(steps, lambda s: s.get("id") == "checkstyle")] if "if" in s]
+    assert [s.get("uses", "").partition("@")[0] for s in setup] == [
+        "./.github/actions/hydrate-maven-cache",
+        "actions/setup-java",
+    ]
+    for step in setup:
+        assert step["if"] == (
+            "${{ needs.plan.result == 'success' && needs.plan.outputs.java == 'true' }}"
+        )

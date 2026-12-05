@@ -211,10 +211,15 @@ test.describe('Context Center Permissions', () => {
       browser
     );
 
-    articleEntity = new KnowledgeCenterClass({
-      displayName: `CC Permission Article ${uuid()}`,
-      name: `cc_permission_article_${uuid()}`,
-    });
+    // Own the article to check that a user without EditOwners cannot change its owners.
+    const admin = await getLoggedInUser(apiContext);
+    articleEntity = new KnowledgeCenterClass(
+      {
+        displayName: `CC Permission Article ${uuid()}`,
+        name: `cc_permission_article_${uuid()}`,
+      },
+      [{ id: admin.id, type: 'user' }]
+    );
     await articleEntity.create(apiContext);
 
     await apiContext.post('/api/v1/contextCenter/drive/folders', {

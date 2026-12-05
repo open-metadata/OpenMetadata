@@ -21,33 +21,6 @@ import {
   PANEL_HEADER_LAYOUT,
 } from './ActivityFeedcardNew.constants';
 
-// Shared across both card variants: the top-level Card wrapper always mixes
-// the same "showThread || isPost || isOpenInDrawer" right-panel state with
-// the reply/active-card modifiers, only the base class differs.
-export const getFeedCardClassName = (
-  basePrefix: string,
-  {
-    showThread,
-    isPost,
-    isOpenInDrawer,
-    isActive,
-  }: {
-    showThread?: boolean;
-    isPost: boolean;
-    isOpenInDrawer: boolean;
-    isActive?: boolean;
-  }
-) =>
-  classNames(
-    basePrefix,
-    {
-      'activity-feed-card-new-right-panel m-0 gap-0':
-        showThread || isPost || isOpenInDrawer,
-    },
-    { 'activity-feed-reply-card': isPost },
-    { 'active-card is-active': isActive }
-  );
-
 // The whole feed/task card is clickable but also contains its own links and
 // buttons, so it cannot be a <button> (interactive content may not nest). The
 // container takes role="button" instead, and only reacts to keys pressed on

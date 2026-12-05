@@ -23,7 +23,7 @@ SELECT
 FROM
     information_schema.ROUTINES
 WHERE
-    ROUTINE_SCHEMA = '{schema_name}'
+    ROUTINE_SCHEMA = :schema_name
     AND ROUTINE_TYPE = 'PROCEDURE'
 """
 
@@ -38,6 +38,6 @@ SELECT
 FROM
     information_schema.ROUTINES
 WHERE
-    ROUTINE_SCHEMA = '{schema_name}'
+    ROUTINE_SCHEMA = :schema_name
     AND ROUTINE_TYPE = 'FUNCTION'
 """

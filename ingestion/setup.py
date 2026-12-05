@@ -50,7 +50,7 @@ VERSIONS = {
     # both entries: their markers are mutually exclusive.
     "pyarrow": "pyarrow>=26.0.0,<27; python_version >= '3.11'",
     "pyarrow-py310": "pyarrow>=23.0.1,<26; python_version < '3.11'",
-    "pydantic": "pydantic>=2.12.5,<3",
+    "pydantic": "pydantic>=2.14.2,<3",  # GHSA-qpmf-fgh3-ff25, GHSA-3r8g-cqwr-jr29 extra-data validation bypasses
     "pydantic-settings": "pydantic-settings~=2.0,>=2.14.2",  # GHSA-4xgf-cpjx-pc3j secrets_dir symlink escape
     "pydomo": "pydomo~=0.3",
     # 2.6.0 annotates with typing.Self (3.11+) but declares no requires-python floor, so
@@ -228,18 +228,15 @@ base_requirements = {
     # private in SQLAlchemy 2.1 — importing the Snowflake dialect raises AttributeError there.
     # Raise the ceiling once a snowflake-sqlalchemy release supports 2.1.
     "sqlalchemy>=2.0.0,<2.1",
-    "collate-sqllineage==2.1.9",
+    "collate-sqllineage==2.1.11",  # imports collate_sqlfluff, which coexists with upstream sqlfluff
     "tabulate==0.9.0",
     "tenacity>=8.0,<10",
     "typing-inspect",
     "packaging",  # For version parsing
     "setuptools>=83",  # CVE-2026-59890: MANIFEST.in exclusion bypass through Unicode normalization
     "shapely",
-    "collate-data-diff>=0.11.18",  # get_stats_dict(sample_size=...) and UTC on every pooled connection
-    # Floor on dbt-extractor (transitive via collate-data-diff -> dbt-core).
-    # Pre-0.5 versions ship no cp310-manylinux_2_17_aarch64 wheel, forcing a
-    # Rust/Cargo source build on ARM runners. 0.5+ uses cp38-abi3 wheels.
-    "dbt-extractor>=0.5.0",
+    # 0.11.19 moves dbt-core to an extra so dbt 2 (`dbt`/`dbt-oss`) can share the environment
+    "collate-data-diff>=0.11.19",
     "jaraco.functools<4.2.0",  # above 4.2 breaks the build
     "jaraco.context>=6.1.0",
     "httpx~=0.28.0",
@@ -247,7 +244,7 @@ base_requirements = {
     "oauthlib>=4.0.1",  # GHSA-3jp2-3mrg-2vxc: device-code grant issues a token for any device_code
     # The fixes below need Python 3.11, so the Python 3.10 fork keeps the vulnerable releases.
     'dnspython>=2.9.2; python_version >= "3.11"',  # GHSA-45c3-73f7-pv4m: name decompression CPU DoS; CVE-2026-128089
-    'filelock>=4.2.1; python_version >= "3.11"',  # GHSA-v4x8-3wr5-3wq8: ReadWriteLock follows planted symlinks
+    'filelock>=4.3.0; python_version >= "3.11"',  # GHSA-v4x8-3wr5-3wq8 (symlinks); GHSA-jcf5-mpj4-xfg8 (ReadWriteLock removes unrelated empty dirs)
 }
 
 plugins: dict[str, set[str]] = {
@@ -383,6 +380,11 @@ plugins: dict[str, set[str]] = {
         "thrift-sasl~=0.4",
         "impyla~=0.24.0",
     },
+    "informix": {
+        # JDBC-only: the driver generation must match the server, and the
+        # bson jar is fetched alongside it. See informix/dialect.py.
+        "sqlalchemy-jdbcapi>=2.2.1,<3",
+    },
     "iomete": {
         "iomete-sqlalchemy>=1.0.22",
         # ADBC 1.13 requires Python >=3.11; retain 1.12 for Python 3.10 compatibility.
@@ -410,6 +412,7 @@ plugins: dict[str, set[str]] = {
         VERSIONS["giturlparse"],
         "python-liquid~=2.3",  # 3.x removed Template(source); Looker renders sql_table_name with it
     },
+    "mcp": {"mcp~=2.3"},
     # >=3.13.0 closes CVE-2026-2635 (default creds) + CVE-2026-8147 (missing authz);
     # retains the CVE-2026-4137 (insecure tmp dir) fix from the prior >=3.11.1 floor.
     "mlflow": {"mlflow-skinny>=3.13.0,<3.15"},
@@ -542,6 +545,7 @@ test_unit = {
     "testcontainers",
     VERSIONS["factory-boy"],
     *plugins["exasol"],
+    *plugins["mcp"],
     *plugins["teradata"],
 }
 

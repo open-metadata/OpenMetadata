@@ -43,7 +43,6 @@ jest.mock(
       useActivityFeedProvider: jest.fn().mockReturnValue({
         isActivityLoading: false,
         activityEvents: [],
-        fetchMyActivityFeed: jest.fn(),
       }),
     };
   }
