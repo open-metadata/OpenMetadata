@@ -15,13 +15,13 @@ import { APIRequestContext } from '@playwright/test';
 import { Glossary } from '../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../support/glossary/GlossaryTerm';
 import { performAdminLogin } from '../../utils/admin';
-import { expect, test } from '../../utils/glossaryApi';
 import { uuid } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
+import { expect, test } from '../../utils/glossaryApi';
 import {
   CsvRecord,
-  exportGlossaryCsv,
   expectCleanImport,
+  exportGlossaryCsv,
   importGlossaryCsv,
   parseCsv,
   propertiesCell,
