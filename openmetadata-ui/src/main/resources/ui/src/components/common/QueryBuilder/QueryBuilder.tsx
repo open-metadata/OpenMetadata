@@ -81,6 +81,7 @@ const QueryBuilder: FC<QueryBuilderProps> = ({
   label,
   showCountPreview = true,
   showExploreLink = true,
+  valueOptionsScope: valueOptionsScopeProp,
   configOverrides,
   buttonPreset,
   surface = QUERY_BUILDER_SURFACE.SUBTLE,
@@ -122,6 +123,18 @@ const QueryBuilder: FC<QueryBuilderProps> = ({
       fields,
       configOverrides,
     ]
+  );
+
+  const scopeSearchIndex = valueOptionsScopeProp?.searchIndex ?? searchIndex;
+  const valueOptionsScope = useMemo(
+    () =>
+      valueOptionsScopeProp && !isJsonLogic && scopeSearchIndex
+        ? {
+            searchIndex: scopeSearchIndex,
+            baseQueryFilter: valueOptionsScopeProp.baseQueryFilter,
+          }
+        : undefined,
+    [valueOptionsScopeProp, isJsonLogic, scopeSearchIndex]
   );
 
   const preset = useMemo(
@@ -270,10 +283,19 @@ const QueryBuilder: FC<QueryBuilderProps> = ({
           showConjunction={showConjunction}
           surface={surface}
           tree={builderProps.tree}
+          valueOptionsScope={valueOptionsScope}
         />
       );
     },
-    [allowRemoveLastRule, groupMode, preset, readonly, showConjunction, surface]
+    [
+      allowRemoveLastRule,
+      groupMode,
+      preset,
+      readonly,
+      showConjunction,
+      surface,
+      valueOptionsScope,
+    ]
   );
 
   return (

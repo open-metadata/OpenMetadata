@@ -384,4 +384,28 @@ describe('OMSelectWidget', () => {
       expect(asyncFetch).toHaveBeenLastCalledWith('Option 2')
     );
   });
+
+  it('keeps the chosen value listed when the fetched options no longer hold it', async () => {
+    const asyncFetch = jest.fn().mockResolvedValue({
+      values: [{ value: 'sales', title: 'sales' }],
+    });
+    render(
+      <OMSelectWidget
+        {...baseProps}
+        useAsyncSearch
+        asyncFetch={asyncFetch}
+        value="hr"
+      />
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('options')).toHaveTextContent('sales')
+    );
+
+    expect(
+      Array.from(screen.getByTestId('options').children).map(
+        (child) => child.textContent
+      )
+    ).toEqual(['hr', 'sales']);
+  });
 });

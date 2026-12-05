@@ -129,12 +129,13 @@ const OMMultiSelectWidget = ({
     [asyncFetch]
   );
 
-  // Seed the default catalogue once when async search activates so the list has options before the user types.
-  const didSeedRef = useRef(false);
+  // Seed the default catalogue when async search activates so the list has options before the user types, and again
+  // when the lookup itself changes (other rules narrowed it), so the list never offers values they rule out.
+  const seededWithRef = useRef<typeof loadAsync>();
 
   useEffect(() => {
-    if (isAsync && !didSeedRef.current) {
-      didSeedRef.current = true;
+    if (isAsync && seededWithRef.current !== loadAsync) {
+      seededWithRef.current = loadAsync;
       loadAsync('');
     }
   }, [isAsync, loadAsync]);
