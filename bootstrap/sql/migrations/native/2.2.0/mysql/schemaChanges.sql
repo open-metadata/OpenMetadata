@@ -56,3 +56,78 @@ CREATE TABLE IF NOT EXISTS ontology_declined_definition (
   PRIMARY KEY (ontologyId, operationType, iriHash, payloadDigest),
   KEY ontology_declined_definition_listing_index (ontologyId, declinedAt)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Generated tests and the suggestion tasks that propose a test case are looked up by the class
+-- that generated them. The class is a stored column of its own, filled from the JSON of every
+-- existing row, so each lookup reads an index instead of every row.
+-- ADR:2026-12-05-the-lookups-of-generated-tests-and-their-tasks-use-an-index
+SET @test_case_generated_by_class_ddl = (
+  SELECT IF(
+    EXISTS (
+      SELECT 1
+      FROM information_schema.columns
+      WHERE table_schema = DATABASE()
+        AND table_name = 'test_case'
+        AND column_name = 'generatedByClassId'
+    ),
+    'SELECT 1',
+    'ALTER TABLE test_case ADD COLUMN generatedByClassId VARCHAR(36) GENERATED ALWAYS AS (json_unquote(json_extract(`json`, _utf8mb4''$.generatedBy.class.id''))) STORED NULL'
+  )
+);
+PREPARE test_case_generated_by_class_stmt FROM @test_case_generated_by_class_ddl;
+EXECUTE test_case_generated_by_class_stmt;
+DEALLOCATE PREPARE test_case_generated_by_class_stmt;
+
+SET @test_case_generated_by_class_idx_ddl = (
+  SELECT IF(
+    EXISTS (
+      SELECT 1
+      FROM information_schema.statistics
+      WHERE table_schema = DATABASE()
+        AND table_name = 'test_case'
+        AND index_name = 'idx_test_case_generated_by_class'
+    ),
+    'SELECT 1',
+    'ALTER TABLE test_case ADD KEY idx_test_case_generated_by_class (generatedByClassId)'
+  )
+);
+PREPARE test_case_generated_by_class_idx_stmt FROM @test_case_generated_by_class_idx_ddl;
+EXECUTE test_case_generated_by_class_idx_stmt;
+DEALLOCATE PREPARE test_case_generated_by_class_idx_stmt;
+
+-- A task that proposes a test case carries a test case proposal, written as JSON text, in its
+-- payload. The column holds the class that generated the proposal, and stays NULL for every other
+-- task and for a payload that is not JSON.
+SET @task_entity_test_case_class_ddl = (
+  SELECT IF(
+    EXISTS (
+      SELECT 1
+      FROM information_schema.columns
+      WHERE table_schema = DATABASE()
+        AND table_name = 'task_entity'
+        AND column_name = 'testCaseClassId'
+    ),
+    'SELECT 1',
+    'ALTER TABLE task_entity ADD COLUMN testCaseClassId VARCHAR(36) GENERATED ALWAYS AS (CASE WHEN json_unquote(json_extract(`json`, _utf8mb4''$.payload.suggestionType'')) = ''TestCase'' AND json_valid(json_unquote(json_extract(`json`, _utf8mb4''$.payload.suggestedValue''))) THEN json_unquote(json_extract(CAST(json_unquote(json_extract(`json`, _utf8mb4''$.payload.suggestedValue'')) AS JSON), _utf8mb4''$.generatedBy.class.id'')) END) STORED NULL'
+  )
+);
+PREPARE task_entity_test_case_class_stmt FROM @task_entity_test_case_class_ddl;
+EXECUTE task_entity_test_case_class_stmt;
+DEALLOCATE PREPARE task_entity_test_case_class_stmt;
+
+SET @task_entity_test_case_class_idx_ddl = (
+  SELECT IF(
+    EXISTS (
+      SELECT 1
+      FROM information_schema.statistics
+      WHERE table_schema = DATABASE()
+        AND table_name = 'task_entity'
+        AND index_name = 'idx_task_test_case_class'
+    ),
+    'SELECT 1',
+    'ALTER TABLE task_entity ADD KEY idx_task_test_case_class (testCaseClassId)'
+  )
+);
+PREPARE task_entity_test_case_class_idx_stmt FROM @task_entity_test_case_class_idx_ddl;
+EXECUTE task_entity_test_case_class_idx_stmt;
+DEALLOCATE PREPARE task_entity_test_case_class_idx_stmt;

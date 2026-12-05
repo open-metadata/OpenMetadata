@@ -46,3 +46,28 @@ CREATE TABLE IF NOT EXISTS ontology_declined_definition (
 
 CREATE INDEX IF NOT EXISTS ontology_declined_definition_listing_index
   ON ontology_declined_definition (ontologyId, declinedAt);
+
+-- Generated tests and the suggestion tasks that propose a test case are looked up by the class
+-- that generated them. The class is a stored column of its own, filled from the JSON of every
+-- existing row, so each lookup reads an index instead of every row.
+-- ADR:2026-12-05-the-lookups-of-generated-tests-and-their-tasks-use-an-index
+ALTER TABLE test_case
+  ADD COLUMN IF NOT EXISTS generatedbyclassid VARCHAR(36)
+    GENERATED ALWAYS AS (json -> 'generatedBy' -> 'class' ->> 'id') STORED;
+
+CREATE INDEX IF NOT EXISTS idx_test_case_generated_by_class
+  ON test_case (generatedbyclassid) WHERE generatedbyclassid IS NOT NULL;
+
+-- A task that proposes a test case carries a test case proposal, written as JSON text, in its
+-- payload. The column holds the class that generated the proposal, and stays NULL for every other
+-- task.
+ALTER TABLE task_entity
+  ADD COLUMN IF NOT EXISTS testcaseclassid VARCHAR(36)
+    GENERATED ALWAYS AS (
+      CASE WHEN json -> 'payload' ->> 'suggestionType' = 'TestCase'
+        THEN ((json -> 'payload' ->> 'suggestedValue')::jsonb -> 'generatedBy' -> 'class' ->> 'id')
+      END
+    ) STORED;
+
+CREATE INDEX IF NOT EXISTS idx_task_test_case_class
+  ON task_entity (testcaseclassid) WHERE testcaseclassid IS NOT NULL;
