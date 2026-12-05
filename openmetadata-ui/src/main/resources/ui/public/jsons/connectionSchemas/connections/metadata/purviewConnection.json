@@ -43,8 +43,7 @@
         },
         "qualifiedNamePattern": {
           "type": "string",
-          "format": "regex",
-          "description": "Regular expression matched against the complete Purview qualifiedName. Use named groups for targetFqnTemplate values."
+          "description": "Python regular expression matched against the complete Purview qualifiedName. Use Python named groups such as (?P<database>...) for targetFqnTemplate values; the source validates the pattern."
         },
         "targetFqnTemplate": {
           "type": "string",
@@ -228,8 +227,7 @@
           },
           "qualifiedNamePattern": {
             "type": "string",
-            "format": "regex",
-            "description": "Regular expression matched against the complete Purview qualifiedName. Use named groups for targetFqnTemplate values."
+            "description": "Python regular expression matched against the complete Purview qualifiedName. Use Python named groups such as (?P<database>...) for targetFqnTemplate values; the source validates the pattern."
           },
           "targetFqnTemplate": {
             "type": "string",

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import purviewConnectionSchema from '../../public/jsons/connectionSchemas/connections/metadata/purviewConnection.json';
 import { MetadataServiceType } from '../generated/entity/services/metadataService';
 import { loadConnectionSchema } from './loadConnectionSchema';
 import { getMetadataConfig } from './MetadataServiceUtils';
@@ -36,5 +37,12 @@ describe('MetadataServiceUtils', () => {
     expect(mockLoadConnectionSchema).toHaveBeenCalledWith(
       'connections/metadata/purviewConnection.json'
     );
+  });
+
+  it('leaves Python mapping-pattern validation to the source', () => {
+    expect(
+      purviewConnectionSchema.definitions.assetMapping.properties
+        .qualifiedNamePattern
+    ).not.toHaveProperty('format');
   });
 });

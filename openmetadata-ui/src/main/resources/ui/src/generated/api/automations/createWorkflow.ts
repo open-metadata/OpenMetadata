@@ -2893,8 +2893,9 @@ export interface AssetMapping {
      */
     purviewType: string;
     /**
-     * Regular expression matched against the complete Purview qualifiedName. Use named groups
-     * for targetFqnTemplate values.
+     * Python regular expression matched against the complete Purview qualifiedName. Use Python
+     * named groups such as (?P<database>...) for targetFqnTemplate values; the source validates
+     * the pattern.
      */
     qualifiedNamePattern: string;
     /**

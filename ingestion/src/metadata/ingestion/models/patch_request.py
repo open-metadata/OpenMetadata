@@ -90,6 +90,13 @@ ALLOWED_COMMON_PATCH_FIELDS = {
     "sourceHash": True,
     "entityStatus": True,
     "reviewers": True,
+    # Governance fields used by curated-metadata migrations.
+    "domainType": True,
+    "domains": True,
+    "experts": True,
+    "synonyms": True,
+    "relatedTerms": True,
+    "references": True,
     # Table Entity Fields
     "tableType": True,
     # Source-managed: the connector recomputes it every run, so the patch has to be
