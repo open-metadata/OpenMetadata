@@ -19,7 +19,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.notNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -79,9 +79,9 @@ class EntityPatchBatchTest {
     when(repository.getEntityClass()).thenReturn(DatabaseSchema.class);
     when(repository.getPatchFields()).thenReturn(fields);
     when(repository.getFields(any(String.class))).thenReturn(fields);
-    when(repository.get(isNull(), anyList(), any(Fields.class), eq(Include.NON_DELETED)))
-        .thenAnswer(call -> load(call.getArgument(1)));
-    when(repository.patch(any(DatabaseSchema.class), any(JsonPatch.class), eq(ACTOR)))
+    when(repository.readForMutation(anyList(), any(Fields.class), eq(Include.NON_DELETED)))
+        .thenAnswer(call -> load(call.getArgument(0)));
+    when(repository.patchMutation(notNull(), any(JsonPatch.class), eq(ACTOR)))
         .thenAnswer(call -> saved(call.getArgument(0), call.getArgument(1)));
   }
 
@@ -93,7 +93,7 @@ class EntityPatchBatchTest {
 
     assertTrue(result.failures().isEmpty());
     assertEquals(ids(schemas), result.changed());
-    verify(repository, times(2)).patch(any(DatabaseSchema.class), any(JsonPatch.class), eq(ACTOR));
+    verify(repository, times(2)).patchMutation(notNull(), any(JsonPatch.class), eq(ACTOR));
     verify(authorizer, times(2))
         .authorize(any(SecurityContext.class), any(OperationContext.class), any());
     verify(repository).insertChangeEventsBatch(argThat(events -> events.size() == 2));
@@ -109,7 +109,7 @@ class EntityPatchBatchTest {
     assertTrue(result.failures().isEmpty());
     assertTrue(result.changed().isEmpty());
     verify(authorizer, never()).authorize(any(), any(), any());
-    verify(repository, never()).patch(any(DatabaseSchema.class), any(JsonPatch.class), any());
+    verify(repository, never()).patchMutation(notNull(), any(JsonPatch.class), any());
   }
 
   @Test
@@ -125,7 +125,8 @@ class EntityPatchBatchTest {
     assertEquals(Map.of(denied, "not allowed"), result.failures());
     assertEquals(List.of(schemas.get(1).getId()), result.changed());
     verify(repository, never())
-        .patch(argThat(schema -> denied.equals(schema.getId())), any(JsonPatch.class), any());
+        .patchMutation(
+            argThat(read -> denied.equals(read.entity().getId())), any(JsonPatch.class), any());
   }
 
   @Test
@@ -134,7 +135,10 @@ class EntityPatchBatchTest {
     UUID failing = schemas.getFirst().getId();
     doThrow(new IllegalArgumentException("rule failed"))
         .when(repository)
-        .patch(argThat(schema -> failing.equals(schema.getId())), any(JsonPatch.class), eq(ACTOR));
+        .patchMutation(
+            argThat(read -> failing.equals(read.entity().getId())),
+            any(JsonPatch.class),
+            eq(ACTOR));
 
     PatchBatchResult result = batch(false).apply(describe(schemas, EDITED));
 
@@ -156,10 +160,13 @@ class EntityPatchBatchTest {
   @Test
   void aSaveThatChangesNothingRecordsNoEvent() {
     List<DatabaseSchema> schemas = schemas(1);
-    when(repository.patch(any(DatabaseSchema.class), any(JsonPatch.class), eq(ACTOR)))
+    when(repository.patchMutation(notNull(), any(JsonPatch.class), eq(ACTOR)))
         .thenAnswer(
             call ->
-                new PatchResponse<>(Status.OK, call.getArgument(0), EventType.ENTITY_NO_CHANGE));
+                new PatchResponse<>(
+                    Status.OK,
+                    call.<MutationRead<DatabaseSchema>>getArgument(0).entity(),
+                    EventType.ENTITY_NO_CHANGE));
 
     PatchBatchResult result = batch(false).apply(describe(schemas, EDITED));
 
@@ -179,7 +186,7 @@ class EntityPatchBatchTest {
         .authorize(any(SecurityContext.class), any(OperationContext.class), any());
     verify(repository, times(2))
         .previewPatch(any(DatabaseSchema.class), any(JsonPatch.class), eq(ACTOR));
-    verify(repository, never()).patch(any(DatabaseSchema.class), any(JsonPatch.class), any());
+    verify(repository, never()).patchMutation(notNull(), any(JsonPatch.class), any());
     verify(repository).insertChangeEventsBatch(List.of());
   }
 
@@ -188,12 +195,13 @@ class EntityPatchBatchTest {
     List<DatabaseSchema> schemas = schemas(2);
     UUID gated = schemas.get(0).getId();
     UUID changeRequest = UUID.randomUUID();
-    when(repository.patch(argThat(schema -> gated.equals(schema.getId())), any(), eq(ACTOR)))
+    when(repository.patchMutation(
+            argThat(read -> gated.equals(read.entity().getId())), any(), eq(ACTOR)))
         .thenAnswer(
             call ->
                 new PatchResponse<>(
                     Status.ACCEPTED,
-                    call.getArgument(0),
+                    call.<MutationRead<DatabaseSchema>>getArgument(0).entity(),
                     EventType.ENTITY_NO_CHANGE,
                     changeRequest));
 
@@ -216,19 +224,19 @@ class EntityPatchBatchTest {
 
     assertEquals(Map.of(gated, "Pending approval"), result.held());
     assertEquals(List.of(schemas.get(1).getId()), result.changed());
-    verify(repository, never()).patch(any(DatabaseSchema.class), any(JsonPatch.class), any());
+    verify(repository, never()).patchMutation(notNull(), any(JsonPatch.class), any());
   }
 
   @Test
   void anEntityHeldBeforeItsGroupFailsStaysReportedAsHeld() {
     List<DatabaseSchema> schemas = schemas(2);
     UUID changeRequest = UUID.randomUUID();
-    when(repository.patch(any(DatabaseSchema.class), any(JsonPatch.class), eq(ACTOR)))
+    when(repository.patchMutation(notNull(), any(JsonPatch.class), eq(ACTOR)))
         .thenAnswer(
             call ->
                 new PatchResponse<>(
                     Status.ACCEPTED,
-                    call.getArgument(0),
+                    call.<MutationRead<DatabaseSchema>>getArgument(0).entity(),
                     EventType.ENTITY_NO_CHANGE,
                     changeRequest));
     doThrow(new IllegalStateException("events not recorded"))
@@ -249,7 +257,7 @@ class EntityPatchBatchTest {
 
     assertEquals(250, result.changed().size());
     verify(repository, times(3))
-        .get(isNull(), anyList(), any(Fields.class), eq(Include.NON_DELETED));
+        .readForMutation(anyList(), any(Fields.class), eq(Include.NON_DELETED));
     verify(repository, times(2)).insertChangeEventsBatch(argThat(events -> events.size() == 100));
     verify(repository).insertChangeEventsBatch(argThat(events -> events.size() == 50));
   }
@@ -257,8 +265,8 @@ class EntityPatchBatchTest {
   @Test
   void aGroupThatCannotBeLoadedFailsAloneAndTheGroupBeforeItStaysSaved() {
     List<DatabaseSchema> schemas = schemas(150);
-    when(repository.get(isNull(), anyList(), any(Fields.class), eq(Include.NON_DELETED)))
-        .thenAnswer(call -> load(call.getArgument(1)))
+    when(repository.readForMutation(anyList(), any(Fields.class), eq(Include.NON_DELETED)))
+        .thenAnswer(call -> load(call.getArgument(0)))
         .thenThrow(new IllegalStateException("database unavailable"));
 
     PatchBatchResult result = batch(false).apply(describe(schemas, EDITED));
@@ -303,17 +311,19 @@ class EntityPatchBatchTest {
     return schemas;
   }
 
-  private List<DatabaseSchema> load(Collection<UUID> ids) {
-    List<DatabaseSchema> found = new ArrayList<>();
+  private List<MutationRead<DatabaseSchema>> load(Collection<UUID> ids) {
+    List<MutationRead<DatabaseSchema>> found = new ArrayList<>();
     ids.stream()
         .filter(stored::containsKey)
         .map(id -> JsonUtils.deepCopy(stored.get(id), DatabaseSchema.class))
+        .map(MutationRead::ordinary)
         .forEach(found::add);
     return found;
   }
 
-  private static PatchResponse<DatabaseSchema> saved(DatabaseSchema original, JsonPatch patch) {
-    DatabaseSchema updated = JsonUtils.applyPatch(original, patch, DatabaseSchema.class);
+  private static PatchResponse<DatabaseSchema> saved(
+      MutationRead<DatabaseSchema> read, JsonPatch patch) {
+    DatabaseSchema updated = JsonUtils.applyPatch(read.entity(), patch, DatabaseSchema.class);
     return new PatchResponse<>(Status.OK, updated.withVersion(0.2), EventType.ENTITY_UPDATED);
   }
 

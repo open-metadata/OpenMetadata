@@ -15,6 +15,7 @@ package org.openmetadata.it.tests;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -44,14 +45,23 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.BulkApi;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.MutationRead;
+import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.util.LineageDomainCoordinator;
 import org.openmetadata.service.util.LineageDomainCoordinator.Stage;
 
@@ -96,6 +106,60 @@ public class DomainLineageConcurrencyIT {
     awaitPlatformLineage(topology.d3(), topology.d2(), true);
     awaitPlatformLineage(topology.d1(), topology.d2(), false);
     interleaving.assertSecondWaitedForFirst();
+  }
+
+  private enum CanonicalTableMove {
+    IMPORT_BATCH,
+    BULK_PUT
+  }
+
+  @ParameterizedTest
+  @EnumSource(CanonicalTableMove.class)
+  void aCanonicalTableMoveWaitsBeforeReadingTheLineageItMoves(
+      CanonicalTableMove route, TestNamespace ns) throws Exception {
+    Topology topology = Topology.create(ns);
+    putEdge(topology.t0(), topology.target());
+    TableRepository repository = (TableRepository) Entity.getEntityRepository(Entity.TABLE);
+    MutationRead<Table> read = repository.findMutationMatchForImport(topology.t1());
+    Table updated = JsonUtils.deepCopy(read.entity(), Table.class);
+    updated.setDomains(List.of(topology.d3().getEntityReference()));
+    repository.prepareInternal(updated, true);
+    Interleaving interleaving =
+        Interleaving.stopFirstAt(Stage.LINEAGE_DOMAINS_READ, topology.t1().getId());
+    interleaving.run(
+        () -> putEdge(topology.t1(), topology.target()),
+        () -> applyCanonicalTableMove(route, repository, read, updated, topology.d3()));
+
+    assertEquals(1, assetEdges(topology.d1(), topology.d2()));
+    assertEquals(1, assetEdges(topology.d3(), topology.d2()));
+    interleaving.assertSecondWaitedForFirst();
+  }
+
+  private void applyCanonicalTableMove(
+      CanonicalTableMove route,
+      TableRepository repository,
+      MutationRead<Table> read,
+      Table updated,
+      Domain domain) {
+    if (route == CanonicalTableMove.IMPORT_BATCH) {
+      repository.updateMutationsForImport(
+          List.of(new EntityRepository.ImportMutation<>(read, updated)), "admin", null);
+    } else {
+      var result =
+          assertDoesNotThrow(
+              () ->
+                  BulkApi.upsert(
+                      "tables",
+                      List.of(
+                          new CreateTable()
+                              .withName(updated.getName())
+                              .withDatabaseSchema(
+                                  updated.getDatabaseSchema().getFullyQualifiedName())
+                              .withColumns(updated.getColumns())
+                              .withDomains(List.of(domain.getFullyQualifiedName())))));
+      assertEquals(0, result.getNumberOfRowsFailed().intValue());
+      assertEquals(1, result.getNumberOfRowsPassed().intValue());
+    }
   }
 
   /** The race the review describes: the add read the old domains before the move. */

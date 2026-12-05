@@ -115,6 +115,7 @@ import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.approval.StagedChange;
 import org.openmetadata.service.jdbi3.DatabaseSchemaRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.MutationRead;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.rules.RuleEngine;
 import org.openmetadata.service.security.AuthRequest;
@@ -187,19 +188,19 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   /** Holder for pending entity create/update operations */
   protected static class PendingEntityOperation {
     EntityInterface<?> entity;
-    EntityInterface<?> originalEntity;
+    MutationRead<? extends EntityInterface<?>> originalRead;
     CSVRecord csvRecord;
     String entityType;
     boolean isCreate;
 
     PendingEntityOperation(
         EntityInterface<?> entity,
-        EntityInterface<?> originalEntity,
+        MutationRead<? extends EntityInterface<?>> originalRead,
         CSVRecord csvRecord,
         String entityType,
         boolean isCreate) {
       this.entity = entity;
-      this.originalEntity = originalEntity;
+      this.originalRead = originalRead;
       this.csvRecord = csvRecord;
       this.entityType = entityType;
       this.isCreate = isCreate;
@@ -1238,7 +1239,8 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       // Set FQN first so findMatchForImport can search by FQN
       repository.setFullyQualifiedName(entity);
       // In case of updating entity, prepareInternal as update=True
-      T original = repository.findMatchForImport(entity);
+      MutationRead<T> read = repository.findMutationMatchForImport(entity);
+      T original = read.entity();
       authorizeRow(original, entity);
       boolean isUpdate = original != null;
       authorizeRow(entityType, original, entity);
@@ -1278,7 +1280,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         }
         // Queue for batch processing instead of immediate persist
         pendingEntityOperations.add(
-            new PendingEntityOperation(entity, original, csvRecord, entityType, !isUpdate));
+            new PendingEntityOperation(entity, read, csvRecord, entityType, !isUpdate));
         pendingEntityFQNs.add(entity.getFullyQualifiedName());
         responseStatus = isUpdate ? Response.Status.OK : Response.Status.CREATED;
       } else { // Dry run don't create the entity
@@ -1339,7 +1341,8 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       // Set FQN first so findMatchForImport can search by FQN
       repository.setFullyQualifiedName(entity);
       // In case of updating entity, prepareInternal as update=True
-      T original = (T) repository.findMatchForImport(entity);
+      MutationRead<EntityInterface<?>> read = repository.findMutationMatchForImport(entity);
+      T original = (T) read.entity();
       authorizeRow(original, (T) entity);
       boolean isUpdate = original != null;
       authorizeRow(type, original, entity);
@@ -1379,7 +1382,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         }
         // Queue for batch processing instead of immediate persist
         pendingEntityOperations.add(
-            new PendingEntityOperation(entity, original, csvRecord, type, !isUpdate));
+            new PendingEntityOperation(entity, read, csvRecord, type, !isUpdate));
         pendingEntityFQNs.add(entity.getFullyQualifiedName());
         responseStatus = isUpdate ? Response.Status.OK : Response.Status.CREATED;
       } else {
@@ -1823,16 +1826,19 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       // Separate creates and updates
       List<EntityInterface<?>> toCreate = new ArrayList<>();
       List<EntityInterface<?>> toUpdate = new ArrayList<>();
-      List<EntityInterface<?>> originals = new ArrayList<>();
+      List<EntityRepository.ImportMutation<EntityInterface<?>>> mutations = new ArrayList<>();
 
       for (PendingEntityOperation op : ops) {
         if (op.isCreate) {
           toCreate.add(op.entity);
         } else {
           // Verify we have the original entity for update
-          if (op.originalEntity != null) {
+          if (op.originalRead != null && op.originalRead.entity() != null) {
             toUpdate.add(op.entity);
-            originals.add(op.originalEntity);
+            mutations.add(
+                new EntityRepository.ImportMutation<>(
+                    new MutationRead<>(op.originalRead.entity(), op.originalRead.snapshot()),
+                    op.entity));
           } else {
             // Should not happen if createEntity logic is correct, but fallback safely
             LOG.warn(
@@ -1861,8 +1867,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         // Batch update
         if (!toUpdate.isEmpty()) {
           List<EntityInterface<?>> updated =
-              repository.updateManyEntitiesForImport(
-                  originals, toUpdate, importedBy, impersonatedBy);
+              repository.updateMutationsForImport(mutations, importedBy, impersonatedBy);
           for (EntityInterface<?> entity : updated) {
             createChangeEventForBatchedEntity(entity, EventType.ENTITY_UPDATED);
             pendingSearchIndexUpdates.add(entity);
@@ -1877,7 +1882,14 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         for (PendingEntityOperation op : ops) {
           try {
             PutResponse<EntityInterface<?>> response =
-                repository.createOrUpdate(null, op.entity, importedBy);
+                op.isCreate
+                    ? repository.createOrUpdate(null, op.entity, importedBy)
+                    : repository.retryImportMutation(
+                        new EntityRepository.ImportMutation<>(
+                            new MutationRead<>(
+                                op.originalRead.entity(), op.originalRead.snapshot()),
+                            op.entity),
+                        importedBy);
             pendingSearchIndexUpdates.add(response.getEntity());
             // Count successful individual operations as passed
             importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() + 1);

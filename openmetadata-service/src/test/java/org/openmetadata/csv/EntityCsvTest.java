@@ -79,6 +79,7 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.DatabaseSchemaRepository;
 import org.openmetadata.service.jdbi3.EntityRelationshipRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.MutationRead;
 import org.openmetadata.service.jdbi3.StoredProcedureRepository;
 import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.jdbi3.TableRepository;
@@ -120,6 +121,9 @@ public class EntityCsvTest {
     // Entity.isSearchIndexable report every table as non-indexable for the rest of the JVM.
     Mockito.doReturn(true).when(tableRepository).isSearchIndexable(ArgumentMatchers.any());
     Mockito.doReturn(true).when(tableRepository).isVectorEmbeddable(ArgumentMatchers.any());
+    // A missing create candidate still needs a non-null carrier from this plain mock.
+    Mockito.when(tableRepository.findMutationMatchForImport(ArgumentMatchers.any()))
+        .thenReturn(MutationRead.ordinary(null));
     Entity.registerEntity(Table.class, Entity.TABLE, tableRepository);
   }
 
@@ -1275,16 +1279,22 @@ public class EntityCsvTest {
                       "admin", EventType.ENTITY_UPDATED, updatedEntity))
           .thenReturn(updatedChangeEvent);
 
-      Mockito.when(repository.findMatchForImport(createdEntity)).thenReturn(null);
-      Mockito.<EntityInterface<?>>when(repository.findMatchForImport(updatedEntity))
-          .thenReturn(originalEntity);
+      Mockito.when(repository.findMutationMatchForImport(createdEntity))
+          .thenReturn(MutationRead.ordinary(null));
+      Mockito.<MutationRead<EntityInterface<?>>>when(
+              repository.findMutationMatchForImport(updatedEntity))
+          .thenReturn(MutationRead.ordinary(originalEntity));
       // The batch writes name the bot importing for the user, never the importer itself.
       ImpersonationContext.setImpersonatedBy(IMPORTING_BOT);
       Mockito.when(repository.createManyEntitiesForImport(List.of(createdEntity), IMPORTING_BOT))
           .thenReturn(List.of(createdEntity));
       Mockito.when(
-              repository.updateManyEntitiesForImport(
-                  List.of(originalEntity), List.of(updatedEntity), "admin", IMPORTING_BOT))
+              repository.updateMutationsForImport(
+                  List.of(
+                      new EntityRepository.ImportMutation<>(
+                          MutationRead.ordinary(originalEntity), updatedEntity)),
+                  "admin",
+                  IMPORTING_BOT))
           .thenReturn(List.of(updatedEntity));
 
       testCsv.queueEntity(createRecord, createdEntity);
@@ -1332,8 +1342,10 @@ public class EntityCsvTest {
       validatorUtil.when(() -> ValidatorUtil.validate(successfulEntity)).thenReturn(null);
       validatorUtil.when(() -> ValidatorUtil.validate(failingEntity)).thenReturn(null);
 
-      Mockito.when(repository.findMatchForImport(successfulEntity)).thenReturn(null);
-      Mockito.when(repository.findMatchForImport(failingEntity)).thenReturn(null);
+      Mockito.when(repository.findMutationMatchForImport(successfulEntity))
+          .thenReturn(MutationRead.ordinary(null));
+      Mockito.when(repository.findMutationMatchForImport(failingEntity))
+          .thenReturn(MutationRead.ordinary(null));
       Mockito.when(
               repository.createManyEntitiesForImport(
                   List.of(successfulEntity, failingEntity), null))
@@ -1354,6 +1366,60 @@ public class EntityCsvTest {
       assertEquals("individual insert failed", testCsv.pendingCsvResults.get(failedRecord));
       assertEquals(List.of(successfulEntity), testCsv.pendingSearchIndexUpdates);
       assertTrue(testCsv.pendingEntityOperations.isEmpty());
+    }
+  }
+
+  @Test
+  void test_updateBatchFallbackRetainsOriginalSnapshot() throws Exception {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    testCsv.setDryRun(false);
+    Table originalEntity =
+        tableEntity("updated_table", "service.db.schema.updated_table", "Original");
+    originalEntity.setId(UUID.randomUUID());
+    Table updatedEntity =
+        tableEntity("updated_table", "service.db.schema.updated_table", "Updated");
+    CSVRecord record = singleRecord(testCsv, updatedEntity.getFullyQualifiedName(), "", "");
+    MutationRead.Snapshot snapshot = new MutationRead.Snapshot() {};
+    MutationRead<EntityInterface<?>> read = new MutationRead<>(originalEntity, snapshot);
+
+    @SuppressWarnings("unchecked")
+    EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+    RuleEngine ruleEngine = mock(RuleEngine.class);
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
+        MockedStatic<RuleEngine> ruleEngineStatic = Mockito.mockStatic(RuleEngine.class);
+        MockedStatic<ValidatorUtil> validatorUtil = Mockito.mockStatic(ValidatorUtil.class)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+      ruleEngineStatic.when(RuleEngine::getInstance).thenReturn(ruleEngine);
+      validatorUtil.when(() -> ValidatorUtil.validate(updatedEntity)).thenReturn(null);
+      Mockito.when(repository.findMutationMatchForImport(updatedEntity))
+          .thenReturn(read)
+          .thenThrow(new IllegalStateException("Mutation original must not be reread"));
+      Mockito.when(
+              repository.updateMutationsForImport(
+                  Mockito.anyList(), Mockito.eq("admin"), Mockito.isNull()))
+          .thenThrow(new IllegalStateException("batch update failed"));
+      Mockito.when(repository.retryImportMutation(Mockito.any(), Mockito.eq("admin")))
+          .thenAnswer(
+              invocation -> {
+                EntityRepository.ImportMutation<EntityInterface<?>> mutation =
+                    invocation.getArgument(0);
+                assertSame(originalEntity, mutation.original().entity());
+                assertSame(snapshot, mutation.original().snapshot());
+                assertSame(updatedEntity, mutation.updated());
+                return new PutResponse<>(
+                    Response.Status.OK, updatedEntity, EventType.ENTITY_UPDATED);
+              });
+
+      testCsv.queueEntity(record, updatedEntity);
+      testCsv.flushPendingEntityOperations();
+
+      assertEquals(1, testCsv.importResult.getNumberOfRowsPassed());
+      assertEquals(0, testCsv.importResult.getNumberOfRowsFailed());
+      assertEquals(ENTITY_UPDATED, testCsv.pendingCsvResults.get(record));
+      assertEquals(List.of(updatedEntity), testCsv.pendingSearchIndexUpdates);
+      assertTrue(testCsv.pendingEntityOperations.isEmpty());
+      assertTrue(testCsv.pendingEntityFQNs.isEmpty());
     }
   }
 
@@ -1384,9 +1450,11 @@ public class EntityCsvTest {
       ruleEngineStatic.when(RuleEngine::getInstance).thenReturn(ruleEngine);
       validatorUtil.when(() -> ValidatorUtil.validate(createdEntity)).thenReturn(null);
       validatorUtil.when(() -> ValidatorUtil.validate(updatedEntity)).thenReturn(null);
-      Mockito.when(repository.findMatchForImport(createdEntity)).thenReturn(null);
-      Mockito.<EntityInterface<?>>when(repository.findMatchForImport(updatedEntity))
-          .thenReturn(originalEntity);
+      Mockito.when(repository.findMutationMatchForImport(createdEntity))
+          .thenReturn(MutationRead.ordinary(null));
+      Mockito.<MutationRead<EntityInterface<?>>>when(
+              repository.findMutationMatchForImport(updatedEntity))
+          .thenReturn(MutationRead.ordinary(originalEntity));
 
       testCsv.queueEntity(createRecord, createdEntity);
       testCsv.queueEntity(updateRecord, updatedEntity);
@@ -1441,8 +1509,10 @@ public class EntityCsvTest {
                   ChangeEvents.createChangeEventForEntity(
                       "admin", EventType.ENTITY_CREATED, firstEntity))
           .thenReturn(createdChangeEvent);
-      Mockito.when(repository.findMatchForImport(firstEntity)).thenReturn(null);
-      Mockito.when(repository.findMatchForImport(dependentEntity)).thenReturn(null);
+      Mockito.when(repository.findMutationMatchForImport(firstEntity))
+          .thenReturn(MutationRead.ordinary(null));
+      Mockito.when(repository.findMutationMatchForImport(dependentEntity))
+          .thenReturn(MutationRead.ordinary(null));
       Mockito.when(repository.createManyEntitiesForImport(Mockito.anyList(), Mockito.isNull()))
           .thenReturn(List.of(firstEntity));
       Mockito.doNothing().when(repository).prepareInternal(firstEntity, false);
@@ -1490,7 +1560,8 @@ public class EntityCsvTest {
       assertEquals(1, validationCsv.importResult.getNumberOfRowsFailed());
       assertFalse(validationCsv.isProcessRecord());
       assertTrue(validationCsv.pendingEntityOperations.isEmpty());
-      Mockito.verify(validationRepository, Mockito.never()).findMatchForImport(invalidEntity);
+      Mockito.verify(validationRepository, Mockito.never())
+          .findMutationMatchForImport(invalidEntity);
     }
 
     TestCsv failingCsv = new TestCsv();
@@ -1548,9 +1619,11 @@ public class EntityCsvTest {
       ruleEngineStatic.when(RuleEngine::getInstance).thenReturn(ruleEngine);
       validatorUtil.when(() -> ValidatorUtil.validate(createdEntity)).thenReturn(null);
       validatorUtil.when(() -> ValidatorUtil.validate(updatedEntity)).thenReturn(null);
-      Mockito.when(repository.findMatchForImport(createdEntity)).thenReturn(null);
-      Mockito.<EntityInterface<?>>when(repository.findMatchForImport(updatedEntity))
-          .thenReturn(originalEntity);
+      Mockito.when(repository.findMutationMatchForImport(createdEntity))
+          .thenReturn(MutationRead.ordinary(null));
+      Mockito.<MutationRead<EntityInterface<?>>>when(
+              repository.findMutationMatchForImport(updatedEntity))
+          .thenReturn(MutationRead.ordinary(originalEntity));
 
       testCsv.queueEntityWithType(createRecord, createdEntity, Entity.TABLE);
       testCsv.queueEntityWithType(updateRecord, updatedEntity, Entity.TABLE);
@@ -1605,8 +1678,10 @@ public class EntityCsvTest {
                   ChangeEvents.createChangeEventForEntity(
                       "admin", EventType.ENTITY_CREATED, firstEntity))
           .thenReturn(createdChangeEvent);
-      Mockito.when(repository.findMatchForImport(firstEntity)).thenReturn(null);
-      Mockito.when(repository.findMatchForImport(dependentEntity)).thenReturn(null);
+      Mockito.when(repository.findMutationMatchForImport(firstEntity))
+          .thenReturn(MutationRead.ordinary(null));
+      Mockito.when(repository.findMutationMatchForImport(dependentEntity))
+          .thenReturn(MutationRead.ordinary(null));
       Mockito.when(repository.createManyEntitiesForImport(Mockito.anyList(), Mockito.isNull()))
           .thenReturn(List.of(firstEntity));
       Mockito.doNothing().when(repository).prepareInternal(firstEntity, false);
@@ -1659,9 +1734,11 @@ public class EntityCsvTest {
       ruleEngineStatic.when(RuleEngine::getInstance).thenReturn(ruleEngine);
       validatorUtil.when(() -> ValidatorUtil.validate(updatedEntity)).thenReturn(null);
       validatorUtil.when(() -> ValidatorUtil.validate(createdEntity)).thenReturn(null);
-      Mockito.<EntityInterface<?>>when(repository.findMatchForImport(updatedEntity))
-          .thenReturn(originalEntity);
-      Mockito.when(repository.findMatchForImport(createdEntity)).thenReturn(null);
+      Mockito.<MutationRead<EntityInterface<?>>>when(
+              repository.findMutationMatchForImport(updatedEntity))
+          .thenReturn(MutationRead.ordinary(originalEntity));
+      Mockito.when(repository.findMutationMatchForImport(createdEntity))
+          .thenReturn(MutationRead.ordinary(null));
 
       testCsv.queueEntity(updateRecord, updatedEntity);
       testCsv.queueEntity(createRecord, createdEntity);
@@ -1703,7 +1780,8 @@ public class EntityCsvTest {
       assertEquals(1, validationCsv.importResult.getNumberOfRowsFailed());
       assertFalse(validationCsv.isProcessRecord());
       assertTrue(validationCsv.pendingEntityOperations.isEmpty());
-      Mockito.verify(validationRepository, Mockito.never()).findMatchForImport(invalidEntity);
+      Mockito.verify(validationRepository, Mockito.never())
+          .findMutationMatchForImport(invalidEntity);
     }
 
     TestCsv failingCsv = new TestCsv();
@@ -1992,7 +2070,8 @@ public class EntityCsvTest {
                       "admin", EventType.ENTITY_CREATED, pendingEntity))
           .thenReturn(createdChangeEvent);
 
-      Mockito.when(repository.findMatchForImport(pendingEntity)).thenReturn(null);
+      Mockito.when(repository.findMutationMatchForImport(pendingEntity))
+          .thenReturn(MutationRead.ordinary(null));
       Mockito.when(repository.createManyEntitiesForImport(List.of(pendingEntity), null))
           .thenReturn(List.of(pendingEntity));
 
@@ -2055,10 +2134,10 @@ public class EntityCsvTest {
       Mockito.doAnswer(
               invocation -> {
                 captured[0] = invocation.getArgument(0);
-                return null;
+                return MutationRead.ordinary(null);
               })
           .when(repository)
-          .findMatchForImport(Mockito.any(DatabaseSchema.class));
+          .findMutationMatchForImport(Mockito.any(DatabaseSchema.class));
 
       testCsv.createSchemaEntity(mock(CSVPrinter.class), record, "service.db.sales");
 
@@ -2158,10 +2237,10 @@ public class EntityCsvTest {
       Mockito.doAnswer(
               invocation -> {
                 captured[0] = invocation.getArgument(0);
-                return null;
+                return MutationRead.ordinary(null);
               })
           .when(repository)
-          .findMatchForImport(Mockito.any(Table.class));
+          .findMutationMatchForImport(Mockito.any(Table.class));
 
       testCsv.createTableEntity(mock(CSVPrinter.class), record, tableFqn);
 
@@ -2259,10 +2338,10 @@ public class EntityCsvTest {
       Mockito.doAnswer(
               invocation -> {
                 captured[0] = invocation.getArgument(0);
-                return null;
+                return MutationRead.ordinary(null);
               })
           .when(repository)
-          .findMatchForImport(Mockito.any(Table.class));
+          .findMutationMatchForImport(Mockito.any(Table.class));
 
       testCsv.createTableEntity(mock(CSVPrinter.class), record, tableFqn);
 
@@ -2384,10 +2463,10 @@ public class EntityCsvTest {
       Mockito.doAnswer(
               invocation -> {
                 captured[0] = invocation.getArgument(0);
-                return null;
+                return MutationRead.ordinary(null);
               })
           .when(repository)
-          .findMatchForImport(Mockito.any(StoredProcedure.class));
+          .findMutationMatchForImport(Mockito.any(StoredProcedure.class));
 
       testCsv.createStoredProcedureEntity(mock(CSVPrinter.class), record, storedProcedureFqn);
 
@@ -2459,10 +2538,10 @@ public class EntityCsvTest {
       Mockito.doAnswer(
               invocation -> {
                 captured[0] = invocation.getArgument(0);
-                return null;
+                return MutationRead.ordinary(null);
               })
           .when(repository)
-          .findMatchForImport(Mockito.any(StoredProcedure.class));
+          .findMutationMatchForImport(Mockito.any(StoredProcedure.class));
       Mockito.doNothing()
           .when(repository)
           .prepareInternal(Mockito.any(StoredProcedure.class), Mockito.eq(false));
@@ -3452,8 +3531,9 @@ public class EntityCsvTest {
           .thenReturn(rulesSettings);
       validatorUtil.when(() -> ValidatorUtil.validate(Mockito.any())).thenReturn(null);
 
-      Mockito.<EntityInterface<?>>when(repository.findMatchForImport(Mockito.any()))
-          .thenReturn(originalEntity);
+      Mockito.<MutationRead<EntityInterface<?>>>when(
+              repository.findMutationMatchForImport(Mockito.any()))
+          .thenReturn(MutationRead.ordinary(originalEntity));
 
       testCsv.queueEntity(csvRecord, updatedEntity);
     }
