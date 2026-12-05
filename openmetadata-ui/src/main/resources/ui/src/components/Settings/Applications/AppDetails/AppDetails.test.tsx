@@ -362,7 +362,7 @@ describe('AppDetails component', () => {
     mockGetApplicationByName.mockReturnValueOnce({
       ...mockApplicationData,
       name: 'McpApplication',
-      enabled: false,
+      deleted: true,
       scheduleType: 'NoSchedule',
       appConfiguration: undefined,
       allowConfiguration: false,

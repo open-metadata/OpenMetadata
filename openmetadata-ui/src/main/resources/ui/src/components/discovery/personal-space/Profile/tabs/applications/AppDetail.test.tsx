@@ -38,6 +38,7 @@ import AppSchedule from '../../../../../Settings/Applications/AppSchedule/AppSch
 import type { AppConfigFormProps } from './AppConfigForm';
 import AppDetail from './AppDetail';
 import type { ApplicationsHeader } from './Applications.types';
+import McpConfigForm from './McpConfigForm';
 
 jest.mock('react-i18next', () => {
   const t = (key: string) => key;
@@ -247,7 +248,7 @@ describe('AppDetail', () => {
     expect(tabNames()).toEqual(['label.configuration']);
   });
 
-  it('uses the MCP form for the MCP app', async () => {
+  it('uses the MCP form for the MCP app and locks it when soft-deleted', async () => {
     await renderDetail({
       name: 'McpApplication',
       fullyQualifiedName: 'McpApplication',
@@ -255,6 +256,22 @@ describe('AppDetail', () => {
     });
 
     expect(screen.getByTestId('mcp-config')).toBeInTheDocument();
+    expect(McpConfigForm).toHaveBeenLastCalledWith(
+      expect.objectContaining({ disabled: false }),
+      expect.anything()
+    );
+
+    await renderDetail({
+      name: 'McpApplication',
+      fullyQualifiedName: 'McpApplication',
+      scheduleType: ScheduleType.NoSchedule,
+      deleted: true,
+    });
+
+    expect(McpConfigForm).toHaveBeenLastCalledWith(
+      expect.objectContaining({ disabled: true }),
+      expect.anything()
+    );
   });
 
   it('lets an installed app plugin replace the tabs, as on the legacy page', async () => {

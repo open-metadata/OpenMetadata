@@ -19,12 +19,18 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.schema.settings.SettingsType.AUTHENTICATION_CONFIGURATION;
 import static org.openmetadata.schema.settings.SettingsType.AUTHORIZER_CONFIGURATION;
 import static org.openmetadata.schema.settings.SettingsType.EMAIL_CONFIGURATION;
+import static org.openmetadata.schema.settings.SettingsType.MCP_CONFIGURATION;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -36,6 +42,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.configuration.ConfigSourceConfiguration;
 import org.openmetadata.schema.configuration.ConfigSourceMode;
@@ -48,6 +56,7 @@ import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.exception.SettingsManagedByEnvironmentException;
 import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
+import org.openmetadata.service.mcp.McpConfigurationStore;
 
 class SettingsSourceServiceTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -64,6 +73,13 @@ class SettingsSourceServiceTest {
             publicKeyUrls: ${AUTHENTICATION_PUBLIC_KEYS:-[http://localhost:8585/api/v1/system/config/jwks]}
           """,
           "/authenticationConfiguration");
+  private static final DeploymentTemplate MCP_TEMPLATE =
+      DeploymentTemplate.parse(
+          """
+          mcpConfiguration:
+            baseUrl: ${MCP_BASE_URL:-http://localhost:8585}
+          """,
+          "/mcpConfiguration");
   private static final DeploymentTemplate AUTHORIZER_TEMPLATE =
       DeploymentTemplate.parse(
           """
@@ -81,16 +97,20 @@ class SettingsSourceServiceTest {
   private Runnable beforeNextWrite = () -> {};
   private boolean writesFail;
   private SettingsSourceService service;
+  private SystemDAO dao;
+  private SystemRepository repository;
+  private McpConfigurationStore mcpStore;
 
   @BeforeEach
   void setUp() {
-    SystemDAO dao = mock(SystemDAO.class);
+    dao = mock(SystemDAO.class);
     when(dao.getConfigJsonWithKey(anyString())).thenAnswer(i -> rows.get(i.<String>getArgument(0)));
-    SystemRepository repository = mock(SystemRepository.class);
+    repository = mock(SystemRepository.class);
+    mcpStore = mock(McpConfigurationStore.class);
     doAnswer(i -> compareAndSet(i.getArgument(0), i.getArgument(1)))
         .when(repository)
         .replaceSettingIfCurrent(any(Settings.class), anyString());
-    service = new SettingsSourceService(dao, repository, refreshed::add);
+    service = new SettingsSourceService(dao, repository, refreshed::add, mcpStore);
     installDeployment(DEPLOYMENT);
   }
 
@@ -355,6 +375,49 @@ class SettingsSourceServiceTest {
     ConfigSources.install(
         DeploymentConfig.of(
             List.of(setting), new ConfigSourceConfiguration().withSecurity(ConfigSourceMode.AUTO)));
+  }
+
+  @Test
+  void adoptedMcpConfigurationIsWrittenThroughTheAuditedStoreAsTheCaller() {
+    String storedJson = json("{'baseUrl':'https://stored.example'}").toString();
+    rows.put(MCP_CONFIGURATION.value(), storedJson);
+    DeploymentSetting setting =
+        new DeploymentSetting(
+            DualSourceSetting.MCP, json("{'baseUrl':'https://deploy.example'}"), MCP_TEMPLATE);
+    ConfigSources.install(
+        DeploymentConfig.of(
+            List.of(setting), new ConfigSourceConfiguration().withMcp(ConfigSourceMode.AUTO)));
+
+    service.adopt(MCP_CONFIGURATION, List.of("/baseUrl"), "alice");
+
+    verify(mcpStore)
+        .replaceIfCurrent(
+            argThat(config -> "https://deploy.example".equals(config.getBaseUrl())),
+            eq(storedJson),
+            eq("alice"));
+    verify(repository, never()).replaceSettingIfCurrent(any(Settings.class), anyString());
+    assertEquals(List.of(MCP_CONFIGURATION), refreshed);
+  }
+
+  @Test
+  void existingCallersOfTheThreeArgumentConstructorStillAdoptMcpThroughTheStore() {
+    rows.put(MCP_CONFIGURATION.value(), json("{'baseUrl':'https://stored.example'}").toString());
+    ConfigSources.install(
+        DeploymentConfig.of(
+            List.of(
+                new DeploymentSetting(
+                    DualSourceSetting.MCP,
+                    json("{'baseUrl':'https://deploy.example'}"),
+                    MCP_TEMPLATE)),
+            new ConfigSourceConfiguration().withMcp(ConfigSourceMode.AUTO)));
+    try (MockedStatic<McpConfigurationStore> factory = mockStatic(McpConfigurationStore.class)) {
+      factory.when(McpConfigurationStore::create).thenReturn(mcpStore);
+      new SettingsSourceService(dao, repository, refreshed::add)
+          .adopt(MCP_CONFIGURATION, List.of("/baseUrl"), "alice");
+    }
+
+    verify(mcpStore).replaceIfCurrent(any(MCPConfiguration.class), anyString(), eq("alice"));
+    verify(repository, never()).replaceSettingIfCurrent(any(Settings.class), anyString());
   }
 
   @Test

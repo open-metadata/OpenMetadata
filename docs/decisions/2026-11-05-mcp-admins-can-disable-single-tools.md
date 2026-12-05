@@ -1,10 +1,10 @@
 # MCP admins can disable single tools by name, for every caller including admins
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-05 (initial) · v2 2026-11-06 (tools/list follows the setting without a restart) · v3 2026-11-27 (tool allowlist, distribution extensions)
+- **Revisions:** v1 2026-11-05 (initial) · v2 2026-11-06 (tools/list follows the setting without a restart) · v3 2026-11-27 (tool allowlist, distribution extensions) · v4 2026-11-30 (rich tool statuses and dedicated tool-policy endpoint)
 - **Deciders:** Vishnu Jain
-- **Guard:** `McpReadOnlyModeTest`, `DeploymentConfigTest`, `useMcpConfiguration.test.tsx`
-- **Related:** #37161, ADR:2026-11-04-mcp-read-only-mode-hides-write-tools
+- **Guard:** `McpReadOnlyModeTest`, `DeploymentConfigTest`, `McpToolRegistryTest`, `McpToolManagementIT`, `useMcpConfiguration.test.tsx`
+- **Related:** #37161, #39217, ADR:2026-11-04-mcp-read-only-mode-hides-write-tools
 
 ## Context
 
@@ -48,3 +48,11 @@ give extra values meaning (presets), and that one hook decides both `tools/list`
 `mcpConfiguration.extensions` is an opaque object owned by the distribution. OpenMetadata never
 reads, validates or strips it, and the settings form carries it forward unchanged on every save.
 Collate keeps its Knowledge Graph MCP settings there.
+
+**v4 2026-11-30.** `McpToolRegistry` retains each registered tool's title, description, read-only
+availability (`readOnlyHint` excluding `describe_entity_type`), `destructiveHint`, and the server's
+`isOfferedByAllowlist` predicate. `GET /system/mcp/tools/status` exposes the offered tools alongside
+each tool's effective `enabled` state under the latest `mcpConfiguration`, and
+`PUT /system/mcp/tools/policy` updates `readOnly` and `disabledTools` atomically for the dedicated
+tool management UI panel while `GET /system/mcp/tools` continues returning all registered tool names
+(`List<String>`) for compatibility and `Offered Tools` options.

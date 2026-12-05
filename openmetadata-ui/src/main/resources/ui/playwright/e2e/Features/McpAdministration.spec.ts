@@ -21,7 +21,7 @@ const saveConfiguration = async (page: Page) => {
       response.url().endsWith('/api/v1/system/mcp/config') &&
       response.request().method() === 'PUT'
   );
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByTestId('submit-btn').click();
   expect((await saved).ok()).toBe(true);
 };
 
@@ -43,6 +43,8 @@ test(
           dynamicClientRegistrationEnabled: true,
           allowedRedirectHosts: [],
           allowLoopbackRedirects: true,
+          readOnly: false,
+          disabledTools: [],
         },
       });
       expect(setup.ok()).toBe(true);
@@ -161,6 +163,31 @@ test(
           name: 'Allow Dynamic Client Registration',
           exact: true,
         })
+      ).not.toBeChecked();
+
+      await expect(page.getByTestId('mcp-tools-management')).toBeVisible();
+      await page.getByTestId('mcp-tools-read-only').click();
+      await page.getByTestId('mcp-tools-save').click();
+      const confirmDialog = page.getByTestId('mcp-tools-confirm-modal');
+      await expect(confirmDialog).toBeVisible();
+      const policySaved = page.waitForResponse(
+        (result) =>
+          result.url().endsWith('/api/v1/system/mcp/tools/policy') &&
+          result.request().method() === 'PUT'
+      );
+      const statusesReloaded = page.waitForResponse(
+        (result) =>
+          result.url().endsWith('/api/v1/system/mcp/tools/status') &&
+          result.request().method() === 'GET'
+      );
+      await page.getByTestId('mcp-tools-confirm-save').click();
+      expect((await policySaved).ok()).toBe(true);
+      expect((await statusesReloaded).ok()).toBe(true);
+      await expect(
+        page.getByTestId('mcp-tool-toggle-search_metadata').getByRole('switch')
+      ).toBeChecked();
+      await expect(
+        page.getByTestId('mcp-tool-toggle-patch_entity').getByRole('switch')
       ).not.toBeChecked();
     } finally {
       // No endpoint removes the stored MCP setting, so a 404 start leaves the schema defaults stored.

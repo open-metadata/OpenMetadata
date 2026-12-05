@@ -99,9 +99,19 @@
     {
       "_comment": "MCP administrator controls and client revocation.",
       "sources": [
+        "openmetadata-mcp/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/apps/bundles/mcp/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/mcp/**",
+        "openmetadata-service/src/test/java/org/openmetadata/service/apps/bundles/mcp/**",
+        "openmetadata-service/src/test/java/org/openmetadata/service/mcp/**",
+        "openmetadata-service/src/test/java/org/openmetadata/service/resources/system/SystemResourceMcpConfigurationTest.java",
+        "openmetadata-spec/src/main/resources/json/schema/api/mcp/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/discovery/personal-space/Profile/tabs/applications/McpConfigForm*",
         "openmetadata-ui/src/main/resources/ui/src/components/platform/settings/mcp/**",
         "openmetadata-ui/src/main/resources/ui/src/components/Settings/Applications/McpApplicationConfiguration/**",
+        "openmetadata-ui/src/main/resources/ui/src/generated/api/mcp/**",
         "openmetadata-ui/src/main/resources/ui/src/rest/mcpConfigAPI.ts",
+        "openmetadata-ui/src/main/resources/ui/src/rest/mcpConfigAPI.test.ts",
         "openmetadata-ui/src/main/resources/ui/src/utils/ApplicationSchemas/McpApplication.json"
       ],
       "projects": ["chromium"],
