@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-04T03:23:46Z",
+  "generatedAt": "2026-12-05T03:22:09Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "45592637810",
-      "sourceSha": "41ce2357df7cffc82dddd8ecab27530374a8f075",
-      "recordedAt": "2026-11-25T10:47:47Z"
-    },
     {
       "runId": "45743567989",
       "sourceSha": "aedc7281342e5da694a79aad07164b77d2134f96",
@@ -53,6 +48,11 @@
       "runId": "47253068359",
       "sourceSha": "49979d8177c705651b09b0b218db804f748ee110",
       "recordedAt": "2026-12-04T03:23:46Z"
+    },
+    {
+      "runId": "47468443497",
+      "sourceSha": "602880642f9f02561052a7f7acb0dfa837678529",
+      "recordedAt": "2026-12-05T03:22:09Z"
     }
   ],
   "entries": {
@@ -68,7 +68,6 @@
     },
     "Basic :: Features/Markdown.spec.ts :: Markdown \u203a should render markdown": {
       "observations": [
-        "45592637810",
         "45743567989"
       ],
       "project": "Basic",
@@ -107,6 +106,16 @@
       "lastSeenSha": "aedc7281342e5da694a79aad07164b77d2134f96",
       "hardFailure": false
     },
+    "Basic :: Pages/UserCreationWithPersona.spec.ts :: Create user with persona \u203a Create user with persona and verify on profile": {
+      "observations": [
+        "47468443497"
+      ],
+      "project": "Basic",
+      "file": "Pages/UserCreationWithPersona.spec.ts",
+      "title": "Create user with persona \u203a Create user with persona and verify on profile",
+      "lastSeenSha": "602880642f9f02561052a7f7acb0dfa837678529",
+      "hardFailure": false
+    },
     "ImportExport :: Pages/ODCSImportExport.spec.ts :: ODCS Import/Export \u203a Import ODCS with SLA, modify SLA via UI, export and verify SLA changes": {
       "observations": [
         "46098833241"
@@ -127,34 +136,25 @@
       "lastSeenSha": "49979d8177c705651b09b0b218db804f748ee110",
       "hardFailure": true
     },
-    "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add multiple test case from table details page and validate pipeline": {
+    "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case": {
       "observations": [
-        "45592637810"
+        "47468443497"
       ],
       "project": "Ingestion",
       "file": "Features/DataQuality/AddTestCaseNewFlow.spec.ts",
-      "title": "Add TestCase New Flow \u203a Add multiple test case from table details page and validate pipeline",
-      "lastSeenSha": "41ce2357df7cffc82dddd8ecab27530374a8f075",
-      "hardFailure": false
-    },
-    "Ingestion :: Features/TestSuiteMultiPipeline.spec.ts :: TestSuite multi pipeline support": {
-      "observations": [
-        "45592637810"
-      ],
-      "project": "Ingestion",
-      "file": "Features/TestSuiteMultiPipeline.spec.ts",
-      "title": "TestSuite multi pipeline support",
-      "lastSeenSha": "41ce2357df7cffc82dddd8ecab27530374a8f075",
+      "title": "Add TestCase New Flow \u203a Add Column Test Case",
+      "lastSeenSha": "602880642f9f02561052a7f7acb0dfa837678529",
       "hardFailure": false
     },
     "Ingestion :: Flow/ServiceForm.spec.ts :: Service form functionality \u203a Superset \u203a Verify form selects are working properly": {
       "observations": [
-        "46216597406"
+        "46216597406",
+        "47468443497"
       ],
       "project": "Ingestion",
       "file": "Flow/ServiceForm.spec.ts",
       "title": "Service form functionality \u203a Superset \u203a Verify form selects are working properly",
-      "lastSeenSha": "2d6ca71c1c7d989ce38ccced1ee8b8e71ca0a360",
+      "lastSeenSha": "602880642f9f02561052a7f7acb0dfa837678529",
       "hardFailure": false
     },
     "Ingestion :: Pages/DataContracts.spec.ts :: Data Contracts \u203a Create Data Contract and validate for Table": {
@@ -199,7 +199,6 @@
     },
     "Reindex :: Pages/SearchIndexApplication.spec.ts :: Search Index Application \u203a Search Index Application": {
       "observations": [
-        "45592637810",
         "45743567989"
       ],
       "project": "Reindex",
@@ -228,19 +227,8 @@
       "lastSeenSha": "49979d8177c705651b09b0b218db804f748ee110",
       "hardFailure": false
     },
-    "chromium :: Features/ServiceAgentsRefresh.spec.ts :: Service Agents refresh \u203a should refetch the agents list and nothing else": {
-      "observations": [
-        "45592637810"
-      ],
-      "project": "chromium",
-      "file": "Features/ServiceAgentsRefresh.spec.ts",
-      "title": "Service Agents refresh \u203a should refetch the agents list and nothing else",
-      "lastSeenSha": "41ce2357df7cffc82dddd8ecab27530374a8f075",
-      "hardFailure": false
-    },
     "chromium :: Flow/AlertSeveralSources.spec.ts :: Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches": {
       "observations": [
-        "45592637810",
         "45743567989",
         "45929335653"
       ],
@@ -301,16 +289,6 @@
       "lastSeenSha": "456e505ba0e3f8df83f1a2fd326fb6958ccccc66",
       "hardFailure": false
     },
-    "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for searchIndex -> searchIndex": {
-      "observations": [
-        "45592637810"
-      ],
-      "project": "chromium",
-      "file": "Pages/Lineage/DataAssetLineage.spec.ts",
-      "title": "Column Level Lineage \u203a Column lineage for searchIndex -> searchIndex",
-      "lastSeenSha": "41ce2357df7cffc82dddd8ecab27530374a8f075",
-      "hardFailure": false
-    },
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Data asset lineage \u203a verify create lineage for entity - Stored Procedure": {
       "observations": [
         "46563430920"
@@ -363,14 +341,11 @@
     }
   },
   "stableIds": [
-    "Basic :: Features/Markdown.spec.ts :: Markdown \u203a should render markdown",
-    "Reindex :: Pages/SearchIndexApplication.spec.ts :: Search Index Application \u203a Search Index Application",
+    "Ingestion :: Flow/ServiceForm.spec.ts :: Service form functionality \u203a Superset \u203a Verify form selects are working properly",
     "chromium :: Flow/AlertSeveralSources.spec.ts :: Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches",
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for apiEndpoint -> searchIndex"
   ],
   "hardFailureStableIds": [
-    "Basic :: Features/Markdown.spec.ts :: Markdown \u203a should render markdown",
-    "Reindex :: Pages/SearchIndexApplication.spec.ts :: Search Index Application \u203a Search Index Application",
     "chromium :: Flow/AlertSeveralSources.spec.ts :: Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches"
   ]
 }
