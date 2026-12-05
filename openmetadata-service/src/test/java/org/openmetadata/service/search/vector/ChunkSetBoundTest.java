@@ -766,6 +766,12 @@ class ChunkSetBoundTest {
     }
 
     @Override
+    protected String buildFileAnchorProbe(
+        float[] vector, VectorSearchParameters parameters, String rbacFilterJson) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
     protected String buildKnnQueryClause(
         float[] vector,
         VectorSearchParameters parameters,
