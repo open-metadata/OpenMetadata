@@ -1,0 +1,36 @@
+{
+  "$id": "https://open-metadata.org/schema/api/mcp/mcpToolStatus.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MCPToolStatus",
+  "description": "Metadata, annotations, and effective availability for a registered MCP tool.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.mcp.MCPToolStatus",
+  "properties": {
+    "name": {
+      "description": "Unique MCP tool name",
+      "type": "string"
+    },
+    "title": {
+      "description": "Human-readable MCP tool title",
+      "type": "string"
+    },
+    "description": {
+      "description": "Description of what the MCP tool does",
+      "type": "string"
+    },
+    "readOnly": {
+      "description": "Whether the tool is available when MCP read-only mode is enabled",
+      "type": "boolean"
+    },
+    "destructive": {
+      "description": "Whether the tool can make destructive or overwriting changes",
+      "type": "boolean"
+    },
+    "enabled": {
+      "description": "Whether the tool is currently advertised and executable under the active MCP configuration",
+      "type": "boolean"
+    }
+  },
+  "required": ["name", "title", "description", "readOnly", "destructive", "enabled"],
+  "additionalProperties": false
+}

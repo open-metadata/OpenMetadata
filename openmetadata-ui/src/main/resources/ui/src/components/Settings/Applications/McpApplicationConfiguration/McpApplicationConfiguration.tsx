@@ -15,7 +15,7 @@ import { Button } from '@openmetadata/ui-core-components';
 import { IChangeEvent } from '@rjsf/core';
 import { RJSFSchema } from '@rjsf/utils';
 import { isEmpty } from 'lodash';
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MCPConfiguration } from '../../../../generated/configuration/mcpConfiguration';
 import { formatFormDataForSubmit } from '../../../../utils/JSONSchemaFormUtils';
@@ -23,33 +23,65 @@ import FormBuilderV1 from '../../../common/FormBuilderV1/FormBuilderV1';
 import Loader from '../../../common/Loader/Loader';
 import ResizablePanels from '../../../common/ResizablePanels/ResizablePanels';
 import ServiceDocPanel from '../../../common/ServiceDocPanel/ServiceDocPanel';
+import McpToolsManagement from '../../../platform/settings/mcp/McpToolsManagement/McpToolsManagement';
 import SettingsSourceBanner from '../../../platform/settings/SettingsSourceBanner/SettingsSourceBanner';
 import { useMcpConfiguration } from './useMcpConfiguration';
 
 export interface McpApplicationConfigurationProps {
   appName: string;
+  disabled?: boolean;
   jsonSchema: RJSFSchema;
 }
 
+const LOCKED_ARRAY_UI_OPTIONS = {
+  addable: false,
+  orderable: false,
+  removable: false,
+};
+
 const McpApplicationConfiguration = ({
   appName,
+  disabled = false,
   jsonSchema,
 }: McpApplicationConfigurationProps) => {
   const { t } = useTranslation();
   const [activeField, setActiveField] = useState<string>('');
   const {
+    fetchFailed,
+    fetchMcpConfig,
     formConfig,
     formSchema,
     formUiSchema,
     isEveryFieldManaged,
-    fetchFailed,
     isFetching,
     isSaving,
-    sources,
-    fetchMcpConfig,
+    isToolPolicyManaged,
     refetchSources,
     saveMcpConfig,
+    sources,
   } = useMcpConfiguration(jsonSchema);
+
+  const uiSchema = useMemo(
+    () =>
+      disabled
+        ? {
+            ...formUiSchema,
+            allowedOrigins: {
+              ...formUiSchema.allowedOrigins,
+              'ui:options': LOCKED_ARRAY_UI_OPTIONS,
+            },
+            allowedRedirectHosts: {
+              ...formUiSchema.allowedRedirectHosts,
+              'ui:options': LOCKED_ARRAY_UI_OPTIONS,
+            },
+            offeredTools: {
+              ...formUiSchema.offeredTools,
+              'ui:options': LOCKED_ARRAY_UI_OPTIONS,
+            },
+          }
+        : formUiSchema,
+    [disabled, formUiSchema]
+  );
 
   const handleFieldFocus = useCallback((fieldName: string) => {
     if (isEmpty(fieldName)) {
@@ -63,6 +95,8 @@ const McpApplicationConfiguration = ({
   if (isFetching) {
     return <Loader />;
   }
+
+  const isFormLocked = disabled || isEveryFieldManaged || fetchFailed;
 
   const formPanel = (
     <>
@@ -80,19 +114,27 @@ const McpApplicationConfiguration = ({
       <FormBuilderV1
         hideCancelButton
         cancelText={t('label.back')}
-        disabled={isEveryFieldManaged || fetchFailed}
+        disabled={isFormLocked}
         formData={formConfig}
-        hideFooter={isEveryFieldManaged || fetchFailed}
+        hideFooter={isFormLocked}
         isLoading={isSaving}
         okText={t('label.save')}
-        readonly={isEveryFieldManaged || fetchFailed}
+        readonly={isFormLocked}
         schema={formSchema}
-        uiSchema={formUiSchema}
+        uiSchema={uiSchema}
         onFocus={handleFieldFocus}
         onSubmit={({ formData }: IChangeEvent<MCPConfiguration>) =>
           saveMcpConfig(formatFormDataForSubmit(formData ?? {}))
         }
       />
+      <div className="tw:mt-6">
+        <McpToolsManagement
+          disabled={disabled}
+          isManaged={isToolPolicyManaged}
+          offeredTools={formConfig.offeredTools}
+          onFieldFocus={handleFieldFocus}
+        />
+      </div>
     </>
   );
 

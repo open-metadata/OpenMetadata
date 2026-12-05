@@ -414,19 +414,23 @@ public class AuditLogResource {
    */
   private void authorizeAuditLogAccess(
       SecurityContext securityContext, String serviceName, String entityType, String entityFqn) {
-    if (!nullOrEmpty(entityFqn) && !nullOrEmpty(entityType)) {
+    boolean registeredEntity =
+        !nullOrEmpty(entityType) && Entity.getEntityClassFromType(entityType) != null;
+    if (!nullOrEmpty(entityFqn) && registeredEntity) {
       // Entity-level authorization: user needs VIEW_BASIC on the specific entity
       ResourceContext<?> entityContext = new ResourceContext<>(entityType, null, entityFqn);
       OperationContext viewOp = new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
       authorizer.authorize(securityContext, viewOp, entityContext);
-    } else if (!nullOrEmpty(serviceName) && !nullOrEmpty(entityType)) {
+    } else if (!nullOrEmpty(serviceName)
+        && registeredEntity
+        && Entity.getServiceType(entityType) != null) {
       // Service-level authorization: user needs VIEW_BASIC on the service
       String serviceType = Entity.getServiceType(entityType);
       ResourceContext<?> serviceContext = new ResourceContext<>(serviceType, null, serviceName);
       OperationContext viewOp = new OperationContext(serviceType, MetadataOperation.VIEW_BASIC);
       authorizer.authorize(securityContext, viewOp, serviceContext);
     } else {
-      // Global audit log access: requires AUDIT_LOGS permission (admin-only)
+      // Global audit log access (including system-setting entries): requires AUDIT_LOGS (admin)
       OperationContext operationContext =
           new OperationContext(Entity.AUDIT_LOG, MetadataOperation.AUDIT_LOGS);
       authorizer.authorize(securityContext, operationContext, AuditLogResourceContext.INSTANCE);

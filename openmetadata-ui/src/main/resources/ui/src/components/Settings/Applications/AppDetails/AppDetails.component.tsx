@@ -453,6 +453,7 @@ const AppDetails = () => {
           children: showMcpConfigTab ? (
             <McpApplicationConfiguration
               appName={appData?.name ?? ''}
+              disabled={isAppUnavailable}
               jsonSchema={jsonSchema as RJSFSchema}
             />
           ) : (

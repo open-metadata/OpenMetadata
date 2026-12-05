@@ -1,0 +1,25 @@
+{
+  "$id": "https://open-metadata.org/schema/api/mcp/mcpToolPolicy.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MCPToolPolicy",
+  "description": "Administrative request and response payload for updating MCP tool availability controls.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.mcp.MCPToolPolicy",
+  "properties": {
+    "readOnly": {
+      "description": "When true, withhold all MCP tools that create or modify metadata for every caller including admins.",
+      "type": "boolean"
+    },
+    "disabledTools": {
+      "description": "Names of individual MCP tools disabled for every caller including admins. When omitted, the stored list is kept.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    }
+  },
+  "required": ["readOnly"],
+  "additionalProperties": false
+}

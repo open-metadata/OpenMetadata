@@ -97,14 +97,15 @@ import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.configuration.LimitsConfiguration;
 import org.openmetadata.schema.services.connections.metadata.AuthProvider;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.VersionUtils;
 import org.openmetadata.search.IndexMappingLoader;
 import org.openmetadata.service.alerting.channel.Channels;
-import org.openmetadata.service.apps.ApplicationContext;
 import org.openmetadata.service.apps.ApplicationHandler;
 import org.openmetadata.service.apps.McpServerProvider;
+import org.openmetadata.service.apps.bundles.mcp.McpAppConstants;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.DistributedJobParticipant;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.ServerIdentityResolver;
 import org.openmetadata.service.apps.scheduler.AppScheduler;
@@ -592,7 +593,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
       return;
     }
     try {
-      if (ApplicationContext.getInstance().getAppIfExists("McpApplication") != null) {
+      if (isMcpApplicationInstalled()) {
         Class<?> mcpServerClass = Class.forName("org.openmetadata.mcp.McpServer");
         McpServerProvider mcpServer =
             (McpServerProvider) mcpServerClass.getDeclaredConstructor().newInstance();
@@ -605,6 +606,17 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     } catch (Exception ex) {
       LOG.error("Error initializing MCP server", ex);
     }
+  }
+
+  /**
+   * MCP servlets and filters can only be mounted before Jetty starts, so a soft-deleted (disabled)
+   * application still counts as installed. Request-time availability is enforced by {@code
+   * McpAvailabilityFilter} (ADR:2026-11-12-mcp-turns-off-at-request-time).
+   */
+  boolean isMcpApplicationInstalled() {
+    return Entity.findEntityByNameOrNull(
+            Entity.APPLICATION, McpAppConstants.MCP_APP_NAME, Include.ALL)
+        != null;
   }
 
   protected @NotNull JobHandlerRegistry getJobHandlerRegistry() {

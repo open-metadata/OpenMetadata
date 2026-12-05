@@ -136,6 +136,7 @@ import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.logging.SwitchableAccessLayoutFactory;
 import org.openmetadata.service.logging.SwitchableEventLayoutFactory;
+import org.openmetadata.service.mcp.McpConfigurationStore;
 import org.openmetadata.service.migration.MigrationValidationClient;
 import org.openmetadata.service.migration.api.MigrationWorkflow;
 import org.openmetadata.service.migration.utils.v212.DomainLineageRebuild;
@@ -3052,7 +3053,8 @@ public class OpenMetadataOperations implements Callable<Integer> {
    */
   static List<String> adoptDeploymentSetting(
       SystemDAO dao, SystemRepository repository, String configType, List<String> paths) {
-    return new SettingsSourceService(dao, repository, settingsType -> {})
+    return new SettingsSourceService(
+            dao, repository, settingsType -> {}, McpConfigurationStore.create())
         .adopt(SettingsType.fromValue(configType), paths);
   }
 
