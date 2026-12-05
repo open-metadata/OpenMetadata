@@ -156,8 +156,7 @@ const ContractSchemaTable: React.FC<{
             className="contract-status-container tw:self-start"
             gap={3}>
             <Typography
-              className="contract-status-label"
-              color="secondary"
+              className="contract-status-label tw:text-secondary"
               size="text-sm"
               weight="medium">{`${t('label.entity-status', {
               entity: t('label.schema'),

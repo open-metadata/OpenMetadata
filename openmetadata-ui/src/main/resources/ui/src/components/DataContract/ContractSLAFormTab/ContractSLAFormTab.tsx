@@ -504,8 +504,7 @@ export const ContractSLAFormTab: React.FC<{
     <Card className="sla-form-card-container">
       <Card.Content>
         <Typography
-          className="sla-form-card-title tw:block"
-          color="secondary"
+          className="sla-form-card-title tw:block tw:text-secondary"
           size="text-sm"
           weight="semibold">
           {title}
