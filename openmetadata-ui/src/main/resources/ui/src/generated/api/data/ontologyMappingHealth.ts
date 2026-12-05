@@ -39,9 +39,9 @@ export interface Entry {
      */
     asset?: EntityReference;
     /**
-     * A column of `asset`: the bound column on `relationColumnWithoutJoin` and
-     * `joinNotConfirmed`, the key column on `keyTypeMismatch`, and the child column on
-     * `joinTypeMismatch`.
+     * A column of `asset`: the bound column on `relationColumnWithoutJoin`, `joinNotConfirmed`
+     * and `columnTypeMismatch`, the key column on `keyTypeMismatch` and `sensitiveKeyColumn`,
+     * and the child column on `joinTypeMismatch`.
      */
     columnPath?: string[];
     /**
@@ -54,7 +54,7 @@ export interface Entry {
      */
     databases?: EntityReference[];
     /**
-     * Data type of `columnPath` on the type findings.
+     * Data type of `columnPath` on the type findings and on `columnTypeMismatch`.
      */
     dataType?: DataType;
     /**
@@ -62,10 +62,14 @@ export interface Entry {
      */
     keyLength?: number;
     /**
-     * The property of the bound column on the relation column and join findings, when the
-     * caller may view it.
+     * The property of the bound column on the relation column, join and `columnTypeMismatch`
+     * findings, when the caller may view it.
      */
     property?: EntityReference;
+    /**
+     * The IRI of the XSD datatype that is the range of `property`, on `columnTypeMismatch`.
+     */
+    propertyDatatype?: string;
     /**
      * The identity table on the key findings, and the join target on the join findings when the
      * caller may view it.
@@ -98,8 +102,8 @@ export interface Entry {
  *
  * The class the finding is about. Absent on `multipleDatabases`.
  *
- * The property of the bound column on the relation column and join findings, when the
- * caller may view it.
+ * The property of the bound column on the relation column, join and `columnTypeMismatch`
+ * findings, when the caller may view it.
  *
  * The identity table on the key findings, and the join target on the join findings when the
  * caller may view it.
@@ -150,7 +154,7 @@ export interface EntityReference {
 }
 
 /**
- * Data type of `columnPath` on the type findings.
+ * Data type of `columnPath` on the type findings and on `columnTypeMismatch`.
  *
  * This enum defines the type of data stored in a column.
  *
@@ -256,9 +260,14 @@ export enum DataType {
  * `outsideMappingSource`: the bound table sits outside the ontology's mapping source.
  * `multipleDatabases`: the ontology names no mapping source and its bound tables sit in
  * more than one database. It is reported on each page that finds a database no earlier page
- * found, once two are known.
+ * found, once two are known. `sensitiveKeyColumn`: a subject key column of a table that has
+ * a role is tagged `PII.Sensitive`, or sits under a column that is, or its table is, so its
+ * sample data and profile are masked. `columnTypeMismatch`: a column bound to a DATA
+ * property whose range is one XSD datatype holds a kind of data that datatype does not fit,
+ * for example a text column for an integer property. Both are advice and refuse nothing.
  */
 export enum EntryType {
+    ColumnTypeMismatch = "columnTypeMismatch",
     JoinNotConfirmed = "joinNotConfirmed",
     JoinTypeMismatch = "joinTypeMismatch",
     KeyLengthMismatch = "keyLengthMismatch",
@@ -267,5 +276,6 @@ export enum EntryType {
     NoIdentityTable = "noIdentityTable",
     OutsideMappingSource = "outsideMappingSource",
     RelationColumnWithoutJoin = "relationColumnWithoutJoin",
+    SensitiveKeyColumn = "sensitiveKeyColumn",
     UnassignedBinding = "unassignedBinding",
 }
