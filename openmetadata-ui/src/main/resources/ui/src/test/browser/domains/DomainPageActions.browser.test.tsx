@@ -258,15 +258,19 @@ describe('Domain breadcrumbs and deletes', suiteTimeout(150_000), () => {
 
     await userEvent.click(page.getByTestId('manage-button'));
     await userEvent.click(page.getByTestId('delete-button-title'));
-    const confirmText = page.getByTestId('confirmation-text-input');
-    if (confirmText.query()) {
-      await userEvent.fill(confirmText, 'DELETE');
-    }
-    await userEvent.click(page.getByTestId('confirm-button'));
+    const modal = page.getByTestId('delete-modal');
+    await expect.element(modal).toBeVisible();
+    await userEvent.click(modal.getByTestId('confirm-button'));
 
+    // DomainResource always deletes hard and recursive whatever the query
+    // says, so the page only has to target the right domain; the subdomain
+    // cascade is DomainDeleteIT#aDeletedDomainTakesItsSubdomainsWithIt.
     await expect
-      .poll(() => writes.filter((w) => w.method === 'DELETE'))
-      .toHaveLength(1);
+      .poll(() =>
+        writes.filter((w) => w.method === 'DELETE').map((w) => w.path)
+      )
+      .toEqual([`/api/v1/domains/${DOMAIN.id}`]);
+    await expect.element(modal).not.toBeInTheDocument();
   });
 });
 

@@ -29,6 +29,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -159,7 +160,7 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
   protected void hardDeleteEntity(String id) {
     SdkClients.adminClient()
         .glossaries()
-        .delete(id, java.util.Map.of("hardDelete", "true", "recursive", "true"));
+        .delete(id, Map.of("hardDelete", "true", "recursive", "true"));
   }
 
   @Override
@@ -1612,7 +1613,6 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
   private record StatusCase(
       String termName, String displayName, String description, String csvCasing) {}
 
-  /** Invalid glossaryStatus values must still surface as a clear validation failure. */
   /**
    * A glossary CSV import reports each invalid row (a term that is its own parent, a parent that
    * does not exist, a missing name) as failed and still imports the valid rows, nested ones
@@ -1635,11 +1635,11 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
     String csv =
         header
             + "\n"
-            + csvRow(header, java.util.Map.of("parent", g + ".self", "name", "self"))
-            + csvRow(header, java.util.Map.of("name", "validParent"))
-            + csvRow(header, java.util.Map.of("parent", g + ".validParent", "name", "validChild"))
-            + csvRow(header, java.util.Map.of("parent", g + ".noSuchParent", "name", "orphan"))
-            + csvRow(header, java.util.Map.of("description", "<p>no name</p>"));
+            + csvRow(header, Map.of("parent", g + ".self", "name", "self"))
+            + csvRow(header, Map.of("name", "validParent"))
+            + csvRow(header, Map.of("parent", g + ".validParent", "name", "validChild"))
+            + csvRow(header, Map.of("parent", g + ".noSuchParent", "name", "orphan"))
+            + csvRow(header, Map.of("description", "<p>no name</p>"));
 
     CsvImportResult result =
         JsonUtils.readValue(client.glossaries().importCsv(g, csv, false), CsvImportResult.class);
@@ -1713,7 +1713,7 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
   }
 
   /** One CSV row for `header`, with `values` by column name (a trailing `*` is ignored). */
-  private static String csvRow(String header, java.util.Map<String, String> values) {
+  private static String csvRow(String header, Map<String, String> values) {
     String[] columns = header.split(",");
     String[] row = new String[columns.length];
     for (int i = 0; i < columns.length; i++) {
@@ -1723,6 +1723,7 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
     return String.join(",", row) + "\n";
   }
 
+  /** Invalid glossaryStatus values must still surface as a clear validation failure. */
   @Test
   void test_importCsv_glossaryStatusInvalidValueFails(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
