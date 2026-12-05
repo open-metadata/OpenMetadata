@@ -2621,9 +2621,6 @@
       "7ed5a053643914c15dd31e5f4de4d8f12505c0bb724546572e24722346c76d6a": 1,
       "95957a4bc6cb87c8f7e0bffa718703d58ea30a705f0a828c975d4db657395ecf": 1
     },
-    "ingestion/src/metadata/profiler/metrics/static/sum.py": {
-      "a22c56a209a6904f57baecf816c45e3a131b71dd06faf0646806a4bfc3dd0d96": 1
-    },
     "ingestion/src/metadata/profiler/metrics/static/unique_count.py": {
       "cd4687b9d3e91f84d8f5bacefe739755f24bd00e06fa8aefd229b128efcef420": 1
     },
