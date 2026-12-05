@@ -31,6 +31,13 @@ jest.mock('../../../../hooks/useApplicationStore', () => ({
   })),
 }));
 
+jest.mock('../../../../utils/i18next/LocalUtil', () => ({
+  translateWithNestedKeys: jest.fn(
+    (key: string, params?: Record<string, string>) =>
+      params ? `${key}(${params.entity})` : key
+  ),
+}));
+
 type HarnessProps = Parameters<typeof usePageHeader>[0];
 
 const Harness = (props: HarnessProps): ReactElement => {
@@ -45,6 +52,35 @@ const baseConfig: HarnessProps = {
 };
 
 describe('usePageHeader', () => {
+  it('passes the description and button keys, with their parameters, to translateWithNestedKeys', () => {
+    const { translateWithNestedKeys } = jest.requireMock(
+      '../../../../utils/i18next/LocalUtil'
+    );
+
+    render(
+      <Harness
+        createPermission
+        addButtonLabelKey="label.add-entity"
+        addButtonLabelParams={{ entity: 'label.property' }}
+        descriptionMessageKey="message.define-custom-property-for-entity"
+        descriptionMessageParams={{ entity: 'label.table-plural' }}
+        titleKey="label.table-plural"
+        onAddClick={jest.fn()}
+      />
+    );
+
+    expect(translateWithNestedKeys).toHaveBeenCalledWith(
+      'message.define-custom-property-for-entity',
+      { entity: 'label.table-plural' }
+    );
+    expect(translateWithNestedKeys).toHaveBeenCalledWith('label.add-entity', {
+      entity: 'label.property',
+    });
+    expect(
+      screen.getByText('label.add-entity(label.property)')
+    ).toBeInTheDocument();
+  });
+
   it('renders the default variant with title and description', () => {
     render(<Harness {...baseConfig} />);
 
