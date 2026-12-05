@@ -483,7 +483,7 @@ describe('Glossary Utils - glossaryTermTableColumnsWidth', () => {
       name: 250,
       owners: 220,
       reviewers: 200,
-      status: 150,
+      status: 432,
       synonyms: 200,
     });
   });

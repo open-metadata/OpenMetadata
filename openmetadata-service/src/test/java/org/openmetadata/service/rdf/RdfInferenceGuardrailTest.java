@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -46,7 +47,7 @@ class RdfInferenceGuardrailTest {
   @ParameterizedTest
   @ValueSource(strings = {"rdfs", "owl", "RDFS"})
   void inferenceLevelsWithoutARemoteReasonerAreUnavailable(final String inferenceLevel) {
-    final RdfStorageInterface storage = mock(RdfStorageInterface.class);
+    final RdfStorageInterface storage = storage();
     final RdfRepository repository = repository(storage, materializedInference());
 
     final ServiceUnavailableException exception =
@@ -62,7 +63,7 @@ class RdfInferenceGuardrailTest {
 
   @Test
   void customInferenceIsUnavailableWithoutMaterializedRules() {
-    final RdfStorageInterface storage = mock(RdfStorageInterface.class);
+    final RdfStorageInterface storage = storage();
     final RdfRepository repository = repository(storage, new RdfConfiguration().withEnabled(true));
 
     assertThrows(
@@ -73,7 +74,7 @@ class RdfInferenceGuardrailTest {
 
   @Test
   void customInferenceReadsTheMaterializedRuleGraphs() {
-    final RdfStorageInterface storage = mock(RdfStorageInterface.class);
+    final RdfStorageInterface storage = storage();
     when(storage.executeSparqlQuery(ASK_QUERY, "json")).thenReturn(DIRECT_RESULT);
 
     final InferenceQueryResult result =
@@ -87,7 +88,7 @@ class RdfInferenceGuardrailTest {
 
   @Test
   void configuredDefaultInferenceNoLongerChangesPlainQueries() {
-    final RdfStorageInterface storage = mock(RdfStorageInterface.class);
+    final RdfStorageInterface storage = storage();
     when(storage.executeSparqlQuery(ASK_QUERY, "json")).thenReturn(DIRECT_RESULT);
     final RdfConfiguration config =
         new RdfConfiguration()
@@ -103,7 +104,7 @@ class RdfInferenceGuardrailTest {
   @ParameterizedTest
   @ValueSource(strings = {"none", "custom"})
   void passesTheStorageJsonLdRejectionThroughTheInferenceWrapper(final String inferenceLevel) {
-    final RdfStorageInterface storage = mock(RdfStorageInterface.class);
+    final RdfStorageInterface storage = storage();
     when(storage.executeSparqlQuery(TRIPLE_TERM_CONSTRUCT, JSON_LD))
         .thenThrow(new UnsupportedRdfSerializationException(RdfSerializationFormat.JSON_LD));
     final RdfRepository repository = repository(storage, materializedInference());
@@ -117,7 +118,7 @@ class RdfInferenceGuardrailTest {
 
   @Test
   void stillReportsOtherInferenceFailuresAsServerErrors() {
-    final RdfStorageInterface storage = mock(RdfStorageInterface.class);
+    final RdfStorageInterface storage = storage();
     when(storage.executeSparqlQuery(ASK_QUERY, "json"))
         .thenThrow(new RuntimeException("Fuseki unavailable"));
     final RdfRepository repository = repository(storage, new RdfConfiguration().withEnabled(true));
@@ -129,6 +130,14 @@ class RdfInferenceGuardrailTest {
 
   private static RdfConfiguration materializedInference() {
     return new RdfConfiguration().withEnabled(true).withMaterializedInferenceEnabled(true);
+  }
+
+  /**
+   * Keeps the interface's default scoped overload, which forwards system reads to the unscoped
+   * method these tests stub.
+   */
+  private static RdfStorageInterface storage() {
+    return mock(RdfStorageInterface.class, CALLS_REAL_METHODS);
   }
 
   private static RdfRepository repository(

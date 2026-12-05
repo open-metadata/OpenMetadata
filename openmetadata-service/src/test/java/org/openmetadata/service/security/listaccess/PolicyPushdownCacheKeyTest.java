@@ -1,4 +1,4 @@
-package org.openmetadata.service.search.opensearch;
+package org.openmetadata.service.security.listaccess;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -20,11 +20,11 @@ import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
- * The compiled RBAC query is cached for five minutes with no invalidation hook, so the key has to
+ * The compiled RBAC predicate is cached with no invalidation hook, so the key has to
  * cover every input {@code RBACConditionEvaluator} reads. {@code hasDomain()} compiles the subject's
  * domain ids into literal term clauses, which is why domains sit in the key alongside roles.
  */
-class OpenSearchRbacCacheKeyTest {
+class PolicyPushdownCacheKeyTest {
 
   private static final UUID USER_ID = UUID.randomUUID();
   private static final UUID ROLE_ID = UUID.randomUUID();
@@ -93,9 +93,9 @@ class OpenSearchRbacCacheKeyTest {
         MockedStatic<SubjectCache> subjectCache = mockStatic(SubjectCache.class)) {
       resolver.when(ServiceAttributeResolver::generation).thenReturn(GENERATION);
       subjectCache.when(SubjectCache::policyGeneration).thenReturn(1L);
-      beforeKey = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      beforeKey = PolicyPushdownCache.subjectKey(subjectContext);
       subjectCache.when(SubjectCache::policyGeneration).thenReturn(2L);
-      afterKey = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      afterKey = PolicyPushdownCache.subjectKey(subjectContext);
     }
 
     assertNotEquals(beforeKey, afterKey);
@@ -117,9 +117,9 @@ class OpenSearchRbacCacheKeyTest {
     try (MockedStatic<ServiceAttributeResolver> resolver =
         mockStatic(ServiceAttributeResolver.class)) {
       resolver.when(ServiceAttributeResolver::generation).thenReturn(1L);
-      beforeKey = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      beforeKey = PolicyPushdownCache.subjectKey(subjectContext);
       resolver.when(ServiceAttributeResolver::generation).thenReturn(2L);
-      afterKey = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      afterKey = PolicyPushdownCache.subjectKey(subjectContext);
     }
 
     assertNotEquals(beforeKey, afterKey);
@@ -154,9 +154,9 @@ class OpenSearchRbacCacheKeyTest {
       resolver.when(ServiceAttributeResolver::generation).thenReturn(GENERATION);
       subjectCache.when(SubjectCache::policyGeneration).thenReturn(POLICY_GENERATION);
       subjectCache.when(SubjectCache::membershipGeneration).thenReturn(1L);
-      beforeKey = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      beforeKey = PolicyPushdownCache.subjectKey(subjectContext);
       subjectCache.when(SubjectCache::membershipGeneration).thenReturn(2L);
-      afterKey = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      afterKey = PolicyPushdownCache.subjectKey(subjectContext);
     }
 
     assertNotEquals(beforeKey, afterKey);
@@ -174,11 +174,11 @@ class OpenSearchRbacCacheKeyTest {
     try (MockedStatic<ServiceAttributeResolver> resolver =
         mockStatic(ServiceAttributeResolver.class)) {
       resolver.when(ServiceAttributeResolver::generation).thenReturn(GENERATION);
-      before = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      before = PolicyPushdownCache.subjectKey(subjectContext);
       SubjectCache.invalidateUser("alice");
-      afterUserLogin = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      afterUserLogin = PolicyPushdownCache.subjectKey(subjectContext);
       SubjectCache.invalidateTeamMembership();
-      afterMembershipChange = OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      afterMembershipChange = PolicyPushdownCache.subjectKey(subjectContext);
     }
 
     assertEquals(before, afterUserLogin, "Login invalidation must not thrash global search cache");
@@ -198,7 +198,7 @@ class OpenSearchRbacCacheKeyTest {
       resolver.when(ServiceAttributeResolver::generation).thenReturn(GENERATION);
       subjectCache.when(SubjectCache::policyGeneration).thenReturn(POLICY_GENERATION);
       subjectCache.when(SubjectCache::membershipGeneration).thenReturn(MEMBERSHIP_GENERATION);
-      return OpenSearchSearchManager.rbacCacheKey(subjectContext);
+      return PolicyPushdownCache.subjectKey(subjectContext);
     }
   }
 
