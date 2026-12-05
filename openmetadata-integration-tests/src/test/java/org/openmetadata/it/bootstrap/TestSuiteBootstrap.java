@@ -637,7 +637,7 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
   }
 
   /** The isolated metadata database, for scale resource sampling. */
-  public static GenericContainer<?> getDatabaseContainer() {
+  public static JdbcDatabaseContainer<?> getDatabaseContainer() {
     return DATABASE_CONTAINER;
   }
 

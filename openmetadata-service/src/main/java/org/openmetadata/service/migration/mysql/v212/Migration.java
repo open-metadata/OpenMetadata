@@ -21,6 +21,7 @@ import org.openmetadata.service.migration.utils.MigrationFile;
 import org.openmetadata.service.migration.utils.v212.DataProductLineageRebuild;
 import org.openmetadata.service.migration.utils.v212.DataProductLineageSelfLoopRepair;
 import org.openmetadata.service.migration.utils.v212.LogicalTestSuitePipelineMigration;
+import org.openmetadata.service.migration.utils.v212.RelationshipTypeRepair;
 
 public class Migration extends MigrationProcessImpl {
 
@@ -30,6 +31,13 @@ public class Migration extends MigrationProcessImpl {
 
   @Override
   public void runDataMigration() {
+    // 2.1.0 stored relationship types without the checks a 2.1 write runs, so some could not be
+    // saved, blocked a seed type, or were named by term links with no type behind them.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        RelationshipTypeRepair.STEP_NAME,
+        () -> RelationshipTypeRepair.repair(handle, MYSQL));
     runOnce(
         migrationDAO,
         getVersion(),
