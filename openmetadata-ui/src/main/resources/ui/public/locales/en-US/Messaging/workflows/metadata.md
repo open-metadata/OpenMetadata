@@ -28,6 +28,14 @@ Set the Ingest Sample Data toggle to control whether to ingest sample data as pa
 $$
 
 $$section
+### Sample Data Count $(id="sampleDataCount")
+
+Number of messages to sample from each topic when sample data is ingested. Defaults to 10, up to 1000.
+
+Only messages that can be read count towards it: tombstones, consumer errors and payloads that cannot be decoded are skipped. Sampling a topic stops early when it has no more messages to read, so a sparse or empty topic returns fewer messages. Kafka and Redpanda also stop polling a topic after 10 seconds; this limit applies to each topic, not to the whole workflow. Pub/Sub topics are not sampled.
+$$
+
+$$section
 ### Enable Debug Logs $(id="enableDebugLog")
 
 Set the `Enable Debug Log` toggle to set the logging level of the process to debug. You can check these logs in the Ingestion tab of the service and dig deeper into any errors you might find.

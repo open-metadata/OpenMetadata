@@ -20,10 +20,10 @@ from cachetools import LRUCache
 from confluent_kafka import KafkaException
 from pydantic import ValidationError
 
+from metadata.generated.schema.entity.data.topic import Topic
 from metadata.generated.schema.metadataIngestion.messagingServiceMetadataPipeline import (
     MessagingServiceMetadataPipeline,
 )
-from metadata.generated.schema.entity.data.topic import Topic
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.schema import SchemaType
 from metadata.generated.schema.type.schema import Topic as MessageSchema
@@ -211,6 +211,22 @@ def test_kafka_deadline_bounds_a_topic_that_keeps_producing():
     assert len(messages) == 2
 
 
+def test_kafka_subscribe_failure_is_reported_and_stores_an_empty_sample():
+    consumer = _consumer()
+    consumer.subscribe.side_effect = KafkaException("no such topic")
+    source = _BrokerSource(_config(), consumer)
+
+    with patch(f"{BROKER_MODULE}.fqn.build", return_value="svc.topic"):
+        error, stored = list(
+            source.yield_topic_sample_data(BrokerTopicDetails(topic_name="topic", topic_metadata=None))
+        )
+
+    assert "no such topic" in error.left.error
+    assert stored.right.sample_data.messages == []
+    consumer.poll.assert_not_called()
+    consumer.unsubscribe.assert_called_once()
+
+
 # ---------------------------------------------------------------- Kinesis
 
 
@@ -261,6 +277,20 @@ def test_kinesis_reads_further_shards_until_the_count_is_reached():
     messages = source._get_sample_data("stream", ["s1", "s2"]).messages
 
     assert messages == [f"a{i}" for i in range(4)] + [f"b{i}" for i in range(6)]
+
+
+def test_kinesis_does_not_open_further_shards_once_the_count_is_reached():
+    source = _kinesis(_config(sampleDataCount=3), {"s1": [[_record(str(i)) for i in range(5)]], "s2": [[_record("b")]]})
+
+    assert source._get_sample_data("stream", ["s1", "s2"]).messages == ["0", "1", "2"]
+    source.kinesis.get_shard_iterator.assert_called_once()
+
+
+def test_kinesis_read_failure_returns_the_records_already_read():
+    source = _kinesis(_config(), {"s1": [[_record("a")]], "s2": []})
+    source.kinesis.get_shard_iterator.side_effect = [{"ShardIterator": "s1:0"}, Exception("throttled")]
+
+    assert source._get_sample_data("stream", ["s1", "s2"]).messages == ["a"]
 
 
 def test_kinesis_follows_empty_pages_at_the_start_of_a_shard():
