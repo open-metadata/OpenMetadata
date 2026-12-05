@@ -600,6 +600,10 @@ export interface PipelineServiceClientConfiguration {
      */
     validityPeriod?: string;
     /**
+     * Architecture layers in order, from the layer data enters to the last one.
+     */
+    architectureLayers?: ArchitectureLayer[];
+    /**
      * DownStream Depth for Lineage.
      */
     downstreamDepth?: number;
@@ -862,6 +866,34 @@ export interface AllowedFieldField {
      * Field name that can be used in searchFields
      */
     name: string;
+}
+
+/**
+ * An architecture layer, such as bronze, silver or gold. An asset belongs to the first
+ * layer, in layer order, that matches it: one of the layer's patterns matches its fully
+ * qualified name, or one of its tags is among the layer's tags. A layer sets patterns, tags
+ * or both. See
+ * ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag.
+ */
+export interface ArchitectureLayer {
+    /**
+     * Colour of the layer on the lineage canvas, as #rrggbb.
+     */
+    color?: string;
+    /**
+     * Glob patterns matched against an asset's whole fully qualified name, ignoring case. `*`
+     * matches any run of characters, dots included; `?` matches one character.
+     */
+    fqnPatterns?: string[];
+    /**
+     * Name of the layer, unique among the layers.
+     */
+    name: string;
+    /**
+     * Fully qualified names of tags, such as `dbtTags.layer_raw`. An asset with any of them
+     * belongs to the layer.
+     */
+    tags?: string[];
 }
 
 /**
@@ -2298,6 +2330,7 @@ export interface HistoryCleanUpConfiguration {
  * Lineage Layers
  */
 export enum LineageLayer {
+    ArchitectureLayer = "ArchitectureLayer",
     ColumnLevelLineage = "ColumnLevelLineage",
     DataObservability = "DataObservability",
     EntityLineage = "EntityLineage",
