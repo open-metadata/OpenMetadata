@@ -60,7 +60,6 @@ import static org.openmetadata.service.search.SearchConstants.SEARCH_SOURCE;
 import static org.openmetadata.service.search.SearchConstants.SERVICE_ID;
 import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
 import static org.openmetadata.service.search.SearchConstants.TEST_SUITES;
-import static org.openmetadata.service.search.SearchUtils.isConnectedVia;
 import static org.openmetadata.service.util.EntityUtil.compareEntityReferenceById;
 import static org.openmetadata.service.util.EntityUtil.isNullOrEmptyChangeDescription;
 
@@ -176,6 +175,8 @@ import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
 import org.openmetadata.service.search.indexes.QueryCostRecordIndex;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
+import org.openmetadata.service.search.lineage.LineageSearch;
+import org.openmetadata.service.search.lineage.ResolvedLineageRoot;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -202,7 +203,7 @@ import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 
 @Slf4j
-public class SearchRepository {
+public class SearchRepository implements LineageSearch {
 
   private static final int MAPPED_FIELD_CACHE_MAX_SIZE = 256;
   private static final Duration MAPPED_FIELD_CACHE_TTL = Duration.ofMinutes(1);
@@ -5312,14 +5313,9 @@ public class SearchRepository {
     return getSearchGateway().searchBySourceUrl(sourceUrl, AccessScope.forUser(subjectContext));
   }
 
+  @Override
   public SearchLineageResult searchLineage(SearchLineageRequest lineageRequest) throws IOException {
-    return searchLineage(lineageRequest, null);
-  }
-
-  public SearchLineageResult searchLineage(
-      SearchLineageRequest lineageRequest, SubjectContext subjectContext) throws IOException {
-    SearchLineageResult result = searchClient.searchLineage(lineageRequest);
-    return LineageDomainFilter.prune(result, subjectContext, lineageRequest.getFqn());
+    return searchClient.searchLineage(lineageRequest);
   }
 
   public SearchLineageResult searchPlatformLineage(
@@ -5334,19 +5330,14 @@ public class SearchRepository {
     return LineageDomainFilter.prune(result, subjectContext, null);
   }
 
+  @Override
   public SearchLineageResult searchLineageWithDirection(SearchLineageRequest lineageRequest)
       throws IOException {
-    return searchLineageWithDirection(lineageRequest, null);
+    return searchClient.searchLineageWithDirection(lineageRequest);
   }
 
-  public SearchLineageResult searchLineageWithDirection(
-      SearchLineageRequest lineageRequest, SubjectContext subjectContext) throws IOException {
-    SearchLineageResult result = searchClient.searchLineageWithDirection(lineageRequest);
-    return LineageDomainFilter.prune(result, subjectContext, lineageRequest.getFqn());
-  }
-
-  public Optional<EntityReference> getLineageRoot(String fqn) throws IOException {
-    return searchClient.getLineageRoot(fqn);
+  public ResolvedLineageRoot resolveLineageRoot(SearchLineageRequest request) throws IOException {
+    return searchClient.resolveLineageRoot(request);
   }
 
   public LineagePaginationInfo getLineagePaginationInfo(
@@ -5382,15 +5373,10 @@ public class SearchRepository {
         endTime);
   }
 
+  @Override
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
       throws IOException {
-    return searchLineageByEntityCount(request, null);
-  }
-
-  public SearchLineageResult searchLineageByEntityCount(
-      EntityCountLineageRequest request, SubjectContext subjectContext) throws IOException {
-    SearchLineageResult result = searchClient.searchLineageByEntityCount(request);
-    return LineageDomainFilter.prune(result, subjectContext, request.getFqn());
+    return searchClient.searchLineageByEntityCount(request);
   }
 
   public Response searchEntityRelationship(
@@ -5438,27 +5424,6 @@ public class SearchRepository {
       throws IOException {
     return searchLineageForExport(
         fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType, null);
-  }
-
-  public SearchLineageResult searchLineageForExport(
-      String fqn,
-      int upstreamDepth,
-      int downstreamDepth,
-      String queryFilter,
-      boolean deleted,
-      String entityType,
-      SubjectContext subjectContext)
-      throws IOException {
-    SearchLineageResult result =
-        searchClient.searchLineage(
-            new SearchLineageRequest()
-                .withFqn(fqn)
-                .withUpstreamDepth(upstreamDepth)
-                .withDownstreamDepth(downstreamDepth)
-                .withQueryFilter(queryFilter)
-                .withIncludeDeleted(deleted)
-                .withIsConnectedVia(isConnectedVia(entityType)));
-    return LineageDomainFilter.prune(result, subjectContext, fqn);
   }
 
   public Response searchByField(

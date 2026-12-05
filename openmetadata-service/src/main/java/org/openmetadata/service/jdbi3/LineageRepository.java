@@ -101,6 +101,7 @@ import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
+import org.openmetadata.service.search.lineage.LineageSearch;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -973,20 +974,40 @@ public class LineageRepository {
       String entityType,
       SubjectContext subjectContext)
       throws IOException {
+    return exportCsv(
+        Entity.getSearchRepository(),
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        deleted,
+        entityType,
+        subjectContext);
+  }
+
+  public final String exportCsv(
+      LineageSearch search,
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      String entityType,
+      SubjectContext subjectContext)
+      throws IOException {
     CsvDocumentation documentation = getCsvDocumentation("lineage", false);
     List<CsvHeader> headers = documentation.getHeaders();
     SearchLineageResult result =
         SearchLineagePermissionFilter.filterFor(
             subjectContext,
-            Entity.getSearchRepository()
-                .searchLineageForExport(
-                    fqn,
-                    upstreamDepth,
-                    downstreamDepth,
-                    queryFilter,
-                    deleted,
-                    entityType,
-                    subjectContext),
+            search.searchLineageForExport(
+                fqn,
+                upstreamDepth,
+                downstreamDepth,
+                queryFilter,
+                deleted,
+                entityType,
+                subjectContext),
             fqn);
     CsvFile csvFile = new CsvFile().withHeaders(headers);
 
@@ -1054,6 +1075,7 @@ public class LineageRepository {
               .searchLineage(
                   new SearchLineageRequest()
                       .withFqn(fqn)
+                      .withEntityType(entityType)
                       .withUpstreamDepth(upstreamDepth)
                       .withDownstreamDepth(downstreamDepth)
                       .withQueryFilter(queryFilter)
@@ -2161,6 +2183,7 @@ public class LineageRepository {
       EntityCountLineageRequest request =
           new EntityCountLineageRequest()
               .withFqn(fqn)
+              .withEntityType(entityType)
               .withDirection(direction)
               .withFrom(from)
               .withSize(size)

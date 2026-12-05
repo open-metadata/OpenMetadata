@@ -16,7 +16,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -56,15 +55,10 @@ public class LineageUtil {
   private static final ThreadLocal<List<DeferredLineageEsWrite>> DEFERRED_LINEAGE_ES =
       new ThreadLocal<>();
 
-  private static final String ROOT_ID_FIELD = "id";
   private static final String UPSTREAM_LINEAGE_DOC_UNIQUE_ID = "upstreamLineage.docUniqueId";
   // A sync writes again only after a later commit changed the row; more than this means one keeps
   // landing, and its own sync writes the newer row.
   private static final int MAX_EDGE_SYNC_WRITES = 3;
-
-  /** Source fields a lineage root lookup reads: the root's identity and the FQN keying the hits. */
-  public static final List<String> ROOT_SOURCE_FIELDS =
-      List.of(ROOT_ID_FIELD, Entity.FIELD_ENTITY_TYPE, Entity.FIELD_FULLY_QUALIFIED_NAME);
 
   /**
    * A captured lineage-ES write plus the entity whose search document carries the edge. The {@code
@@ -603,26 +597,6 @@ public class LineageUtil {
               JsonUtils.pojoToJson(stored));
       addLineageToSearch(from, to, stored);
     }
-  }
-
-  /**
-   * The entity behind the single document a lineage root lookup returns, or empty when nothing is
-   * indexed under the FQN. The hits are keyed by FQN, which is why {@link #ROOT_SOURCE_FIELDS}
-   * carries it.
-   */
-  @SuppressWarnings("unchecked")
-  public static Optional<EntityReference> lineageRoot(Map<String, Object> hitsByFqn) {
-    return hitsByFqn.values().stream()
-        .findFirst()
-        .map(doc -> rootReference((Map<String, Object>) doc));
-  }
-
-  private static EntityReference rootReference(Map<String, Object> doc) {
-    Object id = doc.get(ROOT_ID_FIELD);
-    return new EntityReference()
-        .withId(id == null ? null : UUID.fromString(id.toString()))
-        .withType(Objects.toString(doc.get(Entity.FIELD_ENTITY_TYPE), null))
-        .withFullyQualifiedName(Objects.toString(doc.get(Entity.FIELD_FULLY_QUALIFIED_NAME), null));
   }
 
   public static NodeInformation getNodeInformation(

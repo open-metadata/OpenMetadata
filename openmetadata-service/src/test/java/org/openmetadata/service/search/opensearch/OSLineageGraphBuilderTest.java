@@ -10,9 +10,9 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -61,6 +62,43 @@ class OSLineageGraphBuilderTest {
   @Mock private SearchResponse<JsonData> searchResponse;
   @Mock private HitsMetadata<JsonData> hitsMetadata;
   @Mock private SearchRepository searchRepository;
+
+  private Map<String, Object> rootDocument;
+  private MockedStatic<OsUtils> rootUtils;
+
+  private void stubRootDocument(MockedStatic<OsUtils> utils, Map<String, Object> document) {
+    rootDocument = new HashMap<>(document);
+    rootDocument.putIfAbsent("id", UUID.randomUUID().toString());
+    rootUtils = utils;
+  }
+
+  private OSLineageGraphBuilder lineageBuilder() throws IOException {
+    if (rootDocument != null) {
+      JsonData rootData = JsonData.of(rootDocument);
+      SearchResponse<JsonData> rootResponse =
+          new SearchResponse.Builder<JsonData>()
+              .took(1)
+              .timedOut(false)
+              .shards(shards -> shards.total(1).successful(1).failed(0))
+              .hits(
+                  hits ->
+                      hits.hits(
+                          Hit.of(
+                              hit ->
+                                  hit.index("root")
+                                      .id(rootDocument.get("id").toString())
+                                      .source(rootData))))
+              .build();
+      when(esClient.search(
+              argThat(
+                  (SearchRequest request) ->
+                      request != null && Integer.valueOf(2).equals(request.size())),
+              eq(JsonData.class)))
+          .thenReturn(rootResponse);
+      rootUtils.when(() -> OsUtils.jsonDataToMap(rootData)).thenReturn(rootDocument);
+    }
+    return new OSLineageGraphBuilder(esClient);
+  }
 
   private static final String ROOT_FQN = "service.database.schema.root_table";
   private static final String UPSTREAM_FQN = "service.database.schema.upstream_table";
@@ -131,7 +169,7 @@ class OSLineageGraphBuilderTest {
   }
 
   private SearchLineageResult fetchRootPage() throws IOException {
-    return new OSLineageGraphBuilder(esClient)
+    return lineageBuilder()
         .searchLineageByEntityCount(
             new EntityCountLineageRequest()
                 .withFqn(ROOT_FQN)
@@ -150,7 +188,8 @@ class OSLineageGraphBuilderTest {
       stubOsClientSearch();
       when(hitsMetadata.hits()).thenReturn(List.of());
 
-      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      stubRootDocument(osUtilsMock, entityDoc(ROOT_FQN, List.of()));
+      OSLineageGraphBuilder builder = lineageBuilder();
 
       LineagePaginationInfo result =
           builder.getLineagePaginationInfo(ROOT_FQN, 2, 2, NODE_LEVEL_QUERY_FILTER, false, "table");
@@ -203,7 +242,8 @@ class OSLineageGraphBuilderTest {
                       anyString()))
           .thenReturn(matchingResult);
 
-      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      stubRootDocument(osUtilsMock, entityDoc(ROOT_FQN, List.of()));
+      OSLineageGraphBuilder builder = lineageBuilder();
       LineagePaginationInfo result =
           builder.getLineagePaginationInfo(ROOT_FQN, 1, 0, NODE_LEVEL_QUERY_FILTER, false, "table");
 
@@ -241,6 +281,7 @@ class OSLineageGraphBuilderTest {
                       any(),
                       anyList()))
           .thenReturn(rootDoc);
+      stubRootDocument(osUtilsMock, rootDoc);
 
       Hit<JsonData> mockHit = (Hit<JsonData>) Mockito.mock(Hit.class);
       JsonData mockJsonData = Mockito.mock(JsonData.class);
@@ -278,7 +319,7 @@ class OSLineageGraphBuilderTest {
           .when(() -> LineageUtil.replaceWithEntityLevelTagsBatch(anyList()))
           .then(invocation -> null);
 
-      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      OSLineageGraphBuilder builder = lineageBuilder();
 
       EntityCountLineageRequest request =
           new EntityCountLineageRequest()
@@ -326,6 +367,7 @@ class OSLineageGraphBuilderTest {
                       any(),
                       anyList()))
           .thenReturn(rootDoc);
+      stubRootDocument(osUtilsMock, rootDoc);
 
       Hit<JsonData> mockHit = (Hit<JsonData>) Mockito.mock(Hit.class);
       JsonData mockJsonData = Mockito.mock(JsonData.class);
@@ -363,7 +405,7 @@ class OSLineageGraphBuilderTest {
           .when(() -> LineageUtil.replaceWithEntityLevelTagsBatch(anyList()))
           .then(invocation -> null);
 
-      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      OSLineageGraphBuilder builder = lineageBuilder();
 
       EntityCountLineageRequest request =
           new EntityCountLineageRequest()
@@ -407,6 +449,7 @@ class OSLineageGraphBuilderTest {
                       any(),
                       anyList()))
           .thenReturn(rootDoc);
+      stubRootDocument(osUtilsMock, rootDoc);
 
       JsonData rootJson = Mockito.mock(JsonData.class);
       JsonData upstreamJson = Mockito.mock(JsonData.class);
@@ -445,7 +488,7 @@ class OSLineageGraphBuilderTest {
                 return Map.of();
               });
 
-      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      OSLineageGraphBuilder builder = lineageBuilder();
       SearchLineageResult result =
           builder.executeInMemory(
               LineageQueryContext.builder()
@@ -467,7 +510,10 @@ class OSLineageGraphBuilderTest {
       assertFalse(result.getNodes().containsKey(DOWNSTREAM_FQN));
       assertTrue(result.getUpstreamEdges().containsKey(UPSTREAM_FQN + "->" + ROOT_FQN));
       assertTrue(result.getDownstreamEdges().isEmpty());
-      verify(esClient, times(2)).search(any(SearchRequest.class), eq(JsonData.class));
+      verify(esClient)
+          .search(
+              argThat((SearchRequest r) -> Integer.valueOf(2).equals(r.size())),
+              eq(JsonData.class));
     }
   }
 
@@ -483,14 +529,14 @@ class OSLineageGraphBuilderTest {
 
   /**
    * A slim walk document as returned by the depth-walk search — only {@code
-   * LINEAGE_WALK_FIELDS} (fqn + upstreamLineage edge refs), no {@code id} or {@code
-   * entityType}. getEntitiesAtSpecificDepthWithPagination overwrites the root's entry in
+   * LINEAGE_WALK_FIELDS} (fqn, entityType and upstreamLineage edge refs), no {@code id}. getEntitiesAtSpecificDepthWithPagination overwrites the root's entry in
    * allEntitiesUpToDepth with one of these for UPSTREAM, so the root-edge fix must read the
    * full document from result.getNodes() instead.
    */
   private Map<String, Object> walkDoc(String fqn, List<EsLineageData> upstreamLineage) {
     Map<String, Object> walkDoc = new HashMap<>();
     walkDoc.put("fullyQualifiedName", fqn);
+    walkDoc.put("entityType", "table");
     walkDoc.put("upstreamLineage", upstreamLineage);
 
     return walkDoc;
@@ -522,7 +568,8 @@ class OSLineageGraphBuilderTest {
       stubOsClientSearch();
       when(hitsMetadata.hits()).thenReturn(List.of());
 
-      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      stubRootDocument(osUtilsMock, entityDoc(ROOT_FQN, List.of()));
+      OSLineageGraphBuilder builder = lineageBuilder();
 
       LineagePaginationInfo result =
           builder.getLineagePaginationInfo(ROOT_FQN, 1, 1, NODE_LEVEL_QUERY_FILTER, false, "table");
@@ -556,8 +603,9 @@ class OSLineageGraphBuilderTest {
                       any(),
                       anyList()))
           .thenReturn(rootDoc);
+      stubRootDocument(osUtilsMock, rootDoc);
 
-      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      OSLineageGraphBuilder builder = lineageBuilder();
 
       EntityCountLineageRequest request =
           new EntityCountLineageRequest()
@@ -604,6 +652,7 @@ class OSLineageGraphBuilderTest {
                       any(),
                       anyList()))
           .thenReturn(rootDoc);
+      stubRootDocument(osUtilsMock, rootDoc);
 
       Hit<JsonData> mockHit = (Hit<JsonData>) Mockito.mock(Hit.class);
       JsonData mockJsonData = Mockito.mock(JsonData.class);
@@ -637,7 +686,7 @@ class OSLineageGraphBuilderTest {
           .when(() -> LineageUtil.replaceWithEntityLevelTagsBatch(anyList()))
           .then(invocation -> null);
 
-      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      OSLineageGraphBuilder builder = lineageBuilder();
 
       EntityCountLineageRequest request =
           new EntityCountLineageRequest()
@@ -663,7 +712,7 @@ class OSLineageGraphBuilderTest {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
 
-      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      OSLineageGraphBuilder builder = lineageBuilder();
 
       LineagePaginationInfo result =
           builder.getLineagePaginationInfo(ROOT_FQN, 0, 0, NODE_LEVEL_QUERY_FILTER, false, "table");
@@ -686,7 +735,8 @@ class OSLineageGraphBuilderTest {
       stubOsClientSearch();
       when(hitsMetadata.hits()).thenReturn(List.of());
 
-      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      stubRootDocument(osUtilsMock, entityDoc(ROOT_FQN, List.of()));
+      OSLineageGraphBuilder builder = lineageBuilder();
 
       LineagePaginationInfo result =
           builder.getLineagePaginationInfo(ROOT_FQN, 2, 2, null, false, "table");
@@ -738,7 +788,8 @@ class OSLineageGraphBuilderTest {
                       anyString()))
           .thenReturn(matchingResult);
 
-      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      stubRootDocument(osUtilsMock, entityDoc(ROOT_FQN, List.of()));
+      OSLineageGraphBuilder builder = lineageBuilder();
       LineagePaginationInfo result =
           builder.getLineagePaginationInfo(ROOT_FQN, 0, 1, NODE_LEVEL_QUERY_FILTER, false, "table");
 
@@ -774,6 +825,7 @@ class OSLineageGraphBuilderTest {
                       any(),
                       anyList()))
           .thenReturn(rootDoc);
+      stubRootDocument(osUtilsMock, rootDoc);
 
       Hit<JsonData> mockHit = (Hit<JsonData>) Mockito.mock(Hit.class);
       JsonData mockJsonData = Mockito.mock(JsonData.class);
@@ -805,7 +857,7 @@ class OSLineageGraphBuilderTest {
           .when(() -> LineageUtil.replaceWithEntityLevelTagsBatch(anyList()))
           .then(invocation -> null);
 
-      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      OSLineageGraphBuilder builder = lineageBuilder();
 
       EntityCountLineageRequest request =
           new EntityCountLineageRequest()
@@ -862,6 +914,7 @@ class OSLineageGraphBuilderTest {
                       any(),
                       anyList()))
           .thenReturn(rootDoc);
+      stubRootDocument(osUtilsMock, rootDoc);
 
       JsonData jsonA = Mockito.mock(JsonData.class);
       JsonData jsonB = Mockito.mock(JsonData.class);
@@ -899,7 +952,7 @@ class OSLineageGraphBuilderTest {
           .when(() -> LineageUtil.replaceWithEntityLevelTagsBatch(anyList()))
           .then(invocation -> null);
 
-      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      OSLineageGraphBuilder builder = lineageBuilder();
 
       EntityCountLineageRequest request =
           new EntityCountLineageRequest()
@@ -950,6 +1003,7 @@ class OSLineageGraphBuilderTest {
                       any(),
                       anyList()))
           .thenReturn(entityDoc(ROOT_FQN, List.of()));
+      stubRootDocument(osUtilsMock, entityDoc(ROOT_FQN, List.of()));
 
       Map<JsonData, Map<String, Object>> docs = new HashMap<>();
       List<Hit<JsonData>> walkHits =
@@ -968,7 +1022,7 @@ class OSLineageGraphBuilderTest {
           .then(invocation -> null);
 
       SearchLineageResult result =
-          new OSLineageGraphBuilder(esClient)
+          lineageBuilder()
               .searchLineageByEntityCount(
                   new EntityCountLineageRequest()
                       .withFqn(ROOT_FQN)
@@ -1018,6 +1072,7 @@ class OSLineageGraphBuilderTest {
                       any(),
                       anyList()))
           .thenReturn(entityDoc(ROOT_FQN, List.of()));
+      stubRootDocument(osUtilsMock, entityDoc(ROOT_FQN, List.of()));
 
       Map<JsonData, Map<String, Object>> docs = new HashMap<>();
       List<Hit<JsonData>> walkHits =
@@ -1036,7 +1091,7 @@ class OSLineageGraphBuilderTest {
           .then(invocation -> null);
 
       SearchLineageResult result =
-          new OSLineageGraphBuilder(esClient)
+          lineageBuilder()
               .searchLineageByEntityCount(
                   new EntityCountLineageRequest()
                       .withFqn(ROOT_FQN)
@@ -1085,9 +1140,12 @@ class OSLineageGraphBuilderTest {
                       anyList()))
           .thenReturn(
               entityDoc(ROOT_FQN, List.of(lineageEdge(up1, ROOT_FQN), lineageEdge(up2, ROOT_FQN))));
+      stubRootDocument(
+          osUtilsMock,
+          entityDoc(ROOT_FQN, List.of(lineageEdge(up1, ROOT_FQN), lineageEdge(up2, ROOT_FQN))));
 
       Map<JsonData, Map<String, Object>> docs = new HashMap<>();
-      // The depth-0 walk returns a slim LINEAGE_WALK_FIELDS document (no id/entityType) —
+      // The depth-0 walk returns a slim LINEAGE_WALK_FIELDS document (no id) —
       // the production shape. The root-edge fix reads the full document from result.getNodes()
       // (loaded by addRootEntityWithPagingCounts), not this walk document.
       Map<String, Object> rootWalkDoc =
@@ -1105,7 +1163,7 @@ class OSLineageGraphBuilderTest {
           .then(invocation -> null);
 
       SearchLineageResult result =
-          new OSLineageGraphBuilder(esClient)
+          lineageBuilder()
               .searchLineageByEntityCount(
                   new EntityCountLineageRequest()
                       .withFqn(ROOT_FQN)
@@ -1161,6 +1219,7 @@ class OSLineageGraphBuilderTest {
                       any(),
                       anyList()))
           .thenReturn(entityDoc(ROOT_FQN, List.of()));
+      stubRootDocument(osUtilsMock, entityDoc(ROOT_FQN, List.of()));
       Map<JsonData, Map<String, Object>> docs = new HashMap<>();
       List<Hit<JsonData>> walkHits =
           List.of(
@@ -1182,7 +1241,7 @@ class OSLineageGraphBuilderTest {
           .then(invocation -> null);
 
       SearchLineageResult result =
-          new OSLineageGraphBuilder(esClient)
+          lineageBuilder()
               .searchLineageByEntityCount(
                   new EntityCountLineageRequest()
                       .withFqn(ROOT_FQN)
@@ -1273,6 +1332,7 @@ class OSLineageGraphBuilderTest {
                       any(),
                       anyList()))
           .thenReturn(rootDoc, docA, docB);
+      stubRootDocument(osUtilsMock, rootDoc);
 
       JsonData jsonA = Mockito.mock(JsonData.class);
       JsonData jsonB = Mockito.mock(JsonData.class);
@@ -1302,7 +1362,7 @@ class OSLineageGraphBuilderTest {
           .when(() -> LineageUtil.replaceWithEntityLevelTagsBatch(anyList()))
           .then(invocation -> null);
 
-      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      OSLineageGraphBuilder builder = lineageBuilder();
 
       EntityCountLineageRequest request =
           new EntityCountLineageRequest()

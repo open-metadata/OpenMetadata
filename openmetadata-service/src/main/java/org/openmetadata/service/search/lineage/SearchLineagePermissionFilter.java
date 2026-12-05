@@ -148,10 +148,19 @@ public class SearchLineagePermissionFilter {
       SubjectContext subjectContext,
       SearchLineageResult page,
       EntityCountLineageRequest request) {
+    return filterPage(securityContext, subjectContext, page, request, Entity.getSearchRepository());
+  }
+
+  public SearchLineageResult filterPage(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      SearchLineageResult page,
+      EntityCountLineageRequest request,
+      LineageSearch search) {
     if (!needsFiltering(subjectContext) || isEmpty(page)) {
       return page;
     }
-    SearchLineageResult wholeGraph = wholeGraphOf(request, subjectContext);
+    SearchLineageResult wholeGraph = wholeGraphOf(request, subjectContext, search);
     Set<String> keep =
         isEmpty(wholeGraph)
             ? new HashSet<>()
@@ -168,6 +177,7 @@ public class SearchLineagePermissionFilter {
     boolean upstream = page.getDirection() == LineageDirection.UPSTREAM;
     return new SearchLineageRequest()
         .withFqn(page.getFqn())
+        .withEntityType(page.getEntityType())
         .withDirection(page.getDirection())
         .withUpstreamDepth(upstream ? depth : 0)
         .withDownstreamDepth(upstream ? 0 : depth)
@@ -179,9 +189,9 @@ public class SearchLineagePermissionFilter {
   }
 
   private static SearchLineageResult wholeGraphOf(
-      EntityCountLineageRequest page, SubjectContext subjectContext) {
+      EntityCountLineageRequest page, SubjectContext subjectContext, LineageSearch search) {
     try {
-      return Entity.getSearchRepository().searchLineage(wholeGraphRequest(page), subjectContext);
+      return search.searchLineage(wholeGraphRequest(page), subjectContext);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }

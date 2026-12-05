@@ -1,6 +1,7 @@
 package org.openmetadata.service.search.lineage;
 
 import java.util.Set;
+import java.util.UUID;
 import lombok.EqualsAndHashCode;
 import lombok.Value;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
@@ -52,6 +53,8 @@ public class LineageCacheKey {
   int paginationDownstreamDepth;
   Long startTime;
   Long endTime;
+  String entityType;
+  UUID rootId;
   int layerFrom;
   int layerSize;
   Boolean includeDeleted;
@@ -65,6 +68,10 @@ public class LineageCacheKey {
    * @return Cache key representing the request
    */
   public static LineageCacheKey fromRequest(SearchLineageRequest request) {
+    return fromRequest(request, null);
+  }
+
+  public static LineageCacheKey fromRequest(SearchLineageRequest request, UUID rootId) {
     if (request == null) {
       throw new IllegalArgumentException("SearchLineageRequest cannot be null");
     }
@@ -86,6 +93,8 @@ public class LineageCacheKey {
         0,
         request.getStartTime(),
         request.getEndTime(),
+        request.getEntityType() == null ? "" : request.getEntityType(),
+        rootId,
         request.getLayerFrom() != null ? request.getLayerFrom() : 0,
         request.getLayerSize() != null ? request.getLayerSize() : 0,
         request.getIncludeDeleted(),
@@ -104,7 +113,7 @@ public class LineageCacheKey {
         "LineageCacheKey{fqn='%s', up=%d, down=%d, queryFilter='%s', columnFilter='%s',"
             + " preservePaths=%b, direction='%s', isConnectedVia=%b, from=%d, size=%d,"
             + " nodeDepth=%d, includePaginationInfo=%b, paginationUpstreamDepth=%d,"
-            + " paginationDownstreamDepth=%d, startTime=%s, endTime=%s, layerFrom=%d,"
+            + " paginationDownstreamDepth=%d, startTime=%s, endTime=%s, entityType=%s, layerFrom=%d,"
             + " layerSize=%d, includeDeleted=%s, includeSourceFields=%s}",
         fqn,
         upstreamDepth,
@@ -122,6 +131,7 @@ public class LineageCacheKey {
         paginationDownstreamDepth,
         startTime,
         endTime,
+        entityType,
         layerFrom,
         layerSize,
         includeDeleted,

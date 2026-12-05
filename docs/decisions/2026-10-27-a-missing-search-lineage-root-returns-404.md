@@ -1,7 +1,7 @@
 # A missing search lineage root returns 404
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-27 (initial)
+- **Revisions:** v1 2026-10-27 (initial), amended 2026-12-03
 - **Deciders:** Pere Brull
 - **Guard:** `EsUtilsTest`, `OsUtilsTest`, `ESLineageGraphBuilderTest`,
   `OSLineageGraphBuilderTest`, `LineageBidirectionalIT`, `LineageBrokenReferenceIT`
@@ -25,3 +25,8 @@ document remains an operational search failure; it never claims the existing roo
 silently returns an incomplete graph. A root 404 means absent from the search index; it does not
 prove the asset is absent from the database. Clients that need that distinction must use the
 database-backed entity-by-name API. No schema, request parameter or successful response changes.
+
+## Amendment
+
+The missing-root HTTP 404 rule remains in effect. The [root identity decision](2026-11-18-search-lineage-roots-use-type-and-uuid.md)
+changes how an ambiguous untyped name is reported: the caller receives HTTP 400 and can provide a type.

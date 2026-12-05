@@ -1,7 +1,10 @@
 package org.openmetadata.service.search.lineage;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
 import static org.openmetadata.service.search.SearchClient.FQN_FIELD;
+import static org.openmetadata.service.search.SearchUtils.DOWNSTREAM_NODE_KEY;
+import static org.openmetadata.service.search.SearchUtils.PIPELINE_AS_EDGE_KEY;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -13,6 +16,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
 import lombok.extern.slf4j.Slf4j;
@@ -23,8 +27,10 @@ import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.ColumnMetadataCache.EntityDocumentFetcher;
 import org.openmetadata.service.search.LineagePathPreserver;
@@ -45,7 +51,52 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   protected final LineageStrategySelector strategySelector;
   protected final LineageGraphCache cache;
 
+  protected final Map<String, Object> rootDocument;
+  private final EntityReference root;
+
+  public EntityReference entity() {
+    return root;
+  }
+
+  protected final void verifyRoot(String fqn, String entityType) {
+    if (!root.getFullyQualifiedName().equals(fqn)
+        || (!nullOrEmpty(entityType) && !root.getType().equals(entityType))) {
+      throw new IllegalArgumentException("Lineage request does not match the resolved root");
+    }
+  }
+
+  protected final SearchLineageRequest forResolvedRoot(SearchLineageRequest request) {
+    verifyRoot(request.getFqn(), request.getEntityType());
+    return nullOrEmpty(request.getEntityType())
+        ? JsonUtils.deepCopy(request, SearchLineageRequest.class).withEntityType(root.getType())
+        : request;
+  }
+
+  protected final EntityCountLineageRequest forResolvedRoot(EntityCountLineageRequest request) {
+    verifyRoot(request.getFqn(), request.getEntityType());
+    return nullOrEmpty(request.getEntityType())
+        ? JsonUtils.deepCopy(request, EntityCountLineageRequest.class)
+            .withEntityType(root.getType())
+        : request;
+  }
+
+  protected final Map<String, Set<String>> rootAwareDirections(
+      final Map<String, Set<String>> directions) {
+    return withRootId(directions, root.getFullyQualifiedName(), root.getId().toString());
+  }
+
+  protected AbstractLineageGraphBuilder(
+      final AbstractLineageGraphBuilder parent, final Map<String, Object> rootDocument) {
+    this.rootDocument = rootDocument;
+    this.root = rootReference(rootDocument);
+    this.config = parent.config;
+    this.cache = parent.cache;
+    this.strategySelector = new LineageStrategySelector(this);
+  }
+
   protected AbstractLineageGraphBuilder() {
+    this.rootDocument = null;
+    this.root = null;
     this.config = LineageGraphConfiguration.fromSettings();
     this.strategySelector = new LineageStrategySelector(this);
     this.cache = new GuavaLineageGraphCache(config);
@@ -58,6 +109,101 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     } catch (final MissingLineageEntityException e) {
       throw EntityNotFoundException.byName(fqn, e);
     }
+  }
+
+  protected static EntityReference rootReference(Map<String, Object> document) {
+    return new EntityReference()
+        .withId(UUID.fromString(document.get("id").toString()))
+        .withType(document.get("entityType").toString())
+        .withFullyQualifiedName(document.get(FQN_FIELD).toString());
+  }
+
+  protected final Map<String, Object> selectRootEntity(
+      List<Map<String, Object>> candidates, SearchLineageRequest request) {
+    List<Map<String, Object>> roots =
+        candidates.stream()
+            .filter(doc -> request.getFqn().equals(doc.get(FQN_FIELD)))
+            .filter(doc -> matchesRootType(doc, request.getFqn(), request.getEntityType()))
+            .toList();
+    final var live =
+        roots.stream().filter(doc -> !Boolean.TRUE.equals(doc.get("deleted"))).toList();
+    if (!live.isEmpty()) {
+      roots = live;
+    }
+    if (roots.isEmpty()) {
+      throw new MissingLineageEntityException(request.getFqn());
+    }
+    if (roots.size() != 1) {
+      if (nullOrEmpty(request.getEntityType())) {
+        final List<String> matchingTypes =
+            roots.stream()
+                .map(root -> String.valueOf(root.get("entityType")))
+                .distinct()
+                .sorted()
+                .toList();
+        throw new IllegalArgumentException(
+            "Lineage root '%s' matches entity types %s; specify its entity type"
+                .formatted(request.getFqn(), matchingTypes));
+      }
+      throw new SearchException(
+          "Expected one lineage root for type="
+              + request.getEntityType()
+              + ", fqn="
+              + request.getFqn()
+              + "; found="
+              + roots.size());
+    }
+    return roots.getFirst();
+  }
+
+  protected static Map<String, Set<String>> withRootId(
+      Map<String, Set<String>> directions, String rootFqn, String rootId) {
+    Map<String, String> identityFields =
+        Map.of(
+            FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD, "_id",
+            DOWNSTREAM_NODE_KEY, "upstreamLineage.fromEntity.id.keyword",
+            PIPELINE_AS_EDGE_KEY, "upstreamLineage.pipeline.id.keyword");
+    String rootHash = FullyQualifiedName.buildHash(rootFqn);
+    Map<String, Set<String>> result = new HashMap<>();
+    directions.forEach(
+        (field, hashes) -> {
+          Set<String> otherHashes = new HashSet<>(hashes);
+          if (otherHashes.remove(rootHash)) {
+            result.put(identityFields.get(field), Set.of(rootId));
+          }
+          if (!otherHashes.isEmpty()) {
+            result.put(field, otherHashes);
+          }
+        });
+    return result;
+  }
+
+  protected static Map<String, Set<String>> rootDownstreamIds(String rootId, Boolean connectedVia) {
+    Map<String, Set<String>> fields = new HashMap<>();
+    fields.put("upstreamLineage.fromEntity.id.keyword", Set.of(rootId));
+    if (Boolean.TRUE.equals(connectedVia)) {
+      fields.put("upstreamLineage.pipeline.id.keyword", Set.of(rootId));
+    }
+    return fields;
+  }
+
+  protected static boolean matchesRootType(
+      Map<String, Object> doc, String rootFqn, String rootType) {
+    return !rootFqn.equals(doc.get(FQN_FIELD))
+        || nullOrEmpty(rootType)
+        || rootType.equals(doc.get("entityType"));
+  }
+
+  protected static List<EsLineageData> filterRootEdges(
+      List<EsLineageData> edges, String rootFqn, String rootType) {
+    return edges.stream()
+        .filter(
+            edge ->
+                edge.getFromEntity() == null
+                    || !rootFqn.equals(edge.getFromEntity().getFullyQualifiedName())
+                    || nullOrEmpty(rootType)
+                    || rootType.equals(edge.getFromEntity().getType()))
+        .toList();
   }
 
   /**
@@ -157,7 +303,8 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
       return java.util.Optional.empty();
     }
 
-    LineageCacheKey cacheKey = LineageCacheKey.fromRequest(request);
+    LineageCacheKey cacheKey =
+        LineageCacheKey.fromRequest(request, root == null ? null : root.getId());
     return cache.get(cacheKey);
   }
 
@@ -179,7 +326,8 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
 
     // Only cache small/medium graphs
     if (config.shouldCacheGraph(nodeCount)) {
-      LineageCacheKey cacheKey = LineageCacheKey.fromRequest(request);
+      LineageCacheKey cacheKey =
+          LineageCacheKey.fromRequest(request, root == null ? null : root.getId());
       cache.put(cacheKey, result);
       LOG.debug("Cached lineage result: fqn={}, nodes={}", request.getFqn(), nodeCount);
     } else {
@@ -539,6 +687,8 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   public static final List<String> LINEAGE_WALK_FIELDS =
       List.of(
           FQN_FIELD,
+          "entityType",
+          "upstreamLineage.fromEntity.type",
           "upstreamLineage.fromEntity.fqnHash",
           "upstreamLineage.fromEntity.fullyQualifiedName",
           "upstreamLineage.createdAt",

@@ -34,7 +34,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -80,6 +79,7 @@ import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryDsl;
+import org.openmetadata.service.search.lineage.ResolvedLineageRoot;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
@@ -416,8 +416,8 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
-  public Optional<EntityReference> getLineageRoot(String fqn) throws IOException {
-    return ensureLineageBuilder().getLineageRoot(fqn);
+  public ResolvedLineageRoot resolveLineageRoot(SearchLineageRequest request) throws IOException {
+    return ensureLineageBuilder().resolveLineageRoot(request);
   }
 
   @Override
