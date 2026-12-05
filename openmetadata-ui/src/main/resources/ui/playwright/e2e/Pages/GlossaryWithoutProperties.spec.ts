@@ -16,7 +16,6 @@ import { Glossary } from '../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../support/glossary/GlossaryTerm';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
-import { expect, test } from '../../utils/glossaryApi';
 import { uuid } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import {
@@ -26,17 +25,18 @@ import {
   deleteGlossaryOrGlossaryTerm,
   renameGlossaryTerm,
 } from '../../utils/glossary';
+import { expect, test } from '../../utils/glossaryApi';
 import {
-  createGlossaryTermFromForm,
-  editGlossaryTermFromForm,
-} from '../../utils/glossaryForm';
-import {
-  exportGlossaryCsv,
   expectCleanImport,
+  exportGlossaryCsv,
   importGlossaryCsv,
   parseCsv,
   serializeCsv,
 } from '../../utils/glossaryCsv';
+import {
+  createGlossaryTermFromForm,
+  editGlossaryTermFromForm,
+} from '../../utils/glossaryForm';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 
 // A glossary that never declares a property: every assertion below is that the feature stays out of the way.
