@@ -18,6 +18,7 @@ import {
   type EventSubscription,
 } from '../generated/events/eventSubscription';
 import type { SearchSourceAlias } from '../interface/search.interface';
+import contextCenterClassBase from './ContextCenterClassBase';
 import { getKnowledgePagePath } from './KnowledgePagePureUtils';
 import { getOwnHandler } from './RecordUtils';
 import {
@@ -129,6 +130,12 @@ export const getEntityLinkFromType = (
 
   if (entityType === EntityType.EVENT_SUBSCRIPTION) {
     return getEventSubscriptionLink(fullyQualifiedName, entity);
+  }
+
+  if (entityType === EntityType.CONTEXT_FILE) {
+    return entity?.id
+      ? contextCenterClassBase.getDocumentPath(entity.id)
+      : contextCenterClassBase.getDocumentsListPath();
   }
 
   const simpleBuilder = getOwnHandler(SIMPLE_ENTITY_LINK_BUILDERS, entityType);

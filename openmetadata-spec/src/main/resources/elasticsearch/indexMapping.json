@@ -681,7 +681,7 @@
     "indexName": "context_file_search_index",
     "indexMappingFile": "/elasticsearch/%s/context_file_search_index.json",
     "alias": "contextFile",
-    "parentAliases": ["all"],
+    "parentAliases": ["all", "dataAssetEmbeddings"],
     "childAliases": []
   },
   "contextMemory": {

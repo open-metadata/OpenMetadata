@@ -3,11 +3,54 @@ package org.openmetadata.service.resources.drive;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
+import io.dropwizard.jersey.validation.Validators;
+import jakarta.ws.rs.core.SecurityContext;
+import jakarta.ws.rs.core.UriInfo;
+import java.lang.reflect.Method;
 import java.sql.SQLException;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class ContextFileResourceTest {
+
+  @Test
+  void validatesPassageQueryAndLimit() throws NoSuchMethodException {
+    final Method search =
+        ContextFileResource.class.getMethod(
+            "searchPassages",
+            UriInfo.class,
+            SecurityContext.class,
+            UUID.class,
+            String.class,
+            int.class);
+    assertEquals(1, violations(search, null, 5));
+    assertEquals(1, violations(search, " ", 5));
+    assertEquals(1, violations(search, "word", 0));
+    assertEquals(1, violations(search, "word", 11));
+    assertEquals(0, violations(search, "word", 1));
+    assertEquals(0, violations(search, "word", 10));
+  }
+
+  @Test
+  void validatesPassagePathIndex() throws NoSuchMethodException {
+    final Method read =
+        ContextFileResource.class.getMethod(
+            "readPassage", UriInfo.class, SecurityContext.class, UUID.class, int.class);
+    assertEquals(1, violations(read, -1));
+    assertEquals(0, violations(read, 0));
+  }
+
+  private int violations(Method method, Object... routeArguments) {
+    final Object[] arguments = new Object[3 + routeArguments.length];
+    arguments[2] = UUID.randomUUID();
+    System.arraycopy(routeArguments, 0, arguments, 3, routeArguments.length);
+    return Validators.newValidator()
+        .forExecutables()
+        .validateParameters(mock(ContextFileResource.class), method, arguments)
+        .size();
+  }
 
   // ------------------------------------------------------------------
   // sanitizeFileName
