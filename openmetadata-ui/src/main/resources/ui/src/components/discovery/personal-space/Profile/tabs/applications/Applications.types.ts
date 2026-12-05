@@ -55,6 +55,7 @@ export interface AppScheduleEditProps {
 
 export interface McpConfigFormProps {
   appData: App;
+  disabled?: boolean;
   jsonSchema: RJSFSchema;
   showHint: boolean;
   onCancel: () => void;

@@ -12,8 +12,10 @@ import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpStatelessServerTransport;
 import jakarta.servlet.DispatcherType;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -65,6 +67,8 @@ public class McpServer implements McpServerProvider {
   protected DefaultPromptsContext promptsContext;
   private Environment environment;
   private volatile String mcpBotName;
+  private final List<McpSchema.Tool> registeredTools = new ArrayList<>();
+  private boolean trackedToolRegistration;
   volatile Supplier<String> expectedResourceSupplier;
 
   // Default constructor for dynamic loading
@@ -99,13 +103,23 @@ public class McpServer implements McpServerProvider {
     this.environment = environment;
     MutableServletContextHandler contextHandler = environment.getApplicationContext();
     List<McpSchema.Tool> tools = getTools();
-    McpToolRegistry.setToolNames(tools.stream().map(McpSchema.Tool::name).toList());
-    logToolGating(tools, SecurityConfigurationManager.getCurrentMcpConfig());
+    List<McpSchema.Prompt> prompts = getPrompts();
+    List<McpSchema.Tool> acceptedTools = addStatelessTransport(contextHandler, tools, prompts);
+    Map<String, McpSchema.Tool> toolsByName =
+        acceptedTools.stream()
+            .collect(
+                Collectors.toUnmodifiableMap(
+                    McpSchema.Tool::name, tool -> tool, (first, duplicate) -> first));
+    McpToolRegistry.setTools(
+        toToolDescriptors(acceptedTools),
+        (toolName, mcpConfig) -> {
+          McpSchema.Tool tool = toolsByName.get(toolName);
+          return tool != null && isOfferedByAllowlist(tool, mcpConfig);
+        });
+    logToolGating(acceptedTools, SecurityConfigurationManager.getCurrentMcpConfig());
     SecurityConfigurationManager.getInstance()
         .addConfigurationChangeListener(
-            (authConfig, authzConfig, mcpConfig) -> logToolGating(tools, mcpConfig));
-    List<McpSchema.Prompt> prompts = getPrompts();
-    addStatelessTransport(contextHandler, tools, prompts);
+            (authConfig, authzConfig, mcpConfig) -> logToolGating(acceptedTools, mcpConfig));
   }
 
   /**
@@ -271,6 +285,23 @@ public class McpServer implements McpServerProvider {
     return readOnlyHint && !WRITE_HELPER_TOOLS.contains(tool.name());
   }
 
+  private static boolean isDestructive(McpSchema.Tool tool) {
+    return tool.annotations() != null && Boolean.TRUE.equals(tool.annotations().destructiveHint());
+  }
+
+  static List<McpToolRegistry.ToolDescriptor> toToolDescriptors(List<McpSchema.Tool> tools) {
+    return tools.stream()
+        .map(
+            tool ->
+                new McpToolRegistry.ToolDescriptor(
+                    tool.name(),
+                    textOr(tool.title(), tool.name()),
+                    tool.description() == null ? "" : tool.description(),
+                    isAvailableInReadOnlyMode(tool),
+                    isDestructive(tool)))
+        .toList();
+  }
+
   private Optional<String> refusalReason(McpSchema.Tool tool, MCPConfiguration config) {
     Optional<String> reason = Optional.empty();
     if (isReadOnlyMode(config) && !isAvailableInReadOnlyMode(tool)) {
@@ -286,10 +317,12 @@ public class McpServer implements McpServerProvider {
     return promptsContext.loadPromptsDefinitionsFromJson("json/data/mcp/prompts.json");
   }
 
-  private void addStatelessTransport(
+  private List<McpSchema.Tool> addStatelessTransport(
       MutableServletContextHandler contextHandler,
       List<McpSchema.Tool> tools,
       List<McpSchema.Prompt> prompts) {
+    registeredTools.clear();
+    trackedToolRegistration = false;
     try {
       McpSchema.ServerCapabilities serverCapabilities = buildServerCapabilities();
       // Create unified OAuth provider for MCP authentication (supports both SSO and Basic Auth)
@@ -426,12 +459,14 @@ public class McpServer implements McpServerProvider {
               new org.openmetadata.mcp.server.auth.handlers.McpCallbackServlet(authProvider)),
           "/mcp/callback");
       LOG.info("Registered /mcp/callback servlet (runtime SSO dispatch)");
+      return trackedToolRegistration ? registeredTools() : List.copyOf(tools);
     } catch (Exception ex) {
       LOG.error(
           "[MCP] Initialization failed partway: the /mcp endpoint, or the OAuth routes registered "
               + "after it, are missing, so MCP clients may not connect. Check the configuration "
               + "and restart.",
           ex);
+      return registeredTools();
     }
   }
 
@@ -446,18 +481,28 @@ public class McpServer implements McpServerProvider {
   }
 
   public void addToolsToServer(McpStatelessSyncServer server, List<McpSchema.Tool> tools) {
+    trackedToolRegistration = true;
+    registeredTools.clear();
     for (McpSchema.Tool tool : tools) {
-      registerTool(server, tool);
+      if (registerTool(server, tool)) {
+        registeredTools.add(tool);
+      }
     }
+  }
+
+  List<McpSchema.Tool> registeredTools() {
+    return List.copyOf(registeredTools);
   }
 
   // SDK 2.x rejects a tool whose inputSchema is not valid JSON Schema 2020-12. Skip that one tool
   // rather than let the exception take down the whole /mcp endpoint.
-  private void registerTool(McpStatelessSyncServer server, McpSchema.Tool tool) {
+  private boolean registerTool(McpStatelessSyncServer server, McpSchema.Tool tool) {
     try {
       server.addTool(getTool(tool));
+      return true;
     } catch (IllegalArgumentException e) {
       LOG.error("[MCP] Skipping tool '{}': {}", tool.name(), e.getMessage());
+      return false;
     }
   }
 

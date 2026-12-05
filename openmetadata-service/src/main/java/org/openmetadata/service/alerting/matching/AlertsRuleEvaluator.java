@@ -490,10 +490,12 @@ public class AlertsRuleEvaluator {
   public boolean matchAnyDomain(List<String> fieldChangeUpdate) {
     boolean matched = false;
     if (changeEvent != null) {
-      matched =
-          isFeedEvent()
-              ? feedSubjectMatchesDomain(fieldChangeUpdate)
-              : matchesEntityOrTestSuiteDomain(eventEntity(), fieldChangeUpdate);
+      if (isFeedEvent()) {
+        matched = feedSubjectMatchesDomain(fieldChangeUpdate);
+      } else if (changeEvent.getEntity() != null
+          && Entity.getEntityClassFromType(changeEvent.getEntityType()) != null) {
+        matched = matchesEntityOrTestSuiteDomain(eventEntity(), fieldChangeUpdate);
+      }
     }
     return matched;
   }

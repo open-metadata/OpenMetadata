@@ -11,9 +11,10 @@
  *  limitations under the License.
  */
 
-import { Box, Skeleton } from '@openmetadata/ui-core-components';
+import { Box, Button, Skeleton } from '@openmetadata/ui-core-components';
 import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
+import McpToolsManagement from '../../../../../platform/settings/mcp/McpToolsManagement/McpToolsManagement';
 import SettingsSourceBanner from '../../../../../platform/settings/SettingsSourceBanner/SettingsSourceBanner';
 import { useMcpConfiguration } from '../../../../../Settings/Applications/McpApplicationConfiguration/useMcpConfiguration';
 import AppConfigForm from './AppConfigForm';
@@ -22,18 +23,21 @@ import type { McpConfigFormProps } from './Applications.types';
 /** The MCP server settings in the same form, hints and footer as every other app. */
 const McpConfigForm: FC<McpConfigFormProps> = ({
   appData,
+  disabled = false,
   jsonSchema,
   showHint,
   onCancel,
 }) => {
   const { t } = useTranslation();
   const {
+    fetchFailed,
     formConfig,
     formSchema,
     formUiSchema,
     isEveryFieldManaged,
     isFetching,
     isSaving,
+    isToolPolicyManaged,
     sources,
     fetchMcpConfig,
     refetchSources,
@@ -44,6 +48,8 @@ const McpConfigForm: FC<McpConfigFormProps> = ({
     return <Skeleton height={240} variant="rounded" width="100%" />;
   }
 
+  const isFormLocked = disabled || isEveryFieldManaged || fetchFailed;
+
   return (
     <Box data-testid="mcp-config" direction="col" gap={4}>
       <SettingsSourceBanner
@@ -51,9 +57,19 @@ const McpConfigForm: FC<McpConfigFormProps> = ({
         onAdopted={fetchMcpConfig}
         onRefetch={refetchSources}
       />
+      {fetchFailed && (
+        <Box align="start">
+          <Button
+            color="secondary"
+            data-testid="mcp-config-retry"
+            onClick={() => void fetchMcpConfig()}>
+            {t('label.retry')}
+          </Button>
+        </Box>
+      )}
       <AppConfigForm
         appData={{ ...appData, appConfiguration: formConfig }}
-        isReadOnly={isEveryFieldManaged}
+        isReadOnly={isFormLocked}
         isSaving={isSaving}
         jsonSchema={formSchema}
         showHint={showHint}
@@ -61,6 +77,11 @@ const McpConfigForm: FC<McpConfigFormProps> = ({
         uiSchema={formUiSchema}
         onCancel={onCancel}
         onSave={({ formData }) => saveMcpConfig(formData)}
+      />
+      <McpToolsManagement
+        disabled={disabled}
+        isManaged={isToolPolicyManaged}
+        offeredTools={formConfig.offeredTools}
       />
     </Box>
   );
