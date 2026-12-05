@@ -15,11 +15,14 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -77,6 +80,19 @@ public class RelationshipTypeResourceIT
         .withCharacteristics(Set.of(RelationshipCharacteristic.TRANSITIVE))
         .withCrossGlossaryAllowed(true)
         .withPaletteKey(RelationshipPaletteKey.VIOLET);
+  }
+
+  @Test
+  void post_concurrentCreatesFromTwoClients_201(TestNamespace ns) {
+    CompletableFuture<RelationshipType> first =
+        CompletableFuture.supplyAsync(() -> createEntity(request(ns.prefix("parallelA"))));
+    CompletableFuture<RelationshipType> second =
+        CompletableFuture.supplyAsync(() -> createEntity(request(ns.prefix("parallelB"))));
+
+    for (RelationshipType created : List.of(first.join(), second.join())) {
+      assertNotNull(created.getId());
+      assertEquals(created.getId(), getEntityByName(created.getFullyQualifiedName()).getId());
+    }
   }
 
   @Test
