@@ -12,17 +12,17 @@
  */
 
 import { Page } from '@playwright/test';
-import { UserClass } from '../../support/user/UserClass';
 import { Glossary } from '../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../support/glossary/GlossaryTerm';
+import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
+import { uuid } from '../../utils/common';
+import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import {
   createDataStewardUser,
   expect,
   test as base,
 } from '../../utils/glossaryApi';
-import { uuid } from '../../utils/common';
-import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 
 const glossary = new Glossary();
