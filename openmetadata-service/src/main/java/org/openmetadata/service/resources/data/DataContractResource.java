@@ -51,7 +51,6 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -83,6 +82,7 @@ import org.openmetadata.service.datacontract.odcs.ODCSExportService;
 import org.openmetadata.service.datacontract.odcs.ODCSImportAnalyzer;
 import org.openmetadata.service.datacontract.odcs.ODCSImportIssues;
 import org.openmetadata.service.datacontract.odcs.ODCSImportService;
+import org.openmetadata.service.datacontract.odcs.ODCSInheritance;
 import org.openmetadata.service.datacontract.odcs.ODCSNativeCustomProperties;
 import org.openmetadata.service.datacontract.odcs.ODCSQualityRuleExporter;
 import org.openmetadata.service.datacontract.odcs.ODCSQualityRuleImporter;
@@ -117,6 +117,8 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
   public static final String COLLECTION_PATH = "/v1/dataContracts/";
   static final String FIELDS = "owners,reviewers,extension";
   static final String EXPORT_FIELDS = "owners,reviewers,extension,schema,sla,security";
+  private static final List<String> EXPORT_ENTITY_FIELDS =
+      List.of(Entity.FIELD_DATA_PRODUCTS, Entity.FIELD_DOMAINS);
 
   private static final String REPLACE_MODE = "replace";
   private static final String TEST_DEFINITION_FIELD = "testDefinition";
@@ -426,11 +428,6 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
               schema = @Schema(type = "string", example = FIELDS))
           @QueryParam("fields")
           String fieldsParam) {
-    authorizer.authorize(
-        securityContext,
-        new OperationContext(entityType, MetadataOperation.VIEW_ALL),
-        new ResourceContext<>(entityType, entityId, null));
-
     // Only `dataProducts` is consulted by getEffectiveDataContract for inheritance;
     // the rest of the resolution path uses entity.getEntityReference() (id, name,
     // type, fqn). Loading the full entity with "*" was pulling every relationship
@@ -438,13 +435,9 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
     // the entity (e.g. a parquet container's dataModel can be MBs of column-schema
     // metadata). For containers this single line drove the endpoint past the
     // 1-minute timeout in production. Limit the fetch to the only field we need.
-    boolean supportsDataProducts =
-        Entity.getEntityRepository(entityType)
-            .getAllowedFields()
-            .contains(Entity.FIELD_DATA_PRODUCTS);
     EntityInterface<?> entity =
-        Entity.getEntity(
-            entityType, entityId, supportsDataProducts ? "dataProducts" : "", Include.NON_DELETED);
+        authorizeEffectiveContractRead(
+            securityContext, entityType, entityId, List.of(Entity.FIELD_DATA_PRODUCTS));
     DataContract dataContract = repository.getEffectiveDataContract(entity);
 
     if (dataContract == null) {
@@ -452,6 +445,102 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
           String.format("Data contract for entity %s is not found", entityId));
     }
     return addHref(uriInfo, repository.setFieldsInternal(dataContract, getFields(fieldsParam)));
+  }
+
+  @GET
+  @Path("/entity/odcs")
+  @Operation(
+      operationId = "exportEffectiveDataContractToODCS",
+      summary = "Export the effective data contract of an entity to ODCS format",
+      description =
+          "Export the contract enforced on an entity to the requested ODCS version; the default is v3.1.0. "
+              + "Parts inherited from a data product or schema contract are included and named in the "
+              + "`openMetadataInheritedFrom` and `openMetadataInheritedSections` custom properties; "
+              + "an import leaves the named parts out. Use `/{id}/odcs` for the stored contract.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "ODCS data contract",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema =
+                        @Schema(
+                            type = "object",
+                            description = "ODCS document matching the requested export version"))),
+        @ApiResponse(
+            responseCode = "404",
+            description = "The entity has no data contract and inherits none")
+      })
+  public JsonNode exportEffectiveToODCS(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "ID of the related Entity", schema = @Schema(type = "string"))
+          @QueryParam("entityId")
+          UUID entityId,
+      @Parameter(
+              description = "Entity Type to export the data contract for",
+              schema = @Schema(type = "string", example = Entity.TABLE))
+          @QueryParam("entityType")
+          String entityType,
+      @Parameter(
+              description = "Fields requested in the returned resource",
+              schema = @Schema(type = "string", example = FIELDS))
+          @QueryParam("fields")
+          String fieldsParam,
+      @Parameter(
+              description =
+                  "Requested ODCS export version; only profiles with published schemas are supported")
+          @QueryParam("odcsVersion")
+          @DefaultValue(ODCSExportService.DEFAULT_VERSION)
+          String odcsVersion) {
+    return effectiveODCS(securityContext, entityId, entityType, fieldsParam, odcsVersion);
+  }
+
+  @GET
+  @Path("/entity/odcs/yaml")
+  @Produces({"application/yaml", "text/yaml"})
+  @Operation(
+      operationId = "exportEffectiveDataContractToODCSYaml",
+      summary = "Export the effective data contract of an entity to ODCS YAML format",
+      description =
+          "Export the contract enforced on an entity as YAML for the requested ODCS version; the default is v3.1.0. "
+              + "Parts inherited from a data product or schema contract are included and named in the "
+              + "`openMetadataInheritedFrom` and `openMetadataInheritedSections` custom properties; "
+              + "an import leaves the named parts out. Use `/{id}/odcs/yaml` for the stored contract.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "ODCS data contract in YAML format",
+            content = @Content(mediaType = "application/yaml", schema = @Schema(type = "string"))),
+        @ApiResponse(
+            responseCode = "404",
+            description = "The entity has no data contract and inherits none")
+      })
+  public Response exportEffectiveToODCSYaml(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "ID of the related Entity", schema = @Schema(type = "string"))
+          @QueryParam("entityId")
+          UUID entityId,
+      @Parameter(
+              description = "Entity Type to export the data contract for",
+              schema = @Schema(type = "string", example = Entity.TABLE))
+          @QueryParam("entityType")
+          String entityType,
+      @Parameter(
+              description = "Fields requested in the returned resource",
+              schema = @Schema(type = "string", example = FIELDS))
+          @QueryParam("fields")
+          String fieldsParam,
+      @Parameter(
+              description =
+                  "Requested ODCS export version; only profiles with published schemas are supported")
+          @QueryParam("odcsVersion")
+          @DefaultValue(ODCSExportService.DEFAULT_VERSION)
+          String odcsVersion) {
+    JsonNode odcs = effectiveODCS(securityContext, entityId, entityType, fieldsParam, odcsVersion);
+    return yamlResponse(odcs);
   }
 
   @GET
@@ -1877,29 +1966,86 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
     contract.setUpdatedAt(System.currentTimeMillis());
   }
 
+  /**
+   * The by-id and by-name exports describe the stored contract, so a document exported here and
+   * imported again changes nothing the asset inherits. Only the governance labels come from the
+   * governed asset, which is why the caller must be allowed to see it.
+   */
   private JsonNode toODCS(SecurityContext securityContext, DataContract contract, String version) {
     authorizeContractTargetView(securityContext, contract.getEntity());
     EntityInterface<?> entity = loadExportEntity(contract.getEntity());
-    DataContract effective =
-        entity == null ? contract : repository.getEffectiveDataContract(entity, contract);
-    ODCSExportContext context = ODCSExportContext.fromEntity(entity, effective.getEntity());
-    return exportService.export(effective, version, context).requireValid();
+    ODCSExportContext context = ODCSExportContext.fromEntity(entity, contract.getEntity());
+    return exportService.export(contract, version, context).requireValid();
+  }
+
+  /**
+   * The asset-keyed export describes the effective contract, the same one {@code /entity} returns,
+   * and names what is inherited so an import can leave it out.
+   */
+  private JsonNode effectiveODCS(
+      SecurityContext securityContext,
+      UUID entityId,
+      String entityType,
+      String fieldsParam,
+      String version) {
+    if (entityId == null || nullOrEmpty(entityType)) {
+      throw new IllegalArgumentException("Both entityId and entityType are required");
+    }
+    EntityInterface<?> entity =
+        authorizeEffectiveContractRead(securityContext, entityType, entityId, EXPORT_ENTITY_FIELDS);
+    DataContractRepository.EffectiveContract effective =
+        repository.getAssetScopedEffectiveContract(entity, getFields(exportFields(fieldsParam)));
+    if (effective.contract() == null) {
+      throw EntityNotFoundException.byMessage(
+          String.format("Data contract for entity %s is not found", entityId));
+    }
+    ODCSExportContext context =
+        ODCSExportContext.fromEntity(entity, entity.getEntityReference())
+            .withInheritance(ODCSInheritance.of(effective.contract(), effective.parent()));
+    return exportService.export(effective.contract(), version, context).requireValid();
+  }
+
+  /**
+   * The effective contract exposes what the asset inherits from its parents, so reading it needs
+   * {@code VIEW_ALL} on the asset. Only the listed relationship fields are loaded.
+   */
+  private EntityInterface<?> authorizeEffectiveContractRead(
+      SecurityContext securityContext, String entityType, UUID entityId, List<String> fields) {
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_ALL),
+        new ResourceContext<>(entityType, entityId, null));
+    return Entity.getEntity(
+        entityType, entityId, supportedFields(entityType, fields), Include.NON_DELETED);
   }
 
   private EntityInterface<?> loadExportEntity(EntityReference entityRef) {
     EntityInterface<?> entity = null;
     if (entityRef != null && entityRef.getId() != null && !nullOrEmpty(entityRef.getType())) {
-      Set<String> allowed = Entity.getEntityRepository(entityRef.getType()).getAllowedFields();
-      List<String> fields = new ArrayList<>();
-      if (allowed.contains(Entity.FIELD_DATA_PRODUCTS)) {
-        fields.add(Entity.FIELD_DATA_PRODUCTS);
-      }
-      if (allowed.contains(Entity.FIELD_DOMAINS)) {
-        fields.add(Entity.FIELD_DOMAINS);
-      }
-      entity = Entity.getEntityOrNull(entityRef, String.join(",", fields), Include.NON_DELETED);
+      entity =
+          Entity.getEntityOrNull(
+              entityRef,
+              supportedFields(entityRef.getType(), EXPORT_ENTITY_FIELDS),
+              Include.NON_DELETED);
     }
     return entity;
+  }
+
+  private static String supportedFields(String entityType, List<String> fields) {
+    Set<String> allowed = Entity.getEntityRepository(entityType).getAllowedFields();
+    return fields.stream().filter(allowed::contains).collect(Collectors.joining(","));
+  }
+
+  private static String exportFields(String fieldsParam) {
+    return nullOrEmpty(fieldsParam) ? EXPORT_FIELDS : EXPORT_FIELDS + "," + fieldsParam;
+  }
+
+  private static Response yamlResponse(JsonNode odcs) {
+    try {
+      return Response.ok(YAML_MAPPER.writeValueAsString(odcs), "application/yaml").build();
+    } catch (JsonProcessingException e) {
+      throw new IllegalArgumentException("Failed to convert to YAML: " + e.getMessage(), e);
+    }
   }
 
   private DataContract loadExistingContract(EntityReference entityRef) {

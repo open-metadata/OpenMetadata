@@ -26,9 +26,22 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.util.FullyQualifiedName;
 
-/** Governance labels resolved from the asset that an exported ODCS contract governs. */
-public record ODCSExportContext(String dataProduct, String domain) {
+/**
+ * What an ODCS export takes from the governed asset instead of the contract: its governance labels
+ * and, for an effective export, the parts it inherits.
+ *
+ * @param inheritance null for an export of the stored contract, which carries no inherited parts
+ */
+public record ODCSExportContext(String dataProduct, String domain, ODCSInheritance inheritance) {
   public static final ODCSExportContext EMPTY = new ODCSExportContext(null, null);
+
+  public ODCSExportContext(String dataProduct, String domain) {
+    this(dataProduct, domain, null);
+  }
+
+  public ODCSExportContext withInheritance(ODCSInheritance inherited) {
+    return new ODCSExportContext(dataProduct, domain, inherited);
+  }
 
   public static ODCSExportContext fromEntity(EntityInterface<?> entity, EntityReference entityRef) {
     String dataProduct = resolveDataProduct(entity, entityRef);

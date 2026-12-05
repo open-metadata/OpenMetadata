@@ -40,7 +40,8 @@ public final class ODCSImportService {
   }
 
   public static Optional<Document> read(
-      ObjectMapper mapper, JsonNode source, ODCSImportIssues issues) {
+      ObjectMapper mapper, JsonNode document, ODCSImportIssues issues) {
+    JsonNode source = ODCSInheritance.withoutInherited(document, issues);
     ODCSVersionAdapter adapter;
     try {
       adapter = ODCSProfiles.resolve(source);

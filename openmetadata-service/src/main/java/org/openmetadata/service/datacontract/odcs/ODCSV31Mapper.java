@@ -74,11 +74,6 @@ public final class ODCSV31Mapper implements ODCSVersionAdapter {
   }
 
   @Override
-  public JsonNode write(DataContract contract, List<ODCSQualityRule> nativeRules) {
-    return write(contract, nativeRules, null, ODCSExportContext.EMPTY);
-  }
-
-  @Override
   public JsonNode write(
       DataContract contract, List<ODCSQualityRule> nativeRules, ODCSExportContext context) {
     return write(contract, nativeRules, null, context);

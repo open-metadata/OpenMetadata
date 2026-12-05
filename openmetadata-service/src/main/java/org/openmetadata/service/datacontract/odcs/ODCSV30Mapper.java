@@ -44,11 +44,6 @@ public final class ODCSV30Mapper implements ODCSVersionAdapter {
   }
 
   @Override
-  public JsonNode write(DataContract contract, List<ODCSQualityRule> nativeRules) {
-    return write(contract, nativeRules, ODCSExportContext.EMPTY);
-  }
-
-  @Override
   public JsonNode write(
       DataContract contract, List<ODCSQualityRule> nativeRules, ODCSExportContext context) {
     ObjectNode canonical = (ObjectNode) new ODCSV31Mapper().write(contract, nativeRules, context);

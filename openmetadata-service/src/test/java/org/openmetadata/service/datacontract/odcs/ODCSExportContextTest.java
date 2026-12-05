@@ -16,7 +16,6 @@ package org.openmetadata.service.datacontract.odcs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -247,12 +246,49 @@ class ODCSExportContextTest {
             .requireValid();
     assertEquals("Sales", withGovernance.path(productField).asText());
     assertEquals("Marketing", withGovernance.path(domainField).asText());
+  }
 
-    JsonNode withoutGovernance =
-        exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
-    assertTrue(withoutGovernance.has(productField));
-    assertEquals("LegacyProduct", withoutGovernance.path(productField).asText());
-    assertEquals("LegacyDomain", withoutGovernance.path(domainField).asText());
+  /** Exports before #38981 wrote FQN-derived labels; an import must not bring them back. */
+  @ParameterizedTest
+  @ValueSource(strings = {"v3.1.0", "v3.0.2", "v2.2.2"})
+  void labelsFromAnImportedDocumentAreNotRestoredForAnAssetWithoutGovernance(String version)
+      throws Exception {
+    JsonNode importedDoc =
+        JSON.readTree(
+            """
+            {
+              "apiVersion": "v3.1.0",
+              "kind": "DataContract",
+              "id": "11111111-1111-1111-1111-111111111111",
+              "name": "orders_contract",
+              "version": "1.0.0",
+              "status": "active",
+              "dataProduct": "my_service.my_db.my_schema.orders",
+              "domain": "my_service.my_db"
+            }
+            """);
+    DataContract contract =
+        ODCSConverter.fromODCS(
+            ODCSLenientReader.readOrReject(JSON, importedDoc.deepCopy()),
+            new EntityReference()
+                .withId(UUID.randomUUID())
+                .withType(Entity.TABLE)
+                .withName("orders")
+                .withFullyQualifiedName("my_service.my_db.my_schema.orders"),
+            null,
+            ODCSImportIssues.discarding(),
+            importedDoc);
+
+    JsonNode exported = exporter.export(contract, version, ODCSExportContext.EMPTY).requireValid();
+
+    if (version.startsWith("v2")) {
+      // v2.2 requires quantumName, so the contract's own name stands in for a data product.
+      assertEquals("orders_contract", exported.path("quantumName").asText());
+      assertFalse(exported.has("datasetDomain"));
+    } else {
+      assertFalse(exported.has("dataProduct"));
+      assertFalse(exported.has("domain"));
+    }
   }
 
   @ParameterizedTest
@@ -270,7 +306,8 @@ class ODCSExportContextTest {
                     .withName("Sales")
                     .withFullyQualifiedName("Sales"));
 
-    JsonNode exported = exporter.export(dpContract, version).requireValid();
+    JsonNode exported =
+        exporter.export(dpContract, version, ODCSExportContext.EMPTY).requireValid();
 
     String productField = version.startsWith("v2") ? "quantumName" : "dataProduct";
     String domainField = version.startsWith("v2") ? "datasetDomain" : "domain";
