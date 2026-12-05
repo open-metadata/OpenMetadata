@@ -32,7 +32,8 @@ import org.apache.jena.atlas.web.HttpException;
  * upload budget and write deadline apply. The extension also advertises {@code
  * tdb2:unionDefaultGraph}, but {@link UnionDefaultGraphProbe} observes it directly instead.
  */
-record FusekiWriteCapabilities(long timeoutMillis, long maxBytes, List<String> missingGuarantees) {
+record FusekiWriteCapabilities(
+    long timeoutMillis, long maxBytes, List<String> missingGuarantees, boolean policyAstSupported) {
   static final String REQUEST_ID = "Fuseki-Request-Id";
   static final String ALLOW = "Allow";
   static final String DEADLINE = "X-OpenMetadata-Write-Timeout-Ms";
@@ -40,6 +41,7 @@ record FusekiWriteCapabilities(long timeoutMillis, long maxBytes, List<String> m
   static final String UNION = "X-OpenMetadata-Union-Default-Graph";
   static final String QUERY = "X-OpenMetadata-Query-Timeout-Ms";
   static final String UPDATE = "X-OpenMetadata-Update-Timeout-Ms";
+  static final String POLICY_AST = "X-OpenMetadata-Policy-Ast";
 
   private static final String REJECTED_CREDENTIALS =
       "Fuseki rejected the RDF credentials for %s (HTTP 401): check rdf.username and rdf.password";
@@ -86,10 +88,14 @@ record FusekiWriteCapabilities(long timeoutMillis, long maxBytes, List<String> m
 
   /** The extension sends all of these, so any one of them identifies it. */
   private static final List<String> EXTENSION_HEADERS =
-      List.of(DEADLINE, LIMIT, UNION, QUERY, UPDATE);
+      List.of(DEADLINE, LIMIT, UNION, QUERY, UPDATE, POLICY_AST);
 
   FusekiWriteCapabilities {
     missingGuarantees = List.copyOf(missingGuarantees);
+  }
+
+  FusekiWriteCapabilities(long timeoutMillis, long maxBytes, List<String> missingGuarantees) {
+    this(timeoutMillis, maxBytes, missingGuarantees, false);
   }
 
   /**
@@ -181,7 +187,9 @@ record FusekiWriteCapabilities(long timeoutMillis, long maxBytes, List<String> m
             .filter(guarantee -> !guarantee.isMetBy(headers))
             .map(Guarantee::missingGuarantee)
             .toList();
-    return new FusekiWriteCapabilities(bound(headers, DEADLINE), bound(headers, LIMIT), missing);
+    final boolean policyAst = headers.firstValue(POLICY_AST).map(IS_POSITIVE::test).orElse(false);
+    return new FusekiWriteCapabilities(
+        bound(headers, DEADLINE), bound(headers, LIMIT), missing, policyAst);
   }
 
   private static long bound(final HttpHeaders headers, final String header) {

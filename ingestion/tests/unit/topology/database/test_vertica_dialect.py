@@ -239,6 +239,19 @@ class TestVerticaGetColumnsFallback:
 
         assert [column["name"] for column in columns] == ["customer_id", "region"]
 
+    def test_table_and_schema_names_are_bound_not_inlined(self):
+        connection = self._connection()
+        hostile_table, hostile_schema = "t' OR '1'='1", "s' --"
+
+        list(get_columns(VerticaDialect(), connection, hostile_table, schema=hostile_schema))
+
+        statement, params = next(
+            call.args for call in connection.execute.call_args_list if "v_catalog.columns" in str(call.args[0])
+        )
+        assert "'1'='1" not in str(statement)
+        assert "s' --" not in str(statement)
+        assert params == {"schema": "s' --", "table": "t' or '1'='1"}
+
     def test_the_fallback_template_is_the_one_executed(self):
         """Guards the branch itself. Selecting the commented template regardless
         would leave older servers broken while every other test stays green.
@@ -289,6 +302,14 @@ class TestVerticaGetViewDefinition:
 
     def test_unknown_view_has_no_definition(self, views_connection):
         assert get_view_definition(VerticaDialect(), views_connection, "missing", schema="public") is None
+
+    def test_quote_in_view_name_cannot_widen_the_lookup(self, views_connection):
+        """View and schema names come from the catalog, so a quote in one must stay
+        part of the name rather than close the literal and add an OR."""
+        hostile = "missing' OR '1'='1"
+
+        assert get_view_definition(VerticaDialect(), views_connection, hostile, schema="public") is None
+        assert get_view_definition(VerticaDialect(), views_connection, "plain_view", schema=hostile) is None
 
 
 class TestVerticaBatchedReflectionDelegates:

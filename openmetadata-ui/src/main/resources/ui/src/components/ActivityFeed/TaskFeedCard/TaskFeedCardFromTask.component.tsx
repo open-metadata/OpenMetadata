@@ -293,7 +293,7 @@ const TaskFeedCardFromTask = ({
       );
       showSuccessToast(
         isTaskPendingFurtherApproval(updatedTask)
-          ? 'Vote recorded.'
+          ? t('message.vote-recorded-waiting-for-other-approvers')
           : t('server.task-resolved-successfully')
       );
       onAfterClose?.();
