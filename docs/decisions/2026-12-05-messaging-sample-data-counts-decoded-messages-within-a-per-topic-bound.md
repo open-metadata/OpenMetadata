@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-05 (initial)
 - **Deciders:** ingestion
 - **Guard:** `ingestion/tests/unit/source/messaging/test_sample_count.py`
-- **Related:** open-metadata/openmetadata-collate#8191, open-metadata/openmetadata-collate#8185
+- **Related:** ADR:2026-11-03-classification-model-outages-fail-after-sampling (auto-classification sampling, unchanged here)
 
 ## Context
 The metadata workflow's sample data for topics had no count setting, and each source bounded it
