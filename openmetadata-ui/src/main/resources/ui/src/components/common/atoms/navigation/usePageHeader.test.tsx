@@ -31,6 +31,13 @@ jest.mock('../../../../hooks/useApplicationStore', () => ({
   })),
 }));
 
+jest.mock('../../../../utils/i18next/LocalUtil', () => ({
+  translateWithNestedKeys: jest.fn(
+    (key: string, params?: Record<string, string>) =>
+      params ? `${key}(${params.entity})` : key
+  ),
+}));
+
 type HarnessProps = Parameters<typeof usePageHeader>[0];
 
 const Harness = (props: HarnessProps): ReactElement => {
@@ -45,13 +52,10 @@ const baseConfig: HarnessProps = {
 };
 
 describe('usePageHeader', () => {
-  it('translates each key once, its parameters included', () => {
-    // Marks what went through t, so text translated twice would show.
-    const { useTranslation } = jest.requireMock('react-i18next');
-    useTranslation.mockReturnValueOnce({
-      t: (key: string, params?: Record<string, string>) =>
-        params ? `${key}(${params.entity})` : `[${key}]`,
-    });
+  it('passes the description and button keys, with their parameters, to translateWithNestedKeys', () => {
+    const { translateWithNestedKeys } = jest.requireMock(
+      '../../../../utils/i18next/LocalUtil'
+    );
 
     render(
       <Harness
@@ -65,14 +69,15 @@ describe('usePageHeader', () => {
       />
     );
 
-    expect(screen.getByText('[label.table-plural]')).toBeInTheDocument();
+    expect(translateWithNestedKeys).toHaveBeenCalledWith(
+      'message.define-custom-property-for-entity',
+      { entity: 'label.table-plural' }
+    );
+    expect(translateWithNestedKeys).toHaveBeenCalledWith('label.add-entity', {
+      entity: 'label.property',
+    });
     expect(
-      screen.getByText(
-        'message.define-custom-property-for-entity([label.table-plural])'
-      )
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText('label.add-entity([label.property])')
+      screen.getByText('label.add-entity(label.property)')
     ).toBeInTheDocument();
   });
 

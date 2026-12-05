@@ -20,10 +20,11 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { Plus } from '@openmetadata/ui-core-components/icons';
-import { mapValues, startCase } from 'lodash';
+import { startCase } from 'lodash';
 import { FC, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
+import { translateWithNestedKeys } from '../../../../utils/i18next/LocalUtil';
 import { LearningIcon } from '../../../Learning/LearningIcon/LearningIcon.component';
 import ProfilePicture from '../../ProfilePicture/ProfilePicture';
 
@@ -68,22 +69,16 @@ export const usePageHeader = (config: PageHeaderConfig) => {
 
   const variant = config.variant ?? 'default';
   // Every key is translated here, once: a caller passes keys, never text.
-  const translate = (key: string, params?: TranslationParams) =>
-    params
-      ? t(
-          key,
-          mapValues(params, (value) =>
-            typeof value === 'string' ? t(value) : value
-          )
-        )
-      : t(key);
   const displayTitle = t(config.titleKey);
-  const displayDescription = translate(
+  const displayDescription = translateWithNestedKeys(
     config.descriptionMessageKey,
     config.descriptionMessageParams
   );
   const displayButtonLabel = config.addButtonLabelKey
-    ? translate(config.addButtonLabelKey, config.addButtonLabelParams)
+    ? translateWithNestedKeys(
+        config.addButtonLabelKey,
+        config.addButtonLabelParams
+      )
     : '';
 
   const addButton =
