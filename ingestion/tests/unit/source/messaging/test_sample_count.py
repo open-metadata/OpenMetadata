@@ -293,6 +293,20 @@ def test_kinesis_read_failure_returns_the_records_already_read():
     assert source._get_sample_data("stream", ["s1", "s2"]).messages == ["a"]
 
 
+def test_kinesis_keeps_a_shard_s_earlier_pages_when_a_later_read_fails():
+    source = _kinesis(_config(), {"s1": [[_record("a")], [_record("b")]]})
+    read_page = source.kinesis.get_records.side_effect
+
+    def throttled_on_second_page(ShardIterator, Limit=None):  # noqa: N803 - boto3 keyword names
+        if ShardIterator.endswith(":1"):
+            raise Exception("ProvisionedThroughputExceededException")
+        return read_page(ShardIterator=ShardIterator, Limit=Limit)
+
+    source.kinesis.get_records.side_effect = throttled_on_second_page
+
+    assert source._get_sample_data("stream", ["s1"]).messages == ["a"]
+
+
 def test_kinesis_follows_empty_pages_at_the_start_of_a_shard():
     source = _kinesis(_config(sampleDataCount=2), {"s1": [[], [], [_record("x"), _record("y")]]})
 

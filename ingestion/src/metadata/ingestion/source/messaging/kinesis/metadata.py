@@ -227,30 +227,32 @@ class KinesisSource(MessagingServiceSource):
             for shard in partitions:
                 if len(data) >= count:
                     break
-                data.extend(self._sample_shard(topic_name, shard, count - len(data)))
+                self._sample_shard(topic_name, shard, data, count)
         except Exception as err:
             logger.debug(traceback.format_exc())
             logger.warning(f"Error while fetching sample data for topic: {topic_name} - {err}")
         return TopicSampleData(messages=data[:count])
 
-    def _sample_shard(self, topic_name: str, shard: str, limit: int) -> list:
-        """Up to `limit` records from the oldest end of a shard, following empty pages until it is caught up."""
+    def _sample_shard(self, topic_name: str, shard: str, data: list, count: int) -> None:
+        """Add records from the oldest end of a shard to `data` until it holds `count`.
+
+        Empty pages are followed until the shard is caught up. Records are added page by page,
+        so a failed read (such as throttling) keeps what earlier pages returned.
+        """
         shard_iterator = self.kinesis.get_shard_iterator(
             StreamName=topic_name,
             ShardId=shard,
             ShardIteratorType=KinesisEnum.TRIM_HORIZON.value,
         )
         iterator = KinesisShardIterator(**shard_iterator).ShardIterator
-        data = []
         for _ in range(MAX_SAMPLE_PAGES_PER_SHARD):
-            if not iterator or len(data) >= limit:
+            if not iterator or len(data) >= count:
                 break
-            page = KinesisRecords(**self.kinesis.get_records(ShardIterator=iterator, Limit=limit - len(data)))
+            page = KinesisRecords(**self.kinesis.get_records(ShardIterator=iterator, Limit=count - len(data)))
             data.extend(self._get_sample_records(records=page.Records or []))
             if page.MillisBehindLatest == 0:
                 break
             iterator = page.NextShardIterator
-        return data
 
     def _get_sample_records(self, records: list[KinesisData]) -> list:
         sample_data = []
