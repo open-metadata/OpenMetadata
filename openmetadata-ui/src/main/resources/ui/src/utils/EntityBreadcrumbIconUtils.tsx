@@ -91,7 +91,10 @@ export const getEntityBreadcrumbItems = (
     const href = getBreadcrumbPath(breadcrumb.url);
 
     return {
-      id: breadcrumb.name,
+      // Names repeat across levels (a database and its schema both called
+      // `default`) and are empty when the source omits a parent, so the level
+      // keeps the id unique.
+      id: `${index}-${breadcrumb.name}`,
       label: getEntityName(breadcrumb),
       href,
       // Service crumb gets a connector-specific (or generic service) icon;
