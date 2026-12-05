@@ -195,6 +195,7 @@ export const BETA_SERVICES = [
   PipelineServiceType.SapBw4HanaPipeline,
   PipelineServiceType.Prefect,
   PipelineServiceType.TableauPipeline,
+  PipelineServiceType.Lobster,
   DatabaseServiceType.Iomete,
   DatabaseServiceType.Clickzetta,
   DatabaseServiceType.Databend,
