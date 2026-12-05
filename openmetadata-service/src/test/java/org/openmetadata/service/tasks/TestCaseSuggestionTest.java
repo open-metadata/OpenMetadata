@@ -249,6 +249,36 @@ class TestCaseSuggestionTest {
   }
 
   @Test
+  void aProposalWithNoGeneratingClassIsRefusedWhenFiled() {
+    final String message = "A test case suggestion names the class it was generated for";
+    assertEquals(
+        message,
+        refusal(
+            () -> TestCaseSuggestion.require(task(with(p -> p.getGeneratedBy().setClass_(null))))));
+    assertEquals(
+        message,
+        refusal(
+            () ->
+                TestCaseSuggestion.require(
+                    task(with(p -> p.getGeneratedBy().setClass_(new EntityReference()))))));
+    assertEquals(
+        message,
+        refusal(() -> TestCaseSuggestion.require(task(with(p -> p.setGeneratedBy(null))))));
+  }
+
+  @Test
+  void aResolutionThatLeavesNoGeneratingClassIsRefusedWhenApproved() {
+    final TestCaseProposal withoutClass = with(p -> p.getGeneratedBy().setClass_(null));
+    final Map<String, Object> resolved =
+        Map.of("suggestedValue", JsonUtils.pojoToJson(withoutClass));
+
+    assertEquals(
+        "A test case suggestion names the class it was generated for",
+        refusal(() -> TestCaseSuggestion.requireToApply(task(proposal()), resolved, null)));
+    assertDoesNotThrow(() -> TestCaseSuggestion.requireToApply(task(proposal()), null, null));
+  }
+
+  @Test
   void aValueThatIsNotAProposalIsRefused() {
     Task task = task(proposal());
     ((Map<String, Object>) task.getPayload()).put("suggestedValue", "not json");

@@ -16,6 +16,7 @@ import org.openmetadata.schema.api.data.OntologyMappingHealth;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.OntologyColumnBinding;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
@@ -56,6 +57,18 @@ public final class OntologyMappingHealthService {
     this.targets = new OntologyBindingAccess(authorizer, repositories);
   }
 
+  /**
+   * The ontology with the mapping source it names only when the caller may view that database. The
+   * findings of a health page use the stored source whoever reads them.
+   */
+  public Ontology withViewableMappingSource(final Access access, final Ontology ontology) {
+    final EntityReference source = ontology.getMappingSource();
+    if (source != null && !targets.viewableEvenIfDeleted(access, Entity.DATABASE, source.getId())) {
+      ontology.setMappingSource(null);
+    }
+    return ontology;
+  }
+
   /** {@code ontology} is one the caller may view, read with its mapping source. */
   public OntologyMappingHealth page(
       final Access access, final Ontology ontology, final String after, final int limit) {
@@ -70,10 +83,14 @@ public final class OntologyMappingHealthService {
           OntologyMappingHealthRules.check(
               tables, context(access, ontology, tables, loaded), progress(access, cursor));
       return new OntologyMappingHealth()
-          .withMappingSource(ontology.getMappingSource())
+          .withMappingSource(withViewableMappingSource(access, copyOf(ontology)).getMappingSource())
           .withEntries(page.entries())
           .withAfter(scanned.size() > limit ? Cursor.next(rows.getLast(), page.progress()) : null);
     }
+  }
+
+  private static Ontology copyOf(final Ontology ontology) {
+    return new Ontology().withMappingSource(ontology.getMappingSource());
   }
 
   /** The rows whose table and class are both live and viewable. Every other row says nothing. */

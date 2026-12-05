@@ -745,6 +745,26 @@ class OntologyTableMappingRulesTest {
   }
 
   @Test
+  void aColumnTheTableLostIsNotListedWhenItsPropertyIsHidden() {
+    final World world = new World();
+    final OntologyProperty secret = world.hiddenProperty("secret");
+    final OntologyProperty name = world.data("name");
+    world.bind(
+        world.type("Customer"),
+        world.table("customers", "id"),
+        OntologyBindingRole.IDENTITY,
+        "id",
+        column(secret, "secret_column"),
+        column(name, "dropped"));
+
+    final OntologyTableMapping mapping = world.build();
+
+    final TableBinding bound = mapping.classes().getFirst().tables().getFirst();
+    assertEquals(List.of(List.of("dropped")), bound.missingColumns());
+    assertFalse(JsonUtils.pojoToJson(mapping).contains("secret_column"));
+  }
+
+  @Test
   void theTableCarriesItsIdNameServiceTypeAndColumns() {
     final World world = new World();
     final Table customers = world.table("customers", "id", "name");

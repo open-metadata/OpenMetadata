@@ -852,7 +852,10 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @QueryParam("after") final String after,
       @QueryParam("include") @DefaultValue("non-deleted") final Include include) {
     final ListFilter filter = new ListFilter(include);
-    return listInternal(uriInfo, securityContext, fields, filter, limit, before, after);
+    final var page = listInternal(uriInfo, securityContext, fields, filter, limit, before, after);
+    final Access access = new Access(uriInfo, securityContext);
+    page.getData().forEach(ontology -> mappingHealth.withViewableMappingSource(access, ontology));
+    return page;
   }
 
   @GET
@@ -864,7 +867,8 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @PathParam("id") final UUID id,
       @QueryParam("fields") final String fields,
       @QueryParam("include") @DefaultValue("non-deleted") final Include include) {
-    return getInternal(uriInfo, securityContext, id, fields, include, null);
+    final Ontology ontology = getInternal(uriInfo, securityContext, id, fields, include, null);
+    return mappingHealth.withViewableMappingSource(new Access(uriInfo, securityContext), ontology);
   }
 
   @GET
@@ -876,7 +880,9 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @PathParam("fqn") final String fqn,
       @QueryParam("fields") final String fields,
       @QueryParam("include") @DefaultValue("non-deleted") final Include include) {
-    return getByNameInternal(uriInfo, securityContext, fqn, fields, include, null);
+    final Ontology ontology =
+        getByNameInternal(uriInfo, securityContext, fqn, fields, include, null);
+    return mappingHealth.withViewableMappingSource(new Access(uriInfo, securityContext), ontology);
   }
 
   @POST

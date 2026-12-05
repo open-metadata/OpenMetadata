@@ -240,7 +240,12 @@ public final class TestCaseSuggestion {
     }
     String digest =
         digest(create.getTestDefinition(), create.getEntityLink(), create.getParameterValues());
-    if (generatedBy == null || !digest.equals(generatedBy.getContentDigest())) {
+    if (generatedBy == null
+        || generatedBy.getClass_() == null
+        || generatedBy.getClass_().getId() == null) {
+      throw BadRequestException.of("A test case suggestion names the class it was generated for");
+    }
+    if (!digest.equals(generatedBy.getContentDigest())) {
       throw BadRequestException.of(
           "The content digest of a test case suggestion must be that of its test definition, entity"
               + " link and parameter values: %s".formatted(digest));
