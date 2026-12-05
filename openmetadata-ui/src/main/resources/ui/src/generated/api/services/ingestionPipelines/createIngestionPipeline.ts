@@ -601,6 +601,16 @@ export interface Pipeline {
      */
     markDeletedTopics?: boolean;
     /**
+     * Number of messages to sample from each topic when 'Generate Sample Data' is enabled.
+     * Sampling stops early, with fewer messages, when a topic has no more to read within the
+     * per-topic polling window. Pub/Sub does not sample messages.
+     *
+     * No. of messages to fetch during sample data ingestion.
+     *
+     * Number of sample rows to ingest when 'Generate Sample Data' is enabled
+     */
+    sampleDataCount?: number;
+    /**
      * Regex to only fetch topics that matches the pattern.
      */
     topicFilterPattern?: FilterPattern;
@@ -640,12 +650,6 @@ export interface Pipeline {
      * information
      */
     enableAutoClassification?: boolean;
-    /**
-     * No. of messages to fetch during sample data ingestion.
-     *
-     * Number of sample rows to ingest when 'Generate Sample Data' is enabled
-     */
-    sampleDataCount?: number;
     /**
      * Option to turn on/off storing sample data. If enabled, we will ingest sample data for
      * each topic.
