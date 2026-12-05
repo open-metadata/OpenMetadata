@@ -16,6 +16,7 @@ import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
+from botocore.exceptions import ClientError
 from cachetools import LRUCache
 from confluent_kafka import KafkaException
 from pydantic import ValidationError
@@ -299,7 +300,7 @@ def test_kinesis_keeps_a_shard_s_earlier_pages_when_a_later_read_fails():
 
     def throttled_on_second_page(ShardIterator, Limit=None):  # noqa: N803 - boto3 keyword names
         if ShardIterator.endswith(":1"):
-            raise Exception("ProvisionedThroughputExceededException")
+            raise ClientError({"Error": {"Code": "ProvisionedThroughputExceededException"}}, "GetRecords")
         return read_page(ShardIterator=ShardIterator, Limit=Limit)
 
     source.kinesis.get_records.side_effect = throttled_on_second_page
