@@ -13,6 +13,7 @@
 
 import { AxiosError } from 'axios';
 import { useCallback, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { PAGE_SIZE_BASE } from '../../../../constants/constants';
 import { SearchIndex } from '../../../../enums/search.enum';
 import {
@@ -53,6 +54,7 @@ export const useDataFetching = <
 >(
   config: DataFetchingConfig<T, SI>
 ): DataFetchingResult<T> => {
+  const { t } = useTranslation();
   const [entities, setEntities] = useState<T[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -129,14 +131,19 @@ export const useDataFetching = <
         setEntities([]);
         setTotalEntities(0);
         setAggregations(null);
-        showErrorToast(err as AxiosError);
+        showErrorToast(
+          err as AxiosError,
+          t('server.entity-fetch-error', {
+            entity: t('label.search-result-plural'),
+          })
+        );
       } finally {
         if (!isStale()) {
           setLoading(false);
         }
       }
     },
-    [searchIndex, pageSize, transform, buildESQuery, useNlq]
+    [searchIndex, pageSize, transform, buildESQuery, useNlq, t]
   );
 
   // Refetch function

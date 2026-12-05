@@ -6783,6 +6783,7 @@
     "search-ranking-signal-capped": "+{{max}} (limitado a partir de {{raw}})",
     "search-ranking-signals-explanation": "Tier, utilização e votos são aplicados como sinais limitados de desempate após a relevância lexical; não devem superar correspondências de nome mais fortes.",
     "search-ranking-structural-context-explanation": "Os termos da pesquisa corresponderam à estrutura do ativo, como colunas, campos ou partes do FQN, adicionando contexto útil abaixo das correspondências de nome.",
+    "search-results-may-be-incomplete": "Parte da pesquisa não foi concluída, pelo que estes resultados podem estar incompletos.",
     "search-settings-description": "Definições de pesquisa para cada entidade baseadas em classificações.",
     "search-settings-for-entity": "Definições de pesquisa baseadas em classificação para {{entity}}",
     "search-tables-and-columns": "Pesquisar tabelas e colunas",

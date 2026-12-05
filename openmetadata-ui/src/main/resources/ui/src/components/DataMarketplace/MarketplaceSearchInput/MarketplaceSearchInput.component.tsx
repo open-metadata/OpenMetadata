@@ -50,7 +50,7 @@ const MarketplaceSearchInput = ({
   const searchContainerRef = useRef<HTMLFormElement>(null);
   const showsResults = !onSearchChange;
   const isNlq = isNLPEnabled && isNLPActive;
-  const { dataProducts, domains, isSearching, search } =
+  const { dataProducts, domains, isIncomplete, isSearching, search } =
     useMarketplaceEntitySearch();
 
   // GlobalSearchBar is absent on these pages, so bootstrap the store.
@@ -116,6 +116,7 @@ const MarketplaceSearchInput = ({
         <MarketplaceSearchResults
           dataProducts={dataProducts}
           domains={domains}
+          isIncomplete={isIncomplete}
           isSearching={isSearching}
           onSelect={closePopover}
         />

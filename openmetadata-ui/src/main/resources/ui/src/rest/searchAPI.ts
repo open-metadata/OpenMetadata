@@ -333,6 +333,23 @@ export const searchEntityTypeCounts = async (
   return formatSearchQueryResponse(response.data);
 };
 
+/** An NLQ search that timed out or lost shards and returned no hits at all. */
+export class IncompleteSearchResultsError extends Error {
+  constructor() {
+    super('NLQ search was incomplete and returned no results');
+    this.name = 'IncompleteSearchResultsError';
+  }
+}
+
+const isIncompleteSearchResponse = (data: {
+  timed_out?: boolean;
+  partial_results?: boolean;
+  _shards?: { failed?: number };
+}) =>
+  Boolean(data.timed_out) ||
+  Boolean(data.partial_results) ||
+  (data._shards?.failed ?? 0) > 0;
+
 export const nlqSearch = async <
   SI extends SearchIndex,
   TIncludeFields extends SearchSourceFields<SI>
@@ -366,7 +383,17 @@ export const nlqSearch = async <
     },
   });
 
-  return formatSearchQueryResponse<SI, TIncludeFields>(response.data);
+  const isIncomplete = isIncompleteSearchResponse(response.data);
+  // The server keeps a partial answer as a 200 so surviving hits stay usable. Only an
+  // incomplete answer with no hits is a failure: it cannot be told apart from "no matches".
+  if (isIncomplete && response.data.hits.total.value === 0) {
+    throw new IncompleteSearchResultsError();
+  }
+
+  return {
+    ...formatSearchQueryResponse<SI, TIncludeFields>(response.data),
+    isIncomplete,
+  };
 };
 
 export const getNLPEnabledStatus = async () => {

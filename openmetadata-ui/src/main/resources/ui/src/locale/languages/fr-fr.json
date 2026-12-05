@@ -6783,6 +6783,7 @@
     "search-ranking-signal-capped": "+{{max}} (plafonné depuis {{raw}})",
     "search-ranking-signals-explanation": "Le niveau, l'usage et les votes sont appliqués comme signaux de départage plafonnés après la pertinence lexicale ; ils ne doivent pas dépasser les correspondances de nom plus fortes.",
     "search-ranking-structural-context-explanation": "Les termes de recherche correspondent à la structure de l'actif, comme les colonnes, les champs ou les parties du FQN, ce qui ajoute un contexte utile sous les correspondances de nom.",
+    "search-results-may-be-incomplete": "Une partie de la recherche n'a pas abouti, ces résultats peuvent donc être incomplets.",
     "search-settings-description": "Paramètres de recherche pour chaque entité basés sur les classements.",
     "search-settings-for-entity": "Paramètres de recherche basés sur le classement pour {{entity}}",
     "search-tables-and-columns": "Rechercher des tables et des colonnes",

@@ -6783,6 +6783,7 @@
     "search-ranking-signal-capped": "+{{max}} (limitato da {{raw}})",
     "search-ranking-signals-explanation": "Tier, utilizzo e voti vengono applicati dopo la rilevanza lessicale come segnali di spareggio con un tetto massimo; non dovrebbero prevalere sulle corrispondenze di nome più forti.",
     "search-ranking-structural-context-explanation": "I termini della query corrispondono alla struttura dell'asset, come colonne, campi o parti dell'FQN, aggiungendo un contesto utile subito dopo le corrispondenze di nome.",
+    "search-results-may-be-incomplete": "Parte della ricerca non è stata completata, quindi questi risultati potrebbero essere incompleti.",
     "search-settings-description": "Impostazioni di ricerca per ogni entità in base al ranking.",
     "search-settings-for-entity": "Impostazioni di ricerca basate sul ranking per  {{entity}}",
     "search-tables-and-columns": "Cerca tabelle e colonne",
