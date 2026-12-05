@@ -2,12 +2,14 @@ package org.openmetadata.service.ontology;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -23,6 +25,7 @@ import org.openmetadata.schema.type.OntologyColumnBinding;
 import org.openmetadata.schema.type.OntologyJoinStatus;
 import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
+import org.openmetadata.service.security.mask.PIIMasker;
 
 /**
  * What the table bindings of an ontology still need before their rows can be read as records. The
@@ -147,7 +150,52 @@ public final class OntologyMappingHealthRules {
     entries.addAll(keyEntries(bound, context.identities().get(bound.row().conceptId())));
     listOrEmpty(bound.row().columns())
         .forEach(column -> entries.addAll(columnEntries(bound, column, context)));
+    entries.addAll(sensitiveKeyEntries(bound));
+    listOrEmpty(bound.row().columns())
+        .forEach(column -> typeFitEntry(bound, column, context).ifPresent(entries::add));
     return entries;
+  }
+
+  /** A key column whose sample data and profile are masked, in key order. */
+  private static List<OntologyMappingHealthEntry> sensitiveKeyEntries(final BoundTable bound) {
+    if (bound.row().role() == null) {
+      return List.of();
+    }
+    return listOrEmpty(bound.row().subjectKey()).stream()
+        .filter(path -> masked(bound.table(), path))
+        .map(
+            path ->
+                entry(OntologyMappingHealthEntryType.SENSITIVE_KEY_COLUMN, bound)
+                    .withColumnPath(path))
+        .toList();
+  }
+
+  private static boolean masked(final Table table, final List<String> path) {
+    final List<Column> resolved = OntologyBindingRules.resolveColumnPath(table, path);
+    return !resolved.isEmpty() && PIIMasker.isColumnMasked(table, resolved);
+  }
+
+  /** A column bound to a DATA property whose one XSD datatype the column's type cannot hold. */
+  private static Optional<OntologyMappingHealthEntry> typeFitEntry(
+      final BoundTable bound, final OntologyColumnBinding column, final Context context) {
+    final OntologyProperty property = context.properties().get(column.getPropertyId());
+    final Column resolved =
+        OntologyBindingRules.resolveColumn(bound.table(), column.getColumnPath());
+    if (property == null
+        || resolved == null
+        || property.getKind() != OntologyPropertyKind.DATA
+        || listOrEmpty(property.getRange()).size() != 1) {
+      return Optional.empty();
+    }
+    final URI datatype = property.getRange().getFirst();
+    return OntologyColumnTypeFit.mismatched(datatype, resolved.getDataType())
+        ? Optional.of(
+            entry(OntologyMappingHealthEntryType.COLUMN_TYPE_MISMATCH, bound)
+                .withProperty(property.getEntityReference())
+                .withColumnPath(column.getColumnPath())
+                .withDataType(resolved.getDataType())
+                .withPropertyDatatype(datatype))
+        : Optional.empty();
   }
 
   /** A contributing table's key pairs with the identity table's key column by column. */

@@ -333,6 +333,15 @@ public class PIIMasker {
         .collect(Collectors.joining(Entity.SEPARATOR));
   }
 
+  /**
+   * Whether the sample data and profile of the last column of {@code columnPath}, a path from a
+   * top-level column of {@code table} down to the column, are masked: the table, the column or a
+   * column above it carries the sensitive tag.
+   */
+  public static boolean isColumnMasked(Table table, List<Column> columnPath) {
+    return hasPiiSensitiveTag(table) || hasPiiSensitiveTagInPath(columnPath);
+  }
+
   private static boolean hasPiiSensitiveTagInPath(List<Column> columnPath) {
     // The leaf's tag set covers itself and its descendants (getAllTags); ancestors only their own.
     if (hasPiiSensitiveTag(columnPath.getLast())) {
@@ -528,7 +537,9 @@ public class PIIMasker {
   }
 
   private static boolean hasPiiSensitiveTag(Table table) {
-    return table.getTags().stream().map(TagLabel::getTagFQN).anyMatch(SENSITIVE_PII_TAG::equals);
+    return listOrEmpty(table.getTags()).stream()
+        .map(TagLabel::getTagFQN)
+        .anyMatch(SENSITIVE_PII_TAG::equals);
   }
 
   private static boolean hasPiiSensitiveTag(Container container) {

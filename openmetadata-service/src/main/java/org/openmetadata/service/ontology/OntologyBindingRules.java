@@ -4,6 +4,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.core.Response;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -218,17 +219,30 @@ public final class OntologyBindingRules {
   }
 
   public static Column resolveColumn(final Table table, final List<String> path) {
+    final List<Column> resolved = resolveColumnPath(table, path);
+    return resolved.isEmpty() ? null : resolved.getLast();
+  }
+
+  /**
+   * The columns from a top-level column down to the one {@code path} names, one for each segment,
+   * or an empty list when a segment names no column.
+   */
+  public static List<Column> resolveColumnPath(final Table table, final List<String> path) {
+    final List<Column> resolved = new ArrayList<>();
     List<? extends FieldInterface> candidates = ChildFieldResolver.childrenOf(table, Entity.TABLE);
-    FieldInterface selected = null;
     for (final String segment : path) {
-      selected =
+      final FieldInterface selected =
           candidates.stream()
               .filter(column -> segment.equals(column.getName()))
               .findFirst()
               .orElse(null);
-      candidates = selected == null ? List.of() : listOrEmpty(selected.getChildren());
+      if (!(selected instanceof Column column)) {
+        return List.of();
+      }
+      resolved.add(column);
+      candidates = listOrEmpty(column.getChildren());
     }
-    return selected instanceof Column column ? column : null;
+    return resolved;
   }
 
   /**
