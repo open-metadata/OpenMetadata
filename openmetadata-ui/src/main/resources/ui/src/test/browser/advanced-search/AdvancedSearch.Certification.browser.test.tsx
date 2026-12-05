@@ -16,5 +16,15 @@ import { describeAdvancedSearchField } from './advancedSearchField.contract';
 describeAdvancedSearchField({
   id: 'Certification',
   name: 'certification.tagLabel.tagFQN',
-  suggestField: { index: 'tag', field: 'fullyQualifiedName' },
+  suggestField: {
+    index: 'tag',
+    field: 'fullyQualifiedName',
+    q: {
+      query: {
+        bool: {
+          must: { term: { 'classification.name.keyword': 'certification' } },
+        },
+      },
+    },
+  },
 });

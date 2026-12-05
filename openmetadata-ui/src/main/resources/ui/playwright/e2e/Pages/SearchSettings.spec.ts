@@ -202,6 +202,42 @@ test.describe('Search Settings', () => {
       }
     );
 
+    // Confirming would delete the column index that later specs search, so this stops at Cancel.
+    test(
+      'Column indexing asks for confirmation before turning off',
+      migratedTo.browser(
+        'src/test/browser/search-settings/SearchSettings.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await settingClick(page, GlobalSettingOptions.SEARCH_SETTINGS);
+
+        const columnIndexingToggle = page.getByTestId(
+          'enable-column-indexing-switch'
+        );
+        const columnIndexingSwitch = columnIndexingToggle.getByRole('switch');
+
+        await expect(columnIndexingSwitch).toBeChecked();
+
+        await columnIndexingToggle.click();
+
+        await expect(
+          page.getByText(
+            'Turning off column indexing deletes the column search index'
+          )
+        ).toBeVisible();
+
+        await page.getByTestId('cancel').click();
+
+        await expect(page.getByTestId('save-button')).not.toBeVisible();
+        await expect(columnIndexingSwitch).toBeChecked();
+
+        await page.reload();
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(columnIndexingSwitch).toBeChecked();
+      }
+    );
+
     test(
       'Update entity search settings',
       migratedTo.browser(
@@ -681,6 +717,41 @@ test.describe('Search Settings', () => {
 
           const revertedPreviewResponse = await revertedPreviewPromise;
           expect(revertedPreviewResponse.status()).toBe(200);
+        }
+      );
+
+      test(
+        'Preview config updates when restore defaults returns empty search fields',
+        migratedTo.browser(
+          'src/test/browser/search-settings/EntitySearchSettings.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          await settingClick(page, GlobalSettingOptions.SEARCH_SETTINGS);
+          const tableCard = page.getByTestId(mockEntitySearchSettings.key);
+          await tableCard.click();
+
+          await expect(page).toHaveURL(
+            new RegExp(mockEntitySearchSettings.url + '$')
+          );
+          await waitForAllLoadersToDisappear(page);
+
+          await page.getByTestId('restore-defaults-btn').click();
+          await toastNotification(
+            page,
+            /Search Settings restored successfully/
+          );
+
+          // Reload so the page re-fetches the restored config and triggers preview.
+          const previewPromise = page.waitForResponse('/api/v1/search/preview');
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          const previewResponse = await previewPromise;
+          await waitForAllLoadersToDisappear(page);
+
+          const body = previewResponse.request().postDataJSON();
+
+          // After restore the preview API must be called — body must be present.
+          expect(body).not.toBeNull();
+          expect(body?.searchSettings?.assetTypeConfigurations).toBeDefined();
         }
       );
     }

@@ -13,65 +13,139 @@
 
 /**
  * playwright/e2e/Flow/ExploreAggregationCountsMatching.spec.ts: a search from
- * Explore without a tab shows every entity type's count on its tab, and opens
- * the tab with the most matches. Real page; only the network is mocked. That
- * the counts and each tab's results agree on the real index is the search
- * server's concern (SearchCountConsistencyIT).
+ * Explore without a tab shows every entity type's count on its tab, opens the
+ * tab with the most matches, and each tab asks for its own first page. Real
+ * page; only the network is mocked. That the counts and each tab's results
+ * agree on the real index is the search server's concern
+ * (SearchCountConsistencyIT).
  */
+import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { openExplore, serveExplore } from '../advanced-search/queryBuilder';
 import { uid } from '../fixtures/entities';
 import { makeTable } from '../fixtures/table';
+import { worker } from '../msw';
 import { scaled, suiteTimeout } from '../timeouts';
 
-/** Entity type → its Explore tab, with the count the server reports. */
-const TABS = [
-  { entityType: 'table', tab: 'tables-tab', count: 3 },
-  { entityType: 'topic', tab: 'topics-tab', count: 2 },
-  { entityType: 'databaseSchema', tab: 'database schemas-tab', count: 1 },
-  { entityType: 'glossaryTerm', tab: 'glossary terms-tab', count: 1 },
+const docs = (prefix: string, entityType: string, count: number) =>
+  Array.from({ length: count }, (_, i) => {
+    const name = `customers_${entityType}_${i + 1}`;
+
+    return {
+      id: uid(prefix, i + 1),
+      name,
+      displayName: name,
+      fullyQualifiedName: `svc.db.${name}`,
+      entityType,
+    };
+  });
+
+/**
+ * Entity type → its Explore tab and results. Database Schemas has the most
+ * matches, so it opens rather than Tables, the first tab.
+ */
+const TABS: {
+  entityType: string;
+  tab: string;
+  docs: { name: string; fullyQualifiedName?: string }[];
+}[] = [
+  {
+    entityType: 'databaseSchema',
+    tab: 'database schemas-tab',
+    docs: docs('7c1d2e30', 'databaseSchema', 2),
+  },
+  {
+    entityType: 'table',
+    tab: 'tables-tab',
+    docs: [
+      makeTable({
+        id: uid('7c1d2e3f', 1),
+        name: 'customers_table_1',
+        displayName: 'customers_table_1',
+        fullyQualifiedName: 'svc.db.schema.customers_table_1',
+      }),
+    ],
+  },
+  {
+    entityType: 'topic',
+    tab: 'topics-tab',
+    docs: docs('7c1d2e31', 'topic', 1),
+  },
 ];
 
-const TABLES = [1, 2, 3].map((i) =>
-  makeTable({
-    id: uid('7c1d2e3f', i),
-    name: `customers_${i}`,
-    fullyQualifiedName: `svc.db.schema.customers_${i}`,
-  })
-);
+const shown = () =>
+  page
+    .getByTestId('entity-header-display-name')
+    .elements()
+    .map((name) => name.textContent);
+
+/** A tab's first page of results, as Explore asks for it. */
+const isFirstPage = (q: URLSearchParams, index: string) =>
+  q.get('index') === index &&
+  q.get('q') === 'customers' &&
+  q.get('track_total_hits') === 'true' &&
+  q.get('size') === '15' &&
+  q.get('from') === '0';
 
 describe('Explore tab counts', suiteTimeout(90_000), () => {
-  test('every tab shows its count and the busiest tab opens', async () => {
+  test('every tab shows its count, the busiest opens and each tab searches its own index', async () => {
     const explore = serveExplore({
-      corpus: { table: TABLES },
+      corpus: Object.fromEntries(TABS.map((t) => [t.entityType, t.docs])),
       counts: Object.fromEntries(
-        TABS.map(({ entityType, count }) => [entityType, count])
+        TABS.map((t) => [t.entityType, t.docs.length])
       ),
     });
+    // The summary panel opens each tab's first result.
+    const all = TABS.flatMap((t) => t.docs);
+    worker.use(
+      http.get('/api/v1/:endpoint/name/:fqn', ({ params }) => {
+        const doc = all.find((d) => d.fullyQualifiedName === params.fqn);
+
+        return doc
+          ? HttpResponse.json(doc)
+          : HttpResponse.json({ code: 404 }, { status: 404 });
+      })
+    );
     await openExplore('/explore?search=customers');
 
-    // The busiest tab opens with its results; its badge then shows their total.
+    const [busiest, ...others] = TABS;
+
     await expect
-      .element(page.getByTestId('entity-header-display-name'), {
-        timeout: scaled(30_000),
-      })
-      .toHaveLength(TABLES.length);
+      .poll(() => shown(), { timeout: scaled(30_000) })
+      .toEqual(busiest.docs.map((d) => d.name));
     await expect
-      .element(page.getByTestId('tables-tab'))
+      .element(page.getByTestId(busiest.tab))
       .toHaveAttribute('aria-selected', 'true');
 
-    for (const { tab, count } of TABS) {
+    for (const { tab, docs: tabDocs } of TABS) {
       await expect
         .element(page.getByTestId(tab).getByTestId('filter-count'))
-        .toHaveTextContent(String(count));
+        .toHaveTextContent(String(tabDocs.length));
     }
 
     expect(explore.counts.map((q) => q.get('q'))).toEqual(['customers']);
     expect(
-      explore.searches
-        .filter((q) => q.get('track_total_hits') === 'true')
-        .map((q) => q.get('index'))
-    ).toEqual(['table']);
+      explore.searches.filter((q) => q.get('track_total_hits') === 'true')
+    ).toEqual([
+      expect.toSatisfy((q: URLSearchParams) =>
+        isFirstPage(q, busiest.entityType)
+      ),
+    ]);
+
+    for (const { entityType, tab, docs: tabDocs } of others) {
+      const from = explore.searches.length;
+      await userEvent.click(page.getByTestId(tab));
+
+      await expect
+        .element(page.getByTestId(tab))
+        .toHaveAttribute('aria-selected', 'true');
+      await expect
+        .poll(() =>
+          explore.searches.slice(from).some((q) => isFirstPage(q, entityType))
+        )
+        .toBe(true);
+      await expect.poll(() => shown()).toEqual(tabDocs.map((d) => d.name));
+    }
   });
 });

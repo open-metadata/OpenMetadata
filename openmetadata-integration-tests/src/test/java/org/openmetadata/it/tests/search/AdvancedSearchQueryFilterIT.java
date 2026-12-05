@@ -1,13 +1,17 @@
 package org.openmetadata.it.tests.search;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.exists;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.must;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.mustNot;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.should;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.term;
 
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -20,6 +24,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.tests.search.AdvancedSearchSeed.AssetPair;
+import org.openmetadata.it.tests.search.AdvancedSearchSeed.Pointer;
 import org.openmetadata.it.tests.search.AdvancedSearchSeed.Seeded;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.TestNamespace;
@@ -50,51 +55,45 @@ class AdvancedSearchQueryFilterIT {
   private static final String ENTITY_STATUS_FIELD = "entityStatus";
   private static final String COLUMN_TAGS_FIELD = "columns.tags.tagFQN";
   private static final String ABSENT_WORD = "xyzzyquux";
+  private static final String STATUS_FIXTURE = "Entity status fixture";
 
   private static TestNamespace seedNamespace;
   private static Map<AssetPair, Seeded> seeded;
 
   /** An advanced-search field, the pair it is seeded on, and where the matching doc holds it. */
   enum SearchField {
-    OWNERS("ownerDisplayName", AssetPair.TABLES, "/ownerDisplayName/0", true),
-    TAGS("tags.tagFQN", AssetPair.TABLES, "/tags/0/tagFQN", true),
-    TIER("tier.tagFQN", AssetPair.TOPICS, "/tier/tagFQN", true),
-    SERVICE("service.displayName.keyword", AssetPair.TABLES, "/service/displayName", false),
-    DATABASE("database.displayName.keyword", AssetPair.TABLES, "/database/displayName", false),
+    OWNERS("ownerDisplayName", AssetPair.TABLES, Pointer.OWNER, true),
+    TAGS("tags.tagFQN", AssetPair.TABLES, Pointer.TAG, true),
+    TIER("tier.tagFQN", AssetPair.TOPICS, Pointer.TIER, true),
+    SERVICE("service.displayName.keyword", AssetPair.TABLES, Pointer.SERVICE, false),
+    DATABASE("database.displayName.keyword", AssetPair.TABLES, Pointer.DATABASE, false),
     DATABASE_SCHEMA(
-        "databaseSchema.displayName.keyword",
-        AssetPair.TABLES,
-        "/databaseSchema/displayName",
-        false),
-    COLUMN("columns.name.keyword", AssetPair.TABLES, "/columns/0/name", false),
-    DISPLAY_NAME("displayName.keyword", AssetPair.TABLES, "/displayName", false),
-    SERVICE_TYPE("serviceType", AssetPair.TABLES, "/serviceType", false),
+        "databaseSchema.displayName.keyword", AssetPair.TABLES, Pointer.DATABASE_SCHEMA, false),
+    COLUMN("columns.name.keyword", AssetPair.TABLES, Pointer.COLUMN, false),
+    DISPLAY_NAME("displayName.keyword", AssetPair.TABLES, Pointer.DISPLAY_NAME, false),
+    SERVICE_TYPE("serviceType", AssetPair.TABLES, Pointer.SERVICE_TYPE, false),
     SCHEMA_FIELD(
-        "messageSchema.schemaFields.name.keyword",
-        AssetPair.TOPICS,
-        "/messageSchema/schemaFields/0/name",
-        true),
+        "messageSchema.schemaFields.name.keyword", AssetPair.TOPICS, Pointer.SCHEMA_FIELD, true),
     CONTAINER_COLUMN(
-        "dataModel.columns.name.keyword", AssetPair.CONTAINERS, "/dataModel/columns/0/name", true),
-    DATA_MODEL_TYPE("dataModelType", AssetPair.DATA_MODELS, "/dataModelType", false),
-    FIELD("fields.name.keyword", AssetPair.SEARCH_INDEXES, "/fields/0/name", false),
-    TASK("tasks.displayName.keyword", AssetPair.PIPELINES, "/tasks/0/displayName", true),
-    DOMAINS("domains.displayName.keyword", AssetPair.TABLES, "/domains/0/displayName", true),
-    NAME("name.keyword", AssetPair.TABLES, "/name", false),
-    PROJECT("project.keyword", AssetPair.DATA_MODELS, "/project", true),
-    CHART("charts.displayName.keyword", AssetPair.DASHBOARDS, "/charts/0/displayName", true),
+        "dataModel.columns.name.keyword", AssetPair.CONTAINERS, Pointer.CONTAINER_COLUMN, true),
+    DATA_MODEL_TYPE("dataModelType", AssetPair.DATA_MODELS, Pointer.DATA_MODEL_TYPE, false),
+    FIELD("fields.name.keyword", AssetPair.SEARCH_INDEXES, Pointer.FIELD, false),
+    TASK("tasks.displayName.keyword", AssetPair.PIPELINES, Pointer.TASK, true),
+    DOMAINS("domains.displayName.keyword", AssetPair.TABLES, Pointer.DOMAIN, true),
+    NAME("name.keyword", AssetPair.TABLES, Pointer.NAME, false),
+    PROJECT("project.keyword", AssetPair.DATA_MODELS, Pointer.PROJECT, true),
+    CHART("charts.displayName.keyword", AssetPair.DASHBOARDS, Pointer.CHART, true),
     RESPONSE_SCHEMA_FIELD(
         "responseSchema.schemaFields.name.keyword",
         AssetPair.API_ENDPOINTS,
-        "/responseSchema/schemaFields/0/name",
+        Pointer.RESPONSE_SCHEMA_FIELD,
         true),
     REQUEST_SCHEMA_FIELD(
         "requestSchema.schemaFields.name.keyword",
         AssetPair.API_ENDPOINTS,
-        "/requestSchema/schemaFields/0/name",
+        Pointer.REQUEST_SCHEMA_FIELD,
         true),
-    DATA_PRODUCT(
-        "dataProducts.displayName.keyword", AssetPair.TABLES, "/dataProducts/0/displayName", true);
+    DATA_PRODUCT("dataProducts.displayName.keyword", AssetPair.TABLES, Pointer.DATA_PRODUCT, true);
 
     final String field;
     final AssetPair pair;
@@ -134,8 +133,8 @@ class AdvancedSearchQueryFilterIT {
         case NOT_EQUALS -> mustNot(term(field, value));
         case CONTAINS -> contains(field, value);
         case NOT_CONTAINS -> mustNot(contains(field, value));
-        case ANY_IN -> Map.of("bool", Map.of("should", List.of(term(field, value))));
-        case NOT_IN -> Map.of("bool", Map.of("must", List.of(mustNot(term(field, value)))));
+        case ANY_IN -> should(List.of(term(field, value)));
+        case NOT_IN -> must(List.of(mustNot(term(field, value))));
         case IS_NULL -> mustNot(exists(field));
         case IS_NOT_NULL -> exists(field);
       };
@@ -157,13 +156,7 @@ class AdvancedSearchQueryFilterIT {
   static void seed() {
     seedNamespace = new TestNamespace(AdvancedSearchQueryFilterIT.class.getSimpleName());
     seedNamespace.setMethodId("seed");
-    Map<AssetPair, List<String>> pointers =
-        Arrays.stream(SearchField.values())
-            .collect(
-                Collectors.groupingBy(
-                    field -> field.pair,
-                    Collectors.mapping(field -> field.pointer, Collectors.toList())));
-    seeded = AdvancedSearchSeed.seed(seedNamespace, pointers);
+    seeded = AdvancedSearchSeed.seed(seedNamespace);
   }
 
   @AfterAll
@@ -182,7 +175,11 @@ class AdvancedSearchQueryFilterIT {
   @MethodSource("fieldsAndConditions")
   void everyConditionMatchesOnTheRealMapping(SearchField field, Condition condition) {
     Seeded pair = seeded.get(field.pair);
-    String value = lower(pair.matchingDoc().at(field.pointer).asText());
+    String expected = pair.expected().get(field.pointer);
+    assertThat(pair.matchingDoc().at(field.pointer).asText())
+        .as("indexed %s of the matching %s", field.pointer, field.pair)
+        .isEqualTo(expected);
+    String value = lower(expected);
     Map<String, Object> filter =
         SearchAssetFixtures.oneRule(condition.clause(field.field, value), pair.ids());
 
@@ -204,48 +201,49 @@ class AdvancedSearchQueryFilterIT {
         withStatus("dataProducts", createDataProduct(ns), EntityStatus.IN_REVIEW);
     List<String> ids = idsOf(approvedTerm, draftModel, inReviewProduct);
 
-    awaitStatus(EntityStatus.APPROVED, ids, approvedTerm);
-    awaitStatus(EntityStatus.DRAFT, ids, draftModel);
-    awaitStatus(EntityStatus.IN_REVIEW, ids, inReviewProduct);
-    assertThat(SearchAssetFixtures.searchIds(statusFilter(Condition.NOT_EQUALS, ids)))
-        .as("Status != Approved drops the term and keeps the other types")
-        .containsExactlyInAnyOrderElementsOf(idsOf(draftModel, inReviewProduct));
+    awaitStatus(Condition.EQUALS, EntityStatus.APPROVED, ids, idsOf(approvedTerm));
+    awaitStatus(Condition.EQUALS, EntityStatus.DRAFT, ids, idsOf(draftModel));
+    awaitStatus(Condition.EQUALS, EntityStatus.IN_REVIEW, ids, idsOf(inReviewProduct));
+    awaitStatus(
+        Condition.NOT_EQUALS, EntityStatus.APPROVED, ids, idsOf(draftModel, inReviewProduct));
   }
 
   @Test
   void descriptionConditions(TestNamespace ns) {
-    String word = "unique" + ns.uniqueShortId();
-    String phrase = "the word " + word + " to test";
+    String phrase = "the word unique" + ns.uniqueShortId() + " to test";
     String schema = DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName();
     String described =
-        SearchAssetFixtures.client()
-            .tables()
-            .create(
+        createTable(
+                ns,
                 tableRequest(ns, schema, "described", List.of(column(null)))
                     .withDescription(
                         "This is a table description containing " + phrase + " the search."))
             .getId()
             .toString();
-    String undescribed =
-        createTable(ns, schema, "undescribed", List.of(column(null))).getId().toString();
+    String undescribed = createTable(ns, schema, "undescribed", null);
     List<String> ids = List.of(described, undescribed);
     awaitAllIndexed(ids);
 
-    assertKept(
-        ids,
-        List.of(
-            new Expectation("contains", matchPhrase(phrase), Set.of(described)),
-            new Expectation("not contains", mustNot(matchPhrase(phrase)), Set.of(undescribed)),
-            new Expectation(
-                "not contains absent", mustNot(matchPhrase(ABSENT_WORD)), Set.copyOf(ids)),
-            new Expectation("is not null", exists(DESCRIPTION_FIELD), Set.of(described)),
-            new Expectation("is null", mustNot(exists(DESCRIPTION_FIELD)), Set.of(undescribed)),
-            new Expectation(
-                "status complete", term(DESCRIPTION_STATUS_FIELD, "COMPLETE"), Set.of(described)),
-            new Expectation(
-                "status incomplete",
-                term(DESCRIPTION_STATUS_FIELD, "INCOMPLETE"),
-                Set.of(undescribed))));
+    assertKept(ids, descriptionExpectations(phrase, described, undescribed));
+  }
+
+  private static List<Expectation> descriptionExpectations(
+      String phrase, String described, String undescribed) {
+    return List.of(
+        new Expectation("contains", matchPhrase(phrase), Set.of(described)),
+        new Expectation("not contains", mustNot(matchPhrase(phrase)), Set.of(undescribed)),
+        new Expectation(
+            "not contains absent",
+            mustNot(matchPhrase(ABSENT_WORD)),
+            Set.of(described, undescribed)),
+        new Expectation("is not null", exists(DESCRIPTION_FIELD), Set.of(described)),
+        new Expectation("is null", mustNot(exists(DESCRIPTION_FIELD)), Set.of(undescribed)),
+        new Expectation(
+            "status complete", term(DESCRIPTION_STATUS_FIELD, "COMPLETE"), Set.of(described)),
+        new Expectation(
+            "status incomplete",
+            term(DESCRIPTION_STATUS_FIELD, "INCOMPLETE"),
+            Set.of(undescribed)));
   }
 
   @Test
@@ -253,9 +251,9 @@ class AdvancedSearchQueryFilterIT {
     String tag1 = tagFqn(ns, "tagone");
     String tag2 = tagFqn(ns, "tagtwo");
     String schema = DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName();
-    String table1 = createTable(ns, schema, "first", List.of(column(tag1))).getId().toString();
-    String table2 = createTable(ns, schema, "second", List.of(column(tag2))).getId().toString();
-    String untagged = createTable(ns, schema, "untagged", List.of(column(null))).getId().toString();
+    String table1 = createTable(ns, schema, "first", tag1);
+    String table2 = createTable(ns, schema, "second", tag2);
+    String untagged = createTable(ns, schema, "untagged", null);
     List<String> ids = List.of(table1, table2, untagged);
     awaitAllIndexed(ids);
 
@@ -265,12 +263,7 @@ class AdvancedSearchQueryFilterIT {
   private static List<Expectation> columnTagExpectations(
       String tag1, String tag2, String table1, String table2, String untagged) {
     Map<String, Object> anyIn =
-        Map.of(
-            "bool",
-            Map.of(
-                "should",
-                List.of(
-                    term(COLUMN_TAGS_FIELD, lower(tag1)), term(COLUMN_TAGS_FIELD, lower(tag2)))));
+        should(List.of(term(COLUMN_TAGS_FIELD, lower(tag1)), term(COLUMN_TAGS_FIELD, lower(tag2))));
     return List.of(
         columnTag(Condition.EQUALS, tag1, Set.of(table1)),
         columnTag(Condition.EQUALS, tag2, Set.of(table2)),
@@ -290,18 +283,19 @@ class AdvancedSearchQueryFilterIT {
 
   /** Every document carries a descriptionStatus, so this waits until all of {@code ids} index. */
   private static void awaitAllIndexed(List<String> ids) {
-    SearchAssetFixtures.awaitIds(
+    SearchAssetFixtures.awaitExactIds(
+        "all fixtures indexed",
         SearchAssetFixtures.oneRule(exists(DESCRIPTION_STATUS_FIELD), ids),
-        found -> found.containsAll(ids));
+        ids);
   }
 
   private static void assertKept(List<String> ids, List<Expectation> expectations) {
-    for (Expectation expectation : expectations) {
-      assertThat(
-              SearchAssetFixtures.searchIds(SearchAssetFixtures.oneRule(expectation.clause(), ids)))
-          .as(expectation.label())
-          .containsExactlyInAnyOrderElementsOf(expectation.kept());
-    }
+    expectations.forEach(
+        expectation ->
+            SearchAssetFixtures.awaitExactIds(
+                expectation.label(),
+                SearchAssetFixtures.oneRule(expectation.clause(), ids),
+                expectation.kept()));
   }
 
   private static List<String> keptIds(Seeded pair, Kept kept) {
@@ -319,43 +313,39 @@ class AdvancedSearchQueryFilterIT {
         collection,
         entity,
         JsonUtils.valueToTree(
-            List.of(Map.of("op", "add", "path", "/entityStatus", "value", status.value()))));
+            List.of(SearchAssetFixtures.addOperation("/entityStatus", status.value()))));
     return entity;
   }
 
   private static EntityInterface<?> createDataProduct(TestNamespace ns) {
-    String domain =
-        ns.trackRoot(
-                Entity.DOMAIN,
-                SearchAssetFixtures.client()
-                    .domains()
-                    .create(
-                        new CreateDomain()
-                            .withName(ns.prefix("status_domain"))
-                            .withDomainType(CreateDomain.DomainType.AGGREGATE)
-                            .withDescription("Entity status fixture")))
-            .getFullyQualifiedName();
     return SearchAssetFixtures.client()
         .dataProducts()
         .create(
             new CreateDataProduct()
                 .withName(ns.prefix("status_product"))
-                .withDomains(List.of(domain))
-                .withDescription("Entity status fixture"));
+                .withDomains(List.of(createDomainFqn(ns)))
+                .withDescription(STATUS_FIXTURE));
+  }
+
+  private static String createDomainFqn(TestNamespace ns) {
+    return ns.trackRoot(
+            Entity.DOMAIN,
+            SearchAssetFixtures.client()
+                .domains()
+                .create(
+                    new CreateDomain()
+                        .withName(ns.prefix("status_domain"))
+                        .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                        .withDescription(STATUS_FIXTURE)))
+        .getFullyQualifiedName();
   }
 
   private static void awaitStatus(
-      EntityStatus status, List<String> ids, EntityInterface<?> expected) {
-    Set<String> found =
-        SearchAssetFixtures.awaitIds(
-            SearchAssetFixtures.oneRule(term(ENTITY_STATUS_FIELD, status.value()), ids),
-            hits -> hits.contains(expected.getId().toString()));
-    assertThat(found).as("Status == %s", status).containsExactly(expected.getId().toString());
-  }
-
-  private static Map<String, Object> statusFilter(Condition condition, List<String> ids) {
-    return SearchAssetFixtures.oneRule(
-        condition.clause(ENTITY_STATUS_FIELD, EntityStatus.APPROVED.value()), ids);
+      Condition condition, EntityStatus status, List<String> ids, List<String> expected) {
+    SearchAssetFixtures.awaitExactIds(
+        "Status " + condition + " " + status,
+        SearchAssetFixtures.oneRule(condition.clause(ENTITY_STATUS_FIELD, status.value()), ids),
+        expected);
   }
 
   private static List<String> idsOf(EntityInterface<?>... entities) {
@@ -373,9 +363,14 @@ class AdvancedSearchQueryFilterIT {
         : column.withTags(List.of(SearchAssetFixtures.label(tagFqn, TagSource.CLASSIFICATION)));
   }
 
-  private static Table createTable(
-      TestNamespace ns, String schema, String name, List<Column> columns) {
-    return SearchAssetFixtures.client().tables().create(tableRequest(ns, schema, name, columns));
+  private static String createTable(TestNamespace ns, String schema, String name, String tagFqn) {
+    return createTable(ns, tableRequest(ns, schema, name, List.of(column(tagFqn))))
+        .getId()
+        .toString();
+  }
+
+  private static Table createTable(TestNamespace ns, CreateTable request) {
+    return SearchAssetFixtures.client().tables().create(request);
   }
 
   private static CreateTable tableRequest(
@@ -390,20 +385,8 @@ class AdvancedSearchQueryFilterIT {
     return value.toLowerCase(Locale.ROOT);
   }
 
-  private static Map<String, Object> term(String field, String value) {
-    return Map.of("term", Map.of(field, value));
-  }
-
   private static Map<String, Object> contains(String field, String value) {
     return Map.of("wildcard", Map.of(field, Map.of("value", "*" + value + "*")));
-  }
-
-  private static Map<String, Object> exists(String field) {
-    return Map.of("exists", Map.of("field", field));
-  }
-
-  private static Map<String, Object> mustNot(Map<String, Object> clause) {
-    return Map.of("bool", Map.of("must_not", clause));
   }
 
   private static Map<String, Object> matchPhrase(String phrase) {

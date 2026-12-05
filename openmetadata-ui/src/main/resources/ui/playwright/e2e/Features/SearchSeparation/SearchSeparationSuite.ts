@@ -167,7 +167,7 @@ export function registerFilterSeparationSuite(
     test(
       'SearchIndexApp recreate reindex preserves searchable separation',
       migratedTo.javaIT(
-        'SearchFacetSeparationIT#recreateReindexKeepsFacetsSeparate'
+        'SearchFacetSeparationIT#reindexEntitiesKeepsFacetsSeparate'
       ),
       async ({ page }) => {
         // POST /api/v1/search/reindexEntities requires admin scope. createAdminApiContext fetches

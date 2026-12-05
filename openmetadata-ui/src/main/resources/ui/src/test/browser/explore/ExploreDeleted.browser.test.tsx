@@ -143,15 +143,15 @@ describe('Explore deleted flag', suiteTimeout(90_000), () => {
       await openExplore(`/explore?${params}`);
 
       await expect
-        .poll(() => resultsSearch(explore.searches), {
-          timeout: scaled(30_000),
-        })
-        .toBeDefined();
+        .poll(
+          () => {
+            const search = resultsSearch(explore.searches);
 
-      const search = resultsSearch(explore.searches) as URLSearchParams;
-
-      expect(search.get('deleted')).toBe(sent);
-      expect(queryFilterOf(search)).toEqual(filterFor(clause));
+            return search && [search.get('deleted'), queryFilterOf(search)];
+          },
+          { timeout: scaled(30_000) }
+        )
+        .toEqual([sent, filterFor(clause)]);
     }
   );
 
@@ -186,7 +186,7 @@ describe('Explore deleted flag', suiteTimeout(90_000), () => {
   };
 
   test('with Deleted off, quick filters suggest from live assets', async () => {
-    const explore = serveExplore({ values: [OWNER, DOMAIN] });
+    const explore = serveExplore({ values: [OWNER, DOMAIN, 'table'] });
     await openExplore();
 
     for (const { label, field, value } of QUICK_FILTERS) {
@@ -195,7 +195,20 @@ describe('Explore deleted flag', suiteTimeout(90_000), () => {
       expect(request?.get('deleted')).toBe('false');
 
       await userEvent.keyboard('{Escape}');
+
+      await expect.element(menu()).not.toBeInTheDocument();
     }
+
+    await userEvent.click(page.getByTestId('search-dropdown-Data Assets'));
+
+    await expect.element(menu().getByTestId('table')).toBeVisible();
+
+    const dataAssets = explore.aggregates
+      .filter((q) => q.get('field')?.startsWith('entityType'))
+      .map((q) => q.get('deleted'));
+
+    expect(dataAssets).toContain('false');
+    expect(dataAssets).not.toContain('true');
   });
 
   test('with Deleted on, quick filters suggest and search deleted assets', async () => {
@@ -214,11 +227,8 @@ describe('Explore deleted flag', suiteTimeout(90_000), () => {
       expect(request?.get('deleted')).toBe('true');
 
       const from = explore.searches.length;
+      // Explore's quick filters apply on pick (immediateApply): no Update button.
       await userEvent.click(menu().getByTestId(value));
-      const update = page.getByTestId('update-btn');
-      if (update.query()) {
-        await userEvent.click(update);
-      }
 
       await expect
         .poll(() =>

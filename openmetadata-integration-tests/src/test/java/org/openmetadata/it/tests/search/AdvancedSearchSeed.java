@@ -2,6 +2,7 @@ package org.openmetadata.it.tests.search;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -28,7 +29,14 @@ import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.CreateTopic;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.entity.classification.Tag;
+import org.openmetadata.schema.entity.data.Chart;
+import org.openmetadata.schema.entity.data.Database;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.APISchema;
 import org.openmetadata.schema.type.ChartType;
 import org.openmetadata.schema.type.Column;
@@ -49,9 +57,38 @@ import org.openmetadata.service.Entity;
 /**
  * Seeds one matching and one other asset per type the advanced-search fields live on. The matching
  * asset carries a value in every field of its type; the other carries a different value, or none
- * where the field is optional, so {@code Is null} has a document to find.
+ * where the field is optional, so {@code Is null} has a document to find. Each pair records the
+ * value its matching document should hold at each JSON pointer, so a test can check the index
+ * against what was seeded rather than against what the index returned.
  */
 final class AdvancedSearchSeed {
+
+  /** Where a matching document holds each advanced-search field. */
+  static final class Pointer {
+    static final String OWNER = "/ownerDisplayName/0";
+    static final String TAG = "/tags/0/tagFQN";
+    static final String TIER = "/tier/tagFQN";
+    static final String SERVICE = "/service/displayName";
+    static final String DATABASE = "/database/displayName";
+    static final String DATABASE_SCHEMA = "/databaseSchema/displayName";
+    static final String COLUMN = "/columns/0/name";
+    static final String DISPLAY_NAME = "/displayName";
+    static final String SERVICE_TYPE = "/serviceType";
+    static final String SCHEMA_FIELD = "/messageSchema/schemaFields/0/name";
+    static final String CONTAINER_COLUMN = "/dataModel/columns/0/name";
+    static final String DATA_MODEL_TYPE = "/dataModelType";
+    static final String FIELD = "/fields/0/name";
+    static final String TASK = "/tasks/0/displayName";
+    static final String DOMAIN = "/domains/0/displayName";
+    static final String NAME = "/name";
+    static final String PROJECT = "/project";
+    static final String CHART = "/charts/0/displayName";
+    static final String RESPONSE_SCHEMA_FIELD = "/responseSchema/schemaFields/0/name";
+    static final String REQUEST_SCHEMA_FIELD = "/requestSchema/schemaFields/0/name";
+    static final String DATA_PRODUCT = "/dataProducts/0/displayName";
+
+    private Pointer() {}
+  }
 
   enum AssetPair {
     TABLES("table_search_index"),
@@ -70,14 +107,26 @@ final class AdvancedSearchSeed {
     }
   }
 
-  /** The two seeded ids and the matching asset's indexed document, read once it has every field. */
-  record Seeded(String matchingId, String otherId, JsonNode matchingDoc) {
+  /**
+   * The two seeded ids, the matching asset's indexed document (read once it has every expected
+   * field) and the value seeded at each pointer of that document.
+   */
+  record Seeded(
+      String matchingId, String otherId, JsonNode matchingDoc, Map<String, String> expected) {
     List<String> ids() {
       return List.of(matchingId, otherId);
     }
   }
 
-  private record Created(EntityInterface<?> matching, EntityInterface<?> other) {}
+  private record Created(
+      EntityInterface<?> matching, EntityInterface<?> other, Map<String, String> expected) {}
+
+  private record TableParent(DatabaseService service, Database database, DatabaseSchema schema) {}
+
+  private static final String FIXTURE_DESCRIPTION = "Advanced search fixture";
+  private static final String MATCHING = "matching";
+  private static final String OTHER = "other";
+  private static final String MATCHING_COLUMN = "colmatch";
 
   private final TestNamespace ns;
   private final String token;
@@ -87,31 +136,32 @@ final class AdvancedSearchSeed {
     this.token = "as" + ns.uniqueShortId();
   }
 
-  /** Seeds every pair and waits for each matching document to hold {@code pointers}. */
-  static Map<AssetPair, Seeded> seed(TestNamespace ns, Map<AssetPair, List<String>> pointers) {
+  /** Seeds every pair and waits for each matching document to hold every expected field. */
+  static Map<AssetPair, Seeded> seed(TestNamespace ns) {
     AdvancedSearchSeed seed = new AdvancedSearchSeed(ns);
     Map<AssetPair, Seeded> seeded = new EnumMap<>(AssetPair.class);
     for (AssetPair pair : AssetPair.values()) {
-      Created created = seed.create(pair);
-      seeded.put(pair, awaitIndexed(pair, created, pointers.getOrDefault(pair, List.of())));
+      seeded.put(pair, awaitIndexed(pair, seed.create(pair)));
     }
     return seeded;
   }
 
-  private static Seeded awaitIndexed(AssetPair pair, Created created, List<String> pointers) {
+  private static Seeded awaitIndexed(AssetPair pair, Created created) {
     UUID otherId = created.other().getId();
     SearchDocs.awaitDoc(pair.searchIndex, otherId, doc -> true);
     JsonNode matchingDoc =
         SearchDocs.awaitDoc(
             pair.searchIndex,
             created.matching().getId(),
-            doc -> pointers.stream().noneMatch(pointer -> doc.at(pointer).asText().isEmpty()));
-    return new Seeded(created.matching().getId().toString(), otherId.toString(), matchingDoc);
+            doc ->
+                created.expected().keySet().stream().noneMatch(p -> doc.at(p).asText().isEmpty()));
+    return new Seeded(
+        created.matching().getId().toString(), otherId.toString(), matchingDoc, created.expected());
   }
 
   private Created create(AssetPair pair) {
     return switch (pair) {
-      case TABLES -> new Created(matchingTable(), table("other", "snowflake", "colother"));
+      case TABLES -> tables();
       case TOPICS -> topics();
       case CONTAINERS -> containers();
       case DATA_MODELS -> dataModels();
@@ -126,49 +176,78 @@ final class AdvancedSearchSeed {
     return field + token;
   }
 
-  private EntityInterface<?> matchingTable() {
+  /** The search index falls back to the name when an entity has no display name. */
+  private static String shownName(EntityInterface<?> entity) {
+    String displayName = entity.getDisplayName();
+    return displayName == null || displayName.isBlank() ? entity.getName() : displayName;
+  }
+
+  private Created tables() {
+    TableParent parent = tableParent("postgres", MATCHING_COLUMN);
+    User owner = UserTestFactory.createUser(ns, value("owner"));
+    Tag tag = SearchAssetFixtures.createTag(ns, value("tag"));
     Domain domain = domain();
+    DataProduct product = dataProduct(domain);
+    CreateTable matching = matchingTable(parent, owner, tag, domain, product);
+    Map<String, String> expected = tableExpectations(parent, matching);
+    expected.putAll(
+        Map.of(
+            Pointer.OWNER, shownName(owner),
+            Pointer.TAG, tag.getFullyQualifiedName(),
+            Pointer.DOMAIN, shownName(domain),
+            Pointer.DATA_PRODUCT, shownName(product)));
+    return new Created(
+        SearchAssetFixtures.client().tables().create(matching), otherTable(), expected);
+  }
+
+  private CreateTable matchingTable(
+      TableParent parent, User owner, Tag tag, Domain domain, DataProduct product) {
+    return tableRequest(parent, MATCHING, MATCHING_COLUMN)
+        .withDisplayName(value("displayname"))
+        .withOwners(List.of(new EntityReference().withId(owner.getId()).withType(Entity.USER)))
+        .withTags(
+            List.of(
+                SearchAssetFixtures.label(tag.getFullyQualifiedName(), TagSource.CLASSIFICATION)))
+        .withDomains(List.of(domain.getFullyQualifiedName()))
+        .withDataProducts(List.of(product.getFullyQualifiedName()));
+  }
+
+  private Map<String, String> tableExpectations(TableParent parent, CreateTable matching) {
+    return new HashMap<>(
+        Map.of(
+            Pointer.SERVICE, shownName(parent.service()),
+            Pointer.SERVICE_TYPE, parent.service().getServiceType().value(),
+            Pointer.DATABASE, shownName(parent.database()),
+            Pointer.DATABASE_SCHEMA, shownName(parent.schema()),
+            Pointer.COLUMN, matching.getColumns().get(0).getName(),
+            Pointer.DISPLAY_NAME, matching.getDisplayName(),
+            Pointer.NAME, matching.getName()));
+  }
+
+  private EntityInterface<?> otherTable() {
     CreateTable create =
-        tableRequest("postgres", "colmatch")
-            .withName(ns.prefix("matching"))
-            .withDisplayName(value("displayname"))
-            .withOwners(List.of(owner()))
-            .withTags(
-                List.of(
-                    SearchAssetFixtures.label(
-                        SearchAssetFixtures.createTag(ns, value("tag")).getFullyQualifiedName(),
-                        TagSource.CLASSIFICATION)))
-            .withDomains(List.of(domain.getFullyQualifiedName()))
-            .withDataProducts(List.of(dataProduct(domain)));
+        tableRequest(tableParent("snowflake", "colother"), OTHER, "colother")
+            .withDisplayName(value("displayname" + OTHER));
     return SearchAssetFixtures.client().tables().create(create);
   }
 
-  private EntityInterface<?> table(String name, String serviceType, String column) {
-    CreateTable create =
-        tableRequest(serviceType, column)
-            .withName(ns.prefix(name))
-            .withDisplayName(value("displayname" + name));
-    return SearchAssetFixtures.client().tables().create(create);
+  private TableParent tableParent(String serviceType, String column) {
+    DatabaseService service = DatabaseServiceTestFactory.create(ns, serviceType);
+    Database database =
+        DatabaseTestFactory.createWithName(
+            service.getFullyQualifiedName(), value("database" + column));
+    DatabaseSchema schema =
+        DatabaseSchemaTestFactory.create(
+            database.getFullyQualifiedName(), value("schema" + column));
+    return new TableParent(service, database, schema);
   }
 
-  private CreateTable tableRequest(String serviceType, String column) {
-    String service = DatabaseServiceTestFactory.create(ns, serviceType).getFullyQualifiedName();
-    String database =
-        DatabaseTestFactory.createWithName(service, value("database" + column))
-            .getFullyQualifiedName();
-    String schema =
-        DatabaseSchemaTestFactory.create(database, value("schema" + column))
-            .getFullyQualifiedName();
+  private CreateTable tableRequest(TableParent parent, String name, String column) {
     return new CreateTable()
-        .withDatabaseSchema(schema)
+        .withName(ns.prefix(name))
+        .withDatabaseSchema(parent.schema().getFullyQualifiedName())
         .withColumns(
             List.of(new Column().withName(value(column)).withDataType(ColumnDataType.INT)));
-  }
-
-  private EntityReference owner() {
-    return new EntityReference()
-        .withId(UserTestFactory.createUser(ns, value("owner")).getId())
-        .withType(Entity.USER);
   }
 
   private Domain domain() {
@@ -181,10 +260,10 @@ final class AdvancedSearchSeed {
                     .withName(ns.prefix("domain"))
                     .withDisplayName(value("domain"))
                     .withDomainType(CreateDomain.DomainType.AGGREGATE)
-                    .withDescription("Advanced search fixture")));
+                    .withDescription(FIXTURE_DESCRIPTION)));
   }
 
-  private String dataProduct(Domain domain) {
+  private DataProduct dataProduct(Domain domain) {
     return SearchAssetFixtures.client()
         .dataProducts()
         .create(
@@ -192,25 +271,26 @@ final class AdvancedSearchSeed {
                 .withName(ns.prefix("product"))
                 .withDisplayName(value("product"))
                 .withDomains(List.of(domain.getFullyQualifiedName()))
-                .withDescription("Advanced search fixture"))
-        .getFullyQualifiedName();
+                .withDescription(FIXTURE_DESCRIPTION));
   }
 
   private Created topics() {
     String service = MessagingServiceTestFactory.createKafka(ns).getFullyQualifiedName();
+    String schemaField = value("schemafield");
     MessageSchema schema =
         new MessageSchema()
             .withSchemaType(SchemaType.JSON)
-            .withSchemaFields(List.of(stringField(value("schemafield"))));
+            .withSchemaFields(List.of(stringField(schemaField)));
     CreateTopic matching =
-        topicRequest(service, "matching")
+        topicRequest(service, MATCHING)
             .withMessageSchema(schema)
             .withTags(
                 List.of(
                     SearchAssetFixtures.label(RankingSupport.TIER1_TAG, TagSource.CLASSIFICATION)));
     return new Created(
         SearchAssetFixtures.client().topics().create(matching),
-        SearchAssetFixtures.client().topics().create(topicRequest(service, "other")));
+        SearchAssetFixtures.client().topics().create(topicRequest(service, OTHER)),
+        Map.of(Pointer.TIER, RankingSupport.TIER1_TAG, Pointer.SCHEMA_FIELD, schemaField));
   }
 
   private CreateTopic topicRequest(String service, String name) {
@@ -219,27 +299,33 @@ final class AdvancedSearchSeed {
 
   private Created containers() {
     String service = StorageServiceTestFactory.createS3(ns).getFullyQualifiedName();
+    Column column = column("containercol");
     CreateContainer matching =
         new CreateContainer()
-            .withName(ns.prefix("matching"))
+            .withName(ns.prefix(MATCHING))
             .withService(service)
-            .withDataModel(new ContainerDataModel().withColumns(List.of(column("containercol"))));
-    CreateContainer other = new CreateContainer().withName(ns.prefix("other")).withService(service);
+            .withDataModel(new ContainerDataModel().withColumns(List.of(column)));
+    CreateContainer other = new CreateContainer().withName(ns.prefix(OTHER)).withService(service);
     return new Created(
         SearchAssetFixtures.client().containers().create(matching),
-        SearchAssetFixtures.client().containers().create(other));
+        SearchAssetFixtures.client().containers().create(other),
+        Map.of(Pointer.CONTAINER_COLUMN, column.getName()));
   }
 
   private Created dataModels() {
     String service = DashboardServiceTestFactory.createLooker(ns).getFullyQualifiedName();
     CreateDashboardDataModel matching =
-        dataModelRequest(service, "matching", DataModelType.LookMlView)
-            .withProject(value("project"));
+        dataModelRequest(service, MATCHING, DataModelType.LookMlView).withProject(value("project"));
     return new Created(
         SearchAssetFixtures.client().dashboardDataModels().create(matching),
         SearchAssetFixtures.client()
             .dashboardDataModels()
-            .create(dataModelRequest(service, "other", DataModelType.MetabaseDataModel)));
+            .create(dataModelRequest(service, OTHER, DataModelType.MetabaseDataModel)),
+        Map.of(
+            Pointer.DATA_MODEL_TYPE,
+            matching.getDataModelType().value(),
+            Pointer.PROJECT,
+            matching.getProject()));
   }
 
   private CreateDashboardDataModel dataModelRequest(
@@ -253,7 +339,14 @@ final class AdvancedSearchSeed {
 
   private Created searchIndexes() {
     String service = SearchServiceTestFactory.createElasticSearch(ns).getFullyQualifiedName();
-    return new Created(searchIndex(service, "matching"), searchIndex(service, "other"));
+    return new Created(
+        searchIndex(service, MATCHING),
+        searchIndex(service, OTHER),
+        Map.of(Pointer.FIELD, indexFieldName(MATCHING)));
+  }
+
+  private String indexFieldName(String name) {
+    return value("indexfield" + name);
   }
 
   private EntityInterface<?> searchIndex(String service, String name) {
@@ -266,63 +359,75 @@ final class AdvancedSearchSeed {
                 .withFields(
                     List.of(
                         new SearchIndexField()
-                            .withName(value("indexfield" + name))
+                            .withName(indexFieldName(name))
                             .withDataType(SearchIndexDataType.TEXT))));
   }
 
   private Created pipelines() {
     String service = PipelineServiceTestFactory.createAirflow(ns).getFullyQualifiedName();
+    String task = value("task");
     CreatePipeline matching =
         new CreatePipeline()
-            .withName(ns.prefix("matching"))
+            .withName(ns.prefix(MATCHING))
             .withService(service)
-            .withTasks(List.of(new Task().withName("task").withDisplayName(value("task"))));
-    CreatePipeline other = new CreatePipeline().withName(ns.prefix("other")).withService(service);
+            .withTasks(List.of(new Task().withName("task").withDisplayName(task)));
+    CreatePipeline other = new CreatePipeline().withName(ns.prefix(OTHER)).withService(service);
     return new Created(
         SearchAssetFixtures.client().pipelines().create(matching),
-        SearchAssetFixtures.client().pipelines().create(other));
+        SearchAssetFixtures.client().pipelines().create(other),
+        Map.of(Pointer.TASK, task));
   }
 
   private Created dashboards() {
     String service = DashboardServiceTestFactory.createMetabase(ns).getFullyQualifiedName();
-    String chart =
-        SearchAssetFixtures.client()
-            .charts()
-            .create(
-                new CreateChart()
-                    .withName(ns.prefix("chart"))
-                    .withDisplayName(value("chart"))
-                    .withService(service)
-                    .withChartType(ChartType.Other))
-            .getFullyQualifiedName();
+    Chart chart = chart(service);
     CreateDashboard matching =
         new CreateDashboard()
-            .withName(ns.prefix("matching"))
+            .withName(ns.prefix(MATCHING))
             .withService(service)
-            .withCharts(List.of(chart));
-    CreateDashboard other = new CreateDashboard().withName(ns.prefix("other")).withService(service);
+            .withCharts(List.of(chart.getFullyQualifiedName()));
+    CreateDashboard other = new CreateDashboard().withName(ns.prefix(OTHER)).withService(service);
     return new Created(
         SearchAssetFixtures.client().dashboards().create(matching),
-        SearchAssetFixtures.client().dashboards().create(other));
+        SearchAssetFixtures.client().dashboards().create(other),
+        Map.of(Pointer.CHART, shownName(chart)));
+  }
+
+  private Chart chart(String service) {
+    return SearchAssetFixtures.client()
+        .charts()
+        .create(
+            new CreateChart()
+                .withName(ns.prefix("chart"))
+                .withDisplayName(value("chart"))
+                .withService(service)
+                .withChartType(ChartType.Other));
   }
 
   private Created apiEndpoints() {
     String collection = SearchAssetFixtures.createApiCollectionFqn(ns);
+    String requestField = value("requestfield");
+    String responseField = value("responsefield");
     CreateAPIEndpoint matching =
-        new CreateAPIEndpoint()
-            .withName(ns.prefix("matching"))
-            .withApiCollection(collection)
-            .withRequestSchema(apiSchema("requestfield"))
-            .withResponseSchema(apiSchema("responsefield"));
-    CreateAPIEndpoint other =
-        new CreateAPIEndpoint().withName(ns.prefix("other")).withApiCollection(collection);
+        endpointRequest(collection, MATCHING)
+            .withRequestSchema(apiSchema(requestField))
+            .withResponseSchema(apiSchema(responseField));
     return new Created(
         SearchAssetFixtures.client().apiEndpoints().create(matching),
-        SearchAssetFixtures.client().apiEndpoints().create(other));
+        SearchAssetFixtures.client().apiEndpoints().create(endpointRequest(collection, OTHER)),
+        Map.of(
+            Pointer.REQUEST_SCHEMA_FIELD,
+            requestField,
+            Pointer.RESPONSE_SCHEMA_FIELD,
+            responseField));
   }
 
-  private APISchema apiSchema(String field) {
-    return new APISchema().withSchemaFields(List.of(stringField(value(field))));
+  private CreateAPIEndpoint endpointRequest(String collection, String name) {
+    return new CreateAPIEndpoint().withName(ns.prefix(name)).withApiCollection(collection);
+  }
+
+  private static APISchema apiSchema(String fieldName) {
+    return new APISchema().withSchemaFields(List.of(stringField(fieldName)));
   }
 
   private static Field stringField(String name) {

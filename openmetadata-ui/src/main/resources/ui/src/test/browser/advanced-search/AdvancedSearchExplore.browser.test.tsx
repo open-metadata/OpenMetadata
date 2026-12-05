@@ -28,6 +28,7 @@ import {
   applyAdvancedSearch,
   clearAdvancedSearch,
   fillRule,
+  isResultsSearch,
   openAdvancedSearch,
   openExplore,
   pickField,
@@ -159,7 +160,17 @@ describe('Explore advanced search', suiteTimeout(60_000), () => {
   });
 
   test.each([
+    [
+      '==',
+      EntityStatus.Approved,
+      { term: { entityStatus: EntityStatus.Approved } },
+    ],
     ['==', EntityStatus.Draft, { term: { entityStatus: EntityStatus.Draft } }],
+    [
+      '==',
+      EntityStatus.InReview,
+      { term: { entityStatus: EntityStatus.InReview } },
+    ],
     [
       '!=',
       EntityStatus.Approved,
@@ -193,6 +204,9 @@ describe('Explore advanced search', suiteTimeout(60_000), () => {
           },
         },
       });
+      expect(
+        explore.searches.filter(isResultsSearch).at(-1)?.get('index')
+      ).toBe('dataAsset');
       await expect.element(summary()).toHaveTextContent(`'${status}'`);
       await expect.element(summary()).toHaveTextContent(name);
     }
@@ -219,5 +233,7 @@ describe('Explore advanced search', suiteTimeout(60_000), () => {
       },
     });
     await expect.element(summary()).toHaveTextContent('descriptionStatus');
+    // Quoted, so 'COMPLETE' does not also match 'INCOMPLETE'.
+    await expect.element(summary()).toHaveTextContent(`'${value}'`);
   });
 });

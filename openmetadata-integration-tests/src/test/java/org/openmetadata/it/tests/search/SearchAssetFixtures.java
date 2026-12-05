@@ -1,5 +1,7 @@
 package org.openmetadata.it.tests.search;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
 import java.util.Collection;
@@ -7,6 +9,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.function.Predicate;
 import org.awaitility.Awaitility;
 import org.openmetadata.it.factories.APIServiceTestFactory;
@@ -47,9 +50,14 @@ import org.openmetadata.service.Entity;
  * facet ITs run against them. Every query is pinned to the caller's own ids, so a result set is
  * exactly the ids a filter keeps and never depends on what else the shared cluster indexed.
  */
-final class SearchAssetFixtures {
+public final class SearchAssetFixtures {
 
-  static final String DATA_ASSET_INDEX = "dataAsset";
+  public static final String DATA_ASSET_INDEX = "dataAsset";
+  private static final String DELETED = "deleted";
+  private static final String BOOL = "bool";
+  private static final String VALUES = "values";
+  private static final String VALUE = "value";
+  private static final String PAGE_SIZE = "50";
   private static final Duration INDEX_WAIT = Duration.ofSeconds(90);
   private static final Duration POLL = Duration.ofMillis(500);
   private static final String DESCRIPTION = "Search fixture";
@@ -182,25 +190,55 @@ final class SearchAssetFixtures {
 
   /** The filter Explore sends for one advanced-search rule, pinned to {@code ids}. */
   static Map<String, Object> oneRule(Map<String, Object> clause, Collection<String> ids) {
-    return pinned(Map.of("bool", Map.of("must", List.of(clause))), ids);
+    return pinned(must(List.of(clause)), ids);
   }
 
   /** {@code filter} ANDed with an ids query, in the {@code query.bool.must} shape Explore sends. */
   static Map<String, Object> pinned(Map<String, Object> filter, Collection<String> ids) {
-    return Map.of(
-        "query",
-        Map.of("bool", Map.of("must", List.of(filter, Map.of("ids", Map.of("values", ids))))));
+    return Map.of("query", must(List.of(filter, Map.of("ids", Map.of(VALUES, List.copyOf(ids))))));
+  }
+
+  static Map<String, Object> term(String field, Object value) {
+    return Map.of("term", Map.of(field, value));
+  }
+
+  static Map<String, Object> exists(String field) {
+    return Map.of("exists", Map.of("field", field));
+  }
+
+  static Map<String, Object> must(List<Map<String, Object>> clauses) {
+    return Map.of(BOOL, Map.of("must", clauses));
+  }
+
+  static Map<String, Object> should(List<Map<String, Object>> clauses) {
+    return Map.of(BOOL, Map.of("should", clauses));
+  }
+
+  static Map<String, Object> mustNot(Map<String, Object> clause) {
+    return Map.of(BOOL, Map.of("must_not", clause));
+  }
+
+  /** One JSON-patch {@code add} operation. */
+  static Map<String, Object> addOperation(String path, Object value) {
+    return Map.of("op", "add", "path", path, VALUE, value);
   }
 
   /** Ids Explore's dataAsset search returns for {@code queryFilter}, with deleted=false as sent. */
   static Set<String> searchIds(Map<String, Object> queryFilter) {
+    return searchIds(
+        DATA_ASSET_INDEX, "", JsonUtils.pojoToJson(queryFilter), Map.of(DELETED, "false"));
+  }
+
+  /** Ids {@code GET /v1/search/query} returns for the query text, filter and extra params. */
+  public static Set<String> searchIds(
+      String index, String query, String queryFilter, Map<String, String> params) {
     RequestOptions options =
         RequestOptions.builder()
-            .queryParam("q", "")
-            .queryParam("index", DATA_ASSET_INDEX)
-            .queryParam("size", "50")
-            .queryParam("deleted", "false")
-            .queryParam("query_filter", JsonUtils.pojoToJson(queryFilter))
+            .queryParam("q", query)
+            .queryParam("index", index)
+            .queryParam("size", PAGE_SIZE)
+            .queryParam("query_filter", queryFilter)
+            .queryParams(params)
             .build();
     JsonNode response =
         client()
@@ -212,10 +250,25 @@ final class SearchAssetFixtures {
   }
 
   static Set<String> awaitIds(Map<String, Object> queryFilter, Predicate<Set<String>> expected) {
-    return Awaitility.await("dataAsset hits for " + queryFilter)
+    return awaitResult("dataAsset hits for " + queryFilter, () -> searchIds(queryFilter), expected);
+  }
+
+  /** Polls {@code probe} until {@code expected} accepts its result, while indexing settles. */
+  public static <T> T awaitResult(String alias, Callable<T> probe, Predicate<T> expected) {
+    return Awaitility.await(alias).atMost(INDEX_WAIT).pollInterval(POLL).until(probe, expected);
+  }
+
+  /** Polls until {@code queryFilter} keeps exactly {@code expected}, not just a subset of it. */
+  static void awaitExactIds(
+      String description, Map<String, Object> queryFilter, Collection<String> expected) {
+    Awaitility.await(description)
         .atMost(INDEX_WAIT)
         .pollInterval(POLL)
-        .until(() -> searchIds(queryFilter), expected);
+        .untilAsserted(
+            () ->
+                assertThat(searchIds(queryFilter))
+                    .as(description)
+                    .containsExactlyInAnyOrderElementsOf(expected));
   }
 
   static JsonNode patch(String collection, EntityInterface<?> entity, JsonNode operations) {

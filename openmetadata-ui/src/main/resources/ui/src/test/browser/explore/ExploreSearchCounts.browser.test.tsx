@@ -42,15 +42,22 @@ const named = (prefix: string, kind: string, names: string[]) =>
     entityType: kind,
   }));
 
-const TABLES = ['customer', 'customer_archive'].map((name, i) =>
-  makeTable({
-    id: uid('5a6b7c8d', i + 1),
-    name,
-    displayName: name,
-    fullyQualifiedName: `svc.db.schema.${name}`,
-  })
-);
-const SCHEMAS = named('6b7c8d9e', 'databaseSchema', ['customer_records']);
+const tables = (names: string[]) =>
+  names.map((name, i) =>
+    makeTable({
+      id: uid('5a6b7c8d', i + 1),
+      name,
+      displayName: name,
+      fullyQualifiedName: `svc.db.schema.${name}`,
+    })
+  );
+// Database Schemas has the most matches, so a search without a tab opens it
+// rather than Tables, the first tab.
+const SCHEMAS = named('6b7c8d9e', 'databaseSchema', [
+  'customer',
+  'customer_archive',
+]);
+const TABLES = tables(['customer_ledger']);
 
 const filter = {
   query: {
@@ -82,9 +89,15 @@ const badge = (tab: string) =>
   page.getByTestId(tab).getByTestId('filter-count');
 
 const expectBadges = async () => {
-  await expect.element(badge('tables-tab')).toHaveTextContent('2');
-  await expect.element(badge('database schemas-tab')).toHaveTextContent('1');
+  await expect.element(badge('database schemas-tab')).toHaveTextContent('2');
+  await expect.element(badge('tables-tab')).toHaveTextContent('1');
 };
+
+/** A tab's results search: the one that backs its badge. */
+const isResults = (q: URLSearchParams, index: string) =>
+  q.get('index') === index &&
+  q.get('q') === 'customer' &&
+  q.get('track_total_hits') === 'true';
 
 /** The summary panel opens a schema or column result by its FQN. */
 const serveDocs = (docs: { fullyQualifiedName: string }[]) =>
@@ -106,9 +119,10 @@ describe('Explore search counts', suiteTimeout(90_000), () => {
   });
 
   test('a search without a tab opens the tab with the most matches', async () => {
+    serveDocs(SCHEMAS);
     const explore = serveExplore({
-      corpus: { table: TABLES },
-      counts: { table: 2, databaseSchema: 1 },
+      corpus: { table: TABLES, databaseSchema: SCHEMAS },
+      counts: { table: 1, databaseSchema: 2 },
     });
     await openExplore(
       `/explore?${params({ quickFilter: JSON.stringify(filter) })}`
@@ -118,7 +132,7 @@ describe('Explore search counts', suiteTimeout(90_000), () => {
       .poll(() => shown(), { timeout: scaled(30_000) })
       .toEqual(['customer', 'customer_archive']);
     await expect
-      .element(page.getByTestId('tables-tab'))
+      .element(page.getByTestId('database schemas-tab'))
       .toHaveAttribute('aria-selected', 'true');
 
     await expectBadges();
@@ -129,7 +143,7 @@ describe('Explore search counts', suiteTimeout(90_000), () => {
       explore.searches
         .filter((q) => q.get('track_total_hits') === 'true')
         .map((q) => [q.get('index'), queryFilterOf(q)])
-    ).toEqual([['table', filter]]);
+    ).toEqual([['databaseSchema', filter]]);
   });
 
   test.each([
@@ -150,7 +164,10 @@ describe('Explore search counts', suiteTimeout(90_000), () => {
       const docs = named('7c8d9e0f', index, ['customer', 'customer_archive']);
       serveDocs(docs);
       const explore = serveExplore({
-        corpus: { [index]: index === 'table' ? TABLES : docs },
+        corpus: {
+          [index]:
+            index === 'table' ? tables(['customer', 'customer_archive']) : docs,
+        },
         counts: { [index]: 2 },
         beforeCounts: async () => {
           await released;
@@ -183,14 +200,14 @@ describe('Explore search counts', suiteTimeout(90_000), () => {
     serveDocs(SCHEMAS);
     const explore = serveExplore({
       corpus: { table: TABLES, databaseSchema: SCHEMAS },
-      counts: { table: 2, databaseSchema: 1 },
+      counts: { table: 1, databaseSchema: 2 },
       beforeCounts: async () => {
         await released;
 
         return !failCounts;
       },
     });
-    await openExplore(`/explore/tables?${params()}`);
+    await openExplore(`/explore/databaseSchema?${params()}`);
 
     await expect
       .poll(() => shown(), { timeout: scaled(30_000) })
@@ -206,17 +223,30 @@ describe('Explore search counts', suiteTimeout(90_000), () => {
     failCounts = true;
 
     for (const target of [
-      { tab: 'database schemas-tab', names: ['customer_records'] },
-      { tab: 'tables-tab', names: ['customer', 'customer_archive'] },
-      { tab: 'database schemas-tab', names: ['customer_records'] },
+      { tab: 'tables-tab', index: 'table', names: ['customer_ledger'] },
+      {
+        tab: 'database schemas-tab',
+        index: 'databaseSchema',
+        names: ['customer', 'customer_archive'],
+      },
+      { tab: 'tables-tab', index: 'table', names: ['customer_ledger'] },
     ]) {
       released = new Promise<void>((resolve) => {
         release = resolve;
       });
       const asked = explore.counts.length;
+      const searched = explore.searches.length;
       await userEvent.click(page.getByTestId(target.tab));
 
       await expect.poll(() => shown()).toEqual(target.names);
+      // The cached results show at once and are revalidated with a fresh search.
+      await expect
+        .poll(() =>
+          explore.searches
+            .slice(searched)
+            .some((q) => isResults(q, target.index))
+        )
+        .toBe(true);
 
       await expectBadges();
 

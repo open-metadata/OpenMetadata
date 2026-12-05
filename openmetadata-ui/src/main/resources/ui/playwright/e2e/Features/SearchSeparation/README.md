@@ -18,7 +18,7 @@ pass fails and the offending facet is named in the assertion message.
 
 The doc shape of both passes is now asserted per entity type by the Java IT
 `SearchFacetSeparationIT` (`liveIndexKeepsFacetsSeparate`,
-`recreateReindexKeepsFacetsSeparate`), so these tests are tagged
+`reindexEntitiesKeepsFacetsSeparate`), so these tests are tagged
 `@migrated-java-it`. Only Table (`ExploreFilterSeparation.spec.ts`, with
 `keepLive: true`) keeps its live pass untagged, as the one end-to-end check
 through Explore.

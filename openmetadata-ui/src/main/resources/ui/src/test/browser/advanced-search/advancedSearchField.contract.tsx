@@ -36,10 +36,7 @@ import {
   modal,
   openAdvancedSearch,
   openExplore,
-  pickField,
-  pickOperator,
   pickSelect,
-  rule,
   serveExplore,
 } from './queryBuilder';
 
@@ -53,8 +50,11 @@ export interface SearchField {
   operators?: string[];
   /** Conditions whose clause differs from the shared one, or that only this field offers. */
   clauses?: Record<string, (f: string, v: string) => Clause>;
-  /** The suggestion request a typed value sends: its index and field. */
-  suggestField?: { index: string; field: string };
+  /**
+   * Where the value's suggestions come from: the index and field the
+   * suggestion request names, and the `q` filter it sends, if any.
+   */
+  suggestField?: { index: string; field: string; q?: Clause };
 }
 
 type Clause = Record<string, unknown>;
@@ -109,7 +109,10 @@ export const describeAdvancedSearchField = (field: SearchField) => {
     // A worker's first mount also loads Explore's lazy route chunks, which on a
     // busy runner can take longer than the default 30 s hook timeout.
     beforeEach(async () => {
-      explore = serveExplore({ values: [first, second] });
+      explore = serveExplore({
+        values: [first, second],
+        suggestFrom: field.suggestField,
+      });
       await openExplore();
     }, scaled(90_000));
 
@@ -137,30 +140,25 @@ export const describeAdvancedSearchField = (field: SearchField) => {
     });
 
     test.runIf(field.suggestField)(
-      'a typed value asks for suggestions from its index and field',
+      'a typed value suggests from its index and field, and the pick is applied',
       async () => {
-        const { index, field: suggested } = field.suggestField ?? {};
+        const { index, field: suggested, q = null } = field.suggestField ?? {};
         await openAdvancedSearch();
-        await pickField(0, [field.id]);
-        await pickOperator(0, '==');
-        const input = rule(0)
-          .getByTestId('advanced-search-value')
-          .getByRole('combobox');
-        await userEvent.fill(input, first);
+        // The mock suggests only from the field's index and field, so a wrong
+        // one leaves nothing to pick and the fill fails.
+        await fillRule(0, { field: field.id, operator: '==', value: first });
 
-        await expect
-          .poll(() =>
-            explore.aggregates.some(
-              (q) =>
-                q.get('index') === index &&
-                q.get('field') === suggested &&
-                q.get('value') === `.*${first}.*`
-            )
-          )
-          .toBe(true);
-        await expect
-          .element(page.getByCSS(`[role="option"][data-key="${first}"]`))
-          .toBeVisible();
+        const request = explore.aggregates.find(
+          (params) => params.get('value') === `.*${first}.*`
+        );
+
+        expect(request?.get('index')).toBe(index);
+        expect(request?.get('field')).toBe(suggested);
+        expect(JSON.parse(request?.get('q') || 'null')).toEqual(q);
+        expect(await applyAdvancedSearch(explore)).toEqual(
+          oneRule(clauses['=='](field.name, first))
+        );
+        await expect.element(summary()).toHaveTextContent(first);
       }
     );
 

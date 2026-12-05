@@ -13,7 +13,11 @@
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { serveSearchSettings } from '../fixtures/searchSettings';
-import { closeToastsAfterEach, renderWithToasts } from '../session';
+import {
+  closeToasts,
+  closeToastsAfterEach,
+  renderWithToasts,
+} from '../session';
 import { chooseOption } from '../settings/platformSettings';
 import { scaled, suiteTimeout } from '../timeouts';
 
@@ -40,7 +44,9 @@ const savedGlobals = (
 ) => server.setting.puts[index].config_value.globalSettings;
 
 const toastShows = (text: RegExp) =>
-  expect.element(page.getByText(text).first()).toBeVisible();
+  expect
+    .element(page.getByTestId('alert-message').filter({ hasText: text }))
+    .toBeVisible();
 
 const editMaxAggregateSize = async (value: string) => {
   await userEvent.click(
@@ -126,12 +132,17 @@ describe('Settings › Search settings', suiteTimeout(150_000), () => {
     await expect.element(maxAggregateSize).toHaveTextContent('2000');
 
     await userEvent.click(page.getByTestId('reset-search-settings-btn'));
+
+    await expect.element(page.getByTestId('body-text')).toBeVisible();
+
     await userEvent.click(page.getByTestId('cancel'));
 
     await expect.element(page.getByTestId('body-text')).not.toBeInTheDocument();
     await expect.element(maxAggregateSize).toHaveTextContent('2000');
     expect(server.resets).toBe(0);
 
+    // The edit's toast may still show; the reset's must be the one found.
+    closeToasts();
     await userEvent.click(page.getByTestId('reset-search-settings-btn'));
     await userEvent.click(page.getByTestId('save-button'));
 
@@ -141,5 +152,38 @@ describe('Settings › Search settings', suiteTimeout(150_000), () => {
 
     // The page reads the reset settings back rather than keeping its own copy.
     await expect.element(maxAggregateSize).toHaveTextContent('10000');
+  });
+
+  test('turning column indexing off asks first; only Confirm saves it off', async () => {
+    const server = await openSearchSettings();
+    const toggle = page.getByTestId('enable-column-indexing-switch');
+    const columnIndexing = toggle.getByRole('switch');
+    const warning = page.getByText(
+      'Turning off column indexing deletes the column search index'
+    );
+
+    await expect.element(columnIndexing).toBeChecked();
+
+    await userEvent.click(toggle);
+
+    await expect.element(warning).toBeVisible();
+
+    await userEvent.click(page.getByTestId('cancel'));
+
+    await expect.element(warning).not.toBeInTheDocument();
+    await expect.element(columnIndexing).toBeChecked();
+    expect(server.setting.puts).toEqual([]);
+
+    await userEvent.click(toggle);
+
+    await expect.element(warning).toBeVisible();
+
+    await userEvent.click(page.getByTestId('save-button'));
+
+    await expect.poll(() => server.setting.puts.length).toBe(1);
+
+    expect(savedGlobals(server, 0)?.enableColumnIndexing).toBe(false);
+    await expect.element(warning).not.toBeInTheDocument();
+    await expect.element(columnIndexing).not.toBeChecked();
   });
 });

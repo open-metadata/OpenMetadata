@@ -184,9 +184,12 @@ export const serveExplore = ({
   customProperties = {},
   counts = {},
   beforeCounts,
+  suggestFrom,
 }: {
   corpus?: SearchCorpus;
   values?: string[];
+  /** Suggest `values` only to a request for this index and field. */
+  suggestFrom?: { index: string; field: string };
   customProperties?: Record<string, unknown[]>;
   counts?: Record<string, number>;
   beforeCounts?: () => boolean | Promise<boolean>;
@@ -203,13 +206,17 @@ export const serveExplore = ({
       explore.aggregates.push(params);
       const field = params.get('field') ?? '';
       const include = new RegExp(`^${params.get('value') ?? '.*'}$`, 'i');
+      const suggests =
+        !suggestFrom ||
+        (params.get('index') === suggestFrom.index &&
+          field === suggestFrom.field);
 
       return HttpResponse.json({
         hits: { total: { value: 0 }, hits: [] },
         aggregations: {
           [`sterms#${field}`]: {
             buckets: values
-              .filter((key) => include.test(key))
+              .filter((key) => suggests && include.test(key))
               .map((key) => ({ key, doc_count: 1 })),
           },
         },
@@ -300,6 +307,21 @@ const pickSuggestion = async (scope: Locator, value: string) => {
   await userEvent.fill(input, value);
 
   await expect.poll(() => isOpen(input)).toBe(true);
+  // The list is filtered 300 ms after typing and shrinks around the option;
+  // a click before then lands on an option that is still moving.
+  await expect
+    .poll(() => {
+      const keys = page
+        .getByRole('option')
+        .elements()
+        .map((option) => option.dataset.key?.toLowerCase() ?? '');
+
+      return (
+        keys.length > 0 &&
+        keys.every((key) => key.includes(value.toLowerCase()))
+      );
+    })
+    .toBe(true);
 
   await userEvent.click(page.getByCSS(`[role="option"][data-key="${value}"]`), {
     timeout: 10_000,
@@ -356,7 +378,7 @@ export const queryFilterOf = (search: URLSearchParams) =>
   JSON.parse(search.get('query_filter') ?? '{}');
 
 /** A results search (not a count): the one whose filter the results follow. */
-const isResultsSearch = (search: URLSearchParams) =>
+export const isResultsSearch = (search: URLSearchParams) =>
   search.get('size') !== '0' && search.has('query_filter');
 
 /**

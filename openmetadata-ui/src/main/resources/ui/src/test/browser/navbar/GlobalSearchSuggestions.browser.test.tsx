@@ -24,17 +24,12 @@ import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import AuthenticatedAppRouter from '../../../components/AppRouter/AuthenticatedAppRouter';
 import { GlobalSearchBar } from '../../../components/GlobalSearchBar/GlobalSearchBar';
-import { Column } from '../../../generated/entity/data/table';
 import { openExplore, serveExplore } from '../advanced-search/queryBuilder';
-import {
-  ChildServer,
-  entityConfig,
-  servePickers,
-} from '../entity-matrix/entityMatrix';
+import { entityConfig, servePickers } from '../entity-matrix/entityMatrix';
 import { serveEntity } from '../fixtures/entityPage';
 import { ADMIN, servePersona } from '../fixtures/personas';
 import { serveSearch } from '../fixtures/search';
-import { makeTable, TABLE_FQN } from '../fixtures/table';
+import { ALL_COLUMNS, makeTable, TABLE_FQN } from '../fixtures/table';
 import { EMPTY_LIST, worker } from '../msw';
 import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
@@ -82,7 +77,7 @@ describe('Global search suggestions', suiteTimeout(90_000), () => {
       type: 'user',
     });
     servePersona(ADMIN, () => server.current());
-    const child = config.serveExtras(server) as ChildServer;
+    config.serveExtras(server);
     // Start elsewhere, as a user does: the click is then the table page's first load.
     await openExplore('/explore', ADMIN.user, {
       router: (
@@ -92,7 +87,8 @@ describe('Global search suggestions', suiteTimeout(90_000), () => {
         </>
       ),
     });
-    const column = child.current() as Column;
+    // The table page serves the fixture's columns; the first is suggested.
+    const [column] = ALL_COLUMNS;
     const suggestion = {
       id: '4e5f6a7b-0000-4000-8000-000000000001',
       name: column.name,

@@ -33,10 +33,16 @@ test.describe('Advanced Search Suggestions', () => {
 
   test.beforeAll('Setup pre-requests', async () => {
     testData.fieldSearchData = {
+      database: EntityDataClass.database.entityResponseData.name,
+      databaseSchema: EntityDataClass.databaseSchema.entityResponseData.name,
       apiCollection: EntityDataClass.apiCollection1.entityResponseData.name,
       glossary: EntityDataClass.glossary1.responseData.displayName,
+      domains: EntityDataClass.domain1.responseData.displayName,
+      dataProduct: EntityDataClass.dataProduct1.responseData.displayName,
+      tag: EntityDataClass.tag1.responseData.fullyQualifiedName,
       certification:
         EntityDataClass.certificationTag1.responseData.fullyQualifiedName,
+      tier: EntityDataClass.tierTag1.responseData.fullyQualifiedName,
     };
   });
 

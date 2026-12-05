@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, test } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
@@ -22,9 +23,11 @@ import {
   assetConfig,
   fieldBoost,
   PreviewHit,
+  SEARCH_SETTINGS_DEFAULTS,
   serveSearchSettings,
   ServeSearchSettingsOptions,
 } from '../fixtures/searchSettings';
+import { worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
 import { renderWithToasts, signInWithPassword } from '../session';
@@ -119,7 +122,7 @@ const openMatchingFields = async () => {
   await userEvent.click(page.getByRole('button', { name: 'Matching Fields' }));
 
   await expect
-    .element(page.getByTestId('field-container-header').first())
+    .element(field('name').getByTestId('field-container-header'))
     .toBeVisible();
 };
 
@@ -142,6 +145,9 @@ const toggleHighlight = (name: string) =>
   userEvent.click(field(name).getByTestId('highlight-field-switch'));
 
 const save = () => userEvent.click(page.getByTestId('save-btn'));
+
+const toast = (text: RegExp) =>
+  page.getByTestId('alert-message').filter({ hasText: text });
 
 const lastPreview = (server: ReturnType<typeof serveSearchSettings>) =>
   server.previews[server.previews.length - 1];
@@ -205,7 +211,7 @@ describe('Settings › Entity search settings', suiteTimeout(180_000), () => {
     expect(table?.scoreMode).toBe('max');
     expect(table?.boostMode).toBe('replace');
     await expect
-      .element(page.getByText(/Search Settings updated successfully/).first())
+      .element(toast(/Search Settings updated successfully/))
       .toBeVisible();
     await expect
       .element(page.getByTestId('score-mode-select').getByRole('button'))
@@ -233,23 +239,61 @@ describe('Settings › Entity search settings', suiteTimeout(180_000), () => {
     await expect.element(highlightSwitch('description')).toBeEnabled();
   });
 
-  test('restore defaults resets the settings on the server', async () => {
+  test('restore defaults resets the settings on the server and on screen', async () => {
     const server = await openEntityPage('tables');
+    const weight = field('description').getByTestId('field-weight-value');
 
     await openMatchingFields();
     await openField('description');
+
+    await expect.element(weight).toHaveTextContent('2');
+
     await setWeight('description', 7);
 
+    await expect.element(weight).toHaveTextContent('7');
     await expect.element(page.getByTestId('save-btn')).toBeEnabled();
 
     await userEvent.click(page.getByTestId('restore-defaults-btn'));
 
     await expect.poll(() => server.resets).toBe(1);
     await expect
-      .element(page.getByText(/Search Settings restored successfully/).first())
+      .element(toast(/Search Settings restored successfully/))
       .toBeVisible();
+    await expect.element(weight).toHaveTextContent('2');
     await expect.element(page.getByTestId('save-btn')).toBeDisabled();
     expect(server.setting.puts).toEqual([]);
+  });
+
+  test('restore defaults with no search fields sends the restored config to the preview', async () => {
+    const server = await openEntityPage('tables');
+    const restored = structuredClone(SEARCH_SETTINGS_DEFAULTS);
+    restored.assetTypeConfigurations = restored.assetTypeConfigurations?.map(
+      (config) =>
+        config.assetType === 'table' ? { ...config, searchFields: [] } : config
+    );
+    worker.use(
+      http.put('/api/v1/system/settings/reset/searchSettings', () =>
+        HttpResponse.json(restored)
+      )
+    );
+    const previewed = server.previews.length;
+
+    expect(
+      assetConfig(lastPreview(server).searchSettings, 'table')?.searchFields
+    ).not.toEqual([]);
+
+    await userEvent.click(page.getByTestId('restore-defaults-btn'));
+
+    await expect
+      .element(toast(/Search Settings restored successfully/))
+      .toBeVisible();
+    await expect
+      .poll(() =>
+        server.previews
+          .slice(previewed)
+          .map(({ searchSettings }) => assetConfig(searchSettings, 'table'))
+      )
+      .toContainEqual(expect.objectContaining({ searchFields: [] }));
   });
 
   test('ranking settings show the configured stages and signals', async () => {
