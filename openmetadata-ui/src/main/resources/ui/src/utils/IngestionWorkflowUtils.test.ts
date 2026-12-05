@@ -28,7 +28,10 @@ import {
   cleanWorkFlowData,
   getMetadataSchemaByServiceCategory,
   getSchemaByWorkflowType,
+  isAnyClassificationLanguage,
+  validateIngestionWorkflowData,
   validateOwnerConfigMaps,
+  validateSpacyModel,
 } from './IngestionWorkflowUtils';
 
 const MOCK_WORKFLOW_DATA = {
@@ -279,5 +282,121 @@ describe('validateOwnerConfigMaps', () => {
 
   it('ignores forms without ownerConfig', () => {
     expect(validate({ type: 'DashboardMetadata' })).toEqual([]);
+  });
+});
+
+describe('spacyModel workflow data helpers', () => {
+  const validate = (formData: Record<string, unknown>) =>
+    toErrorList(
+      unwrapErrorHandler(
+        validateSpacyModel(formData as Pipeline, createErrorHandler(formData))
+      )
+    );
+
+  it('isAnyClassificationLanguage recognizes any case-insensitively with whitespace', () => {
+    expect(isAnyClassificationLanguage('any')).toBe(true);
+    expect(isAnyClassificationLanguage(' ANY ')).toBe(true);
+    expect(isAnyClassificationLanguage('en')).toBe(false);
+    expect(isAnyClassificationLanguage('fr')).toBe(false);
+    expect(isAnyClassificationLanguage('')).toBe(false);
+    expect(isAnyClassificationLanguage(undefined)).toBe(false);
+  });
+
+  it('cleanWorkFlowData trims spacyModel, drops blank values, and strips overrides under any', () => {
+    expect(
+      cleanWorkFlowData({
+        type: 'AutoClassification',
+        classificationLanguage: 'fr',
+        spacyModel: '  en_core_web_trf  ',
+      } as Pipeline)
+    ).toStrictEqual({
+      type: 'AutoClassification',
+      classificationLanguage: 'fr',
+      spacyModel: 'en_core_web_trf',
+    });
+
+    expect(
+      cleanWorkFlowData({
+        type: 'AutoClassification',
+        spacyModel: '   ',
+      } as Pipeline)
+    ).toStrictEqual({
+      type: 'AutoClassification',
+    });
+
+    expect(
+      cleanWorkFlowData({
+        type: 'AutoClassification',
+        classificationLanguage: 'any',
+        spacyModel: 'en_core_web_trf',
+      } as Pipeline)
+    ).toStrictEqual({
+      type: 'AutoClassification',
+      classificationLanguage: 'any',
+    });
+  });
+
+  it('validateSpacyModel ignores spacyModel under any and validates specific or defaulted languages', () => {
+    expect(
+      validate({
+        type: 'AutoClassification',
+        classificationLanguage: 'any',
+        spacyModel: '../evil',
+      })
+    ).toEqual([]);
+    expect(validate({ type: 'AutoClassification' })).toEqual([]);
+    expect(
+      validate({ type: 'AutoClassification', spacyModel: 'en_core_web_trf' })
+    ).toEqual([]);
+    expect(
+      validate({ type: 'AutoClassification', spacyModel: 'a'.repeat(128) })
+    ).toEqual([]);
+
+    for (const invalid of [
+      '../evil',
+      '/opt/model',
+      'blank:en',
+      'a b',
+      '',
+      'a'.repeat(129),
+    ]) {
+      const errors = validate({
+        type: 'AutoClassification',
+        spacyModel: invalid,
+      });
+
+      expect(errors).toEqual([
+        expect.objectContaining({
+          property: '.spacyModel',
+          message: 'message.field-text-is-invalid',
+        }),
+      ]);
+    }
+  });
+
+  it('validateIngestionWorkflowData runs both ownerConfig and spacyModel checks', () => {
+    const formData: Record<string, unknown> = {
+      type: 'AutoClassification',
+      spacyModel: '../evil',
+      ownerConfig: { table: { orders: {} } },
+    };
+    const errors = toErrorList(
+      unwrapErrorHandler(
+        validateIngestionWorkflowData(formData, createErrorHandler(formData))
+      )
+    );
+
+    expect(errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          property: '.spacyModel',
+          message: 'message.field-text-is-invalid',
+        }),
+        expect.objectContaining({
+          property: '.ownerConfig.table.orders',
+          message: 'message.field-text-is-required',
+        }),
+      ])
+    );
   });
 });

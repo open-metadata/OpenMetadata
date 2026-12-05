@@ -6867,6 +6867,8 @@
     "something-went-wrong": "Något gick fel",
     "sorted-by-field-order": "Sorterat efter {{field}} ({{order}})",
     "source-aligned-domain-type-description": "Domäner närmare onlinetjänster och transaktionsdatabaser som inkluderar händelser och transaktionsdata.",
+    "spacy-model-disabled-for-any-language": "Välj ett specifikt klassificeringsspråk för att välja en spaCy-modell. Med Any använder varje språk sin standardmodell.",
+    "spacy-model-disabled-will-clear-on-save": "Välj ett specifikt klassificeringsspråk för att välja en spaCy-modell. Med Any använder varje språk sin standardmodell. Att spara rensar den konfigurerade åsidosättningen för spaCy-modellen.",
     "sparql-empty-query-error": "Frågan är tom. Skriv en SPARQL-fråga av typen SELECT, ASK, CONSTRUCT eller DESCRIBE innan du kör den.",
     "sparql-no-rows": "Frågan returnerade inga rader.",
     "sparql-no-saved-queries": "Det finns inga sparade frågor ännu. Använd Spara fråga för att lägga till den aktuella frågan i listan.",

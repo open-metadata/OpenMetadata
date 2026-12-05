@@ -50,7 +50,7 @@ class CustomNERScanner:
         self.tag_by_classification: dict[str, list[Tag]] = self._group_tags_by_classification()
 
         # Build base analyzer engine
-        self.analyzer_engine = build_analyzer_engine(model_name) if model_name else build_analyzer_engine()
+        self.analyzer_engine = build_analyzer_engine(model_name=model_name)
 
         # Register custom recognizers
         self.recognizer_registry = RecognizerRegistry()

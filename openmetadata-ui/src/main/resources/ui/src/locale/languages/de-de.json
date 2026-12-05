@@ -6867,6 +6867,8 @@
     "something-went-wrong": "Etwas ist schiefgelaufen",
     "sorted-by-field-order": "Sortiert nach {{field}} ({{order}})",
     "source-aligned-domain-type-description": "Domänen, die näher an Onlinediensten und Transaktionsdatenbanken liegen, die Ereignisse und Transaktionsdaten enthalten.",
+    "spacy-model-disabled-for-any-language": "Wählen Sie eine bestimmte Klassifizierungssprache aus, um ein spaCy-Modell zu wählen. Bei Any verwendet jede Sprache ihr Standardmodell.",
+    "spacy-model-disabled-will-clear-on-save": "Wählen Sie eine bestimmte Klassifizierungssprache aus, um ein spaCy-Modell zu wählen. Bei Any verwendet jede Sprache ihr Standardmodell. Beim Speichern wird die konfigurierte spaCy-Modellüberschreibung gelöscht.",
     "sparql-empty-query-error": "Die Abfrage ist leer. Geben Sie vor dem Ausführen eine SPARQL-Abfrage vom Typ SELECT, ASK, CONSTRUCT oder DESCRIBE ein.",
     "sparql-no-rows": "Die Abfrage hat keine Zeilen zurückgegeben.",
     "sparql-no-saved-queries": "Noch keine Abfragen gespeichert. Speichern Sie die aktuelle Abfrage, um sie dieser Liste hinzuzufügen.",

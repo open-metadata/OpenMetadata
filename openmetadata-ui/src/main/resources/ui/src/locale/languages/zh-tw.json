@@ -6867,6 +6867,8 @@
     "something-went-wrong": "發生錯誤",
     "sorted-by-field-order": "依{{field}}排序（{{order}}）",
     "source-aligned-domain-type-description": "更接近線上服務和交易資料庫的領域，包括事件和交易資料。",
+    "spacy-model-disabled-for-any-language": "請選擇具體的分類語言以選擇 spaCy 模型。選擇 Any 時，每種語言將使用其預設模型。",
+    "spacy-model-disabled-will-clear-on-save": "請選擇具體的分類語言以選擇 spaCy 模型。選擇 Any 時，每種語言將使用其預設模型。儲存時將清除已設定的 spaCy 模型覆寫設定。",
     "sparql-empty-query-error": "查詢內容為空。請先輸入 SPARQL SELECT、ASK、CONSTRUCT 或 DESCRIBE 查詢再執行。",
     "sparql-no-rows": "查詢未傳回任何資料列。",
     "sparql-no-saved-queries": "尚無已儲存的查詢。使用「儲存查詢」可將目前查詢加入此清單。",

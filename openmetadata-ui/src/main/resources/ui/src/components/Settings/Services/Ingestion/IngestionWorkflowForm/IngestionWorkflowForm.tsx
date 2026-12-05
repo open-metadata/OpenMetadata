@@ -12,7 +12,12 @@
  */
 import { Box, Button } from '@openmetadata/ui-core-components';
 import Form, { IChangeEvent } from '@rjsf/core';
-import { RegistryFieldsType, RJSFValidationError, UiSchema } from '@rjsf/utils';
+import {
+  RegistryFieldsType,
+  RJSFValidationError,
+  UiSchema,
+  WidgetProps,
+} from '@rjsf/utils';
 import { customizeValidator } from '@rjsf/validator-ajv8';
 import classNames from 'classnames';
 import { capitalize, cloneDeep, isUndefined, omit, omitBy } from 'lodash';
@@ -48,7 +53,8 @@ import ProfilerConfigurationClassBase from '../../../../../pages/ProfilerConfigu
 import { transformErrors } from '../../../../../utils/formPureUtils';
 import {
   getSchemaByWorkflowType,
-  validateOwnerConfigMaps,
+  isAnyClassificationLanguage,
+  validateIngestionWorkflowData,
 } from '../../../../../utils/IngestionWorkflowUtils';
 import { formatAdditionalProperties } from '../../../../../utils/JSONSchemaFormUtils';
 import { getFieldSchemaForId } from '../../../../../utils/ServiceConnectionUtils';
@@ -152,6 +158,13 @@ const SuspendedProfileSampleConfigField = withSuspenseFallback(
   ProfileSampleConfigField
 );
 
+const SpacyModelInputWidget = (props: WidgetProps) => (
+  <CoreInputWidget
+    {...props}
+    rawErrors={props.disabled ? undefined : props.rawErrors}
+  />
+);
+
 /**
  * Rendered as a sibling of the RJSF form inside the Suspense boundary, so its
  * effect can only run once every lazy template above has resolved and the form
@@ -227,6 +240,26 @@ const IngestionWorkflowForm = forwardRef<
   const isAutoPartitionDetectionSupported =
     serviceData?.connection?.config?.supportsAutoPartitionDetection;
 
+  const isAutoClassificationPipeline =
+    pipeLineType === PipelineType.AutoClassification;
+
+  const classificationLanguageValue =
+    isAutoClassificationPipeline && 'classificationLanguage' in internalData
+      ? internalData.classificationLanguage
+      : undefined;
+
+  const spacyModelValue =
+    isAutoClassificationPipeline && 'spacyModel' in internalData
+      ? internalData.spacyModel
+      : undefined;
+
+  const isAnyLanguageSelected = isAnyClassificationLanguage(
+    classificationLanguageValue
+  );
+
+  const hasConfiguredSpacyModel =
+    typeof spacyModelValue === 'string' && spacyModelValue.trim() !== '';
+
   const uiSchema = useMemo(() => {
     let commonSchema: UiSchema = { ...INGESTION_WORKFLOW_UI_SCHEMA };
     if (isElasticSearchPipeline) {
@@ -261,6 +294,18 @@ const IngestionWorkflowForm = forwardRef<
         classificationLanguage: {
           'ui:enumNames': classificationLanguageEnumNames,
         },
+        spacyModel: {
+          'ui:disabled': isAnyLanguageSelected,
+          'ui:placeholder': 'en_core_web_trf',
+          'ui:widget': 'spacyModelInput',
+          ...(isAnyLanguageSelected && {
+            'ui:help': t(
+              hasConfiguredSpacyModel
+                ? 'message.spacy-model-disabled-will-clear-on-save'
+                : 'message.spacy-model-disabled-for-any-language'
+            ),
+          }),
+        },
       };
     }
 
@@ -275,11 +320,14 @@ const IngestionWorkflowForm = forwardRef<
 
     return commonSchema;
   }, [
+    hasConfiguredSpacyModel,
     hideFooter,
+    isAnyLanguageSelected,
     isAutoPartitionDetectionSupported,
     isElasticSearchPipeline,
     isIncrementalExtractionSupported,
     pipeLineType,
+    t,
   ]);
 
   const handleOnChange = (e: IChangeEvent<IngestionWorkflowData>) => {
@@ -356,6 +404,7 @@ const IngestionWorkflowForm = forwardRef<
       UpDownWidget: CoreInputWidget,
       code: withSuspenseFallback(CodeWidget),
       manifestJson: withSuspenseFallback(ManifestJsonWidget),
+      spacyModelInput: SpacyModelInputWidget,
     }),
     []
   );
@@ -419,6 +468,7 @@ const IngestionWorkflowForm = forwardRef<
         };
       }
 
+      // Keep draft spacyModel across Next/Back wizard steps; cleanWorkFlowData omits it on final save under Any.
       onSubmit(formData);
     }
   };
@@ -434,7 +484,7 @@ const IngestionWorkflowForm = forwardRef<
       <Form
         noHtml5Validate
         className={classNames('rjsf no-header', className)}
-        customValidate={validateOwnerConfigMaps}
+        customValidate={validateIngestionWorkflowData}
         fields={customFields}
         formContext={{
           failedSubmitCount: failedSubmit.count,

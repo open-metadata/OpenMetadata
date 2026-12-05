@@ -6867,6 +6867,8 @@
     "something-went-wrong": "Quelque chose s'est mal passé",
     "sorted-by-field-order": "Trié par {{field}} ({{order}})",
     "source-aligned-domain-type-description": "Domaines s'apparentant à des services en ligne et des bases de données transactionnelles incluant évènements et données transactionnelles.",
+    "spacy-model-disabled-for-any-language": "Sélectionnez une langue de classification spécifique pour choisir un modèle spaCy. Avec Any, chaque langue utilise son modèle par défaut.",
+    "spacy-model-disabled-will-clear-on-save": "Sélectionnez une langue de classification spécifique pour choisir un modèle spaCy. Avec Any, chaque langue utilise son modèle par défaut. L'enregistrement effacera la substitution de modèle spaCy configurée.",
     "sparql-empty-query-error": "La requête est vide. Saisissez une requête SPARQL SELECT, ASK, CONSTRUCT ou DESCRIBE avant de l’exécuter.",
     "sparql-no-rows": "La requête n’a renvoyé aucune ligne.",
     "sparql-no-saved-queries": "Aucune requête enregistrée. Utilisez Enregistrer la requête pour ajouter la requête actuelle à cette liste.",

@@ -6867,6 +6867,8 @@
     "something-went-wrong": "משהו השתבש",
     "sorted-by-field-order": "ממוין לפי {{field}} ({{order}})",
     "source-aligned-domain-type-description": "תחומים הקרובים יותר לשירותים מקוונים ולמסדי נתונים עסקיים הכוללים ארועים ונתוני עסקאות.",
+    "spacy-model-disabled-for-any-language": "בחר שפת סיווג ספציפית כדי לבחור מודל spaCy. עם Any, כל שפה משתמשת במודל ברירת המחדל שלה.",
+    "spacy-model-disabled-will-clear-on-save": "בחר שפת סיווג ספציפית כדי לבחור מודל spaCy. עם Any, כל שפה משתמשת במודל ברירת המחדל שלה. שמירה תנקה את עקיפת מודל ה-spaCy שהוגדרה.",
     "sparql-empty-query-error": "השאילתה ריקה. יש להזין שאילתת SPARQL מסוג SELECT, ASK, CONSTRUCT או DESCRIBE לפני ההרצה.",
     "sparql-no-rows": "השאילתה לא החזירה שורות.",
     "sparql-no-saved-queries": "עדיין אין שאילתות שמורות. השתמשו בשמירת שאילתה כדי להוסיף את השאילתה הנוכחית לרשימה.",
