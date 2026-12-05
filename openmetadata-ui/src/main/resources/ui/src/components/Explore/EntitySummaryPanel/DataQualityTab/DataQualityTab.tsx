@@ -63,7 +63,34 @@ import {
   TestCaseCardProps,
   TestCaseStatusCounts,
 } from './DataQualityTab.interface';
-import './DataQualityTab.less';
+
+const INCIDENT_STAT_CARD_CLASS = [
+  'incident-stat-card tw:m-1.5 tw:flex tw:cursor-pointer tw:flex-col',
+  'tw:items-center tw:justify-center tw:rounded-md tw:border',
+  'tw:border-transparent tw:p-0',
+  'tw:transition-all tw:duration-200 tw:focus-visible:outline-2',
+  'tw:focus-visible:outline-focus-ring',
+].join(' ');
+
+// Each filter tints in its own colour on hover and while it is active. The
+// idle and active colours are separate so a card never carries both.
+const INCIDENT_STAT_CARD_TONE = {
+  new: {
+    base: 'new-card tw:w-1/4',
+    idle: 'tw:bg-transparent tw:text-tertiary tw:hover:text-utility-purple-600',
+    active: 'active tw:bg-utility-purple-50 tw:text-utility-purple-600',
+  },
+  ack: {
+    base: 'ack-card tw:w-1/2',
+    idle: 'tw:bg-transparent tw:text-tertiary tw:hover:text-utility-blue-700',
+    active: 'active tw:bg-utility-blue-50 tw:text-utility-blue-700',
+  },
+  assigned: {
+    base: 'assigned-card tw:w-1/4',
+    idle: 'tw:bg-transparent tw:text-tertiary tw:hover:text-utility-warning-700',
+    active: 'active tw:bg-utility-warning-50 tw:text-utility-warning-700',
+  },
+};
 
 const DATA_QUALITY_TAB_KEY = 'data-quality';
 
@@ -681,8 +708,9 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
           onFilterChange={handleFilterChange}
         />
         <div className="test-case-cards-section tw:mt-4">
-          <div className="p-b-md p-r-md">
+          <div className="p-r-md tw:pb-5">
             <SearchBarComponent
+              removeMargin
               containerClassName="searchbar-container"
               placeholder={t('label.search-for-type', {
                 type: t('label.test-case-plural'),
@@ -717,12 +745,16 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
 
     return (
       <div className="incidents-tab-content tw:px-4">
-        <div className="incidents-stats-container">
-          <div className="incidents-stats-cards-container">
+        <div className="incidents-stats-container tw:static tw:z-2 tw:mb-3.5 tw:flex tw:flex-col tw:rounded-lg tw:border tw:border-secondary tw:bg-surface">
+          <div className="incidents-stats-cards-container tw:flex tw:rounded-b-lg tw:border-b tw:border-secondary">
             <button
-              className={`incident-stat-card new-card ${
-                activeIncidentFilter === 'new' ? 'active' : ''
-              }`}
+              className={classNames(
+                INCIDENT_STAT_CARD_CLASS,
+                INCIDENT_STAT_CARD_TONE.new.base,
+                activeIncidentFilter === 'new'
+                  ? INCIDENT_STAT_CARD_TONE.new.active
+                  : INCIDENT_STAT_CARD_TONE.new.idle
+              )}
               type="button"
               onClick={() => handleIncidentFilterChange('new')}>
               <Typography size="text-xs" weight="semibold">
@@ -736,9 +768,13 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
               orientation="vertical"
             />
             <button
-              className={`incident-stat-card ack-card ${
-                activeIncidentFilter === 'ack' ? 'active' : ''
-              }`}
+              className={classNames(
+                INCIDENT_STAT_CARD_CLASS,
+                INCIDENT_STAT_CARD_TONE.ack.base,
+                activeIncidentFilter === 'ack'
+                  ? INCIDENT_STAT_CARD_TONE.ack.active
+                  : INCIDENT_STAT_CARD_TONE.ack.idle
+              )}
               type="button"
               onClick={() => handleIncidentFilterChange('ack')}>
               <Typography size="text-xs" weight="semibold">
@@ -752,9 +788,13 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
               orientation="vertical"
             />
             <button
-              className={`incident-stat-card assigned-card ${
-                activeIncidentFilter === 'assigned' ? 'active' : ''
-              }`}
+              className={classNames(
+                INCIDENT_STAT_CARD_CLASS,
+                INCIDENT_STAT_CARD_TONE.assigned.base,
+                activeIncidentFilter === 'assigned'
+                  ? INCIDENT_STAT_CARD_TONE.assigned.active
+                  : INCIDENT_STAT_CARD_TONE.assigned.idle
+              )}
               type="button"
               onClick={() => handleIncidentFilterChange('assigned')}>
               <Typography size="text-xs" weight="semibold">
@@ -765,23 +805,34 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
           </div>
           <div>
             <button
-              className={classNames('resolved-section', {
-                active: activeIncidentFilter === 'resolved',
-              })}
+              className={classNames(
+                'resolved-section tw:relative tw:flex tw:w-full tw:items-center tw:gap-2 tw:rounded-b-lg tw:border-none tw:px-3 tw:py-1.5',
+                activeIncidentFilter === 'resolved'
+                  ? 'active tw:bg-utility-success-50'
+                  : 'tw:bg-surface tw:hover:bg-utility-success-50'
+              )}
               type="button"
               onClick={() => handleIncidentFilterChange('resolved')}>
-              <Typography className="resolved-label">
+              <Typography
+                className="resolved-label"
+                color="success"
+                size="text-xs">
                 {t('label.-with-colon', { text: t('label.resolved') })}
               </Typography>
-              <Typography className="resolved-value">
+              <Typography
+                className="resolved-value"
+                color="success"
+                size="text-xs"
+                weight="semibold">
                 {incidentCounts.resolved}
               </Typography>
             </button>
           </div>
         </div>
         <div className="test-cases-section">
-          <div className="p-b-md">
+          <div className="tw:pb-5">
             <SearchBarComponent
+              removeMargin
               containerClassName="searchbar-container"
               placeholder={t('label.search-for-type', {
                 type: t('label.incident-plural'),
