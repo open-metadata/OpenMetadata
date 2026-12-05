@@ -31,6 +31,8 @@ const DataAssetRulesPage: React.FC = () => {
   const { t } = useTranslation();
   const {
     semanticsRules,
+    membershipApproval,
+    toggleMembershipApproval,
     isLoading,
     isSaveLoading,
     updateSemanticsRules,
@@ -41,6 +43,8 @@ const DataAssetRulesPage: React.FC = () => {
     semanticsRules,
     onSemanticsRuleChange: updateSemanticsRules,
     onToggleRuleEnabled: toggleRuleEnabled,
+    membershipApproval,
+    onToggleMembershipApproval: toggleMembershipApproval,
     isSaveLoading,
     isLoading,
   });

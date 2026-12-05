@@ -28,6 +28,7 @@ import {
   Trash01,
   Upload01,
 } from '@openmetadata/ui-core-components/icons';
+import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { toString } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -69,6 +70,7 @@ import {
   exportDataProductToODPSYaml,
   getDataProductPortsView,
 } from '../../../rest/dataProductAPI';
+import { membershipRequestsQueryKey } from '../../../rest/queries/dataProductQuery';
 import { searchQuery } from '../../../rest/searchAPI';
 import {
   checkIfExpandViewSupported,
@@ -754,7 +756,14 @@ const DataProductsDetailsPage = ({
     setIsOdpsImportOpen,
   });
 
+  const queryClient = useQueryClient();
+  const refreshMembershipRequests = () =>
+    void queryClient.invalidateQueries({
+      queryKey: membershipRequestsQueryKey(dataProduct.id),
+    });
+
   const handleAssetSave = () => {
+    refreshMembershipRequests();
     fetchDataProductAssets();
     assetTabRef.current?.refreshAssets();
     fetchPortCounts();
@@ -1145,6 +1154,7 @@ const DataProductsDetailsPage = ({
         type={AssetsOfEntity.DATA_PRODUCT}
         onCancel={closeAssetDrawer}
         onSave={() => {
+          refreshMembershipRequests();
           fetchDataProductAssets();
           assetTabRef.current?.refreshAssets();
           activeTab !== 'assets' && handleTabChange('assets');

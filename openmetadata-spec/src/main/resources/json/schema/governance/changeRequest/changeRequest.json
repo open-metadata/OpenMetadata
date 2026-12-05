@@ -22,6 +22,11 @@
       "type": "string",
       "enum": ["Intercepted", "Explicit"]
     },
+    "membershipOperation": {
+      "javaType": "org.openmetadata.schema.governance.changeRequest.MembershipOperation",
+      "type": "string",
+      "enum": ["add", "remove"]
+    },
     "reviewPolicy": {
       "javaType": "org.openmetadata.schema.governance.changeRequest.ReviewPolicy",
       "description": "How the reviewing workflow's approval step decides the request: how many reviewers must agree to approve or to reject a change, and whether changes can be decided one by one.",
@@ -52,6 +57,14 @@
     "entityType": { "type": "string" },
     "entityId": { "$ref": "../../type/basic.json#/definitions/uuid" },
     "entityFullyQualifiedName": { "type": "string" },
+    "dataProductId": {
+      "description": "Data product for a held membership edit. Absent for other change requests.",
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "membershipOperation": {
+      "description": "Operation kind for a visible membership request, projected on product-list reads without exposing the revision.",
+      "$ref": "#/definitions/membershipOperation"
+    },
     "requestedBy": { "description": "Effective human requester.", "type": "string" },
     "impersonatedBy": { "description": "Bot that submitted on the requester's behalf, if any.", "type": "string" },
     "origin": { "$ref": "#/definitions/changeRequestOrigin" },

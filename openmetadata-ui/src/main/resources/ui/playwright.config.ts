@@ -70,6 +70,7 @@ const dedicatedStateTestIgnore = hasDedicatedIngestionLane
   ? [
       '**/SearchSettings.spec.ts',
       '**/ChangeRequestReviewLifecycle.spec.ts',
+      '**/DataProductMembershipApproval.spec.ts',
       '**/LineageSettings.spec.ts',
       '**/SearchSeparation/**',
       '**/*AfterReindex.spec.ts',
@@ -525,6 +526,7 @@ export default defineConfig({
             testMatch: [
               '**/SearchSettings.spec.ts',
               '**/ChangeRequestReviewLifecycle.spec.ts',
+              '**/DataProductMembershipApproval.spec.ts',
               '**/LineageSettings.spec.ts',
             ],
             grep: shardGrep,

@@ -4,6 +4,11 @@
   "title": "EntityRuleSettings",
   "type": "object",
   "properties": {
+    "requireDataProductMembershipApproval": {
+      "description": "Hold new data product memberships for an asset owner's approval.",
+      "type": "boolean",
+      "default": false
+    },
     "entitySemantics": {
       "description": "Semantics rules defined in the data contract.",
       "type": "array",

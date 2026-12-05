@@ -119,6 +119,16 @@ final class ChangeRequestITSupport {
         "{\"addReviewers\": true, \"addOwners\": false, \"candidates\": []}");
   }
 
+  static void deployOwnerWorkflowForTable(TestNamespace ns, String tableFqn) {
+    deployWorkflow(
+        ns,
+        Entity.TABLE,
+        "\"dataProducts\"",
+        "",
+        filterScopedTo(Entity.TABLE, tableFqn),
+        "{\"addReviewers\": false, \"addOwners\": true, \"candidates\": []}");
+  }
+
   /** A workflow whose approval step is assigned to {@code candidate} alone. */
   static WorkflowDefinition deployWorkflowAssigning(
       TestNamespace ns,

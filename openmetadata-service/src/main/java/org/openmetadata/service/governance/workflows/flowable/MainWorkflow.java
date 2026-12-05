@@ -22,6 +22,7 @@ import org.openmetadata.schema.governance.workflows.WorkflowConfiguration;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.elements.EdgeDefinition;
 import org.openmetadata.schema.governance.workflows.elements.WorkflowNodeDefinitionInterface;
+import org.openmetadata.service.governance.approval.DataProductMembershipApproval;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.BatchExecutionPlan;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
@@ -75,7 +76,8 @@ public class MainWorkflow {
               workflowDefinition.getFullyQualifiedName(),
               workflowDefinition.getEdges(),
               batchPlan.modeFor(nodeDefinitionObj.getName()),
-              GovernanceApprovalRegistry.holdsChanges(workflowDefinition));
+              GovernanceApprovalRegistry.holdsChanges(workflowDefinition)
+                  || DataProductMembershipApproval.WORKFLOW_NAME.equals(workflowName));
       node.addToWorkflow(model, process);
 
       Optional.ofNullable(node.getRuntimeExceptionBoundaryEvent())

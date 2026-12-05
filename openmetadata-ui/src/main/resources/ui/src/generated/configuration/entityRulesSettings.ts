@@ -15,6 +15,10 @@ export interface EntityRulesSettings {
      * Semantics rules defined in the data contract.
      */
     entitySemantics: SemanticsRule[];
+    /**
+     * Hold new data product memberships for an asset owner's approval.
+     */
+    requireDataProductMembershipApproval?: boolean;
 }
 
 /**

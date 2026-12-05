@@ -14,12 +14,18 @@
 package org.openmetadata.service.governance.approval;
 
 import io.dropwizard.lifecycle.Managed;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
+import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.TaskRepository;
 
 /**
  * Drives change requests whose post-commit hand-off did not complete: redelivers review signals that
@@ -31,6 +37,7 @@ public final class ChangeRequestRecoveryScheduler implements Managed {
   private static final long PERIOD_SECONDS = 60;
   private static final long APPROVED_IDLE_MILLIS = 120_000L;
   private static final int BATCH = 100;
+  private static String membershipAfter = "";
   private ScheduledExecutorService executor;
 
   @Override
@@ -62,10 +69,35 @@ public final class ChangeRequestRecoveryScheduler implements Managed {
         .changeRequestDAO()
         .listApprovedBefore(now - APPROVED_IDLE_MILLIS, BATCH)
         .forEach(id -> ChangeApplyService.apply(UUID.fromString(id)));
+    refreshMembershipAssignees();
     ChangeRequestMetrics.pending(
         ChangeRequestService.dao()
             .changeRequestDAO()
             .countByStatus(ChangeRequestStatus.PENDING.value()));
+  }
+
+  private static synchronized void refreshMembershipAssignees() {
+    WorkflowDefinition workflow =
+        Entity.findByNameOrNull(
+            Entity.WORKFLOW_DEFINITION, DataProductMembershipApproval.WORKFLOW_NAME, Include.ALL);
+    if (workflow == null) {
+      membershipAfter = "";
+      return;
+    }
+    List<ChangeRequest> requests =
+        ChangeRequestService.dao()
+            .changeRequestDAO()
+            .listPendingMembershipTasks(workflow.getId(), membershipAfter, BATCH);
+    membershipAfter = requests.size() < BATCH ? "" : requests.getLast().getId().toString();
+    TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    for (ChangeRequest request : requests) {
+      try {
+        tasks.refreshMembershipReviewAssignees(
+            request.getTaskId(), DataProductMembershipApproval.eligibleAssignees(request));
+      } catch (RuntimeException e) {
+        LOG.warn("[ChangeRequest] Could not refresh assignees for {}", request.getId(), e);
+      }
+    }
   }
 
   private static void runSafely() {

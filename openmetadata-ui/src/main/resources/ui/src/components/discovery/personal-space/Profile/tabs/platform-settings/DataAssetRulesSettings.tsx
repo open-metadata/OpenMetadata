@@ -18,20 +18,34 @@ import {
   Toggle,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { FileCheck02 } from '@openmetadata/ui-core-components/icons';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SemanticsRule } from '../../../../../../generated/settings/settings';
-import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import RichTextEditorPreviewerNew from '../../../../../common/RichTextEditor/RichTextEditorPreviewNew';
-import { useSemanticsRulesState } from '../../../../../DataAssetRules/DataAssetRules.component';
+import {
+  DataAssetRuleRow,
+  getDataAssetRuleRows,
+  useSemanticsRulesState,
+} from '../../../../../DataAssetRules/DataAssetRules.component';
+import DataProductMembershipApprovalSetting from '../../../../../DataAssetRules/DataProductMembershipApprovalSetting';
 import { SettingsSkeleton } from './SettingsFormLayout';
 
 /** Rules are toggled on and off in place; adding rules is not supported yet. */
 const DataAssetRulesSettings = () => {
   const { t } = useTranslation();
-  const { semanticsRules, isLoading, isSaveLoading, toggleRuleEnabled } =
-    useSemanticsRulesState();
+  const {
+    semanticsRules,
+    isLoading,
+    isSaveLoading,
+    toggleRuleEnabled,
+    membershipApproval,
+    toggleMembershipApproval,
+  } = useSemanticsRulesState();
+  const rows = getDataAssetRuleRows(semanticsRules, {
+    name: t('label.require-data-product-membership-approval'),
+    description: t('message.require-data-product-membership-approval'),
+    enabled: membershipApproval,
+  });
 
   const columns = useMemo(
     () => [
@@ -45,7 +59,7 @@ const DataAssetRulesSettings = () => {
   const toggleRule = (rule: SemanticsRule) =>
     toggleRuleEnabled(rule.name, !rule.enabled).catch(() => undefined);
 
-  const renderCell = (rule: SemanticsRule, columnId: string) => {
+  const renderCell = (rule: DataAssetRuleRow, columnId: string) => {
     if (columnId === 'name') {
       return (
         <Typography size="text-sm" weight="medium">
@@ -58,7 +72,13 @@ const DataAssetRulesSettings = () => {
       return <RichTextEditorPreviewerNew markdown={rule.description ?? ''} />;
     }
 
-    return (
+    return rule.kind === 'membership-approval' ? (
+      <DataProductMembershipApprovalSetting
+        enabled={rule.enabled}
+        isSaving={isSaveLoading}
+        onChange={toggleMembershipApproval}
+      />
+    ) : (
       <Toggle
         aria-label={t('label.enabled')}
         data-testid={`toggle-${rule.name}`}
@@ -72,19 +92,6 @@ const DataAssetRulesSettings = () => {
 
   if (isLoading) {
     return <SettingsSkeleton rows={5} />;
-  }
-
-  if (semanticsRules.length === 0) {
-    return (
-      // The placeholder centres itself in its nearest positioned ancestor.
-      <div className="tw:relative tw:min-h-90">
-        <NoDataPlaceholder
-          data-testid="data-asset-rules-empty"
-          icon={<FileCheck02 />}
-          title={t('label.no-entity', { entity: t('label.data-asset-rules') })}
-        />
-      </div>
-    );
   }
 
   return (
@@ -105,13 +112,13 @@ const DataAssetRulesSettings = () => {
               />
             )}
           </Table.Header>
-          <Table.Body items={semanticsRules}>
+          <Table.Body items={rows}>
             {(rule) => (
               <Table.Row
                 columns={columns}
                 data-testid={`data-asset-rule-${rule.name}`}
-                id={rule.name}
-                key={rule.name}>
+                id={rule.id}
+                key={rule.id}>
                 {(column) => (
                   <Table.Cell className={column.className} key={column.id}>
                     {renderCell(rule, column.id)}

@@ -29,6 +29,7 @@ import TabsLabel from '../components/common/TabsLabel/TabsLabel.component';
 import { GenericTab } from '../components/Customization/GenericTab/GenericTab';
 import { CommonWidgets } from '../components/DataAssets/CommonWidgets/CommonWidgets';
 import { DataProductDomainWidget } from '../components/DataProducts/DataProductDomainWidget/DataProductDomainWidget';
+import { DataProductMembershipRequests } from '../components/DataProducts/DataProductMembershipRequests/DataProductMembershipRequests';
 import { EntityDetailsObjectInterface } from '../components/Explore/ExplorePage.interface';
 import type { AssetsTabRef } from '../components/Glossary/GlossaryTerms/tabs/AssetsTabs.component';
 import { OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
@@ -311,17 +312,25 @@ const getDataProductNonVersionTabs = ({
           className: 'domain-resizable-panel-container',
           wrapInCard: false,
           children: (
-            <AssetsTabs
-              assetCount={assetCount}
-              entityFqn={dataProduct.fullyQualifiedName}
-              isSummaryPanelOpen={Boolean(previewAsset)}
-              permissions={dataProductPermission}
-              ref={assetTabRef}
-              type={AssetsOfEntity.DATA_PRODUCT}
-              onAddAsset={() => setAssetModalVisible(true)}
-              onAssetClick={handleAssetClick}
-              onRemoveAsset={handleAssetSave}
-            />
+            <>
+              <div className="tw:mb-3 tw:flex tw:justify-end">
+                <DataProductMembershipRequests
+                  productId={dataProduct.id}
+                  productName={getEntityName(dataProduct)}
+                />
+              </div>
+              <AssetsTabs
+                assetCount={assetCount}
+                entityFqn={dataProduct.fullyQualifiedName}
+                isSummaryPanelOpen={Boolean(previewAsset)}
+                permissions={dataProductPermission}
+                ref={assetTabRef}
+                type={AssetsOfEntity.DATA_PRODUCT}
+                onAddAsset={() => setAssetModalVisible(true)}
+                onAssetClick={handleAssetClick}
+                onRemoveAsset={handleAssetSave}
+              />
+            </>
           ),
           minWidth: 800,
           flex: 0.67,

@@ -10,7 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { act } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
@@ -403,6 +409,11 @@ jest.mock('../../../../utils/EntityReferenceUtils', () => ({
 }));
 
 jest.mock('../../../../utils/RouterUtils', () => ({
+  getDataProductDetailsPath: (fqn: string) => `/dataProduct/${fqn}`,
+  getEntityDetailsPath: (_type: string, fqn: string) => `/table/${fqn}`,
+  getTeamsWithFqnPath: jest.fn(
+    (fqn: string) => `/settings/members/teams/${fqn}`
+  ),
   getUserPath: jest.fn().mockReturnValue('/users/admin'),
 }));
 
@@ -1183,6 +1194,131 @@ describe('TaskTabNew Component', () => {
     expect(screen.getByText('Alias')).toBeInTheDocument();
     expect(
       screen.queryByTestId('proposed-changes-incomplete')
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { added: ['customer_360'], removed: [], action: 'add-to-product' },
+    { added: [], removed: ['customer_360'], action: 'remove-from-product' },
+  ])(
+    'summarizes a single membership edit without a blank comment',
+    async ({ added, removed, action }) => {
+      (APIClient.get as jest.Mock).mockResolvedValueOnce({
+        data: { displayName: 'Customer 360' },
+      });
+      const task: Task = {
+        ...MOCK_APPROVAL_TASK,
+        payload: {
+          changeRequestId: 'cr-42',
+          proposedChanges: { dataProducts: { added, removed } },
+        },
+      };
+      await act(async () => {
+        renderWithQueryClient(
+          <MemoryRouter>
+            <TaskTabNew {...mockProps} task={task} />
+          </MemoryRouter>
+        );
+      });
+
+      const summary = screen.getByTestId('task-membership-change');
+
+      expect(summary).toHaveTextContent(
+        'message.membership-approval-proposed-change'
+      );
+      expect(summary).toHaveTextContent(
+        `message.membership-approval-${action}`
+      );
+      expect(
+        within(summary).getByRole('link', { name: 'Customer 360' })
+      ).toHaveAttribute('target', '_blank');
+      expect(
+        screen.queryByTestId('change-request-changes-by-id')
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('Comment', { exact: true })
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId('comments-input-field')).toBeInTheDocument();
+    }
+  );
+
+  it('keeps the incomplete preview warning on a membership approval', async () => {
+    (APIClient.get as jest.Mock).mockResolvedValueOnce({
+      data: { displayName: 'Customer 360' },
+    });
+    const task: Task = {
+      ...MOCK_APPROVAL_TASK,
+      payload: {
+        changeRequestId: 'cr-45',
+        proposedChanges: {
+          dataProducts: { added: ['customer_360'], removed: [] },
+        },
+        proposedChangesIncomplete: true,
+      },
+    };
+    await act(async () => {
+      renderWithQueryClient(
+        <MemoryRouter>
+          <TaskTabNew {...mockProps} task={task} />
+        </MemoryRouter>
+      );
+    });
+
+    expect(
+      screen.getByTestId('proposed-changes-incomplete')
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('task-membership-change')).toBeInTheDocument();
+  });
+
+  it('preserves a nonempty membership task comment', async () => {
+    (APIClient.get as jest.Mock).mockResolvedValueOnce({
+      data: { displayName: 'Customer 360' },
+    });
+    const task: Task = {
+      ...MOCK_APPROVAL_TASK,
+      payload: {
+        changeRequestId: 'cr-43',
+        comment: 'Needed for customer analytics',
+        proposedChanges: {
+          dataProducts: { added: ['customer_360'], removed: [] },
+        },
+      },
+    };
+    await act(async () => {
+      renderWithQueryClient(
+        <MemoryRouter>
+          <TaskTabNew {...mockProps} task={task} />
+        </MemoryRouter>
+      );
+    });
+
+    expect(
+      screen.getByText('Needed for customer analytics')
+    ).toBeInTheDocument();
+  });
+
+  it('keeps the full diff if a product and another field changed together', async () => {
+    const task: Task = {
+      ...MOCK_APPROVAL_TASK,
+      payload: {
+        changeRequestId: 'cr-44',
+        proposedChanges: {
+          dataProducts: { added: ['customer_360'], removed: [] },
+          tags: { added: ['Customer.Classified'], removed: [] },
+        },
+      },
+    };
+    await act(async () => {
+      render(<TaskTabNew {...mockProps} task={task} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+
+    expect(
+      screen.getByTestId('change-request-changes-by-id')
+    ).toHaveTextContent('cr-44');
+    expect(
+      screen.queryByTestId('task-membership-change')
     ).not.toBeInTheDocument();
   });
 

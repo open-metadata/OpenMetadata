@@ -262,6 +262,7 @@ import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
 import org.openmetadata.service.governance.approval.ApprovedApplication;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
+import org.openmetadata.service.governance.approval.DataProductMembershipApproval;
 import org.openmetadata.service.governance.approval.StagedChange;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
 import org.openmetadata.service.governance.workflows.StageOwnership;
@@ -4658,6 +4659,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       return entities;
     }
 
+    entities.forEach(DataProductMembershipApproval::requireCreateWithoutMembership);
+
     // 1. Batch lock manager check
     checkModificationsAllowed(entities);
 
@@ -6791,6 +6794,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   private void createNewEntityFlushBody(T entity) {
+    DataProductMembershipApproval.requireCreateWithoutMembership(entity);
     try (var ignored = phase("createStoreEntity")) {
       storeEntity(entity, false);
       storeExtension(entity);
@@ -7148,6 +7152,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   private void createManyEntitiesFlushBody(List<T> entities) {
+    entities.forEach(DataProductMembershipApproval::requireCreateWithoutMembership);
     try (var ignored = phase("storeEntities")) {
       storeEntities(entities);
       storeExtensions(entities);
@@ -16474,7 +16479,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       List<BulkResponse> successRequests,
       List<BulkResponse> failedRequests) {
     int staged = 0;
-    if (ApprovalGate.mayHold(entityType, userName)) {
+    if ((supportsDataProducts && DataProductMembershipApproval.isEnabled())
+        || ApprovalGate.mayHold(entityType, userName)) {
       Map<String, T> publishedByFqn = publishedWithPutFields(updateEntities, existingByFqn);
       Iterator<T> candidates = updateEntities.iterator();
       while (candidates.hasNext()) {
