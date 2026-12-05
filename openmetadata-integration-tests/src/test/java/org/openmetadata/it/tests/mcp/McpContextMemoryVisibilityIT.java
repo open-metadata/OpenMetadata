@@ -196,10 +196,6 @@ class McpContextMemoryVisibilityIT extends McpTestBase {
     assertThat(denied.path("result").path("isError").asBoolean(false)).isTrue();
   }
 
-  /**
-   * The Company Context scope is a file-extracted pill shared with the caller, which is what the
-   * tool's search half filters on. Reading one by name applies the same rule.
-   */
   @Test
   void companyContextByName_answersOnlyAPrincipalThePillIsSharedWith() throws Exception {
     Map<String, Object> call =

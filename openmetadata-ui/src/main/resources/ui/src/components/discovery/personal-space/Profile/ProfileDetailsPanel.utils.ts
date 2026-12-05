@@ -12,6 +12,10 @@
  */
 
 import { AuthProvider } from '../../../../generated/settings/settings';
+import type {
+  ProfileSecurityRowContribution,
+  ProfileSecurityRowProps,
+} from '../../../../utils/ExtensionPointTypes';
 
 /**
  * Auth providers whose password OpenMetadata can change. LDAP keeps the
@@ -48,3 +52,12 @@ export const canUserChangePassword = ({
     (isSelf || Boolean(isAdmin))
   );
 };
+
+/** The contributed SECURITY rows that apply to this profile; a row without a condition always does. */
+export const getApplicableSecurityRows = (
+  contributions: ProfileSecurityRowContribution[],
+  props: ProfileSecurityRowProps
+): ProfileSecurityRowContribution[] =>
+  contributions.filter(
+    (contribution) => contribution.condition?.(props) ?? true
+  );

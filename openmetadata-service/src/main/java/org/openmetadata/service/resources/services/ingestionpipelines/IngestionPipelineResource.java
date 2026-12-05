@@ -651,6 +651,7 @@ public class IngestionPipelineResource
       @Valid CreateIngestionPipeline create) {
     IngestionPipeline ingestionPipeline =
         mapper.createToEntity(create, securityContext.getUserPrincipal().getName());
+    EntityMaskerFactory.getEntityMasker().requireNoEncryptedSecrets(ingestionPipeline);
     Response response = create(uriInfo, securityContext, ingestionPipeline);
     validateProfileSample(ingestionPipeline);
     decryptOrNullify(securityContext, (IngestionPipeline) response.getEntity(), false);
@@ -957,13 +958,7 @@ public class IngestionPipelineResource
     IngestionPipeline ingestionPipeline =
         getInternal(uriInfo, securityContext, id, FIELDS, Include.NON_DELETED);
     decryptOrNullify(securityContext, ingestionPipeline, true);
-    if (pipelineServiceClient == null) {
-      return new PipelineServiceClientResponse()
-          .withCode(200)
-          .withReason("Pipeline Client Disabled");
-    }
-    repository.assertOwnsRunnerName(ingestionPipeline);
-    return pipelineServiceClient.killIngestion(ingestionPipeline);
+    return repository.killIngestionPipeline(uriInfo, ingestionPipeline);
   }
 
   @GET

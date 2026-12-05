@@ -30,8 +30,6 @@ import {
   teamsLinkRegEx,
 } from '../constants/Feeds.constants';
 import { EntityType, FqnPart, TabSpecificField } from '../enums/entity.enum';
-import type { EntityTestResultSummaryObject } from '../generated/entity/feed/testCaseResult';
-import { TestCaseStatus } from '../generated/entity/feed/testCaseResult';
 import type { FeedCounts } from '../interface/feed.interface';
 import { getEntityActivityByFqn } from '../rest/activityAPI';
 import { listConversations } from '../rest/conversationsAPI';
@@ -69,7 +67,7 @@ export const getEntityField = (entityLink: string) => {
  * Task entities have about as EntityReference: { id, type, fullyQualifiedName }
  * Conversations have about as string: <#E::table::fqn>
  */
-export const isEntityReferenceAbout = (
+const isEntityReferenceAbout = (
   about: string | { type?: string; fullyQualifiedName?: string } | undefined
 ): about is { type?: string; fullyQualifiedName?: string } => {
   return typeof about === 'object' && about !== null;
@@ -109,21 +107,6 @@ export const getEntityFQNFromAbout = (
   }
 
   return EntityLink.getEntityFqn(about);
-};
-
-export const getReplyText = (
-  count: number,
-  singular?: string,
-  plural?: string
-) => {
-  if (count === 0) {
-    return t('label.reply-in-conversation');
-  }
-  if (count === 1) {
-    return `${count} ${singular ?? t('label.older-reply-lowercase')}`;
-  }
-
-  return `${count} ${plural ?? t('label.older-reply-plural-lowercase')}`;
 };
 
 export const buildMentionLink = (entityType: string, entityFqn: string) => {
@@ -307,53 +290,6 @@ export const getFeedChangeFieldLabel = (fieldName?: EntityField) => {
   };
 
   return isUndefined(fieldName) ? '' : fieldNameLabelMapping[fieldName];
-};
-
-export const getTestCaseNameListForResult = (
-  testResultSummary: Array<EntityTestResultSummaryObject>,
-  status: TestCaseStatus
-) =>
-  testResultSummary.reduce((acc, curr) => {
-    if (curr.status === status) {
-      acc.push(curr.testCaseName ?? '');
-    }
-
-    return acc;
-  }, [] as Array<string>);
-
-export const formatTestStatusData = (
-  testResultSummary: Array<EntityTestResultSummaryObject>
-) => {
-  const successCases = getTestCaseNameListForResult(
-    testResultSummary,
-    TestCaseStatus.Success
-  );
-  const failedCases = getTestCaseNameListForResult(
-    testResultSummary,
-    TestCaseStatus.Failed
-  );
-  const abortedCases = getTestCaseNameListForResult(
-    testResultSummary,
-    TestCaseStatus.Aborted
-  );
-
-  return {
-    success: {
-      status: TestCaseStatus.Success,
-      count: successCases.length,
-      testCases: successCases,
-    },
-    failed: {
-      status: TestCaseStatus.Failed,
-      count: failedCases.length,
-      testCases: failedCases,
-    },
-    aborted: {
-      status: TestCaseStatus.Aborted,
-      count: abortedCases.length,
-      testCases: abortedCases,
-    },
-  };
 };
 
 export const HTMLToMarkdown = new TurndownService({

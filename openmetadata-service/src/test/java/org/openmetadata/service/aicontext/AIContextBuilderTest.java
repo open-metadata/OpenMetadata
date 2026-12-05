@@ -18,11 +18,14 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.SecurityContext;
@@ -33,9 +36,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
+import org.openmetadata.schema.api.data.MetricDimension;
 import org.openmetadata.schema.api.data.MetricExpression;
+import org.openmetadata.schema.api.data.MetricMeasure;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
@@ -69,17 +77,23 @@ import org.openmetadata.schema.type.TableProfile;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.aicontext.AssetContext;
 import org.openmetadata.schema.type.aicontext.ColumnProfileSummary;
+import org.openmetadata.schema.type.aicontext.ConceptBinding;
+import org.openmetadata.schema.type.aicontext.ConceptContext;
 import org.openmetadata.schema.type.aicontext.DataQuality;
 import org.openmetadata.schema.type.aicontext.FieldContext;
 import org.openmetadata.schema.type.aicontext.ForeignKey;
+import org.openmetadata.schema.type.aicontext.GenericAssetContext;
 import org.openmetadata.schema.type.aicontext.JoinHint;
 import org.openmetadata.schema.type.aicontext.KnowledgeItem;
 import org.openmetadata.schema.type.aicontext.LineageEdgeContext;
 import org.openmetadata.schema.type.aicontext.Observability;
 import org.openmetadata.schema.type.aicontext.TableContext;
 import org.openmetadata.schema.type.aicontext.TableDataModel;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.vector.PageBodyTextContributor;
+import org.openmetadata.service.search.vector.VectorDocBuilder;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
@@ -93,6 +107,361 @@ import org.openmetadata.service.security.policyevaluator.OperationContext;
 class AIContextBuilderTest {
 
   private static final String CUSTOMERS_ID_FQN = "svc.db.sch.customers.id";
+
+  @Test
+  void metricContextCarriesSemanticFieldsWithoutChangingExpressionOrBindings() {
+    final MetricDimension dimension =
+        new MetricDimension()
+            .withName("region")
+            .withFullyQualifiedName("revenue.dimension.region")
+            .withType(MetricDimension.Type.CATEGORICAL)
+            .withExpression("customer_region");
+    final MetricMeasure measure =
+        new MetricMeasure().withName("amount").withAggregation("sum").withExpression("amount");
+    final Metric metric =
+        new Metric()
+            .withMetricExpression(new MetricExpression().withCode("SUM(amount)"))
+            .withDimensions(List.of(dimension))
+            .withMeasures(List.of(measure))
+            .withRelatedMetrics(
+                List.of(new EntityReference().withFullyQualifiedName("net_revenue")));
+    final ConceptContext concept =
+        new ConceptContext()
+            .withFilters(List.of("status = 'paid'", "amount > 0"))
+            .withMetrics(List.of(new KnowledgeItem().withFullyQualifiedName("net_revenue")))
+            .withBindings(
+                List.of(
+                    new ConceptBinding().withAssetType(Entity.TABLE).withAssetFqn("svc.db.orders"),
+                    new ConceptBinding().withAssetType(Entity.TABLE).withAssetFqn("svc.db.orders"),
+                    new ConceptBinding()
+                        .withAssetType(Entity.DASHBOARD)
+                        .withAssetFqn("svc.sales")));
+
+    final GenericAssetContext context =
+        AIContextBuilder.buildMetricContext(metric, concept, true, false);
+
+    assertEquals("SUM(amount)", context.getDefinition());
+    assertEquals(List.of(dimension), context.getDimensions());
+    assertEquals(List.of(measure), context.getMeasures());
+    assertEquals(List.of("status = 'paid'", "amount > 0"), context.getFilters());
+    assertEquals(List.of("net_revenue"), context.getRelatedMetrics());
+    assertEquals(List.of("svc.db.orders"), context.getSourceAssets());
+  }
+
+  @Test
+  void metricContextOmitsUndeclaredAndEmptySemanticFields() {
+    for (final Metric metric :
+        List.of(
+            new Metric(),
+            new Metric()
+                .withMetricExpression(new MetricExpression())
+                .withDimensions(List.of())
+                .withMeasures(List.of())
+                .withRelatedMetrics(List.of()))) {
+      final GenericAssetContext context =
+          AIContextBuilder.buildMetricContext(metric, new ConceptContext(), true, false);
+
+      assertNull(context.getDefinition());
+      assertNull(context.getDimensions());
+      assertNull(context.getMeasures());
+      assertNull(context.getFilters());
+      assertNull(context.getRelatedMetrics());
+      assertTrue(context.getSourceAssets().isEmpty());
+    }
+    assertNull(
+        AIContextBuilder.buildMetricContext(
+                new Metric(), new ConceptContext().withFilters(List.of()), true, false)
+            .getFilters());
+  }
+
+  @Test
+  void metricContextRetainsSemanticsWithoutAnExpressionWhenKnowledgeIsBudgeted() {
+    final Metric metric =
+        new Metric().withDimensions(List.of(new MetricDimension().withName("region")));
+    final GenericAssetContext generic =
+        AIContextBuilder.buildMetricContext(
+            metric, new ConceptContext().withFilters(List.of("status = 'paid'")), true, false);
+    final KnowledgeItem attached = knowledgeItem("related", "x".repeat(4000));
+    final AIContext context =
+        new AIContext()
+            .withAssetContext(new AssetContext().withGeneric(generic))
+            .withMetrics(List.of(attached));
+
+    new AIContextBuilder(Entity.METRIC, "revenue")
+        .withMetricSemantics(true)
+        .withKnowledgeBudget(800)
+        .applyKnowledgeBudget(context);
+
+    assertNull(generic.getDefinition());
+    assertEquals("region", generic.getDimensions().getFirst().getName());
+    assertEquals(List.of("status = 'paid'"), generic.getFilters());
+    assertTrue(attached.getContentTruncated());
+    assertTrue(attached.getContent().length() <= 800);
+  }
+
+  @Test
+  void metricContextOnlyReferencesVisibleRelatedMetricsAndDeduplicatesFqns() {
+    final Metric metric =
+        new Metric()
+            .withRelatedMetrics(
+                List.of(
+                    new EntityReference().withFullyQualifiedName("visible"),
+                    new EntityReference().withFullyQualifiedName("hidden"),
+                    new EntityReference().withFullyQualifiedName("visible"),
+                    new EntityReference()));
+    final ConceptContext concept =
+        new ConceptContext()
+            .withMetrics(
+                List.of(
+                    new KnowledgeItem().withFullyQualifiedName("visible"),
+                    new KnowledgeItem().withFullyQualifiedName("attached_only")));
+
+    final GenericAssetContext context =
+        AIContextBuilder.buildMetricContext(metric, concept, true, false);
+
+    assertEquals(List.of("visible"), context.getRelatedMetrics());
+    assertNull(
+        AIContextBuilder.buildMetricContext(metric, new ConceptContext(), true, false)
+            .getRelatedMetrics());
+  }
+
+  @Test
+  void metricSemanticsShareTheKnowledgeBudgetAndKeepCompleteEntries() {
+    final List<MetricDimension> dimensions = new ArrayList<>();
+    for (int index = 0; index < 60; index++) {
+      dimensions.add(
+          new MetricDimension()
+              .withName("dimension_" + index)
+              .withExpression("'\\\"\\n'".repeat(12)));
+    }
+    final Metric metric = new Metric().withDimensions(dimensions);
+    final GenericAssetContext generic =
+        AIContextBuilder.buildMetricContext(metric, new ConceptContext(), true, false);
+    final KnowledgeItem attached = knowledgeItem("attached", "x".repeat(4000));
+    final AIContext context =
+        new AIContext()
+            .withAssetContext(new AssetContext().withGeneric(generic))
+            .withMetrics(List.of(attached));
+
+    new AIContextBuilder(Entity.METRIC, "revenue")
+        .withMetricSemantics(true)
+        .withKnowledgeBudget(800)
+        .applyKnowledgeBudget(context);
+
+    assertTrue(generic.getSemanticFieldsTruncated());
+    assertTrue(generic.getDimensions().size() < dimensions.size());
+    assertEquals(dimensions.getFirst(), generic.getDimensions().getFirst());
+    final int contentChars = attached.getContent() == null ? 0 : attached.getContent().length();
+    final String projectedFields =
+        JsonUtils.pojoToJson(
+            Map.of("dimensions", generic.getDimensions(), "semanticFieldsTruncated", true));
+    assertTrue(projectedFields.length() + contentChars <= 800);
+    assertEquals(60, metric.getDimensions().size());
+  }
+
+  @Test
+  void metricSemanticItemLimitAndAtomicFiltersLeaveTheConceptUnchanged() {
+    final List<MetricDimension> dimensions = new ArrayList<>();
+    for (int index = 0; index < 60; index++) {
+      dimensions.add(new MetricDimension().withName("dimension_" + index));
+    }
+    final List<String> filters = List.of("status = '" + "x".repeat(600) + "'", "amount > 0");
+    final ConceptContext concept = new ConceptContext().withFilters(filters);
+    final GenericAssetContext generic =
+        AIContextBuilder.buildMetricContext(
+            new Metric().withDimensions(dimensions), concept, true, false);
+    final AIContext context =
+        new AIContext()
+            .withAssetContext(new AssetContext().withGeneric(generic).withConceptContext(concept));
+    new AIContextBuilder(Entity.METRIC, "revenue")
+        .withMetricSemantics(true)
+        .applyKnowledgeBudget(context);
+    assertEquals(50, generic.getDimensions().size());
+    assertEquals(filters, generic.getFilters());
+    assertTrue(generic.getSemanticFieldsTruncated());
+
+    generic.withFilters(List.of("x".repeat(900), "amount > 0"));
+    new AIContextBuilder(Entity.METRIC, "revenue")
+        .withMetricSemantics(true)
+        .withKnowledgeBudget(800)
+        .applyKnowledgeBudget(context);
+    assertNull(generic.getFilters(), "a partial SQL conjunction must never be returned");
+    assertEquals(filters, concept.getFilters());
+    assertTrue(generic.getSemanticFieldsTruncated());
+    assertTrue(AIContextBuilder.metricSemanticChars(generic) <= 800);
+  }
+
+  @Test
+  void aSingleOversizedSemanticValueIsOmittedWithoutClippingSql() {
+    final MetricDimension oversized =
+        new MetricDimension().withName("oversized").withExpression("x".repeat(10_000));
+    final GenericAssetContext generic =
+        AIContextBuilder.buildMetricContext(
+            new Metric()
+                .withDimensions(List.of(oversized))
+                .withMeasures(List.of(new MetricMeasure().withName("amount"))),
+            new ConceptContext(),
+            true,
+            false);
+    final AIContext context =
+        new AIContext().withAssetContext(new AssetContext().withGeneric(generic));
+
+    new AIContextBuilder(Entity.METRIC, "revenue")
+        .withMetricSemantics(true)
+        .withKnowledgeBudget(800)
+        .applyKnowledgeBudget(context);
+
+    assertNull(generic.getDimensions());
+    assertEquals("amount", generic.getMeasures().getFirst().getName());
+    assertTrue(generic.getSemanticFieldsTruncated());
+    assertEquals(10_000, oversized.getExpression().length());
+    assertTrue(JsonUtils.pojoToJson(generic).length() < 800);
+  }
+
+  @Test
+  void metricSemanticProjectionIsOptInForTheLegacyKnowledgeBudget() {
+    final GenericAssetContext generic =
+        AIContextBuilder.buildMetricContext(
+            new Metric()
+                .withDimensions(
+                    List.of(
+                        new MetricDimension().withName("region").withExpression("x".repeat(400)))),
+            new ConceptContext(),
+            true,
+            false);
+    final KnowledgeItem attached = knowledgeItem("related", "x".repeat(600));
+    final AIContext context =
+        new AIContext()
+            .withAssetContext(new AssetContext().withGeneric(generic))
+            .withMetrics(List.of(attached));
+
+    new AIContextBuilder(Entity.METRIC, "revenue")
+        .withKnowledgeBudget(800)
+        .applyKnowledgeBudget(context);
+
+    assertEquals("x".repeat(600), attached.getContent());
+    assertNull(generic.getDimensions());
+    assertNull(generic.getSemanticFieldsTruncated());
+  }
+
+  @Test
+  void upstreamRelatedMetricsLimitMarksTheProjectionIncomplete() {
+    assertRelatedMetricScan(50, null);
+    assertRelatedMetricScan(51, Boolean.TRUE);
+  }
+
+  private static void assertRelatedMetricScan(final int count, final Boolean expectedTruncation) {
+    final List<EntityReference> references =
+        IntStream.range(0, count)
+            .mapToObj(index -> new EntityReference().withFullyQualifiedName("metric_" + index))
+            .toList();
+    final AIContextBuilder.ResolvedMetrics resolved =
+        AIContextBuilder.resolveBoundedMetrics(
+            references,
+            references,
+            ref -> new KnowledgeItem().withFullyQualifiedName(ref.getFullyQualifiedName()),
+            batch -> true);
+    final GenericAssetContext generic = fitRelatedMetricProjection(references, resolved);
+
+    assertEquals(50, generic.getRelatedMetrics().size());
+    assertEquals(expectedTruncation, generic.getSemanticFieldsTruncated());
+    assertFalse(generic.getRelatedMetrics().contains("metric_50"));
+  }
+
+  private static GenericAssetContext fitRelatedMetricProjection(
+      final List<EntityReference> references, final AIContextBuilder.ResolvedMetrics resolved) {
+    final GenericAssetContext generic =
+        AIContextBuilder.buildMetricContext(
+            new Metric().withRelatedMetrics(references),
+            new ConceptContext().withMetrics(resolved.items()),
+            true,
+            resolved.omittedVisibleRelation());
+    final AIContext context =
+        new AIContext().withAssetContext(new AssetContext().withGeneric(generic));
+    new AIContextBuilder(Entity.METRIC, "revenue")
+        .withMetricSemantics(true)
+        .applyKnowledgeBudget(context);
+    return generic;
+  }
+
+  @Test
+  void filteredRelatedMetricsDoNotSignalTruncation() {
+    final List<EntityReference> references =
+        IntStream.range(0, 151)
+            .mapToObj(index -> new EntityReference().withFullyQualifiedName("metric_" + index))
+            .toList();
+    final List<Integer> batchSizes = new ArrayList<>();
+    final AIContextBuilder.ResolvedMetrics resolved =
+        AIContextBuilder.resolveBoundedMetrics(
+            references,
+            references,
+            ref -> null,
+            batch -> {
+              batchSizes.add(batch.size());
+              return false;
+            });
+    final GenericAssetContext generic = fitRelatedMetricProjection(references, resolved);
+
+    assertNull(generic.getRelatedMetrics());
+    assertNull(generic.getSemanticFieldsTruncated());
+    assertEquals(List.of(50, 50), batchSizes);
+  }
+
+  @Test
+  void visibleOmissionAfterHiddenBatchStillMarksTheProjectionIncomplete() {
+    final List<EntityReference> references =
+        IntStream.range(0, 151)
+            .mapToObj(index -> new EntityReference().withFullyQualifiedName("metric_" + index))
+            .toList();
+    final EntityReference omittedVisible = references.get(100);
+    final List<Integer> batchSizes = new ArrayList<>();
+    final AIContextBuilder.ResolvedMetrics resolved =
+        AIContextBuilder.resolveBoundedMetrics(
+            references,
+            references,
+            ref -> new KnowledgeItem().withFullyQualifiedName(ref.getFullyQualifiedName()),
+            batch -> {
+              batchSizes.add(batch.size());
+              return batch.contains(omittedVisible);
+            });
+    final GenericAssetContext generic = fitRelatedMetricProjection(references, resolved);
+
+    assertEquals(50, generic.getRelatedMetrics().size());
+    assertFalse(generic.getRelatedMetrics().contains(omittedVisible.getFullyQualifiedName()));
+    assertTrue(generic.getSemanticFieldsTruncated());
+    assertEquals(List.of(50, 50), batchSizes);
+  }
+
+  @Test
+  void keepsTheCompleteFilterWhenItsSerializedProjectionFits() {
+    final List<String> filters = List.of("x".repeat(750));
+    final GenericAssetContext generic = new GenericAssetContext().withFilters(filters);
+    final AIContext context =
+        new AIContext().withAssetContext(new AssetContext().withGeneric(generic));
+
+    new AIContextBuilder(Entity.METRIC, "revenue")
+        .withMetricSemantics(true)
+        .withKnowledgeBudget(800)
+        .applyKnowledgeBudget(context);
+
+    assertEquals(filters, generic.getFilters());
+    assertEquals(766, JsonUtils.pojoToJson(Map.of("filters", generic.getFilters())).length());
+    assertNull(generic.getSemanticFieldsTruncated());
+  }
+
+  @Test
+  void legacyMetricContextOmitsProjectionOnlyDeclarations() {
+    final Metric metric =
+        new Metric()
+            .withMetricExpression(new MetricExpression().withCode("SUM(amount)"))
+            .withDimensions(List.of(new MetricDimension().withName("region")));
+    final GenericAssetContext generic =
+        AIContextBuilder.buildMetricContext(metric, new ConceptContext(), false, true);
+
+    assertEquals("SUM(amount)", generic.getDefinition());
+    assertNull(generic.getDimensions());
+    assertNull(generic.getSemanticFieldsTruncated());
+  }
 
   private Table sampleTable() {
     Column id =
@@ -273,11 +642,12 @@ class AIContextBuilderTest {
   }
 
   @Test
-  void applyKnowledgeBudget_excerptsAnOversizedItemWithThePassageMostRelevantToTheQuery() {
-    KnowledgeItem article = knowledgeItem("article", "z".repeat(4000));
-    UUID articleId = UUID.randomUUID();
+  void applyKnowledgeBudget_usesTheTopIndexedPassageForGlossaryTerms() {
+    KnowledgeItem term =
+        knowledgeItem("refunds", "z".repeat(4000)).withType(KnowledgeItem.Type.GLOSSARY_TERM);
+    UUID termId = UUID.randomUUID();
     VectorIndexService vectorService = mock(VectorIndexService.class);
-    when(vectorService.searchChunksByParent(articleId.toString(), "refund window", 1, null))
+    when(vectorService.searchChunksByParent(termId.toString(), "refund window", 1, null))
         .thenReturn(List.of("Refunds are accepted within 30 days."));
     SearchRepository searchRepository = mock(SearchRepository.class);
     when(searchRepository.isVectorEmbeddingEnabled()).thenReturn(true);
@@ -286,16 +656,92 @@ class AIContextBuilderTest {
     try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
       entity.when(Entity::getSearchRepository).thenReturn(searchRepository);
       entity
-          .when(() -> Entity.getEntityReferenceByName("page", "kb.article", Include.NON_DELETED))
-          .thenReturn(new EntityReference().withId(articleId));
+          .when(
+              () ->
+                  Entity.getEntityReferenceByName(
+                      Entity.GLOSSARY_TERM, term.getFullyQualifiedName(), Include.NON_DELETED))
+          .thenReturn(new EntityReference().withId(termId));
+
+      new AIContextBuilder("table", "svc.db.sch.orders")
+          .withQuery("refund window")
+          .applyKnowledgeBudget(new AIContext().withGlossaryTerms(List.of(term)));
+    }
+
+    assertEquals("Refunds are accepted within 30 days.", term.getContent());
+    assertTrue(term.getContentTruncated());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void applyKnowledgeBudget_skipsImageOnlyArticleHits(boolean hasReadableHit) {
+    String lead = "Start with policy.";
+    String answer = "Refunds are accepted within 30 days.";
+    String diagram = "<img src=\"data:image/png;base64,AAAA\">";
+    // The labels, opening diagram and prose fill chunk 1, leaving an image-only chunk 2.
+    Page page =
+        new Page()
+            .withId(UUID.randomUUID())
+            .withName("article")
+            .withFullyQualifiedName("kb.article")
+            .withDescription(
+                "<p>"
+                    + diagram
+                    + "</p>\n\n"
+                    + lead
+                    + "\n\n"
+                    + answer
+                    + " "
+                    + "detail ".repeat(366)
+                    + diagram);
+    EntityReference reference = new EntityReference().withType(Entity.PAGE).withId(page.getId());
+    Page indexedPage = spy(page);
+    when(indexedPage.getEntityReference()).thenReturn(reference);
+    PageBodyTextContributor.INSTANCE.register();
+    List<Map<String, Object>> chunks =
+        VectorDocBuilder.fromEntityReusingEmbeddings(
+            indexedPage, Map.of(0, new float[] {1}, 1, new float[] {1}));
+    assertEquals(2, chunks.size());
+    String imageHit = (String) chunks.getLast().get("textToLLMContext");
+    assertTrue(imageHit.contains(diagram));
+    assertFalse(imageHit.contains(answer));
+    List<String> hits =
+        hasReadableHit
+            ? List.of(imageHit, (String) chunks.getFirst().get("textToLLMContext"))
+            : List.of(imageHit);
+    KnowledgeItem article =
+        knowledgeItem(page.getName(), PromptText.forBudgetedArticleRead(page.getDescription()))
+            .withId(page.getId());
+
+    VectorIndexService vectorService = mock(VectorIndexService.class);
+    when(vectorService.searchChunksByParent(
+            eq(page.getId().toString()), eq("refund window"), anyInt(), isNull()))
+        .thenAnswer(invocation -> hits.stream().limit(invocation.<Integer>getArgument(2)).toList());
+    SearchRepository searchRepository = mock(SearchRepository.class);
+    when(searchRepository.isVectorEmbeddingEnabled()).thenReturn(true);
+    when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      entity
+          .when(() -> Entity.getEntity(Entity.PAGE, page.getId(), "", Include.NON_DELETED))
+          .thenReturn(page);
 
       new AIContextBuilder("table", "svc.db.sch.orders")
           .withQuery("refund window")
           .applyKnowledgeBudget(new AIContext().withArticles(List.of(article)));
     }
 
-    assertEquals("Refunds are accepted within 30 days.", article.getContent());
+    String excerpt = article.getContent();
     assertTrue(article.getContentTruncated());
+    assertTrue(excerpt.length() <= AIContextBuilder.EXCERPT_CHARS);
+    assertFalse(excerpt.contains("base64"));
+    assertFalse(excerpt.contains("chunk 2/2"));
+    if (hasReadableHit) {
+      assertTrue(excerpt.startsWith(lead));
+      assertTrue(excerpt.contains(answer));
+    } else {
+      assertEquals(lead, excerpt);
+    }
   }
 
   @Test

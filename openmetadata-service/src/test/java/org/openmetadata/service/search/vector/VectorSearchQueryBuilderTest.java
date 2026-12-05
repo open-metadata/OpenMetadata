@@ -1458,6 +1458,43 @@ class VectorSearchQueryBuilderTest {
   }
 
   @Test
+  void fileAnchorProbeRanksLiveFilePillsAndReturnsOnlyAnchorIdsOnBothEngines() throws Exception {
+    final String queryFilter = "{\"term\":{\"name\":\"policy\"}}";
+    final String rbacFilter = "{\"term\":{\"domains.id\":\"finance\"}}";
+    final VectorSearchParameters parameters =
+        new VectorSearchParameters(
+            null, Map.of(), 5, 0, 5, 0.0, null, nonAdminSubject(), queryFilter);
+    final float[] vector = {0.125f, 0.75f};
+    final JsonNode openSearch =
+        MAPPER.readTree(
+            VectorSearchQueryBuilder.buildOpenSearchFileAnchorProbe(
+                vector, parameters, rbacFilter));
+    final JsonNode elasticSearch =
+        MAPPER.readTree(
+            VectorSearchQueryBuilder.buildElasticSearchFileAnchorProbe(
+                vector, parameters, rbacFilter, 2));
+    assertFileAnchorProbe(openSearch, openSearch.at("/query/knn/embedding"), "vector", vector);
+    assertFileAnchorProbe(elasticSearch, elasticSearch.path("knn"), "query_vector", vector);
+  }
+
+  private static void assertFileAnchorProbe(
+      JsonNode request, JsonNode knn, String vectorField, float[] vector) {
+    assertEquals(100, request.path("size").asInt());
+    assertEquals(100, knn.path("k").asInt());
+    assertEquals(MAPPER.valueToTree(vector).toString(), knn.path(vectorField).toString());
+    assertEquals(MAPPER.valueToTree(List.of("anchorId")), request.path("_source"));
+    final JsonNode filter = knn.at("/filter/bool/filter");
+    assertTrue(termClauseExists(filter, "deleted", "false"));
+    assertTrue(termClauseExists(filter, "entityType", Entity.CONTEXT_MEMORY));
+    assertTrue(termClauseExists(filter, "sourceType", "FileExtraction"));
+    assertTrue(termClauseExists(filter, "visibility", MemoryVisibility.ENTITY.value()));
+    assertTrue(termClauseExists(filter, "entityStatus", EntityStatus.APPROVED.value()));
+    assertTrue(termClauseExists(filter, "name", "policy"), filter.toString());
+    assertTrue(termClauseExists(filter, "domains.id", "finance"));
+    assertTrue(termClauseExists(knn.at("/filter/bool/must_not"), "anchorId", "unanchored"));
+  }
+
+  @Test
   void testUnreadablePinnedAnchorLeavesTheMemoryBranchUnchanged() throws Exception {
     String anchorId = UUID.randomUUID().toString();
     VectorSearchParameters parameters =

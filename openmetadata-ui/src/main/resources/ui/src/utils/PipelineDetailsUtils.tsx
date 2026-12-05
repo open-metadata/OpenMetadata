@@ -162,8 +162,6 @@ export const getPipelineDetailPageTabs = ({
       key: EntityTabs.ACTIVITY_FEED,
       children: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.PIPELINE}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}

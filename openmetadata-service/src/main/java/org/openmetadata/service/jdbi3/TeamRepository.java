@@ -79,7 +79,6 @@ import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.schema.api.teams.CreateTeam.TeamType;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.TeamHierarchy;
-import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
@@ -891,6 +890,7 @@ public class TeamRepository extends EntityRepository<Team> {
 
   @Override
   protected void entitySpecificCleanup(Team team) {
+    TaskAssigneeCleanup.removeAssignee(team.getId(), TEAM);
     // When a team is deleted, if the children team don't have another parent, set Organization as
     // the parent
     for (EntityReference child : listOrEmpty(team.getChildren())) {
@@ -940,10 +940,6 @@ public class TeamRepository extends EntityRepository<Team> {
 
   private List<EntityReference> getInheritedRoles(Team team) {
     return SubjectContext.getRolesForTeams(getParentsForInheritedRoles(team));
-  }
-
-  protected void entitySpecificCleanup(User entityInterface) {
-    TaskAssigneeCleanup.removeAssignee(entityInterface.getId(), TEAM);
   }
 
   private TeamHierarchy getTeamHierarchy(Team team) {
@@ -1451,12 +1447,30 @@ public class TeamRepository extends EntityRepository<Team> {
    * else rebuilds the documents that show it: the users' teams and the team's user count.
    */
   private void reindexMembership(Team team, List<UUID> userIds) {
-    if (userIds.isEmpty()) {
-      return;
+    if (!userIds.isEmpty()) {
+      List<EntityReference> references = new ArrayList<>(memberReferences(userIds));
+      references.add(team.getEntityReference());
+      reindexAfterCommit(team, references);
     }
-    List<EntityReference> references = new ArrayList<>();
-    references.add(team.getEntityReference());
-    userIds.forEach(id -> references.add(new EntityReference().withId(id).withType(Entity.USER)));
+  }
+
+  /**
+   * A team update changes membership without running an updater for the users, so their
+   * documents' teams are rebuilt here. The team's own document is the update's to write.
+   */
+  private void reindexMembers(Team team, List<UUID> userIds) {
+    if (!userIds.isEmpty()) {
+      reindexAfterCommit(team, memberReferences(userIds));
+    }
+  }
+
+  private static List<EntityReference> memberReferences(List<UUID> userIds) {
+    return userIds.stream()
+        .map(id -> new EntityReference().withId(id).withType(Entity.USER))
+        .toList();
+  }
+
+  private void reindexAfterCommit(Team team, List<EntityReference> references) {
     searchRepository.deferIfFlushScopeActive(
         () -> searchRepository.updateEntitiesByReference(references),
         "reindexTeamMembership",
@@ -1879,6 +1893,18 @@ public class TeamRepository extends EntityRepository<Team> {
           updatedUsers,
           false);
       updatedTeam.setUserCount(updatedUsers.size());
+      // Consolidation replays this diff against reverted baselines; only the pass against the
+      // stored team names the users whose documents changed.
+      if (isIndexBaselinePass()) {
+        Set<UUID> updatedUserIds =
+            updatedUsers.stream().map(EntityReference::getId).collect(Collectors.toSet());
+        reindexMembers(
+            updatedTeam,
+            Stream.concat(
+                    addedUsers.stream().map(EntityReference::getId),
+                    origUserIds.stream().filter(id -> !updatedUserIds.contains(id)))
+                .toList());
+      }
     }
 
     private void updateDefaultPersona(Team origTeam, Team updatedTeam) {

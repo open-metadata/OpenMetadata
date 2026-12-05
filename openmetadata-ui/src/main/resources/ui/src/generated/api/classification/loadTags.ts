@@ -315,8 +315,7 @@ export interface RecognizerException {
  *
  * Custom recognizer with user-defined logic
  *
- * Built-in recognizer definition. See
- * https://github.com/microsoft/presidio/tree/04920aafbb2958b7359183bf5a72af627cdb2808/presidio-analyzer/presidio_analyzer/predefined_recognizers
+ * Built-in recognizer supplied by OpenMetadata or Presidio.
  */
 export interface RecognizerConfig {
     /**
@@ -404,6 +403,7 @@ export enum Name {
     ItVatCodeRecognizer = "ItVatCodeRecognizer",
     MedicalLicenseRecognizer = "MedicalLicenseRecognizer",
     NhsRecognizer = "NhsRecognizer",
+    PersonalDateRecognizer = "PersonalDateRecognizer",
     PhoneRecognizer = "PhoneRecognizer",
     PlPeselRecognizer = "PlPeselRecognizer",
     SgFinRecognizer = "SgFinRecognizer",
