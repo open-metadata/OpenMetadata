@@ -138,6 +138,9 @@ sealed interface OntologyVersion {
    */
   Set<UUID> boundClassIds(OntologyConceptBindingStore store, UUID ontologyId);
 
+  /** Whether {@link #boundClassIds} always answers the same: true for a release, false for the draft. */
+  boolean fixedClassSet();
+
   /** The classes among {@code ids} that this version declares, as it declares them. */
   List<OntologyConcept> classes(
       OntologyConceptBindingStore store, UUID ontologyId, Collection<UUID> ids);
@@ -174,6 +177,11 @@ sealed interface OntologyVersion {
 
   /** The working draft, whose definitions are the working rows themselves. */
   record Draft(long workingRevision) implements OntologyVersion {
+    @Override
+    public boolean fixedClassSet() {
+      return false;
+    }
+
     @Override
     public OntologyStatementVersionRead read() {
       return new OntologyStatementVersionRead()
@@ -310,6 +318,11 @@ sealed interface OntologyVersion {
   /** A sealed release, whose members are stored payloads that never change. */
   record Release(CollectionDAO dao, OntologyRelease release, String ontologyName)
       implements OntologyVersion {
+    @Override
+    public boolean fixedClassSet() {
+      return true;
+    }
+
     @Override
     public OntologyStatementVersionRead read() {
       return new OntologyStatementVersionRead()

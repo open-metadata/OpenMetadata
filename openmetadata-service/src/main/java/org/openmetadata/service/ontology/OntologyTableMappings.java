@@ -14,6 +14,7 @@
 package org.openmetadata.service.ontology;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.service.ontology.OntologyRecordMapping.conflict;
 
 import java.util.HashSet;
 import java.util.List;
@@ -122,9 +123,7 @@ public final class OntologyTableMappings {
 
   private OntologyTableMapping mapped(
       final Access access, final UUID ontologyId, final OntologyVersion version) {
-    final Set<UUID> candidates = version.boundClassIds(store, ontologyId);
-    final List<BindingRow> rows =
-        mapping.between(candidates, CHANGED, revisions -> store.allTableRows(candidates));
+    final List<BindingRow> rows = rows(version, ontologyId);
     final TableViews tables = catalog.tableViews(access, tableIds(rows));
     final Set<UUID> bound =
         rows.stream()
@@ -150,6 +149,22 @@ public final class OntologyTableMappings {
             version.viewable(
                 catalog, access, Entity.ONTOLOGY_PROPERTY, List.copyOf(properties.values())),
             parents(version, ontologyId, classes, properties)));
+  }
+
+  /**
+   * The table rows of the classes that bind tables. A class set that moves while the rows are read
+   * is read again, as a binding revision that moves is, so the rows and the set are one state.
+   */
+  private List<BindingRow> rows(final OntologyVersion version, final UUID ontologyId) {
+    for (int attempt = 0; attempt < OntologyMappingReader.BINDING_READ_ATTEMPTS; attempt++) {
+      final Set<UUID> candidates = version.boundClassIds(store, ontologyId);
+      final List<BindingRow> rows =
+          mapping.between(candidates, CHANGED, revisions -> store.allTableRows(candidates));
+      if (version.fixedClassSet() || candidates.equals(version.boundClassIds(store, ontologyId))) {
+        return rows;
+      }
+    }
+    throw conflict(CHANGED);
   }
 
   /** The tables that the rows bind and that their columns join. */

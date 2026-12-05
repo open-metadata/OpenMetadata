@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.admin;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.binding;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.bindings;
@@ -506,6 +507,82 @@ class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
     assertEquals(List.of(List.of("id")), of(seen, ORDER).tables().getFirst().subjectKey());
   }
 
+  /** Writes once, after the first statement of the reading thread that holds {@code fragment}. */
+  private static final class WriteAfterStatement implements SqlLogger {
+    private final Thread reader = Thread.currentThread();
+    private final AtomicInteger writes = new AtomicInteger();
+    private final String fragment;
+    private final Runnable write;
+
+    WriteAfterStatement(final String fragment, final Runnable write) {
+      this.fragment = fragment;
+      this.write = write;
+    }
+
+    @Override
+    public void logAfterExecution(final StatementContext context) {
+      final String sql = context.getRenderedSql().toLowerCase(java.util.Locale.ROOT);
+      if (Thread.currentThread() == reader
+          && sql.contains(fragment)
+          && writes.getAndIncrement() == 0) {
+        write.run();
+      }
+    }
+  }
+
+  @Test
+  void aClassBoundForTheFirstTimeWhileTheDraftIsReadGivesBothClassesWithTheirNewKeysNeverAMix(
+      final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns);
+    final OntologyConcept bound = declareClass(ontology, "Bound", URI.create("urn:Bound"));
+    final OntologyConcept later = declareClass(ontology, "Later", URI.create("urn:Later"));
+    final DatabaseSchema schema = schema(ns);
+    final Table boundRows =
+        table(
+            schema,
+            "bound_rows",
+            column("id", ColumnDataType.BIGINT),
+            column("alt", ColumnDataType.BIGINT));
+    final Table laterRows = table(schema, "later_rows", column("id", ColumnDataType.BIGINT));
+    put(admin(), bound, binding(boundRows, OntologyBindingRole.IDENTITY, "id"), 0L);
+    final Runnable bindsThenRekeys =
+        () -> {
+          put(admin(), later, binding(laterRows, OntologyBindingRole.IDENTITY, "id"), 0L);
+          put(
+              admin(),
+              bound,
+              binding(boundRows, OntologyBindingRole.IDENTITY, "alt"),
+              bindings(admin(), bound).getRevision());
+        };
+    final Jdbi jdbi = Entity.getJdbi();
+    final SqlLogger previous =
+        jdbi.getConfig(org.jdbi.v3.core.statement.SqlStatements.class).getSqlLogger();
+    final var changing = new WriteAfterStatement("assetcount", bindsThenRekeys);
+    jdbi.setSqlLogger(changing);
+    OntologyTableMapping seen = null;
+    ClientErrorException refused = null;
+    try {
+      seen = read("admin", ontology, OntologyStatementVersion.DRAFT);
+    } catch (final ClientErrorException conflict) {
+      refused = conflict;
+    } finally {
+      jdbi.setSqlLogger(previous);
+    }
+
+    assertTrue(changing.writes.get() >= 1);
+    if (refused != null) {
+      assertEquals(409, refused.getResponse().getStatus());
+    } else {
+      assertEquals(List.of("urn:Bound", "urn:Later"), iris(seen));
+      assertEquals(
+          List.of(List.of("alt")),
+          of(seen, URI.create("urn:Bound")).tables().getFirst().subjectKey());
+      assertEquals(
+          List.of(List.of("id")),
+          of(seen, URI.create("urn:Later")).tables().getFirst().subjectKey());
+    }
+  }
+
   @Test
   void aBindingThatKeepsChangingIsA409AfterThreeReads(final TestNamespace ns) {
     final Scene scene = scene(ns);
@@ -592,9 +669,9 @@ class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
             .mapToInt(type -> type.tables().size())
             .sum());
     assertEquals(42, threeRelease);
-    assertEquals(42, threeDraft);
+    assertEquals(43, threeDraft);
     assertEquals(42, release);
-    assertEquals(42, draft);
+    assertEquals(43, draft);
   }
 
   private static int statements(final Ontology ontology, final OntologyStatementVersion version) {

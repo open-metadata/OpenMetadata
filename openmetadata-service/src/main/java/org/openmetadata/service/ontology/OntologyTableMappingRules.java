@@ -103,6 +103,13 @@ final class OntologyTableMappingRules {
         .map(BindingRow::assetId)
         .filter(id -> !facts.viewableTables().contains(id))
         .forEach(hidden.tables::add);
+    bound.stream()
+        .filter(row -> facts.viewableTables().contains(row.assetId()))
+        .flatMap(row -> listOrEmpty(row.columns()).stream())
+        .map(column -> facts.properties().get(column.getPropertyId()))
+        .filter(
+            property -> property != null && !facts.viewableProperties().contains(property.getId()))
+        .forEach(property -> hidden.properties.add(property.getId()));
     final Map<UUID, List<URI>> identityClasses = identityClasses(facts, bound);
     final List<ClassMapping> classes =
         byClass.entrySet().stream()
@@ -172,9 +179,6 @@ final class OntologyTableMappingRules {
     final List<List<String>> missing = new ArrayList<>();
     for (final OntologyColumnBinding column : listOrEmpty(row.columns())) {
       final OntologyProperty property = facts.properties().get(column.getPropertyId());
-      if (property != null && !facts.viewableProperties().contains(property.getId())) {
-        hidden.properties.add(property.getId());
-      }
       if (OntologyBindingRules.resolveColumn(table, column.getColumnPath()) == null) {
         missing.add(column.getColumnPath());
       } else if (property == null) {

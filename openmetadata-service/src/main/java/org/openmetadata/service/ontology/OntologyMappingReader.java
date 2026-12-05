@@ -50,7 +50,7 @@ final class OntologyMappingReader {
   /** A statement reads at most this many contributing tables of one class. */
   static final int MAX_CONTRIBUTING_TABLES = 32;
 
-  private static final int BINDING_READ_ATTEMPTS = 3;
+  static final int BINDING_READ_ATTEMPTS = 3;
   private static final int SEVERAL_TABLES = 2;
   private final OntologyConceptBindingStore store;
   private final OntologyBindingAccess catalog;

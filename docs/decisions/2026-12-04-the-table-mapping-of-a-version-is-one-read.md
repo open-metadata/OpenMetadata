@@ -29,12 +29,12 @@ through the same gate as the statements, a 403 without the right to read the wor
 
 **One call reads the binding rows between two equal reads of the binding revisions** of all the
 classes at once, as a statement does, and returns a 409 after the same three attempts. A change that
-lands between the reads is either seen whole or refused, never half seen.
+lands between the reads is either seen whole or refused, never half seen. The draft reads the ids of its classes again after the second revision read, and a changed set is a retry like a changed revision, because a class bound for the first time during the read has no revision to compare.
 
 **The number of queries does not depend on the number of classes or bindings.** One query reads
 each kind, in chunks of ids when a list is longer than one IN list: the ontology and its state, the
-ids of the classes, the revisions twice, the binding rows, the tables, the classes, the properties,
-and the class hierarchy when a relation declares a range. A read runs 42 statements on MySQL for a version with 3 classes and for one with 300 classes and 600 bindings, for the release and for the draft alike.
+ids of the classes (twice for the draft), the revisions twice, the binding rows, the tables, the classes, the properties,
+and the class hierarchy when a relation declares a range. A read runs 42 statements on MySQL for the release and 43 for the draft, for a version with 3 classes and for one with 300 classes and 600 bindings. A retry adds the statements of one attempt.
 
 **A part the caller may not view is counted and never named.** The answer carries `hiddenTables`,
 `hiddenClasses` and `hiddenProperties`. A hidden part appears in no field and no id, name, column
@@ -46,8 +46,8 @@ mapping refuses a value with a non-zero count.
   tables that a listed relation column joins, that the caller may not view.
 - `hiddenClasses` counts the classes of the version that bind an existing table and that the caller
   may not view.
-- `hiddenProperties` counts the properties of the version that a column of a listed binding binds
-  and that the caller may not view.
+- `hiddenProperties` counts the properties of the version that a column of a viewable table binds
+  and that the caller may not view, whether or not the caller may view the class that binds the table.
 
 **What is left out silently.** A deleted table is left out and counted nowhere, as the list of the
 bindings of a class leaves it out. A class with no existing bound table is left out. A column whose

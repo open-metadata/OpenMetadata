@@ -371,6 +371,25 @@ class OntologyTableMappingRulesTest {
   }
 
   @Test
+  void aHiddenPropertyBoundOnAViewableTableOfAHiddenClassIsCounted() {
+    final World world = new World();
+    final OntologyProperty secret = world.hiddenProperty("secretValue");
+    world.bind(
+        world.hiddenType("SecretKind"),
+        world.table("secret_rows", "id", "secret_val"),
+        OntologyBindingRole.IDENTITY,
+        "id",
+        column(secret, "secret_val"));
+
+    final OntologyTableMapping mapping = world.build();
+
+    assertEquals(List.of(), mapping.classes());
+    assertEquals(0, mapping.hiddenTables());
+    assertEquals(1, mapping.hiddenClasses());
+    assertEquals(1, mapping.hiddenProperties());
+  }
+
+  @Test
   void aPropertyOfAHiddenTableIsNotCounted() {
     final World world = new World();
     final OntologyProperty secret = world.hiddenProperty("salary");
@@ -497,6 +516,10 @@ class OntologyTableMappingRulesTest {
     assertEquals(OntologyRowFilterOperator.GREATER_THAN, applies.filter().operator());
     assertEquals(1, applies.filter().values().size());
     assertNull(tables.get(1).rowFilter());
+    assertEquals(
+        "{\"filter\":{\"column\":[\"region\"],\"operator\":\"greaterThan\","
+            + "\"values\":[{\"type\":\"INT\",\"source\":\"7\"}]}}",
+        JsonUtils.pojoToJson(tables.get(0).rowFilter()));
   }
 
   @Test
