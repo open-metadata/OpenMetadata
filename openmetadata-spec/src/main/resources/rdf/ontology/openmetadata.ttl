@@ -1857,6 +1857,13 @@ om:serviceType a owl:DatatypeProperty ;
     rdfs:domain om:Service ;
     rdfs:range xsd:string .
 
+om:serviceEnvironment a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "service environment" ;
+    rdfs:comment "The environment a service runs in, such as Production or Staging, from its service attributes. Access policies that match on service environment read it." ;
+    rdfs:domain om:Service ;
+    rdfs:range xsd:string .
+
 om:description a owl:DatatypeProperty ;
     om:projectionStatus om:InferenceOnly ;
     rdfs:comment "Not emitted by the metadata projection. Vocabulary alias of dct:description. Custom rules or externally supplied triples are required; the subPropertyOf axiom does not materialize this alias." ;
@@ -6075,6 +6082,13 @@ om:tagFQN a rdf:Property ;
     rdfs:label "tagFQN" ;
     rdfs:comment "Fully qualified name of a tag or glossary term, such as PII.Sensitive or Tier.Tier1. Match on it to find the assets that carry a tag." ;
     schema:domainIncludes om:Tag ;
+    rdfs:range xsd:string .
+
+om:policyTagFQN a owl:DatatypeProperty ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "policy tag FQN" ;
+    rdfs:comment "Fully qualified name of a tag that access policies match on, written once per tag directly on the entity, including the entity's nested child tags such as column tags. Use om:hasTag to browse an asset's tags; this literal exists so access checks need no traversal." ;
+    rdfs:domain om:Entity ;
     rdfs:range xsd:string .
 
 om:tagSource a rdf:Property ;

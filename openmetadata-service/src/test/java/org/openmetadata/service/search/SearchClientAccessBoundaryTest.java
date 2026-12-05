@@ -110,6 +110,9 @@ class SearchClientAccessBoundaryTest {
           Map.entry("org.openmetadata.service.jdbi3.DataInsightSystemChartRepository", 3),
           Map.entry("org.openmetadata.service.jdbi3.KpiRepository", 3),
           Map.entry("org.openmetadata.service.jdbi3.GlossaryTermRepository", 1),
+          Map.entry("org.openmetadata.service.rdf.RdfRepository", 3),
+          Map.entry("org.openmetadata.service.rdf.RdfSparqlService", 2),
+          Map.entry("org.openmetadata.service.rdf.storage.JenaFusekiStorage", 1),
           Map.entry("org.openmetadata.service.search.SearchRepository", 8),
           Map.entry("org.openmetadata.service.workflows.searchIndex.ReindexingUtil", 1));
 
