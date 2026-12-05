@@ -46,3 +46,47 @@ CREATE TABLE IF NOT EXISTS ontology_declined_definition (
 
 CREATE INDEX IF NOT EXISTS ontology_declined_definition_listing_index
   ON ontology_declined_definition (ontologyId, declinedAt);
+
+-- Generated tests and the suggestion tasks that propose a test case are looked up by the class
+-- that generated them. The class is a stored column of its own, filled from the JSON of every
+-- existing row, so each lookup reads an index instead of every row. A value a column cannot read
+-- (a class id that is not 36 characters, a proposal that is not JSON) leaves it NULL and never
+-- fails the write.
+-- ADR:2026-12-05-the-lookups-of-generated-tests-and-their-tasks-use-an-index
+ALTER TABLE test_case
+  ADD COLUMN IF NOT EXISTS generatedbyclassid VARCHAR(36)
+    GENERATED ALWAYS AS (
+      CASE WHEN char_length(json -> 'generatedBy' -> 'class' ->> 'id') = 36
+        THEN json -> 'generatedBy' -> 'class' ->> 'id'
+      END
+    ) STORED;
+
+CREATE INDEX IF NOT EXISTS idx_test_case_generated_by_class
+  ON test_case (generatedbyclassid) WHERE generatedbyclassid IS NOT NULL;
+
+-- A task that proposes a test case carries a test case proposal, written as JSON text, in its
+-- payload. A generated column cannot catch a cast error, so the function does: it drops the
+-- escape of a NUL character, which jsonb refuses, reads the class, and returns NULL for text
+-- that is not JSON or a class id that is not 36 characters.
+CREATE OR REPLACE FUNCTION test_case_proposal_class_id(proposal text) RETURNS varchar(36)
+LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+  class_id text;
+BEGIN
+  class_id := replace(proposal, '\u0000', '')::jsonb -> 'generatedBy' -> 'class' ->> 'id';
+  RETURN CASE WHEN char_length(class_id) = 36 THEN class_id END;
+EXCEPTION WHEN others THEN
+  RETURN NULL;
+END
+$$;
+
+ALTER TABLE task_entity
+  ADD COLUMN IF NOT EXISTS testcaseclassid VARCHAR(36)
+    GENERATED ALWAYS AS (
+      CASE WHEN json -> 'payload' ->> 'suggestionType' = 'TestCase'
+        THEN test_case_proposal_class_id(json -> 'payload' ->> 'suggestedValue')
+      END
+    ) STORED;
+
+CREATE INDEX IF NOT EXISTS idx_task_test_case_class
+  ON task_entity (testcaseclassid) WHERE testcaseclassid IS NOT NULL;
