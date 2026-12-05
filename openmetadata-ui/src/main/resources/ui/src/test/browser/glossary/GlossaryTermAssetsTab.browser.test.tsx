@@ -63,7 +63,13 @@ type Write = { action: string; body: AddGlossaryToAssetsRequest };
  * by name, and the dialog's exact-name filter (`name.keyword`) by whole
  * name, ignoring case. Returns the bulk writes and the tab's searches.
  */
+// The term page asks for its asset count 500ms after it loads (to let a
+// rename reach the index), and the new count makes the tab search again,
+// briefly swapping its list for a loader. Nothing may be clicked before then.
+let countSearches = 0;
+
 const serveTermAssets = (assets: Asset[], linked: string[] = []) => {
+  countSearches = 0;
   serveGlossaryPage([
     { glossary: GLOSSARY, terms: [{ name: 'PW_Asset_Term' }] },
   ]);
@@ -81,7 +87,9 @@ const serveTermAssets = (assets: Asset[], linked: string[] = []) => {
       }
       const filter = params.get('query_filter') ?? '';
       const inTab = index === 'all';
-      if (inTab) {
+      if (inTab && params.get('size') === '0') {
+        countSearches++;
+      } else if (inTab) {
         tabSearches.push(params);
       } else {
         pickerFilters.push(filter);
@@ -149,6 +157,9 @@ const openAssetsTab = async (ready = page.getByTestId('empty-placeholder')) => {
   await renderApp(`/glossary/${TERM_FQN}/assets`);
 
   await expect.element(ready, { timeout: scaled(60_000) }).toBeVisible();
+  await expect
+    .poll(() => countSearches, { timeout: scaled(10_000) })
+    .toBeGreaterThan(0);
 
   await networkIdle();
 };
@@ -243,18 +254,10 @@ describe('A glossary term’s Assets tab', suiteTimeout(150_000), () => {
   test('an asset removed from its card menu leaves the tab', async () => {
     const { writes } = serveTermAssets([TOPIC], [TOPIC.id]);
     await openAssetsTab(card(TOPIC.fullyQualifiedName));
-    // A click on the menu reaches the card under it, which reselects the card
-    // and re-renders the tab under the open menu; the keyboard does not.
-    (
-      page
-        .getByTestId(`manage-button-${TOPIC.fullyQualifiedName}`)
-        .element() as HTMLElement
-    ).focus();
-    await userEvent.keyboard('{Enter}');
-
-    await expect.element(page.getByTestId('delete-button')).toBeVisible();
-
-    await userEvent.keyboard('{Enter}');
+    await userEvent.click(
+      page.getByTestId(`manage-button-${TOPIC.fullyQualifiedName}`)
+    );
+    await userEvent.click(page.getByTestId('delete-button'));
     await userEvent.click(
       page.getByTestId('confirmation-modal').getByTestId('save-button')
     );
