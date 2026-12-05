@@ -65,16 +65,34 @@ class GeneratedLookupIndexMigrationIT {
     final Jdbi jdbi = TestSuiteBootstrap.getJdbi();
     final List<String> classes = classIds();
     final AtomicReference<Planted> planted = new AtomicReference<>();
+    final String shapeClass = UUID.randomUUID().toString();
+    final List<Shape> shapes = shapes(shapeClass);
+    final List<String> earlyTasks = new ArrayList<>();
+    final List<String> earlyTests = new ArrayList<>();
+    final List<String> lateTasks = new ArrayList<>();
+    final List<String> lateTests = new ArrayList<>();
     try {
       jdbi.useHandle(handle -> dropLookupColumns(handle, engine));
       jdbi.useHandle(handle -> planted.set(insertRows(handle, engine, classes)));
+      jdbi.useHandle(
+          handle -> insertShapesBeforeTheMigration(handle, engine, shapes, earlyTasks, earlyTests));
       jdbi.useHandle(handle -> migration.forEach(handle::execute));
       jdbi.useHandle(handle -> migration.forEach(handle::execute));
+      jdbi.useHandle(handle -> insertShapesThroughTheDaos(handle, shapes, lateTasks, lateTests));
       jdbi.useHandle(handle -> analyze(handle, engine));
 
       assertAllLookups(jdbi, engine, planted.get(), classes.get(3));
+      jdbi.useHandle(
+          handle -> {
+            assertShapeColumns(
+                handle, shapes, earlyTasks, earlyTests, "written before the migration");
+            assertShapeColumns(handle, shapes, lateTasks, lateTests, "written through the DAOs");
+          });
+      assertShapeLookups(
+          jdbi, engine, shapes, shapeClass, earlyTasks, earlyTests, lateTasks, lateTests);
     } finally {
-      jdbi.useHandle(handle -> deleteRows(handle));
+      jdbi.useHandle(
+          handle -> deleteRows(handle, allOf(earlyTasks, lateTasks), allOf(earlyTests, lateTests)));
       jdbi.useHandle(handle -> migration.forEach(handle::execute));
     }
   }
@@ -172,19 +190,177 @@ class GeneratedLookupIndexMigrationIT {
     return counted;
   }
 
-  // ---- the migration and the rows it runs over ------------------------------------------------
+  // ---- rows a column cannot read ---------------------------------------------------------------
 
-  /** The statements of the 2.2.0 file from the first one that names a lookup column to the end. */
-  private static List<String> lookupMigration(final ConnectionType engine) throws Exception {
-    final List<String> all = readMigrationScripts(engine, "2.2.0").schemaStatements();
-    int first = -1;
-    for (int index = 0; index < all.size() && first < 0; index++) {
-      if (all.get(index).toLowerCase(Locale.ROOT).contains(MARKER)) {
-        first = index;
+  /** A proposal or test case shape, and the class the columns must read from it, or null. */
+  private record Shape(String name, String proposal, String testClass, String expected) {}
+
+  private static List<Shape> shapes(final String clazz) {
+    final String longId = "y".repeat(40);
+    return List.of(
+        new Shape("valid", proposalOf(clazz, "q"), clazz, clazz),
+        new Shape("nul-escape", proposalOf(clazz, "q\\u0000"), clazz, clazz),
+        new Shape("not-json", "this is not json", null, null),
+        new Shape("long-id", proposalOf(longId, "q"), longId, null));
+  }
+
+  private static String proposalOf(final String clazz, final String note) {
+    return "{\"note\":\"" + note + "\",\"generatedBy\":{\"class\":{\"id\":\"" + clazz + "\"}}}";
+  }
+
+  private static void insertShapesBeforeTheMigration(
+      final Handle handle,
+      final ConnectionType engine,
+      final List<Shape> shapes,
+      final List<String> taskIds,
+      final List<String> testIds) {
+    final String cast = engine == ConnectionType.MYSQL ? ":json" : "CAST(:json AS jsonb)";
+    for (final Shape shape : shapes) {
+      final String taskId = UUID.randomUUID().toString();
+      handle
+          .createUpdate(
+              "INSERT INTO task_entity (id, json, fqnHash) VALUES (:id, " + cast + ", :hash)")
+          .bind("id", taskId)
+          .bind("json", shapeTaskJson(taskId, shape))
+          .bind("hash", PREFIX + "early-k-" + shape.name())
+          .execute();
+      taskIds.add(taskId);
+      final String testId = UUID.randomUUID().toString();
+      handle
+          .createUpdate("INSERT INTO test_case (json, fqnHash) VALUES (" + cast + ", :hash)")
+          .bind("json", shapeTestJson(testId, shape))
+          .bind("hash", PREFIX + "early-t-" + shape.name())
+          .execute();
+      testIds.add(testId);
+    }
+  }
+
+  private static void insertShapesThroughTheDaos(
+      final Handle handle,
+      final List<Shape> shapes,
+      final List<String> taskIds,
+      final List<String> testIds) {
+    final FeedDAOs.TaskDAO tasks = taskDao(handle);
+    final TimeSeriesDAOs.TestCaseDAO tests = testDao(handle);
+    for (final Shape shape : shapes) {
+      final String taskId = UUID.randomUUID().toString();
+      tasks.insert(
+          tasks.getTableName(),
+          tasks.getNameHashColumn(),
+          PREFIX + "late-k-" + shape.name(),
+          shapeTaskJson(taskId, shape));
+      taskIds.add(taskId);
+      final String testId = UUID.randomUUID().toString();
+      tests.insert(
+          tests.getTableName(),
+          tests.getNameHashColumn(),
+          PREFIX + "late-t-" + shape.name(),
+          shapeTestJson(testId, shape));
+      testIds.add(testId);
+    }
+  }
+
+  private static String shapeTaskJson(final String id, final Shape shape) {
+    final Map<String, Object> task = new LinkedHashMap<>();
+    task.put("id", id);
+    task.put("taskId", "GLI-" + shape.name());
+    task.put("name", PREFIX + "shape-" + shape.name());
+    task.put("category", "MetadataUpdate");
+    task.put("type", "Suggestion");
+    task.put("status", "Open");
+    task.put("createdAt", 1L);
+    task.put("updatedAt", 1L);
+    task.put(
+        "payload",
+        Map.of(
+            "suggestionType", "TestCase",
+            "fieldPath", "testCases",
+            "suggestedValue", shape.proposal()));
+    return JsonUtils.pojoToJson(task);
+  }
+
+  private static String shapeTestJson(final String id, final Shape shape) {
+    return testCaseJson(id, 0, shape.testClass())
+        .replace("gli.db.schema.t0", "gli.db.schema." + shape.name());
+  }
+
+  /** Reads the generated columns of the rows of each shape, which are in the order of the shapes. */
+  private static void assertShapeColumns(
+      final Handle handle,
+      final List<Shape> shapes,
+      final List<String> taskIds,
+      final List<String> testIds,
+      final String when) {
+    for (int index = 0; index < shapes.size(); index++) {
+      final Shape shape = shapes.get(index);
+      assertEquals(
+          shape.expected(),
+          column(
+              handle, "SELECT testCaseClassId FROM task_entity WHERE id = ?", taskIds.get(index)),
+          "task of shape " + shape.name() + " " + when);
+      assertEquals(
+          readableClass(shape.testClass()),
+          column(
+              handle, "SELECT generatedByClassId FROM test_case WHERE id = ?", testIds.get(index)),
+          "test case of shape " + shape.name() + " " + when);
+    }
+  }
+
+  private static List<String> allOf(final List<String> first, final List<String> second) {
+    final List<String> both = new ArrayList<>(first);
+    both.addAll(second);
+    return both;
+  }
+
+  private static String readableClass(final String clazz) {
+    return clazz != null && clazz.length() == 36 ? clazz : null;
+  }
+
+  private static String column(final Handle handle, final String sql, final String id) {
+    return handle.createQuery(sql).bind(0, id).mapTo(String.class).one();
+  }
+
+  /** The lookups find the rows of the readable shapes, written either way, and read an index. */
+  private static void assertShapeLookups(
+      final Jdbi jdbi,
+      final ConnectionType engine,
+      final List<Shape> shapes,
+      final String clazz,
+      final List<String> earlyTasks,
+      final List<String> earlyTests,
+      final List<String> lateTasks,
+      final List<String> lateTests) {
+    final Set<String> tasks = new HashSet<>();
+    final Set<String> tests = new HashSet<>();
+    for (int index = 0; index < shapes.size(); index++) {
+      if (shapes.get(index).expected() != null) {
+        tasks.add(earlyTasks.get(index));
+        tasks.add(lateTasks.get(index));
+      }
+      if (readableClass(shapes.get(index).testClass()) != null) {
+        tests.add(earlyTests.get(index));
+        tests.add(lateTests.get(index));
       }
     }
-    assertTrue(first >= 0, "no 2.2.0 statement adds the generated test class column");
-    return all.subList(first, all.size());
+    final Read tasksOfClass =
+        measure(jdbi, engine, TASK, h -> taskDao(h).findTestCaseSuggestionIdsOfClass(clazz));
+    assertEquals(tasks, Set.copyOf(tasksOfClass.ids()), "tasks of the class that shapes name");
+    assertBounded(tasksOfClass, "tasks of the class that shapes name");
+    final Read testsOfClass =
+        measure(jdbi, engine, TEST_CASE, h -> testDao(h).findGeneratedIdsOfClass(clazz));
+    assertEquals(tests, Set.copyOf(testsOfClass.ids()), "tests of the class that shapes name");
+    assertBounded(testsOfClass, "tests of the class that shapes name");
+  }
+
+  // ---- the migration and the rows it runs over ------------------------------------------------
+
+  /** Every statement of the 2.2.0 file, as the migration runs them. */
+  private static List<String> lookupMigration(final ConnectionType engine) throws Exception {
+    final List<String> all = readMigrationScripts(engine, "2.2.0").schemaStatements();
+    assertTrue(
+        all.stream().anyMatch(sql -> sql.toLowerCase(Locale.ROOT).contains(MARKER)),
+        "no 2.2.0 statement adds the generated test class column");
+    return all;
   }
 
   private static void dropLookupColumns(final Handle handle, final ConnectionType engine) {
@@ -212,9 +388,12 @@ class GeneratedLookupIndexMigrationIT {
     }
   }
 
-  private static void deleteRows(final Handle handle) {
+  private static void deleteRows(
+      final Handle handle, final List<String> taskIds, final List<String> testIds) {
     handle.execute("DELETE FROM test_case WHERE fqnHash LIKE '" + PREFIX + "%'");
     handle.execute("DELETE FROM task_entity WHERE fqnHash LIKE '" + PREFIX + "%'");
+    taskIds.forEach(id -> handle.execute("DELETE FROM task_entity WHERE id = ?", id));
+    testIds.forEach(id -> handle.execute("DELETE FROM test_case WHERE id = ?", id));
   }
 
   private static List<String> classIds() {
