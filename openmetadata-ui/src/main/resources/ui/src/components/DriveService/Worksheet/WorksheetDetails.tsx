@@ -353,6 +353,7 @@ function WorksheetDetails({
       EntityTabs.CHILDREN
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     feedCount.totalCount,
     worksheetTags,
