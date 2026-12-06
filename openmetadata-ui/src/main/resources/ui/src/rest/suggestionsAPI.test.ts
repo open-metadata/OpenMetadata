@@ -332,7 +332,7 @@ describe('suggestionsAPI', () => {
       },
     });
 
-    it('leaves a proposed test case out of the list and out of its total', async () => {
+    it('leaves a proposed test case out of the list and keeps the total the server sent', async () => {
       const testCaseTask = {
         ...constraintTask,
         id: 'task-test-case',
@@ -357,11 +357,26 @@ describe('suggestionsAPI', () => {
       expect(result.data.map((s) => [s.id, s.type])).toEqual([
         ['task-desc', SuggestionType.SuggestDescription],
       ]);
-      expect(result.paging).toEqual({ total: 1 });
+      expect(result.paging).toEqual({ total: 2 });
     });
 
-    it('lists only the description and the tag suggestion, with a total of 2', async () => {
+    it('asks the task list for the description and tag types only', async () => {
       (APIClient.get as jest.Mock).mockResolvedValue(mixed());
+
+      await getSuggestionsList();
+      await getSuggestionsByUserId('user-1');
+
+      const sent = (APIClient.get as jest.Mock).mock.calls.map(
+        ([, config]) => config.params.suggestionType
+      );
+
+      expect(sent).toEqual(['Description,Tag', 'Description,Tag']);
+    });
+
+    it('lists only the description and the tag suggestion', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue({
+        data: { ...mixed().data, paging: { total: 2 } },
+      });
 
       const result = await getSuggestionsList();
 
@@ -373,7 +388,9 @@ describe('suggestionsAPI', () => {
     });
 
     it('lists the same two for one user', async () => {
-      (APIClient.get as jest.Mock).mockResolvedValue(mixed());
+      (APIClient.get as jest.Mock).mockResolvedValue({
+        data: { ...mixed().data, paging: { total: 2 } },
+      });
 
       const result = await getSuggestionsByUserId('user-1');
 

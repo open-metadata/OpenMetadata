@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -75,6 +76,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.models.ListParams;
+import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
@@ -248,6 +250,67 @@ public class TaskTableConstraintSuggestionIT {
     assertEquals(
         "Suggested value is not a table constraint: not a constraint",
         fileRefused(ns, table, "malformed", "not a constraint"));
+  }
+
+  @Test
+  void listingBySuggestionTypeCountsAndPagesOnlyThoseTypes(TestNamespace ns) {
+    Table table = adminTable(ns, "bytype");
+    file(
+        ns,
+        table,
+        "pk",
+        payload(JsonUtils.pojoToJson(constraint(ConstraintType.UNIQUE, "id"))),
+        null);
+    Task description =
+        file(
+            ns,
+            table,
+            "description",
+            Map.of(
+                "suggestionType", "Description",
+                "fieldPath", "description",
+                "suggestedValue", "Orders placed by customers"),
+            null);
+    Task tag =
+        file(
+            ns,
+            table,
+            "tag",
+            Map.of(
+                "suggestionType", "Tag",
+                "fieldPath", "tags",
+                "suggestedValue", "[{\"tagFQN\":\"PII.Sensitive\",\"source\":\"Classification\"}]"),
+            null);
+
+    ListParams params = suggestionsAbout(table, "Description,Tag").setLimit(1);
+    ListResponse<Task> first = SdkClients.adminClient().tasks().list(params);
+    assertEquals(2, first.getPaging().getTotal());
+    assertEquals(1, first.getData().size());
+
+    ListResponse<Task> second =
+        SdkClients.adminClient().tasks().list(params.setAfter(first.getPaging().getAfter()));
+    assertEquals(2, second.getPaging().getTotal());
+    assertEquals(1, second.getData().size());
+    assertEquals(
+        Set.of(description.getId(), tag.getId()),
+        Set.of(first.getData().get(0).getId(), second.getData().get(0).getId()));
+
+    ListResponse<Task> all = SdkClients.adminClient().tasks().list(suggestionsAbout(table, null));
+    assertEquals(3, all.getPaging().getTotal());
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            SdkClients.adminClient().tasks().list(suggestionsAbout(table, "Description,NotAType")));
+  }
+
+  private static ListParams suggestionsAbout(Table table, String suggestionType) {
+    ListParams params = new ListParams();
+    params.addFilter("aboutEntity", table.getFullyQualifiedName());
+    params.addFilter("type", "Suggestion");
+    if (suggestionType != null) {
+      params.addFilter("suggestionType", suggestionType);
+    }
+    return params;
   }
 
   @Test

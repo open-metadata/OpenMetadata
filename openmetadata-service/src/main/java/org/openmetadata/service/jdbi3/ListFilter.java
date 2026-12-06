@@ -174,6 +174,7 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getAssignee());
     conditions.add(getTaskReviewerOrAssigneeCondition());
     conditions.add(getTaskOntologyReviewCondition(tableName));
+    conditions.add(getTaskSuggestionTypeCondition(tableName));
     conditions.add(getCreatedByCondition());
     conditions.add(getUpdatedByCondition(tableName));
     conditions.add(getAboutEntityCondition());
@@ -497,6 +498,19 @@ public class ListFilter extends Filter<ListFilter> {
         buildIndexedBindParams("reviewerOrAssigneeId", ids),
         Relationship.ASSIGNED_TO.ordinal(),
         Relationship.REVIEWS.ordinal());
+  }
+
+  private String getTaskSuggestionTypeCondition(String tableName) {
+    String suggestionTypes = queryParams.get("suggestionType");
+    if (nullOrEmpty(suggestionTypes)) {
+      return "";
+    }
+    String json = qualifyColumn(tableName, "json");
+    String inCondition = buildIndexedBindParams("suggestionType", suggestionTypes);
+    return Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
+        ? String.format(
+            "JSON_UNQUOTE(JSON_EXTRACT(%s, '$.payload.suggestionType')) IN (%s)", json, inCondition)
+        : String.format("%s->'payload'->>'suggestionType' IN (%s)", json, inCondition);
   }
 
   private String getTaskOntologyReviewCondition(String tableName) {
