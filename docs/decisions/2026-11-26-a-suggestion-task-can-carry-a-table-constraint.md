@@ -1,9 +1,9 @@
 # A suggestion task can carry a table constraint, and approving it adds the constraint as the approver
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-26 (initial); v2 2026-11-27 (a resolution keeps the suggestion type; the whole constraint set is validated before approving); v3 2026-11-27 (only a suggestion task adds a constraint; the type check is exact); v4 2026-11-27 (no task form changes what approving a constraint needs or does); v5 2026-11-27 (a constraint suggestion's payload holds only the keys of the suggestion payload schema); v6 2026-11-28 (a resolution of any type cannot write a key outside that schema; approving is authorized for the task's current type); v7 2026-11-30 (the key rule names the keys a configured workflow writes; the resolution's payload holds the constraint added; an approval's comment names that constraint; the task tab sends only declared keys; the suggestion lists skip types they cannot show); v8 2026-11-30 (the comment is posted after the change is applied; the constraint added is read from the resolution's payload only when it carries one; the lists leave out a constraint suggestion only on the pages they fetched); v9 2026-11-30 (the record says what a failed apply does for each task type, and the order of the comment and the resolution); v10 2026-12-01 (a description update task is named among the task types whose failed apply still resolves with its comment)
+- **Revisions:** v1 2026-11-26 (initial); v2 2026-11-27 (a resolution keeps the suggestion type; the whole constraint set is validated before approving); v3 2026-11-27 (only a suggestion task adds a constraint; the type check is exact); v4 2026-11-27 (no task form changes what approving a constraint needs or does); v5 2026-11-27 (a constraint suggestion's payload holds only the keys of the suggestion payload schema); v6 2026-11-28 (a resolution of any type cannot write a key outside that schema; approving is authorized for the task's current type); v7 2026-11-30 (the key rule names the keys a configured workflow writes; the resolution's payload holds the constraint added; an approval's comment names that constraint; the task tab sends only declared keys; the suggestion lists skip types they cannot show); v8 2026-11-30 (the comment is posted after the change is applied; the constraint added is read from the resolution's payload only when it carries one; the lists leave out a constraint suggestion only on the pages they fetched); v9 2026-11-30 (the record says what a failed apply does for each task type, and the order of the comment and the resolution); v10 2026-12-01 (a description update task is named among the task types whose failed apply still resolves with its comment); v11 2026-12-06 (the task list takes a `suggestionType` filter, and the suggestion lists use it instead of adjusting the total)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `TableConstraintSuggestionTest` (what approving does under any form, the type check on a resolution and its exact comparison, the gate on the task type, the validation before approving, the equal-constraint and referred-column rules, the rethrow on a failed apply, a new value under a value field outside the schema, a stored key that does not stop a rejection, the comment an approval leaves), `SuggestionTypeRoutingTest`, `TaskRepositoryConstraintPermissionTest` (the right asked for under a form that names a narrower one), `TaskTableConstraintSuggestionIT` (the right and the effect under forms bound to the task's category; the keys refused when filing by POST or PUT, patching, resolving and voting, a vote refused without storing its key, a patch that changes the type of a task; a task that carries every declared key; the comment of an approval whose payload carries another constraint; an approval whose apply fails leaves no comment)
+- **Guard:** `TableConstraintSuggestionTest` (what approving does under any form, the type check on a resolution and its exact comparison, the gate on the task type, the validation before approving, the equal-constraint and referred-column rules, the rethrow on a failed apply, a new value under a value field outside the schema, a stored key that does not stop a rejection, the comment an approval leaves), `SuggestionTypeRoutingTest`, `TaskRepositoryConstraintPermissionTest` (the right asked for under a form that names a narrower one), `TaskTableConstraintSuggestionIT` (the right and the effect under forms bound to the task's category; the keys refused when filing by POST or PUT, patching, resolving and voting, a vote refused without storing its key, a patch that changes the type of a task; a task that carries every declared key; the comment of an approval whose payload carries another constraint; an approval whose apply fails leaves no comment; the `suggestionType` filter counts and pages only the types asked for)
 - **Related:** ADR:2026-11-18-suggestion-task-form-schemas-resolve-by-stamped-id-then-suggestion-type
 
 ## Context
@@ -96,7 +96,7 @@ declined.
   every task type.
 - A client finds the suggestions already made for a table, and the ones declined, by listing the
   tasks about that table with type `Suggestion` and a status, and reading `payload.suggestionType`
-  and `payload.suggestedValue`. No list filter was added for it.
+  and `payload.suggestedValue`. The amendment below adds a filter on the type.
 - The change summary covers `description`, `owners` and `columns.description` only, so an agent's
   constraint suggestion is not recorded in it.
 
@@ -106,3 +106,16 @@ declined.
   server that predates this value rejects the payload as an unknown enum value.
 - Replacing a primary key takes two steps: remove the old one, then approve the new suggestion.
 - Revisit the `EditAll` requirement if a narrower operation for table structure is added.
+
+## Amendment: the task list filters on the suggestion type (2026-12-06)
+
+`GET /v1/tasks` takes `suggestionType`, a comma-separated list of suggestion types such as
+`Description,Tag`. It keeps the tasks whose `payload.suggestionType` is one of them, and a value
+outside the schema's enum is a 400. The filter reads the stored task JSON on MySQL and PostgreSQL, as
+the ontology review filter does, so no column or migration was added.
+
+The suggestion lists of the UI send `Description,Tag`, the types that have a card. The server's
+`paging.total` then counts only those tasks. The lists no longer subtract the tasks they leave out
+of a page: that subtraction fed the next `limit` and the pending count a window that still held the
+left-out tasks, so with two constraint tasks ahead of eight description suggestions the refetch
+returned six of the eight and the pending count never reached zero.

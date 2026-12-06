@@ -63,6 +63,9 @@ const mapTaskStatusToSuggestionStatus = (
   }
 };
 
+// Payload suggestion types that map to a card; keep in step with mapSuggestionTypeFromPayload.
+const SHOWABLE_SUGGESTION_TYPES = 'Description,Tag';
+
 const mapSuggestionTypeFromPayload = (
   payload?: Record<string, unknown>
 ): SuggestionType | undefined => {
@@ -150,23 +153,17 @@ const taskToSuggestion = (task: Task): Suggestion => {
   };
 };
 
-// A task whose type has no suggestion type here (a table constraint, for one) has no
-// card to show, so it is left out of the lists and out of their counts.
+// The task list is asked only for the suggestion types that have a card, so the server's
+// total counts what is shown. A task of another type is still left out of the data.
 const toShowableSuggestions = (
   tasks: Task[],
   paging: PagingResponse<Suggestion[]>['paging']
-): PagingResponse<Suggestion[]> => {
-  const data = tasks
+): PagingResponse<Suggestion[]> => ({
+  data: tasks
     .map(taskToSuggestion)
-    .filter((suggestion) => suggestion.type !== undefined);
-
-  const dropped = tasks.length - data.length;
-
-  return {
-    data,
-    paging: dropped ? { ...paging, total: paging.total - dropped } : paging,
-  };
-};
+    .filter((suggestion) => suggestion.type !== undefined),
+  paging,
+});
 
 export const getSuggestionsList = async (
   params?: ListSuggestionsParams
@@ -175,6 +172,7 @@ export const getSuggestionsList = async (
     params: {
       aboutEntity: params?.entityFQN,
       type: TaskEntityType.Suggestion,
+      suggestionType: SHOWABLE_SUGGESTION_TYPES,
       status: TaskEntityStatus.Open,
       limit: params?.limit,
       before: params?.before,
@@ -194,6 +192,7 @@ export const getSuggestionsByUserId = async (
     params: {
       aboutEntity: params?.entityFQN,
       type: TaskEntityType.Suggestion,
+      suggestionType: SHOWABLE_SUGGESTION_TYPES,
       status: TaskEntityStatus.Open,
       createdById: userId,
       limit: params?.limit,

@@ -78,6 +78,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.SuggestionPayload;
 import org.openmetadata.schema.type.TaskAvailableTransition;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskComment;
@@ -279,6 +280,12 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       @Parameter(description = "Filter by user FQN who was mentioned in task comments")
           @QueryParam("mentionedUser")
           String mentionedUser,
+      @Parameter(
+              description =
+                  "Comma-separated suggestion types, for example Description,Tag; matches Suggestion tasks"
+                      + " whose payload carries one of them")
+          @QueryParam("suggestionType")
+          String suggestionType,
       @Parameter(description = TASK_SEARCH_DESCRIPTION) @QueryParam("q") String q,
       @Parameter(description = "Limit the number results", schema = @Schema(type = "integer"))
           @DefaultValue("10")
@@ -370,6 +377,9 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     }
     if (mentionedUser != null) {
       filter.addQueryParam("mentionedUser", mentionedUser);
+    }
+    if (suggestionType != null) {
+      filter.addQueryParam("suggestionType", validSuggestionTypes(suggestionType));
     }
     applyTaskSearch(filter, q);
 
@@ -2165,6 +2175,27 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
    * isn't a recognized {@link Enum} value, so callers see a clear error instead of an opaque
    * empty result set or a downstream SQL surprise.
    */
+  private String validSuggestionTypes(String csv) {
+    return Arrays.stream(csv.split(","))
+        .map(String::trim)
+        .filter(token -> !token.isEmpty())
+        .map(
+            token -> {
+              try {
+                return SuggestionPayload.SuggestionType.fromValue(token).value();
+              } catch (IllegalArgumentException e) {
+                throw BadRequestException.of(
+                    String.format(
+                        "Invalid 'suggestionType' value '%s'. Allowed values: %s",
+                        token,
+                        Arrays.stream(SuggestionPayload.SuggestionType.values())
+                            .map(SuggestionPayload.SuggestionType::value)
+                            .toList()));
+              }
+            })
+        .collect(Collectors.joining(","));
+  }
+
   private <E extends Enum<E>> void validateCsvAgainstEnum(
       String paramName, String csv, Class<E> enumClass) {
     Set<String> allowed =
