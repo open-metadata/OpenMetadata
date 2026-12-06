@@ -57,16 +57,13 @@ import { Domain } from '../../../generated/entity/domains/domain';
 import { ChangeDescription } from '../../../generated/entity/type';
 import { PageType } from '../../../generated/system/ui/page';
 import { Style } from '../../../generated/type/tagLabel';
+import { useActiveAnnouncements } from '../../../hooks/useActiveAnnouncements';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useMarketplaceStore } from '../../../hooks/useMarketplaceStore';
 import { VotingDataProps } from '../../../interface/entity/vote.interface';
 import { FeedCounts } from '../../../interface/feed.interface';
-import {
-  AnnouncementEntity,
-  getActiveAnnouncements,
-} from '../../../rest/announcementsAPI';
 import {
   addDataProducts,
   patchDataProduct,
@@ -89,7 +86,6 @@ import {
   getQueryFilterToExcludeDomainTerms,
 } from '../../../utils/DomainFilterUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getEntityVersionByField } from '../../../utils/EntityVersionUtilsPure';
 import { getEntityVoteStatus } from '../../../utils/EntityVoteUtils';
@@ -260,9 +256,10 @@ const DomainDetails = ({
   );
   const [isAnnouncementDrawerOpen, setIsAnnouncementDrawerOpen] =
     useState<boolean>(false);
-  const [activeAnnouncements, setActiveAnnouncements] = useState<
-    AnnouncementEntity[]
-  >([]);
+  const {
+    announcements: activeAnnouncements,
+    refetch: refetchActiveAnnouncements,
+  } = useActiveAnnouncements(EntityType.DOMAIN, domain.fullyQualifiedName);
   const encodedFqn = getEncodedFqn(
     escapeESReservedCharacters(domain.fullyQualifiedName)
   );
@@ -555,24 +552,13 @@ const DomainDetails = ({
     setIsAssetDrawerOpen(false);
   }, []);
 
-  const fetchActiveAnnouncement = async () => {
-    try {
-      const announcements = await getActiveAnnouncements(
-        getEntityFeedLink(EntityType.DOMAIN, domain.fullyQualifiedName ?? '')
-      );
-      setActiveAnnouncements(announcements.data ?? []);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    }
-  };
-
   const handleOpenAnnouncementDrawer = () => {
     setIsAnnouncementDrawerOpen(true);
   };
 
   const handleCloseAnnouncementDrawer = () => {
     setIsAnnouncementDrawerOpen(false);
-    fetchActiveAnnouncement();
+    void refetchActiveAnnouncements();
   };
 
   const [name, displayName] = useMemo(() => {
@@ -989,7 +975,6 @@ const DomainDetails = ({
     fetchDataProducts();
     fetchTaskCounts();
     fetchActivityCount();
-    fetchActiveAnnouncement();
   }, [domain.fullyQualifiedName]);
 
   useEffect(() => {
