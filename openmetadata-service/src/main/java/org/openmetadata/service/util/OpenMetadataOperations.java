@@ -30,18 +30,16 @@ import java.io.Console;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
-import java.math.BigInteger;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.security.interfaces.RSAPublicKey;
+import java.security.PublicKey;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -131,6 +129,7 @@ import org.openmetadata.service.jdbi3.RoleRepository;
 import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.jdbi3.TeamRepository;
+import org.openmetadata.service.jdbi3.TokenRepository;
 import org.openmetadata.service.jdbi3.TypeRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
@@ -162,6 +161,8 @@ import org.openmetadata.service.secrets.SecretsManagerUpdateService;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 import org.openmetadata.service.security.jwt.BotTokenRegenerator;
 import org.openmetadata.service.security.jwt.JWTTokenGenerator;
+import org.openmetadata.service.security.jwt.JwtSigningKey;
+import org.openmetadata.service.security.jwt.PersonalAccessTokenRegenerator;
 import org.openmetadata.service.security.session.JdbcSessionStore;
 import org.openmetadata.service.security.session.SessionService;
 import org.openmetadata.service.seeding.SeedDataGate;
@@ -244,8 +245,9 @@ public class OpenMetadataOperations implements Callable<Integer> {
         "Use 'cleanup-flowable-history --delete --runtime-batch-size=1000 --history-batch-size=1000' for Flowable cleanup with custom options");
     LOG.info(
         "Use 'regenerate-bot-tokens --expiry <value>' to regenerate the JWT tokens of all bots "
-            + "except revoked ones; add --skip-current to leave the tokens the configured key "
-            + "already signs unchanged. "
+            + "except revoked ones; add --include-user-tokens to also regenerate active user "
+            + "Personal Access Tokens (preserving their expiry), and --skip-current to leave "
+            + "tokens the configured key already signs unchanged. "
             + "Expiry values: OneHour, One (1 day), Seven (7 days), Thirty, Sixty, Ninety, Unlimited (default)");
     LOG.info(
         "Use 'rotate-fernet-key' to see which stored values still need an older Fernet key; add "
@@ -3303,18 +3305,20 @@ public class OpenMetadataOperations implements Callable<Integer> {
   @Command(
       name = "regenerate-bot-tokens",
       description =
-          "Regenerates the JWT tokens of all bot users, then redeploys the deployed ingestion "
-              + "pipelines. Use this after rotating JWT signing keys, after changing the cluster "
-              + "name, or to replace leaked tokens. Revoked tokens stay revoked. With "
-              + "--skip-current, tokens the configured key already signs are left unchanged. Exit "
-              + "codes: 0 done, 1 a bot or pipeline failed, 2 the JWKS of the server at "
-              + "metadataApiEndpoint does not list the configured key or could not be read.")
+          "Regenerates the JWT tokens of all bot users (and optionally user Personal Access Tokens"
+              + " with --include-user-tokens), then redeploys the deployed ingestion pipelines."
+              + " Use this after rotating JWT signing keys (including RSA to ML-DSA migrations),"
+              + " after changing the cluster name, or to replace leaked tokens. Revoked tokens stay"
+              + " revoked. With --skip-current, tokens the configured key already signs are left"
+              + " unchanged. Exit codes: 0 done, 1 a bot, user token, or pipeline failed, 2 the"
+              + " JWKS of the server at metadataApiEndpoint does not list the configured key or"
+              + " could not be read.")
   public Integer regenerateBotTokens(
       @Option(
               names = {"--expiry"},
               description =
-                  "Token expiry for the tokens this run replaces (OneHour, One, Seven, Thirty, Sixty, Ninety, Unlimited). "
-                      + "Defaults to Unlimited.",
+                  "Token expiry for the bot tokens this run replaces (OneHour, One, Seven, Thirty, Sixty, Ninety, Unlimited). "
+                      + "Defaults to Unlimited. User Personal Access Tokens keep their original expiry.",
               defaultValue = "Unlimited")
           JWTTokenExpiry expiry,
       @Option(
@@ -3322,7 +3326,13 @@ public class OpenMetadataOperations implements Callable<Integer> {
               description =
                   "Leave the tokens the configured key already signs unchanged, so a re-run during "
                       + "a key rotation keeps the tokens an earlier run gave.")
-          boolean skipCurrent) {
+          boolean skipCurrent,
+      @Option(
+              names = {"--include-user-tokens"},
+              description =
+                  "Also regenerate active (non-expired) user Personal Access Tokens under the"
+                      + " configured signing key, preserving each token's original expiry.")
+          boolean includeUserTokens) {
     try {
       parseConfig();
       initializeCollectionRegistry();
@@ -3353,6 +3363,8 @@ public class OpenMetadataOperations implements Callable<Integer> {
       boolean botFailed =
           results.stream().anyMatch(r -> r.outcome() == BotTokenRegenerator.Outcome.FAILED);
 
+      boolean userTokenFailed = includeUserTokens && regenerateUserPersonalAccessTokens(scope);
+
       int pipelineExit = 0;
       if (Boolean.FALSE.equals(config.getPipelineServiceClientConfiguration().getEnabled())) {
         LOG.info("Pipeline service client is disabled, pipelines were not redeployed");
@@ -3360,11 +3372,29 @@ public class OpenMetadataOperations implements Callable<Integer> {
         pipelineExit =
             runPipelineDeployment(DEFAULT_CHUNK_SIZE, DEFAULT_SECONDS_PER_PIPELINE, true);
       }
-      return botFailed || pipelineExit != 0 ? 1 : 0;
+      return botFailed || userTokenFailed || pipelineExit != 0 ? 1 : 0;
     } catch (Exception e) {
       LOG.error("Failed to regenerate bot tokens due to ", e);
       return 1;
     }
+  }
+
+  private boolean regenerateUserPersonalAccessTokens(BotTokenRegenerator.Scope scope) {
+    TokenRepository tokenRepository =
+        Entity.getTokenRepository() != null ? Entity.getTokenRepository() : new TokenRepository();
+    UserRepository userRepository = (UserRepository) Entity.getEntityRepository(Entity.USER);
+    List<PersonalAccessTokenRegenerator.TokenResult> results =
+        new PersonalAccessTokenRegenerator(tokenRepository, userRepository).regenerateAll(scope);
+    List<List<String>> rows =
+        results.stream()
+            .map(r -> Arrays.asList(r.userName(), r.tokenName(), r.outcome().name(), r.detail()))
+            .toList();
+    printToAsciiTable(
+        Arrays.asList("User", "Token", "Outcome", "Details"),
+        rows,
+        "No user personal access tokens found");
+    return results.stream()
+        .anyMatch(r -> r.outcome() == PersonalAccessTokenRegenerator.Outcome.FAILED);
   }
 
   /** Returns why the servers' JWKS does not match the configured key, or null when it does. */
@@ -3388,7 +3418,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       if (response.statusCode() != 200) {
         return "GET " + jwksUrl + " answered " + response.statusCode() + ".";
       }
-      if (!jwksListsKey(response.body(), generator.getKid(), generator.getPublicKey())) {
+      if (!jwksListsKey(response.body(), generator.getKid(), generator.getSigningPublicKey())) {
         return "The JWKS at "
             + jwksUrl
             + " does not list keyId '"
@@ -3405,20 +3435,16 @@ public class OpenMetadataOperations implements Callable<Integer> {
     }
   }
 
-  /** The JWKS encodes n and e as URL-safe base64 of BigInteger bytes, so compare the numbers. */
-  static boolean jwksListsKey(String jwksJson, String kid, RSAPublicKey key) {
+  /** Matches both RSA (n/e) and RFC 9964 AKP ML-DSA (alg/pub) JWKS entries. */
+  static boolean jwksListsKey(String jwksJson, String kid, PublicKey key) {
+    boolean matched = false;
     for (JsonNode jwk : JsonUtils.readTree(jwksJson).path("keys")) {
-      if (Objects.equals(kid, jwk.path("kid").asText())
-          && key.getModulus().equals(decodeJwkNumber(jwk.path("n").asText()))
-          && key.getPublicExponent().equals(decodeJwkNumber(jwk.path("e").asText()))) {
-        return true;
+      if (JwtSigningKey.jwksEntryMatches(jwk, kid, key)) {
+        matched = true;
+        break;
       }
     }
-    return false;
-  }
-
-  private static BigInteger decodeJwkNumber(String encoded) {
-    return new BigInteger(1, Base64.getUrlDecoder().decode(encoded));
+    return matched;
   }
 
   @Command(

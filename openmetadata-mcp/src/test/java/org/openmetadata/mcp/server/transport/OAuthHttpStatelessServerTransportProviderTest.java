@@ -38,7 +38,10 @@ import java.io.StringWriter;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -51,6 +54,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.bouncycastle.jcajce.spec.MLDSAParameterSpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -687,6 +692,61 @@ class OAuthHttpStatelessServerTransportProviderTest {
     JsonNode advertised = discoveryDocument(transport).get("id_token_signing_alg_values_supported");
     assertThat(advertised).hasSize(1);
     assertThat(advertised.get(0).asText()).isEqualTo(JWT.decode(issued).getAlgorithm());
+  }
+
+  @Test
+  void openIdDiscoveryAdvertisesMlDsaWhenConfiguredWithMlDsaSigningKey() throws Exception {
+    KeyPairGenerator keyGen = KeyPairGenerator.getInstance("ML-DSA", new BouncyCastleProvider());
+    keyGen.initialize(MLDSAParameterSpec.ml_dsa_65);
+    KeyPair mlDsaPair = keyGen.generateKeyPair();
+    Path tempDir = Files.createTempDirectory("mcp-mldsa-discovery");
+    Path priv =
+        Files.write(tempDir.resolve("private_key.der"), mlDsaPair.getPrivate().getEncoded());
+    Path pub = Files.write(tempDir.resolve("public_key.der"), mlDsaPair.getPublic().getEncoded());
+    try {
+      JWTTokenConfiguration tokenConfiguration =
+          new JWTTokenConfiguration()
+              .withJwtissuer("open-metadata.org")
+              .withKeyId("mcp-mldsa-key")
+              .withPrivateKeyFilePath(priv.toString())
+              .withPublicKeyFilePath(pub.toString());
+      JWTTokenGenerator.getInstance()
+          .init(
+              new AuthenticationConfiguration()
+                  .withTokenValidationAlgorithm(
+                      AuthenticationConfiguration.TokenValidationAlgorithm.RS_256),
+              tokenConfiguration);
+
+      AuthenticationConfiguration authConfig = mock(AuthenticationConfiguration.class);
+      when(authConfig.getTokenValidationAlgorithm())
+          .thenReturn(AuthenticationConfiguration.TokenValidationAlgorithm.RS_256);
+      when(authConfig.getPublicKeyUrls()).thenReturn(List.of());
+      when(authConfig.getJwtPrincipalClaims()).thenReturn(List.of("sub"));
+      when(authConfig.getJwtPrincipalClaimsMapping()).thenReturn(List.of());
+      OAuthHttpStatelessServerTransportProvider transport =
+          transportWith(mock(UserSSOOAuthProvider.class));
+      putField(transport, "mcpEndpoint", "/mcp");
+      putField(transport, "objectMapper", new ObjectMapper());
+
+      try (MockedStatic<SecurityConfigurationManager> config =
+          mockStatic(SecurityConfigurationManager.class)) {
+        config.when(SecurityConfigurationManager::getCurrentAuthConfig).thenReturn(authConfig);
+        transport.onConfigurationChanged(
+            authConfig,
+            mock(AuthorizerConfiguration.class),
+            new MCPConfiguration().withBaseUrl("https://om.example"));
+      }
+
+      JsonNode advertised =
+          discoveryDocument(transport).get("id_token_signing_alg_values_supported");
+      assertThat(advertised).hasSize(1);
+      assertThat(advertised.get(0).asText()).isEqualTo("ML-DSA-65");
+    } finally {
+      initializeJwtTokenGenerator(AuthenticationConfiguration.TokenValidationAlgorithm.RS_256);
+      Files.deleteIfExists(priv);
+      Files.deleteIfExists(pub);
+      Files.deleteIfExists(tempDir);
+    }
   }
 
   private static JsonNode discoveryDocument(OAuthHttpStatelessServerTransportProvider transport)

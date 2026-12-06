@@ -1,0 +1,352 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.service.security.jwt;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.auth0.jwt.JWT;
+import com.auth0.jwt.interfaces.DecodedJWT;
+import java.lang.reflect.Constructor;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.Date;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
+import org.openmetadata.schema.api.security.AuthenticationConfiguration;
+import org.openmetadata.schema.api.security.jwt.JWTTokenConfiguration;
+import org.openmetadata.schema.auth.PersonalAccessToken;
+import org.openmetadata.schema.auth.ServiceTokenType;
+import org.openmetadata.schema.auth.TokenType;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.TokenRepository;
+import org.openmetadata.service.jdbi3.UserRepository;
+import org.openmetadata.service.security.jwt.BotTokenRegenerator.Scope;
+import org.openmetadata.service.security.jwt.MlDsaJwtAlgorithm.Variant;
+import org.openmetadata.service.security.jwt.PersonalAccessTokenRegenerator.Outcome;
+import org.openmetadata.service.security.jwt.PersonalAccessTokenRegenerator.TokenResult;
+import org.openmetadata.service.util.EntityUtil.Fields;
+
+class PersonalAccessTokenRegeneratorTest {
+  private static final Instant NOW =
+      Instant.now().plus(1, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.SECONDS);
+  private static final Clock FIXED_CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+
+  @TempDir static Path dir;
+  private static KeyPair rsaPair;
+  private static KeyPair mlDsaPair;
+
+  private TokenRepository tokenRepository;
+  private UserRepository userRepository;
+  private JWTTokenGenerator generator;
+  private PersonalAccessTokenRegenerator regenerator;
+
+  @BeforeAll
+  static void generateKeys() throws Exception {
+    KeyPairGenerator rsaGen = KeyPairGenerator.getInstance("RSA");
+    rsaGen.initialize(2048);
+    rsaPair = rsaGen.generateKeyPair();
+    mlDsaPair = MlDsaJwtSigningTest.generateMlDsaKeyPair(Variant.ML_DSA_65);
+  }
+
+  @BeforeEach
+  void setUp() throws Exception {
+    tokenRepository = mock(TokenRepository.class);
+    userRepository = mock(UserRepository.class);
+    when(userRepository.getFields(anyString())).thenReturn(Fields.EMPTY_FIELDS);
+    generator = newTokenGenerator();
+    regenerator =
+        new PersonalAccessTokenRegenerator(tokenRepository, userRepository, generator, FIXED_CLOCK);
+  }
+
+  @Test
+  void rotatesRsaUserPatToMlDsaWhilePreservingOriginalExpiryAndTokenIdentity() throws Exception {
+    configure(rsaPair, "rsa-old");
+    User alice = user("alice", "alice@example.com", false);
+    long futureExpiryMs = NOW.plusSeconds(86400 * 7).toEpochMilli();
+    String oldJwt = mintPat(alice, new Date(futureExpiryMs));
+    UUID patId = UUID.randomUUID();
+    PersonalAccessToken storedPat = pat(patId, "ci-token", alice.getId(), oldJwt, futureExpiryMs);
+
+    configure(mlDsaPair, "mldsa-new");
+    when(tokenRepository.findPageByType(
+            eq(TokenType.PERSONAL_ACCESS_TOKEN.value()), eq(""), anyInt()))
+        .thenReturn(List.of(storedPat));
+    when(userRepository.get(any(), eq(alice.getId()), any(), eq(Include.NON_DELETED), anyBoolean()))
+        .thenReturn(alice);
+    when(tokenRepository.replacePersonalAccessToken(eq("alice"), eq(patId.toString()), any()))
+        .thenReturn(true);
+
+    List<TokenResult> results = regenerator.regenerateAll(Scope.STALE);
+
+    assertEquals(1, results.size());
+    assertEquals(Outcome.REGENERATED, results.getFirst().outcome());
+    assertEquals("alice", results.getFirst().userName());
+    assertEquals("ci-token", results.getFirst().tokenName());
+
+    ArgumentCaptor<PersonalAccessToken> captor = ArgumentCaptor.forClass(PersonalAccessToken.class);
+    verify(tokenRepository)
+        .replacePersonalAccessToken(eq("alice"), eq(patId.toString()), captor.capture());
+    PersonalAccessToken replaced = captor.getValue();
+    assertEquals(patId, replaced.getToken());
+    assertEquals("ci-token", replaced.getTokenName());
+    assertEquals(futureExpiryMs, replaced.getExpiryDate());
+
+    DecodedJWT decoded = JWT.decode(replaced.getJwtToken());
+    assertEquals("ML-DSA-65", decoded.getAlgorithm());
+    assertEquals("mldsa-new", decoded.getKeyId());
+    assertEquals(futureExpiryMs / 1000, decoded.getExpiresAt().toInstant().getEpochSecond());
+    assertTrue(regenerator.isCurrent(replaced.getJwtToken()));
+  }
+
+  @Test
+  void rotatesRsaPatToNewRsaKeyAndSupportsMlDsaRollbackToRsa() throws Exception {
+    KeyPairGenerator rsaGen = KeyPairGenerator.getInstance("RSA");
+    rsaGen.initialize(3072);
+    KeyPair rsa3072Pair = rsaGen.generateKeyPair();
+
+    configure(rsaPair, "rsa-2048");
+    User alice = user("alice", "alice@example.com", false);
+    long futureExpiryMs = NOW.plusSeconds(86400 * 30).toEpochMilli();
+    UUID patId = UUID.randomUUID();
+    PersonalAccessToken rsaPat =
+        pat(
+            patId,
+            "rsa-pat",
+            alice.getId(),
+            mintPat(alice, new Date(futureExpiryMs)),
+            futureExpiryMs);
+
+    configure(rsa3072Pair, "rsa-3072");
+    when(tokenRepository.findPageByType(
+            eq(TokenType.PERSONAL_ACCESS_TOKEN.value()), eq(""), anyInt()))
+        .thenReturn(List.of(rsaPat));
+    when(userRepository.get(any(), eq(alice.getId()), any(), eq(Include.NON_DELETED), anyBoolean()))
+        .thenReturn(alice);
+    when(tokenRepository.replacePersonalAccessToken(eq("alice"), eq(patId.toString()), any()))
+        .thenReturn(true);
+
+    List<TokenResult> rsaUpgradeResults = regenerator.regenerateAll(Scope.STALE);
+    assertEquals(Outcome.REGENERATED, rsaUpgradeResults.getFirst().outcome());
+
+    ArgumentCaptor<PersonalAccessToken> captor = ArgumentCaptor.forClass(PersonalAccessToken.class);
+    verify(tokenRepository)
+        .replacePersonalAccessToken(eq("alice"), eq(patId.toString()), captor.capture());
+    DecodedJWT upgraded = JWT.decode(captor.getValue().getJwtToken());
+    assertEquals("RS256", upgraded.getAlgorithm());
+    assertEquals("rsa-3072", upgraded.getKeyId());
+    assertTrue(regenerator.isCurrent(captor.getValue().getJwtToken()));
+
+    configure(mlDsaPair, "mldsa-65");
+    PersonalAccessToken mlDsaPat =
+        pat(
+            patId,
+            "rsa-pat",
+            alice.getId(),
+            mintPat(alice, new Date(futureExpiryMs)),
+            futureExpiryMs);
+    configure(rsa3072Pair, "rsa-3072");
+    when(tokenRepository.findPageByType(
+            eq(TokenType.PERSONAL_ACCESS_TOKEN.value()), eq(""), anyInt()))
+        .thenReturn(List.of(mlDsaPat));
+
+    List<TokenResult> rollbackResults = regenerator.regenerateAll(Scope.STALE);
+    assertEquals(Outcome.REGENERATED, rollbackResults.getFirst().outcome());
+  }
+
+  @Test
+  void preservesUnlimitedPatExpiryAndHonorsSkipCurrent() throws Exception {
+    configure(mlDsaPair, "mldsa-current");
+    User bob = user("bob", "bob@example.com", false);
+    String currentJwt = mintPat(bob, null);
+    UUID patId = UUID.randomUUID();
+    PersonalAccessToken currentPat = pat(patId, "unlimited-pat", bob.getId(), currentJwt, null);
+
+    when(tokenRepository.findPageByType(
+            eq(TokenType.PERSONAL_ACCESS_TOKEN.value()), eq(""), anyInt()))
+        .thenReturn(List.of(currentPat));
+    when(userRepository.get(any(), eq(bob.getId()), any(), eq(Include.NON_DELETED), anyBoolean()))
+        .thenReturn(bob);
+
+    List<TokenResult> staleRun = regenerator.regenerateAll(Scope.STALE);
+    assertEquals(Outcome.ALREADY_CURRENT, staleRun.getFirst().outcome());
+    verify(tokenRepository, never()).replacePersonalAccessToken(any(), any(), any());
+
+    when(tokenRepository.replacePersonalAccessToken(eq("bob"), eq(patId.toString()), any()))
+        .thenReturn(true);
+    List<TokenResult> allRun = regenerator.regenerateAll(Scope.ALL);
+    assertEquals(Outcome.REGENERATED, allRun.getFirst().outcome());
+
+    ArgumentCaptor<PersonalAccessToken> captor = ArgumentCaptor.forClass(PersonalAccessToken.class);
+    verify(tokenRepository)
+        .replacePersonalAccessToken(eq("bob"), eq(patId.toString()), captor.capture());
+    assertNull(captor.getValue().getExpiryDate());
+    assertNull(JWT.decode(captor.getValue().getJwtToken()).getExpiresAt());
+  }
+
+  @Test
+  void skipsExpiredTokensDeletedUsersAndBots() throws Exception {
+    configure(mlDsaPair, "mldsa-key");
+    User active = user("alice", "alice@example.com", false);
+    User bot = user("ingestion-bot", "bot@example.com", true);
+    UUID missingUserId = UUID.randomUUID();
+
+    PersonalAccessToken expiredPat =
+        pat(
+            UUID.randomUUID(),
+            "expired",
+            active.getId(),
+            "old",
+            NOW.minusSeconds(60).toEpochMilli());
+    PersonalAccessToken botPat =
+        pat(UUID.randomUUID(), "bot-pat", bot.getId(), "old", NOW.plusSeconds(3600).toEpochMilli());
+    PersonalAccessToken deletedUserPat =
+        pat(
+            UUID.randomUUID(),
+            "orphan",
+            missingUserId,
+            "old",
+            NOW.plusSeconds(3600).toEpochMilli());
+
+    when(tokenRepository.findPageByType(
+            eq(TokenType.PERSONAL_ACCESS_TOKEN.value()), eq(""), anyInt()))
+        .thenReturn(List.of(expiredPat, botPat, deletedUserPat));
+    when(userRepository.get(
+            any(), eq(active.getId()), any(), eq(Include.NON_DELETED), anyBoolean()))
+        .thenReturn(active);
+    when(userRepository.get(any(), eq(bot.getId()), any(), eq(Include.NON_DELETED), anyBoolean()))
+        .thenReturn(bot);
+    when(userRepository.get(any(), eq(missingUserId), any(), eq(Include.NON_DELETED), anyBoolean()))
+        .thenThrow(new EntityNotFoundException("not found"));
+
+    List<TokenResult> results = regenerator.regenerateAll(Scope.ALL);
+
+    assertEquals(3, results.size());
+    assertEquals(Outcome.SKIPPED, results.get(0).outcome());
+    assertEquals(PersonalAccessTokenRegenerator.TOKEN_EXPIRED, results.get(0).detail());
+    assertEquals(Outcome.SKIPPED, results.get(1).outcome());
+    assertEquals(PersonalAccessTokenRegenerator.BOT_USER, results.get(1).detail());
+    assertEquals(Outcome.SKIPPED, results.get(2).outcome());
+    assertEquals(PersonalAccessTokenRegenerator.USER_NOT_FOUND, results.get(2).detail());
+    verify(tokenRepository, never()).replacePersonalAccessToken(any(), any(), any());
+  }
+
+  @Test
+  void rejectsMismatchedKeyPairWithoutWriting() throws Exception {
+    KeyPair otherMlDsa = MlDsaJwtSigningTest.generateMlDsaKeyPair(Variant.ML_DSA_65);
+    Path priv =
+        Files.write(dir.resolve("mismatched.priv.der"), mlDsaPair.getPrivate().getEncoded());
+    Path pub = Files.write(dir.resolve("mismatched.pub.der"), otherMlDsa.getPublic().getEncoded());
+    generator.init(
+        new AuthenticationConfiguration(),
+        new JWTTokenConfiguration()
+            .withPrivateKeyFilePath(priv.toString())
+            .withPublicKeyFilePath(pub.toString())
+            .withJwtissuer("open-metadata.org")
+            .withKeyId("mismatched-kid"));
+
+    User alice = user("alice", "alice@example.com", false);
+    PersonalAccessToken storedPat =
+        pat(
+            UUID.randomUUID(),
+            "my-pat",
+            alice.getId(),
+            "old",
+            NOW.plusSeconds(3600).toEpochMilli());
+    when(tokenRepository.findPageByType(
+            eq(TokenType.PERSONAL_ACCESS_TOKEN.value()), eq(""), anyInt()))
+        .thenReturn(List.of(storedPat));
+    when(userRepository.get(any(), eq(alice.getId()), any(), eq(Include.NON_DELETED), anyBoolean()))
+        .thenReturn(alice);
+
+    List<TokenResult> results = regenerator.regenerateAll(Scope.ALL);
+
+    assertEquals(1, results.size());
+    assertEquals(Outcome.FAILED, results.getFirst().outcome());
+    assertEquals(PersonalAccessTokenRegenerator.KEY_PAIR_MISMATCH, results.getFirst().detail());
+    verify(tokenRepository, never()).replacePersonalAccessToken(any(), any(), any());
+  }
+
+  private void configure(KeyPair pair, String kid) throws Exception {
+    Path priv = Files.write(dir.resolve(kid + ".priv.der"), pair.getPrivate().getEncoded());
+    Path pub = Files.write(dir.resolve(kid + ".pub.der"), pair.getPublic().getEncoded());
+    generator.init(
+        new AuthenticationConfiguration(),
+        new JWTTokenConfiguration()
+            .withPrivateKeyFilePath(priv.toString())
+            .withPublicKeyFilePath(pub.toString())
+            .withJwtissuer("open-metadata.org")
+            .withKeyId(kid));
+  }
+
+  private String mintPat(User user, Date expires) {
+    return generator
+        .getJwtAuthMechanism(
+            user.getName(),
+            Set.of(),
+            false,
+            user.getEmail(),
+            false,
+            ServiceTokenType.PERSONAL_ACCESS,
+            expires,
+            null)
+        .getJWTToken();
+  }
+
+  private static User user(String name, String email, boolean isBot) {
+    return new User().withId(UUID.randomUUID()).withName(name).withEmail(email).withIsBot(isBot);
+  }
+
+  private static PersonalAccessToken pat(
+      UUID tokenId, String name, UUID userId, String jwt, Long expiryDate) {
+    PersonalAccessToken pat = new PersonalAccessToken();
+    pat.setToken(tokenId);
+    pat.setTokenName(name);
+    pat.setUserId(userId);
+    pat.setTokenType(TokenType.PERSONAL_ACCESS_TOKEN);
+    pat.setJwtToken(jwt);
+    pat.setExpiryDate(expiryDate);
+    return pat;
+  }
+
+  private static JWTTokenGenerator newTokenGenerator() throws Exception {
+    Constructor<JWTTokenGenerator> constructor = JWTTokenGenerator.class.getDeclaredConstructor();
+    constructor.setAccessible(true);
+    return constructor.newInstance();
+  }
+}
