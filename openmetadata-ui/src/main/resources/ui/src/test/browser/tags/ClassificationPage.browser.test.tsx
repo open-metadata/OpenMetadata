@@ -77,10 +77,9 @@ const expectClassificationShown = async (
 ) => {
   // A worker's first mount also loads the page's lazy route chunks.
   await expect
-    .poll(
-      () => tagLists.some((q) => q.get('parent') === classification.name),
-      { timeout: scaled(60_000) }
-    )
+    .poll(() => tagLists.some((q) => q.get('parent') === classification.name), {
+      timeout: scaled(60_000),
+    })
     .toBe(true);
 
   await expect
