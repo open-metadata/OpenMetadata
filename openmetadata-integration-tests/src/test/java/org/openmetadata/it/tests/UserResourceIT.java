@@ -3334,6 +3334,30 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     assertEquals(user.getVersion(), afterSecond.getVersion());
   }
 
+  /**
+   * The UI sends the password as Base64 of its UTF-8 bytes; the server must decode those bytes as
+   * UTF-8 too, or a password with any non-ASCII character never matches (issue #28694).
+   */
+  @Test
+  void test_login_acceptsNonAsciiPassword(TestNamespace ns) throws Exception {
+    String userName = ns.shortPrefix("nonascii");
+    String password = "T\u00ebst\u00a7123\u00a3aA!";
+    User user =
+        createEntity(
+            new CreateUser()
+                .withName(userName)
+                .withEmail(userName + "@example.com")
+                .withPassword(password)
+                .withConfirmPassword(password)
+                .withCreatePasswordType(CreateUser.CreatePasswordType.ADMIN_CREATE)
+                .withIsBot(false));
+
+    HttpResponse<String> response = basicLogin(user.getEmail(), password);
+
+    assertEquals(200, response.statusCode(), response.body());
+    assertFalse(JsonUtils.readTree(response.body()).path("accessToken").asText().isEmpty());
+  }
+
   /** A user created by an admin with a password, so its stored record carries the hash. */
   private User createPasswordUser(TestNamespace ns, String base) {
     String userName = ns.shortPrefix(base);
