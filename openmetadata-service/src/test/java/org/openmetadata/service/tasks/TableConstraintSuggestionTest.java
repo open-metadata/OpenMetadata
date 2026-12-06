@@ -266,8 +266,7 @@ class TableConstraintSuggestionTest {
     invokeApplySuggestion(task(Entity.TABLE, foreignKey), orders, repository, "approver");
 
     ArgumentCaptor<JsonPatch> patch = ArgumentCaptor.forClass(JsonPatch.class);
-    verify(repository)
-        .patch(any(), eq(orders.getId()), eq("approver"), patch.capture(), any(), (String) any());
+    verify(repository).patch(any(), eq(orders.getId()), eq("approver"), patch.capture(), any());
     String operations = patch.getValue().toJsonArray().toString();
     assertTrue(operations.contains("\"op\":\"add\""), operations);
     assertTrue(operations.contains("\"path\":\"/tableConstraints\""), operations);
@@ -287,8 +286,7 @@ class TableConstraintSuggestionTest {
         repository,
         "approver");
 
-    verify(repository, never())
-        .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
+    verify(repository, never()).patch(any(), any(UUID.class), anyString(), any(), any());
     assertEquals(1, orders.getTableConstraints().size());
   }
 
@@ -350,7 +348,7 @@ class TableConstraintSuggestionTest {
     EntityRepository<?> repository = mock(EntityRepository.class);
     doThrow(new IllegalStateException("write failed"))
         .when(repository)
-        .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
+        .patch(any(), any(UUID.class), anyString(), any(), any());
     Task task = task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email")));
 
     java.lang.reflect.InvocationTargetException thrown =
@@ -371,7 +369,7 @@ class TableConstraintSuggestionTest {
     EntityRepository<?> repository = mock(EntityRepository.class);
     doThrow(new IllegalStateException("write failed"))
         .when(repository)
-        .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
+        .patch(any(), any(UUID.class), anyString(), any(), any());
     Task applied =
         task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email"))).withType(otherType);
 
@@ -379,8 +377,7 @@ class TableConstraintSuggestionTest {
     assertDoesNotThrow(() -> TableConstraintSuggestion.require(unchecked));
     assertDoesNotThrow(() -> TableConstraintSuggestion.requireToApply(unchecked, null, null));
     assertDoesNotThrow(() -> invokeApplySuggestion(applied, orders, repository, "approver"));
-    verify(repository, never())
-        .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
+    verify(repository, never()).patch(any(), any(UUID.class), anyString(), any(), any());
 
     Task suggestion = applied.withType(TaskEntityType.Suggestion);
     java.lang.reflect.InvocationTargetException thrown =
@@ -704,7 +701,7 @@ class TableConstraintSuggestionTest {
 
     ArgumentCaptor<JsonPatch> patch = ArgumentCaptor.forClass(JsonPatch.class);
     verify(repository, times(1))
-        .patch(any(), eq(orders.getId()), eq("approver"), patch.capture(), any(), (String) any());
+        .patch(any(), eq(orders.getId()), eq("approver"), patch.capture(), any());
     assertEquals(
         "[{\"op\":\"add\",\"path\":\"/tableConstraints\",\"value\":[{\"constraintType\":\"UNIQUE\","
             + "\"columns\":[\"email\"]}]}]",
@@ -721,8 +718,7 @@ class TableConstraintSuggestionTest {
         task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email"))), true, repository);
 
     verify(repository, times(1))
-        .patch(
-            any(), eq(orders.getId()), eq("approver"), any(JsonPatch.class), any(), (String) any());
+        .patch(any(), eq(orders.getId()), eq("approver"), any(JsonPatch.class), any());
   }
 
   @ParameterizedTest
@@ -738,8 +734,7 @@ class TableConstraintSuggestionTest {
     invokeApplyEntityChanges(
         task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email"))), false, repository);
 
-    verify(repository, never())
-        .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
+    verify(repository, never()).patch(any(), any(UUID.class), anyString(), any(), any());
   }
 
   @Test
@@ -756,8 +751,7 @@ class TableConstraintSuggestionTest {
     invokeApplyEntityChanges(
         task(Entity.TABLE, constraint(ConstraintType.UNIQUE, List.of("email"))), false, repository);
 
-    verify(repository, never())
-        .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
+    verify(repository, never()).patch(any(), any(UUID.class), anyString(), any(), any());
   }
 
   @Test
@@ -765,7 +759,7 @@ class TableConstraintSuggestionTest {
     boundTo("approval handler with no approve actions");
     doThrow(new IllegalStateException("write failed"))
         .when(tableRepository)
-        .patch(any(), any(UUID.class), anyString(), any(), any(), (String) any());
+        .patch(any(), any(UUID.class), anyString(), any(), any());
 
     java.lang.reflect.InvocationTargetException thrown =
         assertThrows(
@@ -786,7 +780,7 @@ class TableConstraintSuggestionTest {
     invokeApplyEntityChanges(descriptionTask(), true, tableRepository);
 
     verify(tableRepository, times(1))
-        .patch(any(), eq(orders.getId()), eq("approver"), patch.capture(), any(), (String) any());
+        .patch(any(), eq(orders.getId()), eq("approver"), patch.capture(), any());
     assertTrue(patch.getValue().toJsonArray().toString().contains("/description"));
   }
 
