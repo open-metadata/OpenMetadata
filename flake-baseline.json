@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-05T03:22:09Z",
+  "generatedAt": "2026-12-06T03:16:22Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "45743567989",
-      "sourceSha": "aedc7281342e5da694a79aad07164b77d2134f96",
-      "recordedAt": "2026-11-26T03:20:52Z"
-    },
     {
       "runId": "45929335653",
       "sourceSha": "8c4010a70491e69aa0eea73937001ef062639a73",
@@ -53,6 +48,11 @@
       "runId": "47468443497",
       "sourceSha": "602880642f9f02561052a7f7acb0dfa837678529",
       "recordedAt": "2026-12-05T03:22:09Z"
+    },
+    {
+      "runId": "47599086011",
+      "sourceSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
+      "recordedAt": "2026-12-06T03:16:22Z"
     }
   ],
   "entries": {
@@ -66,15 +66,15 @@
       "lastSeenSha": "456e505ba0e3f8df83f1a2fd326fb6958ccccc66",
       "hardFailure": true
     },
-    "Basic :: Features/Markdown.spec.ts :: Markdown \u203a should render markdown": {
+    "Basic :: Features/EntitySuggestions.spec.ts :: Entity description suggestions \u203a accepting a description suggestion on topic updates the page without a reload": {
       "observations": [
-        "45743567989"
+        "47599086011"
       ],
       "project": "Basic",
-      "file": "Features/Markdown.spec.ts",
-      "title": "Markdown \u203a should render markdown",
-      "lastSeenSha": "aedc7281342e5da694a79aad07164b77d2134f96",
-      "hardFailure": true
+      "file": "Features/EntitySuggestions.spec.ts",
+      "title": "Entity description suggestions \u203a accepting a description suggestion on topic updates the page without a reload",
+      "lastSeenSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
+      "hardFailure": false
     },
     "Basic :: Features/TagsSuggestion.spec.ts :: Tag Task Workflows \u203a should decline requested tags for an api endpoint request schema field": {
       "observations": [
@@ -95,16 +95,6 @@
       "title": "Tag Task Workflows \u203a should decline suggested tags for a container column",
       "lastSeenSha": "456e505ba0e3f8df83f1a2fd326fb6958ccccc66",
       "hardFailure": true
-    },
-    "Basic :: Features/TeamsDragAndDrop.spec.ts :: Teams drag and drop should work properly \u203a Add teams in hierarchy": {
-      "observations": [
-        "45743567989"
-      ],
-      "project": "Basic",
-      "file": "Features/TeamsDragAndDrop.spec.ts",
-      "title": "Teams drag and drop should work properly \u203a Add teams in hierarchy",
-      "lastSeenSha": "aedc7281342e5da694a79aad07164b77d2134f96",
-      "hardFailure": false
     },
     "Basic :: Pages/UserCreationWithPersona.spec.ts :: Create user with persona \u203a Create user with persona and verify on profile": {
       "observations": [
@@ -138,34 +128,26 @@
     },
     "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case": {
       "observations": [
-        "47468443497"
+        "47468443497",
+        "47599086011"
       ],
       "project": "Ingestion",
       "file": "Features/DataQuality/AddTestCaseNewFlow.spec.ts",
       "title": "Add TestCase New Flow \u203a Add Column Test Case",
-      "lastSeenSha": "602880642f9f02561052a7f7acb0dfa837678529",
+      "lastSeenSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
       "hardFailure": false
     },
     "Ingestion :: Flow/ServiceForm.spec.ts :: Service form functionality \u203a Superset \u203a Verify form selects are working properly": {
       "observations": [
         "46216597406",
-        "47468443497"
+        "47468443497",
+        "47599086011"
       ],
       "project": "Ingestion",
       "file": "Flow/ServiceForm.spec.ts",
       "title": "Service form functionality \u203a Superset \u203a Verify form selects are working properly",
-      "lastSeenSha": "602880642f9f02561052a7f7acb0dfa837678529",
-      "hardFailure": false
-    },
-    "Ingestion :: Pages/DataContracts.spec.ts :: Data Contracts \u203a Create Data Contract and validate for Table": {
-      "observations": [
-        "45743567989"
-      ],
-      "project": "Ingestion",
-      "file": "Pages/DataContracts.spec.ts",
-      "title": "Data Contracts \u203a Create Data Contract and validate for Table",
-      "lastSeenSha": "aedc7281342e5da694a79aad07164b77d2134f96",
-      "hardFailure": false
+      "lastSeenSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
+      "hardFailure": true
     },
     "IntakeForm :: Pages/IntakeForm.spec.ts :: IntakeForm \u2014 custom-property type regressions \u203a Data Product serializes each custom-property type for the create API": {
       "observations": [
@@ -187,26 +169,6 @@
       "lastSeenSha": "6e7dae71e08f6b0c8faea6e0e80caf84edf3d343",
       "hardFailure": false
     },
-    "Reindex :: Features/DataQuality/ProfilerSettingsAfterReindex.spec.ts :: Profiler settings survive a table reindex": {
-      "observations": [
-        "45743567989"
-      ],
-      "project": "Reindex",
-      "file": "Features/DataQuality/ProfilerSettingsAfterReindex.spec.ts",
-      "title": "Profiler settings survive a table reindex",
-      "lastSeenSha": "aedc7281342e5da694a79aad07164b77d2134f96",
-      "hardFailure": true
-    },
-    "Reindex :: Pages/SearchIndexApplication.spec.ts :: Search Index Application \u203a Search Index Application": {
-      "observations": [
-        "45743567989"
-      ],
-      "project": "Reindex",
-      "file": "Pages/SearchIndexApplication.spec.ts",
-      "title": "Search Index Application \u203a Search Index Application",
-      "lastSeenSha": "aedc7281342e5da694a79aad07164b77d2134f96",
-      "hardFailure": true
-    },
     "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved": {
       "observations": [
         "46563430920"
@@ -227,9 +189,18 @@
       "lastSeenSha": "49979d8177c705651b09b0b218db804f748ee110",
       "hardFailure": false
     },
+    "chromium :: Features/CuratedAssets.spec.ts :: Curated Assets Widget \u203a Multiple entity types with OR conditions": {
+      "observations": [
+        "47599086011"
+      ],
+      "project": "chromium",
+      "file": "Features/CuratedAssets.spec.ts",
+      "title": "Curated Assets Widget \u203a Multiple entity types with OR conditions",
+      "lastSeenSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
+      "hardFailure": false
+    },
     "chromium :: Flow/AlertSeveralSources.spec.ts :: Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches": {
       "observations": [
-        "45743567989",
         "45929335653"
       ],
       "project": "chromium",
@@ -341,11 +312,11 @@
     }
   },
   "stableIds": [
+    "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case",
     "Ingestion :: Flow/ServiceForm.spec.ts :: Service form functionality \u203a Superset \u203a Verify form selects are working properly",
-    "chromium :: Flow/AlertSeveralSources.spec.ts :: Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches",
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for apiEndpoint -> searchIndex"
   ],
   "hardFailureStableIds": [
-    "chromium :: Flow/AlertSeveralSources.spec.ts :: Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches"
+    "Ingestion :: Flow/ServiceForm.spec.ts :: Service form functionality \u203a Superset \u203a Verify form selects are working properly"
   ]
 }
