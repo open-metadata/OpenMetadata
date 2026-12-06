@@ -2,11 +2,12 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-13 (initial); v2 2026-12-02 (team subtree limit); v3 2026-12-07
-  (custom list and aggregate endpoints carry the scope, the services overview first)
+  (custom list and aggregate endpoints carry the scope, the services overview first; every service
+  type declared, downstream types declare their own rows)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `RowFilterDifferentialIT`, `ListRowPolicyConditionsIT`, `ListRowAuthorizationIT`,
   `RowFilterCompilerTest`, `SqlRowFilterRendererTest`, `ListFilterAccessScopeTest`,
-  `ListingConditionGuardTest`, `ListCountCacheTest`, `ServicesOverviewResourceIT`
+  `ListingConditionGuardTest`, `ListCountCacheTest`, `ServicesOverviewResourceIT`, `RowStoragesTest`
 - **Related:** `docs/plans/2026-11-09-list-access-scope-design.md`;
   supersedes ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read;
   ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads
@@ -26,11 +27,15 @@ conditional allow such as `ViewAll` with `isOwner()` answers 403 to the whole li
   `RowFilterCompiler` combines rules as `PolicyEvaluator.hasPermission` does. `authorize` stays the
   source of truth. The SQL selects exactly the rows it allows or, where it cannot, a superset of
   them.
-- `RowStorages` declares 26 types. For each, it names the table that stores the type and where its
-  owners, domains and reviewers come from: the row's own relationships, an inherited parent, or
-  none. For a type it does not declare, owner, domain and reviewer conditions become an `Approx`
+- `RowStorages` declares 31 types, every service type among them. For each, it names the table
+  that stores the type and where its owners, domains and reviewers come from: the row's own
+  relationships, an inherited parent, or none. For a type it does not declare, owner, domain and reviewer conditions become an `Approx`
   with a lower and an upper bound. So do tag conditions, the functions `ConditionTranslator` does
   not translate, and a team subtree larger than 2,000 teams or the Organization.
+- A type a downstream distribution adds, whose owners and domains are its own relationship rows,
+  is declared with `ListAccess.declareOwnRows` at startup, before it is listed. Its DAO reads its
+  table under its own name where it splices the condition. Only this own-rows shape can be
+  declared from outside; a type that inherits from a parent needs an entry in `RowStorages`.
 - An exact plan replaces the per-row check. The page fills to its limit, and `paging.total` counts
   only the rows the caller may read. An inexact plan renders the bound that selects a superset, and
   each row is checked after the query, with the refill budget and sealed cursors of the earlier

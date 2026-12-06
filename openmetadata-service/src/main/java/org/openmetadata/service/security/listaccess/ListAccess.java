@@ -26,6 +26,18 @@ public final class ListAccess {
     return RowStorages.coveredTypes();
   }
 
+  /**
+   * Declares a type a downstream distribution adds whose owners and domains are its own
+   * relationship rows, so listings of it filter those conditions in SQL. Call it at startup,
+   * before the type is listed (e.g. from its repository's constructor). The type's DAO must
+   * read its table under its own name where it splices the listing condition
+   * ({@code ListingConditionGuardTest}).
+   */
+  public static void declareOwnRows(String entityType) {
+    RowStorages.declareOwnValues(entityType);
+    PolicyPushdownCache.invalidateAll();
+  }
+
   public static CallerScope forCaller(
       SubjectContext subject, String listedType, List<MetadataOperation> operations) {
     CallerScope scope;

@@ -108,6 +108,15 @@ public class RowFilterDifferentialIT {
   private static final String DATA_CONSUMER_POLICY = "DataConsumerPolicy";
   private static final String DATA_CONSUMER_VIEW_RULE = "DataConsumerPolicy-EditRule";
 
+  /** Service types whose rows the fixture creates without a connection, with a service type. */
+  private static final Map<String, String> CONNECTIONLESS_SERVICES =
+      Map.of(
+          Entity.DRIVE_SERVICE, "GoogleDrive",
+          Entity.LLM_SERVICE, "OpenAI",
+          Entity.MCP_SERVICE, "Mcp",
+          Entity.METADATA_SERVICE, "Amundsen",
+          Entity.SECURITY_SERVICE, "Ranger");
+
   private static final Map<String, String> COLLECTIONS =
       Map.ofEntries(
           Map.entry(Entity.DATABASE_SERVICE, "/v1/services/databaseServices"),
@@ -118,6 +127,11 @@ public class RowFilterDifferentialIT {
           Map.entry(Entity.STORAGE_SERVICE, "/v1/services/storageServices"),
           Map.entry(Entity.SEARCH_SERVICE, "/v1/services/searchServices"),
           Map.entry(Entity.API_SERVICE, "/v1/services/apiServices"),
+          Map.entry(Entity.DRIVE_SERVICE, "/v1/services/driveServices"),
+          Map.entry(Entity.LLM_SERVICE, "/v1/services/llmServices"),
+          Map.entry(Entity.MCP_SERVICE, "/v1/services/mcpServices"),
+          Map.entry(Entity.METADATA_SERVICE, "/v1/services/metadataServices"),
+          Map.entry(Entity.SECURITY_SERVICE, "/v1/services/securityServices"),
           Map.entry(Entity.GLOSSARY, "/v1/glossaries"),
           Map.entry(Entity.CLASSIFICATION, "/v1/classifications"),
           Map.entry(Entity.DATABASE, "/v1/databases"),
@@ -791,6 +805,20 @@ public class RowFilterDifferentialIT {
               "/v1/services/apiServices");
       children(API_ENDPOINT, children(API_COLLECTION, apiServices));
       collectionOfALeaver(apiServices.get(0));
+      CONNECTIONLESS_SERVICES.forEach(
+          (type, serviceType) ->
+              services(type, k -> connectionless(type, serviceType, k), COLLECTIONS.get(type)));
+    }
+
+    /** A service of a type whose create request needs no connection, named for its row. */
+    private Created connectionless(String type, String serviceType, int k) {
+      ObjectNode body =
+          MAPPER
+              .createObjectNode()
+              .put("name", ns.prefix(type + "_" + k + "_" + suffix))
+              .put("serviceType", serviceType);
+      Row row = root(type, COLLECTIONS.get(type), body);
+      return new Created(row.id(), row.fqn(), row.name());
     }
 
     private void users() {

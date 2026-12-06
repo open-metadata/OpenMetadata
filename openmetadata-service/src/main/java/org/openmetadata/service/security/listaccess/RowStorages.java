@@ -4,6 +4,7 @@ import static java.util.Map.entry;
 
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityDAO;
@@ -39,7 +40,7 @@ final class RowStorages {
   private static final Declared OWN_VALUES = new Declared(OWN, OWN);
   private static final Declared UNDECLARED = new Declared(new NotCovered(), new NotCovered());
 
-  private static final Map<String, Declared> DECLARED =
+  private static final Map<String, Declared> BUILT_IN =
       Map.ofEntries(
           entry(Entity.DATABASE_SERVICE, OWN_VALUES),
           entry(Entity.DASHBOARD_SERVICE, OWN_VALUES),
@@ -49,6 +50,11 @@ final class RowStorages {
           entry(Entity.STORAGE_SERVICE, OWN_VALUES),
           entry(Entity.SEARCH_SERVICE, OWN_VALUES),
           entry(Entity.API_SERVICE, OWN_VALUES),
+          entry(Entity.DRIVE_SERVICE, OWN_VALUES),
+          entry(Entity.LLM_SERVICE, OWN_VALUES),
+          entry(Entity.MCP_SERVICE, OWN_VALUES),
+          entry(Entity.METADATA_SERVICE, OWN_VALUES),
+          entry(Entity.SECURITY_SERVICE, OWN_VALUES),
           entry(Entity.GLOSSARY, OWN_VALUES),
           entry(Entity.CLASSIFICATION, OWN_VALUES),
           entry(Entity.DATABASE, domainsFrom(Entity.DATABASE_SERVICE, 1)),
@@ -67,6 +73,20 @@ final class RowStorages {
           entry(Entity.API_ENDPOINT, bothFrom(Entity.API_COLLECTION, 2)),
           entry(Entity.USER, new Declared(new SelfRow(), new NotCovered())),
           entry(Entity.DOMAIN, new Declared(new NotCovered(), new SelfRow())));
+
+  private static final Map<String, Declared> DECLARED = new ConcurrentHashMap<>(BUILT_IN);
+
+  /**
+   * Declares a type whose owners and domains are its own relationship rows, as a service's are,
+   * so its owner and domain conditions compile exactly. Declaring a type already declared with a
+   * different storage is refused.
+   */
+  static void declareOwnValues(String entityType) {
+    Declared previous = DECLARED.putIfAbsent(entityType, OWN_VALUES);
+    if (previous != null && previous != OWN_VALUES) {
+      throw new IllegalStateException(entityType + " is already declared with another storage");
+    }
+  }
 
   private static Declared domainsFrom(String parentType, int parentSegments) {
     return new Declared(OWN, new Parent(parentType, parentSegments));
@@ -93,7 +113,7 @@ final class RowStorages {
 
   /** The types whose owners and domains SQL computes. */
   static Set<String> coveredTypes() {
-    return DECLARED.keySet();
+    return Set.copyOf(DECLARED.keySet());
   }
 
   /** Whether SQL computes the owners and domains of {@code entityType}, naming its table. */
