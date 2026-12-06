@@ -14,6 +14,13 @@
       "effect": "allow"
     },
     {
+      "name": "DataStewardPolicy-EditPropertyValuesRule",
+      "description": "Allow stewards to set the values of properties a glossary term already has. Defining properties stays with CreateProperty, EditProperty and DeleteProperty.",
+      "resources": ["glossaryTerm"],
+      "operations": ["EditPropertyValues"],
+      "effect": "allow"
+    },
+    {
       "name": "DataStewardPolicy-TriggerRule",
       "resources": ["all"],
       "operations": ["Trigger"],

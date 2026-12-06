@@ -47,6 +47,14 @@ public final class CustomPropertyReferences {
   public static final String ENTITY_REFERENCE_LIST = "entityReferenceList";
   public static final Set<String> REFERENCE_TYPES = Set.of(ENTITY_REFERENCE, ENTITY_REFERENCE_LIST);
   public static final String ENTITY_LEVEL = "";
+
+  /**
+   * The column key of glossary term property references. A custom property of a glossary term
+   * keeps {@link #ENTITY_LEVEL}, and a column key that is a hash never starts with '#', so the
+   * two kinds of row never meet.
+   */
+  public static final String GLOSSARY_TERM_PROPERTY_KEY = "#glossaryTermProperty";
+
   private static final String FIELD_ID = "id";
   private static final String FIELD_TYPE = "type";
 
@@ -129,6 +137,22 @@ public final class CustomPropertyReferences {
         .forEach(
             (scope, scopeRows) ->
                 byHolder.put(UUID.fromString(scope.id()), assemble(typeName, scopeRows)));
+    return byHolder;
+  }
+
+  /** One stored reference of a holder: the property it belongs to and the entity it names. */
+  public record HeldReference(String propertyName, String targetId, String targetType) {}
+
+  /** The references of each holder stored under one column key, in list order. */
+  public Map<UUID, List<HeldReference>> readByColumnKey(List<UUID> holderIds, String columnKey) {
+    Map<UUID, List<HeldReference>> byHolder = new HashMap<>();
+    dao()
+        .findByColumnKey(toStrings(holderIds), columnKey)
+        .forEach(
+            row ->
+                byHolder
+                    .computeIfAbsent(UUID.fromString(row.id()), ignored -> new ArrayList<>())
+                    .add(new HeldReference(row.propertyName(), row.targetId(), row.targetType())));
     return byHolder;
   }
 
@@ -448,6 +472,11 @@ public final class CustomPropertyReferences {
 
   private static String dropKey(String type, String id) {
     return type + '\u0000' + id;
+  }
+
+  /** The key {@link #write} reports for a reference it dropped. */
+  public static String droppedKey(String type, String id) {
+    return dropKey(type, id);
   }
 
   /**

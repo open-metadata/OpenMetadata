@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { findByText, queryByText, render } from '@testing-library/react';
+import { act, findByText, queryByText, render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import {
   mockedGlossaries,
@@ -109,11 +109,29 @@ jest.mock('../ActivityFeed/FeedEditor/FeedEditor', () => {
 jest.mock('../../components/AppRouter/withActivityFeed', () => ({
   withActivityFeed: jest.fn().mockImplementation((component) => component),
 }));
+const mockSetGlossaryFunctionRef = jest.fn();
+const mockUseEntityPermissions = jest
+  .fn()
+  .mockReturnValue({ canCreateProperty: false });
+
+jest.mock('../../hooks/useEntityPermissions/useEntityPermissions', () => ({
+  useEntityPermissions: (...args: unknown[]) =>
+    mockUseEntityPermissions(...args),
+}));
+
+jest.mock('./GlossaryTermDrawer/GlossaryTermDrawer', () =>
+  jest
+    .fn()
+    .mockImplementation(({ canCreateProperty }) => (
+      <div data-testid="term-drawer">{`canCreateProperty:${canCreateProperty}`}</div>
+    ))
+);
+
 jest.mock('./useGlossary.store', () => ({
   useGlossaryStore: jest.fn().mockImplementation(() => ({
     activeGlossary: mockedGlossaryTerms[0],
     updateActiveGlossary: jest.fn(),
-    setGlossaryFunctionRef: jest.fn(),
+    setGlossaryFunctionRef: mockSetGlossaryFunctionRef,
     termsLoading: false,
     setTermsLoading: jest.fn(),
     glossaryChildTerms: [],
@@ -196,5 +214,69 @@ describe('Test Glossary component', () => {
 
     expect(glossaryTerm).toBeInTheDocument();
     expect(glossaryDetails).not.toBeInTheDocument();
+  });
+
+  describe('add child term drawer', () => {
+    const rowTerm = {
+      ...mockedGlossaryTerms[0],
+      fullyQualifiedName: 'Glossary.RowTerm',
+    };
+
+    const openDrawerFor = async (term?: typeof rowTerm) => {
+      const { container } = render(<GlossaryV1 {...mockProps} />, {
+        wrapper: MemoryRouter,
+      });
+      await findByText(container, /Glossary-Details component/i);
+      const { onAddGlossaryTerm } = mockSetGlossaryFunctionRef.mock.calls.at(
+        -1
+      )?.[0] as { onAddGlossaryTerm: (term?: typeof rowTerm) => void };
+      act(() => onAddGlossaryTerm(term));
+
+      return container;
+    };
+
+    beforeEach(() => {
+      mockSetGlossaryFunctionRef.mockClear();
+      mockUseEntityPermissions.mockReset();
+      mockUseEntityPermissions.mockReturnValue({ canCreateProperty: false });
+    });
+
+    it('uses the permission of the row term the child is added under', async () => {
+      mockUseEntityPermissions.mockReturnValue({ canCreateProperty: false });
+
+      const container = await openDrawerFor(rowTerm);
+
+      expect(
+        await findByText(container, 'canCreateProperty:false')
+      ).toBeInTheDocument();
+      expect(mockUseEntityPermissions).toHaveBeenCalledWith(
+        'glossaryTerm',
+        'Glossary.RowTerm',
+        expect.objectContaining({ enabled: true })
+      );
+    });
+
+    it('grants property creation when the row term allows it even if the open glossary does not', async () => {
+      mockUseEntityPermissions.mockReturnValue({ canCreateProperty: true });
+
+      const container = await openDrawerFor(rowTerm);
+
+      expect(
+        await findByText(container, 'canCreateProperty:true')
+      ).toBeInTheDocument();
+    });
+
+    it('uses the open glossary permission when the child is added from the header', async () => {
+      mockUseEntityPermissions.mockReturnValue({ canCreateProperty: false });
+
+      const container = await openDrawerFor(undefined);
+
+      expect(
+        await findByText(container, /canCreateProperty:/)
+      ).toBeInTheDocument();
+      expect(
+        queryByText(container, 'canCreateProperty:false')
+      ).not.toBeInTheDocument();
+    });
   });
 });

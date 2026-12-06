@@ -72,7 +72,8 @@ public class PatchEntityTool implements McpTool {
   //   team                 authorizeAdmin on defaultPersona
   //   user                 isAdmin / isBot / roles / teams authorization
   //   workflow             connection-secret decryptOrNullify
-  // metric and metricGroup are not listed: their extra checks run in the repository write.
+  // metric, metricGroup, glossary and glossaryTerm are not listed: their extra checks run in the
+  // repository write.
   private static final Set<String> DEDICATED_PATCH_LIFECYCLES =
       Set.of(
           Entity.ANNOUNCEMENT,

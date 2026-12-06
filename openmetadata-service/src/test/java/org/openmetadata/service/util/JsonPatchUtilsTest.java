@@ -2,6 +2,7 @@ package org.openmetadata.service.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOf;
 
@@ -10,6 +11,7 @@ import jakarta.json.JsonArray;
 import jakarta.json.JsonPatch;
 import jakarta.json.JsonReader;
 import java.io.StringReader;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,21 +20,29 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.GlossaryTermProperty;
+import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.ResourceRegistry;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 
 @ExtendWith(MockitoExtension.class)
@@ -605,6 +615,228 @@ class JsonPatchUtilsTest {
         JsonPatchUtils.getMetadataOperations(resourceContextMock, jsonPatch(patch));
 
     assertFalse(operations.contains(MetadataOperation.VIEW_CUSTOM_FIELDS));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        """
+        [{"op": "add", "path": "/propertyValues/tier", "value": ["Silver"]}]
+        """,
+        """
+        [{"op": "add", "path": "/propertyValues/tier/-", "value": "Silver"}]
+        """,
+        """
+        [{"op": "test", "path": "/propertyValues/tier/0", "value": "Gold"}]
+        """,
+        """
+        [{"op": "remove", "path": "/propertyDefinitions/0"}]
+        """,
+        """
+        [{"op": "add", "path": "/propertyDefinitions/-",
+          "value": {"name": "region", "datatype": "string"}}]
+        """,
+        """
+        [{"op": "replace", "path": "/propertyDefinitions/0/description", "value": "x"}]
+        """
+      })
+  void aLocationOfAFieldAuthorizedByChangeNeedsNoOperationOfItsOwn(String patch) {
+    termAuthorizedByChange();
+
+    assertEquals(Set.of(MetadataOperation.VIEW_BASIC), operations(patch));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"copy", "move"})
+  void aCopyOrMoveOutOfAFieldAuthorizedByChangeNeedsTheOperationOfItsTarget(String op) {
+    termAuthorizedByChange();
+
+    assertEquals(
+        Set.of(MetadataOperation.EDIT_DESCRIPTION),
+        operations(
+            """
+            [{"op": "%s", "from": "/propertyValues/tier/0", "path": "/description"}]
+            """
+                .formatted(op)));
+    assertEquals(
+        Set.of(MetadataOperation.EDIT_ALL),
+        operations(
+            """
+            [{"op": "%s", "from": "/propertyDefinitions/0/name", "path": "/name"}]
+            """
+                .formatted(op)));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"copy", "move"})
+  void aCopyOrMoveIntoAFieldAuthorizedByChangeNeedsTheOperationOfItsSource(String op) {
+    termAuthorizedByChange();
+
+    assertEquals(
+        Set.of(MetadataOperation.EDIT_DESCRIPTION),
+        operations(
+            """
+            [{"op": "%s", "from": "/description", "path": "/propertyValues/tier/0"}]
+            """
+                .formatted(op)));
+  }
+
+  /**
+   * A location missing, not a string, or at the root writes the whole document, custom property
+   * values included (ADR:2026-12-03-custom-property-values-need-view-custom-fields).
+   */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        """
+        [{"op": "add", "path": "", "value": {}}]
+        """,
+        """
+        [{"op": "add", "path": "/", "value": "x"}]
+        """,
+        """
+        [{"op": "add", "value": "x"}]
+        """,
+        """
+        [{"op": "add", "path": 7, "value": "x"}]
+        """
+      })
+  void aLocationOfTheWholeDocumentNeedsEditAllAndViewCustomFields(String patch) {
+    termAuthorizedByChange();
+
+    assertEquals(
+        Set.of(MetadataOperation.EDIT_ALL, MetadataOperation.VIEW_CUSTOM_FIELDS),
+        operations(patch));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        """
+        [{"op": "add", "path": "/propertyValues~1tier", "value": ["x"]}]
+        """,
+        """
+        [{"op": "add", "path": "/propertyValuesAndMore", "value": ["x"]}]
+        """,
+        """
+        [{"op": "add", "path": "propertyDefinitions/0", "value": {}}]
+        """
+      })
+  void aLocationThatOnlyResemblesAFieldAuthorizedByChangeNeedsEditAll(String patch) {
+    termAuthorizedByChange();
+
+    assertEquals(Set.of(MetadataOperation.EDIT_ALL), operations(patch));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        """
+        {"op": "test", "path": "/propertyValues/tier/0", "value": "Silver"}
+        """,
+        """
+        {"op": "remove", "path": "/propertyValues/missing"}
+        """,
+        """
+        {"op": "add", "path": "/propertyValues/tier", "value": {"not": "a list"}}
+        """
+      })
+  void aLabelEditIsDecidedWithoutApplyingAnEditOfAFieldAuthorizedByChange(String propertyEdit) {
+    termAuthorizedByChange();
+
+    assertEquals(
+        Set.of(MetadataOperation.EDIT_TAGS),
+        operations(
+            """
+            [{"op": "add", "path": "/tags/-", "value": {"tagFQN": "PII.None",
+              "source": "Classification", "labelType": "Manual", "state": "Confirmed"}},
+             %s]
+            """
+                .formatted(propertyEdit)));
+  }
+
+  @Test
+  void movingALabelIntoAFieldAuthorizedByChangeNeedsTheOperationOfTheLabelItRemoves() {
+    termAuthorizedByChange();
+
+    assertEquals(
+        Set.of(MetadataOperation.EDIT_TAGS),
+        operations(
+            """
+            [{"op": "move", "from": "/tags/0", "path": "/propertyValues/tier/0"}]
+            """));
+  }
+
+  @Test
+  void aLabelReadOutOfAFieldAuthorizedByChangeNeedsEveryLabelOperation() {
+    termAuthorizedByChange();
+
+    assertEquals(
+        Set.of(
+            MetadataOperation.EDIT_ALL,
+            MetadataOperation.EDIT_TAGS,
+            MetadataOperation.EDIT_TIER,
+            MetadataOperation.EDIT_CERTIFICATION,
+            MetadataOperation.EDIT_GLOSSARY_TERMS),
+        operations(
+            """
+            [{"op": "copy", "from": "/propertyValues/tier/0", "path": "/tags/0/tagFQN"}]
+            """));
+  }
+
+  @Test
+  void aLabelEditThatCannotBeAppliedDoesNotQuoteAFieldAuthorizedByChange() {
+    termAuthorizedByChange();
+    JsonPatch patch =
+        jsonPatch(
+            """
+            [{"op": "remove", "path": "/tags/0"}, {"op": "remove", "path": "/missing/child"}]
+            """);
+
+    RuntimeException failure =
+        assertThrows(
+            RuntimeException.class,
+            () -> JsonPatchUtils.getMetadataOperations(resourceContextMock, patch));
+
+    assertFalse(failure.getMessage().contains("Gold"), failure.getMessage());
+    assertFalse(failure.getMessage().contains("Bronze"), failure.getMessage());
+  }
+
+  private Set<MetadataOperation> operations(String patch) {
+    return JsonPatchUtils.getMetadataOperations(resourceContextMock, jsonPatch(patch));
+  }
+
+  /** A term whose property fields are registered as its repository registers them. */
+  private void termAuthorizedByChange() {
+    ResourceRegistry.authorizeFieldByChange(Entity.GLOSSARY_TERM, "propertyDefinitions");
+    ResourceRegistry.authorizeFieldByChange(Entity.GLOSSARY_TERM, "propertyValues");
+    TagLabel label = new TagLabel();
+    label.setTagFQN("PII.Sensitive");
+    label.setSource(TagLabel.TagSource.CLASSIFICATION);
+    label.setLabelType(TagLabel.LabelType.MANUAL);
+    label.setState(TagLabel.State.CONFIRMED);
+    GlossaryTerm term =
+        new GlossaryTerm()
+            .withName("term")
+            .withDescription("A term")
+            .withTags(listOf(label))
+            .withPropertyDefinitions(
+                listOf(
+                    new GlossaryTermProperty()
+                        .withName("tier")
+                        .withDatatype(GlossaryTermPropertyDatatype.STRING)
+                        .withDescription("The tier")))
+            .withPropertyValues(new LinkedHashMap<>(Map.of("tier", List.of("Gold"))))
+            .withChangeDescription(
+                new ChangeDescription()
+                    .withFieldsUpdated(
+                        listOf(
+                            new FieldChange()
+                                .withName("propertyValues.tier")
+                                .withOldValue("[\"Bronze\"]")
+                                .withNewValue("[\"Gold\"]"))));
+    Mockito.<EntityInterface<?>>when(resourceContextMock.getEntity()).thenReturn(term);
+    Mockito.when(resourceContextMock.getResource()).thenReturn(Entity.GLOSSARY_TERM);
   }
 
   private static JsonPatch jsonPatch(String patch) {

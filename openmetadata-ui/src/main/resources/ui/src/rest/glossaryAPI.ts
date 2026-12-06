@@ -20,6 +20,7 @@ import { SearchIndex } from '../enums/search.enum';
 import { AddGlossaryToAssetsRequest } from '../generated/api/addGlossaryToAssetsRequest';
 import { CreateGlossary } from '../generated/api/data/createGlossary';
 import { CreateGlossaryTerm } from '../generated/api/data/createGlossaryTerm';
+import { GlossaryTermPropertyImpact } from '../generated/api/data/glossaryTermPropertyImpact';
 import { GlossaryTermRelationGraph } from '../generated/api/data/glossaryTermRelationGraph';
 import { OntologyDataGraph } from '../generated/api/data/ontologyDataGraph';
 import { OntologySummary } from '../generated/api/data/ontologySummary';
@@ -37,8 +38,11 @@ import { ListParams, ListParamsWithOffset } from '../interface/API.interface';
 import { CSVExportResponse } from '../interface/entity/csv.interface';
 import { VotingDataProps } from '../interface/entity/vote.interface';
 import { MoveGlossaryTermResponse } from '../interface/governance/glossary.interface';
+import { getEntityName } from '../utils/EntityNameUtils';
+import type { GlossaryPropertyOwnerType } from '../utils/governance/glossary/GlossaryTermProperties.types';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
+import { searchQuery } from './searchAPI';
 
 export type ListGlossaryTermsParams = ListParams & {
   glossary?: string;
@@ -60,6 +64,7 @@ export type SearchGlossaryTermsParams = ListParamsWithOffset & {
 };
 
 const BASE_URL = '/glossaries';
+const TERMS_BASE_URL = '/glossaryTerms';
 
 export const getGlossariesList = async (
   params?: ListParams,
@@ -114,7 +119,7 @@ export const getGlossariesById = async (id: string, params?: ListParams) => {
 
 export const getGlossaryTerms = async (params: ListGlossaryTermsParams) => {
   const response = await APIClient.get<PagingResponse<GlossaryTerm[]>>(
-    '/glossaryTerms',
+    TERMS_BASE_URL,
     {
       params,
     }
@@ -187,6 +192,26 @@ export const patchGlossaryTerm = async (id: string, patch: Operation[]) => {
     Operation[],
     AxiosResponse<GlossaryTerm>
   >(`/glossaryTerms/${id}`, patch);
+
+  return response.data;
+};
+
+const PROPERTY_OWNER_PATHS: Record<GlossaryPropertyOwnerType, string> = {
+  glossary: BASE_URL,
+  glossaryTerm: TERMS_BASE_URL,
+};
+
+/** Previews a change to a glossary's or term's property; a name not declared yet is previewed too. */
+export const getGlossaryPropertyImpact = async (
+  ownerType: GlossaryPropertyOwnerType,
+  ownerId: string,
+  propertyName: string
+) => {
+  const response = await APIClient.get<GlossaryTermPropertyImpact>(
+    `${
+      PROPERTY_OWNER_PATHS[ownerType]
+    }/${ownerId}/propertyDefinitions/${encodeURIComponent(propertyName)}/impact`
+  );
 
   return response.data;
 };
@@ -442,6 +467,7 @@ export const getFirstLevelGlossaryTermsPaginated = async (
         TabSpecificField.CHILDREN_COUNT,
         TabSpecificField.OWNERS,
         TabSpecificField.REVIEWERS,
+        TabSpecificField.EFFECTIVE_PROPERTIES,
       ],
       limit: pageSize,
       after: after,
@@ -471,6 +497,7 @@ export const getGlossaryTermChildrenLazy = async (
         TabSpecificField.CHILDREN_COUNT,
         TabSpecificField.OWNERS,
         TabSpecificField.REVIEWERS,
+        TabSpecificField.EFFECTIVE_PROPERTIES,
       ],
       limit,
       after,
@@ -645,4 +672,36 @@ export const getRelationTypeUsageCounts = async (): Promise<
     },
     {}
   );
+};
+
+export interface GlossaryPropertyReferenceOption {
+  id: string;
+  label: string;
+  supportingText?: string;
+}
+
+/** Searches the entities an `entityReference` property may name, bots excluded. */
+export const searchGlossaryPropertyReferences = async (
+  entityTypes: string[],
+  searchText = ''
+): Promise<GlossaryPropertyReferenceOption[]> => {
+  const response = await searchQuery({
+    pageNumber: 1,
+    pageSize: PAGE_SIZE_MEDIUM,
+    query: searchText ? `*${searchText}*` : '*',
+    queryFilter: {
+      query: { bool: { must_not: [{ match: { isBot: true } }] } },
+    },
+    searchIndex: (entityTypes.join(',') || SearchIndex.ALL) as SearchIndex,
+  });
+
+  return response.hits.hits.map(({ _source }) => {
+    const source = _source as unknown as EntityReference;
+
+    return {
+      id: source.id,
+      label: getEntityName(source),
+      supportingText: source.fullyQualifiedName,
+    };
+  });
 };

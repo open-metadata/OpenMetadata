@@ -89,6 +89,12 @@ export const DATA_STEWARD_RULES: PolicyRulesType[] = [
     ],
     effect: 'allow',
   },
+  {
+    name: 'DataStewardPolicy-EditPropertyValuesRule',
+    resources: ['glossaryTerm'],
+    operations: ['EditPropertyValues'],
+    effect: 'allow',
+  },
 ];
 
 export const DATA_CONSUMER_RULES: PolicyRulesType[] = [

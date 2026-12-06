@@ -45,7 +45,20 @@ const GlossaryTermTab = withSuspenseFallback(
   )
 );
 
+const GlossaryProperties = withSuspenseFallback(
+  lazy(
+    () =>
+      import(
+        '../components/governance/glossary/GlossaryTermProperties/GlossaryTermProperties'
+      )
+  )
+);
+
 export const getGlossaryWidgetFromKey = (widget: WidgetConfig) => {
+  if (widget.i.startsWith(GlossaryTermDetailPageWidgetKeys.PROPERTIES)) {
+    return <GlossaryProperties ownerType="glossary" />;
+  }
+
   if (widget.i.startsWith(GlossaryTermDetailPageWidgetKeys.TERMS_TABLE)) {
     return <GlossaryTermTab isGlossary />;
   }

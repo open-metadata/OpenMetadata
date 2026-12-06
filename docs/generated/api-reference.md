@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2014 endpoints** across 75 resource packages · 2004 carry a summary.
+**2019 endpoints** across 75 resource packages · 2009 carry a summary.
 
 ## (root)
 
@@ -1080,6 +1080,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/glossaries/{id}` | Get a glossary by Id |
 | `PATCH` | `/v1/glossaries/{id}` | Update a glossary |
 | `GET` | `/v1/glossaries/{id}/exportOntology` | Export a glossary as an ontology |
+| `GET` | `/v1/glossaries/{id}/propertyDefinitions/{name}/impact` | Preview the effect of changing a glossary property |
 | `POST` | `/v1/glossaries/{id}/sparql` | Query one glossary ontology |
 | `GET` | `/v1/glossaries/{id}/versions` | List glossary versions |
 | `GET` | `/v1/glossaries/{id}/versions/{version}` | Get a version of the glossaries |
@@ -1112,6 +1113,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/glossaryTerms/{id}/assets/remove` | Bulk Remove Glossary Term from Assets |
 | `PUT` | `/v1/glossaryTerms/{id}/moveAsync` | Move a glossary term to a new parent or glossary |
 | `GET` | `/v1/glossaryTerms/{id}/pendingAssets` | List assets this glossary term is pending on |
+| `GET` | `/v1/glossaryTerms/{id}/propertyDefinitions/{name}/impact` | Preview the effect of changing a term property |
 | `POST` | `/v1/glossaryTerms/{id}/relations` | Add a typed relation to another glossary term |
 | `DELETE` | `/v1/glossaryTerms/{id}/relations/id/{relationshipId}` | Remove one glossary-term relationship by its stable ID |
 | `PUT` | `/v1/glossaryTerms/{id}/relations/id/{relationshipId}` | Update one glossary-term relationship by its stable ID |
@@ -2306,6 +2308,9 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/users/resendRegistrationToken` | Resend Registration Token |
 | `PUT` | `/v1/users/restore` | Restore a soft deleted User. |
 | `PUT` | `/v1/users/revokeToken` | Revoke JWT Token for a Bot User |
+| `DELETE` | `/v1/users/security/sessions` | Sign out the current user's other sessions |
+| `GET` | `/v1/users/security/sessions` | List the current user's active sessions |
+| `DELETE` | `/v1/users/security/sessions/{handle}` | Revoke one of the current user's sessions |
 | `GET` | `/v1/users/security/token` | Get personal access token to User |
 | `PUT` | `/v1/users/security/token` | Provide access token to User |
 | `PUT` | `/v1/users/security/token/revoke` | Revoke personal access token to User |

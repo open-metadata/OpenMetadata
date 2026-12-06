@@ -28,6 +28,7 @@ import { GlossaryTerm } from '../../generated/entity/data/glossaryTerm';
 import { PageType } from '../../generated/system/ui/page';
 import { refreshGlossaryProposals } from '../../hooks/governance/glossary/useGlossaryProposals';
 import { useCustomPages } from '../../hooks/useCustomPages';
+import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
 import { VERSION_VIEW_GLOSSARY_PERMISSION } from '../../mocks/Glossary.mock';
 import {
   addGlossaryTerm,
@@ -75,6 +76,22 @@ const getActiveGlossaryPermission = (
 
 const getActiveGlossaryEntityType = (isGlossaryActive: boolean) =>
   isGlossaryActive ? EntityType.GLOSSARY : EntityType.GLOSSARY_TERM;
+
+// A child added from a table row is created under that row's term, so its permission counts,
+// not the permission of the glossary or term the page shows.
+const useCanCreatePropertyUnder = (
+  drawerTermFqn: string | undefined,
+  isDrawerOpen: boolean,
+  canCreateUnderOpenEntity: boolean
+) => {
+  const { canCreateProperty } = useEntityPermissions(
+    ResourceEntity.GLOSSARY_TERM,
+    drawerTermFqn ?? '',
+    { enabled: isDrawerOpen && Boolean(drawerTermFqn) }
+  );
+
+  return drawerTermFqn ? canCreateProperty : canCreateUnderOpenEntity;
+};
 
 const GlossaryV1 = ({
   isGlossaryActive,
@@ -469,6 +486,19 @@ const GlossaryV1 = ({
     [glossaryPermission]
   );
 
+  const canCreateProperty = useCanCreatePropertyUnder(
+    activeGlossaryTerm?.fullyQualifiedName,
+    isEditModalOpen,
+    getDerivedPermissionFlags(
+      getActiveGlossaryPermission(
+        isGlossaryActive,
+        glossaryPermission,
+        glossaryTermPermission
+      ),
+      selectedData?.deleted
+    ).canCreateProperty
+  );
+
   const glossaryContent = useMemo(() => {
     if (!glossaryFlags.hasViewAccess) {
       return (
@@ -561,7 +591,12 @@ const GlossaryV1 = ({
 
       {isEditModalOpen && (
         <GlossaryTermDrawer
+          canCreateProperty={canCreateProperty}
           editMode={editMode}
+          glossaryFQN={
+            activeGlossaryTerm?.glossary?.fullyQualifiedName ??
+            (isGlossaryActive ? selectedData.fullyQualifiedName : undefined)
+          }
           glossaryTermFQN={activeGlossaryTerm?.fullyQualifiedName}
           onCancel={handleGlossaryTermDrawerClose}
           onSave={handleGlossaryTermSave}
