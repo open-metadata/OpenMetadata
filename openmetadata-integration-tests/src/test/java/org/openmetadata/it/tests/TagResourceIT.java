@@ -688,12 +688,15 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     patchEntity(tag.getId().toString(), tag);
 
     // testUser1 is shared and owns many assets; narrow to this tag so paging cannot hide it.
+    // `owners` is a nested field, so the owner term only matches inside a nested query, as the
+    // UI's getTermQuery sends it for the owner's My Data tab.
     String ownedBy =
-        "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"owners.id\":\""
+        "{\"query\":{\"bool\":{\"must\":[{\"nested\":{\"path\":\"owners\",\"query\":{\"term\":"
+            + "{\"owners.id\":\""
             + ownerId
-            + "\"}},{\"term\":{\"id\":\""
+            + "\"}}}},{\"ids\":{\"values\":[\""
             + tag.getId()
-            + "\"}}]}}}";
+            + "\"]}}]}}}";
     ObjectMapper mapper = new ObjectMapper();
     Awaitility.await("The owner's assets should include the tag")
         .atMost(Duration.ofSeconds(30))
