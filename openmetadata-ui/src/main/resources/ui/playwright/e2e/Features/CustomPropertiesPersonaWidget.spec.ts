@@ -12,6 +12,7 @@
  */
 import { expect, Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
 import { PersonaClass } from '../../support/persona/PersonaClass';
 import { performAdminLogin } from '../../utils/admin';
@@ -114,7 +115,7 @@ test.describe(
         CustomPropertyTypeByName.INTEGER,
       ]);
 
-      test('adds a full-width widget and arranges its cards in place', async ({
+      test('adds a full-width widget and arranges its cards in place', migratedTo.browser('src/test/browser/customize-page/CustomPropertiesPersonaWidget.browser.test.tsx'), async ({
         page,
       }) => {
         test.slow();
@@ -317,7 +318,7 @@ test.describe(
     test.describe('Custom Properties tab', () => {
       const fixture = setupPersonaFixture([CustomPropertyTypeByName.INTEGER]);
 
-      test('resizes cards of the Custom Properties tab', async ({ page }) => {
+      test('resizes cards of the Custom Properties tab', migratedTo.browser('src/test/browser/customize-page/CustomPropertiesPersonaWidget.browser.test.tsx'), async ({ page }) => {
         test.slow();
 
         const [property] = fixture.propertyNames;
