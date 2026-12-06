@@ -36,6 +36,8 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
+import org.openmetadata.schema.type.OntologyBindingChange;
 import org.openmetadata.schema.type.OntologyChangeOperation;
 import org.openmetadata.schema.type.OntologyChangeOperationType;
 import org.openmetadata.schema.type.OntologyDeclinedDefinition;
@@ -71,11 +73,41 @@ public final class OntologyDeclinedDefinitions {
 
   /** The key of the definition the operation carries, or null when it carries none. */
   static Key keyOf(final OntologyChangeOperation operation) {
+    return switch (operation.getOperationType()) {
+      case UPSERT_BINDING -> bindingKey(operation);
+      case UPSERT_SHAPE -> shapeKey(operation);
+      default -> definitionKey(operation);
+    };
+  }
+
+  private static Key definitionKey(final OntologyChangeOperation operation) {
     final OntologyDefinition definition = NativeOntologyChanges.definition(operation);
     final URI iri = iriOf(definition);
     return iri == null
         ? null
         : new Key(operation.getOperationType(), iri, OntologyDefinitionDigest.of(definition));
+  }
+
+  /** A binding stands under its class, and its digest covers the table, role, keys and columns. */
+  private static Key bindingKey(final OntologyChangeOperation operation) {
+    final OntologyBindingChange binding = operation.getBinding();
+    return binding == null || binding.getClassIri() == null
+        ? null
+        : new Key(
+            operation.getOperationType(),
+            binding.getClassIri(),
+            OntologyDefinitionDigest.ofBinding(binding));
+  }
+
+  /** A shape stands under its target class, and its digest covers its constraints. */
+  private static Key shapeKey(final OntologyChangeOperation operation) {
+    final OntologyShape shape = operation.getShape();
+    return shape == null || shape.getTargetConcept() == null
+        ? null
+        : new Key(
+            operation.getOperationType(),
+            shape.getTargetConcept(),
+            OntologyDefinitionDigest.ofShapeConstraints(shape));
   }
 
   /**

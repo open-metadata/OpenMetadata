@@ -32,6 +32,8 @@ import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
+import org.openmetadata.schema.type.OntologyBindingChange;
 import org.openmetadata.schema.utils.JsonUtils;
 
 /**
@@ -75,6 +77,8 @@ public final class OntologyDefinitionDigest {
           "superClasses",
           "subClasses");
 
+  private static final List<String> BINDING_KEY_FIELDS =
+      List.of("tableId", "role", "subjectKey", "rowFilter");
   private static final String SCHEMA_FOLDER = "/json/schema/entity/data/";
   private static final Map<Class<?>, String> SCHEMAS =
       Map.of(
@@ -87,6 +91,34 @@ public final class OntologyDefinitionDigest {
 
   public static String of(final OntologyDefinition definition) {
     return DigestUtils.sha256Hex(canonicalJson(definition));
+  }
+
+  /**
+   * The digest of a table binding, which a record keys by what a reviewer rejects: the table, the
+   * role, the subject key and the row filter. The class stays out, because a record keeps it as its
+   * IRI, and so do the columns and their joins, so a binding that maps fewer columns is the same
+   * declined binding. The subject key keeps its order, because a contributing table pairs its key
+   * with the identity table's by position.
+   */
+  public static String ofBinding(final OntologyBindingChange binding) {
+    final JsonNode tree =
+        JsonUtils.valueToTree(
+            JsonUtils.readValue(JsonUtils.pojoToJson(binding), OntologyBindingChange.class));
+    final ObjectNode content = JsonUtils.getObjectNode();
+    BINDING_KEY_FIELDS.stream()
+        .filter(tree::has)
+        .forEach(field -> content.set(field, tree.get(field).deepCopy()));
+    return DigestUtils.sha256Hex(OntologyJson.canonical(withoutEmpty(content)).toString());
+  }
+
+  /** The digest of a shape's constraints, in the order they were authored. */
+  public static String ofShapeConstraints(final OntologyShape shape) {
+    final JsonNode tree =
+        JsonUtils.valueToTree(
+            JsonUtils.readValue(JsonUtils.pojoToJson(shape), OntologyShape.class));
+    final ObjectNode content = JsonUtils.getObjectNode();
+    content.set("constraints", tree.path("constraints").deepCopy());
+    return DigestUtils.sha256Hex(OntologyJson.canonical(withoutEmpty(content)).toString());
   }
 
   static String canonicalJson(final OntologyDefinition definition) {

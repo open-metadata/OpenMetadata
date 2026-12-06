@@ -1,11 +1,12 @@
 # A declined definition is remembered by its content, and narrowing a draft keeps its classes
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-26 (canonical form stated in full and made stable for set order, empty lists and server-derived fields; narrowing checks every kept operation; a permanent delete removes the rows; declining asks the draft read right)
+- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-26 (canonical form stated in full and made stable for set order, empty lists and server-derived fields; narrowing checks every kept operation; a permanent delete removes the rows; declining asks the draft read right); v3 2026-12-05 (a table binding and a shape can be declined); v4 2026-12-05 (a binding is keyed by its table, role, key and row filter, not its columns)
 - **Deciders:** Ontology maintainers
 - **Guard:** `OntologyDefinitionDigestTest`, `OntologyDeclinedDefinitionsTest`,
   `OntologyDeclinedDefinitionDaoTest`, `OntologyDraftNarrowingTest`,
-  `OntologyDeclinedDefinitionRightsTest`, `OntologyDeclinedDefinitionIT`,
+  `OntologyDeclinedDefinitionRightsTest`, `OntologyDeclinedBindingShapeKeysTest`,
+  `OntologyDeclinedDefinitionIT`, `OntologyDeclinedBindingShapeIT`,
   `OntologyDeclinedDefinitionReadIT` and `OntologyRolesMigrationIT`
 - **Related:** ADR:2026-11-03-ontology-working-draft-reads-require-edit-rights
 
@@ -71,6 +72,22 @@ any other field gets a new digest, so it no longer matches and is proposed again
 **The IRI of a definition.** A concept or a property uses its `iri`. An axiom has none of its own,
 so it uses its `subjectIri`, and several axioms of one subject differ by digest. An operation that
 carries no definition, such as a delete, cannot be declined.
+
+**A table binding and a shape.** An `UPSERT_BINDING` operation stands under the binding's class
+IRI, and an `UPSERT_SHAPE` operation under the shape's `targetConcept`. A binding's digest is the
+SHA-256 of the canonical JSON of the binding's table, role, `subjectKey` and row filter. The class
+stays out, because a record keeps it as its IRI, and so do the columns and their joins. A reviewer
+who rejects a binding rejects mapping that class to that table with that key and filter, and a
+declined binding must stay declined when the same review declines one of its columns: a tool
+that cuts the declined property or relation builds the binding without that column, and a digest
+over the columns would then no longer match. A binding that differs only in which columns it maps
+is the same declined binding. Another table, role, key or filter is another binding. The steps 1, 4,
+6 and 7 above apply, with keys sorted. A binding with no role and one whose role is `null` or whose
+`subjectKey` is empty give one digest. The `subjectKey` keeps its order, because a contributing
+table pairs its key with the identity table's by position. A shape's digest is the SHA-256 of the canonical
+JSON of its constraints alone, in authored order, so a fresh id, name or description does not
+change it and another constraint does. A changed binding or shape does not match. The digests of
+the test fixtures are pinned in `OntologyDeclinedBindingShapeKeysTest`.
 
 **Endpoints**, under `/v1/ontologies/{id}/declinedDefinitions`:
 
