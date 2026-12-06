@@ -1002,7 +1002,7 @@ public class ColumnRepository {
     result.setNumberOfRowsPassed(0);
     result.setNumberOfRowsFailed(0);
 
-    CsvAsyncJobManager.validateImportPayload(csv);
+    CsvAsyncJobManager.validateColumnImportPayload(csv);
 
     String[] lines = csv.split("\n");
     if (lines.length <= 1) {

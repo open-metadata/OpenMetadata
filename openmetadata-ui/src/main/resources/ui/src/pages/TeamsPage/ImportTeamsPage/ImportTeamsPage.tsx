@@ -43,6 +43,7 @@ import {
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getTeamsWithFqnPath } from '../../../utils/RouterUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
+import { CSV_ENTITY_TYPE_BY_IMPORT } from './ImportTeamsPage.constants';
 import { ImportType } from './ImportTeamsPage.interface';
 
 const ImportTeamsPage = () => {
@@ -236,6 +237,7 @@ const ImportTeamsPage = () => {
         </Grid.Item>
         <Grid.Item className="layout-column" span={24}>
           <EntityImport
+            csvEntityType={CSV_ENTITY_TYPE_BY_IMPORT[type]}
             entityName={team.name}
             onCancel={handleViewClick}
             onCsvResultUpdate={handleCsvImportResultUpdate}

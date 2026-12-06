@@ -32,6 +32,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVFormat;
@@ -74,6 +76,16 @@ public class DatabaseServiceRepository
         "",
         ServiceType.DATABASE);
     supportsSearch = true;
+  }
+
+  @Override
+  public Map<String, Set<String>> getCsvUpdatableHeadersByRowType() {
+    return EntityCsv.COLUMN_ROW_UPDATABLE_HEADERS;
+  }
+
+  @Override
+  public List<String> getCsvKeyHeaders(boolean recursive) {
+    return recursive ? CSV_HIERARCHY_KEYS : CSV_NAME_KEY;
   }
 
   @Override
@@ -311,7 +323,9 @@ public class DatabaseServiceRepository
       String entityFQN = csvRecord.size() > 13 ? csvRecord.get(13) : null;
       rowEntityType = entityType;
 
-      if (DATABASE.equals(entityType)) {
+      if (rejectNameOutsideFqn(printer, csvRecord, entityType, entityFQN)) {
+        LOG.debug("CSV row {} names two entities", csvRecord.getRecordNumber());
+      } else if (DATABASE.equals(entityType)) {
         createDatabaseEntity(printer, csvRecord, entityFQN);
       } else if (DATABASE_SCHEMA.equals(entityType)) {
         createSchemaEntity(printer, csvRecord, entityFQN);

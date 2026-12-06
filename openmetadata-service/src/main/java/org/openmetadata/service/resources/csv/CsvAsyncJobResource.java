@@ -31,6 +31,7 @@ import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
+import java.io.IOException;
 import java.util.List;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.service.csv.CsvAsyncJob;
@@ -102,7 +103,8 @@ public class CsvAsyncJobResource {
           "The completion notification carries only the job id and status; the client fetches the "
               + "full result here so it never travels through the websocket relay.")
   public CsvImportResult getImportResult(
-      @Context SecurityContext securityContext, @PathParam("jobId") String jobId) {
+      @Context SecurityContext securityContext, @PathParam("jobId") String jobId)
+      throws IOException {
     SubjectContext subjectContext = DefaultAuthorizer.getSubjectContext(securityContext);
     CsvAsyncJob job = jobManager.getJob(jobId);
     if (job == null) {

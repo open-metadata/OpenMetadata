@@ -13,6 +13,7 @@
 import { isEmpty } from 'lodash';
 import { TitleBreadcrumbProps } from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.interface';
 import { DataAssetsHeaderProps } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.interface';
+import { SERVICE_ENTITY_TYPES_WITH_CSV } from '../../constants/BulkImport.constant';
 import { EntityType } from '../../enums/entity.enum';
 import {
   importEntityInCSVFormat,
@@ -97,10 +98,11 @@ export const getBulkEntityBreadcrumbList = (
 };
 
 export const getImportValidateAPIEntityType = (entityType: EntityType) => {
-  switch (entityType) {
-    case EntityType.DATABASE_SERVICE:
-      return importServiceInCSVFormat;
+  if (SERVICE_ENTITY_TYPES_WITH_CSV.includes(entityType)) {
+    return importServiceInCSVFormat;
+  }
 
+  switch (entityType) {
     case EntityType.GLOSSARY_TERM:
       return importGlossaryTermInCSVFormat;
 

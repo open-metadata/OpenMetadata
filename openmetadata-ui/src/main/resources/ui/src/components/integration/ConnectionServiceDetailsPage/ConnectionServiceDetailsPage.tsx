@@ -37,6 +37,7 @@ import React, {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
+import { SERVICE_ENTITY_TYPES_WITH_CSV } from '../../../constants/BulkImport.constant';
 import {
   INITIAL_PAGING_VALUE,
   INITIAL_TABLE_FILTERS,
@@ -67,7 +68,7 @@ import { useTableFilters } from '../../../hooks/useTableFilters';
 import { ServicePageData } from '../../../interface/platform/service.interface';
 import { ConfigData, ServicesType } from '../../../interface/service.interface';
 import {
-  exportDatabaseServiceDetailsInCSV,
+  exportServiceDetailsInCSV,
   getServiceByFQN,
   patchService,
   restoreService,
@@ -651,7 +652,7 @@ const ConnectionServiceDetailsPage: React.FC = () => {
   const { showModal } = useEntityExportModalProvider();
 
   const supportsImportExport = useMemo(
-    () => serviceEntityType === EntityType.DATABASE_SERVICE,
+    () => SERVICE_ENTITY_TYPES_WITH_CSV.includes(serviceEntityType),
     [serviceEntityType]
   );
 
@@ -674,10 +675,11 @@ const ConnectionServiceDetailsPage: React.FC = () => {
   const handleExportClick = useCallback(() => {
     showModal({
       name: decodedFqn,
-      onExport: exportDatabaseServiceDetailsInCSV,
+      onExport: (name: string, params?: { recursive?: boolean }) =>
+        exportServiceDetailsInCSV(serviceEntityType, name, params),
       exportTypes: [ExportTypes.CSV],
     });
-  }, [showModal, decodedFqn]);
+  }, [showModal, decodedFqn, serviceEntityType]);
 
   const handleOpenAnnouncementDrawer = useCallback(
     () => setIsAnnouncementDrawerOpen(true),

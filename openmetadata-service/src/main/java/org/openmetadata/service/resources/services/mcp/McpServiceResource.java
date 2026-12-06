@@ -42,6 +42,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
+import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -56,6 +57,7 @@ import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.McpConnection;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
@@ -65,6 +67,7 @@ import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.services.ServiceEntityResource;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
+import org.openmetadata.service.util.CSVExportResponse;
 
 @Slf4j
 @Path("/v1/services/mcpServices")
@@ -500,6 +503,146 @@ public class McpServiceResource
                       }))
           JsonPatch patch) {
     return patchInternal(uriInfo, securityContext, fqn, patch);
+  }
+
+  @GET
+  @Path("/name/{name}/export")
+  @Produces({MediaType.TEXT_PLAIN + "; charset=UTF-8"})
+  @Valid
+  @Operation(
+      operationId = "exportMcpServiceCsv",
+      summary = "Export the assets of a MCP service in CSV format",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "CSV of the MCP servers in the MCP service",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = String.class)))
+      })
+  public String exportCsv(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Name of the MCP Service", schema = @Schema(type = "string"))
+          @PathParam("name")
+          String name,
+      @Parameter(
+              description = "Accepted for consistency; the CSV always lists every asset",
+              schema = @Schema(type = "boolean"))
+          @DefaultValue("false")
+          @QueryParam("recursive")
+          boolean recursive)
+      throws IOException {
+    return exportCsvInternal(securityContext, name, recursive);
+  }
+
+  @GET
+  @Path("/name/{name}/exportAsync")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Valid
+  @Operation(
+      operationId = "exportMcpServiceCsvAsync",
+      summary = "Export the assets of a MCP service in CSV format, in the background",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Export job started",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CSVExportResponse.class)))
+      })
+  public Response exportCsvAsync(
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Name of the MCP Service", schema = @Schema(type = "string"))
+          @PathParam("name")
+          String name,
+      @Parameter(
+              description = "Accepted for consistency; the CSV always lists every asset",
+              schema = @Schema(type = "boolean"))
+          @DefaultValue("false")
+          @QueryParam("recursive")
+          boolean recursive) {
+    return exportCsvInternalAsync(securityContext, name, recursive);
+  }
+
+  @PUT
+  @Path("/name/{name}/import")
+  @Consumes({MediaType.TEXT_PLAIN + "; charset=UTF-8"})
+  @Valid
+  @Operation(
+      operationId = "importMcpServiceCsv",
+      summary = "Update the assets of a MCP service from CSV (existing assets only)",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Import result",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CsvImportResult.class)))
+      })
+  public CsvImportResult importCsv(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Name of the MCP Service", schema = @Schema(type = "string"))
+          @PathParam("name")
+          String name,
+      @Parameter(
+              description = "Validate the CSV without applying it (default=true)",
+              schema = @Schema(type = "boolean"))
+          @DefaultValue("true")
+          @QueryParam("dryRun")
+          boolean dryRun,
+      @Parameter(
+              description = "Accepted for consistency; the CSV always lists every asset",
+              schema = @Schema(type = "boolean"))
+          @DefaultValue("false")
+          @QueryParam("recursive")
+          boolean recursive,
+      String csv)
+      throws IOException {
+    return importCsvInternal(uriInfo, securityContext, name, csv, dryRun, recursive);
+  }
+
+  @PUT
+  @Path("/name/{name}/importAsync")
+  @Consumes({MediaType.TEXT_PLAIN + "; charset=UTF-8"})
+  @Produces(MediaType.APPLICATION_JSON)
+  @Valid
+  @Operation(
+      operationId = "importMcpServiceCsvAsync",
+      summary =
+          "Update the assets of a MCP service from CSV in the background (existing assets only)",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Import job started",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CsvImportResult.class)))
+      })
+  public Response importCsvAsync(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Name of the MCP Service", schema = @Schema(type = "string"))
+          @PathParam("name")
+          String name,
+      @Parameter(
+              description = "Validate the CSV without applying it (default=true)",
+              schema = @Schema(type = "boolean"))
+          @DefaultValue("true")
+          @QueryParam("dryRun")
+          boolean dryRun,
+      @Parameter(
+              description = "Accepted for consistency; the CSV always lists every asset",
+              schema = @Schema(type = "boolean"))
+          @DefaultValue("false")
+          @QueryParam("recursive")
+          boolean recursive,
+      String csv) {
+    return importCsvInternalAsync(uriInfo, securityContext, name, csv, dryRun, recursive);
   }
 
   @DELETE

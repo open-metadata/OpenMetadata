@@ -2345,6 +2345,12 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     setFieldsInternal(updated, getFields(TEST_SUITE_FIELD + "," + Entity.FIELD_TEST_SUITES));
   }
 
+  // A test case name repeats across the tables and columns it tests.
+  @Override
+  public List<String> getCsvKeyHeaders(boolean recursive) {
+    return List.of("entityFQN", "name");
+  }
+
   @Override
   public String exportToCsv(String name, String user, boolean recursive) throws IOException {
     return exportToCsv(name, user, recursive, null);
@@ -2510,7 +2516,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       CsvImportProgressCallback callback)
       throws IOException {
     // if we end up here it means we are importing test cases from the obs page
-    return new TestCaseCsv(user, null).importCsv(csv, dryRun);
+    return new TestCaseCsv(user, null).importCsv(csv, dryRun, callback);
   }
 
   @Override
@@ -2537,7 +2543,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       CsvImportProgressCallback callback)
       throws IOException {
     TestSuite targetBundleSuite = resolveTargetBundleSuite(name, targetEntityType, user);
-    return new TestCaseCsv(user, targetBundleSuite).importCsv(csv, dryRun);
+    return new TestCaseCsv(user, targetBundleSuite).importCsv(csv, dryRun, callback);
   }
 
   /**
@@ -2695,7 +2701,8 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
                   parsedLink.getFullyQualifiedFieldValue(), EntityInterfaceUtil.quoteName(name));
           testCase.setFullyQualifiedName(testCaseFqn);
           testCase.setEntityFQN(parsedLink.getFullyQualifiedFieldValue());
-          boolean isUpdate = repository.findByNameOrNull(testCaseFqn, Include.ALL) != null;
+          TestCase existing = repository.findByNameOrNull(testCaseFqn, Include.ALL);
+          boolean isUpdate = existing != null;
 
           // A row can name any table, so it is checked as the matching REST write, before anything
           // is created for it (e.g. the table's test suite)
@@ -2704,6 +2711,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
                   isUpdate
                       ? TestCaseWriteAuthRequests.forUpdate(testCase)
                       : TestCaseWriteAuthRequests.forCreate(testCase));
+          if (rejectBlankedUpdate(printer, csvRecord, existing, testCase)) {
+            continue;
+          }
 
           if (testSuiteFqn != null && !testSuiteFqn.trim().isEmpty()) {
             TestSuite testSuite = resolveAccessibleTestSuite(printer, csvRecord, testSuiteFqn);
@@ -2742,7 +2752,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
           }
 
         } catch (Exception ex) {
-          importFailure(printer, ex.getMessage(), csvRecord);
+          importFailure(printer, failureMessage(ex), csvRecord);
           importResult.withStatus(ApiStatus.FAILURE);
         }
       }

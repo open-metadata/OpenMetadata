@@ -619,7 +619,7 @@ public class ColumnResource {
       String csv) {
 
     // Refuse oversized payloads before queueing; the repository re-validates inside the job.
-    CsvAsyncJobManager.validateImportPayload(csv);
+    CsvAsyncJobManager.validateColumnImportPayload(csv);
 
     String jobId = UUID.randomUUID().toString();
     CSVImportResponse responseEntity =

@@ -267,6 +267,9 @@ public class SearchRepository {
   private static final ThreadLocal<List<DeferredSearchWrite>> DEFERRED_SEARCH_WRITES =
       new ThreadLocal<>();
 
+  /** The {@link DeferredSearchWrite#operation()} of a captured rewrite of one entity's document. */
+  public static final String UPDATE_ENTITY_INDEX_OPERATION = "updateEntityIndex";
+
   /**
    * A captured search-index mutation plus the locator of the entity whose document it rewrites. When
    * a post-commit drain fails the round trip, {@code entityId}/{@code entityFqn}/{@code entityType}
@@ -2158,7 +2161,7 @@ public class SearchRepository {
     return deferSearchWrite(
         new DeferredSearchWrite(
             () -> updateEntityIndex(entity, relationshipRevision),
-            "updateEntityIndex",
+            UPDATE_ENTITY_INDEX_OPERATION,
             entity.getId() != null ? entity.getId().toString() : null,
             entity.getFullyQualifiedName(),
             ref != null ? ref.getType() : null));

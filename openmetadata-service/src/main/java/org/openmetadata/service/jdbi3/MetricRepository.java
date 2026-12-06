@@ -702,6 +702,11 @@ public class MetricRepository extends EntityRepository<Metric> {
   }
 
   @Override
+  public List<String> getCsvKeyHeaders(boolean recursive) {
+    return CSV_NAME_KEY;
+  }
+
+  @Override
   public String exportToCsv(String name, String user, boolean recursive) throws IOException {
     return exportToCsv(name, user, recursive, null);
   }

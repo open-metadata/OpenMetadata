@@ -1,0 +1,50 @@
+# A CSV import patches each table once and indexes the patched tables in one bulk request per batch
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-03 (initial)
+- **Deciders:** Aydin Geeringh
+- **Guard:** `EntityCsvTableBatchTest`, `CsvBatchBoundaryTest`, `TableSearchBatchTest`
+- **Related:** ADR:2026-12-03-csv-import-runs-through-duckdb,
+  ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write
+
+## Context
+
+A customer's database service import (77,449 rows, mostly column rows, ~44 columns per table)
+wrote about 4 rows a second, while its dry run read about 290. Column rows are written as one
+PATCH per table at the end of each 100-row batch. Measured locally (1,000 tables × 40 columns,
+descriptions changed on 15% of the columns, 6,027 rows after DuckDB skipped the unchanged ones),
+the import took 567 s. Table PATCHes took 98% of that: 1,046 PATCHes for 998 tables. 82% of each
+PATCH was one synchronous search write, rewriting the table document and the table's column
+documents with requests that refresh the index (p50 198 ms). As the refreshes piled up, single
+PATCHes took 2–45 s. The database work was 44 ms per PATCH on average. A table whose rows crossed
+a batch boundary was patched twice; the second PATCH was merged into the first as the same user's
+session edit.
+
+## Decision
+
+1. Each column edit is still that table's PATCH (`TableRepository.patch`), with its rules,
+   version, change description and approval gate.
+2. While a batch writes its table PATCHes, their search writes are captured in the deferral scope
+   a PATCH's own transaction uses (`TableSearchBatch`). After the last PATCH of the batch, the
+   captured table-document rewrites are replaced by the import's bulk index request
+   (`SearchRepository.updateEntitiesBulk`), which also writes the tables' column documents. Every
+   other captured write runs as before. A PATCH that throws keeps none of its search writes, and
+   its table is queued for a search retry.
+3. A batch does not end between two rows of one table (`CsvBatchBoundary`): past 100 rows it runs
+   on until the next row belongs to another table, or to none. A file whose rows are grouped by
+   table, as an export writes them, patches each table once.
+4. Both `importCsv` entry points run the same batch loop, so an import of parsed records (service,
+   database and schema imports) also stops when its job is cancelled.
+
+## Consequences
+
+- The same local import takes 87 s: 999 PATCHes at 49 ms each, plus 59 bulk requests (15 s).
+- An imported table's search documents are written up to one batch after its PATCH, and are
+  searchable after the index's next refresh rather than when the PATCH returns. A search in that
+  window, while the import job runs, still finds the table as it was.
+- The bulk request upserts column documents and does not delete any. An import adds and edits
+  columns, never renames or removes them; if it ever does, its tables need the delete-and-rebuild
+  the single PATCH does.
+- A batch is as large as its widest table's changed rows, which is bounded by that table's width.
+- Rows of one table spread through a file are still patched once per run of adjacent rows.
+- Revisit if PATCH gains a search side effect the bulk request does not make.

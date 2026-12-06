@@ -25,4 +25,6 @@ export interface EntityImportProps {
   onCancel: () => void;
   onCsvResultUpdate?: (result: CSVImportResult) => void;
   children: React.ReactNode;
+  // The CSV layout being imported (e.g. "user"), so uploaded headers can be mapped onto it.
+  csvEntityType?: string;
 }
