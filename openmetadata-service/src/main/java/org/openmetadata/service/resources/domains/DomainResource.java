@@ -73,6 +73,7 @@ import org.openmetadata.service.resources.tasks.TaskAboutVisibility;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.PatchRequester;
+import org.openmetadata.service.security.listaccess.CallerScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.util.EntityHierarchyList;
@@ -91,6 +92,13 @@ import org.openmetadata.service.util.RestUtil;
 @Collection(name = "domains", order = 4) // initialize after user resource
 public class DomainResource extends EntityResource<Domain, DomainRepository> {
   public static final String COLLECTION_PATH = "/v1/domains/";
+
+  /**
+   * The hierarchy needs ViewBasic, whatever fields it returns, so its rows are scoped and checked
+   * as a read of no fields (e.g. the {@code parent} it always adds would otherwise ask for ViewAll).
+   */
+  private static final Fields HIERARCHY_READ = Fields.EMPTY_FIELDS;
+
   private final DomainMapper mapper = new DomainMapper();
   private final TaskAboutVisibility taskAboutVisibility;
   private final DomainStyleReader styleReader = new DomainStyleReader(Entity.getCollectionDAO());
@@ -734,12 +742,22 @@ public class DomainResource extends EntityResource<Domain, DomainRepository> {
           @QueryParam("offset")
           int offset) {
 
-    authorizer.authorize(
+    Fields fields = repository.getHierarchyFields(fieldsParam);
+    CallerScope scope = listScope(securityContext, HIERARCHY_READ);
+    authorizeListing(
         securityContext,
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
-        new ResourceContext<>(entityType));
-    return repository.buildHierarchy(
-        fieldsParam, limitParam, directChildrenOf, offset, securityContext);
+        new ResourceContext<>(entityType),
+        scope);
+    ListFilter filter =
+        repository
+            .hierarchyFilter(directChildrenOf, offset, securityContext)
+            .withAccessScope(scope);
+    ResultList<Domain> level = repository.listAfter(null, fields, filter, limitParam, null);
+    if (!scope.exact()) {
+      retainReadableRows(securityContext, HIERARCHY_READ, level);
+    }
+    return DomainRepository.toHierarchy(level);
   }
 
   @PUT

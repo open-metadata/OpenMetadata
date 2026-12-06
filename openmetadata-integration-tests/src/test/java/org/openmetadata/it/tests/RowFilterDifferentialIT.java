@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.factories.APIServiceTestFactory;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
@@ -97,6 +98,9 @@ public class RowFilterDifferentialIT {
   /** A user owns itself, and a team's rules refuse only rows a team owns, so no user row is refused. */
   private static final Set<String> NOTHING_TO_REFUSE =
       Set.of(Entity.USER + "/" + Scenario.TEAM_OUTSIDER, Entity.USER + "/" + Scenario.NO_OWNER);
+
+  private static final String HIERARCHY_PATH = "/v1/domains/hierarchy";
+  private static final int HIERARCHY_LEVEL_LIMIT = 100_000;
 
   private static final String ORGANIZATION_POLICY = "OrganizationPolicy";
   private static final String ORGANIZATION_VIEW_RULE = "OrganizationPolicy-ViewAll-Rule";
@@ -297,6 +301,63 @@ public class RowFilterDifferentialIT {
           assertEquals(0, page.path("data").size());
           assertEquals(0, page.path("paging").path("total").asInt(-1));
         });
+  }
+
+  /** Each level of the domain hierarchy names exactly the domains the caller's GETs read. */
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(Scenario.class)
+  void eachLevelOfTheDomainHierarchyShowsExactlyTheDomainsItsItemEndpointReads(Scenario rule)
+      throws Exception {
+    Caller caller = fixture.callers.get(rule);
+    boolean exactTotal = !TOTAL_COUNTS_UNCHECKED_ROWS.contains(Entity.DOMAIN + "/" + rule);
+    if (rule == Scenario.OWNER_ALLOWED) {
+      withTheOwnerRuleAsTheOnlyViewGrant(() -> compareHierarchyWithItemReads(caller, exactTotal));
+    } else {
+      compareHierarchyWithItemReads(caller, exactTotal);
+    }
+  }
+
+  /**
+   * The organization's isOwner() rule stays granted, and a domain's owners are checked per row, so
+   * the total follows the domain list under the owner rule (e.g. it counts rows the check drops).
+   */
+  @Test
+  void aDomainAllowOnlyCallerSeesInTheDomainHierarchyTheDomainsItCanOpen() throws Exception {
+    boolean exactTotal =
+        !TOTAL_COUNTS_UNCHECKED_ROWS.contains(Entity.DOMAIN + "/" + Scenario.OWNER_ALLOWED);
+    withTheOwnerRuleAsTheOnlyViewGrant(
+        () -> compareHierarchyWithItemReads(fixture.domainAllowed, exactTotal));
+  }
+
+  /**
+   * The root domains, then the children of the fixture's domain, each against the item reads. A
+   * level whose rows are checked one by one counts every row its query selects.
+   */
+  private static void compareHierarchyWithItemReads(Caller caller, boolean exactTotal)
+      throws Exception {
+    for (String parent : List.of("", fixture.domain)) {
+      String level =
+          HIERARCHY_PATH
+              + "?limit="
+              + HIERARCHY_LEVEL_LIMIT
+              + (parent.isEmpty()
+                  ? ""
+                  : "&directChildrenOf=" + URLEncoder.encode(parent, StandardCharsets.UTF_8));
+      Map<UUID, String> everyDomain = new LinkedHashMap<>();
+      get(SdkClients.adminClient(), level)
+          .path("data")
+          .forEach(
+              row ->
+                  everyDomain.put(
+                      UUID.fromString(row.path("id").asText()),
+                      row.path("fullyQualifiedName").asText()));
+      Set<String> readable = rowsReadAs(caller, COLLECTIONS.get(Entity.DOMAIN), everyDomain);
+      JsonNode page = get(caller.client(), level);
+      int total = page.path("paging").path("total").asInt(-1);
+
+      assertEquals(new TreeSet<>(readable), new TreeSet<>(names(page)), level);
+      assertTrue(exactTotal ? total == readable.size() : total >= readable.size(), level);
+    }
   }
 
   private static void compareListingWithItemReads(String type, Scenario rule) throws Exception {
@@ -501,6 +562,7 @@ public class RowFilterDifferentialIT {
     private Ref otherUser;
     private Ref leaver;
     private Caller nobody;
+    private Caller domainAllowed;
     private String domain;
     private String subDomain;
     private String otherDomain;
@@ -536,6 +598,7 @@ public class RowFilterDifferentialIT {
       callers.put(
           Scenario.OWNER_ALLOWED, caller(user("allowed", List.of(callerTeam.id()), null, null)));
       nobody = caller(user("nobody", List.of(), null, null));
+      domainAllowed = caller(user("domainAllowed", List.of(), domain, domainAllowRole()));
       rootTypes();
       databaseChain();
       siblingServices();
@@ -829,6 +892,10 @@ public class RowFilterDifferentialIT {
               .withOperations(List.of(MetadataOperation.ALL))
               .withEffect(Rule.Effect.DENY)
               .withCondition(condition);
+      return policy(name, deny);
+    }
+
+    private Policy policy(String name, Rule rule) {
       return ns.trackRoot(
           Entity.POLICY,
           admin
@@ -836,8 +903,33 @@ public class RowFilterDifferentialIT {
               .create(
                   new CreatePolicy()
                       .withName(ns.prefix(name))
-                      .withDescription("Refuses the rows the condition names")
-                      .withRules(List.of(deny))));
+                      .withDescription("Decides the rows the condition names")
+                      .withRules(List.of(rule))));
+    }
+
+    /** Grants view on the rows of the caller's domain and on rows with no domain, nothing else. */
+    private Role domainAllowRole() {
+      return roleWith(
+          "domainAllow",
+          new Rule()
+              .withName("allowDomain")
+              .withResources(new ArrayList<>(TYPES))
+              .withOperations(List.of(MetadataOperation.VIEW_ALL))
+              .withEffect(Rule.Effect.ALLOW)
+              .withCondition("hasDomain()"));
+    }
+
+    private Role roleWith(String name, Rule rule) {
+      Policy policy = policy(name + "Policy", rule);
+      return ns.trackRoot(
+          Entity.ROLE,
+          admin
+              .roles()
+              .create(
+                  new CreateRole()
+                      .withName(ns.prefix(name + "Role"))
+                      .withDescription("Decides the rows the condition names")
+                      .withPolicies(List.of(policy.getFullyQualifiedName()))));
     }
 
     private Role role(Scenario scenario) {

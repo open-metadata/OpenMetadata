@@ -965,27 +965,22 @@ public class DomainRepository extends EntityRepository<Domain> {
         : null;
   }
 
-  public ResultList<EntityHierarchy> buildHierarchy(
-      String fieldsParam, int limit, String directChildrenOf, int offset) {
-    return buildHierarchy(fieldsParam, limit, directChildrenOf, offset, null);
+  public Fields getHierarchyFields(String fieldsParam) {
+    return getFields(EntityUtil.addField(fieldsParam, Entity.FIELD_PARENT));
   }
 
-  public ResultList<EntityHierarchy> buildHierarchy(
-      String fieldsParam,
-      int limit,
-      String directChildrenOf,
-      int offset,
-      SecurityContext securityContext) {
-    fieldsParam = EntityUtil.addField(fieldsParam, Entity.FIELD_PARENT);
-    Fields fields = getFields(fieldsParam);
+  /** One level of the hierarchy: the root domains, or the direct children of a domain. */
+  public ListFilter hierarchyFilter(
+      String directChildrenOf, int offset, SecurityContext securityContext) {
     ListFilter filter = new ListFilter(null);
     filter.addQueryParam("directChildrenOf", directChildrenOf);
     filter.addQueryParam("offset", String.valueOf(offset));
     filter.addQueryParam("hierarchyFilter", "true"); // Enable hierarchy filtering
-    if (securityContext != null) {
-      EntityUtil.applyDomainSelfRestriction(securityContext, filter);
-    }
-    ResultList<Domain> resultList = listAfter(null, fields, filter, limit, null);
+    EntityUtil.applyDomainSelfRestriction(securityContext, filter);
+    return filter;
+  }
+
+  public static ResultList<EntityHierarchy> toHierarchy(ResultList<Domain> resultList) {
     List<Domain> domains = resultList.getData();
 
     List<EntityHierarchy> hierarchyList =
