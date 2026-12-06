@@ -16,6 +16,7 @@ package org.openmetadata.service.events;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.collate.generated.CollateEntityWithASecret;
@@ -46,12 +47,14 @@ import org.openmetadata.service.Entity;
 
 class ChangeEventMaskingTest {
 
+  // put, not putIfAbsent: the map is shared by every test in this JVM, and an entry another test
+  // left for the same type must not decide which class these events are masked as.
   @BeforeAll
   static void knowTheEntityTypes() {
-    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.putIfAbsent(Entity.USER, User.class);
-    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.putIfAbsent(Entity.TABLE, Table.class);
+    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.put(Entity.USER, User.class);
+    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.put(Entity.TABLE, Table.class);
     // The map is keyed by the lower-cased entity type.
-    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.putIfAbsent(
+    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.put(
         Entity.INGESTION_PIPELINE.toLowerCase(Locale.ROOT), IngestionPipeline.class);
   }
 
@@ -104,7 +107,7 @@ class ChangeEventMaskingTest {
   @SuppressWarnings({"unchecked", "rawtypes"})
   void aMaskedFieldLeavesAnEventAboutACollateEntity() {
     ((Map) EntityInterface.ENTITY_TYPE_TO_CLASS_MAP)
-        .putIfAbsent("collateentitywithasecret", CollateEntityWithASecret.class);
+        .put("collateentitywithasecret", CollateEntityWithASecret.class);
     final Map<String, Object> entity = Map.of("name", "plugin", "secret", Map.of("token", "t"));
     final ChangeEvent event =
         new ChangeEvent()
@@ -264,7 +267,10 @@ class ChangeEventMaskingTest {
                 .withConfig(new JWTAuthMechanism().withJWTToken("eyJ.secret.token")));
   }
 
+  // A masked event holds its entity as a JSON string; one left as an object was never masked.
   private static JsonNode storedEntity(final String storedEvent) {
-    return JsonUtils.readTree(JsonUtils.readTree(storedEvent).path("entity").asText());
+    final JsonNode entity = JsonUtils.readTree(storedEvent).path("entity");
+    assertTrue(entity.isTextual(), "The event was stored without masking its entity");
+    return JsonUtils.readTree(entity.asText());
   }
 }

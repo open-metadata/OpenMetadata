@@ -84,6 +84,7 @@ export const Owner = ({
   className,
   hasPermission,
   selectorContent,
+  interactive = true,
   'data-testid': dataTestId = 'owner-label',
 }: OwnerProps) => {
   const { t } = useCoreTranslation();
@@ -186,6 +187,7 @@ export const Owner = ({
         data-testid={dataTestId}>
         <OwnerAvatarStack
           avatarSize={avatarSize}
+          interactive={interactive}
           maxVisibleOwners={maxVisibleOwners}
           ownerDisplayName={ownerDisplayName}
           owners={owners}
@@ -199,7 +201,10 @@ export const Owner = ({
   if (!isCompactView) {
     return (
       <div
-        className={cx('tw:flex tw:flex-col tw:items-start tw:gap-0', className)}
+        className={cx(
+          'tw:flex tw:max-w-full tw:min-w-0 tw:flex-col tw:items-start tw:gap-0',
+          className
+        )}
         data-testid={dataTestId}>
         {(showLabel || selectorContent) && (
           <div className="tw:flex tw:items-center tw:mb-2 tw:gap-2">
@@ -215,9 +220,10 @@ export const Owner = ({
             {selectorContent}
           </div>
         )}
-        <div className="tw:flex tw:items-center tw:gap-2">
+        <div className="tw:flex tw:max-w-full tw:min-w-0 tw:items-center tw:gap-2">
           <OwnerAvatarStack
             avatarSize={avatarSize}
+            interactive={interactive}
             maxVisibleOwners={maxVisibleOwners}
             ownerDisplayName={ownerDisplayName}
             owners={owners}
@@ -243,12 +249,20 @@ export const Owner = ({
           <OwnerChip
             isCompactView
             avatarSize={avatarSize}
+            interactive={interactive}
             key={owner.id || owner.name || String(i)}
             owner={owner}
             ownerDisplayName={ownerDisplayName}
           />
         ))}
-        {overflowOwners.length > 0 && (
+        {overflowOwners.length > 0 && !interactive && (
+          <span
+            className="tw:text-xs tw:font-medium tw:text-secondary tw:tabular-nums"
+            data-testid="owner-overflow-count">
+            +{overflowOwners.length}
+          </span>
+        )}
+        {overflowOwners.length > 0 && interactive && (
           <PopoverTrigger>
             <button
               className="tw:text-xs tw:font-medium tw:text-secondary tw:hover:text-primary tw:tabular-nums"
@@ -259,6 +273,7 @@ export const Owner = ({
               {overflowOwners.map((owner, i) => (
                 <OwnerChip
                   avatarSize={avatarSize}
+                  interactive={interactive}
                   isCompactView={false}
                   key={owner.id || owner.name || String(i)}
                   owner={owner}

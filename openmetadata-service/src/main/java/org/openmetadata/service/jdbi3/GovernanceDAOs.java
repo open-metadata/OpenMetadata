@@ -18,11 +18,14 @@ import static org.openmetadata.service.jdbi3.locator.ConnectionType.MYSQL;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
 import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
+import org.jdbi.v3.sqlobject.customizer.BindMap;
+import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.openmetadata.schema.entity.data.DataContract;
@@ -108,6 +111,14 @@ public interface GovernanceDAOs {
         "SELECT id FROM domain_entity WHERE fqnHash = :fqnHash OR fqnHash LIKE :fqnHashPrefix")
     List<String> listSubtreeIds(
         @Bind("fqnHash") String fqnHash, @Bind("fqnHashPrefix") String fqnHashPrefix);
+
+    /**
+     * Ids of several domain subtrees in one query; {@code condition} ORs {@code fqnHash = :hN} and
+     * {@code fqnHash LIKE :pN} over the bound hashes.
+     */
+    @SqlQuery("SELECT id FROM domain_entity WHERE <condition>")
+    List<String> listSubtreesIds(
+        @Define("condition") String condition, @BindMap Map<String, String> bindings);
 
     @Override
     default int listCount(ListFilter filter) {
@@ -471,6 +482,11 @@ public interface GovernanceDAOs {
     @SqlQuery(
         "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(updatedAt), 0)) FROM workflow_definition_entity")
     String workflowDefinitionEpoch();
+
+    // Workflows resolve the bots they list to bot users, so a bot created, deleted or reassigned to
+    // another user changes what they resolve to.
+    @SqlQuery("SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(updatedAt), 0)) FROM bot_entity")
+    String botEpoch();
 
     @SqlUpdate(
         "UPDATE change_request SET deliveryStatus = 'Pending', deliveryAttempts = 0,"

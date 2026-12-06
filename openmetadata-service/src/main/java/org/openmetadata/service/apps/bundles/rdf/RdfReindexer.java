@@ -40,6 +40,7 @@ import org.openmetadata.service.apps.bundles.rdf.sink.RdfBulkSink;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.rdf.RdfIndexingFields;
+import org.openmetadata.service.rdf.RdfQualityEvidence;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.FullyQualifiedName;
 
@@ -82,6 +83,12 @@ final class RdfReindexer {
 
     /** Reading {@code entityType} stopped after {@code rowsRead} rows; the rest were not indexed. */
     void onEntityTypeUnreadable(String entityType, long rowsRead, String reason);
+
+    /**
+     * {@code entities} of {@code entityType} were indexed from their stored data because their
+     * fields failed to load, so their authorization fields (for example column tags) may be missing.
+     */
+    void onStoredDataOnly(String entityType, int entities, String reason);
   }
 
   /** Where batches are written; in a run, the single-writer sink. */
@@ -119,9 +126,45 @@ final class RdfReindexer {
     this.readers = readers;
   }
 
-  /** Reads the stored entities of {@code entityType} through its repository. */
+  /**
+   * Reads the stored entities of {@code entityType} through its repository, with the latest
+   * profiles and test results the live write projects too
+   * (ADR:2026-11-18-the-rdf-graph-carries-the-latest-quality-evidence).
+   */
   static EntityPages repositoryPages(final String entityType) {
-    return RepositoryPages.of(entityType);
+    return withQualityEvidence(
+        entityType, RepositoryPages.of(entityType), RdfQualityEvidence.database());
+  }
+
+  /** {@code pages}, whose loaded entities carry {@code evidence}; stored-data-only ones too. */
+  static EntityPages withQualityEvidence(
+      final String entityType, final EntityPages pages, final RdfQualityEvidence evidence) {
+    return new EvidencePages(entityType, pages, evidence);
+  }
+
+  private record EvidencePages(String entityType, EntityPages pages, RdfQualityEvidence evidence)
+      implements EntityPages {
+    @Override
+    public List<String> readPage(final KeysetCursor after, final int limit) {
+      return pages.readPage(after, limit);
+    }
+
+    @Override
+    public ResultList<? extends EntityInterface<?>> load(final List<String> rows) {
+      final ResultList<? extends EntityInterface<?>> loaded = pages.load(rows);
+      final List<EntityInterface<?>> entities = new ArrayList<>(loaded.getData());
+      listOrEmpty(loaded.getErrors()).stream()
+          .map(EntityError::getEntity)
+          .filter(EntityInterface.class::isInstance)
+          .forEach(entity -> entities.add((EntityInterface<?>) entity));
+      evidence.attach(entityType, entities);
+      return loaded;
+    }
+
+    @Override
+    public KeysetCursor cursorAfter(final List<String> rows) {
+      return pages.cursorAfter(rows);
+    }
   }
 
   /** Indexes {@code entityTypes} in order and returns once every page read has been written. */
@@ -306,6 +349,7 @@ final class RdfReindexer {
       }
     }
     if (storedOnly > 0) {
+      listener.onStoredDataOnly(entityType, storedOnly, storedOnlyReason);
       LOG.warn(
           "RDF reindex indexed {} {} entities with their stored data only; first reason: {}",
           storedOnly,

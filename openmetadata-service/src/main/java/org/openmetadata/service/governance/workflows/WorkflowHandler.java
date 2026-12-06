@@ -1,6 +1,7 @@
 package org.openmetadata.service.governance.workflows;
 
 import static org.openmetadata.service.governance.workflows.Workflow.APPROVE_CONDITION;
+import static org.openmetadata.service.governance.workflows.Workflow.CHANGE_REQUEST_ID_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.FAILURE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
@@ -8,13 +9,19 @@ import static org.openmetadata.service.governance.workflows.Workflow.LEGACY_APPR
 import static org.openmetadata.service.governance.workflows.Workflow.LEGACY_REJECT_CONDITION;
 import static org.openmetadata.service.governance.workflows.Workflow.REJECT_CONDITION;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_ID_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_VERSION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_INSTANCE_EXECUTION_ID_VARIABLE;
 import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
+import static org.openmetadata.service.governance.workflows.elements.TriggerFactory.getMainWorkflowDefinitionNameFromTriggerProcess;
 import static org.openmetadata.service.governance.workflows.elements.TriggerFactory.getTriggerWorkflowId;
 
 import com.zaxxer.hikari.HikariDataSource;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -70,6 +77,7 @@ import org.flowable.job.service.impl.asyncexecutor.AsyncExecutor;
 import org.flowable.task.api.Task;
 import org.flowable.task.api.TaskQuery;
 import org.jdbi.v3.core.JdbiException;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.configuration.WorkflowSettings;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
@@ -89,6 +97,9 @@ import org.openmetadata.service.governance.workflows.flowable.MainWorkflow;
 import org.openmetadata.service.governance.workflows.flowable.sql.SqlMapper;
 import org.openmetadata.service.governance.workflows.flowable.sql.UnlockExecutionSql;
 import org.openmetadata.service.governance.workflows.flowable.sql.UnlockJobSql;
+import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
+import org.openmetadata.service.governance.workflows.util.ApprovalCycle.PriorStart;
+import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.DeadlockRetry;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
@@ -504,7 +515,79 @@ public class WorkflowHandler {
   }
 
   public void deploy(Workflow workflow) {
-    deploy(workflow, toBpmn(workflow));
+    deploy(workflow, toBpmn(workflow), !isMigrationContext);
+  }
+
+  /**
+   * Deploys each workflow whose BPMN, built by this server from its stored definition, differs from
+   * its latest deployment. A migration changes only rows, so changes to a stored workflow or to how
+   * a workflow is built reach Flowable here, on the first start after an upgrade
+   * (ADR:2026-11-23-a-changed-workflow-is-deployed-when-the-server-starts).
+   *
+   * @return the names of the workflows deployed
+   */
+  public List<String> deployChanged(List<WorkflowDefinition> workflowDefinitions) {
+    final List<String> deployed = new ArrayList<>();
+    for (final WorkflowDefinition workflowDefinition : workflowDefinitions) {
+      if (deployIfChanged(workflowDefinition)) {
+        deployed.add(workflowDefinition.getName());
+      }
+    }
+    return List.copyOf(deployed);
+  }
+
+  /** A workflow that cannot be built or deployed keeps its deployment, so the others still start. */
+  private boolean deployIfChanged(WorkflowDefinition workflowDefinition) {
+    boolean deployed = false;
+    try {
+      final Workflow workflow = new Workflow(workflowDefinition);
+      final WorkflowBpmn bpmn = toBpmn(workflow);
+      if (!isDeployedAs(workflow, bpmn)) {
+        deploy(workflow, bpmn, false);
+        deployed = true;
+      }
+    } catch (RuntimeException e) {
+      LOG.error(
+          "Workflow '{}' could not be deployed and keeps its current deployment",
+          workflowDefinition.getName(),
+          e);
+    }
+    return deployed;
+  }
+
+  private boolean isDeployedAs(Workflow workflow, WorkflowBpmn bpmn) {
+    return latestDeploymentHolds(workflow.getMainWorkflow().getWorkflowName(), bpmn.main())
+        && latestDeploymentHolds(workflow.getTriggerWorkflow().getWorkflowName(), bpmn.trigger());
+  }
+
+  private boolean latestDeploymentHolds(String workflowName, byte[] bpmn) {
+    final RepositoryService repositoryService = processEngine.getRepositoryService();
+    return repositoryService
+        .createDeploymentQuery()
+        .deploymentName(workflowName)
+        .orderByDeploymentTime()
+        .desc()
+        .listPage(0, 1)
+        .stream()
+        .anyMatch(
+            deployment ->
+                Arrays.equals(
+                    bpmn, deployedBpmn(repositoryService, deployment.getId(), workflowName)));
+  }
+
+  private static byte[] deployedBpmn(
+      RepositoryService repositoryService, String deploymentId, String workflowName) {
+    try (InputStream bpmn =
+        repositoryService.getResourceAsStream(deploymentId, bpmnResourceName(workflowName))) {
+      return bpmn.readAllBytes();
+    } catch (IOException e) {
+      throw new UncheckedIOException(
+          "Cannot read the deployed BPMN of workflow '%s'".formatted(workflowName), e);
+    }
+  }
+
+  private static String bpmnResourceName(String workflowName) {
+    return "%s-workflow.bpmn20.xml".formatted(workflowName);
   }
 
   /**
@@ -515,10 +598,10 @@ public class WorkflowHandler {
     Workflow workflow = new Workflow(workflowDefinition);
     WorkflowBpmn bpmn = toBpmn(workflow);
     deleteWorkflowDefinition(workflowDefinition);
-    deploy(workflow, bpmn);
+    deploy(workflow, bpmn, !isMigrationContext);
   }
 
-  private void deploy(Workflow workflow, WorkflowBpmn bpmn) {
+  private void deploy(Workflow workflow, WorkflowBpmn bpmn, boolean drainOldVersions) {
     RepositoryService repositoryService = processEngine.getRepositoryService();
     ManagementService managementService = processEngine.getManagementService();
 
@@ -575,14 +658,20 @@ public class WorkflowHandler {
     // Deploy Main Workflow
     byte[] bpmnMainWorkflowBytes = bpmn.main();
     Deployment mainDeployment =
-        repositoryService
-            .createDeployment()
-            .addBytes(
-                String.format(
-                    "%s-workflow.bpmn20.xml", workflow.getMainWorkflow().getWorkflowName()),
-                bpmnMainWorkflowBytes)
-            .name(workflow.getMainWorkflow().getWorkflowName())
-            .deploy();
+        managementService.executeCommand(
+            commandContext -> {
+              DeploymentEntity deployed =
+                  (DeploymentEntity)
+                      repositoryService
+                          .createDeployment()
+                          .addBytes(
+                              bpmnResourceName(workflow.getMainWorkflow().getWorkflowName()),
+                              bpmnMainWorkflowBytes)
+                          .name(workflow.getMainWorkflow().getWorkflowName())
+                          .deploy();
+              keepSuspended(workflow.getWorkflowDefinition(), deployed, commandContext);
+              return deployed;
+            });
 
     // Deploy Trigger Workflow
     byte[] bpmnTriggerWorkflowBytes = bpmn.trigger();
@@ -594,23 +683,21 @@ public class WorkflowHandler {
                       repositoryService
                           .createDeployment()
                           .addBytes(
-                              String.format(
-                                  "%s-workflow.bpmn20.xml",
-                                  workflow.getTriggerWorkflow().getWorkflowName()),
+                              bpmnResourceName(workflow.getTriggerWorkflow().getWorkflowName()),
                               bpmnTriggerWorkflowBytes)
                           .name(workflow.getTriggerWorkflow().getWorkflowName())
                           .deploy();
-              keepSuspended(workflow.getWorkflowDefinition(), deployed, commandContext);
               return deployed;
             });
 
-    // Cleanup path is skipped in migration context. `redeployGovernanceWorkflows` in v1131 calls
-    // deploy() for every workflow_definition in a tight loop; combined with a large ACT_RE_PROCDEF
-    // backlog (customers with long-running approval instances accumulate tens of thousands of
-    // versions), running the drain per iteration turns migrate into a multi-hour job. Runtime
-    // user-CRUD deploys still trigger the drain below, so the backlog is not orphaned — it is
-    // just deferred out of the migration critical path.
-    if (!isMigrationContext) {
+    // Cleanup path is skipped in migration context and in the deploy on start (deployChanged).
+    // `redeployGovernanceWorkflows` in v1131 calls deploy() for every workflow_definition in a
+    // tight loop, as the deploy on start does after a release that changes how workflows are built;
+    // combined with a large ACT_RE_PROCDEF backlog (customers with long-running approval instances
+    // accumulate tens of thousands of versions), running the drain per iteration turns migrate, or
+    // a start, into a multi-hour job. Runtime user-CRUD deploys still trigger the drain below, so
+    // the backlog is not orphaned — it is just deferred out of the critical path.
+    if (drainOldVersions) {
       // Spared by version, not by deployment: a deploy of the same workflow that overlaps this one
       // may already have deployed a newer version, which this drain must not delete
       // (ADR:2026-10-29-a-workflow-redeploy-deploys-before-it-drains).
@@ -643,8 +730,9 @@ public class WorkflowHandler {
 
   /**
    * Flowable deploys every new process-definition version active. A workflow stored as suspended
-   * has its new trigger versions suspended in the transaction that deploys them, so no signal sees
-   * them active, and neither their timers nor a trigger start it. They are suspended by entity, as
+   * has its new main version suspended in the transaction that deploys it, so the trigger's filter
+   * starts no run from it; the trigger versions stay active so runs already open can finish
+   * (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started). They are suspended by entity, as
    * Flowable's own deploy-with-activation-date does: the new rows are not flushed yet, so a query
    * in this transaction would not find them.
    * ADR:2026-10-29-a-workflow-redeploy-deploys-before-it-drains
@@ -656,10 +744,13 @@ public class WorkflowHandler {
     if (!Boolean.TRUE.equals(workflowDefinition.getSuspended())) {
       return;
     }
+    // Only the main definition is suspended; the triggers stay active so open runs can finish.
     for (ProcessDefinitionEntity definition :
         deployment.getDeployedArtifacts(ProcessDefinitionEntity.class)) {
-      new SuspendProcessDefinitionCmd(definition, false, null, deployment.getTenantId())
-          .execute(commandContext);
+      if (workflowDefinition.getName().equals(definition.getKey())) {
+        new SuspendProcessDefinitionCmd(definition, false, null, deployment.getTenantId())
+            .execute(commandContext);
+      }
     }
   }
 
@@ -872,6 +963,13 @@ public class WorkflowHandler {
           "[WorkflowTrigger] Using latest version {} of process '{}'",
           latestDefinition.getVersion(),
           processDefinitionKey);
+      // The trigger stays active while its workflow is suspended, so a manual start is refused
+      // here, as Flowable refused it when the trigger itself was suspended.
+      String mainWorkflow = getMainWorkflowDefinitionNameFromTriggerProcess(processDefinitionKey);
+      if (!mainWorkflow.equals(processDefinitionKey) && isMainWorkflowSuspended(mainWorkflow)) {
+        throw new FlowableException(
+            "Cannot start process instance. Workflow %s is suspended".formatted(mainWorkflow));
+      }
 
       // Start process instance using the specific process definition ID (ensures latest version).
       // Flowable bulk-inserts process variables into ACT_RU_VARIABLE in its own transaction; under
@@ -921,7 +1019,7 @@ public class WorkflowHandler {
   }
 
   // A suspended workflow keeps its start subscription but starts nothing from it, so only
-  // subscriptions of active process definitions can take the signal.
+  // subscriptions that take the signal count, and a request sent meanwhile is retried until resume.
   private long activeSignalListeners(String signal) {
     RepositoryService repositoryService = processEngine.getRepositoryService();
     return processEngine
@@ -932,13 +1030,16 @@ public class WorkflowHandler {
         .list()
         .stream()
         .filter(
-            subscription ->
-                repositoryService
-                        .createProcessDefinitionQuery()
-                        .processDefinitionId(subscription.getProcessDefinitionId())
-                        .active()
-                        .count()
-                    > 0)
+            subscription -> {
+              ProcessDefinition definition =
+                  repositoryService
+                      .createProcessDefinitionQuery()
+                      .processDefinitionId(subscription.getProcessDefinitionId())
+                      .singleResult();
+              return definition != null
+                  && WorkflowSignalDispatcher.takesSignal(
+                      repositoryService, subscription, definition);
+            })
         .count();
   }
 
@@ -1230,6 +1331,42 @@ public class WorkflowHandler {
 
   public record ApprovalTaskContext(
       String processInstanceId, String nodeName, List<String> voters) {}
+
+  /**
+   * Where a prior approval task's cycle began, from its run's runtime state: the range it recorded,
+   * or, for a task opened by a server that recorded none, the version before its run's triggering
+   * edit, so that edit stays in the new task's cycle. A run that carries neither (opened on 1.13)
+   * leaves the start unknown. A change request run records neither by design.
+   */
+  public PriorStart priorApprovalStart(UUID customTaskId, EntityInterface<?> entity) {
+    final Task task = getTaskFromCustomTaskId(customTaskId);
+    PriorStart start = PriorStart.NONE;
+    if (task != null) {
+      TaskService taskService = processEngine.getTaskService();
+      String node = getParentActivityId(task.getExecutionId());
+      String variable = getNamespacedVariableName(node, ApprovalCycle.REVIEWED_RANGE_VARIABLE);
+      Object recorded = variable == null ? null : taskService.getVariable(task.getId(), variable);
+      Object triggeringVersion =
+          taskService.getVariable(
+              task.getId(),
+              getNamespacedVariableName(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE));
+      if (recorded != null) {
+        start =
+            new PriorStart(
+                ApprovalCycle.rangeFor(recorded, entity.getId()).stream()
+                    .mapToDouble(ReviewedRange::base)
+                    .findFirst(),
+                true);
+      } else if (triggeringVersion != null) {
+        start = new PriorStart(TriggeringChange.baseVersion(entity, triggeringVersion), true);
+      } else if (taskService.getVariable(
+              task.getId(), getNamespacedVariableName(GLOBAL_NAMESPACE, CHANGE_REQUEST_ID_VARIABLE))
+          == null) {
+        start = PriorStart.UNKNOWN;
+      }
+    }
+    return start;
+  }
 
   public ApprovalTaskContext approvalTaskContext(UUID customTaskId) {
     final Task task = getTaskFromCustomTaskId(customTaskId);
@@ -2215,6 +2352,12 @@ public class WorkflowHandler {
    * older deployment left for an entity type the trigger is now deployed without is started.
    */
   public boolean triggerWorkflow(String workflowName) {
+    // The trigger stays active while its workflow is suspended, so a manual start is refused here
+    // as triggerByKey refuses it.
+    if (isMainWorkflowSuspended(workflowName)) {
+      throw new FlowableException(
+          "Cannot start process instance. Workflow %s is suspended".formatted(workflowName));
+    }
     RuntimeService runtimeService = processEngine.getRuntimeService();
     String baseProcessKey = getTriggerWorkflowId(workflowName);
     WorkflowDefinition workflowDefinition = getStoredWorkflowDefinition(workflowName);
@@ -2351,104 +2494,138 @@ public class WorkflowHandler {
   }
 
   public boolean isWorkflowSuspended(String workflowName) {
-    RepositoryService repositoryService = processEngine.getRepositoryService();
-    String triggerWorkflowId = getTriggerWorkflowId(workflowName);
-
-    // Get ALL latest versions of matching process definitions
-    List<ProcessDefinition> processDefinitions =
-        repositoryService
-            .createProcessDefinitionQuery()
-            .processDefinitionKeyLike(triggerWorkflowId + "%")
-            .latestVersion()
-            .list(); // Use list() to handle both single and multiple
-
-    if (processDefinitions.isEmpty()) {
+    List<ProcessDefinition> triggers = triggerDefinitions(workflowName);
+    if (triggers.isEmpty()) {
       throw new IllegalArgumentException(
           "Process Definition not found for workflow: " + workflowName);
     }
-
-    // Check if all are suspended
-    boolean allSuspended = processDefinitions.stream().allMatch(ProcessDefinition::isSuspended);
-    boolean allActive = processDefinitions.stream().noneMatch(ProcessDefinition::isSuspended);
-
-    if (!allSuspended && !allActive) {
-      LOG.warn(
-          "Workflow '{}' has inconsistent suspension state across {} process definitions",
-          workflowName,
-          processDefinitions.size());
-    }
-
-    return allSuspended;
+    // Earlier servers suspended the trigger definitions instead of the main one.
+    return isMainWorkflowSuspended(workflowName)
+        || triggers.stream().allMatch(ProcessDefinition::isSuspended);
   }
 
+  /**
+   * Whether a trigger may skip starting a run because the workflow is suspended. False before the
+   * engine starts, so a trigger evaluated outside a running server keeps its filter result.
+   */
+  public static boolean stopsNewRuns(String workflowName) {
+    return initialized && instance.isMainWorkflowSuspended(workflowName);
+  }
+
+  /** Whether new runs of the workflow are stopped: its latest main definition is suspended. */
+  public boolean isMainWorkflowSuspended(String workflowName) {
+    return WorkflowSignalDispatcher.isSuspended(processEngine.getRepositoryService(), workflowName);
+  }
+
+  /**
+   * Stops new runs and lets the open ones finish. An approval run is a call activity of its trigger
+   * run, and Flowable refuses to end a call activity whose parent run or parent definition is
+   * suspended, so the trigger stays active and the main definition is suspended instead; the
+   * trigger's filter starts nothing while it is
+   * (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
+   */
   public void suspendWorkflow(String workflowName) {
     RepositoryService repositoryService = processEngine.getRepositoryService();
-    String triggerWorkflowId = getTriggerWorkflowId(workflowName);
-
-    // Get ALL latest versions of matching process definitions
-    List<ProcessDefinition> processDefinitions =
-        repositoryService
-            .createProcessDefinitionQuery()
-            .processDefinitionKeyLike(triggerWorkflowId + "%")
-            .latestVersion()
-            .list();
-
-    if (processDefinitions.isEmpty()) {
+    List<ProcessDefinition> triggers = triggerDefinitions(workflowName);
+    if (triggers.isEmpty()) {
       throw new IllegalArgumentException(
           "Process Definition not found for workflow: " + workflowName);
     }
-
-    // Check if all are already suspended
-    if (processDefinitions.stream().allMatch(ProcessDefinition::isSuspended)) {
-      LOG.debug("Workflow '{}' is already suspended.", workflowName);
-      return;
-    }
-
-    // Suspend each process definition that isn't already suspended
-    for (ProcessDefinition pd : processDefinitions) {
-      if (!pd.isSuspended()) {
-        // Use suspendProcessDefinitionById to suspend only this specific version
-        repositoryService.suspendProcessDefinitionById(pd.getId(), true, null);
-        LOG.debug("Suspended process definition: {} (version {})", pd.getKey(), pd.getVersion());
+    for (ProcessDefinition main : mainDefinitions(workflowName)) {
+      if (!main.isSuspended()) {
+        repositoryService.suspendProcessDefinitionById(main.getId(), false, null);
+        LOG.debug(
+            "Suspended process definition: {} (version {})", main.getKey(), main.getVersion());
       }
     }
-
+    activateTriggers(triggers);
+    activateSuspendedRuns(workflowName);
     LOG.info("Successfully suspended workflow '{}'", workflowName);
   }
 
   public void resumeWorkflow(String workflowName) {
     RepositoryService repositoryService = processEngine.getRepositoryService();
-    String triggerWorkflowId = getTriggerWorkflowId(workflowName);
-
-    // Get ALL latest versions of matching process definitions
-    List<ProcessDefinition> processDefinitions =
-        repositoryService
-            .createProcessDefinitionQuery()
-            .processDefinitionKeyLike(triggerWorkflowId + "%")
-            .latestVersion()
-            .list();
-
-    if (processDefinitions.isEmpty()) {
+    List<ProcessDefinition> triggers = triggerDefinitions(workflowName);
+    if (triggers.isEmpty()) {
       throw new IllegalArgumentException(
           "Process Definition not found for workflow: " + workflowName);
     }
-
-    // Check if all are already active
-    if (processDefinitions.stream().noneMatch(ProcessDefinition::isSuspended)) {
-      LOG.debug("Workflow '{}' is already active.", workflowName);
-      return;
-    }
-
-    // Resume each process definition that is suspended
-    for (ProcessDefinition pd : processDefinitions) {
-      if (pd.isSuspended()) {
-        // Use activateProcessDefinitionById to activate only this specific version
-        repositoryService.activateProcessDefinitionById(pd.getId(), true, null);
-        LOG.debug("Activated process definition: {} (version {})", pd.getKey(), pd.getVersion());
+    for (ProcessDefinition main : mainDefinitions(workflowName)) {
+      if (main.isSuspended()) {
+        repositoryService.activateProcessDefinitionById(main.getId(), false, null);
+        LOG.debug(
+            "Activated process definition: {} (version {})", main.getKey(), main.getVersion());
       }
     }
-
+    activateTriggers(triggers);
+    activateSuspendedRuns(workflowName);
     LOG.info("Successfully resumed workflow '{}'", workflowName);
+  }
+
+  /** Whether the workflow has a run in progress, in its main process or in one of its triggers. */
+  public boolean hasOpenRuns(String workflowName) {
+    RuntimeService runtimeService = processEngine.getRuntimeService();
+    return runtimeService.createProcessInstanceQuery().processDefinitionKey(workflowName).count()
+            > 0
+        || runtimeService
+                .createProcessInstanceQuery()
+                .processDefinitionKeyLike(getTriggerWorkflowId(workflowName) + "%")
+                .count()
+            > 0;
+  }
+
+  private List<ProcessDefinition> triggerDefinitions(String workflowName) {
+    return processEngine
+        .getRepositoryService()
+        .createProcessDefinitionQuery()
+        .processDefinitionKeyLike(getTriggerWorkflowId(workflowName) + "%")
+        .latestVersion()
+        .list();
+  }
+
+  private List<ProcessDefinition> mainDefinitions(String workflowName) {
+    return processEngine
+        .getRepositoryService()
+        .createProcessDefinitionQuery()
+        .processDefinitionKey(workflowName)
+        .latestVersion()
+        .list();
+  }
+
+  // Earlier servers suspended the trigger definitions with their runs, which left open tasks
+  // unable to finish; the triggers stay active now.
+  private void activateTriggers(List<ProcessDefinition> triggers) {
+    RepositoryService repositoryService = processEngine.getRepositoryService();
+    for (ProcessDefinition trigger : triggers) {
+      if (trigger.isSuspended()) {
+        repositoryService.activateProcessDefinitionById(trigger.getId(), false, null);
+        LOG.info(
+            "Reactivated trigger definition {} (version {})",
+            trigger.getKey(),
+            trigger.getVersion());
+      }
+    }
+  }
+
+  private void activateSuspendedRuns(String workflowName) {
+    RuntimeService runtimeService = processEngine.getRuntimeService();
+    List<ProcessInstance> suspended = new ArrayList<>();
+    suspended.addAll(
+        runtimeService
+            .createProcessInstanceQuery()
+            .processDefinitionKeyLike(getTriggerWorkflowId(workflowName) + "%")
+            .suspended()
+            .list());
+    suspended.addAll(
+        runtimeService
+            .createProcessInstanceQuery()
+            .processDefinitionKey(workflowName)
+            .suspended()
+            .list());
+    for (ProcessInstance run : suspended) {
+      runtimeService.activateProcessInstanceById(run.getId());
+      LOG.info("Reactivated suspended run {} of {}", run.getId(), run.getProcessDefinitionKey());
+    }
   }
 
   public void terminateWorkflow(String workflowName) {

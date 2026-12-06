@@ -42,6 +42,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.configuration.rdf.CustomOntology;
@@ -53,6 +54,7 @@ import org.openmetadata.schema.api.data.RdfEntityDiff;
 import org.openmetadata.schema.api.rdf.AgentSparqlError;
 import org.openmetadata.schema.api.rdf.AgentSparqlQuery;
 import org.openmetadata.schema.api.rdf.AgentSparqlResponse;
+import org.openmetadata.schema.api.rdf.EntityGraph;
 import org.openmetadata.schema.api.rdf.RdfInferenceStatus;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.schema.api.rdf.RdfStatus;
@@ -97,6 +99,7 @@ import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 
@@ -143,7 +146,8 @@ public class RdfResource {
         RdfRepository::getInstanceOrNull,
         null,
         null,
-        RdfProjectionStateResolver::resolveConfigured);
+        RdfProjectionStateResolver::resolveConfigured,
+        RdfProjectionStateResolver::resolveConfiguredForScope);
   }
 
   RdfResource(Authorizer authorizer, Supplier<RdfRepository> repositorySupplier) {
@@ -191,13 +195,30 @@ public class RdfResource {
       final RdfEntityDiffService entityDiffService,
       final InferenceRuleService inferenceRuleService,
       final Supplier<RdfProjectionState> projectionStateSupplier) {
+    this(
+        authorizer,
+        repositorySupplier,
+        entityDiffService,
+        inferenceRuleService,
+        projectionStateSupplier,
+        scope -> Objects.requireNonNull(projectionStateSupplier).get());
+  }
+
+  RdfResource(
+      final Authorizer authorizer,
+      final Supplier<RdfRepository> repositorySupplier,
+      final RdfEntityDiffService entityDiffService,
+      final InferenceRuleService inferenceRuleService,
+      final Supplier<RdfProjectionState> projectionStateSupplier,
+      final Function<AccessScope, RdfProjectionState> agentProjectionStateResolver) {
     this.authorizer = Objects.requireNonNull(authorizer);
     this.repositorySupplier = Objects.requireNonNull(repositorySupplier);
     this.entityDiffService = entityDiffService;
     this.inferenceRuleService = inferenceRuleService;
     this.projectionStateSupplier = Objects.requireNonNull(projectionStateSupplier);
     this.agentSparqlService =
-        AgentSparqlService.forRepository(this::requireRdfRepository, projectionStateSupplier);
+        AgentSparqlService.forRepository(
+            this::requireRdfRepository, Objects.requireNonNull(agentProjectionStateResolver));
   }
 
   private RdfRepository getRdfRepository() {
@@ -1061,7 +1082,10 @@ public class RdfResource {
         @ApiResponse(
             responseCode = "200",
             description = "Graph data with nodes and edges",
-            content = @Content(mediaType = MediaType.APPLICATION_JSON)),
+            content =
+                @Content(
+                    mediaType = MediaType.APPLICATION_JSON,
+                    schema = @Schema(implementation = EntityGraph.class))),
         @ApiResponse(responseCode = "404", description = "Entity not found"),
         @ApiResponse(responseCode = "503", description = "RDF service not enabled")
       })
@@ -1344,8 +1368,9 @@ public class RdfResource {
           "Runs a SPARQL SELECT against the server-configured RDF dataset and default graph with"
               + " inference disabled. Requires the ExecuteSparqlQuery operation on the rdf"
               + " resource, granted by a policy that names it. FROM, FROM NAMED, GRAPH, SERVICE,"
-              + " and non-SELECT forms are rejected. Results are not filtered by persona or by"
-              + " asset-level permissions. Returns 503 PROJECTION_NOT_READY while the RDF"
+              + " and non-SELECT forms are rejected. Non-admin callers have their RBAC Policy AST"
+              + " pushed down to Fuseki via X-OpenMetadata-Policy-Ast. Returns 503"
+              + " PROJECTION_NOT_READY while the RDF"
               + " projection is rebuilding or degraded.",
       requestBody =
           @RequestBody(
@@ -1405,7 +1430,9 @@ public class RdfResource {
                   new OperationContext(Entity.RDF, MetadataOperation.EXECUTE_SPARQL_QUERY),
                   RdfQueryResourceContext.INSTANCE);
               return agentSparqlService.execute(
-                  caller.effectiveUser(), AgentSparqlTransport.readQuery(requestBody));
+                  caller.effectiveUser(),
+                  AgentSparqlTransport.readQuery(requestBody),
+                  AccessScope.forSecurityContext(securityContext));
             });
     return Response.ok(result.body(), MediaType.APPLICATION_JSON_TYPE).build();
   }

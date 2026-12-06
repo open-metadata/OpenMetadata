@@ -57,8 +57,10 @@ import { Conversation } from '../../../generated/entity/feed/conversation';
 import { ConversationFilterType } from '../../../generated/type/conversationFilterType';
 import { useAuth } from '../../../hooks/authHooks';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useDomainStore } from '../../../hooks/useDomainStore';
 import { useElementInView } from '../../../hooks/useElementInView';
+import { useEntityFeedLink } from '../../../hooks/useEntityFeedLink';
 import { useFqn } from '../../../hooks/useFqn';
 import { FeedCounts } from '../../../interface/feed.interface';
 import { getEntityActivityByFqn } from '../../../rest/activityAPI';
@@ -78,7 +80,6 @@ import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
 import SomethingWentWrongPlaceholder from '../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../common/Loader/Loader';
-import '../../MyData/Widgets/FeedsWidget/feeds-widget.less';
 import ActivityFeedListV1New from '../ActivityFeedList/ActivityFeedListV1New.component';
 import TaskListV1 from '../ActivityFeedList/TaskListV1.component';
 import FeedPanelBodyV1New from '../ActivityFeedPanel/FeedPanelBodyV1New';
@@ -95,6 +96,9 @@ import {
 } from './ActivityFeedTab.interface';
 import { isListLoadFailed } from './ActivityFeedTab.utils';
 
+const ActivityFeedEntityTab = withSuspenseFallback(
+  lazy(() => import('../../activity-feed/ActivityFeed/ActivityFeedEntityTab'))
+);
 const TaskTabNew = withSuspenseFallback(
   lazy(() =>
     import('../../Entity/Task/TaskTab/TaskTabNew.component').then((m) => ({
@@ -102,11 +106,6 @@ const TaskTabNew = withSuspenseFallback(
     }))
   )
 );
-
-const componentsVisibility = {
-  showThreadIcon: false,
-  showRepliesContainer: true,
-};
 
 /**
  * The three task-count scopes: my own profile counts every task visible to me,
@@ -378,22 +377,18 @@ const ActivityFeedTabList = ({
 
   return (
     <ActivityFeedListV1New
-      hidePopover
       activeFeedId={selectedActivity?.id ?? selectedThread?.id}
       activityList={isAllTab ? activityEvents : undefined}
-      componentsVisibility={componentsVisibility}
       emptyPlaceholderDescription={emptyPlaceholderDescription}
       emptyPlaceholderText={emptyPlaceholderText}
       feedList={entityThread}
       handlePanelResize={onPanelResize}
       isForFeedTab={false}
-      isFullWidth={isFullWidth}
       isLoading={isReplacingList || (isAllTab && Boolean(isActivityLoading))}
       selectedActivity={selectedActivity}
       selectedThread={selectedThread}
       showThread={false}
       onActivityClick={onActivityClick}
-      onAfterClose={onAfterClose}
       onFeedClick={onFeedClick}
     />
   );
@@ -479,7 +474,7 @@ const ActivityFeedTabRightPanel = ({
   );
 };
 
-export const ActivityFeedTab = ({
+const ClassicActivityFeedTab = ({
   owners = [],
   columns,
   entityType,
@@ -1074,11 +1069,6 @@ export const ActivityFeedTab = ({
             showActivityFeedEditor
             showThread
             feed={selectedThread}
-            handlePanelResize={handlePanelResize}
-            hidePopover={false}
-            isFullWidth={isFullWidth}
-            onAfterClose={handleAfterTaskClose}
-            onUpdateEntityDetails={onUpdateEntityDetails}
           />
         </div>
       );
@@ -1088,15 +1078,7 @@ export const ActivityFeedTab = ({
       // Activities are read-only change events — no comment editor / replies.
       return (
         <div id="activity-panel">
-          <FeedPanelBodyV1New
-            isOpenInDrawer
-            activity={selectedActivity}
-            handlePanelResize={handlePanelResize}
-            hidePopover={false}
-            isFullWidth={isFullWidth}
-            onAfterClose={handleAfterTaskClose}
-            onUpdateEntityDetails={onUpdateEntityDetails}
-          />
+          <FeedPanelBodyV1New isOpenInDrawer activity={selectedActivity} />
         </div>
       );
     }
@@ -1199,5 +1181,25 @@ export const ActivityFeedTab = ({
         />
       )}
     </div>
+  );
+};
+
+/**
+ * An entity page's Activity Feeds & Tasks tab: in AI mode, where the new Inbox
+ * lives, the Inbox's Activity and Tasks for the entity; the existing tab
+ * otherwise, and always on a user's profile.
+ */
+export const ActivityFeedTab = (props: ActivityFeedTabProps) => {
+  const isAiMode = useIsAiMode();
+  const entityLink = useEntityFeedLink(props.entityType, props.urlFqn);
+
+  return isAiMode && entityLink ? (
+    <ActivityFeedEntityTab
+      entityLink={entityLink}
+      onFeedUpdate={props.onFeedUpdate}
+      onUpdateEntityDetails={props.onUpdateEntityDetails}
+    />
+  ) : (
+    <ClassicActivityFeedTab {...props} />
   );
 };

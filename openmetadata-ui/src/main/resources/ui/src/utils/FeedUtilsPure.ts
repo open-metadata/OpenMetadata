@@ -13,8 +13,8 @@
 
 import type { AxiosError } from 'axios';
 import { isUndefined } from 'lodash';
+import { Marked } from 'marked';
 import type { Dispatch, SetStateAction } from 'react';
-import Showdown from 'showdown';
 import TurndownService from 'turndown';
 import { FQN_SEPARATOR_CHAR } from '../constants/char.constants';
 import { ROUTES } from '../constants/constants';
@@ -30,8 +30,6 @@ import {
   teamsLinkRegEx,
 } from '../constants/Feeds.constants';
 import { EntityType, FqnPart, TabSpecificField } from '../enums/entity.enum';
-import type { EntityTestResultSummaryObject } from '../generated/entity/feed/testCaseResult';
-import { TestCaseStatus } from '../generated/entity/feed/testCaseResult';
 import type { FeedCounts } from '../interface/feed.interface';
 import { getEntityActivityByFqn } from '../rest/activityAPI';
 import { listConversations } from '../rest/conversationsAPI';
@@ -69,7 +67,7 @@ export const getEntityField = (entityLink: string) => {
  * Task entities have about as EntityReference: { id, type, fullyQualifiedName }
  * Conversations have about as string: <#E::table::fqn>
  */
-export const isEntityReferenceAbout = (
+const isEntityReferenceAbout = (
   about: string | { type?: string; fullyQualifiedName?: string } | undefined
 ): about is { type?: string; fullyQualifiedName?: string } => {
   return typeof about === 'object' && about !== null;
@@ -109,21 +107,6 @@ export const getEntityFQNFromAbout = (
   }
 
   return EntityLink.getEntityFqn(about);
-};
-
-export const getReplyText = (
-  count: number,
-  singular?: string,
-  plural?: string
-) => {
-  if (count === 0) {
-    return t('label.reply-in-conversation');
-  }
-  if (count === 1) {
-    return `${count} ${singular ?? t('label.older-reply-lowercase')}`;
-  }
-
-  return `${count} ${plural ?? t('label.older-reply-plural-lowercase')}`;
 };
 
 export const buildMentionLink = (entityType: string, entityFqn: string) => {
@@ -309,53 +292,6 @@ export const getFeedChangeFieldLabel = (fieldName?: EntityField) => {
   return isUndefined(fieldName) ? '' : fieldNameLabelMapping[fieldName];
 };
 
-export const getTestCaseNameListForResult = (
-  testResultSummary: Array<EntityTestResultSummaryObject>,
-  status: TestCaseStatus
-) =>
-  testResultSummary.reduce((acc, curr) => {
-    if (curr.status === status) {
-      acc.push(curr.testCaseName ?? '');
-    }
-
-    return acc;
-  }, [] as Array<string>);
-
-export const formatTestStatusData = (
-  testResultSummary: Array<EntityTestResultSummaryObject>
-) => {
-  const successCases = getTestCaseNameListForResult(
-    testResultSummary,
-    TestCaseStatus.Success
-  );
-  const failedCases = getTestCaseNameListForResult(
-    testResultSummary,
-    TestCaseStatus.Failed
-  );
-  const abortedCases = getTestCaseNameListForResult(
-    testResultSummary,
-    TestCaseStatus.Aborted
-  );
-
-  return {
-    success: {
-      status: TestCaseStatus.Success,
-      count: successCases.length,
-      testCases: successCases,
-    },
-    failed: {
-      status: TestCaseStatus.Failed,
-      count: failedCases.length,
-      testCases: failedCases,
-    },
-    aborted: {
-      status: TestCaseStatus.Aborted,
-      count: abortedCases.length,
-      testCases: abortedCases,
-    },
-  };
-};
-
 export const HTMLToMarkdown = new TurndownService({
   bulletListMarker: '-',
   fence: '```',
@@ -374,12 +310,72 @@ export const HTMLToMarkdown = new TurndownService({
     },
   });
 
-export const MarkdownToHTMLConverter = new Showdown.Converter({
-  strikethrough: true,
-  tables: true,
-  tasklists: true,
-  simpleLineBreaks: true,
+const headingCounts = new Map<string, number>();
+const feedMarkdownConverter = new Marked({
+  gfm: true,
+  breaks: true,
+  tokenizer: {
+    del(source) {
+      // Single tildes are literal in stored feed messages.
+      return source.startsWith('~~') ? false : undefined;
+    },
+    // Feeds historically link explicit Markdown links, not bare URLs or dotted names.
+    url: () => undefined,
+  },
+  renderer: {
+    br: () => '<br />\n',
+    // Retain the task-list markup used by existing feed/editor content.
+    listitem(text, task) {
+      const attributes = task
+        ? ' class="task-list-item" style="list-style-type: none;"'
+        : '';
+
+      return `<li${attributes}>${text}</li>\n`;
+    },
+    checkbox(checked) {
+      return `<input type="checkbox" disabled style="margin: 0px 0.35em 0.25em -1.6em; vertical-align: middle;"${
+        checked ? ' checked' : ''
+      }>`;
+    },
+    tablecell(content, flags) {
+      const tag = flags.header ? 'th' : 'td';
+      const alignment = flags.align
+        ? ` style="text-align:${flags.align};"`
+        : '';
+
+      return `<${tag}${alignment}>${content}</${tag}>\n`;
+    },
+  },
+  extensions: [
+    {
+      name: 'heading',
+      renderer(token) {
+        // Existing documentation links use ASCII IDs derived from the Markdown source.
+        const base = token.text.replace(/[^\w]/g, '').toLowerCase();
+        const count = headingCounts.get(base) ?? 0;
+        headingCounts.set(base, count + 1);
+        const id = count ? `${base}-${count}` : base;
+        const text = this.parser.parseInline(token.tokens ?? []);
+
+        return `<h${token.depth} id="${id}">${text}</h${token.depth}>\n`;
+      },
+    },
+  ],
 });
+
+export const MarkdownToHTMLConverter = {
+  makeHtml(markdown: string): string {
+    try {
+      // The lexer/parser API keeps makeHtml synchronous.
+      return feedMarkdownConverter
+        .parser(feedMarkdownConverter.lexer(markdown))
+        .trimEnd();
+    } finally {
+      // Drop each document's IDs so duplicate headings never affect the next render.
+      headingCounts.clear();
+    }
+  },
+};
 
 export const prepareFeedLink = (
   entityType: string,

@@ -83,6 +83,7 @@ export * from './base/select/tag-select';
 export * from './base/skeleton/skeleton';
 export * from './base/skeleton/skeleton-paragraph';
 export * from './base/slider/slider';
+export * from './base/sparkline/sparkline';
 export * from './base/tags/base-components/tag-checkbox';
 export * from './base/tags/base-components/tag-close-x';
 export * from './base/tags/tags';
@@ -98,6 +99,7 @@ export * from './application/form-field/form-field.types';
 export * from './application/form-field/form-item-label';
 export * from './application/form-field/fields/color-picker-field';
 export * from './application/form-field/fields/icon-picker-field';
+export { CoverImageUploadField } from './application/form-field/fields/cover-image-upload-field';
 export * from './application/form-field/field-doc-panel';
 export * from './application/form-field/field-doc-popover';
 export {
@@ -161,6 +163,9 @@ export * from './application/date-picker/date-range-picker';
 export * from './application/date-picker/range-calendar';
 export * from './application/date-picker/range-preset';
 export * from './application/empty-placeholder/empty-placeholder';
+export * from './application/context-card/context-card';
+export * from './application/context-card/context-card.types';
+export * from './application/context-card/context-hover-card';
 export * from './application/hover-card/hover-card';
 export * from './application/modals/modal';
 export * from './application/modals/simple-modal';
@@ -173,6 +178,7 @@ export * from './application/popover/popover';
 export * from './application/confirm-popover/confirm-popover';
 export * from './application/progress-steps/progress-steps';
 export { SlideoutMenu } from './application/slideout-menus/slideout-menu';
+export * from './application/scroll-shadow/scroll-shadow';
 export * from './application/table/table';
 export {
   GridList,
@@ -194,6 +200,10 @@ export * from './common/document-title/document-title';
 
 // Page header
 export * from './application/page-header/page-header';
+export * from './application/stat-card/stat-card';
+export * from './application/user/user-avatar';
+export * from './application/user/user-avatar-stack';
+export * from './application/user/user-badge';
 
 // Foundations
 export * from './foundations/dot-icon';

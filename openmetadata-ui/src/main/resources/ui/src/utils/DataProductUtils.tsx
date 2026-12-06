@@ -29,7 +29,6 @@ import TabsLabel from '../components/common/TabsLabel/TabsLabel.component';
 import { GenericTab } from '../components/Customization/GenericTab/GenericTab';
 import { CommonWidgets } from '../components/DataAssets/CommonWidgets/CommonWidgets';
 import { DataProductDomainWidget } from '../components/DataProducts/DataProductDomainWidget/DataProductDomainWidget';
-import DataQualityDashboard from '../components/DataQuality/DataQualityDashboard/DataQualityDashboard.component';
 import { EntityDetailsObjectInterface } from '../components/Explore/ExplorePage.interface';
 import type { AssetsTabRef } from '../components/Glossary/GlossaryTerms/tabs/AssetsTabs.component';
 import { OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
@@ -42,6 +41,7 @@ import { Operation } from '../generated/entity/policies/policy';
 import { PageType } from '../generated/system/ui/page';
 import { FeedCounts } from '../interface/feed.interface';
 import { WidgetConfig } from '../pages/CustomizablePage/CustomizablePage.interface';
+import { LazyDataQualityDashboard } from './Domain/LazyDomainComponents';
 import { getEntityName } from './EntityNameUtils';
 import { t } from './i18next/LocalUtil';
 import {
@@ -68,6 +68,12 @@ const ActivityFeedProvider = withSuspenseFallback(
   )
 );
 
+const ActivityFeedTabLabel = withSuspenseFallback(
+  lazy(
+    () =>
+      import('../components/activity-feed/ActivityFeed/ActivityFeedTabLabel')
+  )
+);
 const ActivityFeedTab = withSuspenseFallback(
   lazy(() =>
     import(
@@ -222,8 +228,9 @@ const getDataProductNonVersionTabs = ({
 }: DataProductNonVersionTabsProps) => [
   {
     label: (
-      <TabsLabel
+      <ActivityFeedTabLabel
         count={feedCount.totalCount}
+        entityType={EntityType.DATA_PRODUCT}
         id={EntityTabs.ACTIVITY_FEED}
         isActive={activeTab === EntityTabs.ACTIVITY_FEED}
         name={
@@ -236,8 +243,6 @@ const getDataProductNonVersionTabs = ({
     children: (
       <ActivityFeedProvider>
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.DATA_PRODUCT}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}
@@ -353,7 +358,7 @@ const getDataProductNonVersionTabs = ({
     ),
     key: EntityTabs.DATA_OBSERVABILITY,
     children: (
-      <DataQualityDashboard
+      <LazyDataQualityDashboard
         isGovernanceView
         hiddenFilters={['dataProducts']}
         initialFilters={

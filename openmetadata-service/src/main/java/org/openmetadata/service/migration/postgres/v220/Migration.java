@@ -18,15 +18,28 @@ import static org.openmetadata.service.migration.utils.DataMigrationStep.runOnce
 
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
+import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
+import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
 
 public class Migration extends MigrationProcessImpl {
+
   public Migration(final MigrationFile migrationFile) {
     super(migrationFile);
   }
 
   @Override
   public void runDataMigration() {
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        PersonalDateRecognizerMigration.STEP_NAME,
+        () -> PersonalDateRecognizerMigration.migrate(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        FileColumnSearchSettingsMigration.STEP_NAME,
+        () -> FileColumnSearchSettingsMigration.migrate(handle, POSTGRES));
     // Seeded policies are created only when missing, so the ontology author and reviewer policies
     // of an installed catalog gain the shape resource here. Idempotent.
     runOnce(

@@ -12,6 +12,7 @@
  */
 import { Page, Response } from '@playwright/test';
 import { KPI_DATA } from '../../constant/dataInsight';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
@@ -145,7 +146,7 @@ const test = base.extend<WidgetTestFixtures>({
 });
 
 test.beforeAll('Setup pre-requests', async ({ browser }) => {
-  test.slow(true);
+  test.setTimeout(test.info().timeout * 3);
 
   adminUser = new UserClass();
   testDomain = new Domain();
@@ -238,497 +239,577 @@ test.beforeEach(async ({ page }) => {
 // both the grid and the Add Widgets picker. Total Data Assets and My Tasks are
 // back as topic cards and have suites below again. What a card still offers is a title, a footer link out, and
 // removal/re-adding from the persona editor; that is what the four below check.
-test('Activity Feed Widget', async ({ browser, page, persona, testUser }) => {
-  test.slow(true);
+test(
+  'Activity Feed Widget',
+  migratedTo.split(
+    'src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx',
+    'ActivityResourceIT#test_personalFeedsCanBeScopedToAnotherUser'
+  ),
+  async ({ browser, page, persona, testUser }) => {
+    test.slow(true);
 
-  const widgetKey = 'KnowledgePanel.ActivityFeed';
-  const activitySummary = `Customize widgets activity ${uuid()}`;
+    const widgetKey = 'KnowledgePanel.ActivityFeed';
+    const activitySummary = `Customize widgets activity ${uuid()}`;
 
-  await test.step('Seed activity on a table the user owns', async () => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
+    await test.step('Seed activity on a table the user owns', async () => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
 
-    try {
-      // Owner first: `my-feed` is scoped to assets the viewer owns, so an
-      // event on an unowned table never reaches the card.
-      await activitySeedTable.setOwner(apiContext, {
-        id: testUser.responseData.id,
-        type: 'user',
+      try {
+        // Owner first: `my-feed` is scoped to assets the viewer owns, so an
+        // event on an unowned table never reaches the card.
+        await activitySeedTable.setOwner(apiContext, {
+          id: testUser.responseData.id,
+          type: 'user',
+        });
+        await insertActivityEventForTest(
+          apiContext,
+          activitySeedTable,
+          activitySummary
+        );
+      } finally {
+        await afterAction();
+      }
+
+      // The card read the feed when beforeEach landed; load it again so it
+      // reads the seeded event.
+      await redirectToHomePage(page);
+    });
+
+    await waitForLandingPageWidget(page, widgetKey);
+
+    await test.step('Test widget title and navigation', async () => {
+      await waitForAllLoadersToDisappear(page);
+      await verifyWidgetTitleAndNavigation(
+        page,
+        widgetKey,
+        'Team Activity',
+        `/users/${testUser.responseData.name}/activity_feed`
+      );
+    });
+
+    await test.step('Test widget displays activity', async () => {
+      const widget = await waitForLandingPageWidget(page, widgetKey);
+
+      // Pinned to the seeded table rather than to a non-empty list: the feed
+      // holds whatever else the user's assets saw, so a row count alone would
+      // pass on somebody else's activity.
+      await expect(
+        widget
+          .getByTestId('team-activity-rows')
+          .getByText(activitySeedTable.entityResponseData.name)
+      ).toBeVisible();
+    });
+
+    await test.step('Test widget customization', async () => {
+      await waitForAllLoadersToDisappear(page);
+      await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
+      await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
+    });
+  }
+);
+
+test(
+  'KPI Widget',
+  migratedTo.split(
+    'src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx',
+    'KpiResourceIT#get_kpiWithFields_200_OK'
+  ),
+  async ({ page, persona, kpiIds }) => {
+    test.slow(true);
+
+    const kpi = await test.step('Add KPI', async () => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      try {
+        await deleteSeededKpisOnChart(apiContext, 'owner');
+      } finally {
+        await afterAction();
+      }
+
+      await waitForAllLoadersToDisappear(page);
+
+      await sidebarClick(page, SidebarItem.DATA_INSIGHT);
+      await openDataInsightTab(page, 'kpi');
+
+      await page.getByTestId('add-kpi-btn').click();
+      const createdKpi = await addKpi(page, {
+        ...KPI_DATA[1],
+        displayName: `Widget Owner ${uuid()}`,
       });
-      await insertActivityEventForTest(
-        apiContext,
-        activitySeedTable,
-        activitySummary
-      );
-    } finally {
-      await afterAction();
-    }
+      kpiIds.push(createdKpi.id);
 
-    // The card read the feed when beforeEach landed; load it again so it
-    // reads the seeded event.
-    await redirectToHomePage(page);
-  });
-
-  await waitForLandingPageWidget(page, widgetKey);
-
-  await test.step('Test widget title and navigation', async () => {
-    await waitForAllLoadersToDisappear(page);
-    await verifyWidgetTitleAndNavigation(
-      page,
-      widgetKey,
-      'Team Activity',
-      `/users/${testUser.responseData.name}/activity_feed`
-    );
-  });
-
-  await test.step('Test widget displays activity', async () => {
-    const widget = await waitForLandingPageWidget(page, widgetKey);
-
-    // Pinned to the seeded table rather than to a non-empty list: the feed
-    // holds whatever else the user's assets saw, so a row count alone would
-    // pass on somebody else's activity.
-    await expect(
-      widget
-        .getByTestId('team-activity-rows')
-        .getByText(activitySeedTable.entityResponseData.name)
-    ).toBeVisible();
-  });
-
-  await test.step('Test widget customization', async () => {
-    await waitForAllLoadersToDisappear(page);
-    await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
-    await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
-  });
-});
-
-test('KPI Widget', async ({ page, persona, kpiIds }) => {
-  test.slow(true);
-
-  const kpi = await test.step('Add KPI', async () => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    try {
-      await deleteSeededKpisOnChart(apiContext, 'owner');
-    } finally {
-      await afterAction();
-    }
-
-    await waitForAllLoadersToDisappear(page);
-
-    await sidebarClick(page, SidebarItem.DATA_INSIGHT);
-    await openDataInsightTab(page, 'kpi');
-
-    await page.getByTestId('add-kpi-btn').click();
-    const createdKpi = await addKpi(page, {
-      ...KPI_DATA[1],
-      displayName: `Widget Owner ${uuid()}`,
+      return createdKpi;
     });
-    kpiIds.push(createdKpi.id);
 
-    return createdKpi;
-  });
+    await redirectToHomePage(page);
 
-  await redirectToHomePage(page);
-
-  await waitForAllLoadersToDisappear(page);
-
-  const widgetKey = 'KnowledgePanel.KPI';
-
-  await waitForLandingPageWidget(page, widgetKey);
-
-  await test.step('Test widget title and navigation', async () => {
     await waitForAllLoadersToDisappear(page);
-    await verifyWidgetTitleAndNavigation(
-      page,
-      widgetKey,
-      'Key Performance Indicators',
-      '/data-insights/kpi'
-    );
-  });
 
-  await test.step('Test widget loads KPI data correctly', async () => {
-    const kpiListResponse = page.waitForResponse((response) => {
-      const url = new URL(response.url());
+    const widgetKey = 'KnowledgePanel.KPI';
 
-      return (
-        response.request().method() === 'GET' &&
-        url.pathname === '/api/v1/kpi' &&
-        url.searchParams.get('fields') === 'dataInsightChart'
+    await waitForLandingPageWidget(page, widgetKey);
+
+    await test.step('Test widget title and navigation', async () => {
+      await waitForAllLoadersToDisappear(page);
+      await verifyWidgetTitleAndNavigation(
+        page,
+        widgetKey,
+        'Key Performance Indicators',
+        '/data-insights/kpi'
       );
     });
 
-    const kpiResultsResponse = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'GET' &&
-        new URL(response.url()).pathname ===
-          `/api/v1/kpi/${encodeURIComponent(kpi.fullyQualifiedName)}/kpiResult`
-    );
-
-    await redirectToHomePage(page);
-    await waitForAllLoadersToDisappear(page);
-
-    const widget = await waitForLandingPageWidget(page, widgetKey);
-
-    const list = await okJson<{ data: { id: string }[] }>(
-      await kpiListResponse,
-      'Widget KPI list'
-    );
-    expect(list.data).toEqual(
-      expect.arrayContaining([expect.objectContaining({ id: kpi.id })])
-    );
-    const results = await okJson<{ results: unknown[] }>(
-      await kpiResultsResponse,
-      `Widget results for ${kpi.fullyQualifiedName}`
-    );
-    expect(results.results.length).toBeGreaterThan(0);
-
-    // Wait for skeleton loader to disappear
-    await waitForAllLoadersToDisappear(page, 'entity-list-skeleton');
-
-    // The card lists one progress row per KPI rather than plotting a single
-    // chart, so the KPI having a row of its own is what proves it was read.
-    await expect(widget.getByTestId('kpi-rows')).toBeVisible();
-
-    const kpiRow = widget.getByTestId(`kpi-${kpi.id}`);
-
-    await expect(kpiRow).toBeVisible();
-    // The row names the KPI the way a reader set it up: its display name.
-    await expect(kpiRow).toContainText(kpi.displayName ?? kpi.name);
-  });
-
-  // The range is the window each KPI's results are read over, so switching it
-  // has to re-read them over the new span rather than relabel the old one.
-  await test.step('Test widget range filter re-reads the window', async () => {
-    const widget = await waitForLandingPageWidget(page, widgetKey);
-    const ninetyDayResults = waitForResponseWithStatus(
-      page,
-      (response) => {
+    await test.step('Test widget loads KPI data correctly', async () => {
+      const kpiListResponse = page.waitForResponse((response) => {
         const url = new URL(response.url());
 
         return (
           response.request().method() === 'GET' &&
-          url.pathname ===
+          url.pathname === '/api/v1/kpi' &&
+          url.searchParams.get('fields') === 'dataInsightChart'
+        );
+      });
+
+      const kpiResultsResponse = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'GET' &&
+          new URL(response.url()).pathname ===
             `/api/v1/kpi/${encodeURIComponent(
               kpi.fullyQualifiedName
-            )}/kpiResult` &&
-          Number(url.searchParams.get('endTs')) -
-            Number(url.searchParams.get('startTs')) ===
-            90 * 24 * 60 * 60 * 1000
-        );
-      },
-      200
-    );
+            )}/kpiResult`
+      );
 
-    await selectTopicCardFilterOption(page, widget, 'kpi-window-filter', '90');
-    await ninetyDayResults;
+      await redirectToHomePage(page);
+      await waitForAllLoadersToDisappear(page);
 
-    await expect(widget.getByTestId('kpi-window-filter')).toContainText(
-      'Last 90 days'
-    );
-    await expect(widget.getByTestId(`kpi-${kpi.id}`)).toBeVisible();
-  });
+      const widget = await waitForLandingPageWidget(page, widgetKey);
 
-  await test.step('Test widget customization', async () => {
+      const list = await okJson<{ data: { id: string }[] }>(
+        await kpiListResponse,
+        'Widget KPI list'
+      );
+      expect(list.data).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: kpi.id })])
+      );
+      const results = await okJson<{ results: unknown[] }>(
+        await kpiResultsResponse,
+        `Widget results for ${kpi.fullyQualifiedName}`
+      );
+      expect(results.results.length).toBeGreaterThan(0);
+
+      // Wait for skeleton loader to disappear
+      await waitForAllLoadersToDisappear(page, 'entity-list-skeleton');
+
+      // The card lists one progress row per KPI rather than plotting a single
+      // chart, so the KPI having a row of its own is what proves it was read.
+      await expect(widget.getByTestId('kpi-rows')).toBeVisible();
+
+      const kpiRow = widget.getByTestId(`kpi-${kpi.id}`);
+
+      await expect(kpiRow).toBeVisible();
+      // The row names the KPI the way a reader set it up: its display name.
+      await expect(kpiRow).toContainText(kpi.displayName ?? kpi.name);
+    });
+
+    // The range is the window each KPI's results are read over, so switching it
+    // has to re-read them over the new span rather than relabel the old one.
+    await test.step('Test widget range filter re-reads the window', async () => {
+      const widget = await waitForLandingPageWidget(page, widgetKey);
+      const ninetyDayResults = waitForResponseWithStatus(
+        page,
+        (response) => {
+          const url = new URL(response.url());
+
+          return (
+            response.request().method() === 'GET' &&
+            url.pathname ===
+              `/api/v1/kpi/${encodeURIComponent(
+                kpi.fullyQualifiedName
+              )}/kpiResult` &&
+            Number(url.searchParams.get('endTs')) -
+              Number(url.searchParams.get('startTs')) ===
+              90 * 24 * 60 * 60 * 1000
+          );
+        },
+        200
+      );
+
+      await selectTopicCardFilterOption(
+        page,
+        widget,
+        'kpi-window-filter',
+        '90'
+      );
+      await ninetyDayResults;
+
+      await expect(widget.getByTestId('kpi-window-filter')).toContainText(
+        'Last 90 days'
+      );
+      await expect(widget.getByTestId(`kpi-${kpi.id}`)).toBeVisible();
+    });
+
+    await test.step('Test widget customization', async () => {
+      await waitForAllLoadersToDisappear(page);
+      await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
+      await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
+    });
+  }
+);
+
+test(
+  'Domains Widget',
+  migratedTo.split(
+    'src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx',
+    'DocStoreResourceIT#personaLayoutIsReadableThroughPersonaAssignment'
+  ),
+  async ({ page, persona }) => {
+    test.slow(true);
+
+    const widgetKey = 'KnowledgePanel.Domains';
+
     await waitForAllLoadersToDisappear(page);
-    await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
-    await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
-  });
-});
 
-test('Domains Widget', async ({ page, persona }) => {
-  test.slow(true);
+    // Domains is part of the default layout now, so the flow is the reverse of
+    // what it was: the card is already there, and what has to work is taking it
+    // out of the persona layout and putting it back.
+    await waitForLandingPageWidget(page, widgetKey);
 
-  const widgetKey = 'KnowledgePanel.Domains';
+    await test.step('Test widget title and navigation', async () => {
+      await waitForAllLoadersToDisappear(page);
+      await verifyWidgetTitleAndNavigation(
+        page,
+        widgetKey,
+        'Domains',
+        '/domain'
+      );
+    });
 
-  await waitForAllLoadersToDisappear(page);
+    await test.step('Test widget displays domains', async () => {
+      await waitForAllLoadersToDisappear(page);
+      const widget = await waitForLandingPageWidget(page, widgetKey);
 
-  // Domains is part of the default layout now, so the flow is the reverse of
-  // what it was: the card is already there, and what has to work is taking it
-  // out of the persona layout and putting it back.
-  await waitForLandingPageWidget(page, widgetKey);
+      await expect(widget.getByTestId('domain-rows')).toBeVisible();
+    });
 
-  await test.step('Test widget title and navigation', async () => {
+    await test.step('Test widget customization', async () => {
+      await redirectToHomePage(page);
+      await waitForAllLoadersToDisappear(page);
+      await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
+      await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
+    });
+  }
+);
+
+test(
+  'Data Products Widget',
+  migratedTo.split(
+    'src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx',
+    'DocStoreResourceIT#personaLayoutIsReadableThroughPersonaAssignment'
+  ),
+  async ({ page, persona }) => {
+    test.slow(true);
+
+    const widgetKey = 'KnowledgePanel.DataProducts';
+
     await waitForAllLoadersToDisappear(page);
-    await verifyWidgetTitleAndNavigation(page, widgetKey, 'Domains', '/domain');
-  });
 
-  await test.step('Test widget displays domains', async () => {
-    await waitForAllLoadersToDisappear(page);
-    const widget = await waitForLandingPageWidget(page, widgetKey);
+    // Default-layout widget, same as Domains — present first, removed and
+    // re-added after.
+    await waitForLandingPageWidget(page, widgetKey);
 
-    await expect(widget.getByTestId('domain-rows')).toBeVisible();
-  });
+    await test.step('Test widget title and navigation', async () => {
+      await waitForAllLoadersToDisappear(page);
+      await verifyWidgetTitleAndNavigation(
+        page,
+        widgetKey,
+        'Data Products',
+        '/dataProduct'
+      );
+    });
 
-  await test.step('Test widget customization', async () => {
-    await redirectToHomePage(page);
-    await waitForAllLoadersToDisappear(page);
-    await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
-    await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
-  });
-});
+    await test.step('Test widget sort filter', async () => {
+      await waitForAllLoadersToDisappear(page);
+      await verifyDataProductsFilters(page, widgetKey);
+    });
 
-test('Data Products Widget', async ({ page, persona }) => {
-  test.slow(true);
+    await test.step('Test widget displays data products', async () => {
+      await waitForAllLoadersToDisappear(page);
+      const widget = await waitForLandingPageWidget(page, widgetKey);
 
-  const widgetKey = 'KnowledgePanel.DataProducts';
+      await expect(widget.getByTestId('data-product-rows')).toBeVisible();
+    });
 
-  await waitForAllLoadersToDisappear(page);
-
-  // Default-layout widget, same as Domains — present first, removed and
-  // re-added after.
-  await waitForLandingPageWidget(page, widgetKey);
-
-  await test.step('Test widget title and navigation', async () => {
-    await waitForAllLoadersToDisappear(page);
-    await verifyWidgetTitleAndNavigation(
-      page,
-      widgetKey,
-      'Data Products',
-      '/dataProduct'
-    );
-  });
-
-  await test.step('Test widget sort filter', async () => {
-    await waitForAllLoadersToDisappear(page);
-    await verifyDataProductsFilters(page, widgetKey);
-  });
-
-  await test.step('Test widget displays data products', async () => {
-    await waitForAllLoadersToDisappear(page);
-    const widget = await waitForLandingPageWidget(page, widgetKey);
-
-    await expect(widget.getByTestId('data-product-rows')).toBeVisible();
-  });
-
-  await test.step('Test widget customization', async () => {
-    await redirectToHomePage(page);
-    await waitForAllLoadersToDisappear(page);
-    await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
-    await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
-  });
-});
+    await test.step('Test widget customization', async () => {
+      await redirectToHomePage(page);
+      await waitForAllLoadersToDisappear(page);
+      await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
+      await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
+    });
+  }
+);
 
 // Ported from Collate's `LandingPageWidgets.spec.ts`: both cards moved into OSS
 // with the landing-page migration, so their lifecycle belongs beside the other
 // default-layout widgets rather than in a downstream suite.
-test('Context Center Widget', async ({ page, persona }) => {
-  test.slow(true);
+test(
+  'Context Center Widget',
+  migratedTo.split(
+    'src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx',
+    'DocStoreResourceIT#personaLayoutIsReadableThroughPersonaAssignment'
+  ),
+  async ({ page, persona }) => {
+    test.slow(true);
 
-  // The card is Context Center; the key is the Knowledge Center one it kept.
-  const widgetKey = 'KnowledgePanel.KnowledgeCenter';
+    // The card is Context Center; the key is the Knowledge Center one it kept.
+    const widgetKey = 'KnowledgePanel.KnowledgeCenter';
 
-  await waitForAllLoadersToDisappear(page);
-  await waitForLandingPageWidget(page, widgetKey);
-
-  await test.step('Test widget customization', async () => {
-    await redirectToHomePage(page);
     await waitForAllLoadersToDisappear(page);
-    await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
-    await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
-  });
-});
+    await waitForLandingPageWidget(page, widgetKey);
+
+    await test.step('Test widget customization', async () => {
+      await redirectToHomePage(page);
+      await waitForAllLoadersToDisappear(page);
+      await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
+      await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
+    });
+  }
+);
 
 // Total Data Assets, My Tasks and Pipeline Status are topic cards on keys the
 // retired widgets left behind (`TotalAssets`, `MyTask`) or a new one
 // (`PipelineStatus`). All three sit in the default layout, so what has to
 // work is taking each out of the persona layout and putting it back.
-test('Total Data Assets Widget', async ({ page, persona }) => {
-  test.slow(true);
+test(
+  'Total Data Assets Widget',
+  migratedTo.split(
+    'src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx',
+    'DocStoreResourceIT#personaLayoutIsReadableThroughPersonaAssignment'
+  ),
+  async ({ page, persona }) => {
+    test.slow(true);
 
-  const widgetKey = 'KnowledgePanel.TotalAssets';
+    const widgetKey = 'KnowledgePanel.TotalAssets';
 
-  await waitForAllLoadersToDisappear(page);
-  await waitForLandingPageWidget(page, widgetKey);
-
-  // Every lane seeds data assets, and without Data Insights the card falls
-  // back to a live count, so it is never empty here and its footer shows.
-  await test.step('Test widget title and navigation', async () => {
-    await verifyWidgetTitleAndNavigation(
-      page,
-      widgetKey,
-      'Total Data Assets',
-      '/explore'
-    );
-  });
-
-  await test.step('Test widget customization', async () => {
-    await redirectToHomePage(page);
     await waitForAllLoadersToDisappear(page);
-    await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
-    await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
-  });
-});
+    await waitForLandingPageWidget(page, widgetKey);
 
-test('My Tasks Widget', async ({ page, persona }) => {
-  test.slow(true);
-
-  const widgetKey = 'KnowledgePanel.MyTask';
-
-  await waitForAllLoadersToDisappear(page);
-  await waitForLandingPageWidget(page, widgetKey);
-
-  await test.step('Test widget customization', async () => {
-    await redirectToHomePage(page);
-    await waitForAllLoadersToDisappear(page);
-    await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
-    await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
-  });
-});
-
-test('Pipeline Status Widget', async ({ page, persona }) => {
-  test.slow(true);
-
-  const widgetKey = 'KnowledgePanel.PipelineStatus';
-
-  await waitForAllLoadersToDisappear(page);
-  await waitForLandingPageWidget(page, widgetKey);
-
-  await test.step('Test widget customization', async () => {
-    await redirectToHomePage(page);
-    await waitForAllLoadersToDisappear(page);
-    await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
-    await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
-  });
-});
-
-test('Data Quality Widget', async ({ browser, page, persona, testUser }) => {
-  test.slow(true);
-
-  const widgetKey = 'KnowledgePanel.DataQuality';
-
-  // The card only lists failing tests, so the test seeds one: a table the
-  // user owns, a test case on it, and a failed result.
-  const testCase =
-    await test.step('Seed a failing test the user owns', async () => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-
-      try {
-        await dataQualitySeedTable.setOwner(apiContext, {
-          id: testUser.responseData.id,
-          type: 'user',
-        });
-        const created = await dataQualitySeedTable.createTestCase(apiContext);
-        await dataQualitySeedTable.addTestCaseResult(
-          apiContext,
-          created.fullyQualifiedName ?? '',
-          {
-            result: 'Failed (landing page widget fixture)',
-            testCaseStatus: 'Failed',
-            timestamp: Date.now(),
-          }
-        );
-
-        // The card reads the search index, which lags the write. Gate on the
-        // exact query "My data" sends so the first UI read is already final.
-        await expect
-          .poll(
-            async () => {
-              const response = await apiContext.get(
-                '/api/v1/dataQuality/testCases/search/list',
-                {
-                  params: {
-                    includeAllTests: true,
-                    limit: 50,
-                    owner: testUser.responseData.name,
-                    q: '*',
-                    testCaseStatus: 'Failed',
-                  },
-                }
-              );
-              const body = await okJson<{ data: { id: string }[] }>(
-                response,
-                'Owned failing tests'
-              );
-
-              return body.data.map((item) => item.id);
-            },
-            { timeout: 60_000, intervals: [1_000, 2_000, 5_000] }
-          )
-          .toContain(created.id);
-
-        return created as typeof created & { id: string; name: string };
-      } finally {
-        await afterAction();
-      }
+    // Every lane seeds data assets, and without Data Insights the card falls
+    // back to a live count, so it is never empty here and its footer shows.
+    await test.step('Test widget title and navigation', async () => {
+      await verifyWidgetTitleAndNavigation(
+        page,
+        widgetKey,
+        'Total Data Assets',
+        '/explore'
+      );
     });
 
-  const isFailedTestsResponse = (response: Response) => {
-    const url = new URL(response.url());
+    await test.step('Test widget customization', async () => {
+      await redirectToHomePage(page);
+      await waitForAllLoadersToDisappear(page);
+      await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
+      await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
+    });
+  }
+);
 
-    return (
-      response.request().method() === 'GET' &&
-      url.pathname === '/api/v1/dataQuality/testCases/search/list' &&
-      url.searchParams.get('testCaseStatus') === 'Failed'
-    );
-  };
+test(
+  'My Tasks Widget',
+  migratedTo.split(
+    'src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx',
+    'DocStoreResourceIT#personaLayoutIsReadableThroughPersonaAssignment'
+  ),
+  async ({ page, persona }) => {
+    test.slow(true);
 
-  await redirectToHomePage(page);
-  const widget = await waitForLandingPageWidget(page, widgetKey);
+    const widgetKey = 'KnowledgePanel.MyTask';
 
-  await test.step('Scope to My data lists the seeded failure', async () => {
-    const mineResponse = waitForResponseWithStatus(
-      page,
-      (response) =>
-        isFailedTestsResponse(response) &&
-        new URL(response.url()).searchParams.get('owner') ===
-          testUser.responseData.name,
-      200
-    );
-
-    await selectTopicCardFilterOption(page, widget, 'dq-scope-filter', 'mine');
-    await mineResponse;
-
-    await expect(widget.getByTestId('dq-scope-filter')).toContainText(
-      'My Data'
-    );
-    await expect(widget.getByTestId('data-quality-rows')).toBeVisible();
-    await expect(widget.getByTestId(`dq-test-${testCase.id}`)).toContainText(
-      testCase.name
-    );
-  });
-
-  await test.step('Widening the range refetches the 90-day window', async () => {
-    const ninetyDayResponse = waitForResponseWithStatus(
-      page,
-      (response) => {
-        const url = new URL(response.url());
-
-        return (
-          isFailedTestsResponse(response) &&
-          Number(url.searchParams.get('endTimestamp')) -
-            Number(url.searchParams.get('startTimestamp')) ===
-            90 * 24 * 60 * 60 * 1000
-        );
-      },
-      200
-    );
-
-    await selectTopicCardFilterOption(page, widget, 'dq-range-filter', '90');
-    const response = await ninetyDayResponse;
-    const url = new URL(response.url());
-
-    // Scope survives the range change, and the window ends now.
-    expect(url.searchParams.get('owner')).toBe(testUser.responseData.name);
-    expect(
-      Math.abs(Number(url.searchParams.get('endTimestamp')) - Date.now())
-    ).toBeLessThan(5 * 60 * 1000);
-
-    await expect(widget.getByTestId('dq-range-filter')).toContainText(
-      'Last 90 days'
-    );
-    await expect(widget.getByTestId(`dq-test-${testCase.id}`)).toBeVisible();
-  });
-
-  await test.step('View test opens the test case page', async () => {
-    await widget.getByTestId(`dq-view-test-${testCase.id}`).click();
-
-    await expect
-      .poll(() => decodeURIComponent(new URL(page.url()).pathname))
-      .toContain(`/test-case/${testCase.fullyQualifiedName}`);
-  });
-
-  await test.step('Test widget customization', async () => {
-    await redirectToHomePage(page);
     await waitForAllLoadersToDisappear(page);
-    await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
-    await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
-  });
-});
+    await waitForLandingPageWidget(page, widgetKey);
+
+    await test.step('Test widget customization', async () => {
+      await redirectToHomePage(page);
+      await waitForAllLoadersToDisappear(page);
+      await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
+      await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
+    });
+  }
+);
+
+test(
+  'Pipeline Status Widget',
+  migratedTo.split(
+    'src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx',
+    'DocStoreResourceIT#personaLayoutIsReadableThroughPersonaAssignment'
+  ),
+  async ({ page, persona }) => {
+    test.slow(true);
+
+    const widgetKey = 'KnowledgePanel.PipelineStatus';
+
+    await waitForAllLoadersToDisappear(page);
+    await waitForLandingPageWidget(page, widgetKey);
+
+    await test.step('Test widget customization', async () => {
+      await redirectToHomePage(page);
+      await waitForAllLoadersToDisappear(page);
+      await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
+      await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
+    });
+  }
+);
+
+test(
+  'Data Quality Widget',
+  migratedTo.split(
+    'src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx',
+    'TestCaseResourceIT#test_searchListByOwnerAndFailedStatus_listsFailingTestsOnOwnedTables'
+  ),
+  async ({ browser, page, persona, testUser }) => {
+    test.slow(true);
+
+    const widgetKey = 'KnowledgePanel.DataQuality';
+
+    // The card only lists failing tests, so the test seeds one: a table the
+    // user owns, a test case on it, and a failed result.
+    const testCase =
+      await test.step('Seed a failing test the user owns', async () => {
+        const { apiContext, afterAction } = await performAdminLogin(browser);
+
+        try {
+          await dataQualitySeedTable.setOwner(apiContext, {
+            id: testUser.responseData.id,
+            type: 'user',
+          });
+          const created = await dataQualitySeedTable.createTestCase(apiContext);
+          await dataQualitySeedTable.addTestCaseResult(
+            apiContext,
+            created.fullyQualifiedName ?? '',
+            {
+              result: 'Failed (landing page widget fixture)',
+              testCaseStatus: 'Failed',
+              timestamp: Date.now(),
+            }
+          );
+
+          // The card reads the search index, which lags the write. Gate on the
+          // exact query "My data" sends so the first UI read is already final.
+          await expect
+            .poll(
+              async () => {
+                const response = await apiContext.get(
+                  '/api/v1/dataQuality/testCases/search/list',
+                  {
+                    params: {
+                      includeAllTests: true,
+                      limit: 50,
+                      owner: testUser.responseData.name,
+                      q: '*',
+                      testCaseStatus: 'Failed',
+                    },
+                  }
+                );
+                const body = await okJson<{ data: { id: string }[] }>(
+                  response,
+                  'Owned failing tests'
+                );
+
+                return body.data.map((item) => item.id);
+              },
+              { timeout: 60_000, intervals: [1_000, 2_000, 5_000] }
+            )
+            .toContain(created.id);
+
+          return created as typeof created & { id: string; name: string };
+        } finally {
+          await afterAction();
+        }
+      });
+
+    const isFailedTestsResponse = (response: Response) => {
+      const url = new URL(response.url());
+
+      return (
+        response.request().method() === 'GET' &&
+        url.pathname === '/api/v1/dataQuality/testCases/search/list' &&
+        url.searchParams.get('testCaseStatus') === 'Failed'
+      );
+    };
+
+    await redirectToHomePage(page);
+    const widget = await waitForLandingPageWidget(page, widgetKey);
+
+    await test.step('Scope to My data lists the seeded failure', async () => {
+      const mineResponse = waitForResponseWithStatus(
+        page,
+        (response) =>
+          isFailedTestsResponse(response) &&
+          new URL(response.url()).searchParams.get('owner') ===
+            testUser.responseData.name,
+        200
+      );
+
+      await selectTopicCardFilterOption(
+        page,
+        widget,
+        'dq-scope-filter',
+        'mine'
+      );
+      await mineResponse;
+
+      await expect(widget.getByTestId('dq-scope-filter')).toContainText(
+        'My Data'
+      );
+      await expect(widget.getByTestId('data-quality-rows')).toBeVisible();
+      await expect(widget.getByTestId(`dq-test-${testCase.id}`)).toContainText(
+        testCase.name
+      );
+    });
+
+    await test.step('Widening the range refetches the 90-day window', async () => {
+      const ninetyDayResponse = waitForResponseWithStatus(
+        page,
+        (response) => {
+          const url = new URL(response.url());
+
+          return (
+            isFailedTestsResponse(response) &&
+            Number(url.searchParams.get('endTimestamp')) -
+              Number(url.searchParams.get('startTimestamp')) ===
+              90 * 24 * 60 * 60 * 1000
+          );
+        },
+        200
+      );
+
+      await selectTopicCardFilterOption(page, widget, 'dq-range-filter', '90');
+      const response = await ninetyDayResponse;
+      const url = new URL(response.url());
+
+      // Scope survives the range change, and the window ends now.
+      expect(url.searchParams.get('owner')).toBe(testUser.responseData.name);
+      expect(
+        Math.abs(Number(url.searchParams.get('endTimestamp')) - Date.now())
+      ).toBeLessThan(5 * 60 * 1000);
+
+      await expect(widget.getByTestId('dq-range-filter')).toContainText(
+        'Last 90 days'
+      );
+      await expect(widget.getByTestId(`dq-test-${testCase.id}`)).toBeVisible();
+    });
+
+    await test.step('View test opens the test case page', async () => {
+      await widget.getByTestId(`dq-view-test-${testCase.id}`).click();
+
+      await expect
+        .poll(() => decodeURIComponent(new URL(page.url()).pathname))
+        .toContain(`/test-case/${testCase.fullyQualifiedName}`);
+    });
+
+    await test.step('Test widget customization', async () => {
+      await redirectToHomePage(page);
+      await waitForAllLoadersToDisappear(page);
+      await removeAndVerifyWidget(page, widgetKey, persona.responseData.name);
+      await addAndVerifyWidget(page, widgetKey, persona.responseData.name);
+    });
+  }
+);

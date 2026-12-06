@@ -258,12 +258,10 @@ public class SearchListFilterTest {
     JsonNode actual = parse(searchListFilter.getCondition(Entity.CONTEXT_MEMORY));
 
     assertTrue(actual.at("/query/bool/filter/0/term/pinned").asBoolean());
-    assertEquals(
-        "asset-1",
-        actual.at("/query/bool/filter/1/bool/should/0/terms/primaryEntity.id/0").asText());
-    assertEquals(
-        "asset-2",
-        actual.at("/query/bool/filter/1/bool/should/0/terms/primaryEntity.id/1").asText());
+    JsonNode primaryMatch = actual.at("/query/bool/filter/1/bool/should/0/bool");
+    assertEquals("asset-1", primaryMatch.at("/filter/terms/primaryEntity.id/0").asText());
+    assertEquals("asset-2", primaryMatch.at("/filter/terms/primaryEntity.id/1").asText());
+    assertTrue(primaryMatch.at("/must_not/term/primaryEntity.deleted").asBoolean());
     assertEquals(
         "relatedEntities", actual.at("/query/bool/filter/1/bool/should/1/nested/path").asText());
     assertEquals(

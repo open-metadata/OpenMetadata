@@ -33,7 +33,10 @@ import {
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { TestCasePageTabs } from '../IncidentManager.interface';
-import { UseTestCaseStoreInterface } from './useTestCase.store';
+import {
+  useTestCaseStore,
+  UseTestCaseStoreInterface,
+} from './useTestCase.store';
 import { useTestCaseDetailPage } from './useTestCaseDetailPage';
 
 const mockTestCaseFqn =
@@ -609,5 +612,97 @@ describe('useTestCaseDetailPage', () => {
       mockTestCaseFqn,
       expect.any(Function)
     );
+  });
+
+  describe('version responses that resolve after the version page unmounts', () => {
+    // The store outlives the page, so these run against the real store.
+    const actualStore = jest.requireActual('./useTestCase.store');
+    const currentTestCase = {
+      ...MOCK_TEST_CASE_DATA,
+      displayName: 'Current name',
+      version: 0.3,
+    };
+    const historicalTestCase = {
+      ...MOCK_TEST_CASE_DATA,
+      displayName: 'Old name',
+      version: 0.1,
+    };
+
+    const leaveVersionPageForDetails = async () => {
+      mockParams = { ...mockParams, version: '0.1' };
+      const versionPage = renderDetailPageHook(true);
+
+      await waitFor(() => expect(getTestCaseVersionDetails).toHaveBeenCalled());
+
+      versionPage.unmount();
+      mockParams = { ...mockParams, version: undefined };
+      const detailsPage = renderDetailPageHook();
+
+      await waitFor(() =>
+        expect(detailsPage.result.current.testCase).toEqual(currentTestCase)
+      );
+
+      return detailsPage;
+    };
+
+    beforeEach(() => {
+      (useTestCaseStore as unknown as jest.Mock).mockImplementation(
+        actualStore.useTestCaseStore
+      );
+      (getTestCaseByFqn as jest.Mock).mockResolvedValue(currentTestCase);
+    });
+
+    afterEach(() => {
+      actualStore.useTestCaseStore.getState().reset();
+      (useTestCaseStore as unknown as jest.Mock).mockImplementation(
+        () => mockUseTestCase
+      );
+      (getTestCaseByFqn as jest.Mock).mockResolvedValue(MOCK_TEST_CASE_DATA);
+      (getTestCaseVersionDetails as jest.Mock).mockResolvedValue(
+        MOCK_TEST_CASE_DATA
+      );
+    });
+
+    it('should keep the current test case when an older version arrives late', async () => {
+      let resolveVersion!: (testCase: typeof historicalTestCase) => void;
+      (getTestCaseVersionDetails as jest.Mock).mockReturnValue(
+        new Promise((resolve) => {
+          resolveVersion = resolve;
+        })
+      );
+      const detailsPage = await leaveVersionPageForDetails();
+
+      await act(async () => {
+        resolveVersion(historicalTestCase);
+      });
+
+      expect(detailsPage.result.current.testCase).toEqual(currentTestCase);
+    });
+
+    it('should report a version fetch that fails while viewing the version', async () => {
+      const error = new Error('version fetch failed');
+      (getTestCaseVersionDetails as jest.Mock).mockRejectedValue(error);
+      mockParams = { ...mockParams, version: '0.1' };
+
+      renderDetailPageHook(true);
+
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(error));
+    });
+
+    it('should not report a version fetch that fails after leaving', async () => {
+      let rejectVersion!: (error: Error) => void;
+      (getTestCaseVersionDetails as jest.Mock).mockReturnValue(
+        new Promise((_resolve, reject) => {
+          rejectVersion = reject;
+        })
+      );
+      await leaveVersionPageForDetails();
+
+      await act(async () => {
+        rejectVersion(new Error('version fetch failed'));
+      });
+
+      expect(showErrorToast).not.toHaveBeenCalled();
+    });
   });
 });
