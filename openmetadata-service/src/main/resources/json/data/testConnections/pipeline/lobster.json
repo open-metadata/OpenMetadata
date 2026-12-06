@@ -1,0 +1,15 @@
+{
+   "name": "Lobster",
+   "displayName": "Lobster Test Connection",
+   "description": "This Test Connection validates that the Lobster export location can be listed and holds XML export files.",
+   "steps": [
+       {
+           "name": "CheckAccess",
+           "description": "List the export location (local folder, S3 bucket or Azure Blob container) and check that it holds at least one .xml file that passes the export file filter. No file is read: read permission and the export format are checked by the ingestion run.",
+           "errorMessage": "Failed to list the Lobster export location, or it holds no .xml file that passes the export file filter. Check the path, bucket or container, the credentials and the Export File Filter Pattern.",
+           "shortCircuit": true,
+           "mandatory": true,
+           "category": "ConnectionGate"
+       }
+   ]
+}
