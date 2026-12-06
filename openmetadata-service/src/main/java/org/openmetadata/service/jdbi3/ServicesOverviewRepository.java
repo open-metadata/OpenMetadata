@@ -179,9 +179,7 @@ public class ServicesOverviewRepository {
   // ---------------------------------------------------------------- access
 
   private Map<String, TypeAccess> accessByType(
-      SecurityContext securityContext,
-      ServicesOverviewRequest r,
-      Map<String, CallerScope> scopes) {
+      SecurityContext securityContext, ServicesOverviewRequest r, Map<String, CallerScope> scopes) {
     Map<String, TypeAccess> access = new LinkedHashMap<>();
     for (String entityType : r.entityTypes()) {
       typeAccess(securityContext, r, entityType, scopes.get(entityType))

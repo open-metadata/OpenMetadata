@@ -19,11 +19,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -56,7 +61,9 @@ import org.openmetadata.schema.services.connections.dashboard.MetabaseConnection
 import org.openmetadata.schema.services.connections.drive.GoogleDriveConnection;
 import org.openmetadata.schema.type.DashboardConnection;
 import org.openmetadata.schema.type.DriveConnection;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.DatabaseServices;
@@ -129,6 +136,10 @@ public class ServicesOverviewResourceIT {
   }
 
   private DashboardService metabase(TestNamespace ns, String name) {
+    return metabaseIn(ns, name, null);
+  }
+
+  private DashboardService metabaseIn(TestNamespace ns, String name, Domain domain) {
     CreateDashboardService request =
         new CreateDashboardService()
             .withName(ns.prefix(name))
@@ -138,7 +149,8 @@ public class ServicesOverviewResourceIT {
                     .withConfig(
                         new MetabaseConnection()
                             .withHostPort(URI.create("http://localhost:3000"))
-                            .withUsername("admin")));
+                            .withUsername("admin")))
+            .withDomains(domain == null ? null : List.of(domain.getFullyQualifiedName()));
     return ns.trackRoot(
         Entity.DASHBOARD_SERVICE, SdkClients.adminClient().dashboardServices().create(request));
   }
@@ -563,73 +575,311 @@ public class ServicesOverviewResourceIT {
    */
   private OpenMetadataClient domainScopedClient(
       TestNamespace ns, String label, Domain domain, String... resources) throws Exception {
-    Rule deny =
-        new Rule()
-            .withName("DenyOutsideDomain")
-            .withResources(List.of(resources))
-            .withOperations(List.of(MetadataOperation.ALL))
-            .withEffect(Rule.Effect.DENY)
-            .withCondition("!hasDomain()");
-    return clientWithDeny(ns, label, deny, List.of(domain.getFullyQualifiedName()));
+    return clientWithDeny(
+        ns, label, denyOutsideDomain(resources), List.of(domain.getFullyQualifiedName()));
   }
 
   private OpenMetadataClient clientWithDeny(
       TestNamespace ns, String label, Rule deny, List<String> userDomains) throws Exception {
+    Role role = roleWith(ns, label, deny);
+
+    CreateTeam createTeam = new CreateTeam();
+    createTeam.setName(ns.shortPrefix() + "_" + label + "_team");
+    createTeam.setTeamType(CreateTeam.TeamType.GROUP);
+    createTeam.setDefaultRoles(List.of(role.getId()));
+    Team team = SdkClients.adminClient().teams().create(createTeam);
+
+    return userClient(ns, label, List.of(team.getId()), List.of(), userDomains);
+  }
+
+  private Role roleWith(TestNamespace ns, String label, Rule... rules) {
     OpenMetadataClient admin = SdkClients.adminClient();
     String prefix = ns.shortPrefix() + "_" + label;
 
     CreatePolicy createPolicy = new CreatePolicy();
     createPolicy.setName(prefix + "_pol");
-    createPolicy.setRules(List.of(deny));
+    createPolicy.setRules(List.of(rules));
     Policy policy = admin.policies().create(createPolicy);
 
     CreateRole createRole = new CreateRole();
     createRole.setName(prefix + "_role");
     createRole.setPolicies(List.of(policy.getFullyQualifiedName()));
-    Role role = admin.roles().create(createRole);
+    return admin.roles().create(createRole);
+  }
 
-    CreateTeam createTeam = new CreateTeam();
-    createTeam.setName(prefix + "_team");
-    createTeam.setTeamType(CreateTeam.TeamType.GROUP);
-    createTeam.setDefaultRoles(List.of(role.getId()));
-    Team team = admin.teams().create(createTeam);
-
+  private OpenMetadataClient userClient(
+      TestNamespace ns, String label, List<UUID> teams, List<UUID> roles, List<String> domains) {
+    String prefix = ns.shortPrefix() + "_" + label;
     String email = prefix + "@test.openmetadata.org";
     CreateUser createUser = new CreateUser();
     createUser.setName(prefix);
     createUser.setEmail(email);
-    createUser.setTeams(List.of(team.getId()));
-    createUser.setDomains(userDomains);
-    User user = admin.users().create(createUser);
-    assertNotNull(user, "the restricted user should be created");
+    createUser.setTeams(teams);
+    createUser.setRoles(roles);
+    createUser.setDomains(domains);
+    User user = SdkClients.adminClient().users().create(createUser);
+    assertNotNull(user, "the user should be created");
 
     return SdkClients.createClient(email, email, new String[] {});
   }
 
-  private Domain domain(TestNamespace ns, String name) {
+  private static Rule denyOutsideDomain(String... resources) {
+    return new Rule()
+        .withName("DenyOutsideDomain")
+        .withResources(List.of(resources))
+        .withOperations(List.of(MetadataOperation.ALL))
+        .withEffect(Rule.Effect.DENY)
+        .withCondition("!hasDomain()");
+  }
+
+  private static Rule allowView(String... resources) {
+    return new Rule()
+        .withName("AllowView")
+        .withResources(List.of(resources))
+        .withOperations(List.of(MetadataOperation.VIEW_ALL))
+        .withEffect(Rule.Effect.ALLOW);
+  }
+
+  private static final String POSTGRES = "Postgres";
+  private static final String SNOWFLAKE = "Snowflake";
+  private static final String PII_SENSITIVE = "PII.Sensitive";
+  private static final int PAGE_OF_TWO = 2;
+
+  /** A database service of an estate, with what the overview's filters select it by. */
+  private record Svc(DatabaseService service, String connector, Domain domain, boolean deleted) {
+    String name() {
+      return service.getName();
+    }
+  }
+
+  /**
+   * Database services sharing one search scope, one for each case the roles tell apart: in the home
+   * domain, in its sub-domain, in another domain, in none, owned by a team, tagged, and soft-deleted.
+   * They are listed in name order.
+   */
+  private record Estate(
+      String scope, Domain home, Domain homeChild, Domain other, List<Svc> services) {
+    Svc named(String suffix) {
+      return services.stream()
+          .filter(svc -> svc.name().startsWith(scope + "_" + suffix))
+          .findFirst()
+          .orElseThrow();
+    }
+  }
+
+  private Estate estate(TestNamespace ns) throws Exception {
+    Domain home = domain(ns, "ovHome", null);
+    Domain homeChild = domain(ns, "ovHomeChild", home);
+    Domain other = domain(ns, "ovOther", null);
+    Team owners = groupTeam(ns, "ovOwners");
+    String scope = "ovScope" + UUID.randomUUID().toString().substring(0, 8);
+    EntityReference ownerTeam = new EntityReference().withId(owners.getId()).withType(Entity.TEAM);
+    TagLabel sensitive =
+        new TagLabel()
+            .withTagFQN(PII_SENSITIVE)
+            .withSource(TagLabel.TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    List<Svc> services =
+        List.of(
+            service(ns, new CreateDatabaseService().withName(scope + "_a_home"), POSTGRES, home),
+            service(
+                ns, new CreateDatabaseService().withName(scope + "_b_child"), POSTGRES, homeChild),
+            service(ns, new CreateDatabaseService().withName(scope + "_c_other"), SNOWFLAKE, other),
+            service(ns, new CreateDatabaseService().withName(scope + "_d_none"), POSTGRES, null),
+            service(
+                ns,
+                new CreateDatabaseService()
+                    .withName(scope + "_e_owned")
+                    .withOwners(List.of(ownerTeam)),
+                SNOWFLAKE,
+                null),
+            service(
+                ns,
+                new CreateDatabaseService()
+                    .withName(scope + "_f_tagged")
+                    .withTags(List.of(sensitive)),
+                POSTGRES,
+                home),
+            softDeleted(
+                service(
+                    ns,
+                    new CreateDatabaseService().withName(scope + "_g_deleted"),
+                    POSTGRES,
+                    home)),
+            softDeleted(
+                service(
+                    ns,
+                    new CreateDatabaseService().withName(scope + "_h_deleted"),
+                    SNOWFLAKE,
+                    other)));
+    return new Estate(scope, home, homeChild, other, services);
+  }
+
+  private Svc service(
+      TestNamespace ns, CreateDatabaseService request, String connector, Domain domain) {
+    request
+        .withName(ns.prefix(request.getName()))
+        .withServiceType(CreateDatabaseService.DatabaseServiceType.fromValue(connector))
+        .withConnection(new DatabaseConnection().withConfig(connectionFor(connector)))
+        .withDomains(domain == null ? null : List.of(domain.getFullyQualifiedName()));
+    DatabaseService created =
+        ns.trackRoot(
+            Entity.DATABASE_SERVICE, SdkClients.adminClient().databaseServices().create(request));
+    return new Svc(created, connector, domain, false);
+  }
+
+  private Object connectionFor(String connector) {
+    return POSTGRES.equals(connector)
+        ? DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build()
+        : DatabaseServices.snowflakeConnection()
+            .account("test-account")
+            .username("test")
+            .warehouse("test-warehouse")
+            .build();
+  }
+
+  private Svc softDeleted(Svc svc) {
+    SdkClients.adminClient().databaseServices().delete(svc.service().getId().toString());
+    return new Svc(svc.service(), svc.connector(), svc.domain(), true);
+  }
+
+  private Domain domain(TestNamespace ns, String name, Domain parent) {
     CreateDomain create =
         new CreateDomain()
             .withName(ns.prefix(name))
             .withDescription("Domain for services overview access tests")
-            .withDomainType(CreateDomain.DomainType.AGGREGATE);
-    return ns.trackRoot(Entity.DOMAIN, SdkClients.adminClient().domains().create(create));
+            .withDomainType(CreateDomain.DomainType.AGGREGATE)
+            .withParent(parent == null ? null : parent.getFullyQualifiedName());
+    Domain created = SdkClients.adminClient().domains().create(create);
+    return parent == null ? ns.trackRoot(Entity.DOMAIN, created) : created;
   }
 
-  private DatabaseService postgresIn(TestNamespace ns, String name, Domain domain) {
-    CreateDatabaseService request =
-        new CreateDatabaseService()
-            .withName(ns.prefix(name))
-            .withServiceType(CreateDatabaseService.DatabaseServiceType.Postgres)
-            .withConnection(
-                new DatabaseConnection()
-                    .withConfig(
-                        DatabaseServices.postgresConnection()
-                            .hostPort("localhost:5432")
-                            .username("test")
-                            .build()))
-            .withDomains(domain == null ? null : List.of(domain.getFullyQualifiedName()));
-    return ns.trackRoot(
-        Entity.DATABASE_SERVICE, SdkClients.adminClient().databaseServices().create(request));
+  private Team groupTeam(TestNamespace ns, String name) {
+    CreateTeam createTeam = new CreateTeam();
+    createTeam.setName(ns.shortPrefix() + "_" + name);
+    createTeam.setTeamType(CreateTeam.TeamType.GROUP);
+    return SdkClients.adminClient().teams().create(createTeam);
+  }
+
+  private static List<String> fqns(Domain... domains) {
+    return List.of(domains).stream().map(Domain::getFullyQualifiedName).toList();
+  }
+
+  /** Whether the caller's GET of the service, deleted ones included, succeeds. */
+  private boolean canRead(OpenMetadataClient caller, Svc svc) throws Exception {
+    boolean readable = true;
+    try {
+      caller
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.GET,
+              "/v1/services/databaseServices/" + svc.service().getId() + "?include=all",
+              null,
+              RequestOptions.builder().build());
+    } catch (OpenMetadataException refused) {
+      assertEquals(403, refused.getStatusCode(), "a GET is either read or refused");
+      readable = false;
+    }
+    return readable;
+  }
+
+  /**
+   * The overview shows the caller exactly the services of the estate that the caller's item GETs
+   * read, and every number it returns agrees with them, under each filter, sort and page it offers.
+   */
+  private void assertOverviewMatchesItemReads(OpenMetadataClient caller, Estate estate)
+      throws Exception {
+    assertOverviewMatchesItemReads(caller, estate, false);
+  }
+
+  /**
+   * As above. With {@code roleReplacesDomain}, the caller's domain-only role replaces a requested
+   * domain with the role's own domains, as it does on every listing, so {@code domain=} narrows
+   * nothing for that caller.
+   */
+  private void assertOverviewMatchesItemReads(
+      OpenMetadataClient caller, Estate estate, boolean roleReplacesDomain) throws Exception {
+    List<Svc> readable = new ArrayList<>();
+    for (Svc svc : estate.services()) {
+      if (canRead(caller, svc)) {
+        readable.add(svc);
+      }
+    }
+    List<Svc> live = readable.stream().filter(svc -> !svc.deleted()).toList();
+    List<Svc> deleted = readable.stream().filter(Svc::deleted).toList();
+    List<Svc> inOther =
+        roleReplacesDomain
+            ? live
+            : live.stream().filter(svc -> estate.other().equals(svc.domain())).toList();
+    List<Svc> snowflake = live.stream().filter(svc -> SNOWFLAKE.equals(svc.connector())).toList();
+    String query =
+        "q=" + estate.scope() + "&entityType=" + DATABASE_SERVICE + "&includeHealth=true";
+    String all = query + "&limit=1000";
+    String otherDomain =
+        URLEncoder.encode(estate.other().getFullyQualifiedName(), StandardCharsets.UTF_8);
+
+    assertVariant(caller, all, live, live);
+    assertVariant(caller, all + "&serviceType=" + SNOWFLAKE, live, snowflake);
+    assertVariant(caller, all + "&health=notRun", live, live);
+    assertVariant(caller, all + "&domain=" + otherDomain, inOther, inOther);
+    assertVariant(caller, all + "&include=deleted", deleted, deleted);
+    assertVariant(caller, all + "&include=all", readable, readable);
+    assertEquals(
+        names(live).reversed(), listedNames(overviewAs(caller, all + "&sortOrder=desc")), "desc");
+    assertEquals(names(live), pagedNames(caller, query, live.size()), "offset paging");
+  }
+
+  /** The response counts {@code counted}, its universe, and lists {@code listed}, in name order. */
+  private void assertVariant(
+      OpenMetadataClient caller, String query, List<Svc> counted, List<Svc> listed)
+      throws Exception {
+    JsonNode response = overviewAs(caller, query);
+
+    assertEquals(names(listed), listedNames(response), query);
+    assertEquals(listed.size(), response.get("paging").get("total").asInt(), query);
+    assertEquals(counted.size(), countFor(response, DATABASE_SERVICE), query + " counts");
+    assertEquals(counted.size(), response.get("total").asInt(), query + " total");
+    assertEquals(
+        byConnector(counted),
+        MAPPER.convertValue(
+            response.get("serviceTypeCounts").get(DATABASE_SERVICE),
+            new TypeReference<Map<String, Integer>>() {}),
+        query + " serviceTypeCounts");
+    assertEquals(
+        counted.size(),
+        sumOf(response.path("healthCounts").path(DATABASE_SERVICE)),
+        query + " healthCounts");
+  }
+
+  private List<String> pagedNames(OpenMetadataClient caller, String query, int total)
+      throws Exception {
+    List<String> names = new ArrayList<>();
+    for (int offset = 0; offset < total; offset += PAGE_OF_TWO) {
+      JsonNode page = overviewAs(caller, query + "&limit=" + PAGE_OF_TWO + "&offset=" + offset);
+      assertEquals(total, page.get("paging").get("total").asInt(), "paging.total at " + offset);
+      names.addAll(listedNames(page));
+    }
+    return names;
+  }
+
+  private static List<String> names(List<Svc> services) {
+    return services.stream().map(Svc::name).toList();
+  }
+
+  private static List<String> listedNames(JsonNode response) {
+    List<String> names = new ArrayList<>();
+    response.get("data").forEach(service -> names.add(service.get("name").asText()));
+    return names;
+  }
+
+  private static Map<String, Integer> byConnector(List<Svc> services) {
+    Map<String, Integer> counts = new TreeMap<>();
+    services.forEach(svc -> counts.merge(svc.connector(), 1, Integer::sum));
+    return counts;
+  }
+
+  private void assertRefused(OpenMetadataClient caller, Svc svc) throws Exception {
+    assertFalse(canRead(caller, svc), "the caller must not open " + svc.name());
   }
 
   private DriveService googleDriveIn(TestNamespace ns, String name, Domain domain)
@@ -647,39 +897,168 @@ public class ServicesOverviewResourceIT {
             .execute(HttpMethod.POST, "/v1/services/driveServices", request, DriveService.class));
   }
 
+  @Test
+  void anAdminSeesEveryService(TestNamespace ns) throws Exception {
+    Estate estate = estate(ns);
+
+    assertOverviewMatchesItemReads(SdkClients.adminClient(), estate);
+  }
+
+  /** The organization's default view grant has no condition, so it reaches every service. */
+  @Test
+  void aCallerWithTheUnconditionalViewGrantSeesEveryService(TestNamespace ns) throws Exception {
+    Estate estate = estate(ns);
+    OpenMetadataClient caller =
+        userClient(ns, "viewall", List.of(), List.of(), fqns(estate.home()));
+
+    assertOverviewMatchesItemReads(caller, estate);
+  }
+
   /**
    * Database services have their domains in SQL, so the caller's scope decides counts, the list and
-   * health in the queries themselves. The item reads are the reference: the overview must show
-   * exactly the services the caller can open.
+   * health in the queries themselves. A domain covers its sub-domains, and a service with no domain
+   * stays visible under {@code !hasDomain()}.
    */
   @Test
-  void aDomainScopedCallerSeesOnlyTheDatabaseServicesTheirDomainAllows(TestNamespace ns)
+  void aDomainScopedCallerSeesTheirDomainItsSubDomainAndServicesWithNoDomain(TestNamespace ns)
       throws Exception {
-    Domain finance = domain(ns, "ovFinance");
-    Domain sales = domain(ns, "ovSales");
-    OpenMetadataClient caller = domainScopedClient(ns, "dbdom", finance, DATABASE_SERVICE);
-    String scope = "domScope" + UUID.randomUUID().toString().substring(0, 8);
-    DatabaseService inDomain = postgresIn(ns, scope + "_a_in", finance);
-    DatabaseService outside = postgresIn(ns, scope + "_b_out", sales);
-    DatabaseService noDomain = postgresIn(ns, scope + "_c_none", null);
-    assertNotNull(caller.databaseServices().get(inDomain.getId().toString()));
-    assertNotNull(caller.databaseServices().get(noDomain.getId().toString()));
-    assertThrows(
-        Exception.class,
-        () -> caller.databaseServices().get(outside.getId().toString()),
-        "precondition: the caller cannot open the service in another domain");
+    Estate estate = estate(ns);
+    OpenMetadataClient caller =
+        clientWithDeny(ns, "dbdom", denyOutsideDomain(DATABASE_SERVICE), fqns(estate.home()));
+    assertTrue(canRead(caller, estate.named("b_child")), "a domain covers its sub-domain");
+    assertTrue(canRead(caller, estate.named("d_none")), "a service with no domain is readable");
+    assertRefused(caller, estate.named("c_other"));
 
-    JsonNode response =
-        overviewAs(
-            caller, "limit=1000&includeHealth=true&q=" + scope + "&entityType=" + DATABASE_SERVICE);
+    assertOverviewMatchesItemReads(caller, estate);
+  }
 
-    assertEquals(List.of(inDomain.getName(), noDomain.getName()), namespacedNames(response, ns));
-    assertEquals(2, countFor(response, DATABASE_SERVICE));
-    assertEquals(2, response.get("total").asInt());
-    assertEquals(2, response.get("paging").get("total").asInt());
+  @Test
+  void aSubDomainCallerDoesNotSeeTheParentDomainsServices(TestNamespace ns) throws Exception {
+    Estate estate = estate(ns);
+    OpenMetadataClient caller =
+        clientWithDeny(
+            ns, "childdom", denyOutsideDomain(DATABASE_SERVICE), fqns(estate.homeChild()));
+    assertRefused(caller, estate.named("a_home"));
+    assertTrue(canRead(caller, estate.named("b_child")));
+
+    assertOverviewMatchesItemReads(caller, estate);
+  }
+
+  @Test
+  void aCallerInTwoDomainsSeesTheServicesOfBoth(TestNamespace ns) throws Exception {
+    Estate estate = estate(ns);
+    OpenMetadataClient caller =
+        clientWithDeny(
+            ns,
+            "twodoms",
+            denyOutsideDomain(DATABASE_SERVICE),
+            fqns(estate.home(), estate.other()));
+    assertTrue(canRead(caller, estate.named("c_other")));
+
+    assertOverviewMatchesItemReads(caller, estate);
+  }
+
+  @Test
+  void aCallerWithNoDomainSeesOnlyServicesWithNoDomain(TestNamespace ns) throws Exception {
+    Estate estate = estate(ns);
+    OpenMetadataClient caller =
+        clientWithDeny(ns, "nodom", denyOutsideDomain(DATABASE_SERVICE), List.of());
+    assertRefused(caller, estate.named("a_home"));
+    assertTrue(canRead(caller, estate.named("d_none")));
+
+    assertOverviewMatchesItemReads(caller, estate);
+  }
+
+  @Test
+  void aDomainOnlyAccessRoleCallerSeesTheirDomainsServices(TestNamespace ns) throws Exception {
+    Estate estate = estate(ns);
+    Role domainOnly = SdkClients.adminClient().roles().getByName("DomainOnlyAccessRole");
+    OpenMetadataClient caller =
+        userClient(ns, "domonly", List.of(), List.of(domainOnly.getId()), fqns(estate.home()));
+    assertRefused(caller, estate.named("c_other"));
+
+    assertOverviewMatchesItemReads(caller, estate, true);
+  }
+
+  /** A Deny on rows outside the caller's domain wins over an Allow that names every row. */
+  @Test
+  void anExplicitDenyOverridesAnAllowOnTheSameServices(TestNamespace ns) throws Exception {
+    Estate estate = estate(ns);
+    Role role =
+        roleWith(ns, "denywins", allowView(DATABASE_SERVICE), denyOutsideDomain(DATABASE_SERVICE));
+    OpenMetadataClient caller =
+        userClient(ns, "denywins", List.of(), List.of(role.getId()), fqns(estate.home()));
+    assertRefused(caller, estate.named("c_other"));
+
+    assertOverviewMatchesItemReads(caller, estate);
+  }
+
+  /**
+   * A Deny on {@code noOwner()} is true for the type itself, which has no owner, so a check on the
+   * type alone would hide every service; the type is admitted on its rows instead.
+   */
+  @Test
+  void aDenyOnServicesWithNoOwnerLeavesTheOwnedOnes(TestNamespace ns) throws Exception {
+    Estate estate = estate(ns);
+    Rule denyUnowned =
+        new Rule()
+            .withName("DenyUnowned")
+            .withResources(List.of(DATABASE_SERVICE))
+            .withOperations(List.of(MetadataOperation.ALL))
+            .withEffect(Rule.Effect.DENY)
+            .withCondition("noOwner()");
+    OpenMetadataClient caller = clientWithDeny(ns, "noowner", denyUnowned, List.of());
+    assertTrue(canRead(caller, estate.named("e_owned")));
+    assertRefused(caller, estate.named("a_home"));
+
+    assertOverviewMatchesItemReads(caller, estate);
+  }
+
+  /** SQL cannot decide a tag condition, so each candidate service is checked as its GET is. */
+  @Test
+  void aDenyOnATagHidesTheTaggedServiceAndItsCounts(TestNamespace ns) throws Exception {
+    Estate estate = estate(ns);
+    Rule denyTagged =
+        new Rule()
+            .withName("DenyTagged")
+            .withResources(List.of(DATABASE_SERVICE))
+            .withOperations(List.of(MetadataOperation.ALL))
+            .withEffect(Rule.Effect.DENY)
+            .withCondition("matchAnyTag('" + PII_SENSITIVE + "')");
+    OpenMetadataClient caller = clientWithDeny(ns, "tagdeny", denyTagged, fqns(estate.home()));
+    assertRefused(caller, estate.named("f_tagged"));
+
+    assertOverviewMatchesItemReads(caller, estate);
+  }
+
+  /**
+   * Two roles each scope their own service type: the domain condition narrows database services
+   * and leaves the dashboard services the other role grants untouched.
+   */
+  @Test
+  void eachOfTwoRolesNarrowsOnlyTheServiceTypeItNames(TestNamespace ns) throws Exception {
+    Estate estate = estate(ns);
+    DashboardService otherDomainDashboard =
+        metabaseIn(ns, estate.scope() + "_z_dash", estate.other());
+    Role databaseRole = roleWith(ns, "dbrole", denyOutsideDomain(DATABASE_SERVICE));
+    Role dashboardRole = roleWith(ns, "dashrole", allowView(DASHBOARD_SERVICE));
+    OpenMetadataClient caller =
+        userClient(
+            ns,
+            "tworoles",
+            List.of(),
+            List.of(databaseRole.getId(), dashboardRole.getId()),
+            fqns(estate.home()));
+    assertRefused(caller, estate.named("c_other"));
+    assertNotNull(caller.dashboardServices().get(otherDomainDashboard.getId().toString()));
+
+    JsonNode response = overviewAs(caller, "limit=1000&q=" + estate.scope());
+
+    assertTrue(listedNames(response).contains(otherDomainDashboard.getName()));
+    assertEquals(1, countFor(response, DASHBOARD_SERVICE));
     assertEquals(
-        2, response.get("serviceTypeCounts").get(DATABASE_SERVICE).get("Postgres").asInt());
-    assertEquals(2, sumOf(response.get("healthCounts").get(DATABASE_SERVICE)));
+        countFor(response, DATABASE_SERVICE) + 1, response.get("paging").get("total").asInt());
+    assertOverviewMatchesItemReads(caller, estate);
   }
 
   /**
@@ -689,8 +1068,8 @@ public class ServicesOverviewResourceIT {
   @Test
   void aDomainScopedCallerSeesOnlyTheDriveServicesTheirDomainAllows(TestNamespace ns)
       throws Exception {
-    Domain finance = domain(ns, "ovDriveFinance");
-    Domain sales = domain(ns, "ovDriveSales");
+    Domain finance = domain(ns, "ovDriveFinance", null);
+    Domain sales = domain(ns, "ovDriveSales", null);
     OpenMetadataClient caller = domainScopedClient(ns, "drivedom", finance, Entity.DRIVE_SERVICE);
     String scope = "driveScope" + UUID.randomUUID().toString().substring(0, 8);
     DriveService inDomain = googleDriveIn(ns, scope + "_a_in", finance);

@@ -44,16 +44,21 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.services.CreateDriveService;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.services.DriveService;
 import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.services.connections.drive.GoogleDriveConnection;
+import org.openmetadata.schema.type.DriveConnection;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.ServicesOverviewRepository;
 import org.openmetadata.service.security.listaccess.ListAccess;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -97,6 +102,10 @@ public class RowFilterDifferentialIT {
   /** A user owns itself, and a team's rules refuse only rows a team owns, so no user row is refused. */
   private static final Set<String> NOTHING_TO_REFUSE =
       Set.of(Entity.USER + "/" + Scenario.TEAM_OUTSIDER, Entity.USER + "/" + Scenario.NO_OWNER);
+
+  private static final String OVERVIEW_PATH = "/v1/services/overview";
+  private static final int OVERVIEW_PAGE_SIZE = 100;
+  private static final int SMALL_ROW_CHECK_WINDOW = 2;
 
   private static final String ORGANIZATION_POLICY = "OrganizationPolicy";
   private static final String ORGANIZATION_VIEW_RULE = "OrganizationPolicy-ViewAll-Rule";
@@ -297,6 +306,135 @@ public class RowFilterDifferentialIT {
           assertEquals(0, page.path("data").size());
           assertEquals(0, page.path("paging").path("total").asInt(-1));
         });
+  }
+
+  static Stream<Arguments> overviewCases() {
+    return serviceTypes()
+        .flatMap(type -> Stream.of(Scenario.values()).map(rule -> Arguments.of(type, rule)));
+  }
+
+  static Stream<String> serviceTypes() {
+    return new TreeSet<>(ListAccess.coveredTypes())
+        .stream().filter(Entity.getServiceEntityTypes()::contains);
+  }
+
+  /** The services overview names and counts exactly the services the same caller can open. */
+  @ParameterizedTest(name = "{0} {1}")
+  @MethodSource("overviewCases")
+  void theServicesOverviewShowsExactlyTheServicesItsItemEndpointsRead(String type, Scenario rule)
+      throws Exception {
+    Caller caller = fixture.callers.get(rule);
+    if (rule == Scenario.OWNER_ALLOWED) {
+      withTheOwnerRuleAsTheOnlyViewGrant(() -> compareOverviewWithItemReads(type, caller));
+    } else {
+      compareOverviewWithItemReads(type, caller);
+    }
+  }
+
+  /**
+   * A type whose rows are checked one by one, with more candidates than the row-check window, is
+   * left out of the overview, counts included, rather than counted from part of its rows.
+   */
+  @Test
+  void aRowCheckedTypeWithMoreCandidatesThanTheWindowIsLeftOutOfTheOverview() throws Exception {
+    Caller caller = fixture.driveDomainCaller();
+    for (int i = 0; i <= SMALL_ROW_CHECK_WINDOW; i++) {
+      fixture.driveService("overflow" + i);
+    }
+    String query =
+        OVERVIEW_PATH
+            + "?limit=1000&entityType="
+            + Entity.DATABASE_SERVICE
+            + "&entityType="
+            + Entity.DRIVE_SERVICE;
+    assertTrue(get(caller.client(), query).path("counts").has(Entity.DRIVE_SERVICE));
+
+    int previous = ServicesOverviewRepository.setRowCheckWindowForTesting(SMALL_ROW_CHECK_WINDOW);
+    try {
+      JsonNode overview = get(caller.client(), query);
+
+      assertFalse(overview.path("counts").has(Entity.DRIVE_SERVICE), "counts");
+      assertFalse(
+          overview.path("serviceTypeCounts").has(Entity.DRIVE_SERVICE), "serviceTypeCounts");
+      overview
+          .path("data")
+          .forEach(
+              row -> assertFalse(Entity.DRIVE_SERVICE.equals(row.path("entityType").asText())));
+      assertTrue(overview.path("counts").has(Entity.DATABASE_SERVICE), "other types stay");
+    } finally {
+      ServicesOverviewRepository.setRowCheckWindowForTesting(previous);
+    }
+  }
+
+  /**
+   * A caller whose only view grant is an Allow on {@code hasDomain()} sees, in the overview, the
+   * services of its domain and those with no domain, with counts to match.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("serviceTypes")
+  void aDomainAllowOnlyCallerSeesInTheOverviewTheServicesItCanOpen(String type) throws Exception {
+    withTheOwnerRuleAsTheOnlyViewGrant(
+        () -> compareOverviewWithItemReads(type, fixture.domainAllowed));
+  }
+
+  private static void compareOverviewWithItemReads(String type, Caller caller) throws Exception {
+    String collection = COLLECTIONS.get(type);
+    Set<String> readable = rowsReadAs(caller, collection, adminListing(collection));
+    Overview overview = overviewAll(caller, type, "", UNIVERSE_PAGE_SIZE);
+
+    assertFalse(mine(type, readable).isEmpty(), type + " has no row " + caller.name() + " reads");
+    assertEquals(new TreeSet<>(readable), new TreeSet<>(overview.names()), "data");
+    assertEquals(readable.size(), overview.names().size(), "a service came back on two pages");
+    assertEquals(Set.of(readable.size()), new HashSet<>(overview.totals()), "paging.total");
+    assertEquals(readable.size(), overview.count(), "counts");
+    assertEquals(readable.size(), overview.connectorCount(), "serviceTypeCounts");
+    assertEquals(readable.size(), overview.healthCount(), "healthCounts");
+    assertEquals(
+        overview.names().reversed(),
+        overviewAll(caller, type, "&sortOrder=desc", UNIVERSE_PAGE_SIZE).names(),
+        "desc");
+    assertEquals(
+        overview.names(), overviewAll(caller, type, "", OVERVIEW_PAGE_SIZE).names(), "paging");
+  }
+
+  /** What the overview returned for one service type, walked page by page. */
+  private record Overview(
+      List<String> names, List<Integer> totals, int count, int connectorCount, int healthCount) {}
+
+  private static Overview overviewAll(Caller caller, String type, String query, int pageSize)
+      throws Exception {
+    List<String> names = new ArrayList<>();
+    List<Integer> totals = new ArrayList<>();
+    JsonNode page;
+    do {
+      page =
+          get(
+              caller.client(),
+              OVERVIEW_PATH
+                  + "?includeHealth=true&limit="
+                  + pageSize
+                  + "&offset="
+                  + names.size()
+                  + "&entityType="
+                  + type
+                  + query);
+      page.path("data").forEach(row -> names.add(row.path("fullyQualifiedName").asText()));
+      totals.add(page.path("paging").path("total").asInt(-1));
+    } while (page.path("data").size() == pageSize);
+    return new Overview(
+        names,
+        totals,
+        page.path("counts").path(type).asInt(-1),
+        sum(page.path("serviceTypeCounts").path(type)),
+        sum(page.path("healthCounts").path(type)));
+  }
+
+  private static int sum(JsonNode counts) {
+    int total = 0;
+    for (JsonNode value : counts) {
+      total += value.asInt();
+    }
+    return total;
   }
 
   private static void compareListingWithItemReads(String type, Scenario rule) throws Exception {
@@ -501,6 +639,7 @@ public class RowFilterDifferentialIT {
     private Ref otherUser;
     private Ref leaver;
     private Caller nobody;
+    private Caller domainAllowed;
     private String domain;
     private String subDomain;
     private String otherDomain;
@@ -536,6 +675,7 @@ public class RowFilterDifferentialIT {
       callers.put(
           Scenario.OWNER_ALLOWED, caller(user("allowed", List.of(callerTeam.id()), null, null)));
       nobody = caller(user("nobody", List.of(), null, null));
+      domainAllowed = caller(user("domainAllowed", List.of(), domain, domainAllowRole()));
       rootTypes();
       databaseChain();
       siblingServices();
@@ -829,6 +969,10 @@ public class RowFilterDifferentialIT {
               .withOperations(List.of(MetadataOperation.ALL))
               .withEffect(Rule.Effect.DENY)
               .withCondition(condition);
+      return policy(name, deny);
+    }
+
+    private Policy policy(String name, Rule rule) {
       return ns.trackRoot(
           Entity.POLICY,
           admin
@@ -836,8 +980,64 @@ public class RowFilterDifferentialIT {
               .create(
                   new CreatePolicy()
                       .withName(ns.prefix(name))
-                      .withDescription("Refuses the rows the condition names")
-                      .withRules(List.of(deny))));
+                      .withDescription("Decides the rows the condition names")
+                      .withRules(List.of(rule))));
+    }
+
+    /** Grants view on the rows of the caller's domain and on rows with no domain, nothing else. */
+    private Role domainAllowRole() {
+      return roleWith(
+          "domainAllow",
+          new Rule()
+              .withName("allowDomain")
+              .withResources(new ArrayList<>(TYPES))
+              .withOperations(List.of(MetadataOperation.VIEW_ALL))
+              .withEffect(Rule.Effect.ALLOW)
+              .withCondition("hasDomain()"));
+    }
+
+    private Role roleWith(String name, Rule rule) {
+      Policy policy = policy(name + "Policy", rule);
+      return ns.trackRoot(
+          Entity.ROLE,
+          admin
+              .roles()
+              .create(
+                  new CreateRole()
+                      .withName(ns.prefix(name + "Role"))
+                      .withDescription("Decides the rows the condition names")
+                      .withPolicies(List.of(policy.getFullyQualifiedName()))));
+    }
+
+    /**
+     * A caller in the fixture's domain refused drive services outside it. Drive services have no
+     * declared row storage, so the overview checks each of them for this caller.
+     */
+    private Caller driveDomainCaller() {
+      Role role =
+          roleWith(
+              "driveDomain",
+              new Rule()
+                  .withName("denyOutsideDomain")
+                  .withResources(List.of(Entity.DRIVE_SERVICE))
+                  .withOperations(List.of(MetadataOperation.ALL))
+                  .withEffect(Rule.Effect.DENY)
+                  .withCondition("!hasDomain()"));
+      return caller(user("driveDomain", List.of(), domain, role));
+    }
+
+    private void driveService(String label) {
+      CreateDriveService request =
+          new CreateDriveService()
+              .withName(ns.prefix(label + "_" + suffix))
+              .withServiceType(CreateDriveService.DriveServiceType.GoogleDrive)
+              .withConnection(new DriveConnection().withConfig(new GoogleDriveConnection()))
+              .withDomains(List.of(domain));
+      DriveService created =
+          admin
+              .getHttpClient()
+              .execute(HttpMethod.POST, "/v1/services/driveServices", request, DriveService.class);
+      ns.trackRoot(Entity.DRIVE_SERVICE, created.getId());
     }
 
     private Role role(Scenario scenario) {

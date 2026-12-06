@@ -169,8 +169,7 @@ public class ServicesOverviewResource {
       throw new AuthorizationException(
           "User does not have VIEW_BASIC permission on any of the requested service types");
     }
-    return repository.getOverview(
-        securityContext, request.restrictedTo(scopes.keySet()), scopes);
+    return repository.getOverview(securityContext, request.restrictedTo(scopes.keySet()), scopes);
   }
 
   /**
