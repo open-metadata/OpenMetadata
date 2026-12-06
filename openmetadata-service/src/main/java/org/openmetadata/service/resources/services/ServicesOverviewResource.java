@@ -73,7 +73,8 @@ public class ServicesOverviewResource {
   public ServicesOverviewResource(Authorizer authorizer) {
     this.authorizer = authorizer;
     this.repository =
-        new ServicesOverviewRepository(new ServiceHealthProvider(Entity.getCollectionDAO()));
+        new ServicesOverviewRepository(
+            new ServiceHealthProvider(Entity.getCollectionDAO()), authorizer);
   }
 
   @GET
@@ -173,7 +174,8 @@ public class ServicesOverviewResource {
    * <p>So permission is evaluated per type and the unauthorized ones are dropped before anything is
    * counted or listed — an unauthorized type is absent from the response rather than merely absent
    * from {@code data}. This does make {@code total} caller-dependent, which is correct: it is the
-   * size of the estate *this* caller can see.
+   * size of the estate *this* caller can see. Within a permitted type, the repository keeps only the
+   * services the caller may read, as the type's own list endpoint does.
    *
    * <p>Each check goes through the injected {@link Authorizer} rather than evaluating policies
    * directly, so the endpoint follows whatever authorization the deployment configured. Calling the

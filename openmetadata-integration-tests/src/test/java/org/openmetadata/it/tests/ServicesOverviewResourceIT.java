@@ -34,22 +34,31 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDashboardDataModel.DashboardServiceType;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.services.CreateDashboardService;
+import org.openmetadata.schema.api.services.CreateDatabaseService;
+import org.openmetadata.schema.api.services.CreateDriveService;
+import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DashboardService;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.services.DriveService;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.services.connections.dashboard.MetabaseConnection;
+import org.openmetadata.schema.services.connections.drive.GoogleDriveConnection;
 import org.openmetadata.schema.type.DashboardConnection;
+import org.openmetadata.schema.type.DriveConnection;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.DatabaseServices;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -539,41 +548,178 @@ public class ServicesOverviewResourceIT {
    */
   private OpenMetadataClient clientDeniedOn(TestNamespace ns, String... deniedResources)
       throws Exception {
-    OpenMetadataClient admin = SdkClients.adminClient();
-    String prefix = ns.shortPrefix();
-
     Rule deny =
         new Rule()
             .withName("DenyServiceTypes")
             .withResources(List.of(deniedResources))
             .withOperations(List.of(MetadataOperation.VIEW_ALL, MetadataOperation.VIEW_BASIC))
             .withEffect(Rule.Effect.DENY);
+    return clientWithDeny(ns, "denysvc", deny, List.of());
+  }
+
+  /**
+   * A client for a user in {@code domain} whose role hides the given services outside their domains,
+   * the way a domain-scoped role is usually written on top of the organization's default view grant.
+   */
+  private OpenMetadataClient domainScopedClient(
+      TestNamespace ns, String label, Domain domain, String... resources) throws Exception {
+    Rule deny =
+        new Rule()
+            .withName("DenyOutsideDomain")
+            .withResources(List.of(resources))
+            .withOperations(List.of(MetadataOperation.ALL))
+            .withEffect(Rule.Effect.DENY)
+            .withCondition("!hasDomain()");
+    return clientWithDeny(ns, label, deny, List.of(domain.getFullyQualifiedName()));
+  }
+
+  private OpenMetadataClient clientWithDeny(
+      TestNamespace ns, String label, Rule deny, List<String> userDomains) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String prefix = ns.shortPrefix() + "_" + label;
 
     CreatePolicy createPolicy = new CreatePolicy();
-    createPolicy.setName(prefix + "_denySvcPol");
+    createPolicy.setName(prefix + "_pol");
     createPolicy.setRules(List.of(deny));
     Policy policy = admin.policies().create(createPolicy);
 
     CreateRole createRole = new CreateRole();
-    createRole.setName(prefix + "_denySvcRole");
+    createRole.setName(prefix + "_role");
     createRole.setPolicies(List.of(policy.getFullyQualifiedName()));
     Role role = admin.roles().create(createRole);
 
     CreateTeam createTeam = new CreateTeam();
-    createTeam.setName(prefix + "_denySvcTeam");
+    createTeam.setName(prefix + "_team");
     createTeam.setTeamType(CreateTeam.TeamType.GROUP);
     createTeam.setDefaultRoles(List.of(role.getId()));
     Team team = admin.teams().create(createTeam);
 
-    String email = prefix + "_denysvc@test.openmetadata.org";
+    String email = prefix + "@test.openmetadata.org";
     CreateUser createUser = new CreateUser();
-    createUser.setName(prefix + "_denysvc");
+    createUser.setName(prefix);
     createUser.setEmail(email);
     createUser.setTeams(List.of(team.getId()));
+    createUser.setDomains(userDomains);
     User user = admin.users().create(createUser);
     assertNotNull(user, "the restricted user should be created");
 
     return SdkClients.createClient(email, email, new String[] {});
+  }
+
+  private Domain domain(TestNamespace ns, String name) {
+    CreateDomain create =
+        new CreateDomain()
+            .withName(ns.prefix(name))
+            .withDescription("Domain for services overview access tests")
+            .withDomainType(CreateDomain.DomainType.AGGREGATE);
+    return ns.trackRoot(Entity.DOMAIN, SdkClients.adminClient().domains().create(create));
+  }
+
+  private DatabaseService postgresIn(TestNamespace ns, String name, Domain domain) {
+    CreateDatabaseService request =
+        new CreateDatabaseService()
+            .withName(ns.prefix(name))
+            .withServiceType(CreateDatabaseService.DatabaseServiceType.Postgres)
+            .withConnection(
+                new DatabaseConnection()
+                    .withConfig(
+                        DatabaseServices.postgresConnection()
+                            .hostPort("localhost:5432")
+                            .username("test")
+                            .build()))
+            .withDomains(domain == null ? null : List.of(domain.getFullyQualifiedName()));
+    return ns.trackRoot(
+        Entity.DATABASE_SERVICE, SdkClients.adminClient().databaseServices().create(request));
+  }
+
+  private DriveService googleDriveIn(TestNamespace ns, String name, Domain domain)
+      throws Exception {
+    CreateDriveService request =
+        new CreateDriveService()
+            .withName(ns.prefix(name))
+            .withServiceType(CreateDriveService.DriveServiceType.GoogleDrive)
+            .withConnection(new DriveConnection().withConfig(new GoogleDriveConnection()))
+            .withDomains(List.of(domain.getFullyQualifiedName()));
+    return ns.trackRoot(
+        Entity.DRIVE_SERVICE,
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(HttpMethod.POST, "/v1/services/driveServices", request, DriveService.class));
+  }
+
+  /**
+   * Database services have their domains in SQL, so the caller's scope decides counts, the list and
+   * health in the queries themselves. The item reads are the reference: the overview must show
+   * exactly the services the caller can open.
+   */
+  @Test
+  void aDomainScopedCallerSeesOnlyTheDatabaseServicesTheirDomainAllows(TestNamespace ns)
+      throws Exception {
+    Domain finance = domain(ns, "ovFinance");
+    Domain sales = domain(ns, "ovSales");
+    OpenMetadataClient caller = domainScopedClient(ns, "dbdom", finance, DATABASE_SERVICE);
+    String scope = "domScope" + UUID.randomUUID().toString().substring(0, 8);
+    DatabaseService inDomain = postgresIn(ns, scope + "_a_in", finance);
+    DatabaseService outside = postgresIn(ns, scope + "_b_out", sales);
+    DatabaseService noDomain = postgresIn(ns, scope + "_c_none", null);
+    assertNotNull(caller.databaseServices().get(inDomain.getId().toString()));
+    assertNotNull(caller.databaseServices().get(noDomain.getId().toString()));
+    assertThrows(
+        Exception.class,
+        () -> caller.databaseServices().get(outside.getId().toString()),
+        "precondition: the caller cannot open the service in another domain");
+
+    JsonNode response =
+        overviewAs(
+            caller, "limit=1000&includeHealth=true&q=" + scope + "&entityType=" + DATABASE_SERVICE);
+
+    assertEquals(List.of(inDomain.getName(), noDomain.getName()), namespacedNames(response, ns));
+    assertEquals(2, countFor(response, DATABASE_SERVICE));
+    assertEquals(2, response.get("total").asInt());
+    assertEquals(2, response.get("paging").get("total").asInt());
+    assertEquals(
+        2, response.get("serviceTypeCounts").get(DATABASE_SERVICE).get("Postgres").asInt());
+    assertEquals(2, sumOf(response.get("healthCounts").get(DATABASE_SERVICE)));
+  }
+
+  /**
+   * Drive services have no declared row storage, so a domain condition cannot be decided in SQL and
+   * each candidate is checked as its item endpoint checks it, counts included.
+   */
+  @Test
+  void aDomainScopedCallerSeesOnlyTheDriveServicesTheirDomainAllows(TestNamespace ns)
+      throws Exception {
+    Domain finance = domain(ns, "ovDriveFinance");
+    Domain sales = domain(ns, "ovDriveSales");
+    OpenMetadataClient caller = domainScopedClient(ns, "drivedom", finance, Entity.DRIVE_SERVICE);
+    String scope = "driveScope" + UUID.randomUUID().toString().substring(0, 8);
+    DriveService inDomain = googleDriveIn(ns, scope + "_a_in", finance);
+    googleDriveIn(ns, scope + "_b_out", sales);
+
+    JsonNode response =
+        overviewAs(
+            caller,
+            "limit=1000&includeHealth=true&q=" + scope + "&entityType=" + Entity.DRIVE_SERVICE);
+
+    assertEquals(List.of(inDomain.getName()), namespacedNames(response, ns));
+    assertEquals(1, countFor(response, Entity.DRIVE_SERVICE));
+    assertEquals(1, response.get("paging").get("total").asInt());
+    assertEquals(
+        1, response.get("serviceTypeCounts").get(Entity.DRIVE_SERVICE).get("GoogleDrive").asInt());
+    assertEquals(1, sumOf(response.get("healthCounts").get(Entity.DRIVE_SERVICE)));
+  }
+
+  @Test
+  void aCallerWhoMayViewNoServiceTypeIsRefused(TestNamespace ns) throws Exception {
+    OpenMetadataClient refused =
+        clientDeniedOn(ns, Entity.getServiceEntityTypes().toArray(String[]::new));
+
+    OpenMetadataException refusal =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> overviewAs(refused, "limit=500"),
+            "a caller with no view grant on any service type is refused, not shown an empty estate");
+    assertEquals(403, refusal.getStatusCode());
   }
 
   /**
