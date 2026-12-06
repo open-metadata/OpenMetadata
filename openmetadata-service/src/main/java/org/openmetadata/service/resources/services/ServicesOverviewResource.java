@@ -13,6 +13,7 @@
 package org.openmetadata.service.resources.services;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.service.jdbi3.ServicesOverviewRepository.VIEW_OPERATIONS;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -33,7 +34,9 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -50,6 +53,7 @@ import org.openmetadata.service.jdbi3.ServicesOverviewRequest;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.listaccess.CallerScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 
@@ -160,7 +164,13 @@ public class ServicesOverviewResource {
             include,
             domain,
             excludeProvider);
-    return repository.getOverview(securityContext, authorizedScope(securityContext, request));
+    Map<String, CallerScope> scopes = viewableScopes(securityContext, request.entityTypes());
+    if (scopes.isEmpty()) {
+      throw new AuthorizationException(
+          "User does not have VIEW_BASIC permission on any of the requested service types");
+    }
+    return repository.getOverview(
+        securityContext, request.restrictedTo(scopes.keySet()), scopes);
   }
 
   /**
@@ -177,25 +187,27 @@ public class ServicesOverviewResource {
    * size of the estate *this* caller can see. Within a permitted type, the repository keeps only the
    * services the caller may read, as the type's own list endpoint does.
    *
+   * <p>A type is permitted on the same rule as the type's own list endpoint
+   * ({@code EntityResource.authorizeListing}): when the caller's policies decide its rows, they
+   * authorize it, since a check on the type alone cannot see the rows a condition allows (e.g. an
+   * {@code isOwner()} grant); otherwise the check on the type decides. Each type's scope is resolved
+   * once here and handed to the repository, so the two decisions cannot drift apart.
+   *
    * <p>Each check goes through the injected {@link Authorizer} rather than evaluating policies
    * directly, so the endpoint follows whatever authorization the deployment configured. Calling the
    * policy evaluator straight would make this the one endpoint that still enforces RBAC under a
    * no-op authorizer, silently hiding service types the rest of the API serves.
    */
-  private ServicesOverviewRequest authorizedScope(
-      SecurityContext securityContext, ServicesOverviewRequest request) {
-    Set<String> allowed = viewableTypes(securityContext, request.entityTypes());
-    if (allowed.isEmpty()) {
-      throw new AuthorizationException(
-          "User does not have VIEW_BASIC permission on any of the requested service types");
+  private Map<String, CallerScope> viewableScopes(
+      SecurityContext securityContext, Set<String> requested) {
+    Map<String, CallerScope> scopes = new LinkedHashMap<>();
+    for (String entityType : requested) {
+      CallerScope scope = authorizer.listScope(securityContext, entityType, VIEW_OPERATIONS);
+      if (scope.authorizesListing(VIEW_OPERATIONS) || canView(securityContext, entityType)) {
+        scopes.put(entityType, scope);
+      }
     }
-    return request.restrictedTo(allowed);
-  }
-
-  private Set<String> viewableTypes(SecurityContext securityContext, Set<String> requested) {
-    return requested.stream()
-        .filter(entityType -> canView(securityContext, entityType))
-        .collect(Collectors.toCollection(LinkedHashSet::new));
+    return scopes;
   }
 
   private boolean canView(SecurityContext securityContext, String entityType) {

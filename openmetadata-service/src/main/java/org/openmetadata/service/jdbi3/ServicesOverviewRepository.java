@@ -67,21 +67,27 @@ public class ServicesOverviewRepository {
   private static final String SUMMARY_FIELDS = "owners,tags";
 
   /** The summary's fields (owners, tags) are ViewBasic fields, as on each service's own GET. */
-  private static final List<MetadataOperation> VIEW_OPERATIONS =
+  public static final List<MetadataOperation> VIEW_OPERATIONS =
       List.of(MetadataOperation.VIEW_BASIC);
 
   private final ServiceHealthProvider healthProvider;
-  private final Authorizer authorizer;
   private final ViewPermissionFilter viewPermissionFilter;
 
   public ServicesOverviewRepository(ServiceHealthProvider healthProvider, Authorizer authorizer) {
     this.healthProvider = healthProvider;
-    this.authorizer = authorizer;
     this.viewPermissionFilter = new ViewPermissionFilter(authorizer);
   }
 
-  public ServicesOverview getOverview(SecurityContext securityContext, ServicesOverviewRequest r) {
-    OverviewCaller caller = new OverviewCaller(securityContext, accessByType(securityContext, r));
+  /**
+   * The overview of {@code r}'s service types, each read within the caller's {@code scopes}, which
+   * the resource resolved when it decided which types the caller may list.
+   */
+  public ServicesOverview getOverview(
+      SecurityContext securityContext,
+      ServicesOverviewRequest r,
+      Map<String, CallerScope> scopes) {
+    OverviewCaller caller =
+        new OverviewCaller(securityContext, accessByType(securityContext, r, scopes));
     Map<String, Map<String, Integer>> byConnector = countsByConnector(caller, r);
     Map<String, Integer> counts = sumInner(byConnector);
     assertHealthFilterIsSatisfiable(counts, r);
@@ -148,17 +154,21 @@ public class ServicesOverviewRepository {
   // ---------------------------------------------------------------- access
 
   private Map<String, TypeAccess> accessByType(
-      SecurityContext securityContext, ServicesOverviewRequest r) {
+      SecurityContext securityContext,
+      ServicesOverviewRequest r,
+      Map<String, CallerScope> scopes) {
     Map<String, TypeAccess> access = new HashMap<>();
     for (String entityType : r.entityTypes()) {
-      access.put(entityType, typeAccess(securityContext, r, entityType));
+      access.put(entityType, typeAccess(securityContext, r, entityType, scopes.get(entityType)));
     }
     return access;
   }
 
   private TypeAccess typeAccess(
-      SecurityContext securityContext, ServicesOverviewRequest r, String entityType) {
-    CallerScope scope = authorizer.listScope(securityContext, entityType, VIEW_OPERATIONS);
+      SecurityContext securityContext,
+      ServicesOverviewRequest r,
+      String entityType,
+      CallerScope scope) {
     return scope.exact()
         ? TypeAccess.decidedInSql(scope)
         : rowCheckedAccess(securityContext, r, entityType, scope);
