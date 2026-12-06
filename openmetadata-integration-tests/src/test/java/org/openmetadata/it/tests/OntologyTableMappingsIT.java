@@ -668,10 +668,10 @@ class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
         read("admin", ontology, null).classes().stream()
             .mapToInt(type -> type.tables().size())
             .sum());
-    assertEquals(42, threeRelease);
-    assertEquals(43, threeDraft);
-    assertEquals(42, release);
-    assertEquals(43, draft);
+    assertEquals(45, threeRelease);
+    assertEquals(46, threeDraft);
+    assertEquals(45, release);
+    assertEquals(46, draft);
   }
 
   private static int statements(final Ontology ontology, final OntologyStatementVersion version) {

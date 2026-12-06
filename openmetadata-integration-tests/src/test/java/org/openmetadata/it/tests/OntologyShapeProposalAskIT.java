@@ -219,7 +219,7 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
       release(ns, ontology);
       final OntologyConcept account = fixture.type("Account");
       for (final JsonNode task : openTasks(account)) {
-        assertEquals(List.of(), assignees(task));
+        assertEquals(List.of("admin"), assignees(task));
       }
 
       final EntityReference ontologyOwner =

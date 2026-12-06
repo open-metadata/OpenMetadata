@@ -110,9 +110,9 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
           " lock in share mode");
 
   /** Every statement of one read of the draft, as an administrator, and of the active release. */
-  private static final int DRAFT_STATEMENTS = 48;
+  private static final int DRAFT_STATEMENTS = 53;
 
-  private static final int RELEASE_STATEMENTS = 56;
+  private static final int RELEASE_STATEMENTS = 62;
 
   /**
    * The same reads when the identity binding of every class a part names has a row filter. The
