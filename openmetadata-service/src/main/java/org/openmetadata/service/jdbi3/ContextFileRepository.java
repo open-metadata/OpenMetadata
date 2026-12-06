@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -44,12 +45,14 @@ import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.context.center.MemorySourceLifecycle;
 import org.openmetadata.service.context.center.MemorySourceSharing;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO.OrderBy;
 import org.openmetadata.service.jdbi3.KnowledgeAssetDAOs.ContextFileDAO.FolderCount;
 import org.openmetadata.service.jdbi3.KnowledgeAssetDAOs.ContextFileDAO.FolderFile;
 import org.openmetadata.service.resources.drive.ContextFileResource;
 import org.openmetadata.service.resources.drive.ContextFileVisibility;
+import org.openmetadata.service.search.vector.ContextFileBodyTextContributor;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -63,6 +66,11 @@ import org.openmetadata.service.util.RestUtil;
 @Repository(name = "ContextFileRepository")
 public class ContextFileRepository extends EntityRepository<ContextFile> {
   public static final String CONTEXT_FILE_ENTITY = "contextFile";
+
+  static {
+    ContextFileBodyTextContributor.INSTANCE.register();
+  }
+
   // The folder is kept out of the stored JSON, so a patch loads it to derive the file's FQN.
   private static final String PATCH_FIELDS = "folder";
   private static final String DUPLICATE_FILE_NAME_MESSAGE =
@@ -666,6 +674,22 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
   public ContextFileContent getContentById(String id) {
     UUID contentId = parseUuid(id);
     return contentId == null ? null : contentRepository.getById(contentId);
+  }
+
+  /** Reads the current extracted text shared by indexing and authorized passage reads. */
+  public String getCanonicalText(ContextFile file) {
+    String text = file.getExtractedText();
+    try {
+      final ContextFileContent content = getContentById(file.getHeadContentId());
+      if (content != null
+          && content.getContextFile() != null
+          && file.getId().equals(content.getContextFile().getId())) {
+        text = content.getExtractedText();
+      }
+    } catch (EntityNotFoundException e) {
+      LOG.debug("Context file {} has no current content snapshot", file.getId(), e);
+    }
+    return Objects.toString(text, "");
   }
 
   /**

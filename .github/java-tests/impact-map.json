@@ -1203,8 +1203,7 @@
         "openmetadata-spec/src/main/resources/json/schema/api/ai/**",
         "openmetadata-spec/src/main/resources/json/schema/api/context/**",
         "openmetadata-spec/src/main/resources/json/schema/api/mcp/**",
-        "openmetadata-spec/src/main/resources/json/schema/entity/data/contextFileContent.json",
-        "openmetadata-spec/src/main/resources/json/schema/api/data/*ContextFile*"
+        "openmetadata-spec/src/main/resources/json/schema/entity/data/contextFileContent.json"
       ],
       "tests": [
         "org/openmetadata/it/tests/mcp/**",
@@ -1241,7 +1240,8 @@
         "openmetadata-service/src/main/resources/json/data/worksheet/**",
         "openmetadata-service/src/main/resources/json/data/driveService/**",
         "openmetadata-spec/src/main/resources/json/schema/attachments/**",
-        "openmetadata-spec/src/main/resources/json/schema/api/attachments/**"
+        "openmetadata-spec/src/main/resources/json/schema/api/attachments/**",
+        "openmetadata-spec/src/main/resources/json/schema/api/data/contextFile*.json"
       ],
       "tests": [
         "Directory*IT",
