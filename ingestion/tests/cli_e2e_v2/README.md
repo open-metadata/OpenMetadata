@@ -790,7 +790,8 @@ Fixed while migrating, each found by a strict assertion here:
   links only within the table it loads.
 - Only the last report or dashboard of each workspace got its Dashboard -> Chart lineage edges: the
   connector yields a whole workspace in one `yield_dashboard` call, and the shared stage reads the
-  one dashboard the context names. PowerBI now draws the edges for every dashboard it yielded.
+  one dashboard the context names. The server now draws these edges itself for every dashboard
+  (ADR:2026-12-04-the-server-owns-dashboard-to-chart-lineage).
 
 **Wired into CI.** `powerbi` is in `py-cli-e2e-tests-v2.yml`'s dispatch default and runs in its own
 `Run PowerBI CLI E2E v2 tests` step, which alone receives the `E2E_POWERBI_*` secrets and the Redshift

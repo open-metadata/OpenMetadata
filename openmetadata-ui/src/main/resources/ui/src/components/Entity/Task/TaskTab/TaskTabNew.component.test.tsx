@@ -340,9 +340,11 @@ jest.mock(
 );
 
 const mockShowErrorToast = jest.fn();
+const mockShowSuccessToast = jest.fn();
 jest.mock('../../../../utils/ToastUtils', () => ({
   ...jest.requireActual('../../../../utils/ToastUtils'),
   showErrorToast: (...args: unknown[]) => mockShowErrorToast(...args),
+  showSuccessToast: (...args: unknown[]) => mockShowSuccessToast(...args),
 }));
 
 jest.mock('../../../../rest/tasksAPI', () => ({
@@ -1117,6 +1119,92 @@ describe('TaskTabNew Component', () => {
     ).toBeInTheDocument();
   });
 
+  it('warns that the proposed changes are incomplete when the task says so', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                synonyms: { added: ['Alias'], removed: [] },
+              },
+              proposedChangesIncomplete: true,
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(screen.getByTestId('proposed-changes-incomplete')).toHaveTextContent(
+      'message.proposed-changes-incomplete'
+    );
+    expect(screen.getByText('Alias')).toBeInTheDocument();
+  });
+
+  it('shows the incomplete warning even when no listed change remains', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: { proposedChangesIncomplete: true },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(
+      screen.getByText('label.proposed-change-plural')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId('proposed-changes-incomplete')
+    ).toBeInTheDocument();
+  });
+
+  it('shows no incomplete warning for a preview that covers the whole cycle', async () => {
+    const {
+      isDescriptionTaskType,
+    } = require('../../../../utils/TaskActionUtils');
+    isDescriptionTaskType.mockReturnValue(false);
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          task={{
+            ...MOCK_APPROVAL_TASK,
+            payload: {
+              proposedChanges: {
+                synonyms: { added: ['Alias'], removed: [] },
+              },
+            },
+          }}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(screen.getByText('Alias')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('proposed-changes-incomplete')
+    ).not.toBeInTheDocument();
+  });
+
   it('diffs a markdown description against its editor HTML re-save word by word', async () => {
     const {
       isDescriptionTaskType,
@@ -1477,6 +1565,10 @@ describe('TaskTabNew Component', () => {
         },
       });
     });
+
+    expect(mockShowSuccessToast).toHaveBeenCalledWith(
+      'message.vote-recorded-waiting-for-other-approvers'
+    );
   });
 
   it('keeps workflow-driven tasks actionable outside the Open status', async () => {

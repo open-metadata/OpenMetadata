@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { setOwnerRenderer } from '@openmetadata/ui-core-components';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import {
@@ -85,6 +86,37 @@ const renderCard = (props: Partial<Parameters<typeof ProposalCard>[0]>) =>
   );
 
 describe('ProposalCard', () => {
+  afterEach(() => setOwnerRenderer(undefined));
+
+  it("opens the request author's user card from the person chip", () => {
+    setOwnerRenderer((owner, chip) => (
+      <div data-testid={`user-card-${owner.id}-${owner.name}`}>{chip}</div>
+    ));
+    renderCard({ proposal: personProposal });
+
+    expect(screen.getByTestId('user-card-k-id-karthick')).toContainElement(
+      screen.getByTestId('proposer-person')
+    );
+  });
+
+  it('opens no user card when the request author has no id', () => {
+    setOwnerRenderer((_owner, chip) => (
+      <div data-testid="user-card">{chip}</div>
+    ));
+    renderCard({
+      proposal: {
+        ...personProposal,
+        approvalTask: {
+          ...personProposal.approvalTask,
+          createdBy: { name: 'karthick', type: 'user' },
+        } as unknown as Task,
+      },
+    });
+
+    expect(screen.getByTestId('proposer-person')).toBeInTheDocument();
+    expect(screen.queryByTestId('user-card')).not.toBeInTheDocument();
+  });
+
   it('shows the agent, its confidence, its reasons and the memory behind them', () => {
     renderCard({});
 

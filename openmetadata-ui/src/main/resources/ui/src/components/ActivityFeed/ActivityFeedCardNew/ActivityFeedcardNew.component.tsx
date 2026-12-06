@@ -26,6 +26,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import withSuspenseFallback from '../../../components/AppRouter/withSuspenseFallback';
 import { EntityType } from '../../../enums/entity.enum';
+import { OwnerType } from '../../../enums/user.enum';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import {
   Conversation,
@@ -111,6 +112,9 @@ const getFeedCardWrapperClassName = (
     },
     { 'active-card is-active': isActive }
   );
+
+const getLinkedOwnerType = (entityType: EntityType): OwnerType =>
+  entityType === EntityType.TEAM ? OwnerType.TEAM : OwnerType.USER;
 
 interface ThreadPanelEntityLinkProps {
   about: string;
@@ -302,7 +306,8 @@ const ActivityFeedCardNew = ({
         <UserPopOverCard
           showUserName
           showUserProfile={false}
-          userName={createdBy}>
+          type={getLinkedOwnerType(entityType)}
+          userName={entityFQN}>
           <Link
             className="break-all text-body header-link"
             data-testid="entity-link"
@@ -396,7 +401,6 @@ const ActivityFeedCardNew = ({
     isActivityEvent,
     isUserOrTeam,
     entityRef,
-    createdBy,
     isPanelLayout,
     isThreadPanel,
   ]);
