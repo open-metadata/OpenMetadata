@@ -22,6 +22,7 @@
 
 import { Page } from '@playwright/test';
 import { CUSTOM_PROPERTIES_ENTITIES } from '../../constant/customProperty';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
 import { expect, test } from '../../support/fixtures/base';
@@ -79,7 +80,7 @@ test.describe('Team custom properties', () => {
     await redirectToHomePage(page);
   });
 
-  test('set and read a string custom property on a team', async ({ page }) => {
+  test('set and read a string custom property on a team', migratedTo.browser('src/test/browser/custom-properties/TeamUserCustomProperties.browser.test.tsx'), async ({ page }) => {
     test.slow();
 
     const propertyName = `cpTeam${uuid().replace(/-/g, '')}`;
@@ -134,7 +135,7 @@ test.describe('User custom properties', () => {
     await redirectToHomePage(page);
   });
 
-  test('set and read a string custom property on a user', async ({ page }) => {
+  test('set and read a string custom property on a user', migratedTo.browser('src/test/browser/custom-properties/TeamUserCustomProperties.browser.test.tsx'), async ({ page }) => {
     test.slow();
 
     const propertyName = `cpUser${uuid().replace(/-/g, '')}`;
@@ -173,7 +174,7 @@ test.describe('Custom property settings pages', () => {
     await redirectToHomePage(page);
   });
 
-  test('Settings lists Teams and Users as custom-property entities', async ({
+  test('Settings lists Teams and Users as custom-property entities', migratedTo.browser('src/test/browser/custom-properties/TeamUserCustomProperties.browser.test.tsx'), async ({
     page,
   }) => {
     const options: SettingOptionsType[] = [

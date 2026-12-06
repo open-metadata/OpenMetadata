@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
 import { KnowledgeCenterClass } from '../../support/entity/KnowledgeCenterClass';
@@ -63,7 +64,7 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test('set and read a string custom property on an article', async ({
+    test('set and read a string custom property on an article', migratedTo.browser('src/test/browser/custom-properties/ArticleCustomProperties.browser.test.tsx'), async ({
       page,
     }) => {
       test.slow();
