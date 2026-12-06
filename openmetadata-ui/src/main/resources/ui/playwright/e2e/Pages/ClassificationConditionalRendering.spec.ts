@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { expect, test } from '../../support/fixtures/base';
 import { ClassificationClass } from '../../support/tag/ClassificationClass';
@@ -47,7 +48,7 @@ test.beforeEach(async ({ page }) => {
   await redirectToHomePage(page);
 });
 
-test('Should show loader then render classification content on initial page load', async ({
+test('Should show loader then render classification content on initial page load', migratedTo.browser('src/test/browser/tags/ClassificationPage.browser.test.tsx'), async ({
   page,
 }) => {
   const classificationsResponse = page.waitForResponse(
@@ -68,7 +69,7 @@ test('Should show loader then render classification content on initial page load
   ).not.toHaveCount(0);
 });
 
-test('Should render all classification detail sections after loading', async ({
+test('Should render all classification detail sections after loading', migratedTo.browser('src/test/browser/tags/ClassificationPage.browser.test.tsx'), async ({
   page,
 }) => {
   await classification1.visitPage(page);
@@ -80,7 +81,7 @@ test('Should render all classification detail sections after loading', async ({
   await expect(page.getByTestId('classification-owner-name')).toBeVisible();
 });
 
-test('Should render correct content when switching between classifications', async ({
+test('Should render correct content when switching between classifications', migratedTo.browser('src/test/browser/tags/ClassificationPage.browser.test.tsx'), async ({
   page,
 }) => {
   await classification1.visitPage(page);
@@ -110,7 +111,7 @@ test('Should render correct content when switching between classifications', asy
   await expect(page.getByTestId('description-container')).toBeVisible();
 });
 
-test('Should render classification correctly after page reload', async ({
+test('Should render classification correctly after page reload', migratedTo.browser('src/test/browser/tags/ClassificationPage.browser.test.tsx'), async ({
   page,
 }) => {
   await classification1.visitPage(page);

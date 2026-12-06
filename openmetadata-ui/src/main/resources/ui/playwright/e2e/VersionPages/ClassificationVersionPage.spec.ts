@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/base';
 import { ClassificationClass } from '../../support/tag/ClassificationClass';
 import { TagClass } from '../../support/tag/TagClass';
@@ -56,7 +57,7 @@ test.beforeEach(async ({ page }) => {
   await classification.visitPage(page);
 });
 
-test('Classification version page', async ({ page }) => {
+test('Classification version page', migratedTo.browser('src/test/browser/tags/ClassificationPage.browser.test.tsx'), async ({ page }) => {
   // Click on version 0.2
   const versionDetailResponse = page.waitForResponse(
     `/api/v1/classifications/${classification.responseData?.id}/versions/0.2`

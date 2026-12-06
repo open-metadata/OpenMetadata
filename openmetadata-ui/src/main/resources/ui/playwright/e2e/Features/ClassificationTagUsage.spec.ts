@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { ACTION_TIMEOUT } from '../../constant/common';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
@@ -98,7 +99,7 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test('shows how many assets carry each tag without opening them', async ({
+    test('shows how many assets carry each tag without opening them', migratedTo.split('src/test/browser/tags/ClassificationPage.browser.test.tsx', 'TagResourceIT#aggregate_tagUsage_countsTheTaggedAssetAndNotTheUnusedTag'), async ({
       page,
     }) => {
       await classification.visitPage(page);
@@ -119,7 +120,7 @@ test.describe(
       await expect(unusedCount).not.toHaveAttribute('href');
     });
 
-    test('opens the tagged assets from the usage count', async ({ page }) => {
+    test('opens the tagged assets from the usage count', migratedTo.split('src/test/browser/tags/ClassificationPage.browser.test.tsx', 'TagResourceIT#aggregate_tagUsage_countsTheTaggedAssetAndNotTheUnusedTag'), async ({ page }) => {
       await test.step('Open the classification', async () => {
         await classification.visitPage(page);
         await waitForAllLoadersToDisappear(page);

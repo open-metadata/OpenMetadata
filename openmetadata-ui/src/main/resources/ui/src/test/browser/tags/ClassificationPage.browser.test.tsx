@@ -81,10 +81,11 @@ const expectClassificationShown = async (
   await expect
     .element(selected(), { timeout: scaled(60_000) })
     .toHaveTextContent(classification.name);
-  await expect
-    .element(tagsTable().getByTestId(tag.name))
-    .toBeInTheDocument();
+  await expect.element(tagsTable().getByTestId(tag.name)).toBeInTheDocument();
   await expect.element(page.getByTestId('header')).toBeVisible();
+  await expect
+    .element(page.getByTestId('classification-owner-name'))
+    .toBeVisible();
   await expect
     .element(page.getByTestId('description-container'))
     .toHaveTextContent(classification.description);
@@ -104,6 +105,7 @@ describe('Classification page', suiteTimeout(150_000), () => {
     await renderApp('/tags', ADMIN.user);
 
     await expectClassificationShown(FIRST, FIRST_TAG, tagLists);
+
     await expect.poll(currentUrl).toBe(`/tags/${FIRST.name}`);
     await expect
       .element(sidePanelItem(FIRST).getByTestId('filter-count'))
@@ -119,6 +121,7 @@ describe('Classification page', suiteTimeout(150_000), () => {
     await userEvent.click(sidePanelItem(SECOND));
 
     await expectClassificationShown(SECOND, SECOND_TAG, tagLists);
+
     await expect
       .poll(() => currentUrl().split('?')[0])
       .toBe(`/tags/${SECOND.name}`);
@@ -131,7 +134,9 @@ describe('Classification page', suiteTimeout(150_000), () => {
     await renderApp(`/tags/${SECOND.name}`, ADMIN.user);
 
     await expect.poll(() => tagLists.length).toBeGreaterThan(before);
+
     await expectClassificationShown(SECOND, SECOND_TAG, tagLists);
+
     await expect
       .element(sidePanelItem(FIRST).getByTestId('filter-count'))
       .toHaveTextContent('1');
@@ -284,9 +289,7 @@ describe('Classification page', suiteTimeout(150_000), () => {
       await userEvent.click(page.getByTestId('manage-button'));
       await userEvent.click(page.getByTestId('enable-disable'));
 
-      await expect
-        .poll(() => server.current().disabled)
-        .toBe(disabled);
+      await expect.poll(() => server.current().disabled).toBe(disabled);
     };
 
     await openVersion();
