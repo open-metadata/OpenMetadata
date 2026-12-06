@@ -12,6 +12,7 @@
  */
 import { APIRequestContext, expect, Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { DatabaseServiceClass } from '../../support/entity/service/DatabaseServiceClass';
 import { TableClass } from '../../support/entity/TableClass';
 import { performAdminLogin } from '../../utils/admin';
@@ -26,6 +27,9 @@ import {
   waitForAllLoadersToDisappear,
 } from '../../utils/entity';
 import { test } from '../fixtures/pages';
+
+const BROWSER_TEST =
+  'src/test/browser/data-contracts/DataContractSchemaContract.browser.test.tsx';
 
 interface Contract {
   id: string;
@@ -180,7 +184,7 @@ test.describe(
       }
     });
 
-    test('contract task and activity links open the asset Contract tab', async ({
+    test('contract task and activity links open the asset Contract tab', migratedTo.browser(BROWSER_TEST), async ({
       page,
     }) => {
       const contractPath = `/dataContract/${getEncodedFqn(
@@ -211,7 +215,10 @@ test.describe(
       });
     });
 
-    test('table inherits only an approved schema contract', async ({
+    test('table inherits only an approved schema contract', migratedTo.split(
+        BROWSER_TEST,
+        'DataContractInheritanceIT#aTableInheritsOnlyAnApprovedSchemaContract'
+      ), async ({
       page,
     }) => {
       await test.step('approved schema contract is inherited', async () => {
@@ -243,7 +250,7 @@ test.describe(
       });
     });
 
-    test('schema activity feed lists its contract and links to it', async ({
+    test('schema activity feed lists its contract and links to it', migratedTo.split(BROWSER_TEST, 'ActivityResourceIT#test_getEntityActivity_includesItsDataContractActivity'), async ({
       browser,
       page,
     }) => {
@@ -285,7 +292,7 @@ test.describe(
       );
     });
 
-    test('table activity feed shows its contract status change', async ({
+    test('table activity feed shows its contract status change', migratedTo.split(BROWSER_TEST, 'ActivityResourceIT#test_getEntityActivity_includesItsDataContractActivity'), async ({
       browser,
       page,
     }) => {

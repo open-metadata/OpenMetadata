@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { performAdminLogin } from '../../utils/admin';
 import { redirectToHomePage, uuid } from '../../utils/common';
@@ -80,7 +81,13 @@ test.describe(
       await afterAction();
     });
 
-    test('SLA card shows the outcome of the latest validation', async ({
+    test(
+      'SLA card shows the outcome of the latest validation',
+      migratedTo.split(
+        'src/test/browser/data-contracts/DataContractSlaResult.browser.test.tsx',
+        'DataContractResourceIT#testSLAUsesTheLastWriteWhenTheNewestSystemProfileIsADelete'
+      ),
+      async ({
       page,
     }) => {
       test.slow();

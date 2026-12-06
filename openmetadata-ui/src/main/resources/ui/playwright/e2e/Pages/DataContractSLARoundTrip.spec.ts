@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { expect, test } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { performAdminLogin } from '../../utils/admin';
 import { redirectToHomePage, uuid } from '../../utils/common';
@@ -66,7 +67,7 @@ test.describe('Data contract SLA round-trip preservation (bug fix E2E)', () => {
     await afterAction();
   });
 
-  test('editing an unrelated SLA field keeps minute freshness and other saved fields intact', async ({
+  test('editing an unrelated SLA field keeps minute freshness and other saved fields intact', migratedTo.browser('src/test/browser/data-contracts/DataContractSlaResult.browser.test.tsx'), async ({
     browser,
   }) => {
     test.slow();
