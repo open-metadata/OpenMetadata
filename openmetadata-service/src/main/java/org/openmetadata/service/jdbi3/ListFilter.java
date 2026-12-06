@@ -502,9 +502,12 @@ public class ListFilter extends Filter<ListFilter> {
 
   private String getTaskSuggestionTypeCondition(String tableName) {
     String suggestionTypes = queryParams.get("suggestionType");
-    if (nullOrEmpty(suggestionTypes)) {
-      return "";
-    }
+    return nullOrEmpty(suggestionTypes)
+        ? ""
+        : suggestionTypeInCondition(tableName, suggestionTypes);
+  }
+
+  private String suggestionTypeInCondition(String tableName, String suggestionTypes) {
     String json = qualifyColumn(tableName, "json");
     String inCondition = buildIndexedBindParams("suggestionType", suggestionTypes);
     return Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())

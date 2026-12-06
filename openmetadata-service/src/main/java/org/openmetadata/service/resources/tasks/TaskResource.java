@@ -379,7 +379,9 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       filter.addQueryParam("mentionedUser", mentionedUser);
     }
     if (suggestionType != null) {
-      filter.addQueryParam("suggestionType", validSuggestionTypes(suggestionType));
+      validateCsvAgainstEnum(
+          "suggestionType", suggestionType, SuggestionPayload.SuggestionType.class);
+      filter.addQueryParam("suggestionType", suggestionType);
     }
     applyTaskSearch(filter, q);
 
@@ -2172,34 +2174,14 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
 
   /**
    * Per-token validation for a comma-separated enum query param. Surfaces a 400 if any token
-   * isn't a recognized {@link Enum} value, so callers see a clear error instead of an opaque
+   * isn't a recognized {@link Enum} value in the form the API takes (the enum's {@code toString()},
+   * which is the schema value for generated enums), so callers see a clear error instead of an opaque
    * empty result set or a downstream SQL surprise.
    */
-  private String validSuggestionTypes(String csv) {
-    return Arrays.stream(csv.split(","))
-        .map(String::trim)
-        .filter(token -> !token.isEmpty())
-        .map(
-            token -> {
-              try {
-                return SuggestionPayload.SuggestionType.fromValue(token).value();
-              } catch (IllegalArgumentException e) {
-                throw BadRequestException.of(
-                    String.format(
-                        "Invalid 'suggestionType' value '%s'. Allowed values: %s",
-                        token,
-                        Arrays.stream(SuggestionPayload.SuggestionType.values())
-                            .map(SuggestionPayload.SuggestionType::value)
-                            .toList()));
-              }
-            })
-        .collect(Collectors.joining(","));
-  }
-
   private <E extends Enum<E>> void validateCsvAgainstEnum(
       String paramName, String csv, Class<E> enumClass) {
     Set<String> allowed =
-        Arrays.stream(enumClass.getEnumConstants()).map(Enum::name).collect(Collectors.toSet());
+        Arrays.stream(enumClass.getEnumConstants()).map(Enum::toString).collect(Collectors.toSet());
     Arrays.stream(csv.split(","))
         .map(String::trim)
         .filter(s -> !s.isEmpty())
