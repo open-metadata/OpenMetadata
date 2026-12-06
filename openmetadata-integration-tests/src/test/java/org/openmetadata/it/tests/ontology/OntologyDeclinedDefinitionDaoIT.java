@@ -11,38 +11,39 @@
  *  limitations under the License.
  */
 
-package org.openmetadata.service.jdbi3;
+package org.openmetadata.it.tests.ontology;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.openmetadata.service.jdbi3.OntologyTestDatabase.migrate;
-import static org.openmetadata.service.jdbi3.OntologyTestDatabase.withDatabase;
+import static org.openmetadata.it.tests.ontology.OntologyTestDatabase.migrate;
+import static org.openmetadata.it.tests.ontology.OntologyTestDatabase.withDatabase;
 
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.apache.commons.codec.digest.DigestUtils;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.util.ScratchDatabase;
 import org.openmetadata.schema.type.OntologyDeclinedDefinition;
 import org.openmetadata.schema.type.OntologyDeclinedDefinitionPage;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.OntologyDeclinedDefinitionDAO.StoredDeclinedDefinition;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.ontology.OntologyDeclinedDefinitions;
 
-class OntologyDeclinedDefinitionDaoTest {
+@Execution(ExecutionMode.CONCURRENT)
+class OntologyDeclinedDefinitionDaoIT {
   private static final UUID ONTOLOGY = new UUID(0xb1, 0);
   private static final UUID OTHER_ONTOLOGY = new UUID(0xb2, 0);
   private static final String IRI = "https://example.org/sales/Order";
 
-  @ParameterizedTest
-  @EnumSource(
-      value = ConnectionType.class,
-      names = {"MYSQL", "POSTGRES"})
-  void theMigrationRunsTwiceAndLeavesTheRowsItHolds(final ConnectionType dialect) {
+  @Test
+  void theMigrationRunsTwiceAndLeavesTheRowsItHolds() {
+    final ConnectionType dialect = ScratchDatabase.dialect();
     withDatabase(
-        dialect,
         handle -> {
           handle.execute("DROP TABLE IF EXISTS ontology_declined_definition");
           migrate(handle, dialect);
@@ -55,13 +56,10 @@ class OntologyDeclinedDefinitionDaoTest {
         });
   }
 
-  @ParameterizedTest
-  @EnumSource(
-      value = ConnectionType.class,
-      names = {"MYSQL", "POSTGRES"})
-  void aDefinitionDeclinedTwiceKeepsItsFirstDecision(final ConnectionType dialect) {
+  @Test
+  void aDefinitionDeclinedTwiceKeepsItsFirstDecision() {
+    final ConnectionType dialect = ScratchDatabase.dialect();
     withDatabase(
-        dialect,
         handle -> {
           handle.execute("DROP TABLE IF EXISTS ontology_declined_definition");
           migrate(handle, dialect);
@@ -87,13 +85,10 @@ class OntologyDeclinedDefinitionDaoTest {
         });
   }
 
-  @ParameterizedTest
-  @EnumSource(
-      value = ConnectionType.class,
-      names = {"MYSQL", "POSTGRES"})
-  void pagesRecordsInTheOrderTheyWereDeclinedEvenWhenTheyShareATime(final ConnectionType dialect) {
+  @Test
+  void pagesRecordsInTheOrderTheyWereDeclinedEvenWhenTheyShareATime() {
+    final ConnectionType dialect = ScratchDatabase.dialect();
     withDatabase(
-        dialect,
         handle -> {
           handle.execute("DROP TABLE IF EXISTS ontology_declined_definition");
           migrate(handle, dialect);
