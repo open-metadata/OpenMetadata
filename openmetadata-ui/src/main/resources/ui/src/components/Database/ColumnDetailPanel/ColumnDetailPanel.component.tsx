@@ -86,12 +86,14 @@ import {
   ColumnOrTask,
   TestCaseStatusCounts,
 } from './ColumnDetailPanel.interface';
-import './ColumnDetailPanel.less';
 import { KeyProfileMetrics } from './KeyProfileMetrics/KeyProfileMetrics.component';
 import { NestedColumnsSection } from './NestedColumnsSection';
 const isColumn = (item: ColumnOrTask | null): item is Column => {
   return item !== null && 'dataType' in item;
 };
+
+const DATA_TYPE_CHIP_CLASS =
+  'data-type-chip tw:flex tw:h-5 tw:w-fit tw:items-center tw:rounded-2xl tw:border tw:border-utility-blue-200 tw:bg-utility-blue-50 tw:px-2 tw:py-1 tw:text-xs tw:text-secondary';
 
 interface ColumnEditPermissionFlags {
   tags: boolean;
@@ -890,9 +892,10 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
         title={getDataTypeDisplay(activeColumn)}
         triggerClassName="tw:inline-flex">
         <div
-          className="tw:max-w-60 tw:flex tw:items-center tw:justify-center tw:overflow-hidden
-                  tw:text-ellipsis data-type-chip
-                  ">
+          className={classNames(
+            DATA_TYPE_CHIP_CLASS,
+            'tw:max-w-60 tw:justify-center tw:overflow-hidden tw:text-ellipsis'
+          )}>
           {getDataTypeDisplay(activeColumn) || ''}
         </div>
       </Tooltip>
@@ -905,7 +908,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     }
 
     return (
-      <div className="data-type-chip tw:flex tw:items-center tw:gap-1">
+      <div className={classNames(DATA_TYPE_CHIP_CLASS, 'tw:gap-1')}>
         <ConstraintKey size={12} />
         {t('label.primary-key')}
       </div>
@@ -918,11 +921,11 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     }
 
     return (
-      <div className="title-section">
+      <div className="title-section tw:w-full tw:min-w-0 tw:overflow-hidden tw:pb-0">
         <div className="tw:ml-4 tw:flex tw:flex-wrap tw:items-center tw:overflow-hidden">
           {renderBreadcrumbs()}
         </div>
-        <div className="title-container tw:items-start tw:gap-4">
+        <div className="tw:flex tw:flex-col tw:items-start tw:gap-4 tw:overflow-hidden">
           <div className="tw:flex tw:items-center tw:justify-between tw:w-full tw:min-w-0 tw:overflow-hidden">
             <div
               className="tw:flex tw:items-center tw:min-w-0 tw:overflow-hidden tw:pr-4"
@@ -941,8 +944,10 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
                     triggerClassName="tw:block tw:min-w-0">
                     <Typography
                       ellipsis
-                      className="entity-title-link"
-                      data-testid="entity-link">
+                      className="tw:block tw:min-w-0 tw:flex-1 tw:text-primary tw:no-underline"
+                      data-testid="entity-link"
+                      size="text-md"
+                      weight="semibold">
                       {renderHighlightedText(
                         (activeColumn as { displayName?: string })
                           .displayName ||
@@ -1014,7 +1019,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     }
 
     return (
-      <Typography className="pagination-header-text tw:font-medium">
+      <Typography className="pagination-header-text tw:font-medium tw:text-secondary">
         {actualColumnIndex + 1} {t('label.of-lowercase')}{' '}
         {flattenedColumns.length} {t('label.column-plural').toLowerCase()}
       </Typography>
@@ -1087,9 +1092,11 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
       </SlideoutMenu.Header>
       <SlideoutMenu.Content role="region">
         <>
-          <div className="column-detail-panel-container">
+          <div className="column-detail-panel-container tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
             <div className="tw:flex tw:gap-2 tw:h-full">
-              <Card className="summary-panel-container" variant="ghost">
+              <Card
+                className="summary-panel-container tw:h-full tw:flex-1 tw:overflow-hidden"
+                variant="ghost">
                 <Card
                   className="tw:h-full tw:overflow-y-auto tw:max-h-full"
                   style={{ width: '100%' }}>
