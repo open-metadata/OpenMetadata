@@ -1,0 +1,42 @@
+# Creation drawers are SlideoutMenu's guide variants and ignore backdrop clicks
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-04 (initial)
+- **Deciders:** karanh37
+- **Guard:** `slideout-menu.test.tsx` (`guide variants`); `useDrawer.test.tsx`
+  (`stays open on a backdrop click by default`); `reviewer` for the one-drawer rule
+- **Related:** open-metadata/openmetadata-collate#9323
+
+## Context
+The design team's side drawer guide fixes one anatomy for every creation drawer: a floating
+(inset 12px, radius 16, light scrim) or attached (edge to edge, dark scrim) container, a 72px
+header with icon, title, subtitle, actions and an inline close, a 24px-padded scrolling body, and a
+72px footer, with edge shadows while the body hides content. Most of the app's create/edit flows
+share one drawer stack, `useFormDrawer` in `components/common/atoms/drawer`, built on core
+`SlideoutMenu`; a few still compose their own `SlideoutMenu` header and footer. A separate `ApplicationDrawer` component was considered and dropped: it would have
+been a second drawer beside both of them.
+
+## Decision
+- The guide lives in core `SlideoutMenu` as `variant="floating" | "attached"`. `variant="default"`
+  is unchanged and stays the panel for previews, feeds and filters.
+- `useDrawer` (and so `useFormDrawer` and every create/edit flow) renders `floating`. The Alerts
+  add/edit drawer, which composes `useDrawerHeader` on its own `SlideoutMenu`, passes it too.
+- `useDrawer`'s `closeOnBackdrop` defaults to `false`: a backdrop click no longer closes a form
+  drawer. Esc and the close button do. A form drawer holds unsaved input, and a stray click outside
+  must not discard it. A caller with nothing to lose passes `closeOnBackdrop: true`.
+- Form drawer widths stay `FORM_DRAWER_WIDTH_WITH_HINT` / `_WITHOUT_HINT` (80vw / 60vw) rather than
+  the guide's 560 / 980px, because the Data Quality form needs a ~772px column.
+
+## Consequences
+Not yet covered, to move onto `useFormDrawer` or the `floating` variant in follow-ups:
+`TagFormDrawer`, `ClassificationFormDrawer`, `AddCustomProperty`, `LearningResourceForm`,
+`GlossaryTermRelationSettings`, `ProfilerSettingsModal` and `IntakeFormDesignerModal`. Until then
+they keep the default variant, and `AddCustomProperty` and `LearningResourceForm` still close on a
+backdrop click.
+
+Edge shadows follow `SlideoutMenu.Content`'s scroll. In Form Hint drawers the form column scrolls
+instead, so those drawers show the header and footer borders without the shadows.
+
+New creation flows get the guide by using `useFormDrawer`; no flow builds its own header or footer.
+A new drawer concept extends `SlideoutMenu` with a variant rather than adding a component. Revisit
+the widths if the forms are redesigned to fit 560px.

@@ -28,6 +28,11 @@ export interface DrawerConfig {
   onBeforeClose?: () => void;
   onOpen?: () => void;
   closeOnEscape?: boolean;
+  /**
+   * Whether a backdrop click closes the drawer. Off by default so a stray
+   * click never discards a half-filled form
+   * (ADR:2026-12-04-creation-drawers-are-slideout-menu-guide-variants).
+   */
   closeOnBackdrop?: boolean;
   children?: ReactNode;
   defaultOpen?: boolean;
@@ -84,9 +89,10 @@ export const useDrawer = (config: DrawerConfig = {}) => {
           )
         }
         data-testid={config.testId}
-        isDismissable={config.closeOnBackdrop !== false}
+        isDismissable={config.closeOnBackdrop === true}
         isKeyboardDismissDisabled={config.closeOnEscape === false}
         isOpen={open}
+        variant="floating"
         width={config.width}
         onOpenChange={handleOpenChange}>
         {config.children}
