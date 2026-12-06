@@ -640,6 +640,7 @@ const TableDetailsPageV1: React.FC = () => {
 
     return updatedTabs;
   }, [
+    customizedPage?.tabs,
     queryCount,
     isQueryCountLoading,
     tablePermissions,

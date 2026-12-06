@@ -3644,6 +3644,59 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     // Change source tracking verified by the API
   }
 
+  /**
+   * The tag picker saves an add and a removal in one write: the tag that stays keeps who applied
+   * it, the removed one goes and the added one is applied.
+   */
+  @Test
+  void patch_addOneTagRemoveAnother_keepsAppliedByOnTheKeptTag(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = client.tables().create(createRequest(ns.prefix("patch_keep_applied_by"), ns));
+    Table seeded = client.tables().get(table.getId().toString(), "tags");
+    seeded.setTags(List.of(personalDataTagLabel(), piiSensitiveTagLabel()));
+    client.tables().update(table.getId().toString(), seeded);
+
+    Table before = client.tables().get(table.getId().toString(), "tags");
+    TagLabel kept =
+        before.getTags().stream()
+            .filter(t -> t.getTagFQN().equals(personalDataTagLabel().getTagFQN()))
+            .findFirst()
+            .orElseThrow();
+    assertNotNull(kept.getAppliedBy());
+    Classification classification =
+        client
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(ns.prefix("applied_by_cls"))
+                    .withDescription("Classification of the added tag"));
+    Tag addedTag =
+        client
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName(ns.prefix("applied_by_added"))
+                    .withClassification(classification.getFullyQualifiedName())
+                    .withDescription("Tag added in the same save"));
+    TagLabel added = new TagLabel().withTagFQN(addedTag.getFullyQualifiedName());
+    added.setSource(TagLabel.TagSource.CLASSIFICATION);
+    added.setLabelType(TagLabel.LabelType.MANUAL);
+    added.setState(TagLabel.State.CONFIRMED);
+
+    before.setTags(List.of(kept, added));
+    Table patched = client.tables().update(table.getId().toString(), before);
+
+    assertEquals(
+        Set.of(kept.getTagFQN(), added.getTagFQN()),
+        patched.getTags().stream().map(TagLabel::getTagFQN).collect(Collectors.toSet()));
+    TagLabel survivor =
+        patched.getTags().stream()
+            .filter(t -> t.getTagFQN().equals(kept.getTagFQN()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(kept.getAppliedBy(), survivor.getAppliedBy());
+  }
+
   @Test
   void patch_removeTagAppliedBy_200_ok(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
