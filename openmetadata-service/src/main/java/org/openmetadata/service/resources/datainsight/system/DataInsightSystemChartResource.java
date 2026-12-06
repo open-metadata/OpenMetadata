@@ -1,5 +1,6 @@
 package org.openmetadata.service.resources.datainsight.system;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 
 import io.swagger.v3.oas.annotations.Hidden;
@@ -30,6 +31,7 @@ import org.openmetadata.schema.dataInsight.DataInsightChart;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChartResultList;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.jdbi3.DataInsightSystemChartRepository;
@@ -37,6 +39,7 @@ import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.seeding.SeedDataGate;
 import org.openmetadata.service.util.EntityUtil;
 import org.slf4j.Logger;
@@ -179,6 +182,7 @@ public class DataInsightSystemChartResource
           @QueryParam("serviceName")
           String serviceName)
       throws IOException {
+    authorizeChartReads(securityContext, chartNames);
     Map<String, DataInsightCustomChartResultList> resultList =
         repository.listChartData(
             chartNames,
@@ -250,6 +254,7 @@ public class DataInsightSystemChartResource
           @QueryParam("endTime")
           Long endTime) {
 
+    authorizeChartReads(securityContext, chartNames);
     try {
       // Get the current user
       String username = securityContext.getUserPrincipal().getName();
@@ -335,6 +340,15 @@ public class DataInsightSystemChartResource
       Map<String, Object> errorResponse = new HashMap<>();
       errorResponse.put("error", "Failed to stop streaming: " + e.getMessage());
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR).entity(errorResponse).build();
+    }
+  }
+
+  /** Each named chart needs ViewBasic, as its own {@code /name/{fqn}/data} endpoint does. */
+  private void authorizeChartReads(SecurityContext securityContext, String chartNames) {
+    OperationContext viewBasic = new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
+    List<String> names = nullOrEmpty(chartNames) ? List.of() : List.of(chartNames.split(","));
+    for (String chartName : names) {
+      authorizer.authorize(securityContext, viewBasic, getResourceContextByName(chartName));
     }
   }
 
