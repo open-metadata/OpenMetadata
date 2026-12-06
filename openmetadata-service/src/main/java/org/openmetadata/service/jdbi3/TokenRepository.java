@@ -33,6 +33,10 @@ public class TokenRepository {
     return dao.getTokenDAO().getAllUserTokenWithType(userId, type);
   }
 
+  public List<TokenInterface> findPageByType(String type, String afterToken, int limit) {
+    return dao.getTokenDAO().findPageByType(type, afterToken, limit);
+  }
+
   public void insertToken(TokenInterface tokenInterface) {
     dao.getTokenDAO().insert(JsonUtils.pojoToJson(tokenInterface));
   }
@@ -74,6 +78,15 @@ public class TokenRepository {
   public void insertPersonalAccessToken(String userName, PersonalAccessToken token) {
     dao.getTokenDAO().insert(JsonUtils.pojoToJson(token));
     Credentials.changed(userName);
+  }
+
+  public boolean replacePersonalAccessToken(
+      String userName, String tokenId, PersonalAccessToken replacement) {
+    boolean replaced = replaceToken(tokenId, replacement);
+    if (replaced) {
+      Credentials.changed(userName);
+    }
+    return replaced;
   }
 
   /** An empty list deletes nothing, so a client sending no ids never loses every token. */

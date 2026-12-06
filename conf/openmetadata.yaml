@@ -60,8 +60,8 @@ server:
 
       # Buffer sizes for better throughput
       outputBufferSize: ${SERVER_OUTPUT_BUFFER_SIZE:-32KiB}
-      inputBufferSize: ${SERVER_INPUT_BUFFER_SIZE:-8KiB}
-      maxRequestHeaderSize: ${SERVER_MAX_REQUEST_HEADER_SIZE:-8KiB}
+      inputBufferSize: ${SERVER_INPUT_BUFFER_SIZE:-16KiB}
+      maxRequestHeaderSize: ${SERVER_MAX_REQUEST_HEADER_SIZE:-16KiB}
       maxResponseHeaderSize: ${SERVER_MAX_RESPONSE_HEADER_SIZE:-8KiB}
       headerCacheSize: ${SERVER_HEADER_CACHE_SIZE:-512B}  # Cache parsed headers (in bytes)
 
@@ -623,6 +623,9 @@ authenticationConfiguration:
       trustAllConfig:
         examineValidityDates: ${AUTHENTICATION_LDAP_EXAMINE_VALIDITY_DATES:-true}
 
+# JWT signing key pair (PKCS#8 DER private key, X.509 DER public key). Supports RSA (RS256) and
+# post-quantum ML-DSA (ML-DSA-44, ML-DSA-65, ML-DSA-87 per RFC 9964); the algorithm is detected
+# from the key pair. Replace the shipped default key before production (docs/jwt-signing-key-rotation.md).
 jwtTokenConfiguration:
   rsapublicKeyFilePath: ${RSA_PUBLIC_KEY_FILE_PATH:-"./conf/public_key.der"}
   rsaprivateKeyFilePath: ${RSA_PRIVATE_KEY_FILE_PATH:-"./conf/private_key.der"}

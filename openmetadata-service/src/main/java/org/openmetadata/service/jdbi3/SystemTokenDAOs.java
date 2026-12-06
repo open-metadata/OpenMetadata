@@ -588,6 +588,16 @@ public interface SystemTokenDAOs {
         @BindUUID("userId") UUID userId, @Bind("tokenType") String tokenType)
         throws StatementException;
 
+    @SqlQuery(
+        "SELECT tokenType, json FROM user_tokens WHERE tokenType = :tokenType"
+            + " AND token > :afterToken ORDER BY token ASC LIMIT :limit")
+    @RegisterRowMapper(TokenRowMapper.class)
+    List<TokenInterface> findPageByType(
+        @Bind("tokenType") String tokenType,
+        @Bind("afterToken") String afterToken,
+        @Bind("limit") int limit)
+        throws StatementException;
+
     @ConnectionAwareSqlUpdate(
         value = "INSERT INTO user_tokens (json) VALUES (:json)",
         connectionType = MYSQL)

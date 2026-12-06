@@ -23,11 +23,21 @@ export interface JwtTokenConfiguration {
      */
     keyId: string;
     /**
-     * RSA Private Key File Path
+     * Algorithm-neutral alias for Private Key File Path (PKCS#8 DER; supports RSA and ML-DSA
+     * keys). Takes precedence over rsaprivateKeyFilePath when set.
+     */
+    privateKeyFilePath?: string;
+    /**
+     * Algorithm-neutral alias for Public Key File Path (X.509 DER; supports RSA and ML-DSA
+     * keys). Takes precedence over rsapublicKeyFilePath when set.
+     */
+    publicKeyFilePath?: string;
+    /**
+     * Private Key File Path (PKCS#8 DER; supports RSA and ML-DSA keys)
      */
     rsaprivateKeyFilePath?: string;
     /**
-     * RSA Public Key File Path
+     * Public Key File Path (X.509 DER; supports RSA and ML-DSA keys)
      */
     rsapublicKeyFilePath?: string;
 }

@@ -187,7 +187,7 @@ public class BotTokenRegenerator {
       DecodedJWT decoded = JWT.decode(token);
       Algorithm algorithm =
           JWTTokenGenerator.ownTokenVerificationAlgorithm(
-              decoded.getAlgorithm(), generator.getPublicKey());
+              decoded.getAlgorithm(), generator.getSigningPublicKey());
       DecodedJWT verified = JWT.require(algorithm).build().verify(token);
       return Objects.equals(generator.getKid(), verified.getKeyId());
     } catch (JWTVerificationException | AuthenticationException e) {

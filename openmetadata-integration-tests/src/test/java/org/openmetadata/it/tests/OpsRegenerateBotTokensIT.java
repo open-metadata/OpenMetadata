@@ -43,6 +43,8 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.security.jwt.JWTTokenConfiguration;
+import org.openmetadata.schema.auth.PersonalAccessToken;
+import org.openmetadata.schema.auth.TokenType;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -216,6 +218,98 @@ class OpsRegenerateBotTokensIT {
     assertEquals(
         1, exitCode, "the public key matches the JWKS, the bot fails, see forked-ops logs");
     assertEquals(before, storedToken(bot), "no token the servers would reject was stored");
+  }
+
+  @Test
+  void includeUserTokensReplacesRetiredPatAndHonorsSkipCurrent(TestNamespace ns) {
+    User owner = CredentialFixtures.createUser(ns, "patowner");
+    PersonalAccessToken currentPat = CredentialFixtures.createPat(owner, "current-pat");
+    PersonalAccessToken stalePat = patWithRetiredKey(owner, "stale-pat");
+    assertEquals(
+        401,
+        CredentialFixtures.status(LOGGED_IN_USER, stalePat.getJwtToken()),
+        "stale PAT rejected");
+    assertEquals(
+        200,
+        CredentialFixtures.status(LOGGED_IN_USER, currentPat.getJwtToken()),
+        "current PAT works before run");
+
+    int exitCode =
+        ForkedOperations.run("regenerate-bot-tokens", "--skip-current", "--include-user-tokens");
+
+    assertEquals(0, exitCode, "see forked-ops logs");
+    List<PersonalAccessToken> afterRun = storedPats(owner);
+    PersonalAccessToken updatedCurrent =
+        afterRun.stream()
+            .filter(p -> "current-pat".equals(p.getTokenName()))
+            .findFirst()
+            .orElseThrow();
+    PersonalAccessToken updatedStale =
+        afterRun.stream()
+            .filter(p -> "stale-pat".equals(p.getTokenName()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(currentPat.getJwtToken(), updatedCurrent.getJwtToken(), "current PAT left alone");
+    assertNotEquals(stalePat.getJwtToken(), updatedStale.getJwtToken(), "stale PAT rotated");
+    assertNotEquals(stalePat.getToken(), updatedStale.getToken(), "row UUID rotated for verifier");
+    assertEquals(stalePat.getExpiryDate(), updatedStale.getExpiryDate(), "expiry preserved");
+    assertEquals(
+        200,
+        CredentialFixtures.status(LOGGED_IN_USER, updatedStale.getJwtToken()),
+        "rotated PAT works on first use");
+  }
+
+  @Test
+  void includeUserTokensInvalidatesReplacedPatWithinMaxStaleness(TestNamespace ns) {
+    User owner = CredentialFixtures.createUser(ns, "leakedpatowner");
+    PersonalAccessToken leakedPat = CredentialFixtures.createPat(owner, "leaked-pat");
+    assertEquals(
+        200,
+        CredentialFixtures.status(LOGGED_IN_USER, leakedPat.getJwtToken()),
+        "PAT accepted before rotation");
+
+    int exitCode = ForkedOperations.run("regenerate-bot-tokens", "--include-user-tokens");
+
+    assertEquals(0, exitCode, "see forked-ops logs");
+    PersonalAccessToken rotated =
+        storedPats(owner).stream()
+            .filter(p -> "leaked-pat".equals(p.getTokenName()))
+            .findFirst()
+            .orElseThrow();
+    assertNotEquals(leakedPat.getJwtToken(), rotated.getJwtToken(), "PAT JWT replaced");
+    assertNotEquals(leakedPat.getToken(), rotated.getToken(), "PAT row UUID rotated");
+    assertEquals(
+        200,
+        CredentialFixtures.status(LOGGED_IN_USER, rotated.getJwtToken()),
+        "replacement PAT works immediately");
+    Duration bound = CredentialSourceTestSupport.serverMaxStaleness();
+    Awaitility.await("replaced PAT answers 401 within maxStaleness " + bound)
+        .atMost(bound.plusSeconds(1).toMillis(), TimeUnit.MILLISECONDS)
+        .pollInterval(25, TimeUnit.MILLISECONDS)
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    401, CredentialFixtures.status(LOGGED_IN_USER, leakedPat.getJwtToken())));
+  }
+
+  private static PersonalAccessToken patWithRetiredKey(User owner, String tokenName) {
+    PersonalAccessToken pat = CredentialFixtures.createPat(owner, tokenName);
+    String retiredJwt = tokenSignedByARetiredKey(owner);
+    pat.setJwtToken(retiredJwt);
+    Entity.getCollectionDAO()
+        .getTokenDAO()
+        .update(pat.getToken().toString(), JsonUtils.pojoToJson(pat));
+    return pat;
+  }
+
+  private static List<PersonalAccessToken> storedPats(User owner) {
+    return Entity.getCollectionDAO()
+        .getTokenDAO()
+        .getAllUserTokenWithType(owner.getId(), TokenType.PERSONAL_ACCESS_TOKEN.value())
+        .stream()
+        .filter(PersonalAccessToken.class::isInstance)
+        .map(PersonalAccessToken.class::cast)
+        .toList();
   }
 
   /**
