@@ -13,11 +13,11 @@ Postgres Query parser module
 """
 
 import traceback
-from abc import ABC
+from abc import ABC, abstractmethod
 from collections.abc import Iterable
+from typing import Any
 
 from sqlalchemy import text
-from sqlalchemy.engine.base import Engine  # noqa: TC002
 
 from metadata.generated.schema.entity.services.connections.database.postgresConnection import (
     PostgresConnection,
@@ -28,7 +28,6 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 from metadata.generated.schema.type.tableQuery import TableQuery
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
-from metadata.ingestion.source.connections import get_connection
 from metadata.ingestion.source.database.postgres.queries import POSTGRES_GET_DATABASE
 from metadata.ingestion.source.database.postgres.utils import (
     get_postgres_time_column_name,
@@ -54,6 +53,11 @@ class PostgresQueryParserSource(QueryParserSource, ABC):
         # Update start and end based on this
         duration = min(self.source_config.queryLogDuration, 6)  # pyright: ignore[reportAttributeAccessIssue]
         self.start, self.end = get_start_and_end(duration)
+
+    @abstractmethod
+    def process_table_query(self) -> Iterable[Any]:
+        """Implemented by the concrete usage or lineage source."""
+        raise NotImplementedError
 
     @classmethod
     def create(cls, config_dict, metadata: OpenMetadata, pipeline_name: str | None = None):
@@ -83,17 +87,16 @@ class PostgresQueryParserSource(QueryParserSource, ABC):
             else:
                 database = self.config.serviceConnection.root.config.database  # pyright: ignore[reportAttributeAccessIssue]
                 if database:
-                    self.engine: Engine = get_connection(self.service_connection)
                     yield from self.process_table_query()
                 else:
+                    assert self.engine is not None
                     with self.engine.connect() as conn:
                         results = conn.execute(text(POSTGRES_GET_DATABASE)).all()
                     for res in results:
                         row = list(res)
                         logger.info(f"Ingesting from database: {row[0]}")
-                        self.config.serviceConnection.root.config.database = row[0]  # pyright: ignore[reportAttributeAccessIssue]
-                        self.engine = get_connection(self.service_connection)
-                        yield from self.process_table_query()
+                        with self.database_engine(row[0]):
+                            yield from self.process_table_query()
 
         except Exception as err:
             logger.error(f"Source usage processing error - {err}")

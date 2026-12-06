@@ -35,6 +35,7 @@ from metadata.generated.schema.entity.automations.workflow import (
 from metadata.generated.schema.entity.services.connections.testConnectionResult import (
     TestConnectionResult,
 )
+from metadata.ingestion.connections.secrets import copy_connection_settings
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.utils.logger import ingestion_logger
 
@@ -53,7 +54,7 @@ class BaseConnection(ABC, Generic[S, C]):
     connection and client/engine access across different data sources.
     """
 
-    service_connection: S
+    _service_connection: S
     _client: C | None
 
     # Per-step test-connection timeout used when the caller passes none. Connectors
@@ -61,10 +62,18 @@ class BaseConnection(ABC, Generic[S, C]):
     step_timeout_seconds: int = STEP_TIMEOUT_SECONDS
 
     def __init__(self, service_connection: S) -> None:
-        self.service_connection = service_connection
+        self._service_connection = service_connection
         self._client = None
         self._closing = ExitStack()
         self._was_closed = False
+
+    @property
+    def service_connection(self) -> S:
+        return self._service_connection
+
+    @service_connection.setter
+    def service_connection(self, value: S) -> None:
+        self._service_connection = value
 
     @property
     def client(self) -> C:
@@ -142,3 +151,26 @@ class BaseConnection(ABC, Generic[S, C]):
 
     def __exit__(self, *exc_info: object) -> None:
         self.close()
+
+
+class IsolatedConnection(BaseConnection[S, C]):
+    """Opt-in owner of configured settings, with a fresh working copy per build."""
+
+    def __init__(self, service_connection: S) -> None:
+        super().__init__(copy_connection_settings(service_connection))
+
+    @property
+    def service_connection(self) -> S:
+        """A defensive view; changing configured settings requires a new owner."""
+        return copy_connection_settings(self._service_connection)
+
+    @service_connection.setter
+    def service_connection(self, value: S) -> None:
+        raise AttributeError("Changing configured settings requires a new connection owner")
+
+    def _get_client(self) -> C:
+        return self._get_client_from_settings(copy_connection_settings(self._service_connection))
+
+    @abstractmethod
+    def _get_client_from_settings(self, settings: S, /) -> C:
+        """Build using this attempt's settings; retained clients may keep them."""

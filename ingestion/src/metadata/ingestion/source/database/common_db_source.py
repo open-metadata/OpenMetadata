@@ -16,12 +16,10 @@ import copy
 import traceback
 from abc import ABC
 from collections.abc import Iterable
-from copy import deepcopy
-from typing import Any, cast
+from typing import Any
 
 from pydantic import BaseModel
 from sqlalchemy.engine import Connection
-from sqlalchemy.engine.base import Engine  # noqa: TC002
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.inspection import inspect
 
@@ -59,6 +57,7 @@ from metadata.generated.schema.type.basic import (
     SourceUrl,
 )
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.connections.secrets import copy_connection_settings
 from metadata.ingestion.connections.session import create_and_bind_thread_safe_session
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.patch_request import PatchedEntity, PatchRequest
@@ -117,34 +116,32 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         self.metadata = metadata
 
         # It will be one of the Unions. We don't know the specific type here.
-        self.service_connection = self.config.serviceConnection.root.config
+        assert self.config.serviceConnection is not None
+        self.service_connection = copy_connection_settings(self.config.serviceConnection.root.config)
 
         self.ssl_manager = None
-        self.ssl_manager: SSLManager = check_ssl_and_init(self.service_connection)
-        if self.ssl_manager:
-            self.service_connection = self.ssl_manager.setup_ssl(self.service_connection)
-
-        self._connection_map = {}  # Lazy init as well
+        manager = check_ssl_and_init(self.service_connection)
+        self.ssl_manager = manager if isinstance(manager, SSLManager) else None
+        self._connection_map = {}
         self._inspector_map = {}
-
-        self._connection = create_connection(self.service_connection)
-        self.engine: Engine = self._connection.client if self._connection else get_connection(self.service_connection)
-        self.session = create_and_bind_thread_safe_session(self.engine)
-
-        # Flag the connection for the test connection
-        self.connection_obj = self.engine
+        self._connection = None
         try:
-            with close_on_failure(self._connection):
-                self.test_connection()
-        except Exception:
-            # The engine of a connector with no connection_class is unowned, and
-            # the SSL temp files are the source's rather than the owner's until
-            # they move into a BaseConnection hook. Both are released here.
-            if self._connection is None:
-                self._release_engine()
             if self.ssl_manager:
-                self.ssl_manager.cleanup_temp_files()
-            raise
+                self.service_connection = self.ssl_manager.setup_ssl(self.service_connection)
+            self._connection = create_connection(self.service_connection)
+            self.engine = self._connection.client if self._connection else get_connection(self.service_connection)
+            self.session = create_and_bind_thread_safe_session(self.engine)
+            self.connection_obj = self.engine
+            self.test_connection()
+        except Exception:
+            try:
+                with close_on_failure(self._connection):
+                    if self._connection is None:
+                        self._release_engine()
+                    raise
+            finally:
+                if self.ssl_manager:
+                    self.ssl_manager.cleanup_temp_files()
 
         self.table_constraints = None
         self.database_source_state = set()
@@ -163,7 +160,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         self._release_engine()
         logger.info(f"Ingesting from database: {database_name}")
 
-        new_service_connection = deepcopy(self.service_connection)
+        new_service_connection = copy_connection_settings(self.service_connection)
         new_service_connection.database = database_name
         self._connection = create_connection(new_service_connection)
         self.engine = self._connection.client if self._connection else get_connection(new_service_connection)
@@ -192,13 +189,16 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
                 logger.debug("Session cleanup failed", exc_info=True)
             self.session = None
         try:
-            self.engine.dispose()
-        except Exception as exc:  # pylint: disable=broad-except
-            logger.error(f"Failed to dispose engine: {exc}")
-        self.engine = None
-        self.connection_obj = None
-        if self._connection is not None:
-            self._connection.close()
+            try:
+                self.engine.dispose()
+            except Exception as exc:  # pylint: disable=broad-except
+                logger.error(f"Failed to dispose engine: {exc}")
+            if self._connection is not None:
+                self._connection.close()
+        finally:
+            # Released sources clear the active-engine reference so repeated close stays safe.
+            self.engine = None  # pyright: ignore[reportAttributeAccessIssue]
+            self.connection_obj = None
             self._connection = None
 
     def get_database_names(self) -> Iterable[str]:
@@ -787,10 +787,13 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         return self._inspector_map[thread_id]
 
     def close(self):
-        self._release_engine()
-        if hasattr(self, "ssl_manager") and self.ssl_manager:
-            self.ssl_manager = cast(SSLManager, self.ssl_manager)  # noqa: TC006
-            self.ssl_manager.cleanup_temp_files()
+        try:
+            self._release_engine()
+        finally:
+            manager = getattr(self, "ssl_manager", None)
+            if isinstance(manager, SSLManager):
+                manager.cleanup_temp_files()
+                self.ssl_manager = None
 
     def fetch_table_tags(
         self,

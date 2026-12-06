@@ -47,6 +47,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 )
 from metadata.generated.schema.type.basic import EntityName, FullyQualifiedEntityName
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.connections.secrets import copy_connection_settings
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.connections import (
@@ -63,7 +64,7 @@ from metadata.utils.filters import filter_by_schema, filter_by_table
 from metadata.utils.helpers import retry_with_docker_host
 from metadata.utils.logger import ingestion_logger
 from metadata.utils.schema_inference import InferenceLimits, InferenceReport
-from metadata.utils.ssl_manager import check_ssl_and_init
+from metadata.utils.ssl_manager import SSLManager, check_ssl_and_init
 
 if TYPE_CHECKING:
     from pandas import DataFrame
@@ -115,15 +116,26 @@ class CommonNoSQLSource(DatabaseServiceSource, ABC):
         self.source_config: DatabaseServiceMetadataPipeline = self.config.sourceConfig.config
         self.inference_limits = InferenceLimits.from_source_config(self.source_config)
         self.metadata = metadata
-        self.service_connection = self.config.serviceConnection.root.config
-        self.ssl_manager = check_ssl_and_init(self.service_connection)
-        if self.ssl_manager:
-            self.service_connection = self.ssl_manager.setup_ssl(self.service_connection)
-        self._connection = create_connection(self.service_connection)
-        self.connection_obj = self._connection.client if self._connection else get_connection(self.service_connection)
-
-        with close_on_failure(self._connection):
+        assert self.config.serviceConnection is not None
+        self.service_connection = copy_connection_settings(self.config.serviceConnection.root.config)
+        manager = check_ssl_and_init(self.service_connection)
+        self.ssl_manager = manager if isinstance(manager, SSLManager) else None
+        self._connection = None
+        try:
+            if self.ssl_manager:
+                self.service_connection = self.ssl_manager.setup_ssl(self.service_connection)
+            self._connection = create_connection(self.service_connection)
+            self.connection_obj = (
+                self._connection.client if self._connection else get_connection(self.service_connection)
+            )
             self.test_connection()
+        except Exception:
+            try:
+                with close_on_failure(self._connection):
+                    raise
+            finally:
+                if self.ssl_manager:
+                    self.ssl_manager.cleanup_temp_files()
 
     def prepare(self):
         """
@@ -366,5 +378,10 @@ class CommonNoSQLSource(DatabaseServiceSource, ABC):
         """
 
     def close(self):
-        if self._connection is not None:
-            self._connection.close()
+        try:
+            if self._connection is not None:
+                self._connection.close()
+        finally:
+            if self.ssl_manager:
+                self.ssl_manager.cleanup_temp_files()
+                self.ssl_manager = None

@@ -13,7 +13,6 @@
 Source connection handler
 """
 
-from copy import deepcopy
 from typing import cast
 from urllib.parse import quote_plus
 
@@ -44,7 +43,7 @@ from metadata.ingestion.connections.builders import (
     init_empty_connection_arguments,
     init_empty_connection_options,
 )
-from metadata.ingestion.connections.connection import BaseConnection
+from metadata.ingestion.connections.connection import IsolatedConnection
 from metadata.ingestion.connections.secrets import connection_with_options_secrets
 from metadata.ingestion.connections.test_connections import (
     test_connection_db_schema_sources,
@@ -64,23 +63,17 @@ def _is_disconnect(self, e, connection, cursor):
     return False
 
 
-class TrinoConnection(BaseConnection[TrinoConnectionConfig, Engine]):
+class TrinoConnection(IsolatedConnection[TrinoConnectionConfig, Engine]):
     def __init__(self, connection: TrinoConnectionConfig):
         super().__init__(connection)
 
-    def _get_client(self) -> Engine:
+    def _get_client_from_settings(self, connection) -> Engine:
         """
         Create connection
         """
-        # here we are creating a copy of connection, because we need to dynamically
-        # add auth params to connectionArguments, which we do no intend to store
-        # in original connection object and in OpenMetadata database
         from trino.sqlalchemy.dialect import TrinoDialect
 
         TrinoDialect.is_disconnect = _is_disconnect  # type: ignore
-
-        connection = self.service_connection
-        connection_copy = deepcopy(connection)
 
         if hasattr(connection.authType, "azureConfig"):
             auth_type = cast(azureConfig.AzureConfigurationSource, connection.authType)  # noqa: TC006
@@ -90,13 +83,15 @@ class TrinoConnection(BaseConnection[TrinoConnectionConfig, Engine]):
             connection.connectionOptions.root["access_token"] = access_token
 
         # Update the connection with the connection arguments
-        connection_copy.connectionArguments = self.build_connection_args(connection_copy)
+        connection.connectionArguments = self.build_connection_args(connection)
 
-        return create_generic_db_connection(
-            connection=connection_copy,
+        engine = create_generic_db_connection(
+            connection=connection,
             get_connection_url_fn=self.get_connection_url,
             get_connection_args_fn=get_connection_args_common,
         )
+        self._on_close(engine.dispose)
+        return engine
 
     def test_connection(
         self,
@@ -126,7 +121,7 @@ class TrinoConnection(BaseConnection[TrinoConnectionConfig, Engine]):
         Return the connection dictionary for this service.
         """
         url = self.client.url
-        connection_copy = deepcopy(self.service_connection)
+        connection_copy = self.service_connection
 
         connection_dict = {
             "driver": url.drivername,
@@ -143,7 +138,6 @@ class TrinoConnection(BaseConnection[TrinoConnectionConfig, Engine]):
             connection_dict["http_session"] = connection_copy.proxies
 
         if connection_copy.connectionArguments and connection_copy.connectionArguments.root:
-            connection_with_options_secrets(lambda: connection_copy)
             connection_dict.update(get_connection_args_common(connection_copy))
 
         if isinstance(connection_copy.authType, basicAuth.BasicAuth):
@@ -320,5 +314,7 @@ class TrinoConnection(BaseConnection[TrinoConnectionConfig, Engine]):
         """
         Get the azure token for the trino connection
         """
+        if connection.connectionOptions and connection.connectionOptions.root.get("access_token"):
+            return connection.connectionOptions.root["access_token"]
         auth_type = cast(azureConfig.AzureConfigurationSource, connection.authType)  # noqa: TC006
         return get_azure_access_token(auth_type)

@@ -29,7 +29,6 @@ No other files need to change.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from copy import deepcopy
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar, cast
 
 from metadata.generated.schema.entity.data.container import Container
@@ -45,6 +44,7 @@ from metadata.generated.schema.metadataIngestion.messagingServiceAutoClassificat
 from metadata.generated.schema.metadataIngestion.storageServiceAutoClassificationPipeline import (
     StorageServiceAutoClassificationPipeline,
 )
+from metadata.ingestion.connections.secrets import copy_connection_settings
 from metadata.sampler.config import (
     get_config_for_table,
     get_exclude_columns,
@@ -198,7 +198,7 @@ class ContainerAdapter(EntityAdapter[Container]):
         if config.source.serviceConnection is None or config.source.serviceConnection.root is None:
             return None
         return {
-            "service_connection_config": deepcopy(config.source.serviceConnection.root.config),
+            "service_connection_config": copy_connection_settings(config.source.serviceConnection.root.config),
             "ometa_client": metadata,
             "entity": entity,
             "config": StorageSamplerConfig(
@@ -233,7 +233,7 @@ class TopicAdapter(EntityAdapter[Topic]):
         if config.source.serviceConnection is None or config.source.serviceConnection.root is None:
             return None
         return {
-            "service_connection_config": deepcopy(config.source.serviceConnection.root.config),
+            "service_connection_config": copy_connection_settings(config.source.serviceConnection.root.config),
             "ometa_client": metadata,
             "entity": entity,
             "config": MessagingSamplerConfig(

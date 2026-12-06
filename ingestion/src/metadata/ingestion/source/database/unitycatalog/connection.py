@@ -14,7 +14,6 @@ Source connection handler
 
 from __future__ import annotations
 
-from copy import deepcopy
 from typing import TYPE_CHECKING
 
 from databricks.sdk import WorkspaceClient
@@ -59,7 +58,8 @@ from metadata.ingestion.connections.builders import (
     get_connection_args_common,
     init_empty_connection_arguments,
 )
-from metadata.ingestion.connections.connection import BaseConnection
+from metadata.ingestion.connections.connection import IsolatedConnection
+from metadata.ingestion.connections.secrets import resolve_connection_values
 from metadata.ingestion.connections.test_connections import SourceConnectionException
 from metadata.ingestion.source.database.databricks.auth import (
     catalog_url,
@@ -345,6 +345,7 @@ def get_sqlalchemy_connection(connection: UnityCatalogConnectionConfig) -> Engin
     Create sqlalchemy connection
     """
 
+    connection = resolve_connection_values(connection)
     if not connection.connectionArguments:
         connection.connectionArguments = init_empty_connection_arguments()
     connection_arguments = connection.connectionArguments.root
@@ -359,17 +360,13 @@ def get_sqlalchemy_connection(connection: UnityCatalogConnectionConfig) -> Engin
 
     auth_args = get_auth_config(connection)
 
-    original_connection_arguments = connection.connectionArguments
-    connection.connectionArguments = deepcopy(original_connection_arguments)
     connection.connectionArguments.root.update(auth_args)
 
-    engine = create_generic_db_connection(
+    return create_generic_db_connection(
         connection=connection,
         get_connection_url_fn=get_connection_url,
         get_connection_args_fn=get_connection_args_common,
     )
-    connection.connectionArguments = original_connection_arguments
-    return engine
 
 
 class UnityCatalogChecks:
@@ -476,16 +473,16 @@ class UnityCatalogChecks:
         )
 
 
-class UnityCatalogSqlConnection(BaseConnection[UnityCatalogConnectionConfig, Engine]):
+class UnityCatalogSqlConnection(IsolatedConnection[UnityCatalogConnectionConfig, Engine]):
     """Owns the SQL-warehouse Engine: a separate lifetime from the workspace client."""
 
-    def _get_client(self) -> Engine:
-        engine = get_sqlalchemy_connection(self.service_connection)
+    def _get_client_from_settings(self, connection) -> Engine:
+        engine = get_sqlalchemy_connection(connection)
         self._on_close(engine.dispose)
         return engine
 
 
-class UnityCatalogConnection(BaseConnection[UnityCatalogConnectionConfig, WorkspaceClient]):
+class UnityCatalogConnection(IsolatedConnection[UnityCatalogConnectionConfig, WorkspaceClient]):
     def __init__(self, service_connection: UnityCatalogConnectionConfig) -> None:
         super().__init__(service_connection)
         # Honor the user-facing connectionTimeout as the per-step budget; a cold
@@ -495,8 +492,8 @@ class UnityCatalogConnection(BaseConnection[UnityCatalogConnectionConfig, Worksp
         self.sql = UnityCatalogSqlConnection(service_connection)
         self.api = DatabricksApiConnection(service_connection)
 
-    def _get_client(self) -> WorkspaceClient:
-        return get_connection(self.service_connection)
+    def _get_client_from_settings(self, connection) -> WorkspaceClient:
+        return get_connection(connection)
 
     def get_connection_dict(self) -> dict:
         """Return the connection parameters for data-diff."""

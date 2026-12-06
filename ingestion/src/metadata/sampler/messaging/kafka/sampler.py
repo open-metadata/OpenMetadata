@@ -29,8 +29,10 @@ except ImportError:
 from metadata.generated.schema.entity.services.connections.messaging.kafkaConnection import (
     KafkaConnection,
 )
+from metadata.ingestion.connections.secrets import copy_connection_settings
 from metadata.sampler.messaging.sampler import MessagingSampler
 from metadata.utils.logger import sampler_logger
+from metadata.utils.ssl_manager import SSLManager, check_ssl_and_init
 
 logger = sampler_logger()
 
@@ -47,10 +49,47 @@ class KafkaSampler(MessagingSampler):
 
     service_connection_config: KafkaConnection
 
+    def __init__(self, service_connection_config: Any, *args: Any, **kwargs: Any):
+        self._ssl_manager = None
+        self._prepared_connection = None
+        self._kafka_client = None
+        super().__init__(copy_connection_settings(service_connection_config), *args, **kwargs)
+
+    def _settings(self):
+        if self._prepared_connection is None:
+            settings = copy_connection_settings(self.service_connection_config)
+            # Redpanda has direct driver options, not Kafka's inline TLS contract.
+            candidate = check_ssl_and_init(settings) if isinstance(settings, KafkaConnection) else None
+            manager = candidate if isinstance(candidate, SSLManager) else None
+            try:
+                if manager:
+                    settings = manager.setup_ssl(settings)
+            except Exception:
+                if manager:
+                    manager.cleanup_temp_files()
+                raise
+            self._ssl_manager = manager
+            self._prepared_connection = settings
+        return self._prepared_connection
+
     def get_client(self):
         from metadata.ingestion.source.messaging.kafka.connection import get_connection
 
-        return get_connection(self.service_connection_config)
+        if self._kafka_client is None:
+            self._kafka_client = get_connection(self._settings())
+        return self._kafka_client
+
+    def close(self):
+        try:
+            if self._kafka_client is not None:
+                self._kafka_client.close_consumer()
+                self._kafka_client = None
+        finally:
+            if self._ssl_manager:
+                self._ssl_manager.cleanup_temp_files()
+                self._ssl_manager = None
+            self._prepared_connection = None
+            self._avro_deserializer = None
 
     def _get_topic_name(self) -> str:
         from metadata.utils.fqn import split as fqn_split
@@ -73,44 +112,36 @@ class KafkaSampler(MessagingSampler):
         from metadata.generated.schema.entity.services.connections.messaging.kafkaConnection import (
             SecurityProtocol,
         )
+        from metadata.ingestion.source.messaging.kafka.connection import _resolve_secret_values, client_config
 
+        settings = self._settings()
         config = {
-            "bootstrap.servers": self.service_connection_config.bootstrapServers,
-            "group.id": self._consumer_group_id(),
+            "bootstrap.servers": settings.bootstrapServers,
             "auto.offset.reset": "earliest",
-            "enable.auto.commit": False,
             "session.timeout.ms": 10000,
         }
 
+        config.update(_resolve_secret_values(client_config(settings.consumerConfig)))
+        # Keep sampling out of application consumer groups and leave their offsets alone.
+        config["group.id"] = self._consumer_group_id()
+        config["enable.auto.commit"] = False
+
         # saslMechanism carries a schema default (PLAIN), so SASL is "configured" only when
         # actual credentials are supplied.
-        sasl_configured = bool(
-            self.service_connection_config.saslUsername or self.service_connection_config.saslPassword
-        )
+        sasl_configured = bool(settings.saslUsername or settings.saslPassword)
         if sasl_configured:
-            if self.service_connection_config.saslUsername:
-                config["sasl.username"] = self.service_connection_config.saslUsername
-            if self.service_connection_config.saslPassword:
-                config["sasl.password"] = self.service_connection_config.saslPassword.get_secret_value()
-            if self.service_connection_config.saslMechanism:
-                config["sasl.mechanism"] = self.service_connection_config.saslMechanism.value
+            if settings.saslUsername:
+                config["sasl.username"] = settings.saslUsername
+            if settings.saslPassword:
+                config["sasl.password"] = settings.saslPassword.get_secret_value()
+            if settings.saslMechanism:
+                config["sasl.mechanism"] = settings.saslMechanism.value
         # Emit security.protocol whenever SASL credentials are set (even for the PLAINTEXT default)
         # or a non-default protocol is configured, mirroring the metadata-extraction connection
         # builder. Otherwise supplying SASL credentials while leaving securityProtocol at its
         # PLAINTEXT default would silently drop the SASL config and the fetch would time out empty.
-        if self.service_connection_config.securityProtocol and (
-            sasl_configured or self.service_connection_config.securityProtocol != SecurityProtocol.PLAINTEXT
-        ):
-            config["security.protocol"] = self.service_connection_config.securityProtocol.value
-
-        consumer_config_ssl = getattr(self.service_connection_config, "consumerConfigSSL", None)
-        if consumer_config_ssl:
-            if getattr(consumer_config_ssl, "caLocation", None):
-                config["ssl.ca.location"] = consumer_config_ssl.caLocation
-            if getattr(consumer_config_ssl, "certificateLocation", None):
-                config["ssl.certificate.location"] = consumer_config_ssl.certificateLocation
-            if getattr(consumer_config_ssl, "keyLocation", None):
-                config["ssl.key.location"] = consumer_config_ssl.keyLocation
+        if settings.securityProtocol and (sasl_configured or settings.securityProtocol != SecurityProtocol.PLAINTEXT):
+            config.setdefault("security.protocol", settings.securityProtocol.value)
 
         return config
 

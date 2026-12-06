@@ -33,6 +33,9 @@ from metadata.generated.schema.entity.data.table import (
     Table,
     TableConstraint,
 )
+from metadata.generated.schema.entity.services.connections.database.sqliteConnection import (
+    SQLiteConnection as SQLiteConnectionConfig,
+)
 from metadata.ingestion.connections.session import create_and_bind_thread_safe_session
 from metadata.ingestion.models.patch_request import (
     ALLOWED_COMMON_PATCH_FIELDS,
@@ -47,6 +50,7 @@ from metadata.ingestion.source.database.common_db_source import (
 )
 from metadata.ingestion.source.database.database_service import DatabaseServiceSource
 from metadata.ingestion.source.database.multi_db_source import MultiDBSource
+from metadata.ingestion.source.database.sqlite.connection import SQLiteConnection
 
 
 @pytest.fixture
@@ -516,6 +520,7 @@ class _ReleaseOnlySurrogate(CommonDbSourceService):
     def __init__(self, engine=None):  # pylint: disable=super-init-not-called
         self.engine = engine
         self.connection_obj = engine
+        self._connection = None
         self._connection_map = {}
         self._inspector_map = {}
         self.session = None
@@ -589,6 +594,27 @@ class TestReleaseEngine:
         assert surrogate.engine is None
         assert connection.closed is True
         assert original_pool.checkedout() == 0
+
+    @pytest.mark.parametrize("owned", [False, True], ids=["legacy", "owned"])
+    def test_disposes_engine_once_and_repeated_close_is_safe(self, sqlite_engine, owned):
+        owner = SQLiteConnection(SQLiteConnectionConfig()) if owned else None
+        engine = owner.client if owner else sqlite_engine
+        surrogate = _make_release_surrogate(engine)
+        surrogate._connection = owner
+        original_pool = engine.pool
+        connection = engine.connect()
+        surrogate._connection_map[1] = connection
+
+        with patch.object(engine, "dispose", wraps=engine.dispose) as dispose:
+            surrogate.close()
+            surrogate.close()
+
+            dispose.assert_called_once()
+        assert connection.closed
+        assert original_pool.checkedout() == 0
+        assert surrogate.engine is None
+        assert surrogate.connection_obj is None
+        assert surrogate._connection is None
 
     def test_removes_session(self, surrogate):
         surrogate.session = create_and_bind_thread_safe_session(surrogate.engine)

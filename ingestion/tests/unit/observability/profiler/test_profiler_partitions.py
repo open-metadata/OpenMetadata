@@ -29,6 +29,7 @@ from metadata.generated.schema.entity.data.table import (
 from metadata.generated.schema.entity.services.databaseService import (
     DatabaseServiceType,
 )
+from metadata.generated.schema.metadataIngestion.workflow import OpenMetadataWorkflowConfig
 from metadata.generated.schema.type.basic import FullyQualifiedEntityName
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.sampler.partition import get_partition_details
@@ -114,7 +115,7 @@ MOCK_RANGE_PARTITIONING = RangePartitioning(field="test_column", range_=Partitio
 
 
 class ProfilerPartitionUnitTest(TestCase):
-    @patch.object(ProfilerWorkflow, "test_connection")
+    @patch.object(ProfilerWorkflow, "_test_connection_settings")
     @patch("metadata.profiler.source.metadata.OpenMetadataSource._validate_service_name")
     @patch("google.auth.default")
     @patch("sqlalchemy.engine.base.Engine.connect")
@@ -122,10 +123,16 @@ class ProfilerPartitionUnitTest(TestCase):
     def setUp(
         self, mock_create_bigquery_client, mock_connect, auth_default, validate_service_name, mock_test_connection
     ) -> None:
-        mock_test_connection.return_value = True
+        mock_test_connection.return_value = None
         validate_service_name.return_value = True
         auth_default.return_value = (None, MOCK_GET_SOURCE_CONNECTION)
         self.profiler_workflow = ProfilerWorkflow.create(mock_bigquery_config)
+        assert isinstance(self.profiler_workflow.source.config, OpenMetadataWorkflowConfig)
+        assert self.profiler_workflow.source.config is not self.profiler_workflow.config
+        assert (
+            self.profiler_workflow.source.config.source.serviceConnection
+            == self.profiler_workflow.config.source.serviceConnection
+        )
 
     def test_partition_details_time_unit(self):
         table_entity = MockTable(

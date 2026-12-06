@@ -62,13 +62,14 @@ def metadata(connection):
     params=[(PostgresConfig, PostgresConnection), (TimescaleConfig, TimescaleConnection)],
     ids=["postgres", "timescale"],
 )
-def connection(request):
+def connection(request, relation):
     config_class, connection_class = request.param
     config = config_class.model_validate(
         {
             "username": "example",
             "hostPort": "localhost:5432",
             "database": "example",
+            "queryStatementSource": relation,
         }
     )
     engine = create_engine("sqlite://", poolclass=QueuePool)
@@ -91,10 +92,8 @@ def connection(request):
     engine.dispose()
 
 
-def test_invalid_relation_fails_only_the_optional_query_history_step(connection, metadata):
-    relation = "audit..query_history"
-    connection.service_connection.queryStatementSource = relation
-
+@pytest.mark.parametrize("relation", ["audit..query_history"])
+def test_invalid_relation_fails_only_the_optional_query_history_step(connection, metadata, relation):
     result = connection.test_connection(metadata, timeout_seconds=None)
 
     access, query_history = result.steps
@@ -112,7 +111,6 @@ def test_invalid_relation_fails_only_the_optional_query_history_step(connection,
 
 @pytest.mark.parametrize(("relation", "expected"), RELATIONS)
 def test_query_history_check_reads_the_configured_relation(connection, metadata, relation, expected):
-    connection.service_connection.queryStatementSource = relation
     with connection.client.begin() as db:
         db.execute(text(f"CREATE TABLE {expected} (query TEXT)"))
 
@@ -125,6 +123,9 @@ def test_query_history_check_reads_the_configured_relation(connection, metadata,
 
 
 class _ConcreteTimescaleQueryParser(TimescaleQueryParserSource):
+    def process_table_query(self):
+        raise NotImplementedError
+
     def _iter(self, *_, **__):
         raise NotImplementedError
 

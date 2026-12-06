@@ -19,6 +19,7 @@ from metadata.generated.schema.entity.automations.testServiceConnection import (
 from metadata.generated.schema.entity.automations.workflow import (
     Workflow as AutomationWorkflow,
 )
+from metadata.ingestion.connections.secrets import copy_connection_settings
 from metadata.ingestion.connections.test_connections import (
     raise_test_connection_exception,
 )
@@ -28,6 +29,7 @@ from metadata.ingestion.source.connections import (
     get_connection,
     get_test_connection_fn,
 )
+from metadata.utils.helpers import with_docker_host
 from metadata.utils.ssl_manager import SSLManager, check_ssl_and_init
 
 
@@ -40,35 +42,26 @@ def _(
     """
     Run the test connection
     """
-    ssl_manager = None
-    ssl_manager: SSLManager = check_ssl_and_init(request.connection.config)
-    if ssl_manager:
-        request.connection.config = ssl_manager.setup_ssl(request.connection.config)
-
-    connection_config = getattr(request.connection, "config", None)
+    connection_config = copy_connection_settings(request.connection.config)
+    manager = check_ssl_and_init(connection_config)
+    ssl_manager = manager if isinstance(manager, SSLManager) else None
     try:
-        host_port = getattr(connection_config, "hostPort", None)
-        host_port_str = str(host_port or "")
-        if "localhost" in host_port_str:
-            result = _test_connection(metadata, connection_config)
-            raise_test_connection_exception(result)
-
-        _ = _test_connection(metadata, connection_config, automation_workflow)
-    except Exception as error:
-        host_port = getattr(connection_config, "hostPort", None)
-        host_port_str = str(host_port or "")
-        if host_port is None or "localhost" not in host_port_str:
-            raise error  # noqa: TRY201
-
-        docker_host_port_str = host_port_str.replace("localhost", "host.docker.internal")
-        setattr(  # noqa: B010
-            connection_config, "hostPort", type(host_port)(docker_host_port_str)
-        )
-
-        _ = _test_connection(metadata, connection_config, automation_workflow)
-
-    if ssl_manager:
-        ssl_manager.cleanup_temp_files()
+        if ssl_manager:
+            connection_config = ssl_manager.setup_ssl(connection_config)
+        try:
+            host_port = getattr(connection_config, "hostPort", None)
+            if "localhost" in str(host_port or ""):
+                result = _test_connection(metadata, connection_config)
+                raise_test_connection_exception(result)
+            _test_connection(metadata, connection_config, automation_workflow)
+        except Exception:
+            host_port = getattr(connection_config, "hostPort", None)
+            if host_port is None or "localhost" not in str(host_port):
+                raise
+            _test_connection(metadata, with_docker_host(connection_config), automation_workflow)
+    finally:
+        if ssl_manager:
+            ssl_manager.cleanup_temp_files()
 
 
 def _test_connection(

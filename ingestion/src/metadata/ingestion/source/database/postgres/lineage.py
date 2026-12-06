@@ -25,7 +25,6 @@ from metadata.generated.schema.entity.services.connections.database.postgresConn
 from metadata.generated.schema.type.basic import DateTime
 from metadata.generated.schema.type.tableQuery import TableQuery
 from metadata.ingestion.api.models import Either
-from metadata.ingestion.source.connections import get_connection
 from metadata.ingestion.source.database.lineage_source import LineageSource
 from metadata.ingestion.source.database.postgres.pgspider.lineage import (
     get_lineage_from_multi_tenant_table,
@@ -80,7 +79,8 @@ class PostgresLineageSource(PostgresQueryParserSource, LineageSource):
         Process Query
         """
         try:
-            with get_connection(self.service_connection).connect() as conn:
+            assert self.engine is not None
+            with self.engine.connect() as conn:
                 sql_statement = self.get_sql_statement()
                 logger.debug(f"Executing lineage query: {sql_statement}")
                 rows = conn.execute(text(sql_statement))
