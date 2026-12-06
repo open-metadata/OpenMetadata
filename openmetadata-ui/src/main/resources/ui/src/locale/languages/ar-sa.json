@@ -6867,6 +6867,8 @@
     "something-went-wrong": "حدث خطأ ما",
     "sorted-by-field-order": "مرتبة حسب {{field}} ({{order}})",
     "source-aligned-domain-type-description": "المجالات التي تجمع وتنظم البيانات من مصادر متعددة وموائمة للمصدر لتوفير بيانات مجمعة ومنتجات بيانات، مثل Customer 360، وجلسات العملاء، وما إلى ذلك، لتستهلكها المجالات الأخرى.",
+    "spacy-model-disabled-for-any-language": "حدد لغة تصنيف محددة لاختيار نموذج spaCy. عند اختيار Any، تستخدم كل لغة نموذجها الافتراضي.",
+    "spacy-model-disabled-will-clear-on-save": "حدد لغة تصنيف محددة لاختيار نموذج spaCy. عند اختيار Any، تستخدم كل لغة نموذجها الافتراضي. سيؤدي الحفظ إلى مسح تجاوز نموذج spaCy المُكوَّن.",
     "sparql-empty-query-error": "نص الاستعلام فارغ. اكتب استعلام SPARQL من نوع SELECT أو ASK أو CONSTRUCT أو DESCRIBE قبل التشغيل.",
     "sparql-no-rows": "لم يُرجع الاستعلام أي صفوف.",
     "sparql-no-saved-queries": "لا توجد استعلامات محفوظة بعد. استخدم «حفظ الاستعلام» لإضافة الاستعلام الحالي إلى هذه القائمة.",

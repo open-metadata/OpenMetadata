@@ -639,12 +639,12 @@ describe('IngestionWorkflowForm field layout', () => {
     const { container } = render(
       <IngestionWorkflowForm
         okText="Submit"
-        pipeLineType={PipelineType.AutoClassification}
-        serviceCategory={ServiceCategory.DATABASE_SERVICES}
+        pipeLineType={PipelineType.Metadata}
+        serviceCategory={ServiceCategory.SEARCH_SERVICES}
         workflowData={
           {
-            name: 'classification-agent',
-            type: 'AutoClassification',
+            name: 'search-metadata-agent',
+            type: 'SearchMetadata',
           } as unknown as IngestionWorkflowData
         }
         onCancel={jest.fn()}
@@ -655,11 +655,333 @@ describe('IngestionWorkflowForm field layout', () => {
 
     await screen.findByTestId('submit-btn');
 
-    const field = container.querySelector(
-      '[data-field-name="classificationLanguage"]'
-    );
+    const field = container.querySelector('[data-field-name="sampleSize"]');
 
     expect(field).toHaveClass('tw:w-full');
     expect(field?.parentElement).not.toHaveClass('tw:grid');
+  });
+});
+
+describe('IngestionWorkflowForm auto-classification spaCy model', () => {
+  it.each([
+    ServiceCategory.DATABASE_SERVICES,
+    ServiceCategory.STORAGE_SERVICES,
+    ServiceCategory.MESSAGING_SERVICES,
+  ])(
+    'renders spacyModel alongside classificationLanguage for %s',
+    async (serviceCategory) => {
+      const { container } = render(
+        <IngestionWorkflowForm
+          okText="Submit"
+          pipeLineType={PipelineType.AutoClassification}
+          serviceCategory={serviceCategory}
+          workflowData={
+            {
+              name: 'classification-agent',
+              type: 'AutoClassification',
+            } as unknown as IngestionWorkflowData
+          }
+          onCancel={jest.fn()}
+          onFocus={jest.fn()}
+          onSubmit={jest.fn()}
+        />
+      );
+
+      await screen.findByTestId('submit-btn');
+
+      const languageField = container.querySelector(
+        '[data-field-name="classificationLanguage"]'
+      );
+      const spacyModelField = container.querySelector(
+        '[data-field-name="spacyModel"]'
+      );
+
+      expect(languageField).toBeInTheDocument();
+      expect(spacyModelField).toBeInTheDocument();
+      expect(languageField?.parentElement).toBe(spacyModelField?.parentElement);
+      expect(languageField?.parentElement).toHaveClass('tw:grid');
+    }
+  );
+
+  it('submits a valid spaCy model override and omits it when cleared', async () => {
+    const onSubmit = jest.fn();
+    const { container } = render(
+      <IngestionWorkflowForm
+        okText="Submit"
+        pipeLineType={PipelineType.AutoClassification}
+        serviceCategory={ServiceCategory.DATABASE_SERVICES}
+        workflowData={
+          {
+            name: 'classification-agent',
+            type: 'AutoClassification',
+            classificationLanguage: 'fr',
+          } as unknown as IngestionWorkflowData
+        }
+        onCancel={jest.fn()}
+        onFocus={jest.fn()}
+        onSubmit={onSubmit}
+      />
+    );
+
+    await screen.findByTestId('submit-btn');
+
+    const spacyModelInput = container.querySelector(
+      'input[id="root/spacyModel"]'
+    ) as HTMLInputElement;
+
+    expect(spacyModelInput).toBeInTheDocument();
+    expect(spacyModelInput.placeholder).toBe('en_core_web_trf');
+
+    await act(async () => {
+      fireEvent.change(spacyModelInput, {
+        target: { value: 'en_core_web_trf' },
+      });
+    });
+
+    await act(async () => {
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    });
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+
+    expect(onSubmit.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        classificationLanguage: 'fr',
+        spacyModel: 'en_core_web_trf',
+      })
+    );
+
+    await act(async () => {
+      fireEvent.change(spacyModelInput, { target: { value: '' } });
+    });
+
+    await act(async () => {
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    });
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+
+    expect(onSubmit.mock.calls[1][0].spacyModel).toBeUndefined();
+  });
+
+  it('blocks submit with an inline error when spacyModel is not a valid package name', async () => {
+    const onSubmit = jest.fn();
+    const { container } = render(
+      <IngestionWorkflowForm
+        okText="Submit"
+        pipeLineType={PipelineType.AutoClassification}
+        serviceCategory={ServiceCategory.DATABASE_SERVICES}
+        workflowData={
+          {
+            name: 'classification-agent',
+            type: 'AutoClassification',
+            classificationLanguage: 'fr',
+          } as unknown as IngestionWorkflowData
+        }
+        onCancel={jest.fn()}
+        onFocus={jest.fn()}
+        onSubmit={onSubmit}
+      />
+    );
+
+    await screen.findByTestId('submit-btn');
+
+    const spacyModelInput = container.querySelector(
+      'input[id="root/spacyModel"]'
+    ) as HTMLInputElement;
+
+    await act(async () => {
+      fireEvent.change(spacyModelInput, {
+        target: { value: '../etc/passwd' },
+      });
+    });
+
+    await act(async () => {
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    });
+
+    expect(
+      await screen.findByText('message.field-text-is-invalid')
+    ).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('keeps spacyModel visible but disabled with helper text when classificationLanguage is any', async () => {
+    const { container } = render(
+      <IngestionWorkflowForm
+        okText="Submit"
+        pipeLineType={PipelineType.AutoClassification}
+        serviceCategory={ServiceCategory.DATABASE_SERVICES}
+        workflowData={
+          {
+            name: 'classification-agent',
+            type: 'AutoClassification',
+            classificationLanguage: 'any',
+          } as unknown as IngestionWorkflowData
+        }
+        onCancel={jest.fn()}
+        onFocus={jest.fn()}
+        onSubmit={jest.fn()}
+      />
+    );
+
+    await screen.findByTestId('submit-btn');
+
+    const spacyModelInput = container.querySelector(
+      'input[id="root/spacyModel"]'
+    ) as HTMLInputElement;
+
+    expect(spacyModelInput).toBeInTheDocument();
+    expect(spacyModelInput).toBeDisabled();
+    expect(
+      screen.getByText('message.spacy-model-disabled-for-any-language')
+    ).toBeInTheDocument();
+  });
+
+  it('warns that saving clears an existing override when switching to any and preserves draft state on revert or Next', async () => {
+    const onSubmit = jest.fn();
+    const { container } = render(
+      <IngestionWorkflowForm
+        okText="Submit"
+        pipeLineType={PipelineType.AutoClassification}
+        serviceCategory={ServiceCategory.DATABASE_SERVICES}
+        workflowData={
+          {
+            name: 'classification-agent',
+            type: 'AutoClassification',
+            classificationLanguage: 'fr',
+            spacyModel: 'en_core_web_trf',
+          } as unknown as IngestionWorkflowData
+        }
+        onCancel={jest.fn()}
+        onFocus={jest.fn()}
+        onSubmit={onSubmit}
+      />
+    );
+
+    await screen.findByTestId('submit-btn');
+
+    const selectLanguage = async (lang: string) => {
+      const trigger = document.getElementById(
+        'root/classificationLanguage'
+      ) as HTMLElement;
+
+      await act(async () => {
+        fireEvent.click(trigger);
+      });
+
+      const option = await screen.findByTestId(`select-option-${lang}`);
+
+      await act(async () => {
+        fireEvent.click(option);
+      });
+    };
+
+    const spacyModelInput = container.querySelector(
+      'input[id="root/spacyModel"]'
+    ) as HTMLInputElement;
+
+    expect(spacyModelInput).toBeEnabled();
+    expect(spacyModelInput.value).toBe('en_core_web_trf');
+
+    await selectLanguage('any');
+
+    expect(spacyModelInput).toBeDisabled();
+    expect(spacyModelInput.value).toBe('en_core_web_trf');
+    expect(
+      screen.getByText('message.spacy-model-disabled-will-clear-on-save')
+    ).toBeInTheDocument();
+
+    await selectLanguage('fr');
+
+    expect(spacyModelInput).toBeEnabled();
+    expect(spacyModelInput.value).toBe('en_core_web_trf');
+    expect(
+      screen.queryByText('message.spacy-model-disabled-will-clear-on-save')
+    ).not.toBeInTheDocument();
+
+    await selectLanguage('any');
+
+    await act(async () => {
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    });
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+
+    expect(onSubmit.mock.calls[0][0].classificationLanguage).toBe('any');
+    expect(onSubmit.mock.calls[0][0].spacyModel).toBe('en_core_web_trf');
+  });
+
+  it('allows switching to any after an invalid spacyModel submit error and advances Next with the draft intact', async () => {
+    const onSubmit = jest.fn();
+    const { container } = render(
+      <IngestionWorkflowForm
+        okText="Submit"
+        pipeLineType={PipelineType.AutoClassification}
+        serviceCategory={ServiceCategory.DATABASE_SERVICES}
+        workflowData={
+          {
+            name: 'classification-agent',
+            type: 'AutoClassification',
+            classificationLanguage: 'fr',
+          } as unknown as IngestionWorkflowData
+        }
+        onCancel={jest.fn()}
+        onFocus={jest.fn()}
+        onSubmit={onSubmit}
+      />
+    );
+
+    await screen.findByTestId('submit-btn');
+
+    const spacyModelInput = container.querySelector(
+      'input[id="root/spacyModel"]'
+    ) as HTMLInputElement;
+
+    await act(async () => {
+      fireEvent.change(spacyModelInput, {
+        target: { value: '../etc/passwd' },
+      });
+    });
+
+    await act(async () => {
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    });
+
+    expect(
+      await screen.findByText('message.field-text-is-invalid')
+    ).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    const trigger = document.getElementById(
+      'root/classificationLanguage'
+    ) as HTMLElement;
+
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+
+    const anyOption = await screen.findByTestId('select-option-any');
+
+    await act(async () => {
+      fireEvent.click(anyOption);
+    });
+
+    expect(spacyModelInput).toBeDisabled();
+    expect(
+      screen.queryByText('message.field-text-is-invalid')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText('message.spacy-model-disabled-will-clear-on-save')
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    });
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+
+    expect(onSubmit.mock.calls[0][0].classificationLanguage).toBe('any');
+    expect(onSubmit.mock.calls[0][0].spacyModel).toBe('../etc/passwd');
   });
 });

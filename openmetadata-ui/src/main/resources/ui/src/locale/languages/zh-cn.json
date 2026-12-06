@@ -6867,6 +6867,8 @@
     "something-went-wrong": "出现了一些问题",
     "sorted-by-field-order": "按{{field}}排序（{{order}}）",
     "source-aligned-domain-type-description": "更接近在线服务和事务数据库的域, 包括事件和事务数据",
+    "spacy-model-disabled-for-any-language": "请选择具体的分类语言以选择 spaCy 模型。选择 Any 时，每种语言将使用其默认模型。",
+    "spacy-model-disabled-will-clear-on-save": "请选择具体的分类语言以选择 spaCy 模型。选择 Any 时，每种语言将使用其默认模型。保存时将清除已配置的 spaCy 模型覆盖设置。",
     "sparql-empty-query-error": "查询内容为空。请先输入 SPARQL SELECT、ASK、CONSTRUCT 或 DESCRIBE 查询再运行。",
     "sparql-no-rows": "查询未返回任何行。",
     "sparql-no-saved-queries": "尚无已保存的查询。使用“保存查询”可将当前查询添加到此列表。",

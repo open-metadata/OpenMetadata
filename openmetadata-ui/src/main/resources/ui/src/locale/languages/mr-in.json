@@ -6867,6 +6867,8 @@
     "something-went-wrong": "काहीतरी चुकले",
     "sorted-by-field-order": "{{field}} नुसार क्रमवारी ({{order}})",
     "source-aligned-domain-type-description": "ऑनलाइन सेवांजवळ आणि घटनांचा समावेश असलेल्या व्यवहार डेटाबेससह डोमेन.",
+    "spacy-model-disabled-for-any-language": "spaCy मॉडेल निवडण्यासाठी विशिष्ट वर्गीकरण भाषा निवडा. Any सह, प्रत्येक भाषा तिचे डीफॉल्ट मॉडेल वापरते.",
+    "spacy-model-disabled-will-clear-on-save": "spaCy मॉडेल निवडण्यासाठी विशिष्ट वर्गीकरण भाषा निवडा. Any सह, प्रत्येक भाषा तिचे डीफॉल्ट मॉडेल वापरते. सेव्ह केल्याने कॉन्फिगर केलेले spaCy मॉडेल ओव्हरराइड साफ होईल.",
     "sparql-empty-query-error": "क्वेरी रिकामी आहे. चालवण्यापूर्वी SPARQL SELECT, ASK, CONSTRUCT किंवा DESCRIBE क्वेरी लिहा.",
     "sparql-no-rows": "क्वेरीने कोणत्याही पंक्ती परत केल्या नाहीत.",
     "sparql-no-saved-queries": "अद्याप कोणत्याही क्वेरी जतन केलेल्या नाहीत. सध्याची क्वेरी या यादीत जोडण्यासाठी क्वेरी जतन करा वापरा.",

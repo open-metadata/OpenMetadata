@@ -6867,6 +6867,8 @@
     "something-went-wrong": "Er is iets misgegaan",
     "sorted-by-field-order": "Gesorteerd op {{field}} ({{order}})",
     "source-aligned-domain-type-description": "Domeinen dichter bij online services en transactionele databases die evenementen en transactionele data bevatten.",
+    "spacy-model-disabled-for-any-language": "Selecteer een specifieke classificatietaal om een spaCy-model te kiezen. Met Any gebruikt elke taal het standaardmodel.",
+    "spacy-model-disabled-will-clear-on-save": "Selecteer een specifieke classificatietaal om een spaCy-model te kiezen. Met Any gebruikt elke taal het standaardmodel. Opslaan wist de geconfigureerde spaCy-modeloverschrijving.",
     "sparql-empty-query-error": "De query is leeg. Voer een SPARQL-query van het type SELECT, ASK, CONSTRUCT of DESCRIBE in voordat u deze uitvoert.",
     "sparql-no-rows": "De query heeft geen rijen opgeleverd.",
     "sparql-no-saved-queries": "Er zijn nog geen query's opgeslagen. Gebruik Query opslaan om de huidige query aan deze lijst toe te voegen.",
