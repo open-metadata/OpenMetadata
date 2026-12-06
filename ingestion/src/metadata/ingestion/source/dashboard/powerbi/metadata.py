@@ -213,8 +213,11 @@ class PowerbiSource(DashboardServiceSource):
                             self.dashboard_listing,
                         )
                     )
+                    # Tiles and tables are read only for the dashboards and data models the
+                    # filters keep; the workspace still lists every one, for the listing counters.
                     for dashboard in workspace.dashboards:
-                        # add the tiles to the dashboards
+                        if not self._kept_dashboard(dashboard):
+                            continue
                         dashboard.tiles.extend(
                             self.client.api_client.fetch_all_org_tiles(group_id=workspace.id, dashboard_id=dashboard.id)
                             or []
@@ -236,7 +239,8 @@ class PowerbiSource(DashboardServiceSource):
                         )
                     )
                     for dataset in workspace.datasets:
-                        # add the tables to the datasets
+                        if not self._kept_datamodel(dataset):
+                            continue
                         dataset.tables.extend(
                             self.client.api_client.fetch_dataset_tables(group_id=workspace.id, dataset_id=dataset.id)
                             or []
@@ -244,6 +248,15 @@ class PowerbiSource(DashboardServiceSource):
                     yield workspace
             else:
                 logger.error("Unable to fetch any PowerBI workspaces")
+
+    def _kept_dashboard(self, dashboard: PowerBIDashboard) -> bool:
+        """Whether `get_dashboard` will process the dashboard. Decides only; it does not report."""
+        name = self.get_dashboard_name(dashboard)
+        return bool(name) and not filter_by_dashboard(self.source_config.dashboardFilterPattern, name)
+
+    def _kept_datamodel(self, dataset: Dataset) -> bool:
+        """Whether `_filtered_datamodels` will keep the dataset. Decides only; it does not report."""
+        return bool(dataset.name) and not filter_by_datamodel(self.source_config.dataModelFilterPattern, dataset.name)
 
     def _paginate_project_filter_pattern(self, filter_pattern):
         """
