@@ -427,7 +427,7 @@ class OntologyReleaseCaptureTest {
               101,
               fixture
                   .releases
-                  .listMembers(first.getId(), MemberKind.CONCEPT, 200, null)
+                  .listViewableMembers(first.getId(), MemberKind.CONCEPT, 200, null, all -> all)
                   .getData()
                   .size());
           assertEquals(first.getId(), second.getId());
