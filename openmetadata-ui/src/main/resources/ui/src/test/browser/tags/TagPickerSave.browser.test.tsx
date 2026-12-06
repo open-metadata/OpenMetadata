@@ -60,10 +60,13 @@ describe('Table tag picker', suiteTimeout(150_000), () => {
 
     await expect.element(tags.getByTestId(`tag-${REMOVED}`)).toBeVisible();
 
-    await pickTags(tags.getByTestId('tags-container').getByTestId('edit-button'), [
-      [REMOVED, false],
-      [ADDED, true],
-    ]);
+    await pickTags(
+      tags.getByTestId('tags-container').getByTestId('edit-button'),
+      [
+        [REMOVED, false],
+        [ADDED, true],
+      ]
+    );
 
     await expect.poll(() => server.patches).toHaveLength(1);
 

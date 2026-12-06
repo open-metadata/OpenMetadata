@@ -57,51 +57,57 @@ test.beforeEach(async ({ page }) => {
   await classification.visitPage(page);
 });
 
-test('Classification version page', migratedTo.browser('src/test/browser/tags/ClassificationPage.browser.test.tsx'), async ({ page }) => {
-  // Click on version 0.2
-  const versionDetailResponse = page.waitForResponse(
-    `/api/v1/classifications/${classification.responseData?.id}/versions/0.2`
-  );
-  await page.click('[data-testid="version-button"]:has-text("0.2")');
-  await versionDetailResponse;
+test(
+  'Classification version page',
+  migratedTo.browser(
+    'src/test/browser/tags/ClassificationPage.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    // Click on version 0.2
+    const versionDetailResponse = page.waitForResponse(
+      `/api/v1/classifications/${classification.responseData?.id}/versions/0.2`
+    );
+    await page.click('[data-testid="version-button"]:has-text("0.2")');
+    await versionDetailResponse;
 
-  // Check for added description
-  await expect(
-    page.getByTestId('markdown-parser').getByText('Description')
-  ).toBeVisible();
+    // Check for added description
+    await expect(
+      page.getByTestId('markdown-parser').getByText('Description')
+    ).toBeVisible();
 
-  // Toggle disable/enable
-  const tagsDetailResponse = page.waitForResponse(
-    `/api/v1/classifications/name/${classification.data.name}?fields=*`
-  );
-  await page.click('[data-testid="version-button"]');
-  await tagsDetailResponse;
-  await page.click('[data-testid="manage-button"]');
+    // Toggle disable/enable
+    const tagsDetailResponse = page.waitForResponse(
+      `/api/v1/classifications/name/${classification.data.name}?fields=*`
+    );
+    await page.click('[data-testid="version-button"]');
+    await tagsDetailResponse;
+    await page.click('[data-testid="manage-button"]');
 
-  const patchClassificationResponse = page.waitForResponse(
-    `/api/v1/classifications/${classification.responseData?.id}`
-  );
-  await page.click('[data-testid="enable-disable"]');
-  await patchClassificationResponse;
+    const patchClassificationResponse = page.waitForResponse(
+      `/api/v1/classifications/${classification.responseData?.id}`
+    );
+    await page.click('[data-testid="enable-disable"]');
+    await patchClassificationResponse;
 
-  // Verify disabled state
-  await page.click('[data-testid="version-button"]:has-text("0.2")');
+    // Verify disabled state
+    await page.click('[data-testid="version-button"]:has-text("0.2")');
 
-  await expect(page.locator('[data-testid="disabled"]')).toBeVisible();
+    await expect(page.locator('[data-testid="disabled"]')).toBeVisible();
 
-  // Toggle back to enabled
-  await page.click('[data-testid="version-button"]:has-text("0.2")');
-  await page.click('[data-testid="manage-button"]');
-  const patchClassificationResponse2 = page.waitForResponse(
-    `/api/v1/classifications/${classification.responseData?.id}`
-  );
-  await page.click('[data-testid="enable-disable"]');
-  await patchClassificationResponse2;
+    // Toggle back to enabled
+    await page.click('[data-testid="version-button"]:has-text("0.2")');
+    await page.click('[data-testid="manage-button"]');
+    const patchClassificationResponse2 = page.waitForResponse(
+      `/api/v1/classifications/${classification.responseData?.id}`
+    );
+    await page.click('[data-testid="enable-disable"]');
+    await patchClassificationResponse2;
 
-  // Verify enabled state
-  await page.click('[data-testid="version-button"]:has-text("0.2")');
+    // Verify enabled state
+    await page.click('[data-testid="version-button"]:has-text("0.2")');
 
-  await expect(
-    page.locator(`[data-testid="classification-${classification.data.name}"]`)
-  ).not.toContainText('disabled');
-});
+    await expect(
+      page.locator(`[data-testid="classification-${classification.data.name}"]`)
+    ).not.toContainText('disabled');
+  }
+);

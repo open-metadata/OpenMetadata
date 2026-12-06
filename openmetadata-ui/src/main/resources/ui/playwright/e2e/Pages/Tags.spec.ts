@@ -10,8 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { migratedTo } from '../../constant/migration';
 import { Page, Response } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { DatabaseSchemaClass } from '../../support/entity/DatabaseSchemaClass';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
@@ -541,454 +541,481 @@ test('Classification Page', async ({ page }) => {
   });
 });
 
-test('Search tag using classification display name should work', migratedTo.javaIT('TagResourceIT#search_tagIndex_findsATagByItsClassificationDisplayName'), async ({
-  page,
-}) => {
-  const displayNameToSearch = tag.responseData.classification.displayName;
+test(
+  'Search tag using classification display name should work',
+  migratedTo.javaIT(
+    'TagResourceIT#search_tagIndex_findsATagByItsClassificationDisplayName'
+  ),
+  async ({ page }) => {
+    const displayNameToSearch = tag.responseData.classification.displayName;
 
-  await table.visitEntityPage(page);
+    await table.visitEntityPage(page);
 
-  // The picker loads its tag list on first open, so this is the open's own request.
-  const initialQueryResponse = page.waitForResponse(
-    '/api/v1/search/query?q=*index=tag*'
-  );
+    // The picker loads its tag list on first open, so this is the open's own request.
+    const initialQueryResponse = page.waitForResponse(
+      '/api/v1/search/query?q=*index=tag*'
+    );
 
-  const displayNameTrigger = page
-    .getByTestId('KnowledgePanel.Tags')
-    .getByTestId('tags-container')
-    .getByTestId('add-tag')
-    .first();
+    const displayNameTrigger = page
+      .getByTestId('KnowledgePanel.Tags')
+      .getByTestId('tags-container')
+      .getByTestId('add-tag')
+      .first();
 
-  await openClassificationTagPicker(page, displayNameTrigger);
+    await openClassificationTagPicker(page, displayNameTrigger);
 
-  expect((await initialQueryResponse).status()).toBe(200);
+    expect((await initialQueryResponse).status()).toBe(200);
 
-  const tagSearchResponse = page.waitForResponse(
-    `/api/v1/search/query?q=*${encodeURIComponent(
-      escapeESReservedCharacters(displayNameToSearch)
-    )}*`
-  );
+    const tagSearchResponse = page.waitForResponse(
+      `/api/v1/search/query?q=*${encodeURIComponent(
+        escapeESReservedCharacters(displayNameToSearch)
+      )}*`
+    );
 
-  // Enter the display name in the search box
-  await page
-    .getByTestId('classification-tag-picker-search')
-    .fill(displayNameToSearch);
+    // Enter the display name in the search box
+    await page
+      .getByTestId('classification-tag-picker-search')
+      .fill(displayNameToSearch);
 
-  const response = await tagSearchResponse;
-  const searchResults = await response.json();
+    const response = await tagSearchResponse;
+    const searchResults = await response.json();
 
-  // Verify that we got search results
-  expect(searchResults.hits.hits.length).toBeGreaterThan(0);
+    // Verify that we got search results
+    expect(searchResults.hits.hits.length).toBeGreaterThan(0);
 
-  // Verify that the classification display name is shown in search input
-  await expect(
-    page.getByTestId('classification-tag-picker-search')
-  ).toHaveValue(displayNameToSearch);
+    // Verify that the classification display name is shown in search input
+    await expect(
+      page.getByTestId('classification-tag-picker-search')
+    ).toHaveValue(displayNameToSearch);
 
-  // Verify that the tag with matching display name is shown in the tree
-  await expect(
-    page.getByTestId(`tree-node-${tag.responseData.fullyQualifiedName}`)
-  ).toBeVisible();
+    // Verify that the tag with matching display name is shown in the tree
+    await expect(
+      page.getByTestId(`tree-node-${tag.responseData.fullyQualifiedName}`)
+    ).toBeVisible();
 
-  // Verify the tag is selectable in the tree
-  await expect(
-    page.getByTestId(`tree-node-${tag.responseData.fullyQualifiedName}`)
-  ).toBeVisible();
-});
+    // Verify the tag is selectable in the tree
+    await expect(
+      page.getByTestId(`tree-node-${tag.responseData.fullyQualifiedName}`)
+    ).toBeVisible();
+  }
+);
 
-test('Verify system classification term counts', migratedTo.split('src/test/browser/tags/ClassificationPage.browser.test.tsx', 'ClassificationResourceIT#list_withTermCount_countsTheSeededSystemTags'), async ({ page }) => {
-  const classificationsResponse = page.waitForResponse(
-    (response) =>
-      response.url().includes('/api/v1/classifications') &&
-      response.url().includes('fields=termCount')
-  );
+test(
+  'Verify system classification term counts',
+  migratedTo.split(
+    'src/test/browser/tags/ClassificationPage.browser.test.tsx',
+    'ClassificationResourceIT#list_withTermCount_countsTheSeededSystemTags'
+  ),
+  async ({ page }) => {
+    const classificationsResponse = page.waitForResponse(
+      (response) =>
+        response.url().includes('/api/v1/classifications') &&
+        response.url().includes('fields=termCount')
+    );
 
-  const getTags = page.waitForResponse('/api/v1/tags*');
-  await sidebarClick(page, SidebarItem.TAGS);
-  await getTags;
+    const getTags = page.waitForResponse('/api/v1/tags*');
+    await sidebarClick(page, SidebarItem.TAGS);
+    await getTags;
 
-  await classificationsResponse;
+    await classificationsResponse;
 
-  await expect(
-    page.getByTestId('side-panel-classification').filter({ visible: true })
-  ).not.toHaveCount(0);
+    await expect(
+      page.getByTestId('side-panel-classification').filter({ visible: true })
+    ).not.toHaveCount(0);
 
-  // Get all classification elements
-  const classificationElements = await page
-    .locator('[data-testid="side-panel-classification"]')
-    .all();
+    // Get all classification elements
+    const classificationElements = await page
+      .locator('[data-testid="side-panel-classification"]')
+      .all();
 
-  // Find and verify Tier classification
-  let tierFound = false;
-  let piiFound = false;
+    // Find and verify Tier classification
+    let tierFound = false;
+    let piiFound = false;
 
-  for (const element of classificationElements) {
-    const text = await element.textContent();
-    const filterCountText = await element
+    for (const element of classificationElements) {
+      const text = await element.textContent();
+      const filterCountText = await element
+        .getByTestId('filter-count')
+        .textContent();
+      const filterCount = parseInt(filterCountText?.trim() || '0', 10);
+      if (text?.includes('Tier') && filterCount > 0) {
+        tierFound = true;
+      }
+      if (text?.includes('PII') && filterCount > 0) {
+        piiFound = true;
+      }
+    }
+
+    expect(tierFound).toBeTruthy();
+    expect(piiFound).toBeTruthy();
+
+    // Alternative: verify specific classifications have the expected count
+    const tierElement = page
+      .locator('[data-testid="side-panel-classification"]')
+      .filter({ hasText: 'Tier' });
+
+    const tierCountText = await tierElement
       .getByTestId('filter-count')
       .textContent();
-    const filterCount = parseInt(filterCountText?.trim() || '0', 10);
-    if (text?.includes('Tier') && filterCount > 0) {
-      tierFound = true;
-    }
-    if (text?.includes('PII') && filterCount > 0) {
-      piiFound = true;
-    }
+    const tierCount = parseInt(tierCountText?.trim() || '0');
+
+    expect(tierCount).toBeGreaterThanOrEqual(5);
+
+    const piiElement = page
+      .locator('[data-testid="side-panel-classification"]')
+      .filter({ hasText: 'PII' });
+
+    const piiCountText = await piiElement
+      .getByTestId('filter-count')
+      .textContent();
+    const piiCount = parseInt(piiCountText?.trim() || '0');
+
+    expect(piiCount).toBeGreaterThanOrEqual(3);
   }
+);
 
-  expect(tierFound).toBeTruthy();
-  expect(piiFound).toBeTruthy();
+test(
+  'Verify Owner Add Delete',
+  migratedTo.split(
+    'src/test/browser/tags/ClassificationPage.browser.test.tsx',
+    'TagResourceIT#patch_classificationOwner_isInheritedByItsExistingTags'
+  ),
+  async ({ page }) => {
+    await classification1.visitPage(page);
+    const OWNER1 = user1.getUserDisplayName();
 
-  // Alternative: verify specific classifications have the expected count
-  const tierElement = page
-    .locator('[data-testid="side-panel-classification"]')
-    .filter({ hasText: 'Tier' });
-
-  const tierCountText = await tierElement
-    .getByTestId('filter-count')
-    .textContent();
-  const tierCount = parseInt(tierCountText?.trim() || '0');
-
-  expect(tierCount).toBeGreaterThanOrEqual(5);
-
-  const piiElement = page
-    .locator('[data-testid="side-panel-classification"]')
-    .filter({ hasText: 'PII' });
-
-  const piiCountText = await piiElement
-    .getByTestId('filter-count')
-    .textContent();
-  const piiCount = parseInt(piiCountText?.trim() || '0');
-
-  expect(piiCount).toBeGreaterThanOrEqual(3);
-});
-
-test('Verify Owner Add Delete', migratedTo.split('src/test/browser/tags/ClassificationPage.browser.test.tsx', 'TagResourceIT#patch_classificationOwner_isInheritedByItsExistingTags'), async ({ page }) => {
-  await classification1.visitPage(page);
-  const OWNER1 = user1.getUserDisplayName();
-
-  await addMultiOwner({
-    page,
-    ownerNames: [OWNER1],
-    activatorBtnDataTestId: 'add-owner',
-    resultTestId: 'classification-owner-name',
-    endpoint: EntityTypeEndpoint.Classification,
-    isSelectableInsideForm: false,
-    type: 'Users',
-  });
-
-  await page.getByTestId(tag1.data.name).click();
-
-  await expect(
-    page.locator(`[data-testid="owner-link"]`).getByTestId(OWNER1)
-  ).toBeVisible();
-
-  await classification1.visitPage(page);
-
-  await removeOwner({
-    page,
-    endpoint: EntityTypeEndpoint.Classification,
-    ownerName: OWNER1,
-    type: 'Users',
-    dataTestId: 'classification-owner-name',
-  });
-});
-
-test('Disabled tag should not allow adding assets from Assets tab', migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'), async ({
-  browser,
-  page,
-}) => {
-  const { apiContext, afterAction } = await createNewPage(browser);
-
-  try {
-    // Disable the tag via API
-    await setTagDisabled(apiContext, tag1.responseData.id, true);
-
-    // Visit the disabled tag page
-    await tag1.visitPage(page);
-
-    await waitForAllLoadersToDisappear(page.getByTestId('tags-container'));
-
-    // Verify the disabled badge is visible
-    await expect(page.getByTestId('disabled')).toBeVisible();
-
-    // Go to Assets tab
-    await page.getByTestId('assets').click();
-
-    // Verify the "Add Assets" button is NOT visible for disabled tag
-    await expect(
-      page.getByTestId('data-classification-add-button')
-    ).not.toBeVisible();
-  } finally {
-    // Re-enable the tag for cleanup
-    await setTagDisabled(apiContext, tag1.responseData.id, false);
-    await afterAction();
-  }
-});
-
-test('Adds one tag and removes another in the same save preserves appliedBy on the kept tag', migratedTo.split('src/test/browser/tags/TagPickerSave.browser.test.tsx', 'TableResourceIT#patch_addOneTagRemoveAnother_keepsAppliedByOnTheKeptTag'), async ({
-  browser,
-  page,
-}) => {
-  const { apiContext, afterAction } = await createNewPage(browser);
-  const fixtureTable = new TableClass();
-  const addedTag = new TagClass({ classification: classification.data.name });
-
-  try {
-    await fixtureTable.create(apiContext);
-    await addedTag.create(apiContext);
-
-    const keptTagFqn = tag.responseData.fullyQualifiedName;
-    const removedTagFqn = tag1.responseData.fullyQualifiedName;
-    const addedTagFqn = addedTag.responseData.fullyQualifiedName;
-
-    await fixtureTable.patch({
-      apiContext,
-      patchData: [
-        {
-          op: 'add',
-          path: '/tags',
-          value: [
-            {
-              tagFQN: keptTagFqn,
-              source: 'Classification',
-              labelType: 'Manual',
-              state: 'Confirmed',
-            },
-            {
-              tagFQN: removedTagFqn,
-              source: 'Classification',
-              labelType: 'Manual',
-              state: 'Confirmed',
-            },
-          ],
-        },
-      ],
-    });
-
-    const seededResponse = await apiContext.get(
-      `/api/v1/tables/${fixtureTable.entityResponseData?.id}?fields=tags`
-    );
-    const seededBody = await seededResponse.json();
-    const seededKept = (
-      seededBody.tags as { tagFQN: string; appliedBy?: string }[]
-    ).find((t) => t.tagFQN === keptTagFqn);
-
-    expect(seededKept?.appliedBy).toBeTruthy();
-
-    await fixtureTable.visitEntityPage(page);
-
-    const tagsPanel = page
-      .getByTestId('KnowledgePanel.Tags')
-      .getByTestId('tags-container');
-
-    await expect(tagsPanel.getByTestId(`tag-${keptTagFqn}`)).toBeVisible();
-    await expect(tagsPanel.getByTestId(`tag-${removedTagFqn}`)).toBeVisible();
-
-    await openClassificationTagPicker(
+    await addMultiOwner({
       page,
-      tagsPanel.getByTestId('edit-button').first()
-    );
+      ownerNames: [OWNER1],
+      activatorBtnDataTestId: 'add-owner',
+      resultTestId: 'classification-owner-name',
+      endpoint: EntityTypeEndpoint.Classification,
+      isSelectableInsideForm: false,
+      type: 'Users',
+    });
 
-    // Search for and uncheck the tag to remove
-    const searchRemove = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/search/query') &&
-        response
-          .url()
-          .includes(
-            encodeURIComponent(escapeESReservedCharacters(removedTagFqn))
-          ) &&
-        response.request().method() === 'GET'
-    );
-    await page
-      .getByTestId('classification-tag-picker-search')
-      .fill(removedTagFqn);
-    await searchRemove;
-    await page.getByTestId(`tree-node-${removedTagFqn}`).click();
+    await page.getByTestId(tag1.data.name).click();
 
-    // Now search for and select the tag to add
-    const searchAdd = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/search/query') &&
-        response
-          .url()
-          .includes(
-            encodeURIComponent(escapeESReservedCharacters(addedTag.data.name))
-          )
-    );
-    await page
-      .getByTestId('classification-tag-picker-search')
-      .fill(addedTag.data.name);
-    await searchAdd;
-    await page.getByTestId(`tree-node-${addedTagFqn}`).click();
-
-    await page.getByTestId('update-btn').waitFor({ state: 'visible' });
-
-    const patchResponse = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/tables/') &&
-        response.request().method() === 'PATCH'
-    );
-
-    await expect(page.getByTestId('update-btn')).toBeEnabled();
-    await page.getByTestId('update-btn').click();
-
-    const response = await patchResponse;
-
-    expect(response.status()).toBe(200);
-
-    const patchedTable = await response.json();
-    const patchedTags = (patchedTable.tags ?? []) as {
-      tagFQN: string;
-      appliedBy?: string;
-    }[];
-    const patchedFqns = patchedTags.map((t) => t.tagFQN);
-
-    expect(patchedFqns).toContain(keptTagFqn);
-    expect(patchedFqns).toContain(addedTagFqn);
-    expect(patchedFqns).not.toContain(removedTagFqn);
-
-    const survivingTag = patchedTags.find((t) => t.tagFQN === keptTagFqn);
-
-    expect(survivingTag?.appliedBy).toBe(seededKept?.appliedBy);
-
-    await expect(tagsPanel.getByTestId(`tag-${keptTagFqn}`)).toBeVisible();
-    await expect(tagsPanel.getByTestId(`tag-${addedTagFqn}`)).toBeVisible();
     await expect(
-      tagsPanel.getByTestId(`tag-${removedTagFqn}`)
-    ).not.toBeVisible();
-  } finally {
-    await addedTag.delete(apiContext);
-    await fixtureTable.delete(apiContext);
-    await afterAction();
+      page.locator(`[data-testid="owner-link"]`).getByTestId(OWNER1)
+    ).toBeVisible();
+
+    await classification1.visitPage(page);
+
+    await removeOwner({
+      page,
+      endpoint: EntityTypeEndpoint.Classification,
+      ownerName: OWNER1,
+      type: 'Users',
+      dataTestId: 'classification-owner-name',
+    });
   }
-});
+);
 
-test('Should reject double-colon tag names and allow creating and editing colon-separated tag names (#37908)', migratedTo.split('src/test/browser/tags/ClassificationPage.browser.test.tsx', 'TagResourceIT#post_colonSeparatedName_isCreatedReadAndEdited_doubleColonIsRefused'), async ({
-  browser,
-  page,
-}) => {
-  const { apiContext, afterAction } = await createNewPage(browser);
-  const isolatedClassification = new ClassificationClass();
-  const colonTagName = `ABC:DEF/SC:${uuid()}`;
-  const initialDescription = 'Initial description for colon-separated tag';
-  const updatedDescription = 'Updated description for colon-separated tag';
+test(
+  'Disabled tag should not allow adding assets from Assets tab',
+  migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'),
+  async ({ browser, page }) => {
+    const { apiContext, afterAction } = await createNewPage(browser);
 
-  try {
-    await isolatedClassification.create(apiContext);
-    await isolatedClassification.visitPage(page);
-
-    const classificationName =
-      isolatedClassification.responseData.name ??
-      isolatedClassification.data.name;
-    const isClassificationTagsRefresh = (response: Response) =>
-      response.url().includes('/api/v1/tags') &&
-      response.request().method() === 'GET' &&
-      decodeURIComponent(response.url()).includes(
-        `parent=${classificationName}`
-      );
-
-    const tagFormDrawer = page.getByTestId('tag-form-drawer');
-    const nameInput = tagFormDrawer.getByTestId('name').getByRole('textbox');
-
-    await test.step('Reject double-colon tag name on Add Tag form', async () => {
-      await page.getByTestId('add-new-tag-button').click();
-      await expect(tagFormDrawer).toBeVisible();
-
-      await nameInput.fill('ABC::DEF');
-      await fillDescriptionBox(tagFormDrawer, initialDescription);
-      await submitForm(page);
-
-      await expect(
-        tagFormDrawer.getByText(NAME_VALIDATION_ERROR)
-      ).toBeVisible();
-      await expect(tagFormDrawer).toBeVisible();
-    });
-
-    await test.step('Create colon-separated tag name via Add Tag form', async () => {
-      await nameInput.clear();
-      await nameInput.fill(colonTagName);
-
-      const createTagResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/tags') &&
-          response.request().method() === 'POST'
-      );
-      const refreshTagsResponse = page.waitForResponse(
-        isClassificationTagsRefresh
-      );
-      await submitForm(page);
-
-      const createdResponse = await createTagResponse;
-      expect(createdResponse.status()).toBe(201);
-      expect((await refreshTagsResponse).status()).toBe(200);
-
-      await expect(tagFormDrawer).toBeHidden();
-      await expect(
-        page.getByTestId('table').getByTestId(colonTagName)
-      ).toBeVisible();
-    });
-
-    await test.step('Edit colon-separated tag description via TagFormDrawer', async () => {
-      const tagRow = page
-        .getByTestId('table')
-        .locator('tbody tr')
-        .filter({ has: page.getByTestId(colonTagName) });
-
-      await tagRow.getByTestId('edit-button').click();
-      await expect(tagFormDrawer).toBeVisible();
-      await expect(nameInput).toHaveValue(colonTagName);
-
-      const editor = getDescriptionBox(tagFormDrawer);
-      await expect(editor).toHaveCount(1);
-      await editor.clear();
-      await editor.fill(updatedDescription);
-
-      const patchTagResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/tags/') &&
-          response.request().method() === 'PATCH'
-      );
-      const refreshTagsResponse = page.waitForResponse(
-        isClassificationTagsRefresh
-      );
-      await submitForm(page);
-
-      const patchedResponse = await patchTagResponse;
-      expect(patchedResponse.status()).toBe(200);
-      expect((await refreshTagsResponse).status()).toBe(200);
-
-      await expect(tagFormDrawer).toBeHidden();
-      await expect(tagRow).toContainText(updatedDescription);
-    });
-
-    await test.step('Navigate to TagPage for the created tag and verify GET by encoded FQN succeeds', async () => {
-      const tagDetailResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/tags/name/') &&
-          response.request().method() === 'GET' &&
-          decodeURIComponent(response.url()).includes(colonTagName)
-      );
-      await page.getByTestId('table').getByTestId(colonTagName).click();
-
-      expect((await tagDetailResponse).status()).toBe(200);
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(page.getByTestId('entity-header-name')).toContainText(
-        colonTagName
-      );
-      await expect(page.getByTestId('viewer-container')).toContainText(
-        updatedDescription
-      );
-    });
-  } finally {
     try {
-      if (isolatedClassification.responseData?.id) {
-        await isolatedClassification.delete(apiContext);
-      }
+      // Disable the tag via API
+      await setTagDisabled(apiContext, tag1.responseData.id, true);
+
+      // Visit the disabled tag page
+      await tag1.visitPage(page);
+
+      await waitForAllLoadersToDisappear(page.getByTestId('tags-container'));
+
+      // Verify the disabled badge is visible
+      await expect(page.getByTestId('disabled')).toBeVisible();
+
+      // Go to Assets tab
+      await page.getByTestId('assets').click();
+
+      // Verify the "Add Assets" button is NOT visible for disabled tag
+      await expect(
+        page.getByTestId('data-classification-add-button')
+      ).not.toBeVisible();
     } finally {
+      // Re-enable the tag for cleanup
+      await setTagDisabled(apiContext, tag1.responseData.id, false);
       await afterAction();
     }
   }
-});
+);
+
+test(
+  'Adds one tag and removes another in the same save preserves appliedBy on the kept tag',
+  migratedTo.split(
+    'src/test/browser/tags/TagPickerSave.browser.test.tsx',
+    'TableResourceIT#patch_addOneTagRemoveAnother_keepsAppliedByOnTheKeptTag'
+  ),
+  async ({ browser, page }) => {
+    const { apiContext, afterAction } = await createNewPage(browser);
+    const fixtureTable = new TableClass();
+    const addedTag = new TagClass({ classification: classification.data.name });
+
+    try {
+      await fixtureTable.create(apiContext);
+      await addedTag.create(apiContext);
+
+      const keptTagFqn = tag.responseData.fullyQualifiedName;
+      const removedTagFqn = tag1.responseData.fullyQualifiedName;
+      const addedTagFqn = addedTag.responseData.fullyQualifiedName;
+
+      await fixtureTable.patch({
+        apiContext,
+        patchData: [
+          {
+            op: 'add',
+            path: '/tags',
+            value: [
+              {
+                tagFQN: keptTagFqn,
+                source: 'Classification',
+                labelType: 'Manual',
+                state: 'Confirmed',
+              },
+              {
+                tagFQN: removedTagFqn,
+                source: 'Classification',
+                labelType: 'Manual',
+                state: 'Confirmed',
+              },
+            ],
+          },
+        ],
+      });
+
+      const seededResponse = await apiContext.get(
+        `/api/v1/tables/${fixtureTable.entityResponseData?.id}?fields=tags`
+      );
+      const seededBody = await seededResponse.json();
+      const seededKept = (
+        seededBody.tags as { tagFQN: string; appliedBy?: string }[]
+      ).find((t) => t.tagFQN === keptTagFqn);
+
+      expect(seededKept?.appliedBy).toBeTruthy();
+
+      await fixtureTable.visitEntityPage(page);
+
+      const tagsPanel = page
+        .getByTestId('KnowledgePanel.Tags')
+        .getByTestId('tags-container');
+
+      await expect(tagsPanel.getByTestId(`tag-${keptTagFqn}`)).toBeVisible();
+      await expect(tagsPanel.getByTestId(`tag-${removedTagFqn}`)).toBeVisible();
+
+      await openClassificationTagPicker(
+        page,
+        tagsPanel.getByTestId('edit-button').first()
+      );
+
+      // Search for and uncheck the tag to remove
+      const searchRemove = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/search/query') &&
+          response
+            .url()
+            .includes(
+              encodeURIComponent(escapeESReservedCharacters(removedTagFqn))
+            ) &&
+          response.request().method() === 'GET'
+      );
+      await page
+        .getByTestId('classification-tag-picker-search')
+        .fill(removedTagFqn);
+      await searchRemove;
+      await page.getByTestId(`tree-node-${removedTagFqn}`).click();
+
+      // Now search for and select the tag to add
+      const searchAdd = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/search/query') &&
+          response
+            .url()
+            .includes(
+              encodeURIComponent(escapeESReservedCharacters(addedTag.data.name))
+            )
+      );
+      await page
+        .getByTestId('classification-tag-picker-search')
+        .fill(addedTag.data.name);
+      await searchAdd;
+      await page.getByTestId(`tree-node-${addedTagFqn}`).click();
+
+      await page.getByTestId('update-btn').waitFor({ state: 'visible' });
+
+      const patchResponse = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/tables/') &&
+          response.request().method() === 'PATCH'
+      );
+
+      await expect(page.getByTestId('update-btn')).toBeEnabled();
+      await page.getByTestId('update-btn').click();
+
+      const response = await patchResponse;
+
+      expect(response.status()).toBe(200);
+
+      const patchedTable = await response.json();
+      const patchedTags = (patchedTable.tags ?? []) as {
+        tagFQN: string;
+        appliedBy?: string;
+      }[];
+      const patchedFqns = patchedTags.map((t) => t.tagFQN);
+
+      expect(patchedFqns).toContain(keptTagFqn);
+      expect(patchedFqns).toContain(addedTagFqn);
+      expect(patchedFqns).not.toContain(removedTagFqn);
+
+      const survivingTag = patchedTags.find((t) => t.tagFQN === keptTagFqn);
+
+      expect(survivingTag?.appliedBy).toBe(seededKept?.appliedBy);
+
+      await expect(tagsPanel.getByTestId(`tag-${keptTagFqn}`)).toBeVisible();
+      await expect(tagsPanel.getByTestId(`tag-${addedTagFqn}`)).toBeVisible();
+      await expect(
+        tagsPanel.getByTestId(`tag-${removedTagFqn}`)
+      ).not.toBeVisible();
+    } finally {
+      await addedTag.delete(apiContext);
+      await fixtureTable.delete(apiContext);
+      await afterAction();
+    }
+  }
+);
+
+test(
+  'Should reject double-colon tag names and allow creating and editing colon-separated tag names (#37908)',
+  migratedTo.split(
+    'src/test/browser/tags/ClassificationPage.browser.test.tsx',
+    'TagResourceIT#post_colonSeparatedName_isCreatedReadAndEdited_doubleColonIsRefused'
+  ),
+  async ({ browser, page }) => {
+    const { apiContext, afterAction } = await createNewPage(browser);
+    const isolatedClassification = new ClassificationClass();
+    const colonTagName = `ABC:DEF/SC:${uuid()}`;
+    const initialDescription = 'Initial description for colon-separated tag';
+    const updatedDescription = 'Updated description for colon-separated tag';
+
+    try {
+      await isolatedClassification.create(apiContext);
+      await isolatedClassification.visitPage(page);
+
+      const classificationName =
+        isolatedClassification.responseData.name ??
+        isolatedClassification.data.name;
+      const isClassificationTagsRefresh = (response: Response) =>
+        response.url().includes('/api/v1/tags') &&
+        response.request().method() === 'GET' &&
+        decodeURIComponent(response.url()).includes(
+          `parent=${classificationName}`
+        );
+
+      const tagFormDrawer = page.getByTestId('tag-form-drawer');
+      const nameInput = tagFormDrawer.getByTestId('name').getByRole('textbox');
+
+      await test.step('Reject double-colon tag name on Add Tag form', async () => {
+        await page.getByTestId('add-new-tag-button').click();
+        await expect(tagFormDrawer).toBeVisible();
+
+        await nameInput.fill('ABC::DEF');
+        await fillDescriptionBox(tagFormDrawer, initialDescription);
+        await submitForm(page);
+
+        await expect(
+          tagFormDrawer.getByText(NAME_VALIDATION_ERROR)
+        ).toBeVisible();
+        await expect(tagFormDrawer).toBeVisible();
+      });
+
+      await test.step('Create colon-separated tag name via Add Tag form', async () => {
+        await nameInput.clear();
+        await nameInput.fill(colonTagName);
+
+        const createTagResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/tags') &&
+            response.request().method() === 'POST'
+        );
+        const refreshTagsResponse = page.waitForResponse(
+          isClassificationTagsRefresh
+        );
+        await submitForm(page);
+
+        const createdResponse = await createTagResponse;
+        expect(createdResponse.status()).toBe(201);
+        expect((await refreshTagsResponse).status()).toBe(200);
+
+        await expect(tagFormDrawer).toBeHidden();
+        await expect(
+          page.getByTestId('table').getByTestId(colonTagName)
+        ).toBeVisible();
+      });
+
+      await test.step('Edit colon-separated tag description via TagFormDrawer', async () => {
+        const tagRow = page
+          .getByTestId('table')
+          .locator('tbody tr')
+          .filter({ has: page.getByTestId(colonTagName) });
+
+        await tagRow.getByTestId('edit-button').click();
+        await expect(tagFormDrawer).toBeVisible();
+        await expect(nameInput).toHaveValue(colonTagName);
+
+        const editor = getDescriptionBox(tagFormDrawer);
+        await expect(editor).toHaveCount(1);
+        await editor.clear();
+        await editor.fill(updatedDescription);
+
+        const patchTagResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/tags/') &&
+            response.request().method() === 'PATCH'
+        );
+        const refreshTagsResponse = page.waitForResponse(
+          isClassificationTagsRefresh
+        );
+        await submitForm(page);
+
+        const patchedResponse = await patchTagResponse;
+        expect(patchedResponse.status()).toBe(200);
+        expect((await refreshTagsResponse).status()).toBe(200);
+
+        await expect(tagFormDrawer).toBeHidden();
+        await expect(tagRow).toContainText(updatedDescription);
+      });
+
+      await test.step('Navigate to TagPage for the created tag and verify GET by encoded FQN succeeds', async () => {
+        const tagDetailResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/tags/name/') &&
+            response.request().method() === 'GET' &&
+            decodeURIComponent(response.url()).includes(colonTagName)
+        );
+        await page.getByTestId('table').getByTestId(colonTagName).click();
+
+        expect((await tagDetailResponse).status()).toBe(200);
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(page.getByTestId('entity-header-name')).toContainText(
+          colonTagName
+        );
+        await expect(page.getByTestId('viewer-container')).toContainText(
+          updatedDescription
+        );
+      });
+    } finally {
+      try {
+        if (isolatedClassification.responseData?.id) {
+          await isolatedClassification.delete(apiContext);
+        }
+      } finally {
+        await afterAction();
+      }
+    }
+  }
+);
