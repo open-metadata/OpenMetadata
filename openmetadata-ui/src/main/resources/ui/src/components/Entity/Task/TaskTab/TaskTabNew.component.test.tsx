@@ -466,8 +466,11 @@ jest.mock(
   }
 );
 
-// The edit modal's form (the one with `onChange`) as a plain comment field the
-// tests can type in; the read-only payload details render for real.
+// A transition form's data, as a person fills it in. While it is set, the edit
+// modal's form (the one with `onChange`) is one button that submits it; otherwise
+// that form is a plain comment field the tests can type in. The read-only
+// payload details render for real.
+let mockFilledPayload: Record<string, unknown> | undefined;
 jest.mock('../../../../pages/TasksPage/shared/TaskPayloadSchemaFields', () => {
   const Actual = jest.requireActual(
     '../../../../pages/TasksPage/shared/TaskPayloadSchemaFields'
@@ -479,7 +482,13 @@ jest.mock('../../../../pages/TasksPage/shared/TaskPayloadSchemaFields', () => {
       payload?: Record<string, unknown>;
       onChange?: (payload: Record<string, unknown>) => void;
     }) =>
-      props.onChange ? (
+      mockFilledPayload && props.onChange ? (
+        <button
+          data-testid="fill-payload"
+          onClick={() => props.onChange?.(mockFilledPayload as never)}>
+          fill
+        </button>
+      ) : props.onChange ? (
         <textarea
           aria-label="comment"
           data-testid="transition-comment"
@@ -507,31 +516,6 @@ jest.mock('../MetadataCompletionTask/MetadataCompletionTask', () => ({
   __esModule: true,
   default: jest.fn().mockReturnValue(<p>MetadataCompletionTask</p>),
 }));
-
-// A transition form's data, as a person fills it in. While it is set, the
-// payload fields are one button that submits it; otherwise the real fields render.
-let mockFilledPayload: Record<string, unknown> | undefined;
-jest.mock('../../../../pages/TasksPage/shared/TaskPayloadSchemaFields', () => {
-  const actual = jest.requireActual(
-    '../../../../pages/TasksPage/shared/TaskPayloadSchemaFields'
-  );
-
-  return {
-    __esModule: true,
-    default: (props: {
-      onChange: (payload: Record<string, unknown>) => void;
-    }) =>
-      mockFilledPayload ? (
-        <button
-          data-testid="fill-payload"
-          onClick={() => props.onChange(mockFilledPayload as never)}>
-          fill
-        </button>
-      ) : (
-        <actual.default {...props} />
-      ),
-  };
-});
 
 const mockProps = {
   task: MOCK_TASK,
