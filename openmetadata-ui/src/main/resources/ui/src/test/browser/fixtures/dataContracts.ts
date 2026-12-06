@@ -171,6 +171,14 @@ export const serveDataContracts = (
 
     return body;
   };
+  const recordExport = (request: Request) => {
+    const url = new URL(request.url);
+    server.exports.push({ path: url.pathname, params: url.searchParams });
+
+    return HttpResponse.text(
+      `apiVersion: v3.1.0\nkind: DataContract\nname: ${stored?.name}\n`
+    );
+  };
 
   worker.use(
     http.get('/api/v1/dataContracts/entity', () =>
@@ -262,14 +270,15 @@ export const serveDataContracts = (
 
       return HttpResponse.json(stored);
     }),
-    http.get('/api/v1/dataContracts/:id/odcs/yaml', ({ request }) => {
-      const url = new URL(request.url);
-      server.exports.push({ path: url.pathname, params: url.searchParams });
-
-      return HttpResponse.text(
-        `apiVersion: v3.1.0\nkind: DataContract\nname: ${stored?.name}\n`
-      );
-    }),
+    // The asset-keyed export goes first: the by-id route below would take
+    // `entity` for a contract id. Both record, so a test can tell which one
+    // the page called.
+    http.get('/api/v1/dataContracts/entity/odcs/yaml', ({ request }) =>
+      recordExport(request)
+    ),
+    http.get('/api/v1/dataContracts/:id/odcs/yaml', ({ request }) =>
+      recordExport(request)
+    ),
     http.get('/api/v1/dataContracts/:id/results/latest', () =>
       latest ? HttpResponse.json(latest) : notFound()
     ),

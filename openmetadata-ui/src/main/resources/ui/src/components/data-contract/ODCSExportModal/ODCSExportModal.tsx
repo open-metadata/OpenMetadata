@@ -25,18 +25,20 @@ import {
   ODCSExportVersion,
   ODCS_EXPORT_VERSIONS,
 } from '../../../constants/DataContract.constants';
-import { exportContractToODCSYaml } from '../../../rest/contractAPI';
+import { exportEntityContractToODCSYaml } from '../../../rest/contractAPI';
 import { downloadContractAsODCSYaml } from '../../../utils/DataContract/DataContractUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 
 interface ODCSExportModalProps {
-  contractId: string;
+  entityId: string;
+  entityType: string;
   contractName: string;
   onClose: () => void;
 }
 
 export const ODCSExportModal = ({
-  contractId,
+  entityId,
+  entityType,
   contractName,
   onClose,
 }: ODCSExportModalProps) => {
@@ -59,8 +61,9 @@ export const ODCSExportModal = ({
 
     setIsExporting(true);
     try {
-      const yaml = await exportContractToODCSYaml(
-        contractId,
+      const yaml = await exportEntityContractToODCSYaml(
+        entityId,
+        entityType,
         undefined,
         version
       );

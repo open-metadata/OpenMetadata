@@ -374,7 +374,9 @@ export const describeContractLifecycle = (label: EntityLabel) => {
 
       await expect
         .poll(() => server.exports.map((e) => e.path))
-        .toEqual([`/api/v1/dataContracts/${CONTRACT_ID}/odcs/yaml`]);
+        .toEqual(['/api/v1/dataContracts/entity/odcs/yaml']);
+      expect(server.exports[0].params.get('entityId')).toBe(entity.id);
+      expect(server.exports[0].params.get('entityType')).toBe(entity.type);
       await expect.poll(() => downloads.files).toHaveLength(2);
       downloads.stop();
     });
