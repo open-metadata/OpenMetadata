@@ -206,7 +206,7 @@ describe('Custom Properties persona widget', suiteTimeout(180_000), () => {
     await editTabWidgets(TAB);
     await styleRoundTrip('fullWidth');
     await saveLayout('updated');
-    screen = await reopenEditor(screen);
+    await reopenEditor(screen);
     await editTabWidgets(TAB);
 
     await expectSelected(sizeTab(FIRST.name, 'Small'));
@@ -217,7 +217,7 @@ describe('Custom Properties persona widget', suiteTimeout(180_000), () => {
 
   test('resizes cards of the Custom Properties tab', async () => {
     serve([SECOND]);
-    let screen = await openEditor();
+    const screen = await openEditor();
     await editTabWidgets('custom_properties');
 
     await expect
@@ -231,10 +231,9 @@ describe('Custom Properties persona widget', suiteTimeout(180_000), () => {
     await expectSelected(sizeTab(SECOND.name, 'Large'));
 
     await saveLayout('created');
-    screen = await reopenEditor(screen);
+    await reopenEditor(screen);
     await editTabWidgets('custom_properties');
 
     await expectSelected(sizeTab(SECOND.name, 'Large'));
-    await screen.unmount();
   });
 });
