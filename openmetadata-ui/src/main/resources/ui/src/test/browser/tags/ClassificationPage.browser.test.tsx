@@ -36,6 +36,7 @@ import { currentUrl, renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
   classificationOf,
+  replaceEditorText,
   serveClassificationPage,
   serveTagPage,
   tagOf,
@@ -200,7 +201,7 @@ describe('Classification page', suiteTimeout(150_000), () => {
 
     await expect.element(nameInput).toHaveValue(colonName);
 
-    await userEvent.fill(description(), 'Edited colon tag');
+    await replaceEditorText(description(), 'Edited colon tag');
     await userEvent.click(page.getByRole('button', { name: 'Save' }));
 
     await expect.poll(() => patches).toHaveLength(1);

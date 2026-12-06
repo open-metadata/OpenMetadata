@@ -13,7 +13,7 @@
 import { applyPatch, deepClone, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { expect } from 'vitest';
-import { page } from 'vitest/browser';
+import { Locator, page, userEvent } from 'vitest/browser';
 import { CreateTag } from '../../../generated/api/classification/createTag';
 import {
   Classification,
@@ -190,4 +190,20 @@ export const serveClassificationPage = (
   );
 
   return { server, tagLists, patches, creates, exports };
+};
+
+/**
+ * Replaces the block editor's text. Clears it through the editor's own
+ * select-all first: `fill` sets the DOM selection, which ProseMirror can read
+ * a beat late, and the text is then appended to what was there.
+ */
+export const replaceEditorText = async (editor: Locator, text: string) => {
+  await userEvent.click(editor);
+  await userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}{Backspace}');
+
+  await expect.poll(() => editor.element().textContent).toBe('');
+
+  await userEvent.fill(editor, text);
+
+  await expect.poll(() => editor.element().textContent).toBe(text);
 };

@@ -24,7 +24,13 @@ import { ADMIN, DATA_CONSUMER, DATA_STEWARD } from '../fixtures/personas';
 import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
 import { suiteTimeout } from '../timeouts';
-import { classificationOf, openTagPage, serveTagPage, tagOf } from './tagPage';
+import {
+  classificationOf,
+  openTagPage,
+  replaceEditorText,
+  serveTagPage,
+  tagOf,
+} from './tagPage';
 
 const CLASSIFICATION = classificationOf('PwTags', 1, {
   mutuallyExclusive: true,
@@ -166,7 +172,7 @@ describe('Tag page', suiteTimeout(150_000), () => {
     // Filling before the editor loads the current text appends to it.
     await expect.element(editor).toHaveTextContent(TAG.description);
 
-    await userEvent.fill(editor, text);
+    await replaceEditorText(editor, text);
     await userEvent.click(dialog.getByTestId('save'));
 
     await expect.element(dialog).not.toBeInTheDocument();
