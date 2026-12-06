@@ -10,7 +10,7 @@
     {
       "name": "OntologyReviewerPolicy-ViewRule",
       "description": "Allow reviewers to view ontologies, their content and their releases.",
-      "resources": ["ontology", "ontologyConcept", "ontologyProperty", "ontologyAxiom", "ontologyChangeSet", "ontologyRelease"],
+      "resources": ["ontology", "ontologyConcept", "ontologyProperty", "ontologyAxiom", "ontologyShape", "ontologyChangeSet", "ontologyRelease"],
       "operations": ["ViewAll"],
       "effect": "allow"
     }

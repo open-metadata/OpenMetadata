@@ -49,9 +49,32 @@ export interface AssetBinding {
     assetType: AssetType;
     columns:   ColumnBinding[];
     /**
+     * Time the table's latest stored profile was taken. Filled only on pages of the graph page
+     * endpoint. Present only for a table the caller may view the data profile of that has a
+     * stored profile.
+     */
+    profiledAt?: number;
+    role?:       Role;
+    /**
+     * Row count of the table's latest stored profile, always measured on the whole table.
+     * Filled only on pages of the graph page endpoint, never on this response from the
+     * concept's bindings endpoint. Present only for a table the caller may view the data
+     * profile of, whose latest profile records a row count.
+     */
+    rowCount?:  number;
+    rowFilter?: RowFilter;
+    /**
+     * True when that profile's column metrics were computed on a sample, as the profile itself
+     * records through its profileSample and profileSampleType. Nothing else is read, so a
+     * profile computed on a partition or a custom query reports false. Filled only on pages of
+     * the graph page endpoint. Present exactly when profiledAt is.
+     */
+    sampled?: boolean;
+    /**
      * Service type of the asset, for asset types that record one.
      */
     serviceType?: string;
+    subjectKey?:  Array<string[]>;
 }
 
 /**
@@ -59,6 +82,9 @@ export interface AssetBinding {
  * EntityReference is used for capturing relationships from one entity to another. For
  * example, a table has an attribute called database of type EntityReference that captures
  * the relationship of a table `belongs to a` database.
+ *
+ * The join's target table. Absent when the column has no join, or when the table is deleted
+ * or hidden from the reader.
  *
  * Concept represented by the cluster.
  *
@@ -128,8 +154,17 @@ export enum AssetType {
 export interface ColumnBinding {
     column?:    Column;
     columnPath: string[];
-    property?:  EntityReference;
-    propertyId: string;
+    /**
+     * The join as stored, so a client can send the binding back unchanged.
+     */
+    join?: ColumnJoin;
+    /**
+     * The join's target table. Absent when the column has no join, or when the table is deleted
+     * or hidden from the reader.
+     */
+    joinTarget?: EntityReference;
+    property?:   EntityReference;
+    propertyId:  string;
     /**
      * Unresolved when the exact column is missing or the property is unavailable or no longer
      * applicable. No rename inference is performed.
@@ -239,12 +274,88 @@ export enum DataType {
 }
 
 /**
+ * The join as stored, so a client can send the binding back unchanged.
+ *
+ * How a column bound to an OBJECT property reaches the table that holds the related
+ * records. A key of several columns takes one pair per column.
+ */
+export interface ColumnJoin {
+    on:     JoinColumnPair[];
+    status: JoinStatus;
+    /**
+     * The table that holds the related records. It sits in the same database as the bound table.
+     */
+    targetAssetId: string;
+}
+
+/**
+ * One equality of a join. `child` is a column of the bound table and `parent` is a column
+ * of the target table.
+ */
+export interface JoinColumnPair {
+    child:  string[];
+    parent: string[];
+}
+
+/**
+ * Whether a person has confirmed a join. An `inferred` join is a proposal, for example one
+ * read from a declared foreign key.
+ */
+export enum JoinStatus {
+    Confirmed = "confirmed",
+    Inferred = "inferred",
+}
+
+/**
  * Unresolved when the exact column is missing or the property is unavailable or no longer
  * applicable. No rename inference is performed.
  */
 export enum State {
     Resolved = "resolved",
     Unresolved = "unresolved",
+}
+
+/**
+ * How a bound table takes part in the records of its class. An `identity` table defines the
+ * records, and a class has at most one. A `contributing` table adds columns or relations to
+ * records the identity table defines. A binding without a role is unassigned.
+ */
+export enum Role {
+    Contributing = "contributing",
+    Identity = "identity",
+}
+
+/**
+ * One comparison on one column of the bound table that says which rows belong to the class.
+ * A write that sets or changes it parses each value as the data type of the column and
+ * refuses a value that does not parse. The value is stored as written.
+ */
+export interface RowFilter {
+    column:   string[];
+    operator: RowFilterOperator;
+    /**
+     * The value the column is compared with. A string of at most 1024 characters, a number or a
+     * boolean for the comparison operators, an array of 1 to 100 of those for `in`, and absent
+     * for `isNull` and `isNotNull`.
+     */
+    value?: any;
+}
+
+/**
+ * The closed set of row filter comparisons. `equals`, `notEquals`, `lessThan`,
+ * `lessThanOrEquals`, `greaterThan` and `greaterThanOrEquals` compare the column with one
+ * value. `in` matches any of a list of values. `isNull` and `isNotNull` take no value.
+ */
+export enum RowFilterOperator {
+    Equals = "equals",
+    GreaterThan = "greaterThan",
+    GreaterThanOrEquals = "greaterThanOrEquals",
+    In = "in",
+    IsNotNull = "isNotNull",
+    IsNull = "isNull",
+    LessThan = "lessThan",
+    LessThanOrEquals = "lessThanOrEquals",
+    NotEquals = "notEquals",
 }
 
 /**
@@ -268,6 +379,11 @@ export interface NativeOntologyAssetCluster {
      * Concept represented by the cluster.
      */
     concept: EntityReference;
+    /**
+     * How many records the concept has, from the stored profiles of its identity table. Absent
+     * when the concept binds no table.
+     */
+    records?: NativeOntologyCount;
 }
 
 export interface Asset {
@@ -277,9 +393,78 @@ export interface Asset {
      */
     columnCount: number;
     /**
+     * Time the asset's latest stored profile was taken. Present only for a table the caller may
+     * view the data profile of that has a stored profile.
+     */
+    profiledAt?: number;
+    /**
+     * Row count of the asset's latest stored profile, always measured on the whole table.
+     * Present only for a table the caller may view the data profile of, whose latest profile
+     * records a row count.
+     */
+    rowCount?: number;
+    /**
+     * True when that profile's column metrics were computed on a sample, as the profile itself
+     * records through its profileSample and profileSampleType. Nothing else is read, so a
+     * profile computed on a partition or a custom query reports false. Present exactly when
+     * profiledAt is.
+     */
+    sampled?: boolean;
+    /**
      * Service type of the asset, for asset types that record one.
      */
     serviceType?: string;
+}
+
+/**
+ * How many records the concept has, from the stored profiles of its identity table. Absent
+ * when the concept binds no table.
+ *
+ * A count that the stored profiles of a table give exactly, or the reason they do not. A
+ * count is exact or it is absent: a profile's row count is never used, because the profiler
+ * may take it from the engine's catalog, which can be an estimate.
+ *
+ * How many links the relation has from the records of the first concept, from the stored
+ * profiles of its identity table. Absent when the page does not hold the first concept.
+ */
+export interface NativeOntologyCount {
+    /**
+     * Time of the profile run whose metrics gave the count. Present exactly when state is exact.
+     */
+    profiledAt?: number;
+    /**
+     * exact: the stored profiles give the number. noIdentityTable: the class binds tables and
+     * none is its identity table. identityTableHidden: the class has an identity table that the
+     * caller may not view, or that is deleted. noProfile: the caller may not view the data
+     * profile of the table, or the table has no stored profile. joinNotConfirmed: the relation
+     * has a join onto the identity table of the related class and it is not confirmed. noJoin:
+     * the relation has no join onto it. notDerivable: the stored profiles cannot give the exact
+     * number, and a query over the table could.
+     */
+    state: RecordsState;
+    /**
+     * The count. Present exactly when state is exact.
+     */
+    value?: number;
+}
+
+/**
+ * exact: the stored profiles give the number. noIdentityTable: the class binds tables and
+ * none is its identity table. identityTableHidden: the class has an identity table that the
+ * caller may not view, or that is deleted. noProfile: the caller may not view the data
+ * profile of the table, or the table has no stored profile. joinNotConfirmed: the relation
+ * has a join onto the identity table of the related class and it is not confirmed. noJoin:
+ * the relation has no join onto it. notDerivable: the stored profiles cannot give the exact
+ * number, and a query over the table could.
+ */
+export enum RecordsState {
+    Exact = "exact",
+    IdentityTableHidden = "identityTableHidden",
+    JoinNotConfirmed = "joinNotConfirmed",
+    NoIdentityTable = "noIdentityTable",
+    NoJoin = "noJoin",
+    NoProfile = "noProfile",
+    NotDerivable = "notDerivable",
 }
 
 export interface LoadedPrefix {
@@ -311,6 +496,11 @@ export interface ConceptEdge {
      * ontology declares none the caller may view.
      */
     label: string;
+    /**
+     * How many links the relation has from the records of the first concept, from the stored
+     * profiles of its identity table. Absent when the page does not hold the first concept.
+     */
+    links?: NativeOntologyCount;
     /**
      * The declared property, when this ontology declares one for the IRI and the caller may
      * view it.

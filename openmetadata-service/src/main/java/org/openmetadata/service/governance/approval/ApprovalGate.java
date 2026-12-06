@@ -96,6 +96,7 @@ public final class ApprovalGate {
           Entity.ONTOLOGY_CONCEPT,
           Entity.ONTOLOGY_PROPERTY,
           Entity.ONTOLOGY_AXIOM,
+          Entity.ONTOLOGY_SHAPE,
           Entity.ONTOLOGY_RELEASE);
 
   private ApprovalGate() {}

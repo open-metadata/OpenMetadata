@@ -80,6 +80,10 @@ public final class NativeOntologyDataGraphPager {
           .withLoaded(scope.loaded())
           .withContextFull(scope.loaded().size() >= MAX_CONCEPTS)
           .withTopology(topology(scope, concepts, cursor));
+      graph.addCounts(
+          scope.access(),
+          response.getClusters() == null ? List.of() : response.getClusters(),
+          response.getTopology().getEdges());
       requireRevisions(scope.loaded());
       return response;
     }
@@ -114,6 +118,7 @@ public final class NativeOntologyDataGraphPager {
     final var revisions =
         store.revisions(ranked.stream().map(ConceptAssetCount::conceptId).toList());
     final var clusters = unloaded(graph.clusters(scope.access(), ranked, 4), scope.loaded());
+    graph.addProfileFacts(scope.access(), clusters);
     final var added = load(clusters, revisions, scope.loaded());
     response
         .withClusters(clusters.stream().map(Cluster::response).toList())
@@ -166,6 +171,7 @@ public final class NativeOntologyDataGraphPager {
     if (!Objects.equals(page.getRevision(), prefix.getBindingRevision())) {
       throw changedBindings();
     }
+    graph.addProfileFacts(scope.access(), page);
     prefix.withThroughAssetId(
         through(
             prefix.getThroughAssetId(),
