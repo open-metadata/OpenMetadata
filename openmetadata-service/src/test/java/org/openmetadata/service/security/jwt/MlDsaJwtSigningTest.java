@@ -27,6 +27,7 @@ import com.auth0.jwt.interfaces.Claim;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.lang.reflect.Constructor;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
@@ -35,6 +36,7 @@ import java.security.PublicKey;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -242,9 +244,15 @@ class MlDsaJwtSigningTest {
                 .verify(token));
 
     String[] parts = token.split("\\.");
-    String tampered = parts[0] + "." + parts[1] + "A." + parts[2];
+    String forgedPayload =
+        Base64.getUrlEncoder()
+            .withoutPadding()
+            .encodeToString(
+                "{\"iss\":\"open-metadata.org\",\"sub\":\"mallory\"}"
+                    .getBytes(StandardCharsets.UTF_8));
+    String tampered = parts[0] + "." + forgedPayload + "." + parts[2];
     assertThrows(
-        Exception.class,
+        SignatureVerificationException.class,
         () ->
             JWT.require(MlDsaJwtAlgorithm.forVerification(Variant.ML_DSA_65, pairA.getPublic()))
                 .build()

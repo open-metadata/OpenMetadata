@@ -14,6 +14,8 @@
 package org.openmetadata.service.security.jwt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -23,6 +25,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -123,7 +126,8 @@ class PersonalAccessTokenRegeneratorTest {
     verify(tokenRepository)
         .replacePersonalAccessToken(eq("alice"), eq(patId.toString()), captor.capture());
     PersonalAccessToken replaced = captor.getValue();
-    assertEquals(patId, replaced.getToken());
+    assertNotNull(replaced.getToken());
+    assertNotEquals(patId, replaced.getToken());
     assertEquals("ci-token", replaced.getTokenName());
     assertEquals(futureExpiryMs, replaced.getExpiryDate());
 
@@ -187,6 +191,38 @@ class PersonalAccessTokenRegeneratorTest {
 
     List<TokenResult> rollbackResults = regenerator.regenerateAll(Scope.STALE);
     assertEquals(Outcome.REGENERATED, rollbackResults.getFirst().outcome());
+
+    ArgumentCaptor<PersonalAccessToken> allCaptor =
+        ArgumentCaptor.forClass(PersonalAccessToken.class);
+    verify(tokenRepository, times(2))
+        .replacePersonalAccessToken(eq("alice"), eq(patId.toString()), allCaptor.capture());
+    PersonalAccessToken rolledBack = allCaptor.getAllValues().get(1);
+    assertNotEquals(patId, rolledBack.getToken());
+    DecodedJWT rolledBackJwt = JWT.decode(rolledBack.getJwtToken());
+    assertEquals("RS256", rolledBackJwt.getAlgorithm());
+    assertEquals("rsa-3072", rolledBackJwt.getKeyId());
+    assertTrue(regenerator.isCurrent(rolledBack.getJwtToken()));
+  }
+
+  @Test
+  void skipsPatExpiringWithinCurrentSecondAndAvoidsRotatingReplacementRowTwice() throws Exception {
+    configure(mlDsaPair, "mldsa-key");
+    User alice = user("alice", "alice@example.com", false);
+    long subSecondExpiryMs = NOW.toEpochMilli() + 500;
+    PersonalAccessToken almostExpired =
+        pat(UUID.randomUUID(), "expiring-now", alice.getId(), "old", subSecondExpiryMs);
+    when(tokenRepository.findPageByType(
+            eq(TokenType.PERSONAL_ACCESS_TOKEN.value()), eq(""), anyInt()))
+        .thenReturn(List.of(almostExpired));
+    when(userRepository.get(any(), eq(alice.getId()), any(), eq(Include.NON_DELETED), anyBoolean()))
+        .thenReturn(alice);
+
+    List<TokenResult> results = regenerator.regenerateAll(Scope.ALL);
+
+    assertEquals(1, results.size());
+    assertEquals(Outcome.SKIPPED, results.getFirst().outcome());
+    assertEquals(PersonalAccessTokenRegenerator.TOKEN_EXPIRED, results.getFirst().detail());
+    verify(tokenRepository, never()).replacePersonalAccessToken(any(), any(), any());
   }
 
   @Test

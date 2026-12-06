@@ -95,8 +95,10 @@ The command:
    log as an update by `admin`. A bot whose token was revoked is skipped and keeps no token, so an
    administrator's revoke survives the rotation.
 3. When `--include-user-tokens` is passed, also re-signs every active (non-expired) user Personal
-   Access Token in `user_tokens` under the new key, preserving each token's id, name, and original
-   expiry timestamp. Expired tokens and tokens belonging to deleted users are skipped.
+   Access Token in `user_tokens` under the new key, preserving each token's name, owner, and
+   original expiry timestamp while rotating its internal row UUID so running servers invalidate
+   replaced PATs within `maxStaleness`. Expired tokens and tokens belonging to deleted users are
+   skipped.
 4. Redeploys every ingestion pipeline with `deployed == true`, with the new ingestion-bot token.
    This runs on every run, so a re-run repairs a redeploy that failed before. When
    `pipelineServiceClientConfiguration.enabled` is `false`, it skips this step and says so.

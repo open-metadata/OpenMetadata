@@ -23,9 +23,11 @@ import com.auth0.jwt.interfaces.DecodedJWT;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.TokenInterface;
@@ -43,8 +45,10 @@ import org.openmetadata.service.security.jwt.BotTokenRegenerator.Scope;
 
 /**
  * Re-signs stored user Personal Access Tokens under the configured signing key while preserving
- * each token's id, name, and original expiry timestamp. Already-expired tokens are never
- * resurrected, and results never expose token values or exception messages.
+ * each token's name, user, and original expiry timestamp. Each replacement receives a fresh row
+ * UUID so {@code CredentialVerifier}'s key-id fingerprint detects the rotation within {@code
+ * maxStaleness}. Already-expired tokens are never resurrected, and results never expose token
+ * values or exception messages.
  */
 @Slf4j
 public class PersonalAccessTokenRegenerator {
@@ -88,14 +92,16 @@ public class PersonalAccessTokenRegenerator {
   public List<TokenResult> regenerateAll(Scope scope) {
     Objects.requireNonNull(scope, "scope");
     List<TokenResult> results = new ArrayList<>();
+    Set<UUID> newlyIssuedTokenIds = new HashSet<>();
     String afterToken = "";
     List<TokenInterface> page =
         tokenRepository.findPageByType(
             TokenType.PERSONAL_ACCESS_TOKEN.value(), afterToken, PAGE_SIZE);
     while (!page.isEmpty()) {
       for (TokenInterface entry : page) {
-        if (entry instanceof PersonalAccessToken pat) {
-          results.add(regenerateOne(pat, scope));
+        if (entry instanceof PersonalAccessToken pat
+            && !newlyIssuedTokenIds.remove(pat.getToken())) {
+          results.add(regenerateOne(pat, scope, newlyIssuedTokenIds));
         }
       }
       afterToken = page.getLast().getToken().toString();
@@ -108,12 +114,13 @@ public class PersonalAccessTokenRegenerator {
     return List.copyOf(results);
   }
 
-  private TokenResult regenerateOne(PersonalAccessToken pat, Scope scope) {
+  private TokenResult regenerateOne(
+      PersonalAccessToken pat, Scope scope, Set<UUID> newlyIssuedTokenIds) {
     TokenResult result;
     String tokenLabel =
         pat.getTokenName() != null ? pat.getTokenName() : String.valueOf(pat.getToken());
     try {
-      result = regenerateToken(pat, tokenLabel, scope);
+      result = regenerateToken(pat, tokenLabel, scope, newlyIssuedTokenIds);
     } catch (RuntimeException e) {
       LOG.error("Failed to regenerate personal access token {}", pat.getToken(), e);
       result =
@@ -126,7 +133,8 @@ public class PersonalAccessTokenRegenerator {
     return result;
   }
 
-  private TokenResult regenerateToken(PersonalAccessToken pat, String tokenLabel, Scope scope) {
+  private TokenResult regenerateToken(
+      PersonalAccessToken pat, String tokenLabel, Scope scope, Set<UUID> newlyIssuedTokenIds) {
     Optional<User> user = findActiveUser(pat.getUserId());
     TokenResult result;
     if (user.isEmpty()) {
@@ -142,7 +150,7 @@ public class PersonalAccessTokenRegenerator {
           new TokenResult(
               user.get().getName(), tokenLabel, Outcome.ALREADY_CURRENT, "Token already current");
     } else {
-      result = replaceToken(user.get(), pat, tokenLabel);
+      result = replaceToken(user.get(), pat, tokenLabel, newlyIssuedTokenIds);
     }
     return result;
   }
@@ -170,10 +178,13 @@ public class PersonalAccessTokenRegenerator {
 
   private boolean isExpired(PersonalAccessToken pat) {
     Long expiryDate = pat.getExpiryDate();
-    return expiryDate != null && expiryDate > 0 && expiryDate <= clock.millis();
+    return expiryDate != null
+        && expiryDate > 0
+        && Math.floorDiv(expiryDate, 1000L) <= clock.instant().getEpochSecond();
   }
 
-  private TokenResult replaceToken(User user, PersonalAccessToken pat, String tokenLabel) {
+  private TokenResult replaceToken(
+      User user, PersonalAccessToken pat, String tokenLabel, Set<UUID> newlyIssuedTokenIds) {
     Long expiryDate = pat.getExpiryDate();
     Date expires = expiryDate != null && expiryDate > 0 ? new Date(expiryDate) : null;
     JWTAuthMechanism authMechanism =
@@ -194,6 +205,9 @@ public class PersonalAccessTokenRegenerator {
       boolean replaced =
           tokenRepository.replacePersonalAccessToken(
               user.getName(), pat.getToken().toString(), updated);
+      if (replaced) {
+        newlyIssuedTokenIds.add(updated.getToken());
+      }
       result =
           replaced
               ? new TokenResult(
@@ -205,7 +219,7 @@ public class PersonalAccessTokenRegenerator {
 
   private static PersonalAccessToken copyWithJwt(PersonalAccessToken source, String jwtToken) {
     PersonalAccessToken updated = new PersonalAccessToken();
-    updated.setToken(source.getToken());
+    updated.setToken(UUID.randomUUID());
     updated.setTokenName(source.getTokenName());
     updated.setUserId(source.getUserId());
     updated.setTokenType(TokenType.PERSONAL_ACCESS_TOKEN);

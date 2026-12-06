@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-05 (initial)
 - **Deciders:** Sriharsha Chintalapani
-- **Guard:** `MlDsaJwtSigningTest`, `PersonalAccessTokenRegeneratorTest`, `SystemRepositorySigningKeyStatusTest`, `OpenMetadataOperationsJwksTest`, `BotTokenRegeneratorTest`, `OAuthHttpStatelessServerTransportProviderTest`
+- **Guard:** `MlDsaJwtSigningTest`, `PersonalAccessTokenRegeneratorTest`, `SystemRepositorySigningKeyStatusTest`, `OpenMetadataOperationsJwksTest`, `BotTokenRegeneratorTest`, `OAuthHttpStatelessServerTransportProviderTest`, `OpsRegenerateBotTokensIT`
 - **Related:** ADR:2026-11-12-openmetadata-signs-its-own-tokens-with-rs256, ADR:2026-11-06-rotating-the-jwt-signing-key-is-a-hard-cut, ADR:2026-11-19-the-shipped-default-fernet-key-is-reported-not-refused, docs/jwt-signing-key-rotation.md
 
 ## Context
@@ -42,8 +42,9 @@ shorter than 3072 bits.
   startup warning and report an informational pass on `/api/v1/system/status`.
 - `openmetadata-ops.sh regenerate-bot-tokens` adds `--include-user-tokens` (default `false`) to
   re-sign all active, unexpired user Personal Access Tokens in `user_tokens` under the configured
-  signing key, preserving each token's id, name, and original expiry while skipping expired tokens
-  and honoring `--skip-current`.
+  signing key, preserving each token's name, owner, and original expiry while rotating its internal
+  row UUID so `CredentialVerifier`'s key-id fingerprint detects the rotation within `maxStaleness`,
+  skipping expired tokens and honoring `--skip-current`.
 
 ## Consequences
 
