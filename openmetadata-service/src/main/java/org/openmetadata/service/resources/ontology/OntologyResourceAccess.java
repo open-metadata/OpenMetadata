@@ -5,6 +5,7 @@ import jakarta.json.JsonValue;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -20,10 +21,13 @@ import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.OntologyReleaseMember;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.OntologyEntityRepository;
+import org.openmetadata.service.ontology.OntologyReleaseReader;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -204,6 +208,47 @@ final class OntologyResourceAccess {
         .forEach(
             (type, batch) ->
                 requireView(authorizer, context, batch, Entity.getEntityRepository(type)));
+  }
+
+  /** The release members whose definitions the caller may view, as a by-id read would decide. */
+  static List<OntologyReleaseMember> retainViewable(
+      final Authorizer authorizer,
+      final SecurityContext context,
+      final List<OntologyReleaseMember> members) {
+    final Set<UUID> viewable = new HashSet<>();
+    members.stream()
+        .collect(
+            Collectors.groupingBy(
+                member -> OntologyReleaseReader.definition(member).getEntityReference().getType()))
+        .forEach(
+            (type, batch) ->
+                viewable.addAll(
+                    viewableIds(authorizer, context, batch, Entity.getEntityRepository(type))));
+    return members.stream().filter(member -> viewable.contains(member.getMemberId())).toList();
+  }
+
+  private static <T extends EntityInterface<?>> Set<UUID> viewableIds(
+      final Authorizer authorizer,
+      final SecurityContext context,
+      final List<OntologyReleaseMember> members,
+      final EntityRepository<T> repository) {
+    final List<T> rows =
+        members.stream()
+            .map(
+                member ->
+                    repository.getEntityClass().cast(OntologyReleaseReader.definition(member)))
+            .toList();
+    repository.setFieldsInBulk(ResourceContext.authorizationFields(repository), rows);
+    return new ViewPermissionFilter(authorizer)
+            .retainPermitted(
+                context,
+                repository.getEntityType(),
+                repository,
+                rows,
+                List.of(MetadataOperation.VIEW_ALL))
+            .stream()
+            .map(EntityInterface::getId)
+            .collect(Collectors.toSet());
   }
 
   private static <T extends EntityInterface<?>> void requireView(

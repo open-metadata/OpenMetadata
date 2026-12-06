@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.openmetadata.schema.EntityInterface;
@@ -51,6 +52,7 @@ import org.openmetadata.service.util.RestUtil;
 
 @Repository
 public final class OntologyReleaseRepository extends OntologyEntityRepository<OntologyRelease> {
+  private static final int MEMBER_SCAN_BATCH = 1000;
   private static final String USER_APPROVAL_TASK = "userApprovalTask";
   private static final String REVIEW_TASK_FIELDS = "assignees,reviewers,createdBy";
 
@@ -196,19 +198,40 @@ public final class OntologyReleaseRepository extends OntologyEntityRepository<On
     return member;
   }
 
-  public ResultList<OntologyReleaseMember> listMembers(
-      final UUID releaseId, final MemberKind kind, final int limit, final String after) {
+  /**
+   * One page of the members the caller may view, and how many there are. The scan reads the kind
+   * in key order and keeps only viewable members, so neither the page, its cursor nor the total
+   * depends on a member the caller may not view.
+   */
+  public ResultList<OntologyReleaseMember> listViewableMembers(
+      final UUID releaseId,
+      final MemberKind kind,
+      final int limit,
+      final String after,
+      final UnaryOperator<List<OntologyReleaseMember>> viewable) {
     final String cursor =
         after == null ? "" : UUID.fromString(RestUtil.decodeCursor(after)).toString();
-    final List<OntologyReleaseMember> members =
-        daoCollection.ontologyReleaseDAO().listMembers(releaseId, kind.value(), cursor, limit + 1);
-    final List<OntologyReleaseMember> page =
-        List.copyOf(members.subList(0, Math.min(limit, members.size())));
+    final List<OntologyReleaseMember> page = new ArrayList<>();
+    int total = 0;
+    String scanned = "";
+    List<OntologyReleaseMember> batch;
+    do {
+      batch =
+          daoCollection
+              .ontologyReleaseDAO()
+              .listMembers(releaseId, kind.value(), scanned, MEMBER_SCAN_BATCH);
+      for (final OntologyReleaseMember member : viewable.apply(batch)) {
+        total++;
+        if (page.size() <= limit && member.getMemberId().toString().compareTo(cursor) > 0) {
+          page.add(member);
+        }
+      }
+      scanned = batch.isEmpty() ? scanned : batch.getLast().getMemberId().toString();
+    } while (batch.size() == MEMBER_SCAN_BATCH);
+    final List<OntologyReleaseMember> shown =
+        List.copyOf(page.subList(0, Math.min(limit, page.size())));
     return new ResultList<>(
-        page,
-        null,
-        members.size() > limit ? page.getLast().getMemberId().toString() : null,
-        daoCollection.ontologyReleaseDAO().countMembers(releaseId, kind.value()));
+        shown, null, page.size() > limit ? shown.getLast().getMemberId().toString() : null, total);
   }
 
   @Override
