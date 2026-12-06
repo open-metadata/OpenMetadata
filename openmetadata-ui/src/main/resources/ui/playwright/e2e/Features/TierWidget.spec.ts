@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
 import { createNewPage, redirectToHomePage } from '../../utils/common';
@@ -35,7 +36,7 @@ test.describe('TierWidget stale state regression', () => {
     await afterAction();
   });
 
-  test('TierWidget stale-state regression', async ({ page }) => {
+  test('TierWidget stale-state regression', migratedTo.browser('src/test/browser/tags/TierWidget.browser.test.tsx'), async ({ page }) => {
     await redirectToHomePage(page);
     await table.visitEntityPage(page);
 
