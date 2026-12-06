@@ -16,25 +16,19 @@ import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
 import classNames from 'classnames';
 import { isEmpty, noop } from 'lodash';
-import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { PageType } from '../../../generated/system/ui/page';
 import { useCustomPages } from '../../../hooks/useCustomPages';
-import type { FeedCounts } from '../../../interface/feed.interface';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import {
   checkIfExpandViewSupported,
   getDetailsTabWithNewLabel,
   getRenderedActiveTab,
   getTabLabelMapFromTabs,
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import { getReviewTab } from '../../../utils/GlossaryUtils';
 import { getGlossaryTermDetailsPath } from '../../../utils/RouterUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
@@ -86,40 +80,15 @@ const GlossaryDetails = ({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { activeGlossary: glossary } = useGlossaryStore();
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
+  const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
+    EntityType.GLOSSARY,
+    glossary.fullyQualifiedName
   );
   const { onAddGlossaryTerm } = useGlossaryStore();
 
   // Since we are rendering this component for all customized tabs we need tab ID to get layout form store
   const { tab: activeTab } = useRequiredParams<{ tab: EntityTabs }>();
   const { customizedPage, isLoading } = useCustomPages(PageType.Glossary);
-
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () => {
-    getFeedCounts(
-      EntityType.GLOSSARY,
-      glossary.fullyQualifiedName ?? '',
-      handleFeedCount
-    );
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    const fqn = glossary.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityTaskCountsInto(fqn, setFeedCount);
-    }
-  }, [glossary.fullyQualifiedName]);
-
-  const fetchActivityCount = useCallback(() => {
-    const fqn = glossary.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityActivityCountInto(EntityType.GLOSSARY, fqn, setFeedCount);
-    }
-  }, [glossary.fullyQualifiedName]);
 
   const handleTabChange = (activeKey: string) => {
     if (activeKey !== activeTab) {
@@ -152,7 +121,7 @@ const GlossaryDetails = ({
               entityFqn: glossary.fullyQualifiedName ?? '',
               name: tabLabelMap[EntityTabs.REVIEW],
               openTaskCount: feedCount.openTaskCount,
-              onTasksChange: fetchTaskCounts,
+              onTasksChange: getEntityFeedCount,
             }),
             {
               label: (
@@ -215,14 +184,10 @@ const GlossaryDetails = ({
     // Activity and task reads resolve separately, and the tab body consumes
     // the complete count object as well as the total shown in its label.
     feedCount,
-    fetchTaskCounts,
+    getEntityFeedCount,
     activeTab,
     isVersionView,
   ]);
-
-  useEffect(() => {
-    Promise.all([fetchTaskCounts(), fetchActivityCount()]);
-  }, [glossary.fullyQualifiedName]);
 
   const isExpandViewSupported = useMemo(
     () => checkIfExpandViewSupported(tabs[0], activeTab, PageType.Glossary),
