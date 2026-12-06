@@ -87,6 +87,10 @@ test.describe('FeedEditor duplicate-id fix (live browser)', () => {
       // the exact gesture the duplicate id broke on the second editor. The
       // fix scopes the toggle/panel queries to the instance root so the
       // close click lands on this editor's own toggle.
+      await page
+        .getByTestId('edit-message-editor')
+        .getByTestId('formatting-toggle')
+        .click();
       const toggle = editor.locator('.textarea-emoji-control.ql-list');
       await toggle.click();
       await expect(page.locator('#textarea-emoji')).toBeVisible({
