@@ -169,7 +169,7 @@ export interface ColumnBinding {
      * Unresolved when the exact column is missing or the property is unavailable or no longer
      * applicable. No rename inference is performed.
      */
-    state: ColumnState;
+    state: State;
 }
 
 export interface Column {
@@ -310,7 +310,7 @@ export enum JoinStatus {
  * Unresolved when the exact column is missing or the property is unavailable or no longer
  * applicable. No rename inference is performed.
  */
-export enum ColumnState {
+export enum State {
     Resolved = "resolved",
     Unresolved = "unresolved",
 }

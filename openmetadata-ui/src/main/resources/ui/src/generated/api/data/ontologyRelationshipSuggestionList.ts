@@ -1127,7 +1127,7 @@ export interface OntologyProperty {
      * OWL key, or uniqueness in source data.
      */
     isIdentifier?: boolean;
-    kind:          PropertyKind;
+    kind:          Kind;
     name:          string;
     /**
      * Owning ontology entity. Glossaries do not own ontology definitions.
@@ -1173,7 +1173,7 @@ export enum Characteristic {
     Transitive = "TRANSITIVE",
 }
 
-export enum PropertyKind {
+export enum Kind {
     Annotation = "ANNOTATION",
     Data = "DATA",
     Object = "OBJECT",
