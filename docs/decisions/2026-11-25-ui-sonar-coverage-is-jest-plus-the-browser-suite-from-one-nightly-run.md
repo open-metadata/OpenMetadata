@@ -1,6 +1,6 @@
 # UI Sonar coverage is Jest plus the browser suite from one nightly run
 
-- **Status:** Proposed
+- **Status:** Superseded by ADR:2026-12-03-ui-quality-runs-in-eslint-not-sonarcloud
 - **Revisions:** v1 2026-11-25 (initial)
 - **Deciders:** Chirag Madlani
 - **Guard:** `ui-sonarcloud-nightly.yml` (both lcov reports are written, and the scan is skipped

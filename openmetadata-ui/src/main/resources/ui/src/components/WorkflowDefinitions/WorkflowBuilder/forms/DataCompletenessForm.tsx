@@ -65,7 +65,7 @@ const convertScoringLevelsToQualityBands = (
     name: level.levelName,
     minimumScore:
       typeof level.threshold === 'string'
-        ? parseFloat(level.threshold) || 0
+        ? Number.parseFloat(level.threshold) || 0
         : level.threshold,
   }));
 };
@@ -300,7 +300,7 @@ export const DataCompletenessForm: React.FC<DataCompletenessFormProps> = ({
                       handleScoringLevelChange(
                         index,
                         'threshold',
-                        value === '' ? '' : parseInt(value) || 0
+                        value === '' ? '' : Number.parseInt(value) || 0
                       );
                     }}
                   />

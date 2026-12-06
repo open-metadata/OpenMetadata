@@ -22,7 +22,7 @@ type ConditionRewrite = (
   condition: JsonLogic
 ) => JsonLogic | undefined;
 
-const CONJUNCTIONS = ['and', 'or'];
+const CONJUNCTIONS = new Set(['and', 'or']);
 
 export const isObject = (node: unknown): node is JsonLogic =>
   typeof node === 'object' && node !== null && !Array.isArray(node);
@@ -109,7 +109,7 @@ const mapConjunction = (
 ): JsonLogic | undefined => {
   const [operator = '', args] = singleEntry(node) ?? [];
 
-  return CONJUNCTIONS.includes(operator) && Array.isArray(args)
+  return CONJUNCTIONS.has(operator) && Array.isArray(args)
     ? { [operator]: args.map(visit) }
     : undefined;
 };
@@ -133,7 +133,7 @@ export const toEngineJsonLogic = (node: unknown): unknown => {
 const onlyChildOf = (node: unknown): unknown => {
   const [operator = '', args] = singleEntry(node) ?? [];
   const children =
-    CONJUNCTIONS.includes(operator) && Array.isArray(args) ? args : [];
+    CONJUNCTIONS.has(operator) && Array.isArray(args) ? args : [];
 
   return children.length === 1 ? children[0] : node;
 };

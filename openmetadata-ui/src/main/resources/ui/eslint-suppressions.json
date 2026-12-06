@@ -758,6 +758,46 @@
       "count": 1
     }
   },
+  "src/components/ActivityFeed/ActivityFeedEditor/ActivityFeedEditor.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/ActivityFeed/ActivityFeedEditor/ActivityFeedEditorNew.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/ActivityFeed/ActivityFeedList/ActivityFeedListV1New.component.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/ActivityFeed/ActivityFeedList/TaskListV1.component.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/ActivityFeed/ActivityFeedPanel/FeedPanelBodyV1.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/ActivityFeed/ActivityFeedPanel/FeedPanelBodyV1New.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/ActivityFeed/ActivityThreadPanel/ActivityThreadPanel.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/ActivityFeed/TaskFeedCard/TaskFeedCardFromTask.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
   "src/components/Alerts/AlertDetails/AlertDiagnosticInfo/AlertDiagnosticInfoTab.tsx": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
       "count": 1
@@ -766,6 +806,26 @@
   "src/components/Alerts/ClassicAlertRuleSection.tsx": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
       "count": 2
+    }
+  },
+  "src/components/Alerts/DestinationFormItem/TeamAndUserSelectItem/TeamAndUserSelectItem.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/AppBar/SearchOptions.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/AppBar/Suggestions.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/AppModeSwitcher/AppModeSwitcher.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 3
     }
   },
   "src/components/AuditLog/AuditLogFilters.component.tsx": {
@@ -778,8 +838,48 @@
       "count": 6
     }
   },
+  "src/components/BlockEditor/BlockEditor.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/BlockEditor/Extensions/BlockAndDragDrop/BlockAndDragHandle.ts": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 1
+    }
+  },
   "src/components/BlockEditor/LinkModal/LinkModal.tsx": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
+      "count": 1
+    }
+  },
+  "src/components/ContextCenter/ContextKnowledgePillarCard/ContextKnowledgePillarCard.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/ContextCenter/DashboardFoldersCard/DashboardFoldersCard.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/ContextCenter/DocumentsView/DocumentsView.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/ContextCenter/ExtractedMemoriesCard/ExtractedMemoriesCard.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/ContextCenter/MemoriesView/MemoriesView.component.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 2
+    }
+  },
+  "src/components/DataContract/AddDataContract/AddDataContractQualitySave.test.tsx": {
+    "react/no-unused-prop-types": {
       "count": 1
     }
   },
@@ -788,8 +888,68 @@
       "count": 1
     }
   },
+  "src/components/DataContract/ContractSLACard/ContractSLA.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 3
+    }
+  },
+  "src/components/DataContract/ODCSImportModal/ODCSImportModal.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/DataInsight/DataInsightProgressBar.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/DataInsight/DataInsightProvider/DataInsightProvider.tsx": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 1
+    }
+  },
+  "src/components/DataMarketplace/MarketplaceItemCard/MarketplaceItemCard.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/DataMarketplace/MarketplaceSearchResults/MarketplaceSearchResults.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/DataQuality/AddDataQualityTest/components/TestCaseSchedulerSection.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/DataQuality/AddDataQualityTest/components/transformTestCaseFormData.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/components/DataQuality/IncidentManager/IncidentManagerPageHeader/IncidentManagerPageHeader.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/DataQuality/IncidentManager/IncidentManagerPageHeader/LastRunBannerLayout.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/DataQuality/IncidentManager/RunExecutionError/RunExecutionError.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
   "src/components/DataQuality/IncidentManager/SqlQueryTab/SqlQueryTab.component.tsx": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
+      "count": 1
+    }
+  },
+  "src/components/DataQuality/IncidentManager/TestCaseResultTab/TestCaseConfigurationCard/TestCaseConfigurationCard.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
       "count": 1
     }
   },
@@ -798,9 +958,64 @@
       "count": 1
     }
   },
+  "src/components/DataQuality/TestCases/useTestCaseFilters.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 4
+    }
+  },
+  "src/components/DataQuality/TestCases/useTestCaseList.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 2
+    }
+  },
   "src/components/DataQuality/TestSuite/TestSuiteList/TestSuites.component.tsx": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
       "count": 1
+    }
+  },
+  "src/components/DataQuality/TestSuite/TestSuiteList/TestSuites.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/DataQuality/TestSuite/TestSuiteList/TestSuitesTable.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/Database/ColumnDetailPanel/ColumnDetailPanel.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Database/Profiler/DataQualityTab/DataQualityTab.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/Database/Profiler/TableProfiler/CustomMetricGraphs/CustomMetricGraphs.component.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/components/Database/Profiler/TableProfiler/TableProfilerProvider.tsx": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 1
+    }
+  },
+  "src/components/Database/Profiler/TestSummary/TestSummary.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 3
+    }
+  },
+  "src/components/Database/Profiler/TestSummaryCustomTooltip/TestSummaryCustomTooltip.component.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/components/Database/TableQueries/QueryUsedByOtherTable/QueryUsedByOtherTable.component.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 2
     }
   },
   "src/components/Database/TableQueries/TableQueryRightPanel/TableQueryRightPanel.component.tsx": {
@@ -808,8 +1023,48 @@
       "count": 2
     }
   },
+  "src/components/Domain/AddDomainForm/AddDomainFormExtensionFields.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 3
+    }
+  },
   "src/components/DomainListing/DomainListPage.tsx": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
+      "count": 1
+    }
+  },
+  "src/components/Entity/EntityLineage/AppPipelineModel/AddPipeLineModal.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Entity/EntityLineage/CustomNode.utils.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/Entity/EntityRightPanel/EntityRightPanel.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/Entity/EntityStatusBadge/EntityStatusDecision.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 8
+    }
+  },
+  "src/components/Entity/EntityVersionTimeLine/EntityVersionTimeLine.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Entity/EntityVersionTimeLine/VersionButton.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Explore/AppliedFilterText/AppliedFilterText.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
       "count": 1
     }
   },
@@ -823,8 +1078,76 @@
       "count": 1
     }
   },
+  "src/components/Glossary/GlossaryTerms/tabs/WorkFlowTab/WorkflowHistory.utils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/components/IncidentManager/IncidentManager.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 5
+    }
+  },
+  "src/components/IncidentManager/IncidentManager.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/KnowledgeCenter/KnowledgeCard/KnowledgeCard.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 3
+    }
+  },
+  "src/components/KnowledgeCenter/KnowledgePagesHierarchy/KnowledgePagesHierarchy.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    },
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 4
+    }
+  },
   "src/components/KnowledgeCenter/TitleComponent/TitleComponent.tsx": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
+      "count": 1
+    }
+  },
+  "src/components/Learning/ResourceTypeIcon/ResourceTypeIcon.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Lineage/LineageSkeleton.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Metric/MetricHierarchyCard/MetricHierarchyCard.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/Metric/MetricListHealth/MetricListHealth.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Metric/MetricObservability/MetricHealthPill.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Metric/MetricStatusPill/MetricStatusPill.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Metric/RelatedMetrics/RelatedMetricsForm.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/MlModel/MlModelDetail/SourceList.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
       "count": 1
     }
   },
@@ -838,9 +1161,154 @@
       "count": 1
     }
   },
+  "src/components/Modals/IngestionRunDetailsModal/IngestionRunDetailsModal.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/components/MyData/CustomizableComponents/CustomiseHomeModal/CustomiseHomeModal.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/MyData/LeftSidebar/LeftSidebar.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/MyData/Widgets/Common/TopicWidget/KpiProgressRow.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/MyData/Widgets/Common/TopicWidget/ShareBar.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/MyData/Widgets/Common/TopicWidget/TopicStatChips.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/MyData/Widgets/CuratedAssetsSummaryWidget/CuratedAssetRows.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/MyData/Widgets/CuratedAssetsWidget/SelectAssetTypeField/SelectAssetTypeField.component.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/NavBar/NavBar.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/NotificationBox/NotificationBox.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/OntologyExplorer/OntologyAuthoringInspector.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/OntologyExplorer/OntologyDataGraph.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/OntologyExplorer/OntologyExplorer.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/OntologyExplorer/OntologyInspectorSection.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
   "src/components/Pipeline/PipelineTaskTab/PipelineTaskTab.tsx": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
       "count": 1
+    }
+  },
+  "src/components/SearchSettings/EntitySeachSettings/EntitySearchSettings.tsx": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 1
+    }
+  },
+  "src/components/ServiceAgents/components/AgentCard.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/ServiceAgents/components/AgentGroup.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/Settings/Alerts/AlertsDetails/AlertDetails.component.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/components/Settings/Applications/MarketPlaceAppDetails/AppScreenshots.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Settings/Applications/MarketPlaceAppDetails/MarketPlaceAppDetails.component.tsx": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 2
+    }
+  },
+  "src/components/Settings/Applications/McpApplicationConfiguration/useMcpConfiguration.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/components/Settings/Bot/BotDetails/AuthMechanism.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Settings/CustomProperty/AddCustomProperty/AddCustomProperty.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Settings/CustomProperty/CustomPropertyEditForm/CustomPropertyEditForm.utils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 3
+    }
+  },
+  "src/components/Settings/CustomProperty/CustomPropertyTable.utils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/components/Settings/Email/EmailConfigForm/EmailConfigForm.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Settings/Services/AddIngestion/Steps/ScheduleInterval.tsx": {
+    "unicorn/prefer-number-properties": {
+      "count": 2
+    }
+  },
+  "src/components/Settings/Services/Ingestion/IngestionWorkflowForm/ProfileSampleConfigField.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 7
+    }
+  },
+  "src/components/Settings/Services/Ingestion/MetadataAgentsWidget/MetadataAgentsWidget.tsx": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 2
     }
   },
   "src/components/Settings/Team/TeamDetails/TeamDetailsV1.constants.ts": {
@@ -848,13 +1316,161 @@
       "count": 2
     }
   },
+  "src/components/Settings/Team/TeamDetails/TeamsHeaderSection/TeamsHeadingLabel.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Settings/Team/TeamDetails/TeamsHeaderSection/TeamsInfo.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/Settings/Team/TeamDetails/TeamsHeaderSection/TeamsSubscription.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/SettingsSso/ProviderSelector/ProviderSelector.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/SettingsSso/SSOConfigurationForm/SsoConfigurationFormArrayFieldTemplate.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 2
+    }
+  },
+  "src/components/Tag/TagsContainerV2/TagsContainerV2.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/WorkflowDefinitions/WorkflowBuilder/StraightEdge.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/WorkflowDefinitions/WorkflowBuilder/forms/ConditionBuilder/ConditionBuilder.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 4
+    }
+  },
+  "src/components/WorkflowDefinitions/WorkflowBuilder/forms/SinkTaskForm.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/WorkflowDefinitions/WorkflowBuilder/forms/UserApprovalForm.tsx": {
+    "unicorn/prefer-number-properties": {
+      "count": 2
+    }
+  },
+  "src/components/common/AirflowMessageBanner/AirflowMessageBanner.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
   "src/components/common/CommentComposer/CommentComposer.constants.ts": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
       "count": 1
     }
   },
+  "src/components/common/CustomPropertyTable/CustomPropertiesWidget/CustomPropertiesWidget.utils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 2
+    }
+  },
+  "src/components/common/CustomPropertyTable/CustomPropertiesWidget/CustomPropertyListItem.utils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 2
+    }
+  },
+  "src/components/common/CustomPropertyTable/CustomPropertyCard/CustomPropertyCard.utils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 2
+    }
+  },
+  "src/components/common/CustomPropertyTable/CustomPropertyCard/renderers/EntityReferencePropertyValue.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/components/common/CustomPropertyTable/CustomPropertyCard/renderers/EnumPropertyValue.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/components/common/CustomPropertyTable/CustomPropertyCard/renderers/TimeIntervalPropertyValue.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/common/DisplayName/DisplayName.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/common/DomainSelect/DomainSelectTrigger.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/common/EntityImport/EntityImport.component.tsx": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 1
+    }
+  },
+  "src/components/common/EntityImport/ExpressionCodeCell/ExpressionCodeCell.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/common/EntityPageInfos/ManageButton/ManageButton.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/common/EntitySummaryDetails/EntitySummaryDetails.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    },
+    "react/no-unused-prop-types": {
+      "count": 5
+    }
+  },
+  "src/components/common/Form/JSONSchema/JSONSchemaTemplate/WorkflowArrayFieldTemplate.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 2
+    }
+  },
   "src/components/common/FormCardSection/FormCardSection.tsx": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
+      "count": 1
+    }
+  },
+  "src/components/common/KeyDownStopPropagationWrapper/KeyDownStopPropagationWrapper.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/common/Loader/Loader.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/common/LogViewerModal/LogViewerModal.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/common/NextPrevious/NextPrevious.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/common/QueryCount/QueryCount.component.tsx": {
+    "sonarjs/no-ignored-exceptions": {
       "count": 1
     }
   },
@@ -863,14 +1479,288 @@
       "count": 2
     }
   },
+  "src/components/common/RichTextEditor/RichTextEditor.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 6
+    }
+  },
+  "src/components/common/RolesCard/RolesCard.component.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 3
+    }
+  },
+  "src/components/common/SelectionCardGroup/SelectionCardGroup.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/common/Skeleton/EntityDetailWidgetSkeleton/EntityDetailWidgetSkeleton.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/common/SuccessScreen/SuccessScreen.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
   "src/components/common/Table/TableV2.tsx": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
       "count": 1
     }
   },
+  "src/components/common/TableDataCardV2/TableDataCardV2.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/common/TierTag.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/common/UserSelectableList/UserSelectableList.component.tsx": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 2
+    }
+  },
+  "src/components/common/UserTeamSelectableList/UserTeamSelectableList.component.tsx": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 2
+    },
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    },
+    "unicorn/prefer-number-properties": {
+      "count": 2
+    }
+  },
+  "src/components/common/atoms/domain/ui/domainFieldRenderers.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/context-center/MemoryConflictCompare/MemoryConflictCompare.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 11
+    }
+  },
+  "src/components/discovery/database/ConstraintIcon/ConstraintIcon.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/knowledge-graph/KnowledgeGraph.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/discovery/knowledge-graph/KnowledgeGraphDetails.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/knowledge-graph/KnowledgeGraphOverlays.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    },
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/InboxPage/components/InboxTaskListItem.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/InboxPage/components/InboxTaskListToolbar.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/InboxPage/components/TaskCommentRow.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/access-control/AccessControlAddRoleForm.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/access-control/AccessControlLanding.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/access-control/AccessControlRuleForm.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 3
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/custom-properties/CustomPropertiesAddPage.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 2
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/custom-properties/CustomPropertiesLandingPage.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/governance/GovernanceIntakeFormPage.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/governance/GovernanceLanding.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/notification/NotificationLanding.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/personas/PersonaCustomizeGrid.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/personas/PersonasLanding.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/personas/customize/EntityCustomizeOverlay.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 3
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/personas/customize/LandingPageEditor.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 3
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/personas/customize/SubCategoryGrid.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/platform-settings/LogoPreview.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/platform-settings/PlatformSettingsLanding.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/platform-settings/ProfilerSettings.test.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 3
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/platform-settings/ProfilerSettings.utils.test.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/platform-settings/ThemeSettings.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/platform-settings/search/SearchEntityCards.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/sso/SsoConfigureForm.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/discovery/personal-space/Profile/tabs/sso/SsoProviderGrid.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/governance/glossary/GlossaryReview/ProposalSourceMark.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/governance/glossary/GlossarySettings.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/integration/ConnectionsPage/ConnectionsListView.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/integration/ConnectionsPage/ServiceConnectionCard.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/observability/Alerts/AlertAiDiagnosticTab.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/observability/Alerts/AlertAiFormFields.component.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 575
+    }
+  },
+  "src/components/observability/Alerts/ObservabilityAlertsAiTable.component.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 3
+    }
+  },
   "src/components/observability/IncidentManager/IncidentGroups/IncidentGroups.constants.ts": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
       "count": 4
+    }
+  },
+  "src/components/observability/IncidentManager/IncidentGroups/IncidentGroupsFilters.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/observability/IncidentManager/IncidentGroups/IncidentTrendSparkline.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/observability/TestCaseDetail/RunTestCaseButton/RunTestCaseButton.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/platform/ai-shell/GlobalSearch/GlobalSearchInput.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/platform/ai-shell/GlobalSearch/GlobalSearchPanel.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/components/platform/ai-shell/GlobalSearch/GlobalSearchResultList.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/components/platform/ai-shell/GlobalSearch/GlobalSearchResultRow.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
     }
   },
   "src/constants/Color.constants.ts": {
@@ -883,9 +1773,49 @@
       "count": 2
     }
   },
+  "src/constants/profiler.constant.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 5
+    }
+  },
+  "src/hoc/LimitWrapper.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/hooks/discovery/context-center/useMemoryActionPermissions.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
   "src/hooks/insights/useDataInsightChartColors.ts": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
       "count": 1
+    }
+  },
+  "src/hooks/useAlertCapabilities.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/hooks/useAuthenticatedImage.ts": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 2
+    }
+  },
+  "src/hooks/useClipBoard.ts": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 3
+    }
+  },
+  "src/hooks/useLineageStore.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/hooks/useTableFilters.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 3
     }
   },
   "src/interface/discovery/knowledge-graph-relations.interface.ts": {
@@ -893,13 +1823,91 @@
       "count": 14
     }
   },
+  "src/pages/APICollectionPage/APICollectionVersionPage.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
   "src/pages/AddObservabilityPage/components/ObservabilityAlertForm.tsx": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
       "count": 2
     }
   },
+  "src/pages/AppInstall/AppInstall.component.tsx": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 1
+    }
+  },
+  "src/pages/ColumnBulkOperations/ColumnGrid/ColumnGrid.component.tsx": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 1
+    }
+  },
+  "src/pages/Configuration/EditLoginConfiguration/EditLoginConfigurationPage.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/pages/Configuration/EditUrlConfiguration/EditUrlConfigurationPage.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/pages/ContextCenterPage/ContextCenterDashboardPage/ContextCenterDashboardPage.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/pages/ContextCenterPage/ContextCenterMemoriesPage/ContextCenterMemoriesPage.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/pages/CreateUserPage/CreateUserPage.component.tsx": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 1
+    }
+  },
+  "src/pages/DataQualitySettingsPage/DimensionForm.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
   "src/pages/ExplorePage/ExplorePageV1.component.tsx": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
+      "count": 1
+    }
+  },
+  "src/pages/IntakeForms/IntakeFormsTable.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 2
+    }
+  },
+  "src/pages/LearningResourcesPage/LearningResourceForm.component.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/pages/LineageConfigPage/LineageConfigPage.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 1
+    }
+  },
+  "src/pages/MetricsPage/MetricListPage/MetricListPage.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    },
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/pages/ObservabilityAlertsPage/components/ObservabilityAlertsTable.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/pages/TableDetailsPageV1/TableConstraints/ForeignKeyConstraint.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
       "count": 1
     }
   },
@@ -908,7 +1916,140 @@
       "count": 1
     }
   },
+  "src/pages/TagsPage/TagsForm.test.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 2
+    }
+  },
+  "src/pages/TasksPage/shared/DiffViewNew.tsx": {
+    "react/no-unused-prop-types": {
+      "count": 1
+    }
+  },
+  "src/pages/TestSuiteDetailsPage/hooks/useTestSuiteDetailsPage.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/rest/rdfAPI.ts": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 1
+    }
+  },
+  "src/rest/searchAPI.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 2
+    }
+  },
+  "src/test/unit/mocks/glob.mock.js": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 1
+    }
+  },
+  "src/utils/APIUtils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 2
+    }
+  },
+  "src/utils/AdvancedSearchPureUtils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/utils/AdvancedSearchUtils.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/utils/Alerts/AlertSelectionUtil.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 2
+    }
+  },
+  "src/utils/Alerts/AlertSourceSearch.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/utils/Alerts/AlertsUtil.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/utils/CSV/CSVUtilsClassBase.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 6
+    }
+  },
+  "src/utils/CronExpressionUtils.ts": {
+    "unicorn/prefer-number-properties": {
+      "count": 4
+    }
+  },
+  "src/utils/CustomProperty.utils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/utils/DataInsightPureUtils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/utils/DataQuality/DataQualityPureUtils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 3
+    }
+  },
+  "src/utils/DomainFilterUtils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/utils/EntityHeaderProperties.utils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/utils/ExplorePage/ExplorePageUtils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/utils/IngestionConfigUtils.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/utils/JSONLogicSearchClassBase.ts": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 1
+    }
+  },
+  "src/utils/NumberUtils.ts": {
+    "unicorn/prefer-number-properties": {
+      "count": 1
+    }
+  },
+  "src/utils/QueryBuilderElasticsearchFormatUtils.js": {
+    "unicorn/prefer-number-properties": {
+      "count": 2
+    }
+  },
+  "src/utils/ServiceConnectionDetailsUtils.tsx": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 2
+    }
+  },
+  "src/utils/StringUtils.ts": {
+    "sonarjs/no-ignored-exceptions": {
+      "count": 1
+    }
+  },
   "src/utils/TableUtils.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    },
     "openmetadata-ui-patterns/no-new-om-tokens": {
       "count": 1
     }
@@ -921,6 +2062,21 @@
   "src/utils/common/layout.utils.ts": {
     "openmetadata-ui-patterns/no-new-om-tokens": {
       "count": 3
+    }
+  },
+  "src/utils/executionUtils.tsx": {
+    "jsx-a11y/prefer-tag-over-role": {
+      "count": 2
+    }
+  },
+  "src/utils/queryBuilder/config.ts": {
+    "sonarjs/prefer-native-lodash-alternative": {
+      "count": 1
+    }
+  },
+  "src/utils/queryBuilderWidgets/OMNumberWidget.tsx": {
+    "unicorn/prefer-number-properties": {
+      "count": 1
     }
   }
 }

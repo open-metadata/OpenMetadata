@@ -30,7 +30,7 @@ export interface LatestWorkflowRun {
 }
 
 const RECENT_INSTANCES_LIMIT = 25;
-const STAGE_FIELDS = ['status', 'entityStatus'];
+const STAGE_FIELDS = new Set(['status', 'entityStatus']);
 
 interface StageNode {
   subType?: string;
@@ -47,7 +47,7 @@ export const setsEntityStage = (definition: WorkflowDefinition): boolean =>
     (node: StageNode) =>
       node.subType === 'setGlossaryTermStatusTask' ||
       (node.subType === 'setEntityAttributeTask' &&
-        STAGE_FIELDS.includes(node.config?.fieldName ?? ''))
+        STAGE_FIELDS.has(node.config?.fieldName ?? ''))
   );
 
 const getInstanceStart = ({ startedAt, timestamp }: WorkflowInstance) =>

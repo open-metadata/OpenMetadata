@@ -120,8 +120,8 @@ export const BlockAndDragHandle = (options: BlockAndDragHandleOptions) => {
     }
 
     const compStyle = window.getComputedStyle(node);
-    const lineHeight = parseInt(compStyle.lineHeight, 10);
-    const paddingTop = parseInt(compStyle.paddingTop, 10);
+    const lineHeight = Number.parseInt(compStyle.lineHeight, 10);
+    const paddingTop = Number.parseInt(compStyle.paddingTop, 10);
 
     const rect = absoluteRect(node);
 
@@ -173,8 +173,8 @@ export const BlockAndDragHandle = (options: BlockAndDragHandleOptions) => {
     }
 
     const compStyle = window.getComputedStyle(node);
-    const lineHeight = parseInt(compStyle.lineHeight, 10);
-    const paddingTop = parseInt(compStyle.paddingTop, 10);
+    const lineHeight = Number.parseInt(compStyle.lineHeight, 10);
+    const paddingTop = Number.parseInt(compStyle.paddingTop, 10);
 
     const rect = absoluteRect(node);
 

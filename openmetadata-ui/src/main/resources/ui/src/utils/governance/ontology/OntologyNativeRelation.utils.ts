@@ -231,10 +231,10 @@ const ownRelationType = (
   paletteKey: PaletteKey.Blue,
 });
 
-const HIERARCHY_KINDS: readonly NativeRelationKind[] = [
+const HIERARCHY_KINDS: ReadonlySet<NativeRelationKind> = new Set([
   'subClassOf',
   'superClassOf',
-];
+]);
 
 type DeclaredProperty = (iri: string) => OntologyProperty | undefined;
 
@@ -356,9 +356,9 @@ export const buildNativeRelationCatalog = (
 
   return [
     ...hierarchy,
-    ...registry.filter((type) => HIERARCHY_KINDS.includes(type.kind)),
+    ...registry.filter((type) => HIERARCHY_KINDS.has(type.kind)),
     ...registry
-      .filter((type) => !HIERARCHY_KINDS.includes(type.kind))
+      .filter((type) => !HIERARCHY_KINDS.has(type.kind))
       .map(withScope),
     ...own.map(withScope),
   ];
@@ -372,8 +372,7 @@ export const buildNativeRelationGroups = (
     id: group,
     options: catalog
       .filter(
-        (type) =>
-          HIERARCHY_KINDS.includes(type.kind) === (group === 'hierarchy')
+        (type) => HIERARCHY_KINDS.has(type.kind) === (group === 'hierarchy')
       )
       .map((type) => ({
         description: type.description,
