@@ -1285,7 +1285,9 @@ describe('Test GlossaryTermTab component', () => {
         );
       });
 
-      expect(mockShowSuccessToast).toHaveBeenCalledWith('Vote recorded.');
+      expect(mockShowSuccessToast).toHaveBeenCalledWith(
+        'message.vote-recorded'
+      );
       expect(mockSetGlossaryChildTerms).not.toHaveBeenCalled();
     });
 

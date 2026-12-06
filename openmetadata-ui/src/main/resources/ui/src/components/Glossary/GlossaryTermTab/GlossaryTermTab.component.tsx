@@ -1147,7 +1147,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
 
         showSuccessToast(
           isPendingFurtherApproval
-            ? 'Vote recorded.'
+            ? t('message.vote-recorded')
             : t('server.task-resolved-successfully')
         );
 
