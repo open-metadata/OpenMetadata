@@ -80,6 +80,9 @@ export const EXTENSION_POINTS = {
   // recent-chats list (expanded panel) and its collapsed-rail popover.
   APP_MODE_SIDEBAR_RECENT: 'app-mode.sidebar.recent',
   APP_MODE_SIDEBAR_RECENT_RAIL: 'app-mode.sidebar.recentRail',
+  // Rows a plugin adds to the AI-mode profile menu, after "My Data & Following"
+  // (ADR:2026-12-03-plugins-add-ai-mode-profile-menu-rows-as-data).
+  APP_MODE_USER_MENU_ITEMS: 'app-mode.userMenu.items',
   // Global search (⌘K) — extra result types a plugin adds, and an action on
   // the typed query it shows above the results.
   APP_MODE_GLOBAL_SEARCH_SOURCES: 'app-mode.globalSearch.sources',

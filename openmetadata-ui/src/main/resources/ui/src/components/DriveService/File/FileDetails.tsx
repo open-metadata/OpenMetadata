@@ -249,8 +249,6 @@ function FileDetails({
     const tabs = fileClassBase.getFileDetailPageTabs({
       activityFeedTab: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.FILE}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}

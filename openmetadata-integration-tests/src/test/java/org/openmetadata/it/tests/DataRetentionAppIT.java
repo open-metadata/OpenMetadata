@@ -190,6 +190,56 @@ public class DataRetentionAppIT {
     }
   }
 
+  /**
+   * activity_stream had no retention at all (#30333). Expired events are deleted, except one that
+   * owns a comment thread, which stays so its comments are not left without the activity they reply
+   * to. A period of 0 keeps every event.
+   */
+  @Test
+  void test_activityStreamRetention_deletesExpiredEventsButKeepsCommentedOnes(TestNamespace ns)
+      throws Exception {
+    assumeFalse(
+        TestSuiteBootstrap.isK8sEnabled(), "App trigger not compatible with K8s pipeline backend");
+
+    Table table = createTestTable(ns);
+    long expired = System.currentTimeMillis() - NINETY_DAYS_MILLIS;
+    ActivityEvent oldEvent = createActivity(table, expired);
+    ActivityEvent oldCommentedEvent = createActivity(table, expired);
+    addActivityReply(oldCommentedEvent.getId());
+    ActivityEvent recentEvent = createActivity(table, System.currentTimeMillis());
+
+    setRetentionPeriod("activityStreamRetentionPeriod", 0);
+    try {
+      AppRunRecord keepForeverRun = triggerAppAndWaitForCompletion();
+      assertEquals("success", keepForeverRun.getStatus().value());
+      assertEquals(
+          1,
+          activityRowCount(oldEvent.getId()),
+          "a retention period of 0 must keep every activity event");
+
+      setRetentionPeriod("activityStreamRetentionPeriod", 30);
+      AppRunRecord configuredRun = triggerAppAndWaitForCompletion();
+      assertEquals(
+          "success",
+          configuredRun.getStatus().value(),
+          () ->
+              "Data retention run did not succeed. failureContext="
+                  + configuredRun.getFailureContext());
+      assertEquals(
+          0,
+          activityRowCount(oldEvent.getId()),
+          "an activity event older than the retention period must be deleted");
+      assertEquals(
+          1,
+          activityRowCount(oldCommentedEvent.getId()),
+          "an expired activity event with comments must be kept with its comments");
+      assertEquals(
+          1, activityRowCount(recentEvent.getId()), "a recent activity event must be retained");
+    } finally {
+      setRetentionPeriod("activityStreamRetentionPeriod", 90);
+    }
+  }
+
   @Test
   void test_retentionRun_cleansOldAutomationWorkflows(TestNamespace ns) throws Exception {
     assumeFalse(
@@ -348,6 +398,10 @@ public class DataRetentionAppIT {
   }
 
   private ActivityEvent createActivity(Table table) throws Exception {
+    return createActivity(table, System.currentTimeMillis());
+  }
+
+  private ActivityEvent createActivity(Table table, long timestamp) throws Exception {
     User admin = SdkClients.adminClient().users().getByName("admin");
     ActivityEvent event =
         new ActivityEvent()
@@ -366,7 +420,7 @@ public class DataRetentionAppIT {
                     .withName(admin.getName())
                     .withFullyQualifiedName(admin.getFullyQualifiedName()))
             .withAbout("<#E::table::" + table.getFullyQualifiedName() + ">")
-            .withTimestamp(System.currentTimeMillis())
+            .withTimestamp(timestamp)
             .withSummary("Activity comment retention test");
     return SdkClients.adminClient()
         .getHttpClient()
@@ -527,6 +581,19 @@ public class DataRetentionAppIT {
             HttpMethod.PATCH,
             "/v1/apps/" + appId,
             patch,
+            RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
+  }
+
+  /** Uses a JSON Patch "add" so it also works on a stored configuration that lacks the field. */
+  private void setRetentionPeriod(String field, int days) {
+    UUID appId = Apps.getByName(APP_NAME).getId();
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            "/v1/apps/" + appId,
+            String.format(
+                "[{\"op\":\"add\",\"path\":\"/appConfiguration/%s\",\"value\":%d}]", field, days),
             RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
   }
 
