@@ -109,6 +109,24 @@ public class ViewPermissionFilter {
   }
 
   /**
+   * The rows with {@code ids} the caller may read with every one of {@code operations}, decided on
+   * copies loaded with exactly the fields authorization reads, deleted rows included.
+   */
+  public <T extends EntityInterface<?>> List<T> retainPermittedIds(
+      SecurityContext securityContext,
+      String entityType,
+      EntityRepository<T> repository,
+      List<UUID> ids,
+      List<MetadataOperation> operations) {
+    List<T> copies =
+        ids.isEmpty()
+            ? List.of()
+            : repository.get(
+                null, ids, ResourceContext.authorizationFields(repository), Include.ALL);
+    return retainPermitted(securityContext, entityType, repository, copies, operations);
+  }
+
+  /**
    * Whether the caller may perform {@code operations} on {@code resource} as {@code context}
    * describes it, for a row whose item endpoint authorizes it through another entity, as a test
    * case is authorized through the table it tests. Never throws; anything but a clear allow denies.

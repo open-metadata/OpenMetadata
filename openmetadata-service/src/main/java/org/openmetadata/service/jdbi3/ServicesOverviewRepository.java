@@ -30,14 +30,12 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.services.ServiceHealth;
 import org.openmetadata.schema.api.services.ServiceSummary;
 import org.openmetadata.schema.api.services.ServicesOverview;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Paging;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.listaccess.CallerScope;
-import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.util.EntityUtil;
 
 /**
@@ -190,21 +188,17 @@ public class ServicesOverviewRepository {
   @SuppressWarnings("unchecked")
   private Map<UUID, EntityInterface<?>> readableRows(
       SecurityContext securityContext, String entityType, List<TypedKey> candidates) {
+    EntityRepository<EntityInterface<?>> repository =
+        (EntityRepository<EntityInterface<?>>) Entity.getEntityRepository(entityType);
     Map<UUID, EntityInterface<?>> readable = new HashMap<>();
-    if (!candidates.isEmpty()) {
-      EntityRepository<? extends EntityInterface<?>> typed = Entity.getEntityRepository(entityType);
-      EntityRepository<EntityInterface<?>> repository =
-          (EntityRepository<EntityInterface<?>>) typed;
-      List<EntityInterface<?>> copies =
-          repository.get(
-              null,
-              candidates.stream().map(TypedKey::id).toList(),
-              ResourceContext.authorizationFields(repository),
-              Include.ALL);
-      viewPermissionFilter
-          .retainPermitted(securityContext, entityType, repository, copies, VIEW_OPERATIONS)
-          .forEach(row -> readable.put(row.getId(), row));
-    }
+    viewPermissionFilter
+        .retainPermittedIds(
+            securityContext,
+            entityType,
+            repository,
+            candidates.stream().map(TypedKey::id).toList(),
+            VIEW_OPERATIONS)
+        .forEach(row -> readable.put(row.getId(), row));
     return readable;
   }
 
