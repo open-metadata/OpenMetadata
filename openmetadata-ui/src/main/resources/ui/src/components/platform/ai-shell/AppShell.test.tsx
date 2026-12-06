@@ -13,11 +13,16 @@
 
 import { act, render, screen } from '@testing-library/react';
 import { Location, MemoryRouter, useLocation } from 'react-router-dom';
+import { useAppConfigurations } from '../../../hooks/useAppConfigurations';
 import { usePersonalSpaceStore } from '../../../hooks/usePersonalSpaceStore';
 import { useSettingsHash } from '../../../hooks/useSettingsHash';
 import { AppShell } from './AppShell';
 
 const mockPage = jest.fn();
+
+jest.mock('../../../hooks/useAppConfigurations', () => ({
+  useAppConfigurations: jest.fn(),
+}));
 
 jest.mock('use-analytics', () => ({
   useAnalytics: () => ({ page: mockPage }),
@@ -78,6 +83,18 @@ describe('AppShell', () => {
 
     expect(shell).not.toHaveClass('tw:hidden!');
     expect(mockPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads the app configuration, as AppContainer does for classic routes', () => {
+    render(
+      <MemoryRouter initialEntries={['/ai-studio']}>
+        <AppShell>
+          <main>Route content</main>
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    expect(useAppConfigurations).toHaveBeenCalled();
   });
 
   it('hides, but keeps mounted, the shell while a persona fullscreen customize view is open', () => {

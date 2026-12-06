@@ -15,6 +15,7 @@ import { PageLayout } from '@openmetadata/ui-core-components';
 import React, { PropsWithChildren, useCallback, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAnalytics } from 'use-analytics';
+import { useAppConfigurations } from '../../../hooks/useAppConfigurations';
 import { usePersonalSpaceStore } from '../../../hooks/usePersonalSpaceStore';
 import {
   useSettingsHash,
@@ -91,6 +92,10 @@ export const AppShell = ({ children }: PropsWithChildren) => {
     settingsHash.tab,
     settingsHash.subPath
   );
+
+  // App-mode routes render outside `AppContainer`, so the shell also loads the
+  // app configuration (lineage settings, limits) that `AppContainer` loads.
+  useAppConfigurations();
 
   // App-mode routes render outside `AppContainer`, so the shell owns the page
   // tracking that authenticated OpenMetadata routes normally receive there.

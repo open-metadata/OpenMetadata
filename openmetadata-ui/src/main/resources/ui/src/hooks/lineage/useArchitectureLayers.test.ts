@@ -10,15 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { renderHook, waitFor } from '@testing-library/react';
+import { renderHook } from '@testing-library/react';
 import { ArchitectureLayer } from '../../generated/configuration/lineageSettings';
 import { LineageLayer } from '../../generated/settings/settings';
-import { getSettingsByType } from '../../rest/settingConfigAPI';
 import { useApplicationStore } from '../useApplicationStore';
-import {
-  resetArchitectureLayersRequest,
-  useArchitectureLayers,
-} from './useArchitectureLayers';
+import { useArchitectureLayers } from './useArchitectureLayers';
 
 const LAYERS: ArchitectureLayer[] = [
   { name: 'bronze', fqnPatterns: ['*.*.bronze.*'] },
@@ -38,25 +34,17 @@ jest.mock('../useLineageStore', () => ({
   ),
 }));
 
-jest.mock('../../rest/settingConfigAPI', () => ({
-  getSettingsByType: jest.fn(),
-}));
-
 describe('useArchitectureLayers', () => {
   beforeEach(() => {
-    resetArchitectureLayersRequest();
     mockLineageConfig = undefined;
     mockActiveLayer = [];
     (useApplicationStore as unknown as jest.Mock).mockImplementation(
       (selector) =>
         selector({ appPreferences: { lineageConfig: mockLineageConfig } })
     );
-    (getSettingsByType as jest.Mock).mockResolvedValue({
-      architectureLayers: LAYERS,
-    });
   });
 
-  it('uses the layers already loaded into app preferences', () => {
+  it('uses the layers loaded into app preferences', () => {
     mockLineageConfig = { architectureLayers: LAYERS };
     mockActiveLayer = [LineageLayer.ArchitectureLayer];
 
@@ -64,31 +52,27 @@ describe('useArchitectureLayers', () => {
 
     expect(result.current.layers).toBe(LAYERS);
     expect(result.current.isEnabled).toBe(true);
-    expect(getSettingsByType).not.toHaveBeenCalled();
-  });
-
-  it('fetches the layers once when app preferences have none, as in the app shell', async () => {
-    const first = renderHook(() => useArchitectureLayers());
-    const second = renderHook(() => useArchitectureLayers());
-
-    await waitFor(() => expect(first.result.current.hasLayers).toBe(true));
-    await waitFor(() => expect(second.result.current.hasLayers).toBe(true));
-
-    expect(getSettingsByType).toHaveBeenCalledTimes(1);
     expect(
-      first.result.current.matchLayer({
-        fullyQualifiedName: 'svc.db.bronze.orders',
-      })?.layer.name
+      result.current.matchLayer({ fullyQualifiedName: 'svc.db.bronze.orders' })
+        ?.layer.name
     ).toBe('bronze');
   });
 
-  it('offers no layers when the settings request fails', async () => {
-    (getSettingsByType as jest.Mock).mockRejectedValue(new Error('offline'));
+  it('is off while the overlay is not the active layer', () => {
+    mockLineageConfig = { architectureLayers: LAYERS };
 
     const { result } = renderHook(() => useArchitectureLayers());
 
-    await waitFor(() => expect(getSettingsByType).toHaveBeenCalled());
+    expect(result.current.hasLayers).toBe(true);
+    expect(result.current.isEnabled).toBe(false);
+  });
 
+  it('offers no layers before the settings are loaded', () => {
+    mockActiveLayer = [LineageLayer.ArchitectureLayer];
+
+    const { result } = renderHook(() => useArchitectureLayers());
+
+    expect(result.current.layers).toEqual([]);
     expect(result.current.hasLayers).toBe(false);
     expect(result.current.isEnabled).toBe(false);
   });
