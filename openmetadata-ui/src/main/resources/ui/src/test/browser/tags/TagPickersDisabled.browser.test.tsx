@@ -94,6 +94,7 @@ const openPicker = async (trigger: string, requests: unknown[]) => {
 
   await expect.element(menu()).toBeVisible();
   await expect.poll(() => requests.length).toBeGreaterThan(before);
+
   await networkIdle();
 };
 

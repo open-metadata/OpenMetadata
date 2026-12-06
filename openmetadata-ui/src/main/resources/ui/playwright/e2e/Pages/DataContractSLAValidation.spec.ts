@@ -87,30 +87,29 @@ test.describe(
         'src/test/browser/data-contracts/DataContractSlaResult.browser.test.tsx',
         'DataContractResourceIT#testSLAUsesTheLastWriteWhenTheNewestSystemProfileIsADelete'
       ),
-      async ({
-      page,
-    }) => {
-      test.slow();
-      await redirectToHomePage(page);
+      async ({ page }) => {
+        test.slow();
+        await redirectToHomePage(page);
 
-      await test.step('Open the table contract', async () => {
-        await navigateToContractTab(page, table);
-      });
+        await test.step('Open the table contract', async () => {
+          await navigateToContractTab(page, table);
+        });
 
-      await test.step('The refresh frequency is marked as met', async () => {
-        const slaCard = page.getByTestId('contract-sla-card');
+        await test.step('The refresh frequency is marked as met', async () => {
+          const slaCard = page.getByTestId('contract-sla-card');
 
-        await expect(slaCard).toBeVisible();
-        await expect(
-          slaCard.getByTestId('sla-refresh_frequency-passed')
-        ).toBeVisible();
-        await expect(
-          slaCard.getByTestId('contract-status-card-item-sla-status')
-        ).toHaveText('Passed');
-        await expect(slaCard.getByTestId('sla-last-refreshed')).toContainText(
-          'System Metrics'
-        );
-      });
-    });
+          await expect(slaCard).toBeVisible();
+          await expect(
+            slaCard.getByTestId('sla-refresh_frequency-passed')
+          ).toBeVisible();
+          await expect(
+            slaCard.getByTestId('contract-status-card-item-sla-status')
+          ).toHaveText('Passed');
+          await expect(slaCard.getByTestId('sla-last-refreshed')).toContainText(
+            'System Metrics'
+          );
+        });
+      }
+    );
   }
 );

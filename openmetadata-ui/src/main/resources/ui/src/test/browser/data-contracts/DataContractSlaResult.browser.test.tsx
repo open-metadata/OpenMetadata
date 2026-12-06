@@ -31,16 +31,25 @@ import {
 } from '../../../generated/entity/datacontract/dataContractResult';
 import { entityConfig, mountEntityPage } from '../entity-matrix/entityMatrix';
 import {
-  CONTRACT_ID,
   contractResult,
+  CONTRACT_ID,
   serveDataContracts,
 } from '../fixtures/dataContracts';
 import { ADMIN } from '../fixtures/personas';
 import { makeTable, TABLE_FQN } from '../fixtures/table';
 import { scaled, suiteTimeout } from '../timeouts';
-import { editorTab, openContractTab, pickAction, saveButton } from './dataContract';
+import {
+  editorTab,
+  openContractTab,
+  pickAction,
+  saveButton,
+} from './dataContract';
 
-const TABLE = { id: makeTable().id, type: 'table', fullyQualifiedName: TABLE_FQN };
+const TABLE = {
+  id: makeTable().id,
+  type: 'table',
+  fullyQualifiedName: TABLE_FQN,
+};
 const FQN = `${TABLE_FQN}.dataContract_sla_contract`;
 
 const saved = (sla: DataContract['sla'], extra: Partial<DataContract> = {}) =>

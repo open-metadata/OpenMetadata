@@ -38,107 +38,119 @@ test.describe('Tier Dropdown', () => {
     await afterAction();
   });
 
-  test('should show enabled tier tag in dropdown', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#list_disabledFalse_leavesOutADisabledTagUntilItIsEnabled'), async ({
-    page,
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await createNewPage(browser);
-    const tag = new TagClass({ classification: 'Tier' });
-    await tag.create(apiContext);
+  test(
+    'should show enabled tier tag in dropdown',
+    migratedTo.split(
+      'src/test/browser/tags/TagPickersDisabled.browser.test.tsx',
+      'TagResourceIT#list_disabledFalse_leavesOutADisabledTagUntilItIsEnabled'
+    ),
+    async ({ page, browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      const tag = new TagClass({ classification: 'Tier' });
+      await tag.create(apiContext);
 
-    try {
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await openTierDropdown(page);
+      try {
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await openTierDropdown(page);
 
-      await expect(
-        page
-          .getByTestId('drop-down-menu')
-          .getByTestId(tag.responseData.fullyQualifiedName)
-      ).toBeVisible();
+        await expect(
+          page
+            .getByTestId('drop-down-menu')
+            .getByTestId(tag.responseData.fullyQualifiedName)
+        ).toBeVisible();
 
-      await closeTierDropdown(page);
-    } finally {
-      await tag.delete(apiContext);
-      await afterAction();
+        await closeTierDropdown(page);
+      } finally {
+        await tag.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('should NOT show disabled tier tag in dropdown', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#list_disabledFalse_leavesOutADisabledTagUntilItIsEnabled'), async ({
-    page,
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await createNewPage(browser);
-    const enabledTag = new TagClass({ classification: 'Tier' });
-    const disabledTag = new TagClass({ classification: 'Tier' });
+  test(
+    'should NOT show disabled tier tag in dropdown',
+    migratedTo.split(
+      'src/test/browser/tags/TagPickersDisabled.browser.test.tsx',
+      'TagResourceIT#list_disabledFalse_leavesOutADisabledTagUntilItIsEnabled'
+    ),
+    async ({ page, browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      const enabledTag = new TagClass({ classification: 'Tier' });
+      const disabledTag = new TagClass({ classification: 'Tier' });
 
-    await enabledTag.create(apiContext);
-    await disabledTag.create(apiContext);
-    await setTagDisabled(apiContext, disabledTag.responseData.id, true);
+      await enabledTag.create(apiContext);
+      await disabledTag.create(apiContext);
+      await setTagDisabled(apiContext, disabledTag.responseData.id, true);
 
-    try {
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await openTierDropdown(page);
+      try {
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await openTierDropdown(page);
 
-      await expect(
-        page
-          .getByTestId('drop-down-menu')
-          .getByTestId(disabledTag.responseData.fullyQualifiedName)
-      ).not.toBeVisible();
+        await expect(
+          page
+            .getByTestId('drop-down-menu')
+            .getByTestId(disabledTag.responseData.fullyQualifiedName)
+        ).not.toBeVisible();
 
-      await expect(
-        page
-          .getByTestId('drop-down-menu')
-          .getByTestId(enabledTag.responseData.fullyQualifiedName)
-      ).toBeVisible();
+        await expect(
+          page
+            .getByTestId('drop-down-menu')
+            .getByTestId(enabledTag.responseData.fullyQualifiedName)
+        ).toBeVisible();
 
-      await closeTierDropdown(page);
-    } finally {
-      await enabledTag.delete(apiContext);
-      await disabledTag.delete(apiContext);
-      await afterAction();
+        await closeTierDropdown(page);
+      } finally {
+        await enabledTag.delete(apiContext);
+        await disabledTag.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('should show tier again after re-enabling disabled tag', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#list_disabledFalse_leavesOutADisabledTagUntilItIsEnabled'), async ({
-    page,
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await createNewPage(browser);
-    const tag = new TagClass({ classification: 'Tier' });
-    await tag.create(apiContext);
-    await setTagDisabled(apiContext, tag.responseData.id, true);
+  test(
+    'should show tier again after re-enabling disabled tag',
+    migratedTo.split(
+      'src/test/browser/tags/TagPickersDisabled.browser.test.tsx',
+      'TagResourceIT#list_disabledFalse_leavesOutADisabledTagUntilItIsEnabled'
+    ),
+    async ({ page, browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      const tag = new TagClass({ classification: 'Tier' });
+      await tag.create(apiContext);
+      await setTagDisabled(apiContext, tag.responseData.id, true);
 
-    try {
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await openTierDropdown(page);
+      try {
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await openTierDropdown(page);
 
-      await expect(
-        page
-          .getByTestId('drop-down-menu')
-          .getByTestId(tag.responseData.fullyQualifiedName)
-      ).not.toBeVisible();
+        await expect(
+          page
+            .getByTestId('drop-down-menu')
+            .getByTestId(tag.responseData.fullyQualifiedName)
+        ).not.toBeVisible();
 
-      await closeTierDropdown(page);
+        await closeTierDropdown(page);
 
-      await setTagDisabled(apiContext, tag.responseData.id, false);
+        await setTagDisabled(apiContext, tag.responseData.id, false);
 
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await openTierDropdown(page);
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await openTierDropdown(page);
 
-      await expect(
-        page
-          .getByTestId('drop-down-menu')
-          .getByTestId(tag.responseData.fullyQualifiedName)
-      ).toBeVisible();
+        await expect(
+          page
+            .getByTestId('drop-down-menu')
+            .getByTestId(tag.responseData.fullyQualifiedName)
+        ).toBeVisible();
 
-      await closeTierDropdown(page);
-    } finally {
-      await tag.delete(apiContext);
-      await afterAction();
+        await closeTierDropdown(page);
+      } finally {
+        await tag.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 });

@@ -42,154 +42,170 @@ test.describe.serial('Certification Dropdown', () => {
     await afterAction();
   });
 
-  test('should show enabled certification tag in dropdown', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'), async ({
-    page,
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await createNewPage(browser);
-    const tag = new TagClass({ classification: 'Certification' });
-    await tag.create(apiContext);
+  test(
+    'should show enabled certification tag in dropdown',
+    migratedTo.split(
+      'src/test/browser/tags/TagPickersDisabled.browser.test.tsx',
+      'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'
+    ),
+    async ({ page, browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      const tag = new TagClass({ classification: 'Certification' });
+      await tag.create(apiContext);
 
-    try {
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await openCertificationDropdown(page);
+      try {
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await openCertificationDropdown(page);
 
-      await searchCertification(page, tag.responseData.name);
+        await searchCertification(page, tag.responseData.name);
 
-      await expect(
-        page.getByTestId(tag.responseData.fullyQualifiedName)
-      ).toBeVisible();
+        await expect(
+          page.getByTestId(tag.responseData.fullyQualifiedName)
+        ).toBeVisible();
 
-      await closeCertificationDropdown(page);
-    } finally {
-      await tag.delete(apiContext);
-      await afterAction();
+        await closeCertificationDropdown(page);
+      } finally {
+        await tag.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('should NOT show disabled certification tag in dropdown', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'), async ({
-    page,
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await createNewPage(browser);
-    const enabledTag = new TagClass({ classification: 'Certification' });
-    const disabledTag = new TagClass({ classification: 'Certification' });
+  test(
+    'should NOT show disabled certification tag in dropdown',
+    migratedTo.split(
+      'src/test/browser/tags/TagPickersDisabled.browser.test.tsx',
+      'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'
+    ),
+    async ({ page, browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      const enabledTag = new TagClass({ classification: 'Certification' });
+      const disabledTag = new TagClass({ classification: 'Certification' });
 
-    await enabledTag.create(apiContext);
-    await disabledTag.create(apiContext);
-    await setTagDisabled(apiContext, disabledTag.responseData.id, true);
+      await enabledTag.create(apiContext);
+      await disabledTag.create(apiContext);
+      await setTagDisabled(apiContext, disabledTag.responseData.id, true);
 
-    try {
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await openCertificationDropdown(page);
+      try {
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await openCertificationDropdown(page);
 
-      await searchCertification(page, disabledTag.responseData.name);
+        await searchCertification(page, disabledTag.responseData.name);
 
-      await expect(
-        page.getByTestId(disabledTag.responseData.fullyQualifiedName)
-      ).not.toBeVisible();
+        await expect(
+          page.getByTestId(disabledTag.responseData.fullyQualifiedName)
+        ).not.toBeVisible();
 
-      await searchCertification(page, enabledTag.responseData.name);
+        await searchCertification(page, enabledTag.responseData.name);
 
-      await expect(
-        page.getByTestId(enabledTag.responseData.fullyQualifiedName)
-      ).toBeVisible();
+        await expect(
+          page.getByTestId(enabledTag.responseData.fullyQualifiedName)
+        ).toBeVisible();
 
-      await closeCertificationDropdown(page);
-    } finally {
-      await enabledTag.delete(apiContext);
-      await disabledTag.delete(apiContext);
-      await afterAction();
+        await closeCertificationDropdown(page);
+      } finally {
+        await enabledTag.delete(apiContext);
+        await disabledTag.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('should show certification after re-enabling disabled tag', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'), async ({
-    page,
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await createNewPage(browser);
-    const tag = new TagClass({ classification: 'Certification' });
-    await tag.create(apiContext);
-    await setTagDisabled(apiContext, tag.responseData.id, true);
+  test(
+    'should show certification after re-enabling disabled tag',
+    migratedTo.split(
+      'src/test/browser/tags/TagPickersDisabled.browser.test.tsx',
+      'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'
+    ),
+    async ({ page, browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      const tag = new TagClass({ classification: 'Certification' });
+      await tag.create(apiContext);
+      await setTagDisabled(apiContext, tag.responseData.id, true);
 
-    try {
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await openCertificationDropdown(page);
+      try {
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await openCertificationDropdown(page);
 
-      await searchCertification(page, tag.responseData.name);
+        await searchCertification(page, tag.responseData.name);
 
-      await expect(
-        page.getByTestId(tag.responseData.fullyQualifiedName)
-      ).not.toBeVisible();
+        await expect(
+          page.getByTestId(tag.responseData.fullyQualifiedName)
+        ).not.toBeVisible();
 
-      await closeCertificationDropdown(page);
+        await closeCertificationDropdown(page);
 
-      await setTagDisabled(apiContext, tag.responseData.id, false);
+        await setTagDisabled(apiContext, tag.responseData.id, false);
 
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await openCertificationDropdown(page);
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await openCertificationDropdown(page);
 
-      await searchCertification(page, tag.responseData.name);
+        await searchCertification(page, tag.responseData.name);
 
-      await expect(
-        page.getByTestId(tag.responseData.fullyQualifiedName)
-      ).toBeVisible();
+        await expect(
+          page.getByTestId(tag.responseData.fullyQualifiedName)
+        ).toBeVisible();
 
-      await closeCertificationDropdown(page);
-    } finally {
-      await tag.delete(apiContext);
-      await afterAction();
+        await closeCertificationDropdown(page);
+      } finally {
+        await tag.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('should handle multiple disabled tags correctly', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'), async ({
-    page,
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await createNewPage(browser);
-    const enabledTag = new TagClass({ classification: 'Certification' });
-    const disabledTag1 = new TagClass({ classification: 'Certification' });
-    const disabledTag2 = new TagClass({ classification: 'Certification' });
+  test(
+    'should handle multiple disabled tags correctly',
+    migratedTo.split(
+      'src/test/browser/tags/TagPickersDisabled.browser.test.tsx',
+      'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'
+    ),
+    async ({ page, browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      const enabledTag = new TagClass({ classification: 'Certification' });
+      const disabledTag1 = new TagClass({ classification: 'Certification' });
+      const disabledTag2 = new TagClass({ classification: 'Certification' });
 
-    await enabledTag.create(apiContext);
-    await disabledTag1.create(apiContext);
-    await disabledTag2.create(apiContext);
-    await setTagDisabled(apiContext, disabledTag1.responseData.id, true);
-    await setTagDisabled(apiContext, disabledTag2.responseData.id, true);
+      await enabledTag.create(apiContext);
+      await disabledTag1.create(apiContext);
+      await disabledTag2.create(apiContext);
+      await setTagDisabled(apiContext, disabledTag1.responseData.id, true);
+      await setTagDisabled(apiContext, disabledTag2.responseData.id, true);
 
-    try {
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await openCertificationDropdown(page);
+      try {
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await openCertificationDropdown(page);
 
-      await searchCertification(page, disabledTag1.responseData.name);
+        await searchCertification(page, disabledTag1.responseData.name);
 
-      await expect(
-        page.getByTestId(disabledTag1.responseData.fullyQualifiedName)
-      ).not.toBeVisible();
+        await expect(
+          page.getByTestId(disabledTag1.responseData.fullyQualifiedName)
+        ).not.toBeVisible();
 
-      await searchCertification(page, disabledTag2.responseData.name);
+        await searchCertification(page, disabledTag2.responseData.name);
 
-      await expect(
-        page.getByTestId(disabledTag2.responseData.fullyQualifiedName)
-      ).not.toBeVisible();
+        await expect(
+          page.getByTestId(disabledTag2.responseData.fullyQualifiedName)
+        ).not.toBeVisible();
 
-      await searchCertification(page, enabledTag.responseData.name);
+        await searchCertification(page, enabledTag.responseData.name);
 
-      await expect(
-        page.getByTestId(enabledTag.responseData.fullyQualifiedName)
-      ).toBeVisible();
+        await expect(
+          page.getByTestId(enabledTag.responseData.fullyQualifiedName)
+        ).toBeVisible();
 
-      await closeCertificationDropdown(page);
-    } finally {
-      await enabledTag.delete(apiContext);
-      await disabledTag1.delete(apiContext);
-      await disabledTag2.delete(apiContext);
-      await afterAction();
+        await closeCertificationDropdown(page);
+      } finally {
+        await enabledTag.delete(apiContext);
+        await disabledTag1.delete(apiContext);
+        await disabledTag2.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 });

@@ -358,16 +358,15 @@ const REMOVED_PROPERTY_VARIANTS: PropertyVariant[] = [
 // each entity's IT and ColumnCustomPropertiesIT for table columns.
 test(
   'custom property value contract covers the exact removed browser matrix',
-  migratedTo.javaIT(
-    'BaseEntityIT#put_addEntityCustomAttributes'
-  ),
+  migratedTo.javaIT('BaseEntityIT#put_addEntityCustomAttributes'),
   () => {
-  expect(ENTITY_CONTRACTS).toHaveLength(16);
-  expect(REMOVED_PROPERTY_VARIANTS).toHaveLength(16);
-  expect(
-    new Set(REMOVED_PROPERTY_VARIANTS.map(({ typeName }) => typeName)).size
-  ).toBe(16);
-  expect((ENTITY_CONTRACTS.length + 1) * REMOVED_PROPERTY_VARIANTS.length).toBe(
-    272
-  );
-});
+    expect(ENTITY_CONTRACTS).toHaveLength(16);
+    expect(REMOVED_PROPERTY_VARIANTS).toHaveLength(16);
+    expect(
+      new Set(REMOVED_PROPERTY_VARIANTS.map(({ typeName }) => typeName)).size
+    ).toBe(16);
+    expect(
+      (ENTITY_CONTRACTS.length + 1) * REMOVED_PROPERTY_VARIANTS.length
+    ).toBe(272);
+  }
+);

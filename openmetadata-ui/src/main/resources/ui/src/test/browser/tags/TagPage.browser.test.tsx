@@ -162,8 +162,10 @@ describe('Tag page', suiteTimeout(150_000), () => {
     await userEvent.click(page.getByTestId('edit-description'));
     const dialog = page.getByRole('dialog');
     const editor = dialog.getByCSS('.om-block-editor[contenteditable="true"]');
+
     // Filling before the editor loads the current text appends to it.
     await expect.element(editor).toHaveTextContent(TAG.description);
+
     await userEvent.fill(editor, text);
     await userEvent.click(dialog.getByTestId('save'));
 

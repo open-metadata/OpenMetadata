@@ -23,15 +23,15 @@
 import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
 import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { pickSelect } from '../advanced-search/queryBuilder';
 import {
   DataContract,
   EntityStatus,
 } from '../../../generated/entity/data/dataContract';
+import { pickSelect } from '../advanced-search/queryBuilder';
 import { entityConfig, mountEntityPage } from '../entity-matrix/entityMatrix';
 import {
-  CONTRACT_ID,
   ContractServer,
+  CONTRACT_ID,
   serveDataContracts,
 } from '../fixtures/dataContracts';
 import { ADMIN } from '../fixtures/personas';
@@ -48,7 +48,11 @@ import {
 } from './dataContract';
 import { InheritanceServer, serveInheritedContract } from './inheritance';
 
-const TABLE = { id: makeTable().id, type: 'table', fullyQualifiedName: TABLE_FQN };
+const TABLE = {
+  id: makeTable().id,
+  type: 'table',
+  fullyQualifiedName: TABLE_FQN,
+};
 const TERMS = 'Data Product terms of service';
 const PRODUCT_RULE = 'Product rule';
 const ASSET_RULE = 'Asset rule';
@@ -67,7 +71,12 @@ const PRODUCT_CONTRACT: DataContract = {
   termsOfUse: { content: TERMS },
   sla: { refreshFrequency: { interval: 1, unit: 'hour' } },
   semantics: [
-    { name: PRODUCT_RULE, description: 'From the product', enabled: true, rule: RULE },
+    {
+      name: PRODUCT_RULE,
+      description: 'From the product',
+      enabled: true,
+      rule: RULE,
+    },
   ] as DataContract['semantics'],
 } as DataContract;
 
@@ -95,162 +104,174 @@ afterEach(() => {
   toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
 });
 
-describe('Contract inherited from a data product', suiteTimeout(120_000), () => {
-  let server: ContractServer;
-  let inheritance: InheritanceServer;
+describe(
+  'Contract inherited from a data product',
+  suiteTimeout(120_000),
+  () => {
+    let server: ContractServer;
+    let inheritance: InheritanceServer;
 
-  const mount = async (own?: DataContract) => {
-    server = serveDataContracts(TABLE, own);
-    inheritance = serveInheritedContract(server, TABLE, PRODUCT_CONTRACT);
-    // The app's toast host (AppContainer) is outside the router renderApp mounts.
-    await mountEntityPage(entityConfig('Table'), ADMIN, {
-      wrap: (app) => (
-        <>
-          <ToastProvider />
-          {app}
-        </>
-      ),
+    const mount = async (own?: DataContract) => {
+      server = serveDataContracts(TABLE, own);
+      inheritance = serveInheritedContract(server, TABLE, PRODUCT_CONTRACT);
+      // The app's toast host (AppContainer) is outside the router renderApp mounts.
+      await mountEntityPage(entityConfig('Table'), ADMIN, {
+        wrap: (app) => (
+          <>
+            <ToastProvider />
+            {app}
+          </>
+        ),
+      });
+      await openContractTab();
+
+      await expect.element(title(), { timeout: scaled(30_000) }).toBeVisible();
+    };
+
+    /** From the actions menu, opens the editor on the contract shown. */
+    const edit = async () => {
+      await pickAction('contract-edit-button');
+
+      await expect.element(editor()).toBeVisible();
+    };
+
+    test('marks every part of a contract inherited whole', async () => {
+      await mount();
+
+      await expect.element(title()).toHaveTextContent(PRODUCT_CONTRACT.name);
+      await expect.element(headerIcon()).toBeVisible();
+      await expect.element(termsCard().getByCSS('.inherit-icon')).toBeVisible();
+      await expect.element(slaCard().getByCSS('.inherit-icon')).toBeVisible();
+      await expect
+        .element(semanticsCard().getByCSS('.inherit-icon'))
+        .toBeVisible();
     });
-    await openContractTab();
 
-    await expect.element(title(), { timeout: scaled(30_000) }).toBeVisible();
-  };
+    test('merges the asset contract with the parts it inherits', async () => {
+      await mount(
+        assetContract({
+          semantics: [
+            { name: ASSET_RULE, description: 'Own', enabled: true, rule: RULE },
+          ] as DataContract['semantics'],
+        })
+      );
 
-  /** From the actions menu, opens the editor on the contract shown. */
-  const edit = async () => {
-    await pickAction('contract-edit-button');
-
-    await expect.element(editor()).toBeVisible();
-  };
-
-  test('marks every part of a contract inherited whole', async () => {
-    await mount();
-
-    await expect.element(title()).toHaveTextContent(PRODUCT_CONTRACT.name);
-    await expect.element(headerIcon()).toBeVisible();
-    await expect.element(termsCard().getByCSS('.inherit-icon')).toBeVisible();
-    await expect.element(slaCard().getByCSS('.inherit-icon')).toBeVisible();
-    await expect
-      .element(semanticsCard().getByCSS('.inherit-icon'))
-      .toBeVisible();
-  });
-
-  test('merges the asset contract with the parts it inherits', async () => {
-    await mount(
-      assetContract({
-        semantics: [
-          { name: ASSET_RULE, description: 'Own', enabled: true, rule: RULE },
-        ] as DataContract['semantics'],
-      })
-    );
-
-    await expect.element(title()).toHaveTextContent('asset_contract');
-    await expect.element(headerIcon()).not.toBeInTheDocument();
-    await expect.element(termsCard().getByCSS('.inherit-icon')).toBeVisible();
-    await expect.element(slaCard().getByCSS('.inherit-icon')).toBeVisible();
-    await expect
-      .element(semanticsCard().getByText(ASSET_RULE, { exact: true }))
-      .toBeVisible();
-    await expect
-      .element(semanticsCard().getByText(PRODUCT_RULE, { exact: true }))
-      .toBeVisible();
-    // Only the product's rule is marked.
-    expect(semanticsCard().getByCSS('.inherit-icon').all()).toHaveLength(1);
-  });
-
-  test('editing an inherited contract creates the asset its own', async () => {
-    await mount();
-    await edit();
-
-    // A new contract, not the product's.
-    await expect
-      .element(page.getByTestId('contract-name').getByRole('textbox'))
-      .toHaveValue('');
-
-    await fillContractName('new_asset_contract');
-    await userEvent.click(saveButton());
-
-    await expect.poll(() => server.creates.length).toBe(1);
-    expect(server.creates[0]).toMatchObject({
-      name: 'new_asset_contract',
-      entity: { id: TABLE.id, type: 'table' },
+      await expect.element(title()).toHaveTextContent('asset_contract');
+      await expect.element(headerIcon()).not.toBeInTheDocument();
+      await expect.element(termsCard().getByCSS('.inherit-icon')).toBeVisible();
+      await expect.element(slaCard().getByCSS('.inherit-icon')).toBeVisible();
+      await expect
+        .element(semanticsCard().getByText(ASSET_RULE, { exact: true }))
+        .toBeVisible();
+      await expect
+        .element(semanticsCard().getByText(PRODUCT_RULE, { exact: true }))
+        .toBeVisible();
+      // Only the product's rule is marked.
+      expect(semanticsCard().getByCSS('.inherit-icon').all()).toHaveLength(1);
     });
-    expect(server.patches).toEqual([]);
-    await expect.element(title()).toHaveTextContent('new_asset_contract');
-    await expect.element(headerIcon()).not.toBeInTheDocument();
-  });
 
-  test('an SLA added over the inherited one is sent as an add', async () => {
-    await mount();
-    await edit();
-    await fillContractName('asset_sla_contract');
-    await userEvent.click(saveButton());
+    test('editing an inherited contract creates the asset its own', async () => {
+      await mount();
+      await edit();
 
-    await expect.poll(() => server.creates.length).toBe(1);
-    // The new contract has no SLA of its own: the product's is still shown.
-    await expect.element(slaCard().getByCSS('.inherit-icon')).toBeVisible();
-    expect(server.creates[0].sla).toBeUndefined();
+      // A new contract, not the product's.
+      await expect
+        .element(page.getByTestId('contract-name').getByRole('textbox'))
+        .toHaveValue('');
 
-    await edit();
-    await userEvent.click(editorTab('SLA'));
-    await userEvent.fill(
-      page.getByCSS('[data-testid="refresh-frequency-interval-input"] input'),
-      '2'
-    );
-    await pickSelect(page.getByTestId('refresh-frequency-unit-select'), 'Hour');
-    await userEvent.click(saveButton());
+      await fillContractName('new_asset_contract');
+      await userEvent.click(saveButton());
 
-    await expect.poll(() => server.patches.length).toBe(1);
-    const slaOps = server.patches[0].filter((op) => op.path.startsWith('/sla'));
+      await expect.poll(() => server.creates.length).toBe(1);
+      expect(server.creates[0]).toMatchObject({
+        name: 'new_asset_contract',
+        entity: { id: TABLE.id, type: 'table' },
+      });
+      expect(server.patches).toEqual([]);
+      await expect.element(title()).toHaveTextContent('new_asset_contract');
+      await expect.element(headerIcon()).not.toBeInTheDocument();
+    });
 
-    expect(slaOps).toEqual([
-      {
-        op: 'add',
-        path: '/sla',
-        value: expect.objectContaining({
-          refreshFrequency: { interval: 2, unit: 'hour' },
-        }),
-      },
-    ]);
-    await expect.element(slaCard()).toHaveTextContent(/updated within the last 2 hour/i);
-    await expect
-      .element(slaCard().getByCSS('.inherit-icon'))
-      .not.toBeInTheDocument();
-  });
+    test('an SLA added over the inherited one is sent as an add', async () => {
+      await mount();
+      await edit();
+      await fillContractName('asset_sla_contract');
+      await userEvent.click(saveButton());
 
-  test('an inherited contract cannot be deleted', async () => {
-    await mount();
-    await openActions();
+      await expect.poll(() => server.creates.length).toBe(1);
+      // The new contract has no SLA of its own: the product's is still shown.
+      await expect.element(slaCard().getByCSS('.inherit-icon')).toBeVisible();
+      expect(server.creates[0].sla).toBeUndefined();
 
-    await expect
-      .element(page.getByTestId('delete-contract-button'))
-      .toBeDisabled();
-  });
+      await edit();
+      await userEvent.click(editorTab('SLA'));
+      await userEvent.fill(
+        page.getByCSS('[data-testid="refresh-frequency-interval-input"] input'),
+        '2'
+      );
+      await pickSelect(
+        page.getByTestId('refresh-frequency-unit-select'),
+        'Hour'
+      );
+      await userEvent.click(saveButton());
 
-  test('running an inherited contract validates it by its entity', async () => {
-    await mount();
-    await pickAction('contract-run-now-button');
+      await expect.poll(() => server.patches.length).toBe(1);
 
-    await expect
-      .poll(() => inheritance.entityValidations)
-      .toEqual([`table:${TABLE.id}`]);
-    expect(server.validations).toEqual([]);
-    await expect
-      .element(page.getByText(/contract validation.*trigger.*successfully/i))
-      .toBeVisible();
-  });
+      const slaOps = server.patches[0].filter((op) =>
+        op.path.startsWith('/sla')
+      );
 
-  test('deleting the asset contract shows the inherited one again', async () => {
-    await mount(assetContract());
+      expect(slaOps).toEqual([
+        {
+          op: 'add',
+          path: '/sla',
+          value: expect.objectContaining({
+            refreshFrequency: { interval: 2, unit: 'hour' },
+          }),
+        },
+      ]);
+      await expect
+        .element(slaCard())
+        .toHaveTextContent(/updated within the last 2 hour/i);
+      await expect
+        .element(slaCard().getByCSS('.inherit-icon'))
+        .not.toBeInTheDocument();
+    });
 
-    await expect.element(headerIcon()).not.toBeInTheDocument();
+    test('an inherited contract cannot be deleted', async () => {
+      await mount();
+      await openActions();
 
-    await pickAction('delete-contract-button');
-    await userEvent.click(page.getByTestId('confirm-button'));
+      await expect
+        .element(page.getByTestId('delete-contract-button'))
+        .toBeDisabled();
+    });
 
-    await expect.poll(() => server.deletes).toEqual([CONTRACT_ID]);
-    await expect.element(title()).toHaveTextContent(PRODUCT_CONTRACT.name);
-    await expect.element(headerIcon()).toBeVisible();
-    await expect.element(termsCard()).toHaveTextContent(TERMS);
-  });
-});
+    test('running an inherited contract validates it by its entity', async () => {
+      await mount();
+      await pickAction('contract-run-now-button');
+
+      await expect
+        .poll(() => inheritance.entityValidations)
+        .toEqual([`table:${TABLE.id}`]);
+      expect(server.validations).toEqual([]);
+      await expect
+        .element(page.getByText(/contract validation.*trigger.*successfully/i))
+        .toBeVisible();
+    });
+
+    test('deleting the asset contract shows the inherited one again', async () => {
+      await mount(assetContract());
+
+      await expect.element(headerIcon()).not.toBeInTheDocument();
+
+      await pickAction('delete-contract-button');
+      await userEvent.click(page.getByTestId('confirm-button'));
+
+      await expect.poll(() => server.deletes).toEqual([CONTRACT_ID]);
+      await expect.element(title()).toHaveTextContent(PRODUCT_CONTRACT.name);
+      await expect.element(headerIcon()).toBeVisible();
+      await expect.element(termsCard()).toHaveTextContent(TERMS);
+    });
+  }
+);

@@ -39,61 +39,70 @@ const VALUE = 'schema table inline value';
 const [FIRST] = ALL_COLUMNS;
 
 const grid = () => page.getByTestId('entity-table');
-const header = () =>
-  grid().getByRole('columnheader', { name: PROPERTY.name });
+const header = () => grid().getByRole('columnheader', { name: PROPERTY.name });
 const cell = () =>
   grid()
     .getByCSS('tbody tr')
     .filter({ hasText: FIRST.name })
     .getByTestId(PROPERTY.name);
 
-describe('Schema table column-level custom property columns', suiteTimeout(120_000), () => {
-  test('the property column is hidden by default, toggleable, inline editable and kept', async () => {
-    serveEntityType('tableColumn', [PROPERTY]);
-    // The grid's data quality counts: no tests.
-    worker.use(
-      http.get('/api/v1/dataQuality/testCases', () =>
-        HttpResponse.json(EMPTY_LIST)
-      )
-    );
-    const entity = await mountEntityPage(entityConfig('Table'), ADMIN);
-    const child = entity.child as ChildServer;
+describe(
+  'Schema table column-level custom property columns',
+  suiteTimeout(120_000),
+  () => {
+    test('the property column is hidden by default, toggleable, inline editable and kept', async () => {
+      serveEntityType('tableColumn', [PROPERTY]);
+      // The grid's data quality counts: no tests.
+      worker.use(
+        http.get('/api/v1/dataQuality/testCases', () =>
+          HttpResponse.json(EMPTY_LIST)
+        )
+      );
+      const entity = await mountEntityPage(entityConfig('Table'), ADMIN);
+      const child = entity.child as ChildServer;
 
-    await expect.element(grid().getByText(FIRST.name)).toBeVisible();
-    await expect.element(header()).not.toBeInTheDocument();
+      await expect.element(grid().getByText(FIRST.name)).toBeVisible();
+      await expect.element(header()).not.toBeInTheDocument();
 
-    await userEvent.click(page.getByTestId('column-dropdown'));
-    await userEvent.click(page.getByTestId(`column-menu-item-${COLUMN_KEY}`));
-    await userEvent.keyboard('{Escape}');
+      await userEvent.click(page.getByTestId('column-dropdown'));
+      await userEvent.click(page.getByTestId(`column-menu-item-${COLUMN_KEY}`));
+      await userEvent.keyboard('{Escape}');
 
-    await expect
-      .element(page.getByTestId('column-dropdown-title'))
-      .not.toBeInTheDocument();
-    await expect.element(header()).toBeVisible();
-    await expect.element(cell().getByTestId('edit-icon')).not.toBeInTheDocument();
+      await expect
+        .element(page.getByTestId('column-dropdown-title'))
+        .not.toBeInTheDocument();
+      await expect.element(header()).toBeVisible();
+      await expect
+        .element(cell().getByTestId('edit-icon'))
+        .not.toBeInTheDocument();
 
-    await userEvent.click(cell().getByTestId('add-icon'));
-    const modal = page.getByTestId('custom-property-edit-modal');
-    await userEvent.fill(modal.getByTestId('value-input'), VALUE);
-    await userEvent.click(modal.getByTestId('inline-save-btn'));
+      await userEvent.click(cell().getByTestId('add-icon'));
+      const modal = page.getByTestId('custom-property-edit-modal');
+      await userEvent.fill(modal.getByTestId('value-input'), VALUE);
+      await userEvent.click(modal.getByTestId('inline-save-btn'));
 
-    await expect.poll(() => child.writes().length).toBe(1);
-    expect(child.writes()[0]).toMatchObject({ fqn: FIRST.fullyQualifiedName });
-    expect(
-      (child.current() as Column).extension?.[PROPERTY.name]
-    ).toBe(VALUE);
-    await expect.element(modal).not.toBeInTheDocument();
-    await expect
-      .element(cell().getByTestId('property-value'))
-      .toHaveTextContent(VALUE);
-    await expect.element(cell().getByTestId('add-icon')).not.toBeInTheDocument();
-    await expect.element(cell().getByTestId('edit-icon')).toBeVisible();
+      await expect.poll(() => child.writes().length).toBe(1);
+      expect(child.writes()[0]).toMatchObject({
+        fqn: FIRST.fullyQualifiedName,
+      });
+      expect((child.current() as Column).extension?.[PROPERTY.name]).toBe(
+        VALUE
+      );
+      await expect.element(modal).not.toBeInTheDocument();
+      await expect
+        .element(cell().getByTestId('property-value'))
+        .toHaveTextContent(VALUE);
+      await expect
+        .element(cell().getByTestId('add-icon'))
+        .not.toBeInTheDocument();
+      await expect.element(cell().getByTestId('edit-icon')).toBeVisible();
 
-    await entity.reload();
+      await entity.reload();
 
-    await expect.element(header()).toBeVisible();
-    await expect
-      .element(cell().getByTestId('property-value'))
-      .toHaveTextContent(VALUE);
-  });
-});
+      await expect.element(header()).toBeVisible();
+      await expect
+        .element(cell().getByTestId('property-value'))
+        .toHaveTextContent(VALUE);
+    });
+  }
+);

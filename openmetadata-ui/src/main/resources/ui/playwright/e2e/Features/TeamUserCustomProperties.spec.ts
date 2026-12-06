@@ -80,38 +80,44 @@ test.describe('Team custom properties', () => {
     await redirectToHomePage(page);
   });
 
-  test('set and read a string custom property on a team', migratedTo.browser('src/test/browser/custom-properties/TeamUserCustomProperties.browser.test.tsx'), async ({ page }) => {
-    test.slow();
+  test(
+    'set and read a string custom property on a team',
+    migratedTo.browser(
+      'src/test/browser/custom-properties/TeamUserCustomProperties.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.slow();
 
-    const propertyName = `cpTeam${uuid().replace(/-/g, '')}`;
-    const propertyValue = `cost-centre-${uuid()}`;
+      const propertyName = `cpTeam${uuid().replace(/-/g, '')}`;
+      const propertyValue = `cost-centre-${uuid()}`;
 
-    await settingClick(page, GlobalSettingOptions.TEAMS, true);
-    await addCustomPropertiesForEntity({
-      page,
-      propertyName,
-      customPropertyData: CUSTOM_PROPERTIES_ENTITIES.entity_team,
-      customType: STRING_PROPERTY_TYPE,
-    });
+      await settingClick(page, GlobalSettingOptions.TEAMS, true);
+      await addCustomPropertiesForEntity({
+        page,
+        propertyName,
+        customPropertyData: CUSTOM_PROPERTIES_ENTITIES.entity_team,
+        customType: STRING_PROPERTY_TYPE,
+      });
 
-    await team.visitTeamPage(page);
-    await setValueForProperty({
-      page,
-      propertyName,
-      value: propertyValue,
-      propertyType: 'string',
-      endpoint: EntityTypeEndpoint.Teams,
-    });
-    await validateValueForProperty({
-      page,
-      propertyName,
-      value: propertyValue,
-      propertyType: 'string',
-    });
+      await team.visitTeamPage(page);
+      await setValueForProperty({
+        page,
+        propertyName,
+        value: propertyValue,
+        propertyType: 'string',
+        endpoint: EntityTypeEndpoint.Teams,
+      });
+      await validateValueForProperty({
+        page,
+        propertyName,
+        value: propertyValue,
+        propertyType: 'string',
+      });
 
-    await settingClick(page, GlobalSettingOptions.TEAMS, true);
-    await deleteCreatedProperty(page, propertyName);
-  });
+      await settingClick(page, GlobalSettingOptions.TEAMS, true);
+      await deleteCreatedProperty(page, propertyName);
+    }
+  );
 });
 
 test.describe('User custom properties', () => {
@@ -135,38 +141,44 @@ test.describe('User custom properties', () => {
     await redirectToHomePage(page);
   });
 
-  test('set and read a string custom property on a user', migratedTo.browser('src/test/browser/custom-properties/TeamUserCustomProperties.browser.test.tsx'), async ({ page }) => {
-    test.slow();
+  test(
+    'set and read a string custom property on a user',
+    migratedTo.browser(
+      'src/test/browser/custom-properties/TeamUserCustomProperties.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.slow();
 
-    const propertyName = `cpUser${uuid().replace(/-/g, '')}`;
-    const propertyValue = `desk-${uuid()}`;
+      const propertyName = `cpUser${uuid().replace(/-/g, '')}`;
+      const propertyValue = `desk-${uuid()}`;
 
-    await settingClick(page, GlobalSettingOptions.USERS, true);
-    await addCustomPropertiesForEntity({
-      page,
-      propertyName,
-      customPropertyData: CUSTOM_PROPERTIES_ENTITIES.entity_user,
-      customType: STRING_PROPERTY_TYPE,
-    });
+      await settingClick(page, GlobalSettingOptions.USERS, true);
+      await addCustomPropertiesForEntity({
+        page,
+        propertyName,
+        customPropertyData: CUSTOM_PROPERTIES_ENTITIES.entity_user,
+        customType: STRING_PROPERTY_TYPE,
+      });
 
-    await visitUserProfile(page, user.responseData.name);
-    await setValueForProperty({
-      page,
-      propertyName,
-      value: propertyValue,
-      propertyType: 'string',
-      endpoint: EntityTypeEndpoint.User,
-    });
-    await validateValueForProperty({
-      page,
-      propertyName,
-      value: propertyValue,
-      propertyType: 'string',
-    });
+      await visitUserProfile(page, user.responseData.name);
+      await setValueForProperty({
+        page,
+        propertyName,
+        value: propertyValue,
+        propertyType: 'string',
+        endpoint: EntityTypeEndpoint.User,
+      });
+      await validateValueForProperty({
+        page,
+        propertyName,
+        value: propertyValue,
+        propertyType: 'string',
+      });
 
-    await settingClick(page, GlobalSettingOptions.USERS, true);
-    await deleteCreatedProperty(page, propertyName);
-  });
+      await settingClick(page, GlobalSettingOptions.USERS, true);
+      await deleteCreatedProperty(page, propertyName);
+    }
+  );
 });
 
 test.describe('Custom property settings pages', () => {
@@ -174,18 +186,22 @@ test.describe('Custom property settings pages', () => {
     await redirectToHomePage(page);
   });
 
-  test('Settings lists Teams and Users as custom-property entities', migratedTo.browser('src/test/browser/custom-properties/TeamUserCustomProperties.browser.test.tsx'), async ({
-    page,
-  }) => {
-    const options: SettingOptionsType[] = [
-      GlobalSettingOptions.TEAMS,
-      GlobalSettingOptions.USERS,
-    ];
+  test(
+    'Settings lists Teams and Users as custom-property entities',
+    migratedTo.browser(
+      'src/test/browser/custom-properties/TeamUserCustomProperties.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const options: SettingOptionsType[] = [
+        GlobalSettingOptions.TEAMS,
+        GlobalSettingOptions.USERS,
+      ];
 
-    for (const option of options) {
-      await settingClick(page, option, true);
+      for (const option of options) {
+        await settingClick(page, option, true);
 
-      await expect(page.getByTestId('add-field-button')).toBeVisible();
+        await expect(page.getByTestId('add-field-button')).toBeVisible();
+      }
     }
-  });
+  );
 });

@@ -51,94 +51,106 @@ test.describe.serial('System Level Certification Tags', () => {
     await afterAction();
   });
 
-  test('should NOT show disabled system certification tag in dropdown', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'), async ({
-    page,
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await createNewPage(browser);
-    const disabledTagFqn = 'Certification.Gold';
-    await setTagDisabledByFqn(apiContext, disabledTagFqn, true);
+  test(
+    'should NOT show disabled system certification tag in dropdown',
+    migratedTo.split(
+      'src/test/browser/tags/TagPickersDisabled.browser.test.tsx',
+      'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'
+    ),
+    async ({ page, browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      const disabledTagFqn = 'Certification.Gold';
+      await setTagDisabledByFqn(apiContext, disabledTagFqn, true);
 
-    try {
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await openCertificationDropdown(page);
+      try {
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await openCertificationDropdown(page);
 
-      // Disabled Gold tag should NOT be visible
-      await searchCertification(page, 'Gold');
-      await expect(page.getByTestId(disabledTagFqn)).not.toBeVisible();
+        // Disabled Gold tag should NOT be visible
+        await searchCertification(page, 'Gold');
+        await expect(page.getByTestId(disabledTagFqn)).not.toBeVisible();
 
-      // Other system tags should still be visible
-      await searchCertification(page, 'Silver');
-      await expect(page.getByTestId('Certification.Silver')).toBeVisible();
-      await searchCertification(page, 'Bronze');
-      await expect(page.getByTestId('Certification.Bronze')).toBeVisible();
+        // Other system tags should still be visible
+        await searchCertification(page, 'Silver');
+        await expect(page.getByTestId('Certification.Silver')).toBeVisible();
+        await searchCertification(page, 'Bronze');
+        await expect(page.getByTestId('Certification.Bronze')).toBeVisible();
 
-      await closeCertificationDropdown(page);
-    } finally {
-      await setTagDisabledByFqn(apiContext, disabledTagFqn, false);
-      await afterAction();
-    }
-  });
-
-  test('should NOT show any system certification tags when classification is disabled', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'), async ({
-    page,
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await createNewPage(browser);
-    await setCertificationClassificationDisabled(apiContext, true);
-
-    try {
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await openCertificationDropdown(page);
-
-      // All system certification tags should NOT be visible
-      for (const tagFqn of SYSTEM_CERTIFICATION_TAGS) {
-        await searchCertification(page, tagFqn.split('.')[1]);
-        await expect(page.getByTestId(tagFqn)).not.toBeVisible();
+        await closeCertificationDropdown(page);
+      } finally {
+        await setTagDisabledByFqn(apiContext, disabledTagFqn, false);
+        await afterAction();
       }
-
-      await closeCertificationDropdown(page);
-    } finally {
-      await restoreCertificationState(apiContext);
-      await afterAction();
     }
-  });
+  );
 
-  test('should show certifications after re-enabling classification', migratedTo.split('src/test/browser/tags/TagPickersDisabled.browser.test.tsx', 'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'), async ({
-    page,
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await createNewPage(browser);
-    await setCertificationClassificationDisabled(apiContext, true);
+  test(
+    'should NOT show any system certification tags when classification is disabled',
+    migratedTo.split(
+      'src/test/browser/tags/TagPickersDisabled.browser.test.tsx',
+      'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'
+    ),
+    async ({ page, browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      await setCertificationClassificationDisabled(apiContext, true);
 
-    try {
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await openCertificationDropdown(page);
+      try {
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await openCertificationDropdown(page);
 
-      for (const tagFqn of SYSTEM_CERTIFICATION_TAGS) {
-        await searchCertification(page, tagFqn.split('.')[1]);
-        await expect(page.getByTestId(tagFqn)).not.toBeVisible();
+        // All system certification tags should NOT be visible
+        for (const tagFqn of SYSTEM_CERTIFICATION_TAGS) {
+          await searchCertification(page, tagFqn.split('.')[1]);
+          await expect(page.getByTestId(tagFqn)).not.toBeVisible();
+        }
+
+        await closeCertificationDropdown(page);
+      } finally {
+        await restoreCertificationState(apiContext);
+        await afterAction();
       }
-
-      await closeCertificationDropdown(page);
-      await restoreCertificationState(apiContext);
-
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await openCertificationDropdown(page);
-
-      for (const tagFqn of SYSTEM_CERTIFICATION_TAGS) {
-        await searchCertification(page, tagFqn.split('.')[1]);
-        await expect(page.getByTestId(tagFqn)).toBeVisible();
-      }
-
-      await closeCertificationDropdown(page);
-    } finally {
-      await restoreCertificationState(apiContext);
-      await afterAction();
     }
-  });
+  );
+
+  test(
+    'should show certifications after re-enabling classification',
+    migratedTo.split(
+      'src/test/browser/tags/TagPickersDisabled.browser.test.tsx',
+      'TagResourceIT#search_pickerFilterLeavesOutDisabledTagsAndDisabledClassifications'
+    ),
+    async ({ page, browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      await setCertificationClassificationDisabled(apiContext, true);
+
+      try {
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await openCertificationDropdown(page);
+
+        for (const tagFqn of SYSTEM_CERTIFICATION_TAGS) {
+          await searchCertification(page, tagFqn.split('.')[1]);
+          await expect(page.getByTestId(tagFqn)).not.toBeVisible();
+        }
+
+        await closeCertificationDropdown(page);
+        await restoreCertificationState(apiContext);
+
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await openCertificationDropdown(page);
+
+        for (const tagFqn of SYSTEM_CERTIFICATION_TAGS) {
+          await searchCertification(page, tagFqn.split('.')[1]);
+          await expect(page.getByTestId(tagFqn)).toBeVisible();
+        }
+
+        await closeCertificationDropdown(page);
+      } finally {
+        await restoreCertificationState(apiContext);
+        await afterAction();
+      }
+    }
+  );
 });

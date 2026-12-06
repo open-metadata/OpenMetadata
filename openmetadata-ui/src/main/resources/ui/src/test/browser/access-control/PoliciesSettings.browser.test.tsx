@@ -23,7 +23,11 @@ import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, test } from 'vitest';
 import { Locator, page, userEvent } from 'vitest/browser';
-import { Effect, Operation, Policy } from '../../../generated/entity/policies/policy';
+import {
+  Effect,
+  Operation,
+  Policy,
+} from '../../../generated/entity/policies/policy';
 import { openPicker } from '../entity-matrix/entityMatrix';
 import {
   DATA_CONSUMER_POLICY,
@@ -70,11 +74,14 @@ const mount = async (url: string, ready: Locator) => {
 const serveConditionValidation = () => {
   const checked: string[] = [];
   worker.use(
-    http.get('/api/v1/policies/validation/condition/:expression', ({ params }) => {
-      checked.push(String(params.expression));
+    http.get(
+      '/api/v1/policies/validation/condition/:expression',
+      ({ params }) => {
+        checked.push(String(params.expression));
 
-      return new HttpResponse(null, { status: 204 });
-    })
+        return new HttpResponse(null, { status: 204 });
+      }
+    )
   );
 
   return checked;
@@ -99,7 +106,9 @@ const toast = (text: string) =>
 /** Picks `option` in a core Autocomplete and waits for its chip. */
 const pick = async (field: Locator, option: string) => {
   await userEvent.fill(field.getByRole('combobox'), option);
-  await userEvent.click(page.getByRole('option', { name: option, exact: true }));
+  await userEvent.click(
+    page.getByRole('option', { name: option, exact: true })
+  );
 
   await expect
     .element(
@@ -116,7 +125,10 @@ const pick = async (field: Locator, option: string) => {
 
 /** Fills the rule form: name, all resources and operations, a valid condition. */
 const fillRule = async (checked: string[], name: string) => {
-  await userEvent.fill(page.getByTestId('rule-name').getByRole('textbox'), name);
+  await userEvent.fill(
+    page.getByTestId('rule-name').getByRole('textbox'),
+    name
+  );
   await pick(page.getByTestId('resources'), 'All');
   await pick(page.getByTestId('operations'), 'All');
   const condition = page.getByTestId('condition').getByRole('combobox');
@@ -161,7 +173,9 @@ describe('Settings › Policies', suiteTimeout(150_000), () => {
 
     const card = ruleCard('Rule-test');
 
-    await expect.element(card.getByTestId('resources')).toHaveTextContent('All');
+    await expect
+      .element(card.getByTestId('resources'))
+      .toHaveTextContent('All');
     await expect
       .element(card.getByTestId('operations'))
       .toHaveTextContent('All');
@@ -244,7 +258,9 @@ describe('Settings › Policies', suiteTimeout(150_000), () => {
 
     await expect.element(ruleCard('Renamed-rule')).not.toBeInTheDocument();
 
-    await userEvent.click(page.getByTestId(`manage-button-${VIEW_ALL_RULE.name}`));
+    await userEvent.click(
+      page.getByTestId(`manage-button-${VIEW_ALL_RULE.name}`)
+    );
     await userEvent.click(page.getByTestId('delete-rule'));
 
     await expect
@@ -263,7 +279,9 @@ describe('Settings › Policies', suiteTimeout(150_000), () => {
     });
     serveAccessControl({
       roles: [linkedRole],
-      teams: [{ ...ORGANIZATION, policies: [ref(ORGANIZATION_POLICY, 'policy')] }],
+      teams: [
+        { ...ORGANIZATION, policies: [ref(ORGANIZATION_POLICY, 'policy')] },
+      ],
     });
     await mount(POLICIES_URL, policyLink(ORGANIZATION_POLICY));
     await userEvent.click(policyLink(ORGANIZATION_POLICY));
@@ -275,7 +293,9 @@ describe('Settings › Policies', suiteTimeout(150_000), () => {
     await userEvent.click(page.getByRole('tab', { name: /^Roles/ }));
 
     await expect
-      .element(page.getByRole('tabpanel').getByRole('link', { name: 'Policy role' }))
+      .element(
+        page.getByRole('tabpanel').getByRole('link', { name: 'Policy role' })
+      )
       .toBeVisible();
 
     await userEvent.click(page.getByRole('tab', { name: /^Teams/ }));
@@ -304,7 +324,9 @@ describe('Settings › Policies', suiteTimeout(150_000), () => {
     await expect.element(policyLink(POLICY)).not.toBeInTheDocument();
 
     expect(server.deletes).toHaveLength(1);
-    expect(server.deletes[0]).toMatch(/^policies:Policy-test\?.*hardDelete=true/);
+    expect(server.deletes[0]).toMatch(
+      /^policies:Policy-test\?.*hardDelete=true/
+    );
   });
 
   test('deletes a policy from its manage menu', async () => {
@@ -322,6 +344,8 @@ describe('Settings › Policies', suiteTimeout(150_000), () => {
     await expect.element(policyLink(POLICY)).not.toBeInTheDocument();
 
     expect(server.deletes).toHaveLength(1);
-    expect(server.deletes[0]).toMatch(/^policies:Policy-test\?.*hardDelete=true/);
+    expect(server.deletes[0]).toMatch(
+      /^policies:Policy-test\?.*hardDelete=true/
+    );
   });
 });

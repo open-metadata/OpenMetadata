@@ -184,138 +184,152 @@ test.describe(
       }
     });
 
-    test('contract task and activity links open the asset Contract tab', migratedTo.browser(BROWSER_TEST), async ({
-      page,
-    }) => {
-      const contractPath = `/dataContract/${getEncodedFqn(
-        approvedSchemaContract.fullyQualifiedName
-      )}`;
-      const schemaContractUrl = new RegExp(
-        `/databaseSchema/${getEncodedFqn(
-          schemaFqn(approvedSchemaTable)
-        )}/contract$`
-      );
-
-      await test.step('task link lands on the schema Contract tab', async () => {
-        await page.goto(`${contractPath}/activity_feed/tasks`);
-
-        await expect(page).toHaveURL(schemaContractUrl);
-        await expect(page.getByTestId('contract-title')).toHaveText(
-          approvedSchemaContract.name
+    test(
+      'contract task and activity links open the asset Contract tab',
+      migratedTo.browser(BROWSER_TEST),
+      async ({ page }) => {
+        const contractPath = `/dataContract/${getEncodedFqn(
+          approvedSchemaContract.fullyQualifiedName
+        )}`;
+        const schemaContractUrl = new RegExp(
+          `/databaseSchema/${getEncodedFqn(
+            schemaFqn(approvedSchemaTable)
+          )}/contract$`
         );
-      });
 
-      await test.step('activity link lands on the schema Contract tab', async () => {
-        await page.goto(contractPath);
+        await test.step('task link lands on the schema Contract tab', async () => {
+          await page.goto(`${contractPath}/activity_feed/tasks`);
 
-        await expect(page).toHaveURL(schemaContractUrl);
-        await expect(page.getByTestId('contract-title')).toHaveText(
-          approvedSchemaContract.name
-        );
-      });
-    });
+          await expect(page).toHaveURL(schemaContractUrl);
+          await expect(page.getByTestId('contract-title')).toHaveText(
+            approvedSchemaContract.name
+          );
+        });
 
-    test('table inherits only an approved schema contract', migratedTo.split(
+        await test.step('activity link lands on the schema Contract tab', async () => {
+          await page.goto(contractPath);
+
+          await expect(page).toHaveURL(schemaContractUrl);
+          await expect(page.getByTestId('contract-title')).toHaveText(
+            approvedSchemaContract.name
+          );
+        });
+      }
+    );
+
+    test(
+      'table inherits only an approved schema contract',
+      migratedTo.split(
         BROWSER_TEST,
         'DataContractInheritanceIT#aTableInheritsOnlyAnApprovedSchemaContract'
-      ), async ({
-      page,
-    }) => {
-      await test.step('approved schema contract is inherited', async () => {
-        await page.goto(
-          `/table/${getEncodedFqn(
-            approvedSchemaTable.entityResponseData.fullyQualifiedName ?? ''
-          )}/contract`
-        );
-        await waitForAllLoadersToDisappear(page);
+      ),
+      async ({ page }) => {
+        await test.step('approved schema contract is inherited', async () => {
+          await page.goto(
+            `/table/${getEncodedFqn(
+              approvedSchemaTable.entityResponseData.fullyQualifiedName ?? ''
+            )}/contract`
+          );
+          await waitForAllLoadersToDisappear(page);
 
+          await expect(page.getByTestId('contract-title')).toHaveText(
+            approvedSchemaContract.name
+          );
+          await expect(
+            page
+              .getByTestId('contract-header-container')
+              .locator('.inherit-icon')
+          ).toBeVisible();
+        });
+
+        await test.step('draft schema contract is not inherited', async () => {
+          await page.goto(
+            `/table/${getEncodedFqn(
+              draftSchemaTable.entityResponseData.fullyQualifiedName ?? ''
+            )}/contract`
+          );
+          await waitForAllLoadersToDisappear(page);
+
+          await expect(page.getByTestId('add-contract-button')).toBeVisible();
+          await expect(page.getByTestId('contract-title')).toBeHidden();
+        });
+      }
+    );
+
+    test(
+      'schema activity feed lists its contract and links to it',
+      migratedTo.split(
+        BROWSER_TEST,
+        'ActivityResourceIT#test_getEntityActivity_includesItsDataContractActivity'
+      ),
+      async ({ browser, page }) => {
+        const schemaPath = `databaseSchema/${getEncodedFqn(
+          schemaFqn(approvedSchemaTable)
+        )}`;
+        // The poller's own "Created dataContract: <name>" event lands whenever it
+        // catches up, so the feed may hold one or two identical cards; the seed
+        // marker keeps the locator on exactly one of them.
+        const summary = `Created dataContract: ${
+          approvedSchemaContract.name
+        } (seed ${uuid()})`;
+        const { apiContext, afterAction } = await performAdminLogin(browser);
+        try {
+          await seedContractActivity(
+            apiContext,
+            approvedSchemaContract,
+            summary,
+            {
+              eventType: 'EntityCreated',
+            }
+          );
+        } finally {
+          await afterAction();
+        }
+
+        await openActivityFeed(page, schemaPath);
+        const contractLink = feedEntry(page, summary)
+          .getByTestId('entity-link')
+          .filter({ hasText: approvedSchemaContract.name });
+
+        await expect(contractLink).toBeVisible();
+
+        await contractLink.click();
+
+        await expect(page).toHaveURL(new RegExp(`/${schemaPath}/contract$`));
         await expect(page.getByTestId('contract-title')).toHaveText(
           approvedSchemaContract.name
         );
-        await expect(
-          page.getByTestId('contract-header-container').locator('.inherit-icon')
-        ).toBeVisible();
-      });
-
-      await test.step('draft schema contract is not inherited', async () => {
-        await page.goto(
-          `/table/${getEncodedFqn(
-            draftSchemaTable.entityResponseData.fullyQualifiedName ?? ''
-          )}/contract`
-        );
-        await waitForAllLoadersToDisappear(page);
-
-        await expect(page.getByTestId('add-contract-button')).toBeVisible();
-        await expect(page.getByTestId('contract-title')).toBeHidden();
-      });
-    });
-
-    test('schema activity feed lists its contract and links to it', migratedTo.split(BROWSER_TEST, 'ActivityResourceIT#test_getEntityActivity_includesItsDataContractActivity'), async ({
-      browser,
-      page,
-    }) => {
-      const schemaPath = `databaseSchema/${getEncodedFqn(
-        schemaFqn(approvedSchemaTable)
-      )}`;
-      // The poller's own "Created dataContract: <name>" event lands whenever it
-      // catches up, so the feed may hold one or two identical cards; the seed
-      // marker keeps the locator on exactly one of them.
-      const summary = `Created dataContract: ${
-        approvedSchemaContract.name
-      } (seed ${uuid()})`;
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      try {
-        await seedContractActivity(
-          apiContext,
-          approvedSchemaContract,
-          summary,
-          {
-            eventType: 'EntityCreated',
-          }
-        );
-      } finally {
-        await afterAction();
       }
+    );
 
-      await openActivityFeed(page, schemaPath);
-      const contractLink = feedEntry(page, summary)
-        .getByTestId('entity-link')
-        .filter({ hasText: approvedSchemaContract.name });
+    test(
+      'table activity feed shows its contract status change',
+      migratedTo.split(
+        BROWSER_TEST,
+        'ActivityResourceIT#test_getEntityActivity_includesItsDataContractActivity'
+      ),
+      async ({ browser, page }) => {
+        const summary = `Status of ${tableContract.name} changed to Approved`;
+        const { apiContext, afterAction } = await performAdminLogin(browser);
+        try {
+          await seedContractActivity(apiContext, tableContract, summary, {
+            eventType: 'EntityUpdated',
+            fieldName: 'entityStatus',
+            newValue: 'Approved',
+          });
+        } finally {
+          await afterAction();
+        }
 
-      await expect(contractLink).toBeVisible();
+        await openActivityFeed(
+          page,
+          `table/${getEncodedFqn(
+            contractTable.entityResponseData.fullyQualifiedName ?? ''
+          )}`
+        );
 
-      await contractLink.click();
-
-      await expect(page).toHaveURL(new RegExp(`/${schemaPath}/contract$`));
-      await expect(page.getByTestId('contract-title')).toHaveText(
-        approvedSchemaContract.name
-      );
-    });
-
-    test('table activity feed shows its contract status change', migratedTo.split(BROWSER_TEST, 'ActivityResourceIT#test_getEntityActivity_includesItsDataContractActivity'), async ({
-      browser,
-      page,
-    }) => {
-      const summary = `Status of ${tableContract.name} changed to Approved`;
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      try {
-        await seedContractActivity(apiContext, tableContract, summary, {
-          eventType: 'EntityUpdated',
-          fieldName: 'entityStatus',
-          newValue: 'Approved',
-        });
-      } finally {
-        await afterAction();
+        await expect(feedEntry(page, summary)).toBeVisible();
       }
-
-      await openActivityFeed(
-        page,
-        `table/${getEncodedFqn(
-          contractTable.entityResponseData.fullyQualifiedName ?? ''
-        )}`
-      );
-
-      await expect(feedEntry(page, summary)).toBeVisible();
-    });
+    );
   }
 );

@@ -79,6 +79,7 @@ describe('Team and user custom properties', suiteTimeout(120_000), () => {
 
     await expect.poll(() => teams.patches.length).toBe(1);
     expect(teams.current(team.name)?.extension).toEqual({ cpTeam: VALUE });
+
     await expectCardShows(card('cpTeam'), 'string', VALUE);
   });
 
@@ -99,6 +100,7 @@ describe('Team and user custom properties', suiteTimeout(120_000), () => {
 
     await expect.poll(() => users.patches.length).toBe(1);
     expect(users.current(user.name)?.extension).toEqual({ cpUser: VALUE });
+
     await expectCardShows(card('cpUser'), 'string', VALUE);
   });
 });

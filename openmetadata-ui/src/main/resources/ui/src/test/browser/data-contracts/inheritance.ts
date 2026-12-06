@@ -69,7 +69,8 @@ const merge = (own: DataContract, parent: DataContract): DataContract => {
       (parent.termsOfUse && { ...parent.termsOfUse, inherited: true }),
     sla: own.sla ?? (parent.sla && { ...parent.sla, inherited: true }),
     security:
-      own.security ?? (parent.security && { ...parent.security, inherited: true }),
+      own.security ??
+      (parent.security && { ...parent.security, inherited: true }),
     semantics: parent.semantics
       ? [...parentRules, ...(own.semantics ?? [])]
       : own.semantics,

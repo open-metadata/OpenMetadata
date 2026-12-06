@@ -24,11 +24,11 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { ActivityEventType } from '../../../generated/entity/activity/activityEvent';
 import {
   DataContract,
   EntityStatus,
 } from '../../../generated/entity/data/dataContract';
-import { ActivityEventType } from '../../../generated/entity/activity/activityEvent';
 import {
   entityConfig,
   mountEntityPage,
@@ -52,7 +52,11 @@ const SCHEMA_REF = {
   type: 'databaseSchema',
   fullyQualifiedName: SCHEMA.fullyQualifiedName,
 };
-const TABLE = { id: makeTable().id, type: 'table', fullyQualifiedName: TABLE_FQN };
+const TABLE = {
+  id: makeTable().id,
+  type: 'table',
+  fullyQualifiedName: TABLE_FQN,
+};
 
 /** As the server returns it: its entity reference carries only id and type. */
 const contractOn = (
@@ -101,7 +105,10 @@ const serveActivity = (events: object[]) => {
     http.get('/api/v1/activity/entity/:type/name/:fqn', ({ params }) => {
       requests.push(`${params.type}:${params.fqn}`);
 
-      return HttpResponse.json({ data: events, paging: { total: events.length } });
+      return HttpResponse.json({
+        data: events,
+        paging: { total: events.length },
+      });
     }),
     // Each card shows its actor's profile.
     http.get('/api/v1/users/name/:name', () => HttpResponse.json(ADMIN.user))
@@ -113,7 +120,11 @@ const serveActivity = (events: object[]) => {
 const contractEvent = (
   contract: DataContract,
   summary: string,
-  change: { eventType: ActivityEventType; fieldName?: string; newValue?: string }
+  change: {
+    eventType: ActivityEventType;
+    fieldName?: string;
+    newValue?: string;
+  }
 ) => ({
   id: uid('ac71e000', summary.length),
   about: `<#E::dataContract::${contract.fullyQualifiedName}>`,
@@ -189,7 +200,9 @@ describe('Data contract on a database schema', suiteTimeout(120_000), () => {
     serveContractByName(SCHEMA_CONTRACT);
     serveDataContracts(SCHEMA_REF, SCHEMA_CONTRACT);
     await mountEntityPage(
-      schemaPage(`/databaseSchema/${SCHEMA.fullyQualifiedName}/activity_feed/all`),
+      schemaPage(
+        `/databaseSchema/${SCHEMA.fullyQualifiedName}/activity_feed/all`
+      ),
       ADMIN
     );
     const link = feedEntry(summary)
@@ -220,7 +233,10 @@ describe('Data contract on a database schema', suiteTimeout(120_000), () => {
       }),
     ]);
     await mountEntityPage(
-      { ...entityConfig('Table'), url: `/table/${TABLE_FQN}/activity_feed/all` },
+      {
+        ...entityConfig('Table'),
+        url: `/table/${TABLE_FQN}/activity_feed/all`,
+      },
       ADMIN
     );
 
