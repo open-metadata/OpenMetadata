@@ -22,6 +22,10 @@ export interface TreeSelectNode<T = unknown> {
   isLeaf?: boolean;
   disabled?: boolean;
   icon?: ReactNode;
+  /** Secondary line rendered under the label, e.g. the parent group of a flat result. */
+  description?: ReactNode;
+  /** Hover text for the row; defaults to `label`. */
+  title?: string;
   /** Additional class name for the icon wrapper. */
   iconClassName?: string;
   allowSelection?: boolean;
