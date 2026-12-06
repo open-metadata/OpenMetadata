@@ -12,6 +12,7 @@
  */
 import { Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { installServerLoadReducers } from '../../support/fixtures/serverLoad';
 import { UserClass } from '../../support/user/UserClass';
 import {
@@ -72,74 +73,85 @@ test.describe(
   'First-login welcome screen',
   { tag: ['@Features', DOMAIN_TAGS.PLATFORM] },
   () => {
-    test('shows once on the classic home and closes to the landing page', async ({
-      browser,
-      firstLoginPage: page,
-      firstLoginUser,
-    }) => {
-      // The home records the welcome screen on the user in the background; the
-      // later steps read it back from the server, so they wait for that write.
-      const welcomeRecorded = page.waitForResponse(
-        (response) =>
-          response.request().method() === 'PATCH' &&
-          response
-            .url()
-            .includes(`/api/v1/users/${firstLoginUser.responseData.id}`)
-      );
-      await openHome(page, '/my-data');
+    test(
+      'shows once on the classic home and closes to the landing page',
+      migratedTo.split(
+        'src/test/browser/landing-page/WelcomeScreen.browser.test.tsx',
+        'UserResourceIT#test_isFirstTimeUserPersistsAcrossSessionsAndPut'
+      ),
+      async ({ browser, firstLoginPage: page, firstLoginUser }) => {
+        // The home records the welcome screen on the user in the background; the
+        // later steps read it back from the server, so they wait for that write.
+        const welcomeRecorded = page.waitForResponse(
+          (response) =>
+            response.request().method() === 'PATCH' &&
+            response
+              .url()
+              .includes(`/api/v1/users/${firstLoginUser.responseData.id}`)
+        );
+        await openHome(page, '/my-data');
 
-      await test.step('the first visit shows the welcome screen', async () => {
-        await expect(page.getByTestId('welcome-screen')).toBeVisible();
-        await expect(page.getByTestId('welcome-screen-img')).toBeVisible();
-        expect((await welcomeRecorded).status()).toBe(200);
-      });
+        await test.step('the first visit shows the welcome screen', async () => {
+          await expect(page.getByTestId('welcome-screen')).toBeVisible();
+          await expect(page.getByTestId('welcome-screen-img')).toBeVisible();
+          expect((await welcomeRecorded).status()).toBe(200);
+        });
 
-      await test.step('closing it shows the landing page', async () => {
-        await clickIgnoringToasts(page.getByTestId('welcome-screen-close-btn'));
+        await test.step('closing it shows the landing page', async () => {
+          await clickIgnoringToasts(
+            page.getByTestId('welcome-screen-close-btn')
+          );
 
-        await expect(page.getByTestId('home-page-surface')).toBeVisible();
-        await expect(page.getByTestId('welcome-screen')).toBeHidden();
-      });
+          await expect(page.getByTestId('home-page-surface')).toBeVisible();
+          await expect(page.getByTestId('welcome-screen')).toBeHidden();
+        });
 
-      await test.step('it does not come back on the next visit', async () => {
-        await page.reload({ waitUntil: 'domcontentloaded' });
-        await waitForAllLoadersToDisappear(page);
+        await test.step('it does not come back on the next visit', async () => {
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await waitForAllLoadersToDisappear(page);
 
-        await expect(page.getByTestId('home-page-surface')).toBeVisible();
-        await expect(page.getByTestId('welcome-screen')).toBeHidden();
-      });
+          await expect(page.getByTestId('home-page-surface')).toBeVisible();
+          await expect(page.getByTestId('welcome-screen')).toBeHidden();
+        });
 
-      await test.step('it does not come back in another browser', async () => {
-        const otherBrowserPage = await browser.newPage();
+        await test.step('it does not come back in another browser', async () => {
+          const otherBrowserPage = await browser.newPage();
 
-        try {
-          await signInAsFirstLogin(otherBrowserPage, firstLoginUser);
-          await openHome(otherBrowserPage, '/my-data');
+          try {
+            await signInAsFirstLogin(otherBrowserPage, firstLoginUser);
+            await openHome(otherBrowserPage, '/my-data');
 
-          await expect(
-            otherBrowserPage.getByTestId('home-page-surface')
-          ).toBeVisible();
-          await expect(
-            otherBrowserPage.getByTestId('welcome-screen')
-          ).toBeHidden();
-        } finally {
-          await otherBrowserPage.close();
-        }
-      });
-    });
+            await expect(
+              otherBrowserPage.getByTestId('home-page-surface')
+            ).toBeVisible();
+            await expect(
+              otherBrowserPage.getByTestId('welcome-screen')
+            ).toBeHidden();
+          } finally {
+            await otherBrowserPage.close();
+          }
+        });
+      }
+    );
 
-    test('classic: connect a data source opens the database service wizard', async ({
-      firstLoginPage: page,
-    }) => {
-      await openHome(page, '/my-data');
+    test(
+      'classic: connect a data source opens the database service wizard',
+      migratedTo.browser(
+        'src/test/browser/landing-page/WelcomeScreen.browser.test.tsx'
+      ),
+      async ({ firstLoginPage: page }) => {
+        await openHome(page, '/my-data');
 
-      await clickIgnoringToasts(page.getByTestId('welcome-screen-connect-btn'));
+        await clickIgnoringToasts(
+          page.getByTestId('welcome-screen-connect-btn')
+        );
 
-      const connectors = page.getByTestId('select-service');
+        const connectors = page.getByTestId('select-service');
 
-      await expect(connectors.getByTestId('Mysql')).toBeVisible();
-      await expect(connectors.getByTestId('Looker')).toBeHidden();
-    });
+        await expect(connectors.getByTestId('Mysql')).toBeVisible();
+        await expect(connectors.getByTestId('Looker')).toBeHidden();
+      }
+    );
 
     test('classic: take a product tour opens the tour', async ({
       firstLoginPage: page,

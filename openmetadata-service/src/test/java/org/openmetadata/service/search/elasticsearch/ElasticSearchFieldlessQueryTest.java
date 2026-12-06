@@ -38,8 +38,11 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.search.ReadOperation;
+import org.openmetadata.service.search.ReadPolicy;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.nlq.NLQService;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
 
@@ -122,7 +125,7 @@ class ElasticSearchFieldlessQueryTest {
             .withSortFieldParam("_score")
             .withSortOrder("desc");
 
-    try (Response response = manager.searchWithNLQ(request, subject())) {
+    try (Response response = manager.searchWithNLQ(request, AccessScope.forUser(subject()))) {
       assertEquals(200, response.getStatus());
     }
 
@@ -189,14 +192,15 @@ class ElasticSearchFieldlessQueryTest {
 
   private void aggregate(String index, String query) throws Exception {
     new ElasticSearchAggregationManager(client)
-        .aggregate(
-            new AggregationRequest()
-                .withIndex(index)
-                .withQuery(query)
-                .withFieldName("entityType")
-                .withFieldValue("")
-                .withSize(10),
-            null)
+        .executeAggregate(
+            new ReadOperation.Aggregate(
+                new AggregationRequest()
+                    .withIndex(index)
+                    .withQuery(query)
+                    .withFieldName("entityType")
+                    .withFieldValue("")
+                    .withSize(10)),
+            ReadPolicy.UNRESTRICTED)
         .close();
   }
 

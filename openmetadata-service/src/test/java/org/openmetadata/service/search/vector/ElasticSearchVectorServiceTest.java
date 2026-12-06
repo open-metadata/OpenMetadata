@@ -1,6 +1,5 @@
 package org.openmetadata.service.search.vector;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -40,7 +39,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.commons.lang3.function.FailableRunnable;
 import org.apache.hc.core5.http.HttpEntity;
@@ -90,8 +92,20 @@ class ElasticSearchVectorServiceTest {
     when(mockEmbeddingClient.embedQuery(any(String.class)))
         .thenReturn(new float[] {0.1f, 0.2f, 0.3f});
 
-    vectorService = new ElasticSearchVectorService(mockEsClient, mockEmbeddingClient);
+    vectorService = new ElasticSearchVectorService(mockEsClient, mockEmbeddingClient, cleanup);
   }
+
+  // Entity ids the database no longer holds live, and the cleanups a promotion started.
+  private final Set<String> deletedEntities = ConcurrentHashMap.newKeySet();
+  private final List<Runnable> startedCleanups = new ArrayList<>();
+  private final List<Runnable> scheduledChecks = new ArrayList<>();
+  private final ChunkIndexCleanup cleanup =
+      new ChunkIndexCleanup(
+          (entityType, ids) ->
+              ids.stream().filter(id -> !deletedEntities.contains(id)).collect(Collectors.toSet()),
+          () -> mock(ChunkSetHealRunner.Lease.class),
+          startedCleanups::add,
+          (period, check) -> scheduledChecks.add(check));
 
   private final ListAppender<ILoggingEvent> serviceLog = new ListAppender<>();
 
@@ -719,8 +733,13 @@ class ElasticSearchVectorServiceTest {
     assertTrue(
         VectorDocBuilder.fromEntity(table, mockEmbeddingClient).size() > 1,
         "the entity spans several chunks");
-    Response ok = response(200, "{\"errors\":false,\"items\":[]}");
+    Response ok =
+        response(
+            200,
+            "{\"errors\":false,\"items\":[{\"index\":{\"status\":201,\"_seq_no\":1,"
+                + "\"_primary_term\":1}}]}");
     Response noAlias = response(404, "{\"status\":404}");
+    Response nothingStored = nothingStored();
     Response rejected =
         response(
             200,
@@ -731,6 +750,9 @@ class ElasticSearchVectorServiceTest {
             invocation -> {
               Request request = invocation.getArgument(0);
               Response answer = request.getEndpoint().endsWith("/_alias") ? noAlias : ok;
+              if (request.getEndpoint().endsWith(MGET)) {
+                answer = nothingStored;
+              }
               if ("/_bulk".equals(request.getEndpoint())
                   && bodyText(request).contains("\"_id\":\"" + parentId + "_1\"")) {
                 answer = rejected;
@@ -748,15 +770,18 @@ class ElasticSearchVectorServiceTest {
         bulks.add(bodyText(request));
       }
     }
-    assertEquals(2, bulks.size(), "the reservation, then the rejected bulk that stops the write");
+    assertEquals(
+        5, bulks.size(), "the reservation, then the rejected bulk, tried four times, stops it");
     assertTrue(bulks.getFirst().contains("\"_id\":\"" + parentId + "_0\""), bulks::toString);
     assertFalse(
         bulks.getFirst().contains("\"fingerprint\""),
         "the reservation raises the count without marking the set current");
-    assertTrue(bulks.get(1).contains("\"_id\":\"" + parentId + "_1\""), bulks::toString);
-    assertFalse(
-        bulks.get(1).contains("\"_id\":\"" + parentId + "_0\""),
-        "the header is not written beside the rejected chunk");
+    for (String rejectedBulk : bulks.subList(1, bulks.size())) {
+      assertTrue(rejectedBulk.contains("\"_id\":\"" + parentId + "_1\""), bulks::toString);
+      assertFalse(
+          rejectedBulk.contains("\"_id\":\"" + parentId + "_0\""),
+          "the header is not written beside the rejected chunk");
+    }
   }
 
   @Test
@@ -777,7 +802,6 @@ class ElasticSearchVectorServiceTest {
     promoteEveryEntityIndex(staged);
 
     assertFalse(written, "the caller is told about the miss, to count and retry it");
-    assertEquals(0, sentCount("PUT", "/" + staged + "/_mapping"), "a missed write saves no flag");
     assertEquals(1, sentCount("POST", "/_aliases"), "the generation goes live");
   }
 
@@ -785,14 +809,13 @@ class ElasticSearchVectorServiceTest {
   void aProviderFailureWithNoLiveChunksStillPromotes() throws Exception {
     when(mockEmbeddingClient.isAvailable()).thenReturn(true);
     when(mockEmbeddingClient.embed(any(String.class))).thenThrow(new IllegalStateException("429"));
-    answerByEndpointContaining(freshInstallRules(LIVE_DOC, response(404, "{}")));
+    answerByEndpointContaining(freshInstallRules(LIVE_READ, nothingStored()));
     String staged = vectorService.beginStagedChunkRecreate();
 
     boolean written = vectorService.backfillEntityChunks(orders(), staged);
     promoteEveryEntityIndex(staged);
 
     assertFalse(written);
-    assertEquals(0, sentCount("PUT", "/" + staged + "/_mapping"));
     assertEquals(1, sentCount("POST", "/_aliases"), "the generation goes live");
   }
 
@@ -801,55 +824,12 @@ class ElasticSearchVectorServiceTest {
     when(mockEmbeddingClient.isAvailable()).thenReturn(false);
     String staged = vectorService.getChunkIndexName() + "_g1";
     vectorService.latchParticipantStagedTarget(staged);
-    answerByEndpointContaining(rules(LIVE_DOC, response(404, "{}")));
+    answerByEndpointContaining(rules(LIVE_READ, nothingStored()));
 
     boolean written = vectorService.backfillEntityChunks(orders(), staged);
 
     assertFalse(written);
     verify(mockEmbeddingClient, never()).embed(any(String.class));
-  }
-
-  @Test
-  void aFailedDeleteBlocksPromotionAndSavesItsFlagOnce() throws Exception {
-    answerByEndpointContaining(
-        freshInstallRules(
-            "/_bulk", response(503, "{\"error\":\"unavailable\"}"), "/_doc/", chunkHeader()));
-    String staged = vectorService.beginStagedChunkRecreate();
-
-    for (int i = 0; i < 3; i++) {
-      vectorService.deleteEntityChunks(UUID.randomUUID().toString());
-    }
-    promoteEveryEntityIndex(staged);
-
-    JsonNode flag = bodyOf(sentRequest("PUT", "/" + staged + "/_mapping"));
-    assertTrue(flag.path("_meta").path("incompleteChunkWrites").asBoolean());
-    assertEquals(1, sentCount("PUT", "/" + staged + "/_mapping"), "one flag per generation");
-    assertEquals(0, sentCount("POST", "/_aliases"), "no alias swap");
-    assertTrue(logged(Level.WARN, "a delete of a removed entity's chunks failed"));
-  }
-
-  @Test
-  void aParticipantThatCannotSaveTheDeleteFlagFailsItsPartitionUntilARetrySavesIt()
-      throws Exception {
-    String staged = vectorService.getChunkIndexName() + "_g1";
-    vectorService.latchParticipantStagedTarget(staged);
-    answerByEndpointContaining(
-        rules(
-            "/_bulk",
-            response(503, "{\"error\":\"unavailable\"}"),
-            "/" + staged + "/_mapping",
-            response(503, "{\"error\":\"unavailable\"}"),
-            "/_doc/",
-            chunkHeader()));
-
-    vectorService.deleteEntityChunks(orders().getId().toString());
-
-    assertThrows(IllegalStateException.class, vectorService::requireStagedChunkFailuresRecorded);
-
-    answerByEndpointContaining(rules());
-    assertDoesNotThrow(vectorService::requireStagedChunkFailuresRecorded);
-    JsonNode flag = bodyOf(sentRequest("PUT", "/" + staged + "/_mapping"));
-    assertTrue(flag.path("_meta").path("incompleteChunkWrites").asBoolean());
   }
 
   @Test
@@ -862,6 +842,164 @@ class ElasticSearchVectorServiceTest {
 
     assertEquals(0, sentCount("POST", "/_aliases"), "no alias swap");
     assertTrue(logged(Level.WARN, "the entity indexes of [table] kept their live index"));
+    assertEquals(List.of(), startedCleanups, "an index that stays live needs no new sweep");
+  }
+
+  /**
+   * A server that has not found the generation yet deletes an entity from the live index only. The
+   * generation the run wrote still holds its chunks, so it is checked against the database before
+   * the swap, and they are removed from it first.
+   */
+  @Test
+  void aDeleteAServerSentOnlyToTheLiveIndexIsRemovedFromTheGenerationBeforeTheSwap()
+      throws Exception {
+    String deleted = UUID.randomUUID().toString();
+    answerByEndpointContaining(
+        freshInstallRules(MGET, chunkHeader(), "/_search", parentsOf(deleted)));
+    ElasticSearchVectorService otherServer =
+        new ElasticSearchVectorService(mockEsClient, mockEmbeddingClient, cleanup);
+    otherServer.deleteEntityChunks(UUID.randomUUID().toString());
+    String staged = vectorService.beginStagedChunkRecreate();
+    clearInvocations(mockRestClient);
+
+    otherServer.deleteEntityChunks(deleted);
+    deletedEntities.add(deleted);
+    promoteEveryEntityIndex(staged);
+
+    assertChunkDeleteSentBeforeTheSwap(staged, deleted);
+  }
+
+  /** A delete that fails in the generation no longer keeps the live chunks: the check repairs it. */
+  @Test
+  void aDeleteThatFailedInTheGenerationIsRemovedBeforeTheSwap() throws Exception {
+    String deleted = UUID.randomUUID().toString();
+    AtomicBoolean stagedBulksFail = new AtomicBoolean(true);
+    answerStagedBulksWith503While(
+        stagedBulksFail, freshInstallRules(MGET, chunkHeader(), "/_search", parentsOf(deleted)));
+    String staged = vectorService.beginStagedChunkRecreate();
+
+    vectorService.deleteEntityChunks(deleted);
+    deletedEntities.add(deleted);
+    stagedBulksFail.set(false);
+    clearInvocations(mockRestClient);
+    promoteEveryEntityIndex(staged);
+
+    assertChunkDeleteSentBeforeTheSwap(staged, deleted);
+  }
+
+  /**
+   * A check that cannot finish does not hold the generation back: it goes live, one warning says
+   * how far the check got, and the sweep that going live starts removes what it did not reach.
+   */
+  @Test
+  void aGenerationThatCannotBeCheckedAgainstTheDatabaseGoesLiveAndIsSweptOnceLive()
+      throws Exception {
+    answerByEndpointContaining(
+        freshInstallRules("/_search", response(503, "{\"error\":\"unavailable\"}")));
+    String staged = vectorService.beginStagedChunkRecreate();
+
+    promoteEveryEntityIndex(staged);
+
+    assertEquals(1, sentCount("POST", "/_aliases"), "the generation goes live");
+    assertTrue(logged(Level.WARN, "after 0 pages of parents"));
+    assertTrue(logged(Level.WARN, "it goes live anyway"));
+    assertEquals(1, startedCleanups.size(), "the sweep after the swap removes the rest");
+  }
+
+  /** Every server checks on a schedule, from its first start, whether the live index is swept. */
+  @Test
+  void aServerSchedulesOneCheckHoweverOftenItsCleanupsStart() {
+    vectorService.startChunkIndexCleanup();
+    vectorService.startChunkIndexCleanup();
+
+    assertEquals(1, scheduledChecks.size());
+    assertEquals(2, startedCleanups.size());
+  }
+
+  /**
+   * A delete can still miss the generation between the check and the swap, so a generation starts
+   * without the record of the sweep, and going live starts the cleanups that sweep it once more.
+   */
+  @Test
+  void aGenerationStartsUnsweptAndGoingLiveStartsTheSweep() throws Exception {
+    answerByEndpointContaining(freshInstallRules());
+    String staged = vectorService.beginStagedChunkRecreate();
+
+    promoteEveryEntityIndex(staged);
+
+    JsonNode meta = bodyOf(sentRequest("PUT", "/" + staged)).path("mappings").path("_meta");
+    assertTrue(meta.path("chunkSetsBounded").asBoolean(), meta::toString);
+    assertTrue(meta.path("chunksOfDeletedEntitiesRemoved").isMissingNode(), meta::toString);
+    assertEquals(1, sentCount("POST", "/_aliases"));
+    assertEquals(1, startedCleanups.size(), "the promoted generation is swept once it is live");
+  }
+
+  private void assertChunkDeleteSentBeforeTheSwap(String staged, String parentId) throws Exception {
+    List<Request> sent = sentRequests();
+    int swap = indexOf(sent, "POST", "/_aliases", "");
+    int delete =
+        indexOf(
+            sent, "POST", "/_bulk", "\"_index\":\"" + staged + "\",\"_id\":\"" + parentId + "_0\"");
+    assertTrue(delete >= 0, "the generation's chunks of the deleted entity are deleted");
+    assertTrue(swap > delete, "before the swap");
+  }
+
+  private static int indexOf(List<Request> sent, String method, String endpoint, String body)
+      throws Exception {
+    int found = -1;
+    for (int i = 0; i < sent.size() && found < 0; i++) {
+      Request request = sent.get(i);
+      boolean matches =
+          method.equals(request.getMethod())
+              && endpoint.equals(request.getEndpoint())
+              && (body.isEmpty() || bodyText(request).contains(body));
+      found = matches ? i : -1;
+    }
+    return found;
+  }
+
+  private List<Request> sentRequests() throws Exception {
+    ArgumentCaptor<Request> sent = ArgumentCaptor.forClass(Request.class);
+    verify(mockRestClient, atLeastOnce()).performRequest(sent.capture());
+    return sent.getAllValues();
+  }
+
+  /** One page of the parents a chunk index holds, all tables. */
+  private static Response parentsOf(String... parentIds) throws Exception {
+    StringBuilder buckets = new StringBuilder();
+    for (String parentId : parentIds) {
+      buckets
+          .append(buckets.isEmpty() ? "" : ",")
+          .append("{\"key\":{\"parentId\":\"")
+          .append(parentId)
+          .append("\",\"entityType\":\"table\"},\"doc_count\":1}");
+    }
+    return response(200, "{\"aggregations\":{\"parents\":{\"buckets\":[" + buckets + "]}}}");
+  }
+
+  /** As {@link #answerByEndpointContaining}, with every bulk into a generation refused while set. */
+  private void answerStagedBulksWith503While(AtomicBoolean failing, Map<String, Response> rules)
+      throws Exception {
+    Response unavailable = response(503, "{\"error\":\"unavailable\"}");
+    Response ok = response(200, "{}");
+    Response nothingStored = nothingStored();
+    when(mockRestClient.performRequest(any(Request.class)))
+        .thenAnswer(
+            invocation -> {
+              Request request = invocation.getArgument(0);
+              String endpoint = request.getEndpoint();
+              boolean refused =
+                  failing.get()
+                      && endpoint.equals("/_bulk")
+                      && bodyText(request).contains(vectorService.getChunkIndexName() + "_g");
+              return refused
+                  ? unavailable
+                  : rules.entrySet().stream()
+                      .filter(rule -> endpoint.contains(rule.getKey()))
+                      .map(Map.Entry::getValue)
+                      .findFirst()
+                      .orElse(endpoint.endsWith(MGET) ? nothingStored : ok);
+            });
   }
 
   @Test
@@ -896,7 +1034,8 @@ class ElasticSearchVectorServiceTest {
     assertEquals(0, sentCount("POST", "/_aliases"), "the live chunks stay");
   }
 
-  private static final String LIVE_DOC = "/data_asset_embeddings_chunks/_doc/";
+  private static final String MGET = "/_mget";
+  private static final String LIVE_READ = "/data_asset_embeddings_chunks/_mget";
 
   private void promoteEveryEntityIndex(String staged) {
     EmbeddedEntityTypes.ALL.forEach(
@@ -921,7 +1060,21 @@ class ElasticSearchVectorServiceTest {
   }
 
   private static Response chunkHeader() throws Exception {
-    return response(200, "{\"found\":true,\"_source\":{\"fingerprint\":\"fp\",\"chunkCount\":1}}");
+    return response(
+        200,
+        "{\"docs\":[{\"found\":true,\"_source\":{\"fingerprint\":\"fp\",\"chunkCount\":1}},"
+            + "{\"found\":false}]}");
+  }
+
+  /** A realtime read of a chunk index that does not exist yet. */
+  private static Response missingIndex() throws Exception {
+    String missing = "{\"error\":{\"type\":\"index_not_found_exception\"}}";
+    return response(200, "{\"docs\":[" + missing + "," + missing + "]}");
+  }
+
+  /** A realtime read of a chunk set an index does not store. */
+  private static Response nothingStored() throws Exception {
+    return response(200, "{\"docs\":[{\"found\":false},{\"found\":false}]}");
   }
 
   private long sentCount(String method, String endpoint) throws Exception {
@@ -936,6 +1089,7 @@ class ElasticSearchVectorServiceTest {
   /** Answers a request from the first rule its endpoint contains, and any other with 200 and {}. */
   private void answerByEndpointContaining(Map<String, Response> rules) throws Exception {
     Response ok = response(200, "{}");
+    Response nothingStored = nothingStored();
     when(mockRestClient.performRequest(any(Request.class)))
         .thenAnswer(
             invocation -> {
@@ -944,7 +1098,7 @@ class ElasticSearchVectorServiceTest {
                   .filter(rule -> endpoint.contains(rule.getKey()))
                   .map(Map.Entry::getValue)
                   .findFirst()
-                  .orElse(ok);
+                  .orElse(endpoint.endsWith(MGET) ? nothingStored : ok);
             });
   }
 
@@ -971,6 +1125,7 @@ class ElasticSearchVectorServiceTest {
   /** Answers a request from the rule its endpoint ends with, and any other with 200 and {}. */
   private void answerByEndpointSuffix(Map<String, Response> responsesBySuffix) throws Exception {
     Response ok = response(200, "{}");
+    Response nothingStored = nothingStored();
     when(mockRestClient.performRequest(any(Request.class)))
         .thenAnswer(
             invocation -> {
@@ -979,7 +1134,7 @@ class ElasticSearchVectorServiceTest {
                   .filter(rule -> endpoint.endsWith(rule.getKey()))
                   .map(Map.Entry::getValue)
                   .findFirst()
-                  .orElse(ok);
+                  .orElse(endpoint.endsWith(MGET) ? nothingStored : ok);
             });
   }
 
@@ -1007,6 +1162,76 @@ class ElasticSearchVectorServiceTest {
     try (InputStream content = request.getEntity().getContent()) {
       return JsonUtils.readTree(new String(content.readAllBytes(), StandardCharsets.UTF_8));
     }
+  }
+
+  @Test
+  void aConflictThatClearsIsResentAndLogsNothing() throws Exception {
+    Response conflict = restResponse(409, VERSION_CONFLICT_BODY);
+    Response updated = restResponse(200, "{\"result\":\"updated\"}");
+    AtomicInteger attempts = new AtomicInteger();
+    when(mockRestClient.performRequest(any(Request.class)))
+        .thenAnswer(call -> attempts.getAndIncrement() % 2 == 0 ? conflict : updated);
+
+    List<ILoggingEvent> logged = writeEmbeddings();
+
+    assertEquals(4, attempts.get());
+    assertTrue(logged.stream().noneMatch(e -> e.getLevel().isGreaterOrEqual(Level.WARN)));
+  }
+
+  @Test
+  void aConflictThatNeverClearsIsAnErrorAfterThreeAttempts() throws Exception {
+    Response conflict = restResponse(409, VERSION_CONFLICT_BODY);
+    when(mockRestClient.performRequest(any(Request.class))).thenReturn(conflict);
+
+    List<ILoggingEvent> logged = writeEmbeddings();
+
+    verify(mockRestClient, times(6)).performRequest(any(Request.class));
+    assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.ERROR));
+  }
+
+  @Test
+  void aRejectedEmbeddingWriteIsAnErrorWithoutBeingResent() throws Exception {
+    Response rejected =
+        restResponse(400, "{\"error\":{\"type\":\"mapper_parsing_exception\"},\"status\":400}");
+    when(mockRestClient.performRequest(any(Request.class))).thenReturn(rejected);
+
+    List<ILoggingEvent> logged = writeEmbeddings();
+
+    verify(mockRestClient, times(2)).performRequest(any(Request.class));
+    assertTrue(logged.stream().anyMatch(e -> e.getLevel() == Level.ERROR));
+  }
+
+  private static Response restResponse(int status, String json) throws Exception {
+    Response response = mock(Response.class);
+    HttpEntity entity = mock(HttpEntity.class);
+    when(response.getStatusCode()).thenReturn(status);
+    when(response.getEntity()).thenReturn(entity);
+    when(entity.getContent())
+        .thenAnswer(inv -> new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)));
+    return response;
+  }
+
+  private static final String VERSION_CONFLICT_BODY =
+      "{\"error\":{\"root_cause\":[{\"type\":\"version_conflict_engine_exception\","
+          + "\"reason\":\"[t1]: version conflict, required seqNo [5], primary term [1]. current"
+          + " document has seqNo [6] and primary term [1]\"}],\"type\":"
+          + "\"version_conflict_engine_exception\",\"reason\":\"[t1]: version conflict\"},"
+          + "\"status\":409}";
+
+  /** Only this test's thread: other test classes may log through the service concurrently. */
+  private List<ILoggingEvent> writeEmbeddings() {
+    Logger log = (Logger) LoggerFactory.getLogger(AbstractVectorIndexService.class);
+    String thread = Thread.currentThread().getName();
+    ListAppender<ILoggingEvent> logged = new ListAppender<>();
+    logged.start();
+    log.addAppender(logged);
+    try {
+      vectorService.partialUpdateEntity("table_search_index", "t1", Map.of("fingerprint", "f"));
+      vectorService.clearEntityEmbedding("table_search_index", "t1");
+    } finally {
+      log.detachAppender(logged);
+    }
+    return logged.list.stream().filter(e -> thread.equals(e.getThreadName())).toList();
   }
 
   private void mockRestClientResponse(String responseJson) throws Exception {

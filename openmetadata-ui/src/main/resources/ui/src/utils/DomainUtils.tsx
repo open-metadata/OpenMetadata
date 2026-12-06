@@ -306,8 +306,6 @@ export const getDomainDetailTabs = ({
             key: EntityTabs.ACTIVITY_FEED,
             children: (
               <ActivityFeedTab
-                refetchFeed
-                entityFeedTotalCount={feedCount?.totalCount ?? 0}
                 entityType={EntityType.DOMAIN}
                 feedCount={feedCount}
                 layoutType={ActivityFeedLayoutType.THREE_PANEL}
