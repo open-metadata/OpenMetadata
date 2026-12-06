@@ -42,7 +42,6 @@ import { ActivityFeedLayoutType } from '../../ActivityFeed/ActivityFeedTab/Activ
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import Loader from '../../common/Loader/Loader';
 import { useGlossaryStore } from '../useGlossary.store';
-import './glossary-details.less';
 import type { GlossaryDetailsProps } from './GlossaryDetails.interface';
 
 const GlossaryHeader = withSuspenseFallback(
