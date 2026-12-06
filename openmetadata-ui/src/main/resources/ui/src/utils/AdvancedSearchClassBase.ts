@@ -20,7 +20,7 @@ import {
   type ListValues,
   type SelectFieldSettings,
 } from '@react-awesome-query-builder/ui';
-import { debounce, isEmpty, omit, sortBy } from 'lodash';
+import { isEmpty, omit, sortBy } from 'lodash';
 import {
   SearchOutputType,
   type CustomPropertyEnumConfig,
@@ -50,7 +50,11 @@ import { buildTermQuery } from './elasticsearchQueryBuilder';
 import { getEntityName } from './EntityNameUtils';
 import { lifecycleStatusAutocomplete } from './governance/lifecycle/LifecycleStatus.utils';
 import { t } from './i18next/LocalUtil';
-import type { QueryBuilderConfigModes } from './queryBuilder/types';
+import { createDebouncedOptionsFetch } from './queryBuilder/asyncOptions';
+import type {
+  QueryBuilderConfigModes,
+  ScopableAsyncFetch,
+} from './queryBuilder/types';
 import { OMConfig } from './QueryBuilderOMConfig';
 import { withGlossaryTermField } from './queryBuilderWidgets/glossaryTermQueryField';
 import { matchesTagSelectOption, parseBucketsData } from './SearchPureUtils';
@@ -228,57 +232,58 @@ class AdvancedSearchClassBase {
       value: string;
     };
     q?: string;
-  }) => SelectFieldSettings['asyncFetch'] = ({
+  }) => ScopableAsyncFetch = ({
     searchIndex,
     entityField,
     q = '',
     sourceFields,
     sourceFieldOptionType,
   }) => {
-    let pendingResolve: ((result: AsyncFetchListValuesResult) => void) | null =
-      null;
-    const debouncedFetch = debounce((search: string) => {
-      // Started requests own their resolvers; only queued searches share this slot.
-      const resolve = pendingResolve;
-      pendingResolve = null;
-
+    const fetchOptions = (search: string) =>
       getAggregateFieldOptions(
         searchIndex,
         entityField,
-        search ?? '',
+        search,
         q,
         sourceFields
-      )
-        .then((response) => {
-          const buckets =
-            response.data.aggregations[`sterms#${entityField}`].buckets;
-
-          const bucketsData = parseBucketsData(
-            buckets,
+      ).then(
+        (response) =>
+          parseBucketsData(
+            response.data.aggregations[`sterms#${entityField}`].buckets,
             sourceFields,
             sourceFieldOptionType
-          );
+          ) as ListItem[]
+      );
 
-          resolve?.({
-            values: bucketsData as ListItem[],
-            hasMore: false,
-          });
-        })
-        .catch(() => {
-          resolve?.({ values: [] as ListItem[], hasMore: false });
-        });
-    }, 300);
+    const asyncFetch: ScopableAsyncFetch =
+      createDebouncedOptionsFetch(fetchOptions);
 
-    return (search) => {
-      return new Promise((resolve) => {
-        // Settle searches cancelled before their debounced request starts.
-        if (pendingResolve) {
-          pendingResolve({ values: [] as ListItem[], hasMore: false });
-        }
-        pendingResolve = resolve;
-        debouncedFetch((search as string) ?? '');
-      });
-    };
+    // Only a bare bucket key is the value a rule stores; a source lookup or an index-specific `q` describes another
+    // index's documents, so those fields keep their own lookup.
+    if (!q && !sourceFields && !sourceFieldOptionType) {
+      // Each scope gets its own debounce slot, so two rules on one field never settle each other's searches.
+      asyncFetch.withScope = (scope) =>
+        createDebouncedOptionsFetch((search) =>
+          getAggregateFieldOptions(
+            scope.searchIndex,
+            scope.field,
+            search,
+            scope.queryFilter,
+            undefined,
+            scope.deleted
+          )
+            .then(
+              (response) =>
+                parseBucketsData(
+                  response.data.aggregations[`sterms#${scope.field}`].buckets
+                ) as ListItem[]
+            )
+            // A field the assets cannot aggregate on still offers its unscoped options.
+            .catch(() => fetchOptions(search))
+        );
+    }
+
+    return asyncFetch;
   };
 
   // Fields specific to database schema

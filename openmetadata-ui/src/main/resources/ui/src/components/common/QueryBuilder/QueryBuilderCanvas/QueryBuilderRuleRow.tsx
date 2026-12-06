@@ -16,6 +16,8 @@ import type { FieldProps } from '@react-awesome-query-builder/ui';
 import classNames from 'classnames';
 import { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useScopedAsyncFetch } from '../../../../hooks/queryBuilder/useScopedAsyncFetch';
+import type { ScopableAsyncFetch } from '../../../../utils/queryBuilder/types';
 import {
   getQueryBuilderColumnRatios,
   QUERY_BUILDER_FIELD_TEST_ID,
@@ -72,6 +74,22 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
 
   const takesNoValue = operatorTakesNoValue(config, field, operator);
 
+  const fieldConfig = useMemo(
+    () => (field ? configUtils.getFieldConfig(config, field) : undefined),
+    [config, field]
+  );
+  const fieldAsyncFetch = (
+    fieldConfig?.fieldSettings as
+      | { asyncFetch?: ScopableAsyncFetch }
+      | undefined
+  )?.asyncFetch;
+  const asyncFetch = useScopedAsyncFetch({
+    field,
+    ruleId: String(rule.id),
+    fieldAsyncFetch,
+    scopeSource: context.valueScope,
+  });
+
   // Delegate the value cell to the widget the config already names for this field/operator pair.
   const valueCells = useMemo(() => {
     if (!field || !operator) {
@@ -99,7 +117,6 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
       return [];
     }
 
-    const fieldConfig = configUtils.getFieldConfig(config, field);
     // What kind of value RAQB is storing.
     const valueType =
       widgetDef?.type ?? (fieldConfig?.type as string | undefined) ?? 'text';
@@ -108,6 +125,7 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
       id: `${field}:${operator}:${delta}`,
       node: factory({
         ...(fieldConfig?.fieldSettings ?? {}),
+        ...(asyncFetch ? { asyncFetch } : {}),
         config,
         // Which value slot this widget owns.
         delta,
@@ -124,7 +142,17 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
           ),
       } as never),
     }));
-  }, [config, field, operator, rule, actions, path, readonly]);
+  }, [
+    config,
+    field,
+    operator,
+    rule,
+    actions,
+    path,
+    readonly,
+    fieldConfig,
+    asyncFetch,
+  ]);
 
   return (
     <Box

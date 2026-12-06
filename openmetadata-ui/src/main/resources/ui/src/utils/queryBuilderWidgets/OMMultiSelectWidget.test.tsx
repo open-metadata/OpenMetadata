@@ -212,4 +212,43 @@ describe('OMMultiSelectWidget – async options', () => {
 
     expect(asyncFetch).toHaveBeenLastCalledWith('');
   });
+
+  it('reloads the catalogue when the fetcher changes, as when other rules narrow it', async () => {
+    const asyncFetch = fetchCatalogue();
+    const narrowedFetch = jest
+      .fn()
+      .mockResolvedValue({ values: [{ value: 'b', title: 'Beta' }] });
+    const { rerender } = render(
+      <OMMultiSelectWidget {...asyncProps} asyncFetch={asyncFetch} />
+    );
+    await waitFor(() =>
+      expect(optionLabels()).toEqual(['Alpha', 'Beta', 'Gamma'])
+    );
+
+    rerender(
+      <OMMultiSelectWidget {...asyncProps} asyncFetch={narrowedFetch} />
+    );
+
+    await waitFor(() => expect(optionLabels()).toEqual(['Beta']));
+
+    expect(narrowedFetch).toHaveBeenCalledWith('');
+  });
+
+  it('does not reload the catalogue on a rerender with the same fetcher', async () => {
+    const asyncFetch = fetchCatalogue();
+    const { rerender } = render(
+      <OMMultiSelectWidget {...asyncProps} asyncFetch={asyncFetch} />
+    );
+    await waitFor(() => expect(asyncFetch).toHaveBeenCalledTimes(1));
+
+    rerender(
+      <OMMultiSelectWidget
+        {...asyncProps}
+        asyncFetch={asyncFetch}
+        value={['a']}
+      />
+    );
+
+    expect(asyncFetch).toHaveBeenCalledTimes(1);
+  });
 });

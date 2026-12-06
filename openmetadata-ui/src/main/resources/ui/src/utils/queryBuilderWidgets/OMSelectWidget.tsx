@@ -72,6 +72,8 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
     return [];
   });
   const requestIdRef = useRef(0);
+  const valueRef = useRef(value);
+  valueRef.current = value;
   const defaultOptionsRef = useRef<SelectItemType[]>(staticItems);
   const fieldKey = typeof field === 'string' ? field : JSON.stringify(field);
 
@@ -89,6 +91,16 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
           id: String(item.value),
           label: String(item.title ?? item.value),
         }));
+        const current = valueRef.current;
+        // Options narrowed by other rules may no longer hold the chosen value; keep it so the input still names it.
+        if (
+          search === '' &&
+          current !== null &&
+          current !== undefined &&
+          !mapped.some((item) => item.id === String(current))
+        ) {
+          mapped.unshift({ id: String(current), label: String(current) });
+        }
         if (search === '') {
           defaultOptionsRef.current = mapped;
         }
