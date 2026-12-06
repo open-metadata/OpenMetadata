@@ -21,8 +21,8 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import {
-  ChildServer,
   childRow,
+  ChildServer,
   entityConfig,
   mountEntityPage,
   openChildrenTab,
@@ -32,6 +32,7 @@ import {
 import { ADMIN } from '../fixtures/personas';
 import { PERSONAL_DATA_PERSONAL, PII_NONE } from '../fixtures/tags';
 import { worker } from '../msw';
+import { withToasts } from '../session';
 import { suiteTimeout } from '../timeouts';
 
 const CONFIG = entityConfig('Table');
@@ -41,7 +42,7 @@ const REFUSAL = `Tag labels ${FIRST} and ${SECOND} are mutually exclusive and ca
 
 describe('Mutually exclusive column tags', suiteTimeout(150_000), () => {
   test('a refused tag shows the server’s reason and the column keeps its tag', async () => {
-    const entity = await mountEntityPage(CONFIG, ADMIN);
+    const entity = await mountEntityPage(CONFIG, ADMIN, withToasts());
     const child = entity.child as ChildServer;
     const row = childRow(CONFIG);
     const tags = () => row().getByTestId('tags-container');
@@ -67,7 +68,7 @@ describe('Mutually exclusive column tags', suiteTimeout(150_000), () => {
     await toggleTag(row(), SECOND, true);
 
     await expect.poll(() => refused).toHaveLength(1);
-    await expect.element(page.getByText(/mutually exclusive/)).toBeVisible();
+    await expect.element(page.getByText(REFUSAL)).toBeVisible();
     await expect.element(tags()).toHaveTextContent('Personal');
 
     expect(tags().getByTestId(`tag-${SECOND}`).query()).toBeNull();
