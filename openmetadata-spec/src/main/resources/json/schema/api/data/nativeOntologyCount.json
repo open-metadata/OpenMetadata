@@ -7,6 +7,7 @@
   "javaType": "org.openmetadata.schema.api.data.NativeOntologyCount",
   "properties": {
     "state": {
+      "title": "RecordsState",
       "description": "exact: the stored profiles give the number. noIdentityTable: the class binds tables and none is its identity table. identityTableHidden: the class has an identity table that the caller may not view, or that is deleted. noProfile: the caller may not view the data profile of the table, or the table has no stored profile. joinNotConfirmed: the relation has a join onto the identity table of the related class and it is not confirmed. noJoin: the relation has no join onto it. notDerivable: the stored profiles cannot give the exact number, and a query over the table could.",
       "type": "string",
       "enum": [

@@ -21,7 +21,7 @@ export interface OntologyChangeEvidence {
      * whole.
      */
     columns?: Array<string[]>;
-    kind:     Kind;
+    kind:     EvidenceKind;
     /**
      * The table the evidence is about.
      */
@@ -39,7 +39,7 @@ export interface OntologyChangeEvidence {
  * such as the distinct and null counts of a key column, or the share of the values of a
  * join column that find a match in the target column.
  */
-export enum Kind {
+export enum EvidenceKind {
     DeclaredKey = "declaredKey",
     Lineage = "lineage",
     Measured = "measured",

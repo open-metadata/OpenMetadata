@@ -7,6 +7,7 @@
   "javaType": "org.openmetadata.schema.type.OntologyChangeEvidence",
   "definitions": {
     "kind": {
+      "title": "EvidenceKind",
       "description": "The closed set of metadata that can support an operation. `declaredKey` is a key constraint declared on the table. `storedJoinCount` is a join count that the catalog stores for the columns. `testCase` is a data quality test on the table or its columns. `lineage` is lineage that reaches the table or its columns. `profile` is a stored profile of the table or its columns. `name` is the name of the table or of its columns. `sampleData` is values seen in the sample rows that the catalog stores for the table. `measured` is a count or a rate computed by running a query against the source table, such as the distinct and null counts of a key column, or the share of the values of a join column that find a match in the target column.",
       "type": "string",
       "javaType": "org.openmetadata.schema.type.OntologyChangeEvidenceKind",

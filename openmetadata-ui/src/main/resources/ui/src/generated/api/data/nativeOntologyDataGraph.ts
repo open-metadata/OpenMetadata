@@ -173,7 +173,7 @@ export interface NativeOntologyCount {
      * the relation has no join onto it. notDerivable: the stored profiles cannot give the exact
      * number, and a query over the table could.
      */
-    state: State;
+    state: RecordsState;
     /**
      * The count. Present exactly when state is exact.
      */
@@ -189,7 +189,7 @@ export interface NativeOntologyCount {
  * the relation has no join onto it. notDerivable: the stored profiles cannot give the exact
  * number, and a query over the table could.
  */
-export enum State {
+export enum RecordsState {
     Exact = "exact",
     IdentityTableHidden = "identityTableHidden",
     JoinNotConfirmed = "joinNotConfirmed",
