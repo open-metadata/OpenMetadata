@@ -27,6 +27,9 @@ from metadata.generated.schema.tests.testDefinition import EntityType
 from metadata.generated.schema.tests.testSuite import TestSuite
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.source.database.dbt.column_name import (
+    get_manifest_column_name,
+)
 from metadata.ingestion.source.database.dbt.constants import (
     DBT_SQL_LANGUAGE,
     NONE_KEYWORDS_LIST,
@@ -655,41 +658,6 @@ def create_test_case_parameter_values(dbt_test):
     except Exception as err:  # pylint: disable=broad-except
         logger.debug(traceback.format_exc())
         logger.error(f"Failed to capture tests case parameter values for node: {dbt_test} {err}")
-    return None
-
-
-# Subset of characters that are forbidden in entityLink column-name segments by
-# the Pydantic pattern
-#   (?u)^<#E::\w+::(?:[^:<>|]|:[^:<>|])+(?:::(?:[^:<>|]|:[^:<>|])+)*>$.
-# The full pattern also treats unescaped ':' as reserved, but we intentionally
-# do not include ':' here because it may appear in valid identifiers and is
-# correctly handled (escaped) by the entity_link utilities when building the
-# final entityLink string.  When test_metadata.kwargs["column_name"] contains
-# any of these characters it typically means dbt is referencing a SQL expression
-# (e.g. "date || '-' || order_id") rather than a real column identifier.
-# Returning None in that case causes the test case to be created at table level,
-# which is semantically more accurate than pointing to a column that does not
-# actually exist in the table.
-_ENTITY_LINK_FORBIDDEN_CHARS = frozenset("|<>")
-
-
-def get_manifest_column_name(manifest_node) -> str | None:
-    column_name = getattr(manifest_node, "column_name", None)
-    if column_name:
-        return column_name
-    test_metadata = getattr(manifest_node, "test_metadata", None)
-    if not test_metadata:
-        return None
-    kwargs = getattr(test_metadata, "kwargs", None)
-    if isinstance(kwargs, dict):
-        col = kwargs.get("column_name")
-        # SQL expressions such as "date || '-' || order_id" contain characters
-        # that are banned in entityLink strings.  These are not valid column
-        # identifiers, so skip them to avoid a Pydantic ValidationError on
-        # CreateTestCaseRequest.entityLink.
-        if col and any(c in col for c in _ENTITY_LINK_FORBIDDEN_CHARS):
-            return None
-        return col
     return None
 
 
