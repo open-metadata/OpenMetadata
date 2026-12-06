@@ -29,6 +29,8 @@ import org.openmetadata.schema.type.OntologyChangeOperationType;
 import org.openmetadata.schema.type.OntologyColumnBindingChange;
 import org.openmetadata.schema.type.OntologyJoinChange;
 import org.openmetadata.schema.type.OntologyJoinColumnPair;
+import org.openmetadata.schema.type.OntologyRowFilter;
+import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.schema.type.OntologyShapeSeverity;
 
@@ -47,7 +49,7 @@ class OntologyDeclinedBindingShapeKeysTest {
     assertEquals(OntologyChangeOperationType.UPSERT_BINDING, key.type());
     assertEquals(ORDER, key.iri());
     assertEquals(
-        "3993fb92667097975f2d0bf71b5f1d64deb049cd20614bd7590571b0b90cee03", key.payloadDigest());
+        "3340e728db85bac61ad750b27a4ed386e92603077584872306aa0a1489e36960", key.payloadDigest());
     assertEquals(key, OntologyDeclinedDefinitions.keyOf(bind(binding())));
   }
 
@@ -67,13 +69,49 @@ class OntologyDeclinedBindingShapeKeysTest {
   }
 
   @Test
-  void anotherTableKeyRoleFilterOrColumnGivesAnotherKey() {
+  void aBindingThatMapsOtherColumnsOrOtherJoinsGivesTheSameKey() {
+    final String base = digest(bind(binding()));
+
+    assertEquals(base, digest(bind(binding().withColumns(List.of(column(TOTAL, "total"))))));
+    assertEquals(
+        base,
+        digest(
+            bind(
+                binding()
+                    .withColumns(
+                        List.of(column(PLACED_BY, "customer_id").withJoin(join(false)))))));
+    assertEquals(base, digest(bind(binding().withColumns(List.of()))));
+    assertEquals(base, digest(bind(binding().withColumns(null))));
+    assertEquals(
+        base,
+        digest(
+            bind(
+                binding()
+                    .withColumns(
+                        List.of(
+                            column(TOTAL, "total"),
+                            column(PLACED_BY, "region").withJoin(join(true)))))));
+  }
+
+  @Test
+  void anotherTableKeyRoleOrFilterGivesAnotherKey() {
     final String base = digest(bind(binding()));
 
     assertNotEquals(base, digest(bind(binding().withTableId(ARCHIVE))));
     assertNotEquals(base, digest(bind(binding().withSubjectKey(List.of(List.of("customer_id"))))));
     assertNotEquals(base, digest(bind(binding().withRole(OntologyBindingRole.CONTRIBUTING))));
-    assertNotEquals(base, digest(bind(binding().withColumns(List.of(column(TOTAL, "amount"))))));
+    assertNotEquals(base, digest(bind(binding().withRole(null).withSubjectKey(null))));
+    assertNotEquals(base, digest(bind(binding().withRowFilter(filter("kind", "a")))));
+    assertNotEquals(
+        digest(bind(binding().withRowFilter(filter("kind", "a")))),
+        digest(bind(binding().withRowFilter(filter("kind", "b")))));
+  }
+
+  @Test
+  void aBindingWithNoRoleKeysTheSameWhetherTheRoleIsAbsentOrNull() {
+    assertEquals(
+        digest(bind(binding().withRole(null).withSubjectKey(null))),
+        digest(bind(binding().withRole(null).withSubjectKey(List.of()))));
   }
 
   @Test
@@ -128,6 +166,13 @@ class OntologyDeclinedBindingShapeKeysTest {
         .withColumns(
             List.of(
                 column(TOTAL, "total"), column(PLACED_BY, "customer_id").withJoin(join(false))));
+  }
+
+  private static OntologyRowFilter filter(final String column, final String value) {
+    return new OntologyRowFilter()
+        .withColumn(List.of(column))
+        .withOperator(OntologyRowFilterOperator.EQUALS)
+        .withValue(value);
   }
 
   private static OntologyColumnBindingChange column(final URI property, final String column) {

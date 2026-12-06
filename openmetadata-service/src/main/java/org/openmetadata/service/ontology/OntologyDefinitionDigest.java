@@ -77,6 +77,8 @@ public final class OntologyDefinitionDigest {
           "superClasses",
           "subClasses");
 
+  private static final List<String> BINDING_KEY_FIELDS =
+      List.of("tableId", "role", "subjectKey", "rowFilter");
   private static final String SCHEMA_FOLDER = "/json/schema/entity/data/";
   private static final Map<Class<?>, String> SCHEMAS =
       Map.of(
@@ -92,20 +94,21 @@ public final class OntologyDefinitionDigest {
   }
 
   /**
-   * The digest of a table binding, without its class, which a record keeps as its IRI. The columns
-   * and the column pairs of each join are sets and sort by their text. The subject key keeps its
-   * order, because a contributing table pairs its key with the identity table's by position.
+   * The digest of a table binding, which a record keys by what a reviewer rejects: the table, the
+   * role, the subject key and the row filter. The class stays out, because a record keeps it as its
+   * IRI, and so do the columns and their joins, so a binding that maps fewer columns is the same
+   * declined binding. The subject key keeps its order, because a contributing table pairs its key
+   * with the identity table's by position.
    */
   public static String ofBinding(final OntologyBindingChange binding) {
-    final ObjectNode content =
+    final JsonNode tree =
         JsonUtils.valueToTree(
-                JsonUtils.readValue(JsonUtils.pojoToJson(binding), OntologyBindingChange.class))
-            .deepCopy();
-    content.remove("classIri");
-    final JsonNode canonical = OntologyJson.canonical(withoutEmpty(content));
-    sortAsSet(canonical, "columns");
-    canonical.path("columns").forEach(column -> sortAsSet(column.path("join"), "on"));
-    return DigestUtils.sha256Hex(canonical.toString());
+            JsonUtils.readValue(JsonUtils.pojoToJson(binding), OntologyBindingChange.class));
+    final ObjectNode content = JsonUtils.getObjectNode();
+    BINDING_KEY_FIELDS.stream()
+        .filter(tree::has)
+        .forEach(field -> content.set(field, tree.get(field).deepCopy()));
+    return DigestUtils.sha256Hex(OntologyJson.canonical(withoutEmpty(content)).toString());
   }
 
   /** The digest of a shape's constraints, in the order they were authored. */

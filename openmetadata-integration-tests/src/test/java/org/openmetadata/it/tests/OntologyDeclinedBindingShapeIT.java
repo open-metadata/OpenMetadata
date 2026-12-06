@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.bindingOf;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.binds;
+import static org.openmetadata.it.tests.OntologyDraftFixtures.boundColumn;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.creates;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.draft;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.proposedDataProperty;
@@ -52,6 +53,8 @@ import org.openmetadata.schema.type.OntologyChangeOperationType;
 import org.openmetadata.schema.type.OntologyDeclinedDefinition;
 import org.openmetadata.schema.type.OntologyDeclinedDefinitionMatch;
 import org.openmetadata.schema.type.OntologyDeclinedDefinitionPage;
+import org.openmetadata.schema.type.OntologyRowFilter;
+import org.openmetadata.schema.type.OntologyRowFilterOperator;
 
 /**
  * Declining a table binding and a shape of a draft, and matching later drafts against them. The
@@ -92,10 +95,14 @@ public class OntologyDeclinedBindingShapeIT extends BaseOntologyApprovalIT {
                 shape(ontology, 1),
                 binds(keyed(archive, "order_id")),
                 binds(keyed(orders, "customer_id")),
-                shape(ontology, 2))
+                shape(ontology, 2),
+                binds(
+                    keyed(orders, "order_id").withColumns(List.of(boundColumn(TOTAL, "order_id")))),
+                binds(keyed(orders, "order_id").withRole(OntologyBindingRole.CONTRIBUTING)),
+                binds(keyed(orders, "order_id").withRowFilter(statusFilter())))
             .getMatches();
     assertEquals(
-        List.of(true, true, false, false, false),
+        List.of(true, true, false, false, false, true, false, false),
         matches.stream().map(OntologyDeclinedDefinitionMatch::getDeclined).toList());
     assertEquals(binding.getId(), matches.get(0).getRecord().getOperationId());
     assertEquals(shape.getId(), matches.get(1).getRecord().getOperationId());
@@ -136,6 +143,12 @@ public class OntologyDeclinedBindingShapeIT extends BaseOntologyApprovalIT {
     final var shape = proposedShape(ontology, "orderShape", ORDER, TOTAL);
     shape.getConstraints().getFirst().setMinCount(minCount);
     return creates(shape);
+  }
+
+  private static OntologyRowFilter statusFilter() {
+    return new OntologyRowFilter()
+        .withColumn(List.of("customer_id"))
+        .withOperator(OntologyRowFilterOperator.IS_NOT_NULL);
   }
 
   private static OntologyBindingChange keyed(final Table table, final String key) {
