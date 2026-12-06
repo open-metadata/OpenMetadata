@@ -32,6 +32,19 @@ def test_base_url_trailing_slash_is_stripped():
     assert client.base_url == "http://localhost:8983/solr"
 
 
+def test_client_cert_is_applied_to_session():
+    client = SolrClient(
+        base_url="https://localhost:8983/solr",
+        cert=("/tmp/cert.pem", "/tmp/key.pem"),
+    )
+    assert client.session.cert == ("/tmp/cert.pem", "/tmp/key.pem")
+
+
+def test_no_client_cert_leaves_session_cert_unset():
+    client = SolrClient(base_url="https://localhost:8983/solr")
+    assert not client.session.cert
+
+
 def test_list_collections_uses_collections_api():
     client = _client()
     client.session.get.return_value = _response({"collections": ["books", "films"]})

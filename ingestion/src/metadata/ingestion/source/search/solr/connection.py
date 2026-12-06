@@ -26,6 +26,7 @@ from metadata.ingestion.connections.test_connections import test_connection_step
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.search.solr.client import SolrClient
 from metadata.utils.constants import THREE_MIN
+from metadata.utils.ssl_manager import SSLManager
 from metadata.utils.ssl_registry import get_verify_ssl_fn
 
 
@@ -34,14 +35,44 @@ class SolrConnection(BaseConnection[SolrConnectionConfig, SolrClient]):
 
     def _get_client(self) -> SolrClient:
         connection = self.service_connection
-        verify_ssl = get_verify_ssl_fn(connection.verifySSL)(connection.sslConfig)
+        verify_ssl, cert = self._resolve_ssl(connection)
         return SolrClient(
             base_url=str(connection.hostPort),
             username=connection.username,
             password=(connection.password.get_secret_value() if connection.password else None),
             verify_ssl=verify_ssl,
+            cert=cert,
             timeout=connection.connectionTimeoutSecs or THREE_MIN,
         )
+
+    def _resolve_ssl(self, connection: SolrConnectionConfig) -> tuple[bool | str | None, str | tuple[str, str] | None]:
+        """
+        Resolve the requests SSL settings for the connection.
+
+        For ``validate``, ``get_verify_ssl_fn`` returns the CA certificate
+        *content* (the UI stores it inline as ``fileOrInput``), but requests
+        treats a string ``verify`` value as a path to a CA bundle. The CA, and
+        the optional client certificate/key for mutual TLS, are materialised to
+        temp files via ``SSLManager`` and their paths handed to requests.
+        """
+        verify_ssl = get_verify_ssl_fn(connection.verifySSL)(connection.sslConfig)
+        cert = None
+        if isinstance(verify_ssl, str) and connection.sslConfig:
+            ssl_config = connection.sslConfig.root
+            ssl_manager = SSLManager(
+                ca=ssl_config.caCertificate,
+                cert=ssl_config.sslCertificate,
+                key=ssl_config.sslKey,
+            )
+            self._on_close(ssl_manager.cleanup_temp_files)
+            verify_ssl = ssl_manager.ca_file_path
+            if ssl_manager.cert_file_path:
+                cert = (
+                    (ssl_manager.cert_file_path, ssl_manager.key_file_path)
+                    if ssl_manager.key_file_path
+                    else ssl_manager.cert_file_path
+                )
+        return verify_ssl, cert
 
     def test_connection(
         self,

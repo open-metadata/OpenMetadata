@@ -39,6 +39,7 @@ class SolrClient:
         username: str | None = None,
         password: str | None = None,
         verify_ssl: bool | str | None = True,
+        cert: str | tuple[str, str] | None = None,
         timeout: int = 30,
     ) -> None:
         self.base_url = base_url.rstrip("/")
@@ -49,6 +50,8 @@ class SolrClient:
         # requests treats ``None`` as "verify with default CAs"; keep that meaning
         # only when the caller did not opt out via verify_ssl=False.
         self.session.verify = True if verify_ssl is None else verify_ssl
+        if cert:
+            self.session.cert = cert
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         query = {"wt": "json"}
