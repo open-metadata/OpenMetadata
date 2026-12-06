@@ -687,8 +687,13 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     tag.setOwners(java.util.List.of(testUser1().getEntityReference()));
     patchEntity(tag.getId().toString(), tag);
 
+    // testUser1 is shared and owns many assets; narrow to this tag so paging cannot hide it.
     String ownedBy =
-        "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"owners.id\":\"" + ownerId + "\"}}]}}}";
+        "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"owners.id\":\""
+            + ownerId
+            + "\"}},{\"term\":{\"id\":\""
+            + tag.getId()
+            + "\"}}]}}}";
     ObjectMapper mapper = new ObjectMapper();
     Awaitility.await("The owner's assets should include the tag")
         .atMost(Duration.ofSeconds(30))
@@ -861,6 +866,158 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                       .collect(Collectors.toSet());
               assertEquals(ids, found);
             });
+  }
+
+  /**
+   * The Add Tag form takes a colon-separated name such as {@code ABC:DEF/SC:x}: the tag is created,
+   * read back by its FQN (as its page does) and edited, while a name with a double colon is refused.
+   */
+  @Test
+  void post_colonSeparatedName_isCreatedReadAndEdited_doubleColonIsRefused(TestNamespace ns) {
+    Classification classification = createClassification(ns);
+    String name = "ABC:DEF/SC:" + ns.shortPrefix("colon");
+
+    Tag tag =
+        createEntity(
+            new CreateTag()
+                .withName(name)
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Initial description for colon-separated tag"));
+    Tag fetched = getEntityByName(tag.getFullyQualifiedName());
+    assertEquals(name, fetched.getName());
+
+    fetched.setDescription("Updated description for colon-separated tag");
+    patchEntity(fetched.getId().toString(), fetched);
+    assertEquals(
+        "Updated description for colon-separated tag",
+        getEntityByName(tag.getFullyQualifiedName()).getDescription());
+
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            createEntity(
+                new CreateTag()
+                    .withName("ABC::DEF" + ns.shortPrefix("colon"))
+                    .withClassification(classification.getFullyQualifiedName())
+                    .withDescription("Double colons are not allowed")));
+  }
+
+  /**
+   * The tag picker searches the tag index with what the user typed: a classification's display name
+   * finds that classification's tags, though their own names do not contain it.
+   */
+  @Test
+  void search_tagIndex_findsATagByItsClassificationDisplayName(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String displayName = ns.shortPrefix("ClsShown") + "Display";
+    Classification classification =
+        client
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(ns.shortPrefix("cls_display"))
+                    .withDisplayName(displayName)
+                    .withDescription("Classification found by display name"));
+    Tag tag =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("found_by_cls"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Tag found by its classification display name"));
+    ObjectMapper mapper = new ObjectMapper();
+
+    Awaitility.await("The tag should be found by its classification display name")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              JsonNode hits =
+                  mapper
+                      .readTree(
+                          client
+                              .search()
+                              .query("*" + displayName + "*")
+                              .index("tag_search_index")
+                              .size(50)
+                              .execute())
+                      .path("hits")
+                      .path("hits");
+              assertTrue(
+                  StreamSupport.stream(hits.spliterator(), false)
+                      .anyMatch(
+                          hit ->
+                              tag.getId()
+                                  .toString()
+                                  .equals(hit.path("_source").path("id").asText())),
+                  "The tag should be among the hits");
+            });
+  }
+
+  /**
+   * A classification's tags table shows each tag's usage from one terms aggregation over every
+   * index, restricted to its tags' FQNs: a tagged table counts for its tag, an unused tag has no
+   * bucket.
+   */
+  @Test
+  void aggregate_tagUsage_countsTheTaggedAssetAndNotTheUnusedTag(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    ObjectMapper mapper = new ObjectMapper();
+    Classification classification = createClassification(ns);
+    Tag used = createTagUnder(classification, ns, "usage_used");
+    Tag unused = createTagUnder(classification, ns, "usage_unused");
+    createTableTaggedWith(ns, used, "usage_agg");
+    String fieldValue =
+        "("
+            + escapeRegex(used.getFullyQualifiedName())
+            + "|"
+            + escapeRegex(unused.getFullyQualifiedName())
+            + ")";
+    String body =
+        mapper.writeValueAsString(
+            new org.openmetadata.schema.search.AggregationRequest()
+                .withIndex("all")
+                .withFieldName("tags.tagFQN")
+                .withFieldValue(fieldValue)
+                .withSize(2)
+                .withDeleted(false));
+
+    Awaitility.await("The used tag should have a usage bucket")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              JsonNode buckets =
+                  mapper
+                      .readTree(
+                          client
+                              .getHttpClient()
+                              .executeForString(
+                                  HttpMethod.POST,
+                                  "/v1/search/aggregate",
+                                  body,
+                                  org.openmetadata.sdk.network.RequestOptions.builder().build()))
+                      .path("aggregations")
+                      .path("sterms#tags.tagFQN")
+                      .path("buckets");
+              Map<String, Long> counts = new LinkedHashMap<>();
+              buckets.forEach(
+                  b ->
+                      counts.put(
+                          b.path("key").asText().toLowerCase(Locale.ROOT),
+                          b.path("doc_count").asLong()));
+              assertTrue(
+                  counts.getOrDefault(used.getFullyQualifiedName().toLowerCase(Locale.ROOT), 0L)
+                      >= 1,
+                  "Buckets: " + counts);
+              assertFalse(
+                  counts.containsKey(unused.getFullyQualifiedName().toLowerCase(Locale.ROOT)),
+                  "Buckets: " + counts);
+            });
+  }
+
+  private static String escapeRegex(String fqn) {
+    return fqn.toLowerCase(Locale.ROOT).replaceAll("([^a-z0-9_])", "\\\\$1");
   }
 
   @Test

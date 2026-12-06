@@ -86,6 +86,26 @@ describe('Tag page', suiteTimeout(150_000), () => {
     }
   );
 
+  test('a disabled tag shows its badge and offers no Add Assets button', async () => {
+    const disabled = { ...TAG, disabled: true };
+    serveTagPage(disabled, CLASSIFICATION, ADMIN);
+    await openTagPage(disabled, ADMIN);
+
+    await expect.element(page.getByTestId('disabled')).toBeVisible();
+
+    await userEvent.click(page.getByTestId('assets'));
+
+    await expect
+      .poll(currentUrl)
+      .toBe(`/tag/${disabled.fullyQualifiedName}/assets`);
+
+    await networkIdle();
+
+    expect(
+      page.getByTestId('data-classification-add-button').query()
+    ).toBeNull();
+  });
+
   test('renaming from the manage menu sends the display name', async () => {
     const server = serveTagPage(TAG, CLASSIFICATION, ADMIN);
     await openTagPage(TAG, ADMIN);

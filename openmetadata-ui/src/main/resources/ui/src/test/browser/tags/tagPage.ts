@@ -118,14 +118,18 @@ export const openTagPage = async (tag: Tag, persona: Persona) => {
 /**
  * A classification's page: the classification (by name, PATCH) in the left
  * list, its `tags` (PATCH applied, POST appended), and its CSV export job.
- * Returns the classification server plus the tag writes and exports sent.
+ * `others` are further classifications in the left list, each with its tags;
+ * the tag list answers by its `parent`. Returns the classification server
+ * plus the tag lists asked for, the tag writes and the exports sent.
  */
 export const serveClassificationPage = (
   persona: Persona,
   classification: Classification,
-  tags: Tag[]
+  tags: Tag[],
+  others: { classification: Classification; tags: Tag[] }[] = []
 ) => {
-  let stored = tags;
+  let stored = [...tags, ...others.flatMap((o) => o.tags)];
+  const tagLists: URLSearchParams[] = [];
   const patches: Operation[][] = [];
   const creates: CreateTag[] = [];
   const exports: string[] = [];
@@ -134,8 +138,18 @@ export const serveClassificationPage = (
   servePersona(persona, () => server.current());
   worker.use(
     http.get('/api/v1/classifications', () =>
-      HttpResponse.json({ data: [server.current()], paging: { total: 1 } })
+      HttpResponse.json({
+        data: [server.current(), ...others.map((o) => o.classification)],
+        paging: { total: 1 + others.length },
+      })
     ),
+    http.get('/api/v1/classifications/name/:fqn', ({ params }) => {
+      const other = others.find(
+        (o) => o.classification.fullyQualifiedName === params.fqn
+      );
+
+      return other ? HttpResponse.json(other.classification) : undefined;
+    }),
     http.get('/api/v1/classifications/name/:fqn/exportAsync', ({ params }) => {
       exports.push(String(params.fqn));
 
@@ -144,9 +158,16 @@ export const serveClassificationPage = (
         message: 'Export initiated',
       });
     }),
-    http.get('/api/v1/tags', () =>
-      HttpResponse.json({ data: stored, paging: { total: stored.length } })
-    ),
+    http.get('/api/v1/tags', ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      tagLists.push(params);
+      const parent = params.get('parent');
+      const data = stored.filter(
+        (t) => !parent || t.classification?.name === parent
+      );
+
+      return HttpResponse.json({ data, paging: { total: data.length } });
+    }),
     http.patch('/api/v1/tags/:id', async ({ params, request }) => {
       const ops = (await request.json()) as Operation[];
       patches.push(ops);
@@ -169,5 +190,5 @@ export const serveClassificationPage = (
     })
   );
 
-  return { server, patches, creates, exports };
+  return { server, tagLists, patches, creates, exports };
 };
