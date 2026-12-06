@@ -1052,6 +1052,40 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     assertTrue(fetchedTag.getOwners().get(0).getInherited(), "Owner should be marked as inherited");
   }
 
+  /**
+   * An owner added to a classification after its tags exist shows on those tags too, as inherited:
+   * the tag page reads it from the tag.
+   */
+  @Test
+  void patch_classificationOwner_isInheritedByItsExistingTags(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Classification classification = createClassification(ns);
+    Tag tag =
+        createEntity(
+            new CreateTag()
+                .withName(ns.shortPrefix("owner_later"))
+                .withClassification(classification.getFullyQualifiedName())
+                .withDescription("Tag that exists before its classification has an owner"));
+
+    Classification withOwner =
+        client.classifications().get(classification.getId().toString(), "owners");
+    withOwner.setOwners(java.util.List.of(testUser1().getEntityReference()));
+    client.classifications().update(classification.getId().toString(), withOwner);
+
+    java.util.List<org.openmetadata.schema.type.EntityReference> owners =
+        client.tags().get(tag.getId().toString(), "owners").getOwners();
+    assertEquals(1, owners.size());
+    assertEquals(testUser1().getId(), owners.get(0).getId());
+    assertTrue(owners.get(0).getInherited(), "The owner is inherited from the classification");
+
+    Classification withoutOwner =
+        client.classifications().get(classification.getId().toString(), "owners");
+    withoutOwner.setOwners(java.util.List.of());
+    client.classifications().update(classification.getId().toString(), withoutOwner);
+
+    assertTrue(client.tags().get(tag.getId().toString(), "owners").getOwners().isEmpty());
+  }
+
   @Test
   void test_domainInheritance(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();

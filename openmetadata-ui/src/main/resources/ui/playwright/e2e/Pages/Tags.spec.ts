@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { Page, Response } from '@playwright/test';
 import { SidebarItem } from '../../constant/sidebar';
 import { DatabaseSchemaClass } from '../../support/entity/DatabaseSchemaClass';
@@ -119,6 +120,7 @@ test.beforeEach(async ({ page }) => {
   await redirectToHomePage(page);
 });
 
+// Stays in Playwright: a cross-page journey that applies the new tag to a table and through a real request-tags task on a schema.
 test('Classification Page', async ({ page }) => {
   test.slow();
 
@@ -539,7 +541,7 @@ test('Classification Page', async ({ page }) => {
   });
 });
 
-test('Search tag using classification display name should work', async ({
+test('Search tag using classification display name should work', migratedTo.javaIT('TagResourceIT#search_tagIndex_findsATagByItsClassificationDisplayName'), async ({
   page,
 }) => {
   const displayNameToSearch = tag.responseData.classification.displayName;
@@ -594,7 +596,7 @@ test('Search tag using classification display name should work', async ({
   ).toBeVisible();
 });
 
-test('Verify system classification term counts', async ({ page }) => {
+test('Verify system classification term counts', migratedTo.split('src/test/browser/tags/ClassificationPage.browser.test.tsx', 'ClassificationResourceIT#list_withTermCount_countsTheSeededSystemTags'), async ({ page }) => {
   const classificationsResponse = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/classifications') &&
@@ -661,7 +663,7 @@ test('Verify system classification term counts', async ({ page }) => {
   expect(piiCount).toBeGreaterThanOrEqual(3);
 });
 
-test('Verify Owner Add Delete', async ({ page }) => {
+test('Verify Owner Add Delete', migratedTo.split('src/test/browser/tags/ClassificationPage.browser.test.tsx', 'TagResourceIT#patch_classificationOwner_isInheritedByItsExistingTags'), async ({ page }) => {
   await classification1.visitPage(page);
   const OWNER1 = user1.getUserDisplayName();
 
@@ -692,7 +694,7 @@ test('Verify Owner Add Delete', async ({ page }) => {
   });
 });
 
-test('Disabled tag should not allow adding assets from Assets tab', async ({
+test('Disabled tag should not allow adding assets from Assets tab', migratedTo.browser('src/test/browser/tags/TagPage.browser.test.tsx'), async ({
   browser,
   page,
 }) => {
@@ -724,7 +726,7 @@ test('Disabled tag should not allow adding assets from Assets tab', async ({
   }
 });
 
-test('Adds one tag and removes another in the same save preserves appliedBy on the kept tag', async ({
+test('Adds one tag and removes another in the same save preserves appliedBy on the kept tag', migratedTo.split('src/test/browser/tags/TagPickerSave.browser.test.tsx', 'TableResourceIT#patch_addOneTagRemoveAnother_keepsAppliedByOnTheKeptTag'), async ({
   browser,
   page,
 }) => {
@@ -863,7 +865,7 @@ test('Adds one tag and removes another in the same save preserves appliedBy on t
   }
 });
 
-test('Should reject double-colon tag names and allow creating and editing colon-separated tag names (#37908)', async ({
+test('Should reject double-colon tag names and allow creating and editing colon-separated tag names (#37908)', migratedTo.split('src/test/browser/tags/ClassificationPage.browser.test.tsx', 'TagResourceIT#post_colonSeparatedName_isCreatedReadAndEdited_doubleColonIsRefused'), async ({
   browser,
   page,
 }) => {

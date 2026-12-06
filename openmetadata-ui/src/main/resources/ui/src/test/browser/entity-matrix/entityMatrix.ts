@@ -712,20 +712,8 @@ export const setSelected = (option: Locator, selected: boolean) =>
     )
     .toBe(selected);
 
-/**
- * Toggles `fqn` in the classification tag picker `trigger` opens, and applies.
- * Pass `select` when the caller knows the outcome it wants; reading it from the
- * tree races the tree's hydration of the current selection.
- */
-export const pickTag = async (
-  trigger: Locator,
-  fqn: string,
-  select?: boolean
-) => {
-  await openPicker(
-    trigger,
-    page.getByTestId('classification-tag-picker-search')
-  );
+/** Searches the open classification tag picker for `fqn` and sets its node. */
+const setTagInPicker = async (fqn: string, select?: boolean) => {
   const from = searches.length;
   await userEvent.fill(
     page.getByTestId('classification-tag-picker-search'),
@@ -746,10 +734,35 @@ export const pickTag = async (
   await expect.element(node).toBeVisible();
 
   await setSelected(node, select ?? !isSelected(node));
+};
+
+/**
+ * Sets each `[fqn, selected]` in the classification tag picker `trigger`
+ * opens, then applies them in one save.
+ */
+export const pickTags = async (
+  trigger: Locator,
+  picks: [fqn: string, select?: boolean][]
+) => {
+  await openPicker(
+    trigger,
+    page.getByTestId('classification-tag-picker-search')
+  );
+  for (const [fqn, select] of picks) {
+    await setTagInPicker(fqn, select);
+  }
   await userEvent.click(page.getByTestId('update-btn'));
 
   await expect.element(page.getByTestId('update-btn')).not.toBeInTheDocument();
 };
+
+/**
+ * Toggles `fqn` in the classification tag picker `trigger` opens, and applies.
+ * Pass `select` when the caller knows the outcome it wants; reading it from the
+ * tree races the tree's hydration of the current selection.
+ */
+export const pickTag = (trigger: Locator, fqn: string, select?: boolean) =>
+  pickTags(trigger, [[fqn, select]]);
 
 /** Toggles one classification tag through the picker opened from `scope` and applies. */
 export const toggleTag = (scope: Scope, fqn: string, select?: boolean) => {
