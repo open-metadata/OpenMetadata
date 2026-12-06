@@ -322,6 +322,15 @@ public final class ODCSPreservedFields {
             && item.path(identity).equals(candidate.path(identity));
     return sameKey
         && (section != Section.TEAM_MEMBER
+            // Team members are identified by username plus role so a user holding two roles
+            // (e.g. owner and reviewer) is preserved as two distinct members. Payloads captured
+            // before role retention shipped, however, never stored "role" on applied owners.
+            // Treat a member that has no recorded role as a legacy entry and fall back to
+            // username-only matching, so its preserved extras are merged onto the regenerated
+            // member instead of being silently dropped (and it is not re-appended below its own
+            // username twin).
+            || !candidate.has("role")
+            || !item.has("role")
             || item.path("role").asText("").equalsIgnoreCase(candidate.path("role").asText("")));
   }
 
