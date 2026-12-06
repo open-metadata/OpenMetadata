@@ -1062,8 +1062,7 @@ public class ServicesOverviewResourceIT {
   }
 
   /**
-   * Drive services have no declared row storage, so a domain condition cannot be decided in SQL and
-   * each candidate is checked as its item endpoint checks it, counts included.
+   * A domain-scoped caller's drive services, counts included, are the ones its item endpoint reads.
    */
   @Test
   void aDomainScopedCallerSeesOnlyTheDriveServicesTheirDomainAllows(TestNamespace ns)

@@ -44,14 +44,10 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.policies.CreatePolicy;
-import org.openmetadata.schema.api.services.CreateDriveService;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
-import org.openmetadata.schema.entity.services.DriveService;
 import org.openmetadata.schema.entity.teams.Role;
-import org.openmetadata.schema.services.connections.drive.GoogleDriveConnection;
-import org.openmetadata.schema.type.DriveConnection;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -333,33 +329,32 @@ public class RowFilterDifferentialIT {
 
   /**
    * A type whose rows are checked one by one, with more candidates than the row-check window, is
-   * left out of the overview, counts included, rather than counted from part of its rows.
+   * left out of the overview, counts included, rather than counted from part of its rows. A tag
+   * condition is never decided in SQL, so it keeps the type row-checked whatever row storage the
+   * type declares.
    */
   @Test
   void aRowCheckedTypeWithMoreCandidatesThanTheWindowIsLeftOutOfTheOverview() throws Exception {
-    Caller caller = fixture.driveDomainCaller();
-    for (int i = 0; i <= SMALL_ROW_CHECK_WINDOW; i++) {
-      fixture.driveService("overflow" + i);
-    }
+    Caller caller = fixture.tagDeniedCaller(Entity.DASHBOARD_SERVICE);
     String query =
         OVERVIEW_PATH
             + "?limit=1000&entityType="
             + Entity.DATABASE_SERVICE
             + "&entityType="
-            + Entity.DRIVE_SERVICE;
-    assertTrue(get(caller.client(), query).path("counts").has(Entity.DRIVE_SERVICE));
+            + Entity.DASHBOARD_SERVICE;
+    assertTrue(get(caller.client(), query).path("counts").has(Entity.DASHBOARD_SERVICE));
 
     int previous = ServicesOverviewRepository.setRowCheckWindowForTesting(SMALL_ROW_CHECK_WINDOW);
     try {
       JsonNode overview = get(caller.client(), query);
 
-      assertFalse(overview.path("counts").has(Entity.DRIVE_SERVICE), "counts");
+      assertFalse(overview.path("counts").has(Entity.DASHBOARD_SERVICE), "counts");
       assertFalse(
-          overview.path("serviceTypeCounts").has(Entity.DRIVE_SERVICE), "serviceTypeCounts");
+          overview.path("serviceTypeCounts").has(Entity.DASHBOARD_SERVICE), "serviceTypeCounts");
       overview
           .path("data")
           .forEach(
-              row -> assertFalse(Entity.DRIVE_SERVICE.equals(row.path("entityType").asText())));
+              row -> assertFalse(Entity.DASHBOARD_SERVICE.equals(row.path("entityType").asText())));
       assertTrue(overview.path("counts").has(Entity.DATABASE_SERVICE), "other types stay");
     } finally {
       ServicesOverviewRepository.setRowCheckWindowForTesting(previous);
@@ -1009,35 +1004,18 @@ public class RowFilterDifferentialIT {
                       .withPolicies(List.of(policy.getFullyQualifiedName()))));
     }
 
-    /**
-     * A caller in the fixture's domain refused drive services outside it. Drive services have no
-     * declared row storage, so the overview checks each of them for this caller.
-     */
-    private Caller driveDomainCaller() {
+    /** A caller refused the rows of {@code type} that carry a tag, a condition SQL never decides. */
+    private Caller tagDeniedCaller(String type) {
       Role role =
           roleWith(
-              "driveDomain",
+              "tagDenied",
               new Rule()
-                  .withName("denyOutsideDomain")
-                  .withResources(List.of(Entity.DRIVE_SERVICE))
+                  .withName("denyTagged")
+                  .withResources(List.of(type))
                   .withOperations(List.of(MetadataOperation.ALL))
                   .withEffect(Rule.Effect.DENY)
-                  .withCondition("!hasDomain()"));
-      return caller(user("driveDomain", List.of(), domain, role));
-    }
-
-    private void driveService(String label) {
-      CreateDriveService request =
-          new CreateDriveService()
-              .withName(ns.prefix(label + "_" + suffix))
-              .withServiceType(CreateDriveService.DriveServiceType.GoogleDrive)
-              .withConnection(new DriveConnection().withConfig(new GoogleDriveConnection()))
-              .withDomains(List.of(domain));
-      DriveService created =
-          admin
-              .getHttpClient()
-              .execute(HttpMethod.POST, "/v1/services/driveServices", request, DriveService.class);
-      ns.trackRoot(Entity.DRIVE_SERVICE, created.getId());
+                  .withCondition("matchAnyTag('PII.Sensitive')"));
+      return caller(user("tagDenied", List.of(), null, role));
     }
 
     private Role role(Scenario scenario) {
