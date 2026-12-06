@@ -16,6 +16,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.util.RelationshipTypeTestSupport.asType;
 import static org.openmetadata.it.util.RelationshipTypeTestSupport.createInversePair;
@@ -41,6 +42,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.ws.rs.BadRequestException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -63,6 +65,9 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.RelationshipType;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.RelationshipTypeRepository;
 
 /**
  * A relationship type cannot be deleted while another type or a glossary term relation uses it
@@ -182,6 +187,35 @@ public class RelationshipTypeDeleteGuardIT {
     assertEquals(partner.getName(), inverseOf(deleted.getId()));
     assertEquals(deleted.getName(), inverseOf(partner.getId()));
     assertAllSucceed(relationReads(glossary));
+  }
+
+  @Test
+  void aFailedPutRollsBackTheRestoreAndItsPartnersInverse(TestNamespace ns) {
+    final List<RelationshipType> pair =
+        createInversePair(relationTypeName(ns, "hasPart"), relationTypeName(ns, "partOf"));
+    final RelationshipType deleted = pair.getFirst();
+    final RelationshipType partner = pair.getLast();
+    assertEquals(200, deleteType(deleted.getId(), false).status());
+    assertNull(inverseOf(partner.getId()));
+    final RelationshipType before = asType(getType(deleted.getId()));
+    final RelationshipType partnerBefore = asType(getType(partner.getId()));
+    final RelationshipTypeRepository repository =
+        (RelationshipTypeRepository) Entity.getEntityRepository(Entity.RELATIONSHIP_TYPE);
+    final RelationshipType updated = JsonUtils.deepCopy(before, RelationshipType.class);
+    updated.setDeleted(false);
+    updated.setSystemDefined(true);
+    repository.prepareInternal(updated, true);
+
+    final BadRequestException failure =
+        assertThrows(
+            BadRequestException.class,
+            () -> repository.createOrUpdate(null, updated, before.getUpdatedBy()));
+
+    assertEquals("The systemDefined field is immutable", failure.getMessage());
+    assertTrue(asType(getType(deleted.getId())).getDeleted());
+    assertEquals(before.getVersion(), asType(getType(deleted.getId())).getVersion());
+    assertNull(inverseOf(partner.getId()));
+    assertEquals(partnerBefore.getVersion(), asType(getType(partner.getId())).getVersion());
   }
 
   @Test

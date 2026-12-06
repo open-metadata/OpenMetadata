@@ -44,6 +44,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.EntityCacheBypass;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.MutationRead;
 import org.openmetadata.service.util.FreshReadScope;
 
 /**
@@ -75,12 +76,17 @@ public final class ChangeApplyService {
   public static ChangeRequest apply(UUID changeRequestId) {
     ChangeRequest request = ChangeRequestService.get(changeRequestId);
     EntityRepository<?> repository = Entity.getEntityRepository(request.getEntityType());
+    MutationRead.Replay replay = new MutationRead.Replay();
+    ChangeRequest result;
     try (FreshReadScope.Handle fresh = FreshReadScope.enter()) {
-      return repository.executeInTransaction(() -> applyBypassingCache(repository, request));
+      result =
+          repository.executeInTransaction(() -> applyBypassingCache(repository, request, replay));
     } catch (IllegalArgumentException | EntityNotFoundException | WebApplicationException e) {
-      return ChangeRequestService.flagConflicts(
-          changeRequestId, new Applicability(List.of(), notApplicable(e)));
+      result =
+          ChangeRequestService.flagConflicts(
+              changeRequestId, new Applicability(List.of(), notApplicable(e)));
     }
+    return result;
   }
 
   /**
@@ -146,10 +152,12 @@ public final class ChangeApplyService {
   // The entity is read past every cache inside the transaction; the cache evictions recorded by
   // the write still run after commit, outside this scope.
   private static ChangeRequest applyBypassingCache(
-      EntityRepository<?> repository, ChangeRequest request) {
+      EntityRepository<?> repository, ChangeRequest request, MutationRead.Replay replay) {
+    ChangeRequest result;
     try (EntityCacheBypass.Handle bypass = EntityCacheBypass.skip()) {
-      return applyLocked(repository, request);
+      result = applyLocked(repository, request, replay);
     }
+    return result;
   }
 
   private static Approval approve(UUID id, int revisionNumber) {
@@ -312,7 +320,8 @@ public final class ChangeApplyService {
             .formatted(request.getId(), revisionNumber));
   }
 
-  private static ChangeRequest applyLocked(EntityRepository<?> repository, ChangeRequest snapshot) {
+  private static ChangeRequest applyLocked(
+      EntityRepository<?> repository, ChangeRequest snapshot, MutationRead.Replay replay) {
     repository.getDao().findJsonByIdForUpdate(snapshot.getEntityId(), Include.NON_DELETED);
     ChangeRequest request =
         ChangeRequestService.dao().changeRequestDAO().findByIdForUpdate(snapshot.getId());
@@ -320,14 +329,17 @@ public final class ChangeApplyService {
         request.getStatus() == ChangeRequestStatus.APPROVED
             || request.getStatus() == ChangeRequestStatus.PENDING;
     return applicable
-        ? applyRevision(repository, request, ChangeRequestService.activeRevision(request))
+        ? applyRevision(repository, request, ChangeRequestService.activeRevision(request), replay)
         : request;
   }
 
   // Publishes the changes the reviewers agreed on and not yet published. Changes still waiting
   // for a decision keep the request Pending on the same revision; once none are left it ends.
   private static ChangeRequest applyRevision(
-      EntityRepository<?> repository, ChangeRequest request, ChangeRevision revision) {
+      EntityRepository<?> repository,
+      ChangeRequest request,
+      ChangeRevision revision,
+      MutationRead.Replay replay) {
     ChangeSelection selection = selection(request, revision);
     ChangeRequest result;
     if (!selection.toApply().isEmpty()) {
@@ -336,7 +348,7 @@ public final class ChangeApplyService {
           MutationPlanner.splitConflicts(currentTree, selection.toApply());
       result =
           split.gatedConflicts().isEmpty()
-              ? publish(repository, request, revision, currentTree, split, selection)
+              ? publish(repository, request, new Publication(revision, currentTree, split), replay)
               : markConflicted(request, currentTree, split.gatedConflicts());
     } else if (selection.settled()) {
       result = finishSettled(request, selection);
@@ -439,13 +451,17 @@ public final class ChangeApplyService {
         .toList();
   }
 
+  private record Publication(
+      ChangeRevision revision, JsonNode currentTree, MutationPlanner.ConflictSplit split) {}
+
   private static ChangeRequest publish(
       EntityRepository<?> repository,
       ChangeRequest request,
-      ChangeRevision revision,
-      JsonNode currentTree,
-      MutationPlanner.ConflictSplit split,
-      ChangeSelection selection) {
+      Publication publication,
+      MutationRead.Replay replay) {
+    ChangeRevision revision = publication.revision();
+    JsonNode currentTree = publication.currentTree();
+    MutationPlanner.ConflictSplit split = publication.split();
     final List<MutationOp> fieldOps = fieldOps(repository, split.applicable());
     final List<MutationOp> relationOps = relationOps(repository, split.applicable());
     boolean wroteFieldVersion = false;
@@ -457,7 +473,7 @@ public final class ChangeApplyService {
           new ApprovedApplication(
               request.getId(), revision.getId(), request.getEntityId(), request.getRequestedBy());
       wroteFieldVersion =
-          repository.applyApprovedChange(approval, patch).entity().getVersion()
+          repository.applyApprovedChange(approval, patch, replay).entity().getVersion()
               > currentTree.path("version").asDouble();
     }
     if (!relationOps.isEmpty()) {
