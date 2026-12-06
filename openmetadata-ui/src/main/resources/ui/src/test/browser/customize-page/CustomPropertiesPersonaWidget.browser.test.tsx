@@ -24,7 +24,12 @@ import { customProperty, serveEntityType } from '../fixtures/customProperties';
 import { worker } from '../msw';
 import { closeToasts, renderWithToasts } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
-import { PERSONA, PERSONA_USER, saveLayout, serveDocStore } from './customizePage';
+import {
+  PERSONA,
+  PERSONA_USER,
+  saveLayout,
+  serveDocStore,
+} from './customizePage';
 
 const FIRST = customProperty('string', 'cpWidgetFirst');
 const SECOND = customProperty('integer', 'cpWidgetSecond');
@@ -32,13 +37,13 @@ const TAB = 'CP Widgets';
 
 const tabCard = () => page.getByTestId('customize-tab-card');
 const sizeTab = (name: string, label: 'Small' | 'Large') =>
-  page.getByTestId(`layout-item-${name}-size`).getByRole('tab', { name: label });
+  page
+    .getByTestId(`layout-item-${name}-size`)
+    .getByRole('tab', { name: label });
 const layoutOrder = () =>
-  [
-    ...page
-      .getByTestId('custom-property-layout-editor')
-      .element().children,
-  ].map((item) => item.getAttribute('data-testid'));
+  [...page.getByTestId('custom-property-layout-editor').element().children].map(
+    (item) => item.getAttribute('data-testid')
+  );
 
 const serve = (properties = [FIRST, SECOND]) => {
   const store = serveDocStore();
@@ -109,7 +114,9 @@ describe('Custom Properties persona widget', suiteTimeout(180_000), () => {
         .getByRole('checkbox');
     await userEvent.click(dialog.getByTestId('Custom Properties-widget'));
 
-    await expect.element(dialog.getByTestId('add-widget-button')).toBeDisabled();
+    await expect
+      .element(dialog.getByTestId('add-widget-button'))
+      .toBeDisabled();
     await expect
       .element(dialog.getByTestId('custom-property-picker-search'))
       .toBeDisabled();
@@ -129,7 +136,9 @@ describe('Custom Properties persona widget', suiteTimeout(180_000), () => {
     await userEvent.click(dialog.getByTestId('picker-tab-selected'));
     await userEvent.click(dialog.getByTestId('picker-clear'));
 
-    await expect.element(dialog.getByTestId('add-widget-button')).toBeDisabled();
+    await expect
+      .element(dialog.getByTestId('add-widget-button'))
+      .toBeDisabled();
 
     for (const { name } of [FIRST, SECOND]) {
       await userEvent.fill(

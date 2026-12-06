@@ -26,23 +26,23 @@ import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { APICollection } from '../../../generated/entity/data/apiCollection';
 import {
-    EntityStatus,
-    GlossaryTerm
+  EntityStatus,
+  GlossaryTerm,
 } from '../../../generated/entity/data/glossaryTerm';
 import {
-    entityConfig,
-    EntityLabel,
-    EntityLike,
-    mountEntityPage,
-    PageConfig,
-    servePickers
+  entityConfig,
+  EntityLabel,
+  EntityLike,
+  mountEntityPage,
+  PageConfig,
+  servePickers,
 } from '../entity-matrix/entityMatrix';
 import { serviceConfigOf } from '../entity-matrix/serviceEntity.contract';
 import {
-    customProperty,
-    FieldTypeName,
-    serveEntityType,
-    SPEC_CONFIG
+  customProperty,
+  FieldTypeName,
+  serveEntityType,
+  SPEC_CONFIG,
 } from '../fixtures/customProperties';
 import { UNTOUCHED } from '../fixtures/dataAssets';
 import { DATA_PRODUCTS } from '../fixtures/domains';

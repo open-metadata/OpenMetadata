@@ -21,13 +21,13 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import {
-    childRow,
-    ChildServer,
-    entityConfig,
-    mountEntityPage,
-    openChildrenTab,
-    tagFqns,
-    toggleTag
+  childRow,
+  ChildServer,
+  entityConfig,
+  mountEntityPage,
+  openChildrenTab,
+  tagFqns,
+  toggleTag,
 } from '../entity-matrix/entityMatrix';
 import { ADMIN } from '../fixtures/personas';
 import { PERSONAL_DATA_PERSONAL, PII_NONE } from '../fixtures/tags';

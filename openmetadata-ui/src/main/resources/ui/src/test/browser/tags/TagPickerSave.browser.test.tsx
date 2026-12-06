@@ -19,16 +19,16 @@
 import { describe, expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import {
-    LabelType,
-    State,
-    TagLabel,
-    TagSource
+  LabelType,
+  State,
+  TagLabel,
+  TagSource,
 } from '../../../generated/type/tagLabel';
 import {
-    entityConfig,
-    mountEntityPage,
-    pickTags,
-    tagFqns
+  entityConfig,
+  mountEntityPage,
+  pickTags,
+  tagFqns,
 } from '../entity-matrix/entityMatrix';
 import { ADMIN } from '../fixtures/personas';
 import { PERSONAL_DATA_PERSONAL, PII_NONE } from '../fixtures/tags';

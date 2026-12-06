@@ -25,11 +25,11 @@ import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
 import { suiteTimeout } from '../timeouts';
 import {
-    classificationOf,
-    openTagPage,
-    replaceEditorText,
-    serveTagPage,
-    tagOf
+  classificationOf,
+  openTagPage,
+  replaceEditorText,
+  serveTagPage,
+  tagOf,
 } from './tagPage';
 
 const CLASSIFICATION = classificationOf('PwTags', 1, {

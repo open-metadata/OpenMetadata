@@ -24,27 +24,27 @@ import { ToastProvider, toastQueue } from '@openmetadata/ui-core-components';
 import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
-    DataContract,
-    EntityStatus
+  DataContract,
+  EntityStatus,
 } from '../../../generated/entity/data/dataContract';
 import { pickSelect } from '../advanced-search/queryBuilder';
 import { entityConfig, mountEntityPage } from '../entity-matrix/entityMatrix';
 import {
-    ContractServer,
-    CONTRACT_ID,
-    serveDataContracts
+  ContractServer,
+  CONTRACT_ID,
+  serveDataContracts,
 } from '../fixtures/dataContracts';
 import { ADMIN } from '../fixtures/personas';
 import { makeTable, TABLE_FQN } from '../fixtures/table';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
-    editor,
-    editorTab,
-    fillContractName,
-    openActions,
-    openContractTab,
-    pickAction,
-    saveButton
+  editor,
+  editorTab,
+  fillContractName,
+  openActions,
+  openContractTab,
+  pickAction,
+  saveButton,
 } from './dataContract';
 import { InheritanceServer, serveInheritedContract } from './inheritance';
 

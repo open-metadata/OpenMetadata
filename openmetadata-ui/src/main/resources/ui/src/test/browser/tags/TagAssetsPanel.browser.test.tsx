@@ -22,22 +22,22 @@ import { describe, expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import { USERS } from '../entity-matrix/entityMatrix';
 import {
-    CUSTOM_PROPERTIES,
-    DATA_QUALITY,
-    editDescription,
-    editDomain,
-    editGlossaryTerm,
-    editOwners,
-    editTag,
-    editTier,
-    LINEAGE,
-    OVERVIEW,
-    panel,
-    PanelEntity,
-    PANEL_ENTITIES,
-    SCHEMA,
-    selectHit,
-    serveLineageTab
+  CUSTOM_PROPERTIES,
+  DATA_QUALITY,
+  editDescription,
+  editDomain,
+  editGlossaryTerm,
+  editOwners,
+  editTag,
+  editTier,
+  LINEAGE,
+  OVERVIEW,
+  panel,
+  PanelEntity,
+  PANEL_ENTITIES,
+  SCHEMA,
+  selectHit,
+  serveLineageTab,
 } from '../explore-right-panel/exploreRightPanel.contract';
 import { DOMAINS } from '../fixtures/domains';
 import { serveEntity } from '../fixtures/entityPage';

@@ -26,8 +26,8 @@ import { ProviderType } from '../../../generated/entity/classification/classific
 import { AggregationRequest } from '../../../generated/search/aggregationRequest';
 import { setUserOwners, USERS } from '../entity-matrix/entityMatrix';
 import {
-    PanelEntity,
-    PANEL_ENTITIES
+  PanelEntity,
+  PANEL_ENTITIES,
 } from '../explore-right-panel/exploreRightPanel.contract';
 import { ADMIN } from '../fixtures/personas';
 import { worker } from '../msw';
@@ -35,11 +35,11 @@ import { networkIdle } from '../network';
 import { currentUrl, renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
-    classificationOf,
-    replaceEditorText,
-    serveClassificationPage,
-    serveTagPage,
-    tagOf
+  classificationOf,
+  replaceEditorText,
+  serveClassificationPage,
+  serveTagPage,
+  tagOf,
 } from './tagPage';
 
 const FIRST = classificationOf('PwFirstClassification', 10, { termCount: 1 });

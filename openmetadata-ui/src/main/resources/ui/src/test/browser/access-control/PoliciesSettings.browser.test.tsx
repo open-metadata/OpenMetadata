@@ -24,21 +24,21 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, test } from 'vitest';
 import { Locator, page, userEvent } from 'vitest/browser';
 import {
-    Effect,
-    Operation,
-    Policy
+  Effect,
+  Operation,
+  Policy,
 } from '../../../generated/entity/policies/policy';
 import { openPicker } from '../entity-matrix/entityMatrix';
 import {
-    DATA_CONSUMER_POLICY,
-    ORGANIZATION,
-    ORGANIZATION_POLICY,
-    policy,
-    ref,
-    role,
-    SEEDED_POLICIES,
-    serveAccessControl,
-    VIEW_ALL_RULE
+  DATA_CONSUMER_POLICY,
+  ORGANIZATION,
+  ORGANIZATION_POLICY,
+  policy,
+  ref,
+  role,
+  SEEDED_POLICIES,
+  serveAccessControl,
+  VIEW_ALL_RULE,
 } from '../fixtures/accessControl';
 import { worker } from '../msw';
 import { currentUrl, renderApp } from '../renderWithApp';

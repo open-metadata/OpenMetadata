@@ -22,29 +22,29 @@
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
-    DataContract,
-    EntityStatus,
-    RefreshFrequencyUnit,
-    RetentionUnit
+  DataContract,
+  EntityStatus,
+  RefreshFrequencyUnit,
+  RetentionUnit,
 } from '../../../generated/entity/data/dataContract';
 import {
-    ContractExecutionStatus,
-    RefreshedAtSource
+  ContractExecutionStatus,
+  RefreshedAtSource,
 } from '../../../generated/entity/datacontract/dataContractResult';
 import { entityConfig, mountEntityPage } from '../entity-matrix/entityMatrix';
 import {
-    contractResult,
-    CONTRACT_ID,
-    serveDataContracts
+  contractResult,
+  CONTRACT_ID,
+  serveDataContracts,
 } from '../fixtures/dataContracts';
 import { ADMIN } from '../fixtures/personas';
 import { makeTable, TABLE_FQN } from '../fixtures/table';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
-    editorTab,
-    openContractTab,
-    pickAction,
-    saveButton
+  editorTab,
+  openContractTab,
+  pickAction,
+  saveButton,
 } from './dataContract';
 
 const TABLE = {
