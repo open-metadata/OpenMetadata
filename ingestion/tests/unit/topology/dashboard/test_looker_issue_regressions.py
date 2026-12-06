@@ -34,6 +34,7 @@ from metadata.generated.schema.type.basic import FullyQualifiedEntityName
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.lineage.models import Dialect
+from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.dashboard.looker.bulk_parser import BulkLkmlParser
 from metadata.ingestion.source.dashboard.looker.columns import get_columns_from_model
@@ -635,6 +636,61 @@ def test_view_waiting_on_a_later_view_gets_its_lineage_once_that_view_is_parsed(
                 lineage += source._add_standalone_view_lineage(view, "finance_project", "finance_reports")
             else:
                 lineage += _explore_lineage(source, view)
+
+    assert all(result.left is None for result in lineage), [r.left.error for r in lineage if r.left]
+    table = model_str(catalog.tables["trino_service"].id)
+    edges = {
+        (model_str(result.right.edge.fromEntity.id), model_str(result.right.edge.toEntity.id)) for result in lineage
+    }
+    assert (table, model_str(daily_model.id)) in edges
+    assert source._unparsed_views == {}
+
+
+def test_view_waiting_in_two_models_gets_lineage_to_both_data_models(tmp_path) -> None:
+    """`daily` is used in two models and waits on `base` in both: each model's data model gets the lineage."""
+    source = _view_lineage_source()
+    source._derived_dependencies = nx.DiGraph()
+    with _lookml_project(tmp_path, WAITING_VIEWS) as parser, _stubbed_db_services(source) as catalog:
+        daily = parser.find_view("daily")
+        lineage = []
+        daily_models = []
+        for model_name in ("m1", "m2"):
+            source._view_data_model = _view_data_model(daily)
+            daily_models.append(source._view_data_model)
+            lineage += _explore_lineage(source, daily, model_name)
+        source._view_data_model = _view_data_model(parser.find_view("base"))
+        lineage += _explore_lineage(source, parser.find_view("base"))
+
+    assert all(result.left is None for result in lineage), [r.left.error for r in lineage if r.left]
+    table = model_str(catalog.tables["trino_service"].id)
+    edges = {
+        (model_str(result.right.edge.fromEntity.id), model_str(result.right.edge.toEntity.id)) for result in lineage
+    }
+    assert {(table, model_str(model.id)) for model in daily_models} <= edges
+
+
+def test_bulk_stage_retries_views_still_waiting_after_every_view_handler(tmp_path) -> None:
+    """A view handler can return before its own retry, so the bulk stage retries once more at the end."""
+    source = _view_lineage_source()
+    source._derived_dependencies = nx.DiGraph()
+    with _lookml_project(tmp_path, WAITING_VIEWS) as parser, _stubbed_db_services(source) as catalog:
+        daily = parser.find_view("daily")
+        daily_model = _view_data_model(daily)
+        source._view_data_model = daily_model
+        assert _explore_lineage(source, daily) == []
+        # `base` is parsed by a handler that returned before retrying the views waiting on it.
+        source._parsed_views["base"] = "SELECT a FROM schema_prod.table_name"
+        source._pending_view_lineage = []
+        source._pending_standalone_lineage = []
+        with (
+            patch.object(source, "yield_standalone_datamodels", return_value=iter(())),
+            patch.object(source, "_resolve_pending_datamodels", return_value={}),
+            patch.object(source, "_yield_datamodel_metrics", return_value=iter(())),
+        ):
+            # Skip the Barrier the stage yields before resolving its data models
+            lineage = [
+                result for result in source._yield_bulk_datamodel_lineage() if not isinstance(result.right, Barrier)
+            ]
 
     assert all(result.left is None for result in lineage), [r.left.error for r in lineage if r.left]
     table = model_str(catalog.tables["trino_service"].id)

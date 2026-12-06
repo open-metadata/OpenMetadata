@@ -293,8 +293,9 @@ class LookerSource(DashboardServiceSource):
 
         self._parsed_views: dict[str, str] | None = {}
         self._unparsed_views: dict[str, str] = {}
-        # The view and data model each unparsed view's lineage goes to, once its references are parsed
-        self._unparsed_view_targets: dict[str, tuple[LookMlView, DashboardDataModel | None]] = {}
+        # The views and data models each unparsed view's lineage goes to, once its references are
+        # parsed. A view used in several models waits once per model.
+        self._unparsed_view_targets: dict[str, list[tuple[LookMlView, DashboardDataModel | None]]] = {}
         self._derived_dependencies = nx.DiGraph()
 
         # Data models yielded by the bulk stage but not yet written by the sink. They are
@@ -855,6 +856,11 @@ class LookerSource(DashboardServiceSource):
             yield from self._add_standalone_view_lineage(view, project_name, model_name)
         self._pending_standalone_lineage = []
 
+        # A view handler can return before its own retry, e.g. for a view that resolves
+        # through a derived reference. Retry once more so no deferred view loses its lineage.
+        if self._unparsed_views:
+            yield from self.build_lineage_for_unparsed_views()
+
         # Last: metrics need the resolved data models, for `assets` and as their lineage source.
         yield from self._yield_datamodel_metrics()
 
@@ -1240,12 +1246,13 @@ class LookerSource(DashboardServiceSource):
                     continue
                 self._parsed_views[view_name] = sql_query
                 del self._unparsed_views[view_name]
-                view, data_model = self._unparsed_view_targets.pop(view_name, (None, self._view_data_model))
-                # The lineage goes to the waiting view's data model, not to the one being processed now
+                targets = self._unparsed_view_targets.pop(view_name, [(None, self._view_data_model)])
+                # The lineage goes to each waiting view's data model, not to the one being processed now
                 current_data_model = self._view_data_model
-                self._view_data_model = data_model
                 try:
-                    yield from self._build_lineage_for_view(view_name, sql_query, view)
+                    for view, data_model in targets:
+                        self._view_data_model = data_model
+                        yield from self._build_lineage_for_view(view_name, sql_query, view)
                 finally:
                     self._view_data_model = current_data_model
 
@@ -1264,7 +1271,7 @@ class LookerSource(DashboardServiceSource):
         """
         self._add_dependency_edge(view.name, view_references)
         self._unparsed_views[view.name] = sql_query
-        self._unparsed_view_targets[view.name] = (view, self._view_data_model)
+        self._unparsed_view_targets.setdefault(view.name, []).append((view, self._view_data_model))
 
     def _add_dependency_edge(self, view_name: str, view_references: list[str]):
         """
