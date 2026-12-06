@@ -373,7 +373,7 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
 
     assertEquals(counts.getFirst(), counts.get(1), counts.toString());
     assertEquals(counts.get(2), counts.get(3), counts.toString());
-    assertEquals(List.of(5, 5, 32, 32), counts);
+    assertEquals(List.of(5, 5, 33, 33), counts);
   }
 
   /**
