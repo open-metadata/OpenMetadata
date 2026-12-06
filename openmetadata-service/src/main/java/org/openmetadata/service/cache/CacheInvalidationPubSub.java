@@ -65,6 +65,14 @@ public class CacheInvalidationPubSub {
   public static final String TYPE_CREDENTIAL = "credential";
 
   /**
+   * Non-entity signal: a user's team membership or liveness changed via {@code UserRepository}.
+   * Peers bump {@code SubjectCache.membershipGeneration()} so cached cross-resource policy
+   * pushdowns (Search/Fuseki) recompute expanded team member sets without thrashing on logins or
+   * evicting entity L1 caches.
+   */
+  public static final String TYPE_TEAM_MEMBERSHIP = "teamMembership";
+
+  /**
    * Non-entity signal, with {@link #OP_REVOKE}: close a user's push-feed sockets, the user id in
    * {@code id}. With a session id in {@code fqn} only that session's sockets close (a revoked
    * session); without one, all of them (a deleted user).

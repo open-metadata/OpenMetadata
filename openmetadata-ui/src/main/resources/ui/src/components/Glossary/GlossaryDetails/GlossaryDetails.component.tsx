@@ -190,8 +190,6 @@ const GlossaryDetails = ({
               key: EntityTabs.ACTIVITY_FEED,
               children: (
                 <ActivityFeedTab
-                  refetchFeed
-                  entityFeedTotalCount={feedCount.totalCount}
                   entityType={EntityType.GLOSSARY}
                   feedCount={feedCount}
                   hasGlossaryReviewer={!isEmpty(glossary.reviewers)}

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
@@ -34,6 +35,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -1279,6 +1281,67 @@ class IngestionPipelineRepositoryTest {
     pipeline.setService(serviceRef);
 
     return pipeline;
+  }
+
+  private static final String KILLED_PIPELINE_FQN = "warehouse.killed-agent";
+
+  private IngestionPipelineRepository repositoryKillingWith(int killResponseCode) {
+    PipelineServiceClientInterface pipelineServiceClient =
+        mock(PipelineServiceClientInterface.class);
+    when(pipelineServiceClient.killIngestion(any()))
+        .thenReturn(new PipelineServiceClientResponse().withCode(killResponseCode));
+    IngestionPipelineRepository killRepository = repositoryWithClient(pipelineServiceClient);
+    doReturn(
+            List.of(
+                new PipelineStatus()
+                    .withRunId("killed-run")
+                    .withPipelineState(PipelineStatusType.RUNNING),
+                new PipelineStatus()
+                    .withRunId("finished-run")
+                    .withPipelineState(PipelineStatusType.SUCCESS)))
+        .when(killRepository)
+        .getRecentPipelineStatuses(KILLED_PIPELINE_FQN);
+    doReturn(null).when(killRepository).addPipelineStatus(any(), any(), any());
+    return killRepository;
+  }
+
+  // #34148: a killed workflow never reports its end, so the kill must end the run.
+  @Test
+  void killRecordsTheRunStillGoingAsFailed() {
+    IngestionPipelineRepository killRepository = repositoryKillingWith(200);
+
+    killRepository.killIngestionPipeline(
+        null, pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
+
+    ArgumentCaptor<PipelineStatus> written = ArgumentCaptor.forClass(PipelineStatus.class);
+    verify(killRepository).addPipelineStatus(any(), eq(KILLED_PIPELINE_FQN), written.capture());
+    assertEquals("killed-run", written.getValue().getRunId());
+    assertEquals(PipelineStatusType.FAILED, written.getValue().getPipelineState());
+    assertNotNull(written.getValue().getEndDate());
+  }
+
+  @Test
+  void failedKillLeavesTheRunGoing() {
+    IngestionPipelineRepository killRepository = repositoryKillingWith(500);
+
+    killRepository.killIngestionPipeline(
+        null, pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
+
+    verify(killRepository, never()).addPipelineStatus(any(), any(), any());
+  }
+
+  @Test
+  void killStillSucceedsWhenRecordingARunFails() {
+    IngestionPipelineRepository killRepository = repositoryKillingWith(200);
+    doThrow(new IllegalStateException("index down"))
+        .when(killRepository)
+        .addPipelineStatus(any(), any(), any());
+
+    PipelineServiceClientResponse response =
+        killRepository.killIngestionPipeline(
+            null, pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
+
+    assertEquals(200, response.getCode());
   }
 
   private static IngestionPipeline pipelineWithConfig(Object config) {

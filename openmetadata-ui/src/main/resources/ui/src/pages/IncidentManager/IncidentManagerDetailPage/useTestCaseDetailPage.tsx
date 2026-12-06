@@ -442,14 +442,23 @@ export const useTestCaseDetailPage = ({
     },
     [testCaseFQN, urlTab, location.state]
   );
-  const fetchCurrentVersion = async (id: string) => {
-    try {
-      const response = await getTestCaseVersionDetails(id, version);
-      setTestCase(response);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    }
-  };
+  // The store outlives this page, so a response that lands after the user left
+  // this version (signal aborted) would put a snapshot nobody is viewing on screen.
+  const fetchCurrentVersion = useCallback(
+    async (id: string, signal: AbortSignal) => {
+      try {
+        const response = await getTestCaseVersionDetails(id, version);
+        if (!signal.aborted) {
+          setTestCase(response);
+        }
+      } catch (error) {
+        if (!signal.aborted) {
+          showErrorToast(error as AxiosError);
+        }
+      }
+    },
+    [version, setTestCase]
+  );
 
   const displayName = useMemo(() => {
     return isVersionPage
@@ -473,10 +482,14 @@ export const useTestCaseDetailPage = ({
   }, [testCaseFQN, hasViewPermission]);
 
   useEffect(() => {
+    const controller = new AbortController();
+
     if (testCase?.id && isVersionPage) {
-      fetchCurrentVersion(testCase.id);
+      fetchCurrentVersion(testCase.id, controller.signal);
     }
-  }, [version, testCase?.id, isVersionPage]);
+
+    return () => controller.abort();
+  }, [testCase?.id, isVersionPage, fetchCurrentVersion]);
 
   const extraDropdownContent = useMemo(() => {
     const isColumn = testCase?.entityLink.includes('::columns::');

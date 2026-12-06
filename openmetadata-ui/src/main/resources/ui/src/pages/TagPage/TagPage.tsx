@@ -707,8 +707,6 @@ const TagPage = () => {
         key: EntityTabs.ACTIVITY_FEED,
         children: (
           <ActivityFeedTab
-            refetchFeed
-            entityFeedTotalCount={feedCount.totalCount}
             entityType={EntityType.TAG}
             feedCount={feedCount}
             layoutType={ActivityFeedLayoutType.THREE_PANEL}

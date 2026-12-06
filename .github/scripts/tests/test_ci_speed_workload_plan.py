@@ -246,6 +246,35 @@ def path_filters():
             {"checkstyle", "java"},
             {"checkstyle", "java"},
         ),
+        # The poms of the modules the image build compiles select it: no other PR
+        # check resolves them with -Dmaven.test.skip=true.
+        (
+            "openmetadata-mcp/pom.xml",
+            {"checkstyle", "java", "docker-smoke"},
+            {
+                "checkstyle",
+                "java",
+                "docker-smoke",
+                "java-it",
+                "java-it-redis",
+                "python",
+                "static",
+            },
+        ),
+        (
+            "openmetadata-shaded-deps/opensearch-dep/pom.xml",
+            {"checkstyle", "java", "java-unit", "docker-smoke"},
+            {
+                "checkstyle",
+                "java",
+                "java-unit",
+                "docker-smoke",
+                "java-it",
+                "java-it-redis",
+                "python",
+                "static",
+            },
+        ),
         (
             "openmetadata-ui/src/main/resources/ui/package.json",
             {"json-yaml", "ui", "ui-unit"},
@@ -311,6 +340,11 @@ def path_filters():
             {"json-yaml"},
         ),
         (
+            "specs/tla/rbac/PolicyPushdownBounds.tla",
+            {"checkstyle", "java", "java-unit"},
+            {"checkstyle", "java", "java-unit"},
+        ),
+        (
             ".github/workflows/ci-pr.yml",
             {
                 "checkstyle",
@@ -367,6 +401,24 @@ def test_changed_paths_select_expected_workloads(
         selected_workloads(queue, "merge-queue", "merge_group", {}, matches)
         == queue_jobs
     )
+
+
+def test_image_build_runs_for_every_pom_of_its_reactor(path_filters):
+    # python-backend lists the poms of the backend-only distribution reactor. The
+    # PR image build alone resolves them with -Dmaven.test.skip=true, so a reactor
+    # pom it does not run for can break that build with every PR check green.
+    reactor_poms = [
+        pattern
+        for pattern in path_filters["python-backend"]
+        if pattern.endswith("pom.xml")
+    ]
+    assert "openmetadata-mcp/pom.xml" in reactor_poms
+    missing = [
+        pom
+        for pom in reactor_poms
+        if not any(fnmatch(pom, pattern) for pattern in path_filters["docker-smoke"])
+    ]
+    assert not missing, missing
 
 
 def test_ci_rule_checks_run_only_files_whose_changes_select_them(path_filters):

@@ -295,6 +295,12 @@ export const fetchTestCaseStatusMetricsByDays = (
   });
 };
 
+// Upper bound on distinct entities (the table plus its columns) in one suite summary.
+// Matches the backend's EntityBuilderConstant.MAX_AGGREGATE_SIZE.
+export const TEST_CASE_SUMMARY_ENTITY_BUCKET_SIZE = 10000;
+// Bucket key for tests that have never produced a result.
+export const TEST_CASE_SUMMARY_NO_RESULT_KEY = 'notrun';
+
 export const fetchTestCaseResultByTestSuiteId = (
   testSuiteId: string,
   status?: TestCaseStatus
@@ -343,8 +349,10 @@ export const fetchTestCaseResultByTestSuiteId = (
         },
       },
     }),
-    aggregationQuery:
-      'bucketName=entityLinks:aggType=terms:field=entityFQN,bucketName=status_counts:aggType=terms:field=testCaseResult.testCaseStatus',
+    // The entity bucket needs an explicit size: terms aggregations default to 10
+    // buckets, which drops tests on any column past the tenth. `missing` keeps
+    // tests that have no result yet, so the total matches the test case list.
+    aggregationQuery: `bucketName=entityLinks:aggType=terms:field=entityFQN&size=${TEST_CASE_SUMMARY_ENTITY_BUCKET_SIZE},bucketName=status_counts:aggType=terms:field=testCaseResult.testCaseStatus&missing=${TEST_CASE_SUMMARY_NO_RESULT_KEY}`,
     index: 'testCase',
   };
 
