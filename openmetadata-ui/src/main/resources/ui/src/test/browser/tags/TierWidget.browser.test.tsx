@@ -19,9 +19,9 @@
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
-  entityConfig,
-  mountEntityPage,
-  tagFqns,
+    entityConfig,
+    mountEntityPage,
+    tagFqns
 } from '../entity-matrix/entityMatrix';
 import { ADMIN } from '../fixtures/personas';
 import { suiteTimeout } from '../timeouts';

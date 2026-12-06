@@ -28,12 +28,12 @@ import { Operation } from 'fast-json-patch';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
-  CustomizeEntityType,
-  ENTITY_PAGE_TYPE_MAP,
+    CustomizeEntityType,
+    ENTITY_PAGE_TYPE_MAP
 } from '../../../constants/Customize.constants';
 import {
-  DataContract,
-  EntityStatus,
+    DataContract,
+    EntityStatus
 } from '../../../generated/entity/data/dataContract';
 import { Column } from '../../../generated/entity/data/table';
 import { Topic } from '../../../generated/entity/data/topic';
@@ -42,42 +42,42 @@ import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { API_COLLECTION_PAGE } from '../custom-properties/customPropertyValues.contract';
 import { PERSONA, serveDocStore } from '../customize-page/customizePage';
 import {
-  entityConfig,
-  EntityLabel,
-  EntityLike,
-  mountEntityPage,
-  PageConfig,
-  TEAMS,
-  USERS,
+    entityConfig,
+    EntityLabel,
+    EntityLike,
+    mountEntityPage,
+    PageConfig,
+    TEAMS,
+    USERS
 } from '../entity-matrix/entityMatrix';
 import { serviceConfigOf } from '../entity-matrix/serviceEntity.contract';
 import {
-  contractResult,
-  ContractServer,
-  CONTRACT_ID,
-  serveDataContracts,
-  serveSuggestions,
+    contractResult,
+    ContractServer,
+    CONTRACT_ID,
+    serveDataContracts,
+    serveSuggestions
 } from '../fixtures/dataContracts';
 import { ADMIN } from '../fixtures/personas';
 import { suiteTimeout } from '../timeouts';
 import {
-  editorTab,
-  fillContractName,
-  fillSemanticRule,
-  importYaml,
-  nameSemantic,
-  openContractTab,
-  pickAction,
-  pickOwner,
-  recordDownloads,
-  rule,
-  saveButton,
-  saveSemantic,
-  selectAll,
-  semanticCard,
-  setPageSelected,
-  startNewContract,
-  typeInEditor,
+    editorTab,
+    fillContractName,
+    fillSemanticRule,
+    importYaml,
+    nameSemantic,
+    openContractTab,
+    pickAction,
+    pickOwner,
+    recordDownloads,
+    rule,
+    saveButton,
+    saveSemantic,
+    selectAll,
+    semanticCard,
+    setPageSelected,
+    startNewContract,
+    typeInEditor
 } from './dataContract';
 
 const OWNER = USERS[0];

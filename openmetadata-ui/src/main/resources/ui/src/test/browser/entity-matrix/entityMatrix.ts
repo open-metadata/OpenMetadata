@@ -26,59 +26,59 @@ import { Mlmodel } from '../../../generated/entity/data/mlmodel';
 import { Pipeline } from '../../../generated/entity/data/pipeline';
 import { SearchIndex } from '../../../generated/entity/data/searchIndex';
 import {
-  Column,
-  EntityReference,
-  TagLabel,
+    Column,
+    EntityReference,
+    TagLabel
 } from '../../../generated/entity/data/table';
 import {
-  Field as TopicField,
-  Topic,
+    Field as TopicField,
+    Topic
 } from '../../../generated/entity/data/topic';
 import { AssetCertification } from '../../../generated/type/assetCertification';
 import { AnnouncementServer } from '../fixtures/announcements';
 import {
-  makeApiEndpoint,
-  makeChart,
-  makeContainer,
-  makeDashboard,
-  makeDashboardDataModel,
-  makeDirectory,
-  makeFile,
-  makeMetric,
-  makeMlModel,
-  makePipeline,
-  makeSearchIndex,
-  makeSpreadsheet,
-  makeStoredProcedure,
-  makeTopic,
-  makeWorksheet,
-  UNTOUCHED,
+    makeApiEndpoint,
+    makeChart,
+    makeContainer,
+    makeDashboard,
+    makeDashboardDataModel,
+    makeDirectory,
+    makeFile,
+    makeMetric,
+    makeMlModel,
+    makePipeline,
+    makeSearchIndex,
+    makeSpreadsheet,
+    makeStoredProcedure,
+    makeTopic,
+    makeWorksheet,
+    UNTOUCHED
 } from '../fixtures/dataAssets';
 import { DATA_PRODUCTS, DOMAINS, serveDomains } from '../fixtures/domains';
 import {
-  EntityServer,
-  SEEDED_ENTITY_RULES,
-  ServedEntityRule,
-  serveEntity,
-  serveEntityRules,
+    EntityServer,
+    SEEDED_ENTITY_RULES,
+    ServedEntityRule,
+    serveEntity,
+    serveEntityRules
 } from '../fixtures/entityPage';
 import { GLOSSARY_TERMS, serveGlossary } from '../fixtures/glossary';
 import { Persona, servePersona } from '../fixtures/personas';
 import { SearchCorpus, serveSearch } from '../fixtures/search';
 import {
-  ALL_COLUMNS,
-  ColumnLike,
-  makeTable,
-  serveColumns,
-  TABLE_FQN,
+    ALL_COLUMNS,
+    ColumnLike,
+    makeTable,
+    serveColumns,
+    TABLE_FQN
 } from '../fixtures/table';
 import {
-  CERTIFICATIONS,
-  CLASSIFICATION_TAGS,
-  PERSONAL_DATA_PERSONAL,
-  PII_NONE,
-  serveCertifications,
-  serveTiers,
+    CERTIFICATIONS,
+    CLASSIFICATION_TAGS,
+    PERSONAL_DATA_PERSONAL,
+    PII_NONE,
+    serveCertifications,
+    serveTiers
 } from '../fixtures/tags';
 import { EMPTY_LIST, worker } from '../msw';
 import { renderApp, RenderAppOptions } from '../renderWithApp';

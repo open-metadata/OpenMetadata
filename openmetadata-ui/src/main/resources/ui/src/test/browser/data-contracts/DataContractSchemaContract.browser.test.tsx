@@ -26,13 +26,13 @@ import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { ActivityEventType } from '../../../generated/entity/activity/activityEvent';
 import {
-  DataContract,
-  EntityStatus,
+    DataContract,
+    EntityStatus
 } from '../../../generated/entity/data/dataContract';
 import {
-  entityConfig,
-  mountEntityPage,
-  PageConfig,
+    entityConfig,
+    mountEntityPage,
+    PageConfig
 } from '../entity-matrix/entityMatrix';
 import { serviceConfigOf } from '../entity-matrix/serviceEntity.contract';
 import { serveDataContracts } from '../fixtures/dataContracts';

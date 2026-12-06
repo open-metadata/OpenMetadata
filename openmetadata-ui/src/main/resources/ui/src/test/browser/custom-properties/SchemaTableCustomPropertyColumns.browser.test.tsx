@@ -23,9 +23,9 @@ import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { Column } from '../../../generated/entity/data/table';
 import {
-  ChildServer,
-  entityConfig,
-  mountEntityPage,
+    ChildServer,
+    entityConfig,
+    mountEntityPage
 } from '../entity-matrix/entityMatrix';
 import { customProperty, serveEntityType } from '../fixtures/customProperties';
 import { ADMIN } from '../fixtures/personas';

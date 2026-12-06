@@ -16,8 +16,8 @@ import { expect } from 'vitest';
 import { Locator, page, userEvent } from 'vitest/browser';
 import { CreateTag } from '../../../generated/api/classification/createTag';
 import {
-  Classification,
-  ProviderType,
+    Classification,
+    ProviderType
 } from '../../../generated/entity/classification/classification';
 import { Tag } from '../../../generated/entity/classification/tag';
 import { servePickers } from '../entity-matrix/entityMatrix';

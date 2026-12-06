@@ -174,6 +174,7 @@ describe('Custom Properties persona widget', suiteTimeout(180_000), () => {
 
     await expectSelected(sizeTab(FIRST.name, 'Small'));
     await expectSelected(sizeTab(SECOND.name, 'Large'));
+
     await expect
       .poll(layoutOrder)
       .toEqual([`layout-item-${SECOND.name}`, `layout-item-${FIRST.name}`]);
@@ -210,6 +211,7 @@ describe('Custom Properties persona widget', suiteTimeout(180_000), () => {
 
     await expectSelected(sizeTab(FIRST.name, 'Small'));
     await expectSelected(sizeTab(SECOND.name, 'Large'));
+
     expect(store.patches).toHaveLength(2);
   });
 
@@ -221,6 +223,7 @@ describe('Custom Properties persona widget', suiteTimeout(180_000), () => {
     await expect
       .element(page.getByTestId('custom-property-layout-editor'))
       .toBeVisible();
+
     await expectSelected(sizeTab(SECOND.name, 'Small'));
 
     await userEvent.click(sizeTab(SECOND.name, 'Large'));

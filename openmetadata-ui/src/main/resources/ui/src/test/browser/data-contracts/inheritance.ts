@@ -13,8 +13,8 @@
 import { deepClone } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import {
-  DataContract,
-  EntityStatus,
+    DataContract,
+    EntityStatus
 } from '../../../generated/entity/data/dataContract';
 import { EntityReference } from '../../../generated/type/entityReference';
 import { ContractServer } from '../fixtures/dataContracts';
