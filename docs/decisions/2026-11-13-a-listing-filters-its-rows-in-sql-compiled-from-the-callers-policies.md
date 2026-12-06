@@ -1,11 +1,12 @@
 # A listing filters its rows in SQL compiled from the caller's policies, and checks rows one at a time only where SQL cannot decide them
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-13 (initial); v2 2026-12-02 (team subtree limit)
+- **Revisions:** v1 2026-11-13 (initial); v2 2026-12-02 (team subtree limit); v3 2026-12-07
+  (custom list and aggregate endpoints carry the scope, the services overview first)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `RowFilterDifferentialIT`, `ListRowPolicyConditionsIT`, `ListRowAuthorizationIT`,
   `RowFilterCompilerTest`, `SqlRowFilterRendererTest`, `ListFilterAccessScopeTest`,
-  `ListingConditionGuardTest`, `ListCountCacheTest`
+  `ListingConditionGuardTest`, `ListCountCacheTest`, `ServicesOverviewResourceIT`
 - **Related:** `docs/plans/2026-11-09-list-access-scope-design.md`;
   supersedes ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read;
   ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads
@@ -55,6 +56,13 @@ conditional allow such as `ViewAll` with `isOwner()` answers 403 to the whole li
   users, and a deleted team brings no deny rules. An item read of a stored procedure or an API
   endpoint loads its parent with only the parent's live owners, as a table's read and every listing
   do.
+- A custom list or aggregate endpoint over a listed type, which reads its rows without
+  `EntityResource`, carries the same scope: it asks `listScope` once per type, admits the type on
+  the entry rule above, and computes every number it returns (counts, per-bucket counts, totals)
+  with a query that carries the scope. Where the scope is inexact, it checks a bounded candidate set
+  one row at a time (`ViewPermissionFilter.retainPermittedIds`) and counts the rows that pass. A type
+  with more candidates than the bound is left out of the response rather than counted from part of
+  its rows. `GET /v1/services/overview` is the first such endpoint (bound: 10,000 candidates).
 - `TeamPolicySnapshot` keeps the snapshots of the last 4 policy generations, each for
   `SubjectCache.POLICIES_TTL` (2 minutes). A team or policy change made on another server is then
   seen within the bound the compiled policies already have. A snapshot keeps at most 256 team
@@ -71,8 +79,9 @@ conditional allow such as `ViewAll` with `isOwner()` answers 403 to the whole li
 - A scoped count runs its correlated conditions on every page, uncached. Each team that holds a deny
   policy adds an owner subquery. Their cost was not measured.
 - An `Authorizer` that does not override `listScope` checks every row of every page.
-- Search-backed lists, `/history`, time-series lists, custom list endpoints, MCP tools and filters
-  built outside `EntityResource` keep their current checks. A list filter can still be built
+- Search-backed lists, `/history`, time-series lists, MCP tools, filters built outside
+  `EntityResource` and the custom list endpoints not yet moved onto the scope keep their current
+  checks. A list filter can still be built
   without a scope. The later steps of `docs/plans/2026-11-09-list-access-scope-design.md` cover
   them.
 - Revisit the 2,000-team limit, the 4 generations and the 256 subtrees if a tenant's team graph or
