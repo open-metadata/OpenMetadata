@@ -34,7 +34,8 @@ export interface Persona {
   ifOwner?: Operation[];
   /** Allow rules with a `noOwner()` condition, by the resource they name. */
   ifNoOwnerOn?: Record<string, Operation[]>;
-  /** Unconditional deny rules on every resource; a deny beats any allow. */
+  /** Unconditional deny rules on every resource; a deny beats any allow and
+   *  covers what it subsumes (EditAll denies EditTier). */
   denied?: Operation[];
   /** Unconditional deny rules that name one resource (e.g. `ingestionPipeline`). */
   deniedOn?: Record<string, Operation[]>;
@@ -229,9 +230,13 @@ const accessFor = (
   if (persona.user.isAdmin) {
     return 'allow';
   }
+  // A deny on All, ViewAll or EditAll denies the operations it covers, as
+  // CompiledRule.matchesBySubsumption does for deny rules.
   if (
-    persona.denied?.includes(operation) ||
-    persona.deniedOn?.[resource]?.includes(operation)
+    isAllowed(
+      [...(persona.denied ?? []), ...(persona.deniedOn?.[resource] ?? [])],
+      operation
+    )
   ) {
     return 'deny';
   }
@@ -313,4 +318,46 @@ export const servePersona = (
       HttpResponse.json(permissionsFor(persona, String(params.resource)))
     )
   );
+};
+
+/**
+ * The operations playwright/e2e/Features/Permissions/EntityPermissions.spec.ts
+ * allows or denies in one rule, next to a ViewAll allow.
+ */
+export const ENTITY_OPERATIONS = [
+  Operation.EditDescription,
+  Operation.EditOwners,
+  Operation.EditTier,
+  Operation.EditDisplayName,
+  Operation.EditTags,
+  Operation.EditGlossaryTerms,
+  Operation.EditCustomFields,
+  Operation.Delete,
+  Operation.ViewQueries,
+  Operation.ViewSampleData,
+  Operation.ViewDataProfile,
+  Operation.ViewTests,
+  Operation.ViewUsage,
+  Operation.EditQueries,
+  Operation.EditDataProfile,
+  Operation.EditSampleData,
+  Operation.EditTests,
+  Operation.EditStatus,
+  Operation.EditLineage,
+];
+
+/** A user whose only role allows ViewAll and every entity operation. */
+export const ALLOWED_EVERY_OPERATION: Persona = {
+  user: DATA_CONSUMER.user,
+  allowed: [Operation.ViewAll, ...ENTITY_OPERATIONS],
+};
+
+/**
+ * A user whose only role allows ViewAll and denies every entity operation;
+ * the deny beats ViewAll, so the View* operations in the list are closed too.
+ */
+export const DENIED_EVERY_OPERATION: Persona = {
+  user: DATA_CONSUMER.user,
+  allowed: [Operation.ViewAll],
+  denied: ENTITY_OPERATIONS,
 };
