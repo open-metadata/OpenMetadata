@@ -1,0 +1,41 @@
+{
+  "$id": "https://open-metadata.org/schema/type/ontologyChangeEvidence.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyChangeEvidence",
+  "description": "One piece of catalog metadata that supports a change set operation: a table and, when the support is narrower, some of its columns. A caller of the change set API reads and writes only the entries whose table that caller may view.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.type.OntologyChangeEvidence",
+  "definitions": {
+    "kind": {
+      "description": "The closed set of metadata that can support an operation. `declaredKey` is a key constraint declared on the table. `storedJoinCount` is a join count that the catalog stores for the columns. `testCase` is a data quality test on the table or its columns. `lineage` is lineage that reaches the table or its columns. `profile` is a stored profile of the table or its columns. `name` is the name of the table or of its columns. `sampleData` is values seen in the sample rows that the catalog stores for the table. `measured` is a count or a rate computed by running a query against the source table, such as the distinct and null counts of a key column, or the share of the values of a join column that find a match in the target column.",
+      "type": "string",
+      "javaType": "org.openmetadata.schema.type.OntologyChangeEvidenceKind",
+      "enum": [
+        "declaredKey",
+        "storedJoinCount",
+        "testCase",
+        "lineage",
+        "profile",
+        "name",
+        "sampleData",
+        "measured"
+      ]
+    }
+  },
+  "properties": {
+    "tableId": {
+      "description": "The table the evidence is about.",
+      "$ref": "basic.json#/definitions/uuid"
+    },
+    "columns": {
+      "description": "The columns of that table the evidence is about. Absent when it is about the table as a whole.",
+      "type": "array",
+      "items": { "$ref": "ontologyConceptBindings.json#/definitions/columnPath" },
+      "maxItems": 32,
+      "default": null
+    },
+    "kind": { "$ref": "#/definitions/kind" }
+  },
+  "required": ["tableId", "kind"],
+  "additionalProperties": false
+}

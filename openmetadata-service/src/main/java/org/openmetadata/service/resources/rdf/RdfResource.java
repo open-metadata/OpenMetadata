@@ -1019,6 +1019,11 @@ public class RdfResource {
       @Parameter(description = "Entity id", required = true) @PathParam("id") UUID id,
       @Parameter(description = "RDF format") @QueryParam("format") @DefaultValue("jsonld")
           String format) {
+    if (Entity.ONTOLOGY_CHANGE_SET.equals(entityType)) {
+      // A change set is a draft read with the draft read right, and its evidence is masked per
+      // reader.
+      throw new AuthorizationException("A change set has no RDF view");
+    }
     authorizer.authorize(
         securityContext,
         new OperationContext(entityType, MetadataOperation.VIEW_ALL),

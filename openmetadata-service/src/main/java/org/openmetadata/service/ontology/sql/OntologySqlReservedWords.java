@@ -11,13 +11,13 @@
  *  limitations under the License.
  */
 
-package org.openmetadata.service.ontology;
+package org.openmetadata.service.ontology.sql;
 
 import java.util.Set;
 
 /**
  * Words the ANSI dialect cannot read as a plain column or table name. Every other dialect quotes
- * every identifier, so it needs no list.
+ * every name, so it needs no list.
  */
 final class OntologySqlReservedWords {
   /** Vendor lists of the ANSI engines: PostgreSQL 14, Redshift, Trino, Presto, Athena SELECT. */

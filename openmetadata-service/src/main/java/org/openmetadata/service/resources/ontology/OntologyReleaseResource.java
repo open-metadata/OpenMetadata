@@ -362,12 +362,11 @@ public final class OntologyReleaseResource
       @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(1000) final int limit,
       @QueryParam("after") final String after) {
     get(uriInfo, securityContext, id);
-    final ResultList<OntologyReleaseMember> members =
-        repository.listMembers(id, kind, limit, after);
-    OntologyResourceAccess.requireView(
-        authorizer,
-        securityContext,
-        members.getData().stream().map(OntologyReleaseReader::definition).toList());
-    return members;
+    return repository.listViewableMembers(
+        id,
+        kind,
+        limit,
+        after,
+        batch -> OntologyResourceAccess.retainViewable(authorizer, securityContext, batch));
   }
 }
