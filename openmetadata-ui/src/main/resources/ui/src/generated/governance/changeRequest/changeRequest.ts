@@ -27,6 +27,10 @@ export interface ChangeRequest {
     alreadyPublished?: ChangeRef[];
     conflicts?:        ChangeConflict[];
     createdAt:         number;
+    /**
+     * Data product for a held membership edit. Absent for other change requests.
+     */
+    dataProductId?:    string;
     deliveryAttempts?: number;
     deliveryStatus?:   DeliveryStatus;
     /**
@@ -43,7 +47,12 @@ export interface ChangeRequest {
      * Bot that submitted on the requester's behalf, if any.
      */
     impersonatedBy?: string;
-    origin:          ChangeRequestOrigin;
+    /**
+     * Operation kind for a visible membership request, projected on product-list reads without
+     * exposing the revision.
+     */
+    membershipOperation?: MembershipOperation;
+    origin:               ChangeRequestOrigin;
     /**
      * Effective human requester.
      */
@@ -177,6 +186,15 @@ export enum DeliveryStatus {
     Delivered = "Delivered",
     Delivering = "Delivering",
     Pending = "Pending",
+}
+
+/**
+ * Operation kind for a visible membership request, projected on product-list reads without
+ * exposing the revision.
+ */
+export enum MembershipOperation {
+    Add = "add",
+    Remove = "remove",
 }
 
 export enum ChangeRequestOrigin {

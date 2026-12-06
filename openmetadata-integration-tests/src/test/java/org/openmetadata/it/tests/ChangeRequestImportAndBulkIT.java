@@ -14,10 +14,14 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.*;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.net.URLEncoder;
@@ -28,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -61,6 +66,7 @@ import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
@@ -83,6 +89,7 @@ import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.services.classification.TagService;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.approval.ChangeRequestRecoveryScheduler;
 import org.openmetadata.service.util.RestUtil;
 
 // Each test deploys its own Enforce workflow, which receives the signals of every event on its
@@ -530,6 +537,463 @@ class ChangeRequestImportAndBulkIT {
     assertEquals(200, started.statusCode(), started.body());
     assertEquals("1", pendingCount(started).orElseThrow());
     onlyPendingRequest(gated.getId());
+  }
+
+  @Test
+  void heldDataProductAdditionIsAssignedToTheAssetOwner(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Domain domain = domain(ns);
+    DataProduct product = dataProduct(ns, domain, "crmember");
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    EntityReference owner = SharedEntities.get().USER1.getEntityReference();
+    Table asset = table(ns, schema, domain, "crcandidate", owner);
+    deployOwnerWorkflowForTable(ns, asset.getFullyQualifiedName());
+
+    BulkOperationResult addition =
+        admin.dataProducts().bulkAddAssets(product.getFullyQualifiedName(), assets(asset));
+    assertEquals(1, addition.getNumberOfRowsPendingApproval());
+    assertFalse(hasProduct(asset, product), "pending membership must not be effective");
+    assertFalse(productListsAsset(product, asset), "pending asset must not appear in the product");
+    ChangeRequest request = awaitMembershipRequest(asset);
+    Task task = admin.tasks().get(request.getTaskId().toString());
+    assertEquals(
+        List.of(owner.getId()), task.getAssignees().stream().map(EntityReference::getId).toList());
+    resolveAs(
+        SdkClients.user1Client(),
+        task,
+        "approve",
+        TaskResolutionType.Approved,
+        request.getActiveRevisionNumber());
+    Awaitility.await("approval applies the asset membership")
+        .atMost(Duration.ofSeconds(60))
+        .until(
+            () ->
+                requestsFor(asset.getId()).stream()
+                    .anyMatch(
+                        r ->
+                            r.getId().equals(request.getId())
+                                && r.getStatus() == ChangeRequestStatus.APPLIED));
+    assertTrue(hasProduct(asset, product));
+    Awaitility.await("the product lists the approved asset")
+        .atMost(Duration.ofSeconds(60))
+        .until(() -> productListsAsset(product, asset));
+  }
+
+  @Test
+  void approvingMembershipForOneProductDoesNotApproveTheOther(TestNamespace ns) {
+    Domain domain = domain(ns);
+    DataProduct first = dataProduct(ns, domain, "crfirst");
+    DataProduct second = dataProduct(ns, domain, "crsecond");
+    Table asset =
+        table(
+            ns,
+            DatabaseSchemaTestFactory.createSimple(ns),
+            domain,
+            "crshared",
+            SharedEntities.get().USER1.getEntityReference());
+    deployOwnerWorkflowForTable(ns, asset.getFullyQualifiedName());
+
+    ChangeRequest approved = proposeMembership(first, asset);
+    ChangeRequest pending = proposeMembership(second, asset);
+    assertFalse(approved.getId().equals(pending.getId()), "each product must have its own review");
+    reviewMembership(approved, "approve", TaskResolutionType.Approved, ChangeRequestStatus.APPLIED);
+    assertTrue(hasProduct(asset, first));
+    assertFalse(hasProduct(asset, second));
+    reviewMembership(pending, "reject", TaskResolutionType.Rejected, ChangeRequestStatus.REJECTED);
+    assertTrue(hasProduct(asset, first));
+    assertFalse(hasProduct(asset, second));
+  }
+
+  @Test
+  void membershipRuleHoldsAdditionsOnlyWhenEnabled(TestNamespace ns) {
+    final String setting = "/v1/system/settings/entityRulesSettings";
+    final var admin = SdkClients.adminClient().getHttpClient();
+    final JsonNode original =
+        JsonUtils.readTree(admin.executeForString(HttpMethod.GET, setting, null, null));
+    final JsonNode prior =
+        original.path("config_value").path("requireDataProductMembershipApproval");
+    final Domain domain = domain(ns);
+    final DataProduct direct = dataProduct(ns, domain, "withoutreview");
+    final DataProduct gated = dataProduct(ns, domain, "withreview");
+    final Table asset =
+        table(
+            ns,
+            DatabaseSchemaTestFactory.createSimple(ns),
+            domain,
+            "reviewflag",
+            SharedEntities.get().USER1.getEntityReference());
+    try {
+      updateMembershipRule(setting, false);
+      SdkClients.adminClient()
+          .dataProducts()
+          .bulkAddAssets(direct.getFullyQualifiedName(), assets(asset));
+      assertTrue(productListsAsset(direct, asset));
+
+      updateMembershipRule(setting, true);
+      ChangeRequest request = proposeMembership(gated, asset);
+      assertFalse(productListsAsset(gated, asset));
+      assertEquals(
+          403,
+          assertThrows(
+                  OpenMetadataException.class,
+                  () ->
+                      resolveAs(
+                          SdkClients.user2Client(),
+                          SdkClients.adminClient().tasks().get(request.getTaskId().toString()),
+                          "approve",
+                          TaskResolutionType.Approved,
+                          request.getActiveRevisionNumber()))
+              .getStatusCode());
+
+      DataProduct directPatch = dataProduct(ns, domain, "assetpatch");
+      admin.executeForString(
+          HttpMethod.PATCH,
+          "/v1/tables/" + asset.getId(),
+          JsonUtils.valueToTree(
+              List.of(
+                  Map.of(
+                      "op", "add",
+                      "path", "/dataProducts/-",
+                      "value", directPatch.getEntityReference()))),
+          null);
+      Awaitility.await("direct asset PATCH is held")
+          .atMost(Duration.ofSeconds(30))
+          .until(
+              () ->
+                  requestsFor(asset.getId()).stream()
+                      .anyMatch(pending -> directPatch.getId().equals(pending.getDataProductId())));
+      assertFalse(productListsAsset(directPatch, asset));
+
+      updateMembershipRule(setting, false);
+      assertFalse(
+          productListsAsset(gated, asset), "disabling the rule must not apply pending proposals");
+      reviewMembership(
+          request, "approve", TaskResolutionType.Approved, ChangeRequestStatus.APPLIED);
+      assertTrue(productListsAsset(gated, asset));
+    } finally {
+      updateMembershipRule(setting, prior.asBoolean(false));
+    }
+  }
+
+  @Test
+  void directAssetOwnerConsentAppliesOnlyOwnedAssetsInTheSameBatch(TestNamespace ns) {
+    String setting = "/v1/system/settings/entityRulesSettings";
+    OpenMetadataClient admin = SdkClients.adminClient();
+    boolean prior =
+        requestJson(admin, setting)
+            .path("config_value")
+            .path("requireDataProductMembershipApproval")
+            .asBoolean(false);
+    Domain domain = domain(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    DataProduct product = dataProduct(ns, domain, "ownermembership");
+    EntityReference adminOwner =
+        admin.users().getByName(Entity.ADMIN_USER_NAME).getEntityReference();
+    EntityReference otherOwner = SharedEntities.get().USER1.getEntityReference();
+    Table owned = table(ns, schema, domain, "owned", adminOwner);
+    Table notOwned = table(ns, schema, domain, "notowned", otherOwner);
+    try {
+      updateMembershipRule(setting, true);
+      BulkOperationResult addition =
+          admin
+              .dataProducts()
+              .bulkAddAssets(
+                  product.getFullyQualifiedName(),
+                  new BulkAssets()
+                      .withAssets(
+                          List.of(owned.getEntityReference(), notOwned.getEntityReference())));
+      assertEquals(1, addition.getNumberOfRowsPendingApproval());
+      assertTrue(hasProduct(owned, product));
+      assertTrue(requestsFor(owned.getId()).isEmpty());
+      assertFalse(hasProduct(notOwned, product), "admin cannot consent for another owner");
+      ChangeRequest request = awaitMembershipRequest(notOwned);
+      assertEquals(product.getId(), request.getDataProductId());
+      Task task = admin.tasks().get(request.getTaskId().toString());
+      assertEquals(
+          List.of(otherOwner.getId()),
+          task.getAssignees().stream().map(EntityReference::getId).toList());
+    } finally {
+      updateMembershipRule(setting, prior);
+    }
+  }
+
+  @Test
+  void botImpersonatingAnAssetOwnerDoesNotGiveConsent(TestNamespace ns) {
+    String setting = "/v1/system/settings/entityRulesSettings";
+    OpenMetadataClient admin = SdkClients.adminClient();
+    boolean prior =
+        requestJson(admin, setting)
+            .path("config_value")
+            .path("requireDataProductMembershipApproval")
+            .asBoolean(false);
+    Domain domain = domain(ns);
+    DataProduct product = dataProduct(ns, domain, "botmembership");
+    EntityReference adminOwner =
+        admin.users().getByName(Entity.ADMIN_USER_NAME).getEntityReference();
+    Table asset =
+        table(ns, DatabaseSchemaTestFactory.createSimple(ns), domain, "botowned", adminOwner);
+    User botUser = createBotUser(ns, "crmemberbot");
+    createBot(ns.prefix("crmemberbot_bot"), botUser, true);
+    OpenMetadataClient asOwner =
+        impersonationClient(generateBotToken(botUser), Entity.ADMIN_USER_NAME);
+
+    try {
+      updateMembershipRule(setting, true);
+      admin
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PATCH,
+              "/v1/tables/" + asset.getId(),
+              JsonUtils.valueToTree(
+                  List.of(
+                      Map.of(
+                          "op",
+                          "replace",
+                          "path",
+                          "/owners",
+                          "value",
+                          List.of(adminOwner, SharedEntities.get().USER1.getEntityReference())))),
+              null);
+      BulkOperationResult addition =
+          asOwner.dataProducts().bulkAddAssets(product.getFullyQualifiedName(), assets(asset));
+      assertEquals(1, addition.getNumberOfRowsPendingApproval());
+      assertFalse(hasProduct(asset, product));
+      ChangeRequest request = awaitMembershipRequest(asset);
+      assertEquals(Entity.ADMIN_USER_NAME, request.getRequestedBy());
+      assertEquals(botUser.getName(), request.getImpersonatedBy());
+    } finally {
+      updateMembershipRule(setting, prior);
+    }
+  }
+
+  @Test
+  void pendingMembershipReviewFollowsNewOwnerWithoutNewRequest(TestNamespace ns) {
+    String setting = "/v1/system/settings/entityRulesSettings";
+    OpenMetadataClient admin = SdkClients.adminClient();
+    JsonNode prior =
+        requestJson(admin, setting)
+            .path("config_value")
+            .path("requireDataProductMembershipApproval");
+    Domain domain = domain(ns);
+    DataProduct product = dataProduct(ns, domain, "ownerhandoff");
+    EntityReference from = SharedEntities.get().USER1.getEntityReference();
+    EntityReference to = SharedEntities.get().USER2.getEntityReference();
+    Table asset = table(ns, DatabaseSchemaTestFactory.createSimple(ns), domain, "handoff", from);
+    try {
+      updateMembershipRule(setting, true);
+      ChangeRequest request = proposeMembership(product, asset);
+      String taskId = request.getTaskId().toString();
+      assertEquals(
+          List.of(from.getId()),
+          admin.tasks().get(taskId).getAssignees().stream().map(EntityReference::getId).toList());
+
+      admin
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PATCH,
+              "/v1/tables/" + asset.getId(),
+              JsonUtils.valueToTree(
+                  List.of(Map.of("op", "replace", "path", "/owners", "value", List.of(to)))),
+              null);
+      Awaitility.await("same pending task is reassigned to the current owner")
+          .atMost(Duration.ofSeconds(30))
+          .until(
+              () -> {
+                ChangeRequestRecoveryScheduler.runOnce();
+                return admin.tasks().get(taskId).getAssignees().stream()
+                    .map(EntityReference::getId)
+                    .toList()
+                    .equals(List.of(to.getId()));
+              });
+      ChangeRequest pending = onlyPendingRequest(asset.getId());
+      assertEquals(request.getId(), pending.getId());
+      assertEquals(request.getTaskId(), pending.getTaskId());
+      assertEquals(request.getActiveRevisionNumber(), pending.getActiveRevisionNumber());
+      assertFalse(productListsAsset(product, asset));
+
+      Task task = admin.tasks().get(taskId);
+      assertEquals(
+          403,
+          assertThrows(
+                  OpenMetadataException.class,
+                  () ->
+                      resolveAs(
+                          SdkClients.user1Client(),
+                          task,
+                          "approve",
+                          TaskResolutionType.Approved,
+                          request.getActiveRevisionNumber()))
+              .getStatusCode());
+      resolveAs(
+          SdkClients.user2Client(),
+          task,
+          "approve",
+          TaskResolutionType.Approved,
+          request.getActiveRevisionNumber());
+      Awaitility.await("new owner's approval publishes membership")
+          .atMost(Duration.ofSeconds(60))
+          .until(() -> productListsAsset(product, asset));
+    } finally {
+      updateMembershipRule(setting, prior.asBoolean(false));
+    }
+  }
+
+  @Test
+  void membershipRequestListsSeparatePendingAndPageResolvedHistory(TestNamespace ns) {
+    String setting = "/v1/system/settings/entityRulesSettings";
+    OpenMetadataClient admin = SdkClients.adminClient();
+    JsonNode original = requestJson(admin, setting);
+    JsonNode prior = original.path("config_value").path("requireDataProductMembershipApproval");
+    Domain domain = domain(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    EntityReference owner = SharedEntities.get().USER1.getEntityReference();
+    DataProduct product = dataProduct(ns, domain, "listmembers");
+    DataProduct unrelated = dataProduct(ns, domain, "othermembers");
+    Table accepted = table(ns, schema, domain, "memberaccept", owner);
+    Table rejected = table(ns, schema, domain, "memberreject", owner);
+    Table waiting = table(ns, schema, domain, "memberwaiting", owner);
+    Table alsoWaiting = table(ns, schema, domain, "memberalsowaiting", owner);
+
+    try {
+      updateMembershipRule(setting, true);
+      ChangeRequest applied = proposeMembership(product, accepted);
+      ChangeRequest denied = proposeMembership(product, rejected);
+      ChangeRequest pending = proposeMembership(product, waiting);
+      ChangeRequest alsoPending = proposeMembership(product, alsoWaiting);
+      ChangeRequest other = proposeMembership(unrelated, waiting);
+      reviewMembership(
+          applied, "approve", TaskResolutionType.Approved, ChangeRequestStatus.APPLIED);
+      reviewMembership(denied, "reject", TaskResolutionType.Rejected, ChangeRequestStatus.REJECTED);
+
+      String path = "/v1/changeRequests/dataProduct/" + product.getId();
+      String open = path + "?statusGroup=open&limit=1";
+      OpenMetadataClient assetOwner = SdkClients.user1Client();
+      JsonNode firstOpen = requestJson(assetOwner, open);
+      assertEquals(1, firstOpen.path("data").size());
+      String openCursor = firstOpen.path("after").asText();
+      assertFalse(openCursor.isBlank());
+      JsonNode secondOpen =
+          requestJson(
+              assetOwner, open + "&after=" + URLEncoder.encode(openCursor, StandardCharsets.UTF_8));
+      assertEquals(1, secondOpen.path("data").size());
+      assertFalse(secondOpen.hasNonNull("after"));
+      assertEquals(
+          Set.of(pending.getId().toString(), alsoPending.getId().toString()),
+          Set.of(
+              firstOpen.path("data").get(0).path("id").asText(),
+              secondOpen.path("data").get(0).path("id").asText()));
+      for (JsonNode visible :
+          List.of(firstOpen.path("data").get(0), secondOpen.path("data").get(0))) {
+        assertEquals("Pending", visible.path("status").asText());
+        assertEquals("add", visible.path("membershipOperation").asText());
+        assertFalse(visible.hasNonNull("activeRevision"));
+      }
+      assertTrue(requestJson(SdkClients.user2Client(), open).path("data").isEmpty());
+      assertEquals(
+          other.getId().toString(),
+          requestJson(
+                  admin,
+                  "/v1/changeRequests/dataProduct/" + unrelated.getId() + "?statusGroup=open")
+              .path("data")
+              .get(0)
+              .path("id")
+              .asText());
+
+      String history = path + "/history?limit=1";
+      JsonNode first = requestJson(admin, history);
+      assertEquals(1, first.path("data").size());
+      String cursor = first.path("after").asText();
+      assertFalse(cursor.isBlank());
+      JsonNode second =
+          requestJson(
+              admin, history + "&after=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8));
+      assertEquals(1, second.path("data").size());
+      assertFalse(second.hasNonNull("after"));
+      assertEquals(
+          Set.of(applied.getId().toString(), denied.getId().toString()),
+          Set.of(
+              first.path("data").get(0).path("id").asText(),
+              second.path("data").get(0).path("id").asText()));
+      assertTrue(requestJson(SdkClients.user2Client(), history).path("data").isEmpty());
+    } finally {
+      updateMembershipRule(setting, prior.asBoolean(false));
+    }
+  }
+
+  private static JsonNode requestJson(OpenMetadataClient client, String path) {
+    return JsonUtils.readTree(
+        client.getHttpClient().executeForString(HttpMethod.GET, path, null, null));
+  }
+
+  private static void updateMembershipRule(String path, boolean enabled) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            path,
+            JsonUtils.readTree(
+                "[{\"op\":\"add\",\"path\":\"/requireDataProductMembershipApproval\",\"value\":%s}]"
+                    .formatted(enabled)),
+            null);
+  }
+
+  private static ChangeRequest proposeMembership(DataProduct product, Table asset) {
+    BulkOperationResult addition =
+        SdkClients.adminClient()
+            .dataProducts()
+            .bulkAddAssets(product.getFullyQualifiedName(), assets(asset));
+    assertEquals(1, addition.getNumberOfRowsPendingApproval());
+    return Awaitility.await("the product-specific approval task is ready")
+        .atMost(Duration.ofSeconds(120))
+        .until(
+            () ->
+                requestsFor(asset.getId()).stream()
+                    .filter(request -> product.getId().equals(request.getDataProductId()))
+                    .filter(request -> request.getTaskId() != null)
+                    .findFirst()
+                    .orElse(null),
+            Objects::nonNull);
+  }
+
+  private static void reviewMembership(
+      ChangeRequest request,
+      String transition,
+      TaskResolutionType resolution,
+      ChangeRequestStatus status) {
+    Task task = SdkClients.adminClient().tasks().get(request.getTaskId().toString());
+    resolveAs(
+        SdkClients.user1Client(), task, transition, resolution, request.getActiveRevisionNumber());
+    Awaitility.await("membership receives the decision")
+        .atMost(Duration.ofSeconds(60))
+        .until(
+            () ->
+                requestsFor(request.getEntityId()).stream()
+                    .anyMatch(
+                        current ->
+                            current.getId().equals(request.getId())
+                                && current.getStatus() == status));
+  }
+
+  private static boolean productListsAsset(DataProduct product, Table asset) {
+    String path = "/v1/dataProducts/" + product.getId() + "/assets";
+    String json =
+        SdkClients.adminClient().getHttpClient().executeForString(HttpMethod.GET, path, null, null);
+    ResultList<EntityReference> assets =
+        JsonUtils.readValue(json, new TypeReference<ResultList<EntityReference>>() {});
+    return assets.getData().stream().anyMatch(ref -> ref.getId().equals(asset.getId()));
+  }
+
+  private static ChangeRequest awaitMembershipRequest(Table asset) {
+    return Awaitility.await("the membership approval task is linked")
+        .atMost(Duration.ofSeconds(120))
+        .pollInterval(Duration.ofSeconds(2))
+        .until(() -> onlyPendingRequest(asset.getId()), request -> request.getTaskId() != null);
+  }
+
+  private static boolean hasProduct(Table asset, DataProduct product) {
+    Table current = SdkClients.adminClient().tables().get(asset.getId().toString(), "dataProducts");
+    return listOrEmpty(current.getDataProducts()).stream()
+        .anyMatch(ref -> ref.getId().equals(product.getId()));
   }
 
   @Test

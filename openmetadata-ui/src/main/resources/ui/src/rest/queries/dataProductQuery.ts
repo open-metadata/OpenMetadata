@@ -51,3 +51,6 @@ export type DataProductQueryData = DataProduct | undefined;
 
 export const prefetchDataProduct = (queryClient: QueryClient, fqn: string) =>
   prefetchDataProductByFqn(queryClient, fqn, DATA_PRODUCT_DEFAULT_FIELDS);
+
+export const membershipRequestsQueryKey = (productId: string) =>
+  ['data-product-membership-requests', productId] as const;

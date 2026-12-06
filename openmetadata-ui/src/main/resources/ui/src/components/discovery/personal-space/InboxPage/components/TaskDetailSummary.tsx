@@ -37,6 +37,7 @@ import { useApplicationStore } from '../../../../../hooks/useApplicationStore';
 import { convertMarkdownFormatToHtmlString } from '../../../../../utils/BlockEditorPureUtils';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
 import { getFrontEndFormat } from '../../../../../utils/FeedUtilsPure';
+import TaskPersonLink from '../../../../Entity/Task/TaskPersonLink';
 import { ActivityChange, formatInboxDate } from '../inbox.utils';
 import {
   TaskDetailCallout,
@@ -52,6 +53,8 @@ export interface TaskDetailSummaryProps {
   change?: ActivityChange;
   proposedChanges?: ActivityChange[];
   callout?: TaskDetailCallout;
+  membershipDetails?: React.ReactNode;
+  openPersonLinksInNewTab?: boolean;
 }
 
 const ROW_ICON: Record<TaskDetailRowIcon, typeof User01> = {
@@ -76,7 +79,8 @@ const MAX_VISIBLE_PEOPLE = 3;
 const UsersValue: React.FC<{
   value: Extract<TaskDetailRowValue, { kind: 'users' }>;
   label: string;
-}> = ({ value, label }) => {
+  openInNewTab?: boolean;
+}> = ({ value, label, openInNewTab }) => {
   const { t } = useTranslation();
   const { currentUser } = useApplicationStore();
 
@@ -97,19 +101,22 @@ const UsersValue: React.FC<{
         width="20"
       />
       <Typography size="text-sm">
-        {getEntityName(value.refs[0])}
-        {/* The viewer is named as themselves, e.g. "harsh.soni (You)". */}
-        {value.refs[0]?.id === currentUser?.id && ` (${t('label.you')})`}
+        <TaskPersonLink openInNewTab={openInNewTab} reference={value.refs[0]}>
+          {getEntityName(value.refs[0])}
+          {/* The viewer is named as themselves, e.g. "harsh.soni (You)". */}
+          {value.refs[0]?.id === currentUser?.id && ` (${t('label.you')})`}
+        </TaskPersonLink>
       </Typography>
     </Box>
   );
 };
 
 /** Renders one row's value; the union keeps the descriptor free of JSX. */
-const RowValue: React.FC<{ value: TaskDetailRowValue; label: string }> = ({
-  value,
-  label,
-}) => {
+const RowValue: React.FC<{
+  value: TaskDetailRowValue;
+  label: string;
+  openPersonLinksInNewTab?: boolean;
+}> = ({ value, label, openPersonLinksInNewTab }) => {
   switch (value.kind) {
     // A date reads on one line, however long its neighbour's value.
     case 'date':
@@ -120,7 +127,13 @@ const RowValue: React.FC<{ value: TaskDetailRowValue; label: string }> = ({
       );
 
     case 'users':
-      return <UsersValue label={label} value={value} />;
+      return (
+        <UsersValue
+          label={label}
+          openInNewTab={openPersonLinksInNewTab}
+          value={value}
+        />
+      );
 
     case 'agent':
       return (
@@ -174,6 +187,8 @@ const TaskDetailSummary: React.FC<TaskDetailSummaryProps> = ({
   change,
   proposedChanges,
   callout,
+  membershipDetails,
+  openPersonLinksInNewTab,
 }) => (
   <Box data-testid="task-detail-summary" direction="col" gap={5}>
     {rows.length > 0 && (
@@ -204,7 +219,11 @@ const TaskDetailSummary: React.FC<TaskDetailSummaryProps> = ({
                   {row.label}
                 </Typography>
                 <div className="tw:min-w-0 tw:flex-1 tw:break-words">
-                  <RowValue label={row.label} value={row.value} />
+                  <RowValue
+                    label={row.label}
+                    openPersonLinksInNewTab={openPersonLinksInNewTab}
+                    value={row.value}
+                  />
                 </div>
               </Box>
             );
@@ -214,6 +233,8 @@ const TaskDetailSummary: React.FC<TaskDetailSummaryProps> = ({
     )}
 
     {change && <ActivityChangePanel change={change} />}
+
+    {membershipDetails}
 
     {proposedChanges?.map((proposed) => (
       <ActivityChangePanel change={proposed} key={proposed.label} />

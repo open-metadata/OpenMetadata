@@ -37,7 +37,7 @@ import { SemanticsRule, SettingType } from '../../generated/settings/settings';
 import {
   getSettingsConfigFromConfigType,
   patchEntityRule,
-  updateSettingsConfig,
+  patchSettingsConfig,
 } from '../../rest/settingConfigAPI';
 import i18n, { t } from '../../utils/i18next/LocalUtil';
 import jsonLogicSearchClassBase from '../../utils/JSONLogicSearchClassBase';
@@ -46,9 +46,13 @@ import QueryBuilderWidget from '../common/Form/JSONSchema/JsonSchemaWidgets/Quer
 import RichTextEditorPreviewerNew from '../common/RichTextEditor/RichTextEditorPreviewNew';
 import Table from '../common/Table/TableV2';
 import { SearchOutputType } from '../Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
+import DataProductMembershipApprovalSetting from './DataProductMembershipApprovalSetting';
 import './DataAssetRules.less';
 
+const MEMBERSHIP_APPROVAL_PATH = '/requireDataProductMembershipApproval';
+
 export const useSemanticsRulesState = () => {
+  const [membershipApproval, setMembershipApproval] = useState<boolean>();
   const [semanticsRules, setSemanticsRules] = useState<SemanticsRule[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isSaveLoading, setIsSaveLoading] = useState<boolean>(false);
@@ -62,6 +66,9 @@ export const useSemanticsRulesState = () => {
       );
 
       setSemanticsRules(data?.config_value?.entitySemantics || []);
+      setMembershipApproval(
+        data?.config_value?.requireDataProductMembershipApproval === true
+      );
     } catch (error) {
       showErrorToast(
         error as AxiosError,
@@ -111,10 +118,9 @@ export const useSemanticsRulesState = () => {
   const updateSemanticsRules = useCallback(
     (configValues: SemanticsRule[]) =>
       saveSemanticsRules(() =>
-        updateSettingsConfig({
-          config_type: SettingType.EntityRulesSettings,
-          config_value: { entitySemantics: configValues },
-        })
+        patchSettingsConfig(SettingType.EntityRulesSettings, [
+          { op: 'replace', path: '/entitySemantics', value: configValues },
+        ])
       ),
     [saveSemanticsRules]
   );
@@ -129,7 +135,20 @@ export const useSemanticsRulesState = () => {
     [saveSemanticsRules]
   );
 
+  const toggleMembershipApproval = useCallback(
+    (enabled: boolean) =>
+      saveSemanticsRules(async () => {
+        await patchSettingsConfig(SettingType.EntityRulesSettings, [
+          { op: 'add', path: MEMBERSHIP_APPROVAL_PATH, value: enabled },
+        ]);
+        setMembershipApproval(enabled);
+      }),
+    [saveSemanticsRules]
+  );
+
   return {
+    membershipApproval,
+    toggleMembershipApproval,
     semanticsRules,
     setSemanticsRules,
     isLoading,
@@ -305,10 +324,45 @@ export const DeleteSemanticsRuleConfirmationModal: React.FC<{
   );
 };
 
+type MembershipApprovalRow = {
+  kind: 'membership-approval';
+  id: 'platform:membership-approval';
+  name: string;
+  description: string;
+  enabled?: boolean;
+};
+
+export type DataAssetRuleRow =
+  | (SemanticsRule & { kind: 'semantics'; id: string })
+  | MembershipApprovalRow;
+
+export function getDataAssetRuleRows(
+  semanticsRules: SemanticsRule[],
+  membership: Pick<MembershipApprovalRow, 'name' | 'description' | 'enabled'>
+): DataAssetRuleRow[] {
+  const rows: DataAssetRuleRow[] = semanticsRules.map((rule) => ({
+    ...rule,
+    kind: 'semantics',
+    id: `semantics:${rule.name}`,
+  }));
+  const relatedRule = semanticsRules.findIndex(
+    (rule) => rule.name === 'Multiple Data Products are not allowed'
+  );
+  rows.splice(relatedRule === -1 ? rows.length : relatedRule + 1, 0, {
+    ...membership,
+    kind: 'membership-approval',
+    id: 'platform:membership-approval',
+  });
+
+  return rows;
+}
+
 export const useSemanticsRuleList = ({
   semanticsRules,
   onSemanticsRuleChange,
   onToggleRuleEnabled,
+  membershipApproval,
+  onToggleMembershipApproval,
   isSaveLoading,
   isLoading,
 }: {
@@ -317,6 +371,8 @@ export const useSemanticsRuleList = ({
     updatedSemanticsRules: SemanticsRule[]
   ) => Promise<void>;
   onToggleRuleEnabled: (ruleName: string, enabled: boolean) => Promise<void>;
+  membershipApproval?: boolean;
+  onToggleMembershipApproval: (enabled: boolean) => Promise<void>;
   isSaveLoading?: boolean;
   isLoading?: boolean;
 }) => {
@@ -373,6 +429,19 @@ export const useSemanticsRuleList = ({
     setDeleteSemanticsRule(null);
   };
 
+  const membershipName = t('label.require-data-product-membership-approval');
+  const membershipDescription = t(
+    'message.require-data-product-membership-approval'
+  );
+  const rows = useMemo(
+    () =>
+      getDataAssetRuleRows(semanticsRules, {
+        name: membershipName,
+        description: membershipDescription,
+        enabled: membershipApproval,
+      }),
+    [membershipApproval, membershipDescription, membershipName, semanticsRules]
+  );
   const columns = useMemo(
     () => [
       {
@@ -391,18 +460,25 @@ export const useSemanticsRuleList = ({
       {
         title: t('label.enabled'),
         dataIndex: 'enabled',
-        render: (enabled: boolean, record: SemanticsRule) => (
-          <Toggle
-            isSelected={enabled}
-            size="sm"
-            onChange={() => {
-              onToggleRuleEnabled(record.name, !enabled);
-            }}
-          />
-        ),
+        render: (enabled: boolean | undefined, row: DataAssetRuleRow) =>
+          row.kind === 'membership-approval' ? (
+            <DataProductMembershipApprovalSetting
+              enabled={enabled}
+              isSaving={Boolean(isSaveLoading)}
+              onChange={onToggleMembershipApproval}
+            />
+          ) : (
+            <Toggle
+              isSelected={enabled === true}
+              size="sm"
+              onChange={() => {
+                onToggleRuleEnabled(row.name, !enabled);
+              }}
+            />
+          ),
       },
     ],
-    [onToggleRuleEnabled]
+    [isSaveLoading, onToggleMembershipApproval, onToggleRuleEnabled]
   );
 
   const dataAssetRuleList = useMemo(() => {
@@ -411,19 +487,19 @@ export const useSemanticsRuleList = ({
         <Grid.Item className="layout-column" span={24}>
           <Table
             columns={columns}
-            dataSource={semanticsRules}
+            dataSource={rows}
             loading={
               isLoading ||
               (isSaveLoading && !addEditSemanticsRule && !deleteSemanticsRule)
             }
             pagination={false}
-            rowKey="name"
+            rowKey="id"
           />
         </Grid.Item>
       </Grid>
     );
   }, [
-    semanticsRules,
+    rows,
     isLoading,
     isSaveLoading,
     columns,
@@ -471,7 +547,8 @@ export const useSemanticsRuleList = ({
     addSemanticsRuleButton: null,
     semanticsRuleList: (
       <>
-        {quickAddSemanticsRule || dataAssetRuleList}
+        {dataAssetRuleList}
+        {quickAddSemanticsRule}
         {addEditSemanticsRule && (
           <AddEditSemanticsRuleModal
             isSaveLoading={isSaveLoading}

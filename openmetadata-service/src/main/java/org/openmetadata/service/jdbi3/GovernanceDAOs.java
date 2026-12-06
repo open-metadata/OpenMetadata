@@ -419,6 +419,37 @@ public interface GovernanceDAOs {
     List<ChangeRequest> listByEntity(@BindUUID("entityId") UUID entityId, @Bind("limit") int limit);
 
     @SqlQuery(
+        "SELECT * FROM change_request WHERE dataProductId = :productId"
+            + " ORDER BY updatedAt DESC, id DESC LIMIT :limit")
+    @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
+    List<ChangeRequest> listByDataProduct(
+        @BindUUID("productId") UUID dataProductId, @Bind("limit") int limit);
+
+    @SqlQuery(
+        "SELECT * FROM change_request WHERE dataProductId = :productId AND status IN (<openStatuses>)"
+            + " AND (updatedAt < :time OR (updatedAt = :time AND id < :id))"
+            + " ORDER BY updatedAt DESC, id DESC LIMIT :limit")
+    @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
+    List<ChangeRequest> listOpenByDataProduct(
+        @BindUUID("productId") UUID dataProductId,
+        @BindList("openStatuses") List<String> openStatuses,
+        @Bind("time") long time,
+        @Bind("id") String id,
+        @Bind("limit") int limit);
+
+    @SqlQuery(
+        "SELECT * FROM change_request WHERE dataProductId = :productId AND status NOT IN (<openStatuses>)"
+            + " AND (updatedAt < :time OR (updatedAt = :time AND id < :id))"
+            + " ORDER BY updatedAt DESC, id DESC LIMIT :limit")
+    @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
+    List<ChangeRequest> listHistoryByDataProduct(
+        @BindUUID("productId") UUID dataProductId,
+        @BindList("openStatuses") List<String> openStatuses,
+        @Bind("time") long time,
+        @Bind("id") String id,
+        @Bind("limit") int limit);
+
+    @SqlQuery(
         "SELECT * FROM change_request WHERE entityId IN (<entityIds>) AND status IN (<statuses>)")
     @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
     List<ChangeRequest> listByEntitiesAndStatuses(
@@ -437,6 +468,16 @@ public interface GovernanceDAOs {
     List<ChangeRequest> listByWorkflowAndStatuses(
         @BindUUID("workflowId") UUID workflowDefinitionId,
         @BindList("statuses") List<String> statuses);
+
+    @SqlQuery(
+        "SELECT * FROM change_request WHERE workflowDefinitionId = :workflowId"
+            + " AND status = 'Pending' AND dataProductId IS NOT NULL AND taskId IS NOT NULL"
+            + " AND id > :after ORDER BY id LIMIT :limit")
+    @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
+    List<ChangeRequest> listPendingMembershipTasks(
+        @BindUUID("workflowId") UUID workflowId,
+        @Bind("after") String after,
+        @Bind("limit") int limit);
 
     @SqlUpdate(
         "UPDATE change_request SET deliveryStatus = 'Pending', nextDeliveryAt = :next,"

@@ -11,7 +11,9 @@
  *  limitations under the License.
  */
 
-import { render, screen } from '@testing-library/react';
+import { render as testingRender, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 
 jest.mock('../../../../../hooks/useApplicationStore', () => ({
   useApplicationStore: () => ({ currentUser: { id: 'me' } }),
@@ -64,6 +66,9 @@ import {
 } from '../../../../../rest/tasksAPI';
 import { getTaskDetailDescriptor } from '../taskDetail.utils';
 import TaskDetailSummary from './TaskDetailSummary';
+
+const render = (element: ReactElement) =>
+  testingRender(<MemoryRouter>{element}</MemoryRouter>);
 
 describe('TaskDetailSummary', () => {
   // The viewer is named as themselves, e.g. "harsh.soni (You)".

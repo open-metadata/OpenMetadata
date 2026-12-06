@@ -21,6 +21,7 @@ import {
 } from '../../../../generated/entity/tasks/task';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import Fqn from '../../../../utils/Fqn';
+import { getMembershipApprovalTitle } from '../../../../utils/MembershipApprovalCopy';
 import { getTaskTypeMessageKey } from '../../../Entity/Task/MetadataCompletionTask/MetadataCompletionTask.utils';
 import {
   getPlainDescription,
@@ -114,7 +115,8 @@ export const getTaskTitleParts = (
   task: Task,
   t?: TFunction
 ): TaskTitleParts => {
-  const authored = getAuthoredTaskTitle(task);
+  const membershipTitle = t && getMembershipApprovalTitle(task, t);
+  const authored = membershipTitle ?? getAuthoredTaskTitle(task);
   if (authored) {
     return { title: authored };
   }

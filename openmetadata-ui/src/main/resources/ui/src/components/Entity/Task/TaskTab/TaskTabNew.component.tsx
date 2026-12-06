@@ -103,6 +103,11 @@ import {
 import { getTextDiffElements } from '../../../../utils/EntityDiffUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getNameFromFQN } from '../../../../utils/FqnUtils';
+import {
+  getMembershipApprovalAssetPath,
+  getMembershipApprovalChange,
+  getMembershipApprovalTitle,
+} from '../../../../utils/MembershipApprovalCopy';
 import ontologyExplorerClassBase from '../../../../utils/OntologyExplorerClassBase';
 import { checkPermission } from '../../../../utils/PermissionsUtils';
 import {
@@ -164,6 +169,7 @@ import CommentCard from '../../../ActivityFeed/ActivityFeedCardNew/CommentCard.c
 import ActivityFeedEditorNew from '../../../ActivityFeed/ActivityFeedEditor/ActivityFeedEditorNew';
 import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
+import ContextNewTabLink from '../../../common/ContextNewTabLink/ContextNewTabLink';
 import InlineEdit from '../../../common/InlineEdit/InlineEdit.component';
 import EntityPopOverCard from '../../../common/PopOverCard/EntityPopOverCard';
 import UserPopOverCard from '../../../common/PopOverCard/UserPopOverCard';
@@ -177,10 +183,13 @@ import { rankByIncidentStage } from '../../../discovery/personal-space/InboxPage
 import ChangeRequestChangesById from '../../../PendingChanges/ChangeRequestChanges/ChangeRequestChangesById.component';
 import LifecycleApprovalCard from '../LifecycleApprovalCard/LifecycleApprovalCard';
 import { getLifecycleMove } from '../LifecycleApprovalCard/LifecycleApprovalCard.utils';
+import MembershipApprovalPrompt from '../MembershipApprovalPrompt';
+import MembershipApprovalSummary from '../MembershipApprovalSummary';
 import {
   getTaskTypeMessageKey,
   isRevisionRequest,
 } from '../MetadataCompletionTask/MetadataCompletionTask.utils';
+import TaskPersonLink, { getTaskPersonPath } from '../TaskPersonLink';
 import TaskReviewVotes from '../TaskReviewVotes/TaskReviewVotes';
 import TaskTabIncidentManagerHeaderNewFromTask from '../TaskTabIncidentManagerHeader/TasktabIncidentManagerHeaderNewFromTask';
 import './task-tab-new.less';
@@ -252,6 +261,31 @@ const DAR_FIELD_FORMATTERS: Record<string, (value: unknown) => string> = {
     value == null || value === '' ? '--' : formatDate(Number(value)) || '--',
 };
 
+const TaskCreatorLink = ({
+  children,
+  className,
+  openInNewTab,
+  reference,
+  to,
+}: {
+  children: React.ReactNode;
+  className: string;
+  openInNewTab: boolean;
+  reference?: EntityReference;
+  to: string;
+}) =>
+  openInNewTab ? (
+    <ContextNewTabLink
+      className={className}
+      to={getTaskPersonPath(reference) ?? ''}>
+      {children}
+    </ContextNewTabLink>
+  ) : (
+    <Link className={className} to={to}>
+      {children}
+    </Link>
+  );
+
 const ASSIGNEES_COLLAPSED_COUNT = 5;
 
 /**
@@ -276,7 +310,9 @@ const ClampedAssignees = ({ assignees }: { assignees: EntityReference[] }) => {
             <UserPopOverCard userName={assignee.name ?? ''}>
               <ProfilePicture name={assignee.name ?? ''} width="24" />
             </UserPopOverCard>
-            <Typography>{getEntityName(assignee)}</Typography>
+            <Typography>
+              <TaskPersonLink reference={assignee} />
+            </Typography>
           </div>
         ))}
       </div>
@@ -478,34 +514,56 @@ export const TaskTabNew = ({
       ),
     [task, taskFormSchema]
   );
+  const membershipApproval = useMemo(
+    () => getMembershipApprovalChange(task),
+    [task]
+  );
+  const isMembershipApproval = Boolean(membershipApproval);
   // A Data Access Request only needs the "Select Columns" field for
   // column-level access; hide it entirely for FullAccess / Masked so the
   // read-only detail doesn't show an empty "--" row.
+  const payloadComment = readOnlyTaskPayload?.comment;
+  const shouldHideComment = useMemo(
+    () =>
+      isMembershipApproval &&
+      (typeof payloadComment !== 'string' ||
+        payloadComment.trim().length === 0),
+    [isMembershipApproval, payloadComment]
+  );
   const readOnlyFormSchema = useMemo(() => {
     const formSchema = taskFormSchema?.formSchema;
     const uiSchema = taskFormSchema?.uiSchema;
     const shouldHideColumns =
       task.category === TaskCategory.DataAccess &&
       readOnlyTaskPayload?.accessType !== AccessType.ColumnLevel;
+    const hiddenFields = [
+      shouldHideColumns ? 'columns' : undefined,
+      shouldHideComment ? 'comment' : undefined,
+    ];
 
-    if (!shouldHideColumns || !formSchema) {
+    if ((!shouldHideColumns && !shouldHideComment) || !formSchema) {
       return { formSchema, uiSchema };
     }
 
     const properties: Record<string, JsonSchemaObject> = Object.fromEntries(
       Object.entries(
         (formSchema.properties as Record<string, JsonSchemaObject>) ?? {}
-      ).filter(([field]) => field !== 'columns')
+      ).filter(([field]) => !hiddenFields.includes(field))
     );
     const uiOrder = (uiSchema?.['ui:order'] as string[] | undefined)?.filter(
-      (field) => field !== 'columns'
+      (field) => !hiddenFields.includes(field)
     );
 
     return {
       formSchema: { ...formSchema, properties },
       uiSchema: uiOrder ? { ...uiSchema, 'ui:order': uiOrder } : uiSchema,
     };
-  }, [task.category, taskFormSchema, readOnlyTaskPayload?.accessType]);
+  }, [
+    readOnlyTaskPayload?.accessType,
+    shouldHideComment,
+    task.category,
+    taskFormSchema,
+  ]);
   const initialTaskPayload = useMemo(
     () =>
       applyTaskFormSchemaDefaults(
@@ -640,8 +698,16 @@ export const TaskTabNew = ({
     return [taskTypeLabel, taskScope].filter(Boolean).join(' ').trim();
   }, [entityFQN, task, taskColumnLabel, t]);
   const shouldRenderTaskPayload = useMemo(() => {
-    return hasTaskFormFields(taskFormSchema?.formSchema);
-  }, [taskFormSchema?.formSchema]);
+    return hasTaskFormFields(
+      isMembershipApproval
+        ? readOnlyFormSchema.formSchema
+        : taskFormSchema?.formSchema
+    );
+  }, [
+    isMembershipApproval,
+    readOnlyFormSchema.formSchema,
+    taskFormSchema?.formSchema,
+  ]);
 
   const createdByLink = getTaskCreatorLink(task);
 
@@ -705,44 +771,56 @@ export const TaskTabNew = ({
     });
   }, [navigate, task]);
 
-  const taskLinkTitleElement = useMemo(
-    () =>
-      isEntityDetailsAvailable ? (
-        <EntityPopOverCard entityFQN={entityFQN} entityType={entityType}>
-          <Button
-            className="task-feed-message font-medium text-md tw:justify-start tw:text-left tw:whitespace-normal tw:*:data-text:flex tw:*:data-text:flex-wrap tw:*:data-text:items-center"
-            color="link-color"
-            data-testid="task-title"
-            onPress={handleTaskLinkClick}>
-            <Typography className="p-0 task-id text-sm task-details-id">{`#${taskDisplayId} `}</Typography>
+  const membershipTitle = getMembershipApprovalTitle(task, t);
+  const taskLinkTitleElement = useMemo(() => {
+    if (membershipTitle) {
+      return (
+        <Button
+          className="tw:justify-start tw:text-left tw:whitespace-normal"
+          color="link-color"
+          data-testid="task-title"
+          onPress={handleTaskLinkClick}>
+          {`#${taskDisplayId} ${membershipTitle}`}
+        </Button>
+      );
+    }
 
-            <Typography className="p-xss task-details">
-              {t(getTaskTypeMessageKey(task) ?? 'label.task')}
-            </Typography>
+    return isEntityDetailsAvailable ? (
+      <EntityPopOverCard entityFQN={entityFQN} entityType={entityType}>
+        <Button
+          className="task-feed-message font-medium text-md tw:justify-start tw:text-left tw:whitespace-normal tw:*:data-text:flex tw:*:data-text:flex-wrap tw:*:data-text:items-center"
+          color="link-color"
+          data-testid="task-title"
+          onPress={handleTaskLinkClick}>
+          <Typography className="p-0 task-id text-sm task-details-id">{`#${taskDisplayId} `}</Typography>
 
-            {taskColumnName}
+          <Typography className="p-xss task-details">
+            {t(getTaskTypeMessageKey(task) ?? 'label.task')}
+          </Typography>
 
-            <Typography
-              className="break-all text-sm entity-link header-link whitespace-normal"
-              data-testid="entity-link">
-              {getNameFromFQN(entityFQN)}
-            </Typography>
+          {taskColumnName}
 
-            <Typography className="p-l-xss entity-type header-link whitespace-normal">{`(${entityType})`}</Typography>
-          </Button>
-        </EntityPopOverCard>
-      ) : null,
-    [
-      entityFQN,
-      entityType,
-      handleTaskLinkClick,
-      isEntityDetailsAvailable,
-      task,
-      taskColumnName,
-      taskDisplayId,
-      t,
-    ]
-  );
+          <Typography
+            className="break-all text-sm entity-link header-link whitespace-normal"
+            data-testid="entity-link">
+            {getNameFromFQN(entityFQN)}
+          </Typography>
+
+          <Typography className="p-l-xss entity-type header-link whitespace-normal">{`(${entityType})`}</Typography>
+        </Button>
+      </EntityPopOverCard>
+    ) : null;
+  }, [
+    entityFQN,
+    entityType,
+    handleTaskLinkClick,
+    isEntityDetailsAvailable,
+    membershipTitle,
+    task,
+    taskColumnName,
+    taskDisplayId,
+    t,
+  ]);
 
   const refreshIncidentStatus = async (taskId: string) => {
     const refreshed = await getListTestCaseIncidentByStateId(taskId, {
@@ -1628,8 +1706,10 @@ export const TaskTabNew = ({
               </Typography>
             </Grid.Item>
             <Grid.Item span={15}>
-              <Link
+              <TaskCreatorLink
                 className="no-underline flex items-center gap-2"
+                openInNewTab={Boolean(membershipApproval)}
+                reference={task.createdBy}
                 to={createdByLink}>
                 <UserPopOverCard userName={task.createdBy?.name ?? ''}>
                   <div className="d-flex items-center">
@@ -1641,7 +1721,7 @@ export const TaskTabNew = ({
                 </UserPopOverCard>
 
                 <Typography>{getEntityName(task.createdBy)}</Typography>
-              </Link>
+              </TaskCreatorLink>
             </Grid.Item>
 
             {isEditAssignee ? (
@@ -1676,7 +1756,10 @@ export const TaskTabNew = ({
                         </div>
                       </UserPopOverCard>
                       <Typography className="text-grey-body">
-                        {getEntityName(task?.assignees[0])}
+                        <TaskPersonLink
+                          openInNewTab={Boolean(membershipApproval)}
+                          reference={task.assignees[0]}
+                        />
                       </Typography>
                       {editAssigneeButton}
                     </div>
@@ -1721,7 +1804,14 @@ export const TaskTabNew = ({
       <div className="action-required-card d-flex flex-wrap justify-between items-center">
         <div>
           <Typography className="action-required-text">
-            {t('label.action-required')}
+            {membershipApproval ? (
+              <MembershipApprovalPrompt
+                assetPath={getMembershipApprovalAssetPath(task, true)}
+                change={membershipApproval}
+              />
+            ) : (
+              t('label.action-required')
+            )}
           </Typography>
         </div>
         {actionButtons}
@@ -1850,6 +1940,24 @@ export const TaskTabNew = ({
   // Memoised: each description is parsed and word-diffed, and the comment editor re-renders this
   // component on every keystroke.
   const proposedChangesSection = useMemo(() => {
+    const incompleteWarning = proposedChangesIncomplete && (
+      <Typography
+        className="tw:mb-2 tw:block"
+        color="warning"
+        data-testid="proposed-changes-incomplete"
+        size="text-xs">
+        {t('message.proposed-changes-incomplete')}
+      </Typography>
+    );
+    if (membershipApproval) {
+      return (
+        <>
+          {incompleteWarning}
+          <MembershipApprovalSummary change={membershipApproval} />
+        </>
+      );
+    }
+
     if (changeRequestId) {
       return (
         <div>
@@ -1878,15 +1986,7 @@ export const TaskTabNew = ({
           <Typography className="task-proposed-changes-title">
             {t('label.proposed-change-plural')}
           </Typography>
-          {proposedChangesIncomplete && (
-            <Typography
-              className="tw:mb-2 tw:block"
-              color="warning"
-              data-testid="proposed-changes-incomplete"
-              size="text-xs">
-              {t('message.proposed-changes-incomplete')}
-            </Typography>
-          )}
+          {incompleteWarning}
           <div className="task-proposed-changes-fields">
             {Object.entries(proposedChanges ?? NO_PROPOSED_CHANGES).map(
               ([field, { added, removed }]) => {
@@ -1960,7 +2060,14 @@ export const TaskTabNew = ({
         </div>
       </div>
     );
-  }, [changeRequestId, proposedChanges, task, t]);
+  }, [
+    changeRequestId,
+    membershipApproval,
+    proposedChanges,
+    proposedChangesIncomplete,
+    task,
+    t,
+  ]);
 
   const renderFeedbackOrTaskPayload = () => {
     if (isOntologyReviewTask(task) && ReviewPanel) {

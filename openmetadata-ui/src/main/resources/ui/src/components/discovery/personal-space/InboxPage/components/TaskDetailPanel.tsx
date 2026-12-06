@@ -23,7 +23,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import PermissionPlaceholder from '../../../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import SomethingWentWrongPlaceholder from '../../../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
@@ -55,6 +55,10 @@ import {
   EXTENSION_POINTS,
   InboxTaskPanelContribution,
 } from '../../../../../utils/ExtensionPointTypes';
+import {
+  getMembershipApprovalAssetPath,
+  getMembershipApprovalChange,
+} from '../../../../../utils/MembershipApprovalCopy';
 import ontologyExplorerClassBase from '../../../../../utils/OntologyExplorerClassBase';
 import { getPermissionErrorText } from '../../../../../utils/StringUtils';
 import {
@@ -69,6 +73,10 @@ import {
 import { showErrorToast } from '../../../../../utils/ToastUtils';
 import CommentComposer from '../../../../common/CommentComposer/CommentComposer';
 import NoDataPlaceholder from '../../../../common/EmptyPlaceholder/NoDataPlaceholder';
+import MembershipApprovalPrompt from '../../../../Entity/Task/MembershipApprovalPrompt';
+import TaskPersonLink, {
+  getTaskPersonPath,
+} from '../../../../Entity/Task/TaskPersonLink';
 import TaskReviewVotes from '../../../../Entity/Task/TaskReviewVotes/TaskReviewVotes';
 import { useApplicationsProvider } from '../../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
 import { formatInboxDate, isTaskOpen } from '../inbox.utils';
@@ -102,6 +110,9 @@ import TaskActionCommentModal from './TaskActionCommentModal';
 import TaskActivityTimeline from './TaskActivityTimeline';
 import TaskAssetCard from './TaskAssetCard';
 import TaskDetailHeader from './TaskDetailHeader';
+import TaskDetailMembership, {
+  isDefaultMembershipContext,
+} from './TaskDetailMembership';
 import TaskDetailSkeleton from './TaskDetailSkeleton';
 import TaskDetailSummary from './TaskDetailSummary';
 import TaskTitle from './TaskTitle';
@@ -254,6 +265,35 @@ const resolveTaskAboutTitle = (task: Task, titleText: string): ReactNode => {
   return titleText;
 };
 
+const renderMembershipTaskByline = (task: Task, hasAgent: boolean) => {
+  const hasLinkedCreator =
+    getMembershipApprovalChange(task) && getTaskPersonPath(task.createdBy);
+
+  return !hasAgent && isTaskOpen(task) && hasLinkedCreator ? (
+    <Trans
+      components={{
+        person: <TaskPersonLink openInNewTab reference={task.createdBy} />,
+      }}
+      i18nKey="message.membership-approval-opened-by"
+      values={{
+        user: getEntityName(task.createdBy),
+        time: getRelativeTime(task.createdAt),
+      }}
+    />
+  ) : undefined;
+};
+
+const renderTaskBylineAvatar = (person?: Task['createdBy'], agent?: string) =>
+  (agent || person) && (
+    <ProfilePicture
+      matchRingToFill
+      displayName={agent ?? getEntityName(person)}
+      isAgent={Boolean(agent)}
+      name={person?.name ?? ''}
+      width="20"
+    />
+  );
+
 /** Who raised the task and when, led by their avatar. */
 const TaskByline: React.FC<{ task: Task; subtitleKey: string }> = ({
   task,
@@ -278,17 +318,9 @@ const TaskByline: React.FC<{ task: Task; subtitleKey: string }> = ({
 
   return (
     <Box align="center" data-testid="task-byline" gap={2}>
-      {(agent || person) && (
-        <ProfilePicture
-          matchRingToFill
-          displayName={agent ?? getEntityName(person)}
-          isAgent={Boolean(agent)}
-          name={person?.name ?? ''}
-          width="20"
-        />
-      )}
+      {renderTaskBylineAvatar(person, agent)}
       <Typography className="tw:text-tertiary" size="text-sm">
-        {text}
+        {renderMembershipTaskByline(task, Boolean(agent)) ?? text}
       </Typography>
     </Box>
   );
@@ -902,16 +934,75 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     task,
     t
   );
+  const membership = getMembershipApprovalChange(task);
+  const assetPath = getMembershipApprovalAssetPath(
+    task,
+    Boolean(about?.entity)
+  );
+  const canDecideMembership = actions.some(
+    ({ kind }) => kind === 'approve' || kind === 'reject'
+  );
   // Two lines, the full title in a tooltip when clamped; see ClampedText for
   // why Typography's own `ellipsis` cannot hold the inline asset link.
-  const title = titleText ? (
+  const defaultTitle = titleText ? (
     <TaskTitle entityType={titleEntityType} size="text-md" text={titleText}>
       <Typography size="text-md" weight="medium">
         {resolveTaskAboutTitle(task, titleText)}
       </Typography>
     </TaskTitle>
   ) : null;
+  const title = membership ? (
+    <Typography
+      as="h2"
+      className="tw:break-words"
+      size="text-md"
+      weight="medium">
+      <MembershipApprovalPrompt
+        assetPath={assetPath}
+        change={membership}
+        showQuestion={canDecideMembership}
+      />
+    </Typography>
+  ) : (
+    defaultTitle
+  );
   const LegacyPanel = contribution?.component;
+  const getDetailSummary = () => {
+    const showMembershipDetails = membership && assetPath && !contribution;
+    const usesDefaultContext = isDefaultMembershipContext(
+      descriptor.callout?.text,
+      task.about?.name
+    );
+    const isAssignedToDecide =
+      (task.assignees ?? []).some(({ id }) => currentUserIds.has(id)) &&
+      canDecideMembership;
+
+    return (
+      <TaskDetailSummary
+        callout={
+          showMembershipDetails && usesDefaultContext
+            ? undefined
+            : descriptor.callout
+        }
+        change={withExistingValues(descriptor.change, task, about?.entity)}
+        membershipDetails={
+          showMembershipDetails ? (
+            <TaskDetailMembership
+              assetPath={assetPath}
+              change={membership}
+              isAssignedToDecide={isAssignedToDecide}
+              showContext={usesDefaultContext && canDecideMembership}
+            />
+          ) : undefined
+        }
+        openPersonLinksInNewTab={Boolean(membership)}
+        proposedChanges={
+          showMembershipDetails ? undefined : descriptor.proposedChanges
+        }
+        rows={descriptor.rows}
+      />
+    );
+  };
   const renderDetails = () => {
     if (isOntologyReviewTask(task) && ReviewPanel) {
       return <ReviewPanel task={task} onReadyChange={handleReviewReady} />;
@@ -928,12 +1019,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
         {LegacyPanel ? (
           <LegacyPanel id={task.id} task={task} />
         ) : (
-          <TaskDetailSummary
-            callout={descriptor.callout}
-            change={withExistingValues(descriptor.change, task, about?.entity)}
-            proposedChanges={descriptor.proposedChanges}
-            rows={descriptor.rows}
-          />
+          getDetailSummary()
         )}
         <TaskReviewVotes currentUserId={currentUserId} task={task} />
       </>

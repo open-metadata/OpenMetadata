@@ -18,7 +18,9 @@ import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAME
 
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ForbiddenException;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -27,10 +29,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRevision;
+import org.openmetadata.schema.governance.changeRequest.MembershipOperation;
+import org.openmetadata.schema.governance.changeRequest.MutationOp;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -84,6 +89,130 @@ public final class ChangeRequestVisibility {
                     ChangeRequestService.reportedRevision(
                         request, revisions.get(request.getActiveRevisionId()))))
         .toList();
+  }
+
+  public static List<ChangeRequest> recentDataProductRequests(
+      Authorizer authorizer, SecurityContext context, UUID productId, int limit) {
+    final boolean productOwner = authorizeProduct(authorizer, context, productId);
+    final var candidates =
+        ChangeRequestService.dao().changeRequestDAO().listByDataProduct(productId, limit);
+    return projectMembershipOperations(
+        productId,
+        candidates.stream()
+            .filter(request -> canViewMembership(authorizer, context, request, productOwner))
+            .toList());
+  }
+
+  public static MembershipPage listDataProductRequests(
+      Authorizer authorizer, SecurityContext context, UUID productId, MembershipQuery query) {
+    final boolean productOwner = authorizeProduct(authorizer, context, productId);
+    final int scanLimit = Math.max(100, query.limit());
+    final List<ChangeRequest> candidates = membershipCandidates(productId, query, scanLimit + 1);
+    final var page =
+        scanMembershipPage(
+            candidates,
+            query.limit(),
+            scanLimit,
+            request -> canViewMembership(authorizer, context, request, productOwner));
+    return new MembershipPage(projectMembershipOperations(productId, page.data()), page.after());
+  }
+
+  private static List<ChangeRequest> membershipCandidates(
+      UUID productId, MembershipQuery query, int fetchLimit) {
+    final var dao = ChangeRequestService.dao().changeRequestDAO();
+    final List<String> statuses = ChangeRequestService.openStatusValues();
+    final MembershipPosition start = query.position();
+    return query.open()
+        ? dao.listOpenByDataProduct(productId, statuses, start.updatedAt(), start.id(), fetchLimit)
+        : dao.listHistoryByDataProduct(
+            productId, statuses, start.updatedAt(), start.id(), fetchLimit);
+  }
+
+  static MembershipPage scanMembershipPage(
+      List<ChangeRequest> candidates, int limit, int scanLimit, Predicate<ChangeRequest> canView) {
+    final List<ChangeRequest> visible = new ArrayList<>();
+    final int max = Math.min(candidates.size(), scanLimit);
+    int scanned = 0;
+    while (scanned < max && visible.size() < limit) {
+      final ChangeRequest candidate = candidates.get(scanned++);
+      if (canView.test(candidate)) {
+        visible.add(candidate);
+      }
+    }
+    // The extra candidate is only a lookahead; it must still be checked on the next page.
+    final MembershipPosition after =
+        scanned < candidates.size() ? MembershipPosition.of(candidates.get(scanned - 1)) : null;
+    return new MembershipPage(List.copyOf(visible), after);
+  }
+
+  public record MembershipQuery(boolean open, int limit, MembershipPosition position) {}
+
+  public record MembershipPage(List<ChangeRequest> data, MembershipPosition after) {}
+
+  public record MembershipPosition(long updatedAt, String id) {
+    public static final MembershipPosition START = new MembershipPosition(Long.MAX_VALUE, "");
+
+    private static MembershipPosition of(ChangeRequest request) {
+      return new MembershipPosition(request.getUpdatedAt(), request.getId().toString());
+    }
+  }
+
+  private static boolean authorizeProduct(
+      Authorizer authorizer, SecurityContext context, UUID productId) {
+    ResourceContext<?> product = new ResourceContext<>(Entity.DATA_PRODUCT, productId, null);
+    authorizer.authorize(
+        context, new OperationContext(Entity.DATA_PRODUCT, MetadataOperation.VIEW_BASIC), product);
+    return seesAll(context.getUserPrincipal().getName(), product);
+  }
+
+  private static List<ChangeRequest> projectMembershipOperations(
+      UUID productId, List<ChangeRequest> visible) {
+    Map<UUID, ChangeRevision> revisions = ChangeRequestService.activeRevisions(visible);
+    // Product owners who can see this list are not necessarily authorized to read the revision.
+    // Return only the operation kind, not the underlying values or the rest of the revision.
+    return visible.stream()
+        .map(
+            request ->
+                request.withMembershipOperation(
+                    membershipOperation(productId, revisions.get(request.getActiveRevisionId()))))
+        .toList();
+  }
+
+  static MembershipOperation membershipOperation(UUID productId, ChangeRevision revision) {
+    MembershipOperation operation = null;
+    if (revision != null && revision.getOps() != null && revision.getOps().size() == 1) {
+      MutationOp edit = revision.getOps().getFirst();
+      if (Entity.FIELD_DATA_PRODUCTS.equals(edit.getField())
+          && Boolean.TRUE.equals(edit.getGated())
+          && productId.toString().equals(edit.getKey())
+          && edit.getOp() != null) {
+        operation =
+            switch (edit.getOp()) {
+              case ADD -> MembershipOperation.ADD;
+              case REMOVE -> MembershipOperation.REMOVE;
+              case SET -> null;
+            };
+      }
+    }
+    return operation;
+  }
+
+  private static boolean canViewMembership(
+      Authorizer authorizer, SecurityContext context, ChangeRequest request, boolean productOwner) {
+    boolean visible = true;
+    try {
+      if (productOwner) {
+        authorizeEntityView(authorizer, context, request);
+      } else {
+        requireVisible(authorizer, context, request);
+      }
+    } catch (AuthorizationException
+        | ForbiddenException
+        | NotFoundException
+        | EntityNotFoundException denied) {
+      visible = false;
+    }
+    return visible;
   }
 
   public static void requireVisible(

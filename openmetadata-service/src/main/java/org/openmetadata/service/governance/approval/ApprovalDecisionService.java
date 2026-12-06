@@ -404,6 +404,7 @@ public final class ApprovalDecisionService {
     ChangeRequest request =
         ChangeRequestService.dao().changeRequestDAO().findByIdForUpdate(snapshot.getId());
     requireDecidable(request, submitted);
+    DataProductMembershipApproval.requireOwnerDecision(request, submitted.user());
     ChangeRevision revision = ChangeRequestService.activeRevision(request);
     ChangeSelection before = ChangeApplyService.selection(request, revision);
     // Checked again under the lock, so two submissions of one reviewer never both count.

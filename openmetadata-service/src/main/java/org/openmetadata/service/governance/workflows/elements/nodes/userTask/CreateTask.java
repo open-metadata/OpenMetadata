@@ -594,7 +594,8 @@ public class CreateTask implements TaskListener {
                 entity,
                 resolvedWorkflowDefinitionId,
                 workflowInstanceId,
-                reviewsChangeRequest(delegateTask) ? updatedBy : null)
+                reviewsChangeRequest(delegateTask) ? updatedBy : null,
+                changeRequestId(delegateTask))
             : List.of();
     Object priorApprovalPayload = oldestPayload(priorApprovals);
     if (existingTask != null) {
@@ -812,8 +813,8 @@ public class CreateTask implements TaskListener {
     // Supersede any approval task still open from an earlier run of the same workflow, AFTER the
     // new
     // task has been created, so a rollback of the new-task transaction can't leave the prior run's
-    // Flowable process terminated behind a still-open OM task. One live approval per (entity,
-    // workflow) is the invariant.
+    // Flowable process terminated behind a still-open OM task. Each separate change request
+    // keeps its own approval cycle. Workflows without a change request are scoped to the entity.
     supersedePriorApprovalTask(
         delegateTask,
         taskRepository,
@@ -838,11 +839,10 @@ public class CreateTask implements TaskListener {
     // approval task, so all exceptions are contained here instead of bubbling up as a BpmnError.
     if (taskCategory == TaskCategory.Approval) {
       try {
-        // A change request's review keeps one live approval per (entity, workflow, requester): a
-        // new held edit supersedes only the same requester's prior review, so other requesters'
-        // reviews survive. Every other run keeps the entity-level supersede (requesterToMatch =
-        // null).
+        // A newer revision can supersede its own task, but never another pending request for
+        // the same asset. Non-request workflows still replace their previous entity-level task.
         String requesterToMatch = reviewsChangeRequest(delegateTask) ? updatedBy : null;
+        String requestId = changeRequestId(delegateTask);
         List<Task> priors =
             reviewsStaleRevision(delegateTask)
                 ? List.of()
@@ -856,6 +856,7 @@ public class CreateTask implements TaskListener {
                         currentWorkflowDefinitionId,
                         currentWorkflowInstanceId,
                         requesterToMatch))
+            .filter(prior -> reviewsSameRequest(prior, requestId))
             .forEach(
                 prior ->
                     cancelAndTerminatePriorApproval(
@@ -870,7 +871,7 @@ public class CreateTask implements TaskListener {
   }
 
   /**
-   * The open approvals that earlier runs of the same workflow opened on the entity, oldest first.
+   * The open approvals from earlier runs of the same workflow and request, oldest first.
    * The new task continues their approval cycle and {@link #supersedePriorApprovalTask} closes them
    * once it exists. Empty when there are none or they cannot be read.
    */
@@ -879,7 +880,8 @@ public class CreateTask implements TaskListener {
       EntityInterface<?> entity,
       UUID currentWorkflowDefinitionId,
       UUID currentWorkflowInstanceId,
-      String requesterToMatch) {
+      String requesterToMatch,
+      String requestId) {
     List<Task> priors = List.of();
     if (entity != null) {
       try {
@@ -895,6 +897,7 @@ public class CreateTask implements TaskListener {
                             currentWorkflowDefinitionId,
                             currentWorkflowInstanceId,
                             requesterToMatch))
+                .filter(prior -> reviewsSameRequest(prior, requestId))
                 .sorted(OLDEST_FIRST)
                 .toList();
       } catch (Exception e) {
@@ -909,6 +912,21 @@ public class CreateTask implements TaskListener {
 
   private static Object oldestPayload(List<Task> priors) {
     return priors.stream().map(Task::getPayload).filter(Objects::nonNull).findFirst().orElse(null);
+  }
+
+  private static String changeRequestId(DelegateTask task) {
+    return ChangeRequestRun.from(new WorkflowVariableHandler(task))
+        .map(run -> run.changeRequestId().toString())
+        .orElse(null);
+  }
+
+  private static boolean reviewsSameRequest(Task prior, String requestId) {
+    Object payload = prior.getPayload();
+    Object priorId =
+        payload == null
+            ? null
+            : JsonUtils.getMap(payload).get(ChangePreviewUtils.CHANGE_REQUEST_ID_KEY);
+    return Objects.equals(requestId, priorId);
   }
 
   static boolean isSupersedablePriorApprovalTask(

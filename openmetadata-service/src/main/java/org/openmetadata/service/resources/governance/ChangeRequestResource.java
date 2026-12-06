@@ -34,6 +34,7 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.List;
 import java.util.UUID;
 import org.openmetadata.schema.api.governance.OverrideChangeRequest;
 import org.openmetadata.schema.api.governance.WithdrawChangeRequest;
@@ -46,6 +47,7 @@ import org.openmetadata.schema.governance.changeRequest.ChangeRevision;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.approval.ChangeRequestVisibility;
+import org.openmetadata.service.governance.approval.ChangeRequestVisibility.MembershipQuery;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.secrets.masker.McpServerMasker;
 import org.openmetadata.service.security.Authorizer;
@@ -95,6 +97,81 @@ public class ChangeRequestResource {
             .stream()
             .map(McpServerMasker::maskChangeRequest)
             .toList());
+  }
+
+  @GET
+  @Path("/dataProduct/{productId}")
+  @Operation(
+      operationId = "listDataProductMembershipRequests",
+      summary = "List visible membership requests for a data product")
+  public MembershipRequestPage listDataProductMembershipRequests(
+      @Context SecurityContext context,
+      @PathParam("productId") UUID productId,
+      @Parameter(description = "'open' pages through visible unresolved requests.")
+          @QueryParam("statusGroup")
+          String statusGroup,
+      @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(500) int limit,
+      @Parameter(description = "The next-page cursor from the response's after field.")
+          @QueryParam("after")
+          String after) {
+    final MembershipRequestPage page;
+    if (parseStatusGroup(statusGroup)) {
+      page = listMembershipRequests(context, new MembershipScope(productId, true), limit, after);
+    } else {
+      if (after != null) {
+        throw new BadRequestException("'after' requires 'statusGroup=open' on this endpoint");
+      }
+      page =
+          new MembershipRequestPage(
+              maskRequests(
+                  ChangeRequestVisibility.recentDataProductRequests(
+                      authorizer, context, productId, limit)),
+              null);
+    }
+    return page;
+  }
+
+  @GET
+  @Path("/dataProduct/{productId}/history")
+  @Operation(
+      operationId = "listDataProductMembershipRequestHistory",
+      summary = "Page through a data product's visible resolved membership requests")
+  public MembershipRequestPage listMembershipHistory(
+      @Context SecurityContext context,
+      @PathParam("productId") UUID productId,
+      @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(500) int limit,
+      @Parameter(description = "The next-page cursor from the response's after field.")
+          @QueryParam("after")
+          String after) {
+    return listMembershipRequests(context, new MembershipScope(productId, false), limit, after);
+  }
+
+  private MembershipRequestPage listMembershipRequests(
+      SecurityContext context, MembershipScope scope, int limit, String after) {
+    final var codec = MembershipRequestCursor.forCurrentServer();
+    final var binding = scope.binding(context);
+    final var result =
+        ChangeRequestVisibility.listDataProductRequests(
+            authorizer,
+            context,
+            scope.productId(),
+            new MembershipQuery(scope.open(), limit, codec.decode(after, binding)));
+    return new MembershipRequestPage(
+        maskRequests(result.data()),
+        result.after() == null ? null : codec.encode(result.after(), binding));
+  }
+
+  private static List<ChangeRequest> maskRequests(List<ChangeRequest> requests) {
+    return requests.stream().map(McpServerMasker::maskChangeRequest).toList();
+  }
+
+  public record MembershipRequestPage(List<ChangeRequest> data, String after) {}
+
+  private record MembershipScope(UUID productId, boolean open) {
+    MembershipRequestCursor.Binding binding(SecurityContext context) {
+      return new MembershipRequestCursor.Binding(
+          productId, open, context.getUserPrincipal().getName());
+    }
   }
 
   @GET

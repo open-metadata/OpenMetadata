@@ -97,13 +97,15 @@ describe('Data Asset Rules settings', () => {
     expect(updateSettingsConfig).not.toHaveBeenCalled();
   });
 
-  it('shows an empty state without an Add action, as adding is not supported yet', async () => {
+  it('keeps the membership approval row when there are no custom rules', async () => {
     mockRules([]);
     render(<DataAssetRulesSettings />);
 
-    expect(
-      await screen.findByTestId('data-asset-rules-empty')
-    ).toBeInTheDocument();
+    const table = await screen.findByTestId('data-asset-rules-table');
+
+    expect(table).toHaveTextContent(
+      'label.require-data-product-membership-approval'
+    );
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 });
