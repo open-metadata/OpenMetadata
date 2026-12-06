@@ -23,9 +23,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.Response;
@@ -76,13 +77,22 @@ class ODCSQualityRuleImporterTest {
     repository = mock(TestCaseRepository.class);
     when(repository.getByNameOrNull(any(), anyString(), any(), any(), anyBoolean()))
         .thenAnswer(invocation -> Optional.ofNullable(stored.get(invocation.getArgument(1))));
-    when(repository.createOrUpdate(any(), any(TestCase.class), eq(USER)))
+    when(repository.create(any(), any(TestCase.class), eq(USER), any()))
         .thenAnswer(
             invocation -> {
               TestCase testCase = invocation.getArgument(1);
               testCase.setId(UUID.randomUUID());
               stored.put(testCase.getFullyQualifiedName(), testCase);
-              return new PutResponse<>(Response.Status.CREATED, testCase, EventType.ENTITY_CREATED);
+              return testCase;
+            });
+    when(repository.updateIfCurrent(any(), any(TestCase.class), any(TestCase.class), eq(USER)))
+        .thenAnswer(
+            invocation -> {
+              TestCase existing = invocation.getArgument(1);
+              TestCase testCase = invocation.getArgument(2);
+              testCase.setId(existing.getId());
+              stored.put(testCase.getFullyQualifiedName(), testCase);
+              return new PutResponse<>(Response.Status.OK, testCase, EventType.ENTITY_UPDATED);
             });
     doAnswer(
             invocation -> {
@@ -282,10 +292,15 @@ class ODCSQualityRuleImporterTest {
 
   @Test
   void aTestCaseOpenMetadataRejectsIsReportedAndTheOthersAreStillCreated() {
-    doThrow(BadRequestException.of("Parameter threshold is invalid"))
-        .doNothing()
-        .when(repository)
-        .prepareInternal(any(TestCase.class), eq(false));
+    when(repository.create(any(), any(TestCase.class), eq(USER), any()))
+        .thenThrow(BadRequestException.of("Parameter threshold is invalid"))
+        .thenAnswer(
+            invocation -> {
+              TestCase testCase = invocation.getArgument(1);
+              testCase.setId(UUID.randomUUID());
+              stored.put(testCase.getFullyQualifiedName(), testCase);
+              return testCase;
+            });
     DataContract contract =
         contract(nullValues("Status is set", "status"), nullValues("Id is set", "id"));
 
@@ -295,6 +310,29 @@ class ODCSQualityRuleImporterTest {
     assertTrue(rejected.reason().contains("Parameter threshold is invalid"));
     assertInstanceOf(TestCaseOutcome.class, outcomes.get(1));
     assertEquals(1, contract.getQualityExpectations().size());
+  }
+
+  @Test
+  void aSoftDeletedTestCaseIsAuthorizedAsAnUpdateAndSavedWithUpdateIfCurrent() {
+    TestCase deleted =
+        existingTest("status_check", "status", "columnValuesToBeUnique").withDeleted(true);
+    DataContract contract = contract(nullValues("Status check", "status").withId("status_check"));
+
+    importer.apply(request(contract, Set.of()));
+
+    assertEquals(List.of(true), guardedOverwrites);
+    verify(repository).updateIfCurrent(any(), same(deleted), any(TestCase.class), eq(USER));
+  }
+
+  @Test
+  void anExistingTestCaseIsSavedWithTheAuthorizedSnapshotViaUpdateIfCurrent() {
+    TestCase owned = existingTest("status_check", "status", "columnValuesToBeUnique");
+    DataContract contract = contract(nullValues("Status check", "status").withId("status_check"));
+
+    importer.apply(request(contract, Set.of(owned.getId())));
+
+    assertEquals(List.of(true), guardedOverwrites);
+    verify(repository).updateIfCurrent(any(), same(owned), any(TestCase.class), eq(USER));
   }
 
   @Test

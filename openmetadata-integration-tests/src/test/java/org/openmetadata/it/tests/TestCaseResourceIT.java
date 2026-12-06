@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -118,6 +119,7 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.DatabaseServices;
@@ -128,7 +130,13 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.limits.DefaultLimits;
 import org.openmetadata.service.resources.dqtests.TestCaseResource;
+import org.openmetadata.service.security.AuthRequest;
+import org.openmetadata.service.security.AuthorizationLogic;
+import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.mask.PIIMasker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -5055,6 +5063,443 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     addTestCaseResult(admin, testCase, TestCaseStatus.Failed, null);
     admin.testCases().addFailedRowsSample(testCase.getId().toString(), idSample());
     return testCase;
+  }
+
+  @Test
+  void patchTestCase_denyEditOwnersAndEditTagsAreEnforced(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    TestCase testCase =
+        TestCaseBuilder.create(admin)
+            .name(ns.prefix("deny_patch"))
+            .forTable(createTable(ns))
+            .testDefinition("tableRowCountToEqual")
+            .parameter("value", "100")
+            .create();
+    String id = testCase.getId().toString();
+
+    OpenMetadataClient ownersDenied =
+        clientEditAllButDeniedOnTestCase(ns.shortPrefix("tcdo"), MetadataOperation.EDIT_OWNERS);
+    TestCase withOwner = ownersDenied.testCases().get(id, "owners");
+    withOwner.setOwners(List.of(shared.USER1_REF));
+    assertForbidden(() -> ownersDenied.testCases().update(id, withOwner));
+
+    TestCase withDescription = ownersDenied.testCases().get(id);
+    withDescription.setDescription("edited by a user denied only EditOwners");
+    assertEquals(
+        "edited by a user denied only EditOwners",
+        ownersDenied.testCases().update(id, withDescription).getDescription());
+
+    OpenMetadataClient tagsDenied =
+        clientEditAllButDeniedOnTestCase(ns.shortPrefix("tcdt"), MetadataOperation.EDIT_TAGS);
+    TestCase withTag = tagsDenied.testCases().get(id, "tags");
+    withTag.setTags(List.of(shared.PII_SENSITIVE_TAG_LABEL));
+    assertForbidden(() -> tagsDenied.testCases().update(id, withTag));
+
+    TestCase stored = admin.testCases().get(id, "owners,tags");
+    assertTrue(stored.getOwners() == null || stored.getOwners().isEmpty());
+    assertTrue(stored.getTags() == null || stored.getTags().isEmpty());
+  }
+
+  @Test
+  void writeTestCase_denyEditOwnersIsEnforcedOnMixedPatchAndPut(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    CreateTestCase request = rowCountRequest(createTable(ns), ns.prefix("deny_owners_put"));
+    TestCase testCase = admin.testCases().create(request);
+    String id = testCase.getId().toString();
+
+    OpenMetadataClient ownersDenied =
+        clientEditAllButDeniedOnTestCase(ns.shortPrefix("tcdm"), MetadataOperation.EDIT_OWNERS);
+    TestCase mixed = ownersDenied.testCases().get(id, "owners");
+    mixed.setOwners(List.of(shared.USER1_REF));
+    mixed.setParameterValues(
+        List.of(new TestCaseParameterValue().withName("value").withValue("200")));
+    assertForbidden(() -> ownersDenied.testCases().update(id, mixed));
+
+    CreateTestCase putWithOwner = request.withOwners(List.of(shared.USER1_REF));
+    assertThrows(ForbiddenException.class, () -> ownersDenied.testCases().upsert(putWithOwner));
+
+    TestCase stored = admin.testCases().get(id, "owners");
+    assertTrue(stored.getOwners() == null || stored.getOwners().isEmpty());
+    assertEquals("100", stored.getParameterValues().get(0).getValue());
+  }
+
+  @Test
+  void putTestCase_conditionalOwnerAndTagDeniesEvaluateStoredTestCase(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+
+    // Owner-based conditional deny: parent table is owned by caller, test case by USER2.
+    User nonOwnerCaller =
+        userEditAllWithConditionalDenyOnTestCase(
+            ns.shortPrefix("tcco"), MetadataOperation.EDIT_ALL, "!isOwner()");
+    Table ownerDiffTable = createTable(ns);
+    Table ownedTable = admin.tables().get(ownerDiffTable.getId().toString(), "owners");
+    ownedTable.setOwners(List.of(nonOwnerCaller.getEntityReference()));
+    admin.tables().update(ownedTable.getId().toString(), ownedTable);
+
+    CreateTestCase ownerCaseRequest =
+        rowCountRequest(ownerDiffTable, ns.prefix("cond_owner_put"))
+            .withOwners(List.of(shared.USER2_REF));
+    TestCase ownerCase = admin.testCases().create(ownerCaseRequest);
+    OpenMetadataClient nonOwnerClient = clientFor(nonOwnerCaller);
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            nonOwnerClient
+                .testCases()
+                .upsert(
+                    ownerCaseRequest
+                        .withDescription("should not overwrite")
+                        .withParameterValues(
+                            List.of(
+                                new TestCaseParameterValue().withName("value").withValue("200")))));
+
+    TestCase storedOwnerCase = admin.testCases().get(ownerCase.getId().toString(), "owners");
+    assertNull(storedOwnerCase.getDescription());
+    assertEquals("100", storedOwnerCase.getParameterValues().get(0).getValue());
+    assertEquals(List.of(shared.USER2_REF.getId()), ownerIds(storedOwnerCase));
+
+    // Tag-based conditional deny: parent table has no tags, test case carries SharedPII.Sensitive.
+    User tagDeniedCaller =
+        userEditAllWithConditionalDenyOnTestCase(
+            ns.shortPrefix("tcct"),
+            MetadataOperation.EDIT_ALL,
+            "matchAnyTag('" + shared.PII_SENSITIVE_TAG_LABEL.getTagFQN() + "')");
+    Table untaggedTable = createTable(ns);
+    CreateTestCase taggedCaseRequest =
+        rowCountRequest(untaggedTable, ns.prefix("cond_tag_put"))
+            .withTags(List.of(shared.PII_SENSITIVE_TAG_LABEL));
+    TestCase taggedCase = admin.testCases().create(taggedCaseRequest);
+    OpenMetadataClient tagDeniedClient = clientFor(tagDeniedCaller);
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            tagDeniedClient
+                .testCases()
+                .upsert(
+                    taggedCaseRequest
+                        .withDescription("should not overwrite tagged")
+                        .withParameterValues(
+                            List.of(
+                                new TestCaseParameterValue().withName("value").withValue("300")))));
+
+    TestCase storedTaggedCase = admin.testCases().get(taggedCase.getId().toString(), "tags");
+    assertNull(storedTaggedCase.getDescription());
+    assertEquals("100", storedTaggedCase.getParameterValues().get(0).getValue());
+    assertTrue(
+        storedTaggedCase.getTags().stream()
+            .anyMatch(t -> shared.PII_SENSITIVE_TAG_LABEL.getTagFQN().equals(t.getTagFQN())));
+  }
+
+  @Test
+  void putTestCase_inheritedToDirectOwnerAndTagAreDenied(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    Table table = createTable(ns);
+    Table withInheritedSource = admin.tables().get(table.getId().toString(), "owners,tags");
+    withInheritedSource.setOwners(List.of(shared.USER1_REF));
+    withInheritedSource.setTags(List.of(shared.PII_SENSITIVE_TAG_LABEL));
+    admin.tables().update(table.getId().toString(), withInheritedSource);
+
+    CreateTestCase request = rowCountRequest(table, ns.prefix("inh_to_direct_put"));
+    TestCase testCase = admin.testCases().create(request);
+    String id = testCase.getId().toString();
+
+    OpenMetadataClient ownersDenied =
+        clientEditAllButDeniedOnTestCase(ns.shortPrefix("tcio"), MetadataOperation.EDIT_OWNERS);
+    assertThrows(
+        ForbiddenException.class,
+        () -> ownersDenied.testCases().upsert(request.withOwners(List.of(shared.USER1_REF))));
+
+    OpenMetadataClient tagsDenied =
+        clientEditAllButDeniedOnTestCase(ns.shortPrefix("tcit"), MetadataOperation.EDIT_TAGS);
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            tagsDenied
+                .testCases()
+                .upsert(
+                    rowCountRequest(table, testCase.getName())
+                        .withTags(List.of(shared.PII_SENSITIVE_TAG_LABEL))));
+
+    TestCase storedOwners = admin.testCases().get(id, "owners");
+    assertTrue(
+        storedOwners.getOwners().stream().allMatch(ref -> Boolean.TRUE.equals(ref.getInherited())),
+        "Denied PUT must not pin inherited owners as direct assignments");
+
+    // Remove the table tag and confirm the test case kept no direct tag assignment of its own.
+    Table clearedTable = admin.tables().get(table.getId().toString(), "tags");
+    clearedTable.setTags(List.of());
+    admin.tables().update(table.getId().toString(), clearedTable);
+    TestCase storedTags = admin.testCases().get(id, "tags");
+    assertTrue(
+        storedTags.getTags() == null || storedTags.getTags().isEmpty(),
+        "Denied PUT must not pin inherited tags as direct assignments");
+  }
+
+  @Test
+  void putTestCase_staleAuthorizationCannotOverwriteProtectedFields(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    CreateTestCase request =
+        rowCountRequest(createTable(ns), ns.prefix("stale_auth_put"))
+            .withOwners(List.of(shared.USER1_REF));
+    TestCase testCase = admin.testCases().create(request);
+    String id = testCase.getId().toString();
+
+    User ownersDeniedUser =
+        userEditAllButDeniedOnTestCase(ns.shortPrefix("tcsr"), MetadataOperation.EDIT_OWNERS);
+    DefaultAuthorizer racingAuthorizer =
+        new DefaultAuthorizer() {
+          @Override
+          public void authorizeRequests(
+              jakarta.ws.rs.core.SecurityContext securityContext,
+              List<AuthRequest> requests,
+              AuthorizationLogic logic) {
+            super.authorizeRequests(securityContext, requests, logic);
+            // Concurrent writer updates owners from USER1 to USER2 after authorization succeeds.
+            TestCase concurrent = admin.testCases().get(id, "owners");
+            concurrent.setOwners(List.of(shared.USER2_REF));
+            admin.testCases().update(id, concurrent);
+          }
+        };
+    TestCaseResource resource = new TestCaseResource(racingAuthorizer, new DefaultLimits());
+    CatalogSecurityContext callerContext =
+        new CatalogSecurityContext(
+            ownersDeniedUser::getName,
+            "http",
+            CatalogSecurityContext.OPENID_AUTH,
+            java.util.Set.of());
+    CreateTestCase stalePut =
+        request
+            .withOwners(List.of(shared.USER1_REF))
+            .withParameterValues(
+                List.of(new TestCaseParameterValue().withName("value").withValue("200")));
+
+    assertThrows(
+        PreconditionFailedException.class,
+        () -> resource.createOrUpdate(null, callerContext, stalePut));
+
+    TestCase stored = admin.testCases().get(id, "owners");
+    assertEquals(List.of(shared.USER2_REF.getId()), ownerIds(stored));
+    assertEquals("100", stored.getParameterValues().get(0).getValue());
+  }
+
+  @Test
+  void importCsv_deniesTagRemovalAndPreservesExistingOwners(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    Table table = createTable(ns);
+    String name = ns.prefix("csv_tag_owner");
+    TestCase testCase =
+        admin
+            .testCases()
+            .create(
+                rowCountRequest(table, name)
+                    .withOwners(List.of(shared.USER1_REF))
+                    .withTags(List.of(shared.PII_SENSITIVE_TAG_LABEL)));
+    String id = testCase.getId().toString();
+
+    OpenMetadataClient tagsDenied =
+        clientEditAllButDeniedOnTestCase(ns.shortPrefix("tccv"), MetadataOperation.EDIT_TAGS);
+    String removeTagCsv =
+        CSV_HEADER
+            + csvRowWithTags(name, "attempt to remove tag", table.getFullyQualifiedName(), "");
+
+    CsvImportResult dryRunDenied =
+        importCsvAs(tagsDenied, table.getFullyQualifiedName(), removeTagCsv, true);
+    assertEquals(ApiStatus.FAILURE, dryRunDenied.getStatus(), dryRunDenied.getImportResultsCsv());
+
+    CsvImportResult realDenied =
+        importCsvAs(tagsDenied, table.getFullyQualifiedName(), removeTagCsv, false);
+    assertEquals(ApiStatus.FAILURE, realDenied.getStatus(), realDenied.getImportResultsCsv());
+
+    TestCase afterDenied = admin.testCases().get(id, "owners,tags");
+    assertNull(afterDenied.getDescription());
+    assertTrue(
+        afterDenied.getTags().stream()
+            .anyMatch(t -> shared.PII_SENSITIVE_TAG_LABEL.getTagFQN().equals(t.getTagFQN())));
+    assertEquals(List.of(shared.USER1_REF.getId()), ownerIds(afterDenied));
+
+    // Allowed CSV import keeping the tag updates the description and preserves direct owners.
+    OpenMetadataClient ownersDenied =
+        clientEditAllButDeniedOnTestCase(ns.shortPrefix("tcco2"), MetadataOperation.EDIT_OWNERS);
+    String keepTagCsv =
+        CSV_HEADER
+            + csvRowWithTags(
+                name,
+                "allowed csv update",
+                table.getFullyQualifiedName(),
+                shared.PII_SENSITIVE_TAG_LABEL.getTagFQN());
+    CsvImportResult allowed =
+        importCsvAs(ownersDenied, table.getFullyQualifiedName(), keepTagCsv, false);
+    assertEquals(ApiStatus.SUCCESS, allowed.getStatus(), allowed.getImportResultsCsv());
+
+    TestCase afterAllowed = admin.testCases().get(id, "owners,tags");
+    assertEquals("allowed csv update", afterAllowed.getDescription());
+    assertTrue(
+        afterAllowed.getTags().stream()
+            .anyMatch(t -> shared.PII_SENSITIVE_TAG_LABEL.getTagFQN().equals(t.getTagFQN())));
+    assertEquals(List.of(shared.USER1_REF.getId()), ownerIds(afterAllowed));
+    assertTrue(
+        afterAllowed.getOwners().stream().noneMatch(ref -> Boolean.TRUE.equals(ref.getInherited())),
+        "Allowed CSV import must keep direct owners");
+
+    // Dry run: row 1 creates a tagged test case, row 2 removes the tag — dry run must reject row 2.
+    OpenMetadataClient createAndEditTagsDenied =
+        clientCreateAndEditAllButDeniedOnTestCase(
+            ns.shortPrefix("tccd"), MetadataOperation.EDIT_TAGS);
+    String dryName = ns.prefix("csv_dry_chain");
+    String chainedDryCsv =
+        CSV_HEADER
+            + csvRowWithTags(
+                dryName,
+                "row 1 create",
+                table.getFullyQualifiedName(),
+                shared.PII_SENSITIVE_TAG_LABEL.getTagFQN())
+            + csvRowWithTags(dryName, "row 2 remove tag", table.getFullyQualifiedName(), "");
+    CsvImportResult chainedDryRun =
+        importCsvAs(createAndEditTagsDenied, table.getFullyQualifiedName(), chainedDryCsv, true);
+    assertEquals(
+        ApiStatus.PARTIAL_SUCCESS, chainedDryRun.getStatus(), chainedDryRun.getImportResultsCsv());
+    assertEquals(1, chainedDryRun.getNumberOfRowsPassed(), chainedDryRun.getImportResultsCsv());
+    assertEquals(1, chainedDryRun.getNumberOfRowsFailed(), chainedDryRun.getImportResultsCsv());
+    assertTrue(
+        chainedDryRun.getImportResultsCsv().contains("EditTags denied"),
+        chainedDryRun.getImportResultsCsv());
+  }
+
+  private static OpenMetadataClient clientCreateAndEditAllButDeniedOnTestCase(
+      String uniquePrefix, MetadataOperation denied) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Rule allow =
+        new Rule()
+            .withName(uniquePrefix + "_allow")
+            .withResources(List.of(Entity.TABLE, Entity.TEST_CASE))
+            .withOperations(
+                List.of(
+                    MetadataOperation.VIEW_ALL,
+                    MetadataOperation.CREATE,
+                    MetadataOperation.EDIT_ALL))
+            .withEffect(Rule.Effect.ALLOW);
+    Rule deny =
+        new Rule()
+            .withName(uniquePrefix + "_deny")
+            .withResources(List.of(Entity.TEST_CASE))
+            .withOperations(List.of(denied))
+            .withEffect(Rule.Effect.DENY);
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(uniquePrefix + "_policy")
+                    .withDescription("Allows Create and EditAll but denies one test case operation")
+                    .withRules(List.of(allow, deny)));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(uniquePrefix + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    User user =
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(uniquePrefix + "_user")
+                    .withEmail(uniquePrefix + "_user@test.openmetadata.org")
+                    .withRoles(List.of(role.getId())));
+    return clientFor(user);
+  }
+
+  private static List<UUID> ownerIds(TestCase testCase) {
+    return testCase.getOwners().stream().map(EntityReference::getId).toList();
+  }
+
+  private static String csvRowWithTags(
+      String name, String description, String entityFqn, String tags) {
+    return String.join(
+            ",",
+            name,
+            "",
+            description,
+            "tableRowCountToEqual",
+            entityFqn,
+            "",
+            ROW_COUNT_100,
+            "",
+            "",
+            "",
+            tags,
+            "")
+        + "\n";
+  }
+
+  private static CsvImportResult importCsvAs(
+      OpenMetadataClient client, String tableFqn, String csv, boolean dryRun) {
+    String raw = client.testCases().importCsv(tableFqn, csv, dryRun, "table");
+    return JsonUtils.readValue(raw, CsvImportResult.class);
+  }
+
+  /** The SDK wraps a refused test case update; the 403 is its cause. */
+  private static void assertForbidden(org.junit.jupiter.api.function.Executable update) {
+    OpenMetadataException error = assertThrows(OpenMetadataException.class, update);
+    assertInstanceOf(ForbiddenException.class, error.getCause(), error.getMessage());
+  }
+
+  /** A client allowed EditAll on tables and test cases, but denied {@code denied} on test cases. */
+  private static OpenMetadataClient clientEditAllButDeniedOnTestCase(
+      String uniquePrefix, MetadataOperation denied) {
+    return clientFor(userEditAllButDeniedOnTestCase(uniquePrefix, denied));
+  }
+
+  private static User userEditAllButDeniedOnTestCase(
+      String uniquePrefix, MetadataOperation denied) {
+    return userEditAllWithConditionalDenyOnTestCase(uniquePrefix, denied, null);
+  }
+
+  private static User userEditAllWithConditionalDenyOnTestCase(
+      String uniquePrefix, MetadataOperation denied, String condition) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Rule allow =
+        new Rule()
+            .withName(uniquePrefix + "_allow")
+            .withResources(List.of(Entity.TABLE, Entity.TEST_CASE))
+            .withOperations(List.of(MetadataOperation.VIEW_ALL, MetadataOperation.EDIT_ALL))
+            .withEffect(Rule.Effect.ALLOW);
+    Rule deny =
+        new Rule()
+            .withName(uniquePrefix + "_deny")
+            .withResources(List.of(Entity.TEST_CASE))
+            .withOperations(List.of(denied))
+            .withEffect(Rule.Effect.DENY)
+            .withCondition(condition);
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(uniquePrefix + "_policy")
+                    .withDescription("Allows EditAll but denies one test case operation")
+                    .withRules(List.of(allow, deny)));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(uniquePrefix + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    return admin
+        .users()
+        .create(
+            new CreateUser()
+                .withName(uniquePrefix + "_user")
+                .withEmail(uniquePrefix + "_user@test.openmetadata.org")
+                .withRoles(List.of(role.getId())));
   }
 
   private static OpenMetadataClient clientGrantedOnTestCase(

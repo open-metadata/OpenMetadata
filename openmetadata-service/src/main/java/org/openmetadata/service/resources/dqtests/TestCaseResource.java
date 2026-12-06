@@ -3,6 +3,7 @@ package org.openmetadata.service.resources.dqtests;
 import static org.openmetadata.common.utils.CommonUtil.listOf;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.schema.type.EventType.ENTITY_CREATED;
 import static org.openmetadata.schema.type.EventType.ENTITY_NO_CHANGE;
 import static org.openmetadata.schema.type.Include.ALL;
 
@@ -91,6 +92,7 @@ import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.mask.PIIMasker;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -927,9 +929,12 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
         new OperationContext(Entity.TABLE, MetadataOperation.EDIT_TESTS);
     ResourceContextInterface tableRC = TestCaseResourceContext.builder().id(id).build();
 
+    ResourceContextInterface testCaseRC =
+        getResourceContextById(id, ResourceContextInterface.Operation.PATCH);
     OperationContext testCaseOpContext =
-        new OperationContext(Entity.TEST_CASE, MetadataOperation.EDIT_ALL);
-    ResourceContextInterface testCaseRC = TestCaseResourceContext.builder().id(id).build();
+        new OperationContext(
+            Entity.TEST_CASE,
+            TestCaseWriteAuthRequests.patchOperations((TestCase) testCaseRC.getEntity(), patch));
 
     List<AuthRequest> requests =
         List.of(
@@ -964,28 +969,35 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @Valid CreateTestCase create) {
-    TestCase test = mapper.createToEntity(create, securityContext.getUserPrincipal().getName());
+    String user = securityContext.getUserPrincipal().getName();
+    TestCase test = mapper.createToEntity(create, user);
     // Only the FQN before authorizing: prepare creates the table's test suite if it is missing.
     repository.setFullyQualifiedName(test);
-    boolean testCaseExists =
-        repository.findByNameOrNull(test.getFullyQualifiedName(), Include.ALL) != null;
+    TestCase stored =
+        TestCaseWriteAuthRequests.loadStoredForUpdate(repository, test.getFullyQualifiedName());
     authorizer.authorizeRequests(
-        securityContext, createOrUpdateRequests(test, testCaseExists), AuthorizationLogic.ANY);
-    repository.prepareInternal(test, testCaseExists);
-    PutResponse<TestCase> response =
-        repository.createOrUpdate(uriInfo, test, securityContext.getUserPrincipal().getName());
+        securityContext, createOrUpdateRequests(stored, test), AuthorizationLogic.ANY);
+    PutResponse<TestCase> response;
+    if (stored != null) {
+      repository.prepareInternal(test, true);
+      response = repository.updateIfCurrent(uriInfo, stored, test, user);
+    } else {
+      TestCase created =
+          repository.create(uriInfo, test, user, ImpersonationContext.getImpersonatedBy());
+      response = new PutResponse<>(Response.Status.CREATED, created, ENTITY_CREATED);
+    }
     addHref(uriInfo, response.getEntity());
     return response.toResponse();
   }
 
   /**
-   * A new test case is checked as a create, an existing one as an update. AuthorizationLogic.ANY
-   * evaluates every request, so a new test case must not get the update requests, which look the
-   * test case up by name.
+   * A new test case is checked as a create, an existing one as an update against the snapshot that
+   * will be saved. AuthorizationLogic.ANY evaluates every request, so a new test case must not get
+   * the update requests.
    */
-  private List<AuthRequest> createOrUpdateRequests(TestCase test, boolean testCaseExists) {
-    return testCaseExists
-        ? TestCaseWriteAuthRequests.forUpdate(test)
+  private List<AuthRequest> createOrUpdateRequests(TestCase stored, TestCase test) {
+    return stored != null
+        ? TestCaseWriteAuthRequests.forUpdate(stored, test)
         : TestCaseWriteAuthRequests.forCreate(test);
   }
 
