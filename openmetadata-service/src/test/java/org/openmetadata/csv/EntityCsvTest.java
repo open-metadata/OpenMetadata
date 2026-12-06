@@ -70,6 +70,7 @@ import org.openmetadata.schema.type.csv.CsvErrorType;
 import org.openmetadata.schema.type.csv.CsvFile;
 import org.openmetadata.schema.type.csv.CsvHeader;
 import org.openmetadata.schema.type.csv.CsvImportResult;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.TypeRegistry;
 import org.openmetadata.service.events.ChangeEvents;
@@ -86,6 +87,7 @@ import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.rules.RuleEngine;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.AuthorizationException;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.AsyncService.DatabaseOperation;
 import org.openmetadata.service.util.EntityUtil;
@@ -94,6 +96,7 @@ import org.openmetadata.service.util.RestUtil.PutResponse;
 import org.openmetadata.service.util.ValidatorUtil;
 
 public class EntityCsvTest {
+  private static final String IMPORTING_BOT = "caip-bot";
   private static final List<CsvHeader> CSV_HEADERS;
   private static final String HEADER_STRING = "h1*,h2,h3" + LINE_SEPARATOR;
   // The stray character after the closing quote makes Commons CSV fail while iterating records.
@@ -631,6 +634,87 @@ public class EntityCsvTest {
             "100:bad");
     assertNull(invalidInterval);
     assertFalse(invalidIntervalCsv.isProcessRecord());
+  }
+
+  @Test
+  void test_numberCustomPropertyAcceptsDecimalsAndIntegersThroughJsonSchema() throws IOException {
+    Schema numberSchema = JsonUtils.getJsonSchema("{\"type\":\"number\"}");
+    Schema integerSchema = JsonUtils.getJsonSchema("{\"type\":\"integer\"}");
+    TypeRegistry registry = mock(TypeRegistry.class);
+    Mockito.when(registry.getSchema(Entity.TABLE, "score")).thenReturn(numberSchema);
+    Mockito.when(registry.getSchema(Entity.TABLE, "count")).thenReturn(integerSchema);
+
+    try (MockedStatic<TypeRegistry> typeRegistry = Mockito.mockStatic(TypeRegistry.class)) {
+      typeRegistry.when(TypeRegistry::instance).thenReturn(registry);
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "score"))
+          .thenReturn("number");
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyConfig(Entity.TABLE, "score"))
+          .thenReturn(null);
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "count"))
+          .thenReturn("integer");
+      typeRegistry
+          .when(() -> TypeRegistry.getCustomPropertyConfig(Entity.TABLE, "count"))
+          .thenReturn(null);
+
+      Map<String, Number> expectedByInput = new LinkedHashMap<>();
+      expectedByInput.put("4.5", 4.5);
+      expectedByInput.put("0.1", 0.1);
+      expectedByInput.put("-3.14", -3.14);
+      expectedByInput.put("1.5e2", 150.0);
+      expectedByInput.put("42", 42);
+      expectedByInput.put("0", 0);
+      expectedByInput.put("3000000000", 3000000000L);
+      expectedByInput.put("99999999999999999999", 1.0e20);
+
+      for (Map.Entry<String, Number> entry : expectedByInput.entrySet()) {
+        TestCsv testCsv = new TestCsv();
+        testCsv.enableProcessing();
+        Map<String, Object> extension =
+            testCsv.parseExtension(singleRecord(testCsv, "", "score:" + entry.getKey(), ""), 1);
+        assertTrue(testCsv.isProcessRecord(), "Should accept number value: " + entry.getKey());
+        assertEquals(entry.getValue(), extension.get("score"));
+      }
+
+      // Exported decimal and integral number extensions round-trip back through CSV parsing.
+      for (Number original : List.<Number>of(4.5, 42)) {
+        List<String> exportedRecord = new ArrayList<>();
+        CsvUtil.addExtension(exportedRecord, Map.of("score", original));
+        TestCsv roundTripCsv = new TestCsv();
+        roundTripCsv.enableProcessing();
+        Map<String, Object> roundTripped =
+            roundTripCsv.parseExtension(
+                singleRecord(roundTripCsv, "", exportedRecord.getFirst(), ""), 1);
+        assertTrue(roundTripCsv.isProcessRecord());
+        assertEquals(original, roundTripped.get("score"));
+      }
+
+      // Reject non-JSON numeric strings (NaN, Infinity, Java suffixes, overflow, whitespace).
+      for (String invalidValue :
+          List.of(
+              "abc", "NaN", "Infinity", "-Infinity", "1.5d", "1.5f", "0x1.0p0", "1e400", " 4.5 ")) {
+        TestCsv invalidCsv = new TestCsv();
+        invalidCsv.enableProcessing();
+        invalidCsv.parseExtension(singleRecord(invalidCsv, "", "score:" + invalidValue, ""), 1);
+        assertFalse(invalidCsv.isProcessRecord(), "Should reject invalid number: " + invalidValue);
+      }
+
+      // Integer custom properties still reject decimals while accepting whole numbers.
+      TestCsv decimalForIntegerCsv = new TestCsv();
+      decimalForIntegerCsv.enableProcessing();
+      decimalForIntegerCsv.parseExtension(
+          singleRecord(decimalForIntegerCsv, "", "count:4.5", ""), 1);
+      assertFalse(decimalForIntegerCsv.isProcessRecord());
+
+      TestCsv validIntegerCsv = new TestCsv();
+      validIntegerCsv.enableProcessing();
+      Map<String, Object> intExtension =
+          validIntegerCsv.parseExtension(singleRecord(validIntegerCsv, "", "count:42", ""), 1);
+      assertTrue(validIntegerCsv.isProcessRecord());
+      assertEquals(42L, intExtension.get("count"));
+    }
   }
 
   @Test
@@ -1194,11 +1278,13 @@ public class EntityCsvTest {
       Mockito.when(repository.findMatchForImport(createdEntity)).thenReturn(null);
       Mockito.<EntityInterface<?>>when(repository.findMatchForImport(updatedEntity))
           .thenReturn(originalEntity);
-      Mockito.when(repository.createManyEntitiesForImport(List.of(createdEntity), "admin"))
+      // The batch writes name the bot importing for the user, never the importer itself.
+      ImpersonationContext.setImpersonatedBy(IMPORTING_BOT);
+      Mockito.when(repository.createManyEntitiesForImport(List.of(createdEntity), IMPORTING_BOT))
           .thenReturn(List.of(createdEntity));
       Mockito.when(
               repository.updateManyEntitiesForImport(
-                  List.of(originalEntity), List.of(updatedEntity), "admin", "admin"))
+                  List.of(originalEntity), List.of(updatedEntity), "admin", IMPORTING_BOT))
           .thenReturn(List.of(updatedEntity));
 
       testCsv.queueEntity(createRecord, createdEntity);
@@ -1210,6 +1296,8 @@ public class EntityCsvTest {
       assertEquals(2, testCsv.pendingChangeEvents.size());
       assertTrue(testCsv.pendingEntityOperations.isEmpty());
       assertTrue(testCsv.pendingEntityFQNs.isEmpty());
+    } finally {
+      ImpersonationContext.clear();
     }
   }
 
@@ -1248,7 +1336,7 @@ public class EntityCsvTest {
       Mockito.when(repository.findMatchForImport(failingEntity)).thenReturn(null);
       Mockito.when(
               repository.createManyEntitiesForImport(
-                  List.of(successfulEntity, failingEntity), "admin"))
+                  List.of(successfulEntity, failingEntity), null))
           .thenThrow(new IllegalStateException("batch insert failed"));
       Mockito.when(repository.createOrUpdate(null, successfulEntity, "admin"))
           .thenReturn(
@@ -1355,7 +1443,7 @@ public class EntityCsvTest {
           .thenReturn(createdChangeEvent);
       Mockito.when(repository.findMatchForImport(firstEntity)).thenReturn(null);
       Mockito.when(repository.findMatchForImport(dependentEntity)).thenReturn(null);
-      Mockito.when(repository.createManyEntitiesForImport(Mockito.anyList(), Mockito.eq("admin")))
+      Mockito.when(repository.createManyEntitiesForImport(Mockito.anyList(), Mockito.isNull()))
           .thenReturn(List.of(firstEntity));
       Mockito.doNothing().when(repository).prepareInternal(firstEntity, false);
       Mockito.doThrow(
@@ -1519,7 +1607,7 @@ public class EntityCsvTest {
           .thenReturn(createdChangeEvent);
       Mockito.when(repository.findMatchForImport(firstEntity)).thenReturn(null);
       Mockito.when(repository.findMatchForImport(dependentEntity)).thenReturn(null);
-      Mockito.when(repository.createManyEntitiesForImport(Mockito.anyList(), Mockito.eq("admin")))
+      Mockito.when(repository.createManyEntitiesForImport(Mockito.anyList(), Mockito.isNull()))
           .thenReturn(List.of(firstEntity));
       Mockito.doNothing().when(repository).prepareInternal(firstEntity, false);
       Mockito.doThrow(
@@ -1905,7 +1993,7 @@ public class EntityCsvTest {
           .thenReturn(createdChangeEvent);
 
       Mockito.when(repository.findMatchForImport(pendingEntity)).thenReturn(null);
-      Mockito.when(repository.createManyEntitiesForImport(List.of(pendingEntity), "admin"))
+      Mockito.when(repository.createManyEntitiesForImport(List.of(pendingEntity), null))
           .thenReturn(List.of(pendingEntity));
 
       testCsv.queueEntity(record, pendingEntity);

@@ -333,8 +333,6 @@ function DirectoryDetails({
       childrenCount: directoryDetails.children?.length ?? 0,
       activityFeedTab: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.DIRECTORY}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}
@@ -428,7 +426,7 @@ function DirectoryDetails({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateDirectoryDetailsState}
+            afterEntityUpdateAction={updateDirectoryDetailsState}
             dataAsset={directoryDetails}
             entityType={EntityType.DIRECTORY}
             openTaskCount={feedCount.openTaskCount}

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { SERVICE_TYPE } from '../../constant/service';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
@@ -102,6 +103,16 @@ const entities = [
   DriveServiceClass,
 ] as const;
 
+// The specs' types split across two browser test files: data assets, and
+// services with the database, schema and API collection pages under them.
+const SERVICE_LEVEL_TYPES = ['Database', 'Database Schema', 'Api Collection'];
+const rulesBrowserTest = (entityName: string) =>
+  `src/test/browser/data-asset-rules/DataAssetRulesOff.${
+    entityName.includes('Service') || SERVICE_LEVEL_TYPES.includes(entityName)
+      ? 'Services'
+      : 'DataAssets'
+  }.browser.test.tsx`;
+
 const user = new UserClass();
 const user2 = new UserClass();
 const team = new TeamClass();
@@ -118,7 +129,7 @@ const glossaryTerm2 = new GlossaryTerm(glossary);
 
 test.beforeAll('Setup pre-requests', async ({ browser }) => {
   createdDataProducts.length = 0;
-  test.slow(true);
+  test.setTimeout(test.info().timeout * 3);
 
   const { apiContext, afterAction } = await performAdminLogin(browser);
   await user.create(apiContext);
@@ -166,122 +177,129 @@ test.describe(
       const entity = new EntityClass();
       const entityName = entity.getType();
 
-      test(`Verify the ${entityName} entity item action after rules disabled`, async ({
-        page,
-        browser,
-      }) => {
-        test.slow(true);
+      test(
+        `Verify the ${entityName} entity item action after rules disabled`,
+        migratedTo.split(
+          rulesBrowserTest(entityName),
+          'DataAssetRulesIT#rulesOff_acceptSeveralOwnersDomainsDataProductsAndGlossaryTerms'
+        ),
+        async ({ page, browser }) => {
+          test.slow(true);
 
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        await entity.create(apiContext);
-        await afterAction();
+          const { apiContext, afterAction } = await performAdminLogin(browser);
+          await entity.create(apiContext);
+          await afterAction();
 
-        await redirectToHomePage(page);
-        await entity.visitEntityPage(page);
+          await redirectToHomePage(page);
+          await entity.visitEntityPage(page);
 
-        // Assign and Team and User both owner together
-        const teamName = team.responseData.displayName;
-        await addMultiOwner({
-          page,
-          ownerNames: [user.getUserDisplayName(), user2.getUserDisplayName()],
-          activatorBtnDataTestId: 'edit-owner',
-          resultTestId: 'data-assets-header',
-          endpoint: entity.endpoint,
-          type: 'Users',
-        });
-
-        await page.click(`[data-testid="edit-owner"]`);
-
-        await expect(
-          page.locator("[data-testid='select-owner-tabs']")
-        ).toBeVisible();
-
-        await waitForAllLoadersToDisappear(
-          page.getByRole('tabpanel', { name: /Users/ })
-        );
-
-        await page
-          .locator("[data-testid='select-owner-tabs']")
-          .getByRole('tab', { name: 'Teams' })
-          .click();
-
-        await waitForAllLoadersToDisappear(
-          page.getByRole('tabpanel', { name: 'Teams' })
-        );
-
-        const teamsSearchBar = page.getByTestId(
-          'owner-select-teams-search-bar'
-        );
-        await teamsSearchBar.waitFor({ state: 'visible' });
-
-        const searchUser = page.waitForResponse(
-          `/api/v1/search/query?q=*${encodeURIComponent(teamName)}*`
-        );
-        await teamsSearchBar.fill(teamName);
-        await searchUser;
-
-        const ownerItem = page
-          .locator('[data-testid="owner-option"]')
-          .filter({ hasText: teamName });
-
-        await ownerItem.waitFor({ state: 'visible' });
-        await ownerItem.click();
-        const patchRequest = page.waitForResponse(
-          `/api/v1/${entity.endpoint}/*`
-        );
-        await page
-          .locator('[data-testid="owner-select-teams-panel"]')
-          .getByTestId('selectable-list-update-btn')
-          .click();
-        await patchRequest;
-
-        for (const name of [
-          user.getUserDisplayName(),
-          user2.getUserDisplayName(),
-          teamName,
-        ]) {
-          await expect(
-            page.getByTestId('data-assets-header').getByTestId(`${name}`)
-          ).toBeVisible();
-        }
-
-        await setDomain(page, domain.responseData);
-        await setDomain(page, domain2.responseData, { verify: 'none' });
-
-        await expect(page.getByTestId('show-all-domains')).toBeVisible();
-
-        // Add Multiple DataProduct, since default single select is off
-        if (!entityName.includes('Service')) {
-          await assignDataProduct(page, domain.responseData, [
-            createdDataProducts[0].responseData,
-          ]);
-
-          await assignDataProduct(
+          // Assign and Team and User both owner together
+          const teamName = team.responseData.displayName;
+          await addMultiOwner({
             page,
-            domain.responseData,
-            [createdDataProducts[1].responseData],
-            'Edit'
+            ownerNames: [user.getUserDisplayName(), user2.getUserDisplayName()],
+            activatorBtnDataTestId: 'edit-owner',
+            resultTestId: 'data-assets-header',
+            endpoint: entity.endpoint,
+            type: 'Users',
+          });
+
+          await page.click(`[data-testid="edit-owner"]`);
+
+          await expect(
+            page.locator("[data-testid='select-owner-tabs']")
+          ).toBeVisible();
+
+          await waitForAllLoadersToDisappear(
+            page.getByRole('tabpanel', { name: /Users/ })
+          );
+
+          await page
+            .locator("[data-testid='select-owner-tabs']")
+            .getByRole('tab', { name: 'Teams' })
+            .click();
+
+          await waitForAllLoadersToDisappear(
+            page.getByRole('tabpanel', { name: 'Teams' })
+          );
+
+          const teamsSearchBar = page.getByTestId(
+            'owner-select-teams-search-bar'
+          );
+          await teamsSearchBar.waitFor({ state: 'visible' });
+
+          const searchUser = page.waitForResponse(
+            `/api/v1/search/query?q=*${encodeURIComponent(teamName)}*`
+          );
+          await teamsSearchBar.fill(teamName);
+          await searchUser;
+
+          const ownerItem = page
+            .locator('[data-testid="owner-option"]')
+            .filter({ hasText: teamName });
+
+          await ownerItem.waitFor({ state: 'visible' });
+          await ownerItem.click();
+          const patchRequest = page.waitForResponse(
+            `/api/v1/${entity.endpoint}/*`
+          );
+          await page
+            .locator('[data-testid="owner-select-teams-panel"]')
+            .getByTestId('selectable-list-update-btn')
+            .click();
+          await patchRequest;
+
+          for (const name of [
+            user.getUserDisplayName(),
+            user2.getUserDisplayName(),
+            teamName,
+          ]) {
+            await expect(
+              page.getByTestId('data-assets-header').getByTestId(`${name}`)
+            ).toBeVisible();
+          }
+
+          await setDomain(page, domain.responseData);
+          await setDomain(page, domain2.responseData, { verify: 'none' });
+
+          await expect(page.getByTestId('show-all-domains')).toBeVisible();
+
+          // Add Multiple DataProduct, since default single select is off
+          if (!entityName.includes('Service')) {
+            await assignDataProduct(page, domain.responseData, [
+              createdDataProducts[0].responseData,
+            ]);
+
+            await assignDataProduct(
+              page,
+              domain.responseData,
+              [createdDataProducts[1].responseData],
+              'Edit'
+            );
+          }
+
+          // Add Multiple GlossaryTerm to Table
+          await assignGlossaryTerm(
+            page,
+            glossaryTerm.responseData,
+            'Add',
+            entity.endpoint
+          );
+          await assignGlossaryTerm(
+            page,
+            glossaryTerm2.responseData,
+            'Edit',
+            entity.endpoint
           );
         }
-
-        // Add Multiple GlossaryTerm to Table
-        await assignGlossaryTerm(
-          page,
-          glossaryTerm.responseData,
-          'Add',
-          entity.endpoint
-        );
-        await assignGlossaryTerm(
-          page,
-          glossaryTerm2.responseData,
-          'Edit',
-          entity.endpoint
-        );
-      });
+      );
     }
   }
 );
 
+// Stays in Playwright: each test runs the real async CSV import job (with its
+// websocket progress) against a server whose rules are off. The bulk-edit grid
+// itself is covered by the BulkImport.* browser tests.
 test.describe(
   `Data Asset Rules Disabled Bulk Edit Actions`,
   {
@@ -761,82 +779,86 @@ test.describe(
   },
   () => {
     // Verify glossary term allows multiple domains when entity rules are disabled
-    test('should allow multiple domain selection for glossary term when entity rules are disabled', async ({
-      page,
-      browser,
-    }) => {
-      test.slow(true);
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      const testDomain1 = new Domain();
-      const testDomain2 = new Domain();
-      const testGlossary = new Glossary();
-      const testGlossaryTerm = new GlossaryTerm(testGlossary);
+    test(
+      'should allow multiple domain selection for glossary term when entity rules are disabled',
+      migratedTo.split(
+        'src/test/browser/data-asset-rules/DataAssetRulesDomains.browser.test.tsx',
+        'DataAssetRulesIT#rulesOff_acceptSeveralOwnersDomainsDataProductsAndGlossaryTerms'
+      ),
+      async ({ page, browser }) => {
+        test.slow(true);
+        const { apiContext, afterAction } = await performAdminLogin(browser);
+        const testDomain1 = new Domain();
+        const testDomain2 = new Domain();
+        const testGlossary = new Glossary();
+        const testGlossaryTerm = new GlossaryTerm(testGlossary);
 
-      try {
-        await testDomain1.create(apiContext);
-        await testDomain2.create(apiContext);
-        await testGlossary.create(apiContext);
-        await testGlossaryTerm.create(apiContext);
+        try {
+          await testDomain1.create(apiContext);
+          await testDomain2.create(apiContext);
+          await testGlossary.create(apiContext);
+          await testGlossaryTerm.create(apiContext);
 
-        // Navigate to glossary term page with full page load
-        await page.goto(
-          `/glossary/${encodeURIComponent(
-            testGlossaryTerm.responseData.fullyQualifiedName
-          )}`,
-          { waitUntil: 'domcontentloaded' }
-        );
+          // Navigate to glossary term page with full page load
+          await page.goto(
+            `/glossary/${encodeURIComponent(
+              testGlossaryTerm.responseData.fullyQualifiedName
+            )}`,
+            { waitUntil: 'domcontentloaded' }
+          );
 
-        // Wait for page to be fully loaded
-        await page.waitForLoadState('domcontentloaded');
-        await waitForAllLoadersToDisappear(page);
+          // Wait for page to be fully loaded
+          await page.waitForLoadState('domcontentloaded');
+          await waitForAllLoadersToDisappear(page);
 
-        // Open domain selector to verify multi-select mode (checkboxes visible)
-        await page.getByTestId('add-domain').click();
-        await waitForAllLoadersToDisappear(page);
+          // Open domain selector to verify multi-select mode (checkboxes visible)
+          await page.getByTestId('add-domain').click();
+          await waitForAllLoadersToDisappear(page);
 
-        // Verify checkboxes ARE present (multi-select mode)
-        await expect(
-          page
-            .getByTestId('domain-selectable-tree-popover')
-            .locator('[data-testid^="checkbox-"]')
-        ).not.toHaveCount(0);
+          // Verify checkboxes ARE present (multi-select mode)
+          await expect(
+            page
+              .getByTestId('domain-selectable-tree-popover')
+              .locator('[data-testid^="checkbox-"]')
+          ).not.toHaveCount(0);
 
-        // Close the selector by clicking cancel btn
-        await page.getByTestId('close-btn').click();
+          // Close the selector by clicking cancel btn
+          await page.getByTestId('close-btn').click();
 
-        // Wait for domain selector to be fully closed
-        await page.getByTestId('domain-selectable-tree-search').waitFor({
-          state: 'detached',
-        });
+          // Wait for domain selector to be fully closed
+          await page.getByTestId('domain-selectable-tree-search').waitFor({
+            state: 'detached',
+          });
 
-        // Assign first domain (multi-select mode)
-        await setDomain(page, testDomain1.responseData);
+          // Assign first domain (multi-select mode)
+          await setDomain(page, testDomain1.responseData);
 
-        // Assign second domain (should ADD to first, not replace)
-        await setDomain(page, testDomain2.responseData, {
-          trigger: 'edit-domain',
-        });
+          // Assign second domain (should ADD to first, not replace)
+          await setDomain(page, testDomain2.responseData, {
+            trigger: 'edit-domain',
+          });
 
-        // Verify both domains are visible (multi-select mode allows multiple)
-        // Use filter to find specific domain links
-        await expect(
-          page.getByTestId(
-            `domain-tag-${testDomain1.responseData.fullyQualifiedName}`
-          )
-        ).toBeVisible();
-        await expect(
-          page.getByTestId(
-            `domain-tag-${testDomain2.responseData.fullyQualifiedName}`
-          )
-        ).toBeVisible();
-      } finally {
-        await testGlossaryTerm.delete(apiContext);
-        await testGlossary.delete(apiContext);
-        await testDomain1.delete(apiContext);
-        await testDomain2.delete(apiContext);
-        await afterAction();
+          // Verify both domains are visible (multi-select mode allows multiple)
+          // Use filter to find specific domain links
+          await expect(
+            page.getByTestId(
+              `domain-tag-${testDomain1.responseData.fullyQualifiedName}`
+            )
+          ).toBeVisible();
+          await expect(
+            page.getByTestId(
+              `domain-tag-${testDomain2.responseData.fullyQualifiedName}`
+            )
+          ).toBeVisible();
+        } finally {
+          await testGlossaryTerm.delete(apiContext);
+          await testGlossary.delete(apiContext);
+          await testDomain1.delete(apiContext);
+          await testDomain2.delete(apiContext);
+          await afterAction();
+        }
       }
-    });
+    );
   }
 );
 
@@ -892,49 +914,59 @@ test.describe(
     // With the "Data Product Domain Validation" rule disabled, the Data Product
     // dropdown is no longer scoped to the asset's domain, so an asset can be
     // assigned a Data Product that belongs to a different domain.
-    test('should allow assigning a Data Product from a different domain', async ({
-      page,
-    }) => {
-      await redirectToHomePage(page);
-      await crossTable.visitEntityPage(page);
+    test(
+      'should allow assigning a Data Product from a different domain',
+      migratedTo.split(
+        'src/test/browser/data-asset-rules/DataAssetRulesDomains.browser.test.tsx',
+        'DataAssetRulesIT#rulesOff_acceptSeveralOwnersDomainsDataProductsAndGlossaryTerms'
+      ),
+      async ({ page }) => {
+        await redirectToHomePage(page);
+        await crossTable.visitEntityPage(page);
 
-      // Asset belongs to assetDomain only.
-      await setDomain(page, assetDomain.responseData);
+        // Asset belongs to assetDomain only.
+        await setDomain(page, assetDomain.responseData);
 
-      // The Data Product from productDomain can be assigned even though the
-      // asset is in assetDomain, because the domain validation rule is disabled
-      // and the dropdown lists Data Products across all domains.
-      await assignDataProduct(page, assetDomain.responseData, [
-        crossDomainDataProduct.responseData,
-      ]);
+        // The Data Product from productDomain can be assigned even though the
+        // asset is in assetDomain, because the domain validation rule is disabled
+        // and the dropdown lists Data Products across all domains.
+        await assignDataProduct(page, assetDomain.responseData, [
+          crossDomainDataProduct.responseData,
+        ]);
 
-      await expect(
-        page
-          .getByTestId('KnowledgePanel.DataProducts')
-          .getByTestId('data-products-list')
-          .getByTestId(
-            `data-product-${crossDomainDataProduct.responseData.fullyQualifiedName}`
-          )
-      ).toBeVisible();
-    });
+        await expect(
+          page
+            .getByTestId('KnowledgePanel.DataProducts')
+            .getByTestId('data-products-list')
+            .getByTestId(
+              `data-product-${crossDomainDataProduct.responseData.fullyQualifiedName}`
+            )
+        ).toBeVisible();
+      }
+    );
 
     // With the rule disabled, the "Add Assets" picker on a Data Product must
     // surface assets from every domain, not only the Data Product's own domain,
     // so a cross-domain asset can be added. This mirrors the asset-side fix from
     // the reverse direction (#32297).
-    test('should list cross-domain assets in the Add Assets picker', async ({
-      page,
-    }) => {
-      await redirectToHomePage(page);
-      await pickerDataProduct.visitEntityPage(page);
+    test(
+      'should list cross-domain assets in the Add Assets picker',
+      migratedTo.split(
+        'src/test/browser/data-asset-rules/DataAssetRulesDomains.browser.test.tsx',
+        'DataAssetRulesIT#domainRule_decidesWhetherADataProductTakesAnAssetFromAnotherDomain'
+      ),
+      async ({ page }) => {
+        await redirectToHomePage(page);
+        await pickerDataProduct.visitEntityPage(page);
 
-      // pickerTable belongs to assetDomain while pickerDataProduct belongs to
-      // productDomain; the helper fails if the card never appears in the picker.
-      await addAssetsToDataProduct(
-        page,
-        pickerDataProduct.responseData.fullyQualifiedName,
-        [pickerTable]
-      );
-    });
+        // pickerTable belongs to assetDomain while pickerDataProduct belongs to
+        // productDomain; the helper fails if the card never appears in the picker.
+        await addAssetsToDataProduct(
+          page,
+          pickerDataProduct.responseData.fullyQualifiedName,
+          [pickerTable]
+        );
+      }
+    );
   }
 );

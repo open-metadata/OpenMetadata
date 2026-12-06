@@ -25,6 +25,7 @@ import {
   createNewPage,
   pickSelectOption,
   redirectToHomePage,
+  scrollIntoViewAndSettle,
   uuid,
 } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
@@ -196,15 +197,24 @@ test.describe('Table Constraints', {}, () => {
 
       await expect(compositeTrigger).toHaveText('A');
 
-      await compositeTrigger.focus();
-
       const compositeTooltip = page.getByRole('tooltip');
 
-      await expect(compositeTooltip).toContainText(columnName3);
-      await expect(compositeTooltip).toContainText(columnName4);
-      await expect(compositeTooltip).toContainText(
-        'individual column values may repeat'
-      );
+      await scrollIntoViewAndSettle(compositeTrigger);
+      await expect(async () => {
+        await compositeTrigger.blur({ timeout: 2000 });
+        await compositeTrigger.focus({ timeout: 2000 });
+
+        await expect(compositeTooltip).toContainText(columnName3, {
+          timeout: 2000,
+        });
+        await expect(compositeTooltip).toContainText(columnName4, {
+          timeout: 2000,
+        });
+        await expect(compositeTooltip).toContainText(
+          'individual column values may repeat',
+          { timeout: 2000 }
+        );
+      }).toPass({ timeout: 15000 });
       await page.keyboard.press('Escape');
       await expect(compositeTooltip).not.toBeVisible();
 

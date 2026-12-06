@@ -53,12 +53,12 @@ Dependencies/dependents are the **measured Maven edges** (module POMs); `ui → 
 
 | Module | Responsibility (one line) | Entry point | Depends on → / ← depended by | Look here first |
 |---|---|---|---|---|
-| `openmetadata-spec` | The 904 JSON Schemas + generated POJOs — the typing source of truth | `src/main/resources/json/schema/` | → `common` · ← `sdk`, `service` | `…/json/schema/entity/` |
+| `openmetadata-spec` | The 904 JSON Schemas + generated POJOs — the typing source of truth | `src/main/resources/json/schema/` | → `common` · ← `sdk`, `service`, `k8s-operator` | `…/json/schema/entity/` |
 | `common` | Shared utilities (`CommonUtil`, `nullOrEmpty`, …) | `common/…/common/utils/CommonUtil.java` | → none · ← `spec`, `service` | `…/common/utils/` |
 | `openmetadata-shaded-deps` | ES + OS Java clients relocated behind `es.*`/`os.*` so both link at once | `elasticsearch-dep/pom.xml`, `opensearch-dep/pom.xml` | → external only · ← `service` | the two child poms (do **not** edit) |
-| `openmetadata-service` | The core backend: REST API, repositories, migrations runner, search, apps | `…/service/OpenMetadataApplication.java` | → `common`, `spec`, `es-deps`, `os-deps` · ← `k8s-operator`, `mcp`, `integration-tests`, `dist` | `service/resources/` |
+| `openmetadata-service` | The core backend: REST API, repositories, migrations runner, search, apps | `…/service/OpenMetadataApplication.java` | → `common`, `spec`, `es-deps`, `os-deps` · ← `mcp`, `integration-tests`, `dist` | `service/resources/` |
 | `openmetadata-sdk` | Java client SDK for the API | `…/sdk/client/OpenMetadata.java` | → `spec` · ← `integration-tests` | `…/sdk/client/` |
-| `openmetadata-k8s-operator` | Kubernetes operator running OM jobs | `…/operator/OMJobOperatorApplication.java` | → `service` (provided) · ← `integration-tests` (test) | `…/operator/` |
+| `openmetadata-k8s-operator` | Kubernetes operator running OM jobs | `…/operator/OMJobOperatorApplication.java` | → `spec` · ← `integration-tests` (test) | `…/operator/` |
 | `openmetadata-mcp` | MCP server exposing OM to agents | `…/mcp/` (e.g. `AuthEnrichedMcpContextExtractor.java`) | → `service` · ← `integration-tests`, `dist` | `…/mcp/` |
 | `openmetadata-integration-tests` | Backend API ITs (`*IT.java`, concurrent) | `src/test/java/org/openmetadata/it/tests/` | → `sdk`, `service`, `mcp`, `k8s` (test) · ← none | `…/it/tests/` |
 | `openmetadata-ui-core-components` | Canonical React component library (react-aria + `tw:`) | `…/ui/src/components/index.ts` | → none (Maven) · ← `ui` (via npm) | `…/ui/src/components/` |

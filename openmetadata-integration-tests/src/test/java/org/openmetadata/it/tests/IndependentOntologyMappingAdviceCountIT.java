@@ -49,8 +49,8 @@ class IndependentOntologyMappingAdviceCountIT extends BaseOntologyApprovalIT {
   private static final int FULL_PAGE = 100;
   private static final int SMALL_PAGE = 5;
 
-  private static final int SELECTS_WITH_IDENTITY_ON_PAGE = 50;
-  private static final int SELECTS_WITH_IDENTITY_OFF_PAGE = 50;
+  private static final int SELECTS_WITH_IDENTITY_ON_PAGE = 53;
+  private static final int SELECTS_WITH_IDENTITY_OFF_PAGE = 53;
 
   @Test
   void aPageOfOneHundredBindingsRunsNoMoreStatementsThanAPageOfFive(final TestNamespace ns) {

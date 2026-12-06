@@ -55,21 +55,10 @@ public class OMJobStatus {
   @JsonProperty("mainPodExitCode")
   private Integer mainPodExitCode;
 
-  @JsonProperty("lastTransitionTime")
-  @JsonFormat(
-      shape = JsonFormat.Shape.STRING,
-      pattern = "yyyy-MM-dd'T'HH:mm:ss'Z'",
-      timezone = "UTC")
-  private Instant lastTransitionTime;
-
-  @JsonProperty("observedGeneration")
-  private Long observedGeneration;
-
   // Constructors
   public OMJobStatus() {
     this.phase = OMJobPhase.PENDING;
     this.startTime = Instant.now();
-    this.lastTransitionTime = this.startTime;
   }
 
   // Getters and setters
@@ -80,7 +69,6 @@ public class OMJobStatus {
   public void setPhase(OMJobPhase phase) {
     if (this.phase != phase) {
       this.phase = phase;
-      this.lastTransitionTime = Instant.now();
 
       // Set completion time for terminal phases
       if (phase != null && phase.isTerminal() && this.completionTime == null) {
@@ -137,22 +125,6 @@ public class OMJobStatus {
     this.mainPodExitCode = mainPodExitCode;
   }
 
-  public Instant getLastTransitionTime() {
-    return lastTransitionTime;
-  }
-
-  public void setLastTransitionTime(Instant lastTransitionTime) {
-    this.lastTransitionTime = lastTransitionTime;
-  }
-
-  public Long getObservedGeneration() {
-    return observedGeneration;
-  }
-
-  public void setObservedGeneration(Long observedGeneration) {
-    this.observedGeneration = observedGeneration;
-  }
-
   /**
    * Update status with phase transition validation
    */
@@ -163,24 +135,5 @@ public class OMJobStatus {
       return true;
     }
     return false;
-  }
-
-  /**
-   * Check if status represents a completed state
-   */
-  public boolean isCompleted() {
-    return phase != null && phase.isTerminal();
-  }
-
-  /**
-   * Get execution duration in seconds
-   */
-  public long getDurationSeconds() {
-    if (startTime == null) {
-      return 0;
-    }
-
-    Instant endTime = completionTime != null ? completionTime : Instant.now();
-    return endTime.getEpochSecond() - startTime.getEpochSecond();
   }
 }

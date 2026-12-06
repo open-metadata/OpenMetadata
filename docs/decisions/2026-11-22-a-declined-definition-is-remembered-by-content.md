@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-11-22 (initial); v2 2026-11-26 (canonical form stated in full and made stable for set order, empty lists and server-derived fields; narrowing checks every kept operation; a permanent delete removes the rows; declining asks the draft read right); v3 2026-12-05 (a table binding and a shape can be declined); v4 2026-12-05 (a binding is keyed by its table, role, key and row filter, not its columns)
 - **Deciders:** Ontology maintainers
 - **Guard:** `OntologyDefinitionDigestTest`, `OntologyDeclinedDefinitionsTest`,
-  `OntologyDeclinedDefinitionDaoTest`, `OntologyDraftNarrowingTest`,
+  `OntologyDeclinedDefinitionDaoIT`, `OntologyDraftNarrowingTest`,
   `OntologyDeclinedDefinitionRightsTest`, `OntologyDeclinedBindingShapeKeysTest`,
   `OntologyDeclinedDefinitionIT`, `OntologyDeclinedBindingShapeIT`,
   `OntologyDeclinedDefinitionReadIT` and `OntologyRolesMigrationIT`

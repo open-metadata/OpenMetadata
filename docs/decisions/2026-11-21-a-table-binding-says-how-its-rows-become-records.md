@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-21 (initial) · v2 2026-11-22 (a row filter value is parsed as the data type of its column)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyBindingRulesTest`, `OntologyMappingHealthRulesTest`, `OntologyConceptBindingDaoTest`, `OntologyReleaseManifestTest#theMappingSourceOfAnOntologyIsNotCapturedDefinitionContent`, `IndependentOntologyTableBindingIT`, `IndependentOntologyMappingSourceIT`, `IndependentOntologyMappingHealthIT`
+- **Guard:** `OntologyBindingRulesTest`, `OntologyMappingHealthRulesTest`, `OntologyConceptBindingDaoIT`, `OntologyReleaseManifestTest#theMappingSourceOfAnOntologyIsNotCapturedDefinitionContent`, `IndependentOntologyTableBindingIT`, `IndependentOntologyMappingSourceIT`, `IndependentOntologyMappingHealthIT`
 - **Related:** ADR:2026-10-19-native-concept-bindings-remain-operational-metadata (amended by this
   record), ADR:2026-10-14-ontology-releases-seal-canonical-sql-members
 

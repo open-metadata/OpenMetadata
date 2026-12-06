@@ -277,4 +277,11 @@ public abstract class OntologyEntityRepository<T extends OntologyDefinition>
       }
     }
   }
+
+  @Override
+  protected List<StoredParentReference<T>> getStoredParentReferences() {
+    return List.of(
+        new StoredParentReference<>(
+            OntologyDefinition::getOntology, OntologyDefinition::setOntology));
+  }
 }

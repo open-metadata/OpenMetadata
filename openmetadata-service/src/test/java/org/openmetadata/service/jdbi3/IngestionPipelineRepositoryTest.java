@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
@@ -34,22 +35,28 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.api.configuration.LogStorageConfiguration;
+import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
+import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline;
 import org.openmetadata.schema.metadataIngestion.LogLevels;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
+import org.openmetadata.schema.metadataIngestion.TestSuitePipeline;
 import org.openmetadata.schema.security.secrets.SecretsManagerConfiguration;
 import org.openmetadata.schema.security.secrets.SecretsManagerProvider;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
+import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
@@ -88,6 +95,9 @@ class IngestionPipelineRepositoryTest {
     SecretsManagerFactory.setSecretsManager(null);
     SecretsManagerConfiguration smConfig = new SecretsManagerConfiguration();
     smConfig.setSecretsManager(SecretsManagerProvider.DB);
+    // createSecretsManager keeps whatever manager an earlier test in this JVM left behind.
+    previousSecretsManager = SecretsManagerFactory.getSecretsManager();
+    SecretsManagerFactory.setSecretsManager(null);
     SecretsManagerFactory.createSecretsManager(smConfig, "test");
   }
 
@@ -225,7 +235,7 @@ class IngestionPipelineRepositoryTest {
 
   /** A pipeline of another service, named so Airflow would send it to the deployed one's DAG. */
   private static IngestionPipeline namesakeOfTheDeployedPipeline() {
-    return pipelineWithConfig(new HashMap<>(Map.of("type", "TestSuite")))
+    return pipelineWithConfig(new HashMap<>(Map.of("type", "DatabaseMetadata")))
         .withId(UUID.randomUUID())
         .withName("warehouse_metadata")
         .withFullyQualifiedName("shop.public.scratch.testSuite.warehouse_metadata");
@@ -665,6 +675,121 @@ class IngestionPipelineRepositoryTest {
     verifyNoInteractions(pipelineServiceClient);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"deploy", "run", "toggle"})
+  void testSuiteRunnerRequiresMatchingTable(String action) {
+    final TestSuite suite = tableSuite("warehouse.db.schema.orders");
+    final IngestionPipeline pipeline =
+        pipelineWithConfig(
+                new TestSuitePipeline().withEntityFullyQualifiedName("warehouse.db.schema.items"))
+            .withPipelineType(PipelineType.TEST_SUITE);
+    final PipelineServiceClientInterface runnerClient = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository runnerRepository = repositoryWithClient(runnerClient);
+
+    final BadRequestException exception =
+        assertThrows(
+            BadRequestException.class,
+            () -> {
+              switch (action) {
+                case "deploy" -> runnerRepository.deployIngestionPipeline(pipeline, suite);
+                case "run" -> runnerRepository.runIngestionPipeline(
+                    null, pipeline, suite, RunOptions.NONE);
+                case "toggle" -> runnerRepository.toggleIngestionPipeline(pipeline, suite);
+                default -> throw new IllegalArgumentException("Unexpected action: " + action);
+              }
+            });
+    assertEquals("TestSuite pipeline table must match its test suite", exception.getMessage());
+    verifyNoInteractions(runnerClient);
+  }
+
+  private static TestSuite tableSuite(String tableFqn) {
+    return new TestSuite()
+        .withBasic(true)
+        .withBasicEntityReference(
+            new EntityReference().withType(Entity.TABLE).withFullyQualifiedName(tableFqn));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("testSuiteConfigurations")
+  void validatesTestSuiteConfiguration(
+      String name, EntityInterface<?> parent, IngestionPipeline pipeline, boolean valid) {
+    if (valid) {
+      assertDoesNotThrow(
+          () -> IngestionPipelineRepository.validateTestSuiteConfig(pipeline, parent));
+    } else {
+      assertThrows(
+          BadRequestException.class,
+          () -> IngestionPipelineRepository.validateTestSuiteConfig(pipeline, parent));
+    }
+  }
+
+  private static Stream<Arguments> testSuiteConfigurations() {
+    final String tableFqn = "warehouse.db.\"schema.name\".orders";
+    final TestSuite suite = tableSuite(tableFqn);
+    final TestSuite logical = new TestSuite().withBasic(false);
+    final TestSuitePipeline matching =
+        new TestSuitePipeline().withEntityFullyQualifiedName(tableFqn);
+    return Stream.of(
+        Arguments.of("matching table", suite, suitePipeline(matching), true),
+        Arguments.of(
+            "matching raw config",
+            suite,
+            suitePipeline(Map.of("type", "TestSuite", "entityFullyQualifiedName", tableFqn)),
+            true),
+        Arguments.of("omitted table", suite, suitePipeline(new TestSuitePipeline()), true),
+        Arguments.of("logical suite", logical, suitePipeline(new TestSuitePipeline()), true),
+        Arguments.of("logical suite with table", logical, suitePipeline(matching), false),
+        Arguments.of(
+            "missing table reference",
+            new TestSuite().withBasic(true),
+            suitePipeline(new TestSuitePipeline()),
+            false),
+        Arguments.of("missing table name", tableSuite(null), suitePipeline(matching), false),
+        Arguments.of(
+            "blank table",
+            suite,
+            suitePipeline(new TestSuitePipeline().withEntityFullyQualifiedName(" ")),
+            false),
+        Arguments.of(
+            "different table",
+            suite,
+            suitePipeline(
+                new TestSuitePipeline().withEntityFullyQualifiedName("other.db.schema.table")),
+            false),
+        Arguments.of(
+            "non-string table",
+            suite,
+            suitePipeline(Map.of("type", "TestSuite", "entityFullyQualifiedName", 42)),
+            false),
+        Arguments.of("database parent", new DatabaseService(), suitePipeline(matching), false),
+        Arguments.of("missing parent", null, suitePipeline(matching), false),
+        Arguments.of(
+            "different source type",
+            suite,
+            suitePipeline(new DatabaseServiceMetadataPipeline()),
+            false),
+        Arguments.of(
+            "other pipeline type with suite parent",
+            suite,
+            suitePipeline(matching).withPipelineType(PipelineType.METADATA),
+            true),
+        Arguments.of(
+            "other pipeline type with suite config",
+            new DatabaseService(),
+            suitePipeline(matching).withPipelineType(PipelineType.METADATA),
+            true),
+        Arguments.of(
+            "metadata pipeline",
+            new DatabaseService(),
+            pipelineWithConfig(new DatabaseServiceMetadataPipeline())
+                .withPipelineType(PipelineType.METADATA),
+            true));
+  }
+
+  private static IngestionPipeline suitePipeline(Object config) {
+    return pipelineWithConfig(config).withPipelineType(PipelineType.TEST_SUITE);
+  }
+
   @Test
   void deployPipelineRejectsMalformedSourceConfigBeforeCallingRunner() {
     IngestionPipeline pipeline = pipelineWithConfig("not-an-object");
@@ -791,6 +916,18 @@ class IngestionPipelineRepositoryTest {
     boolean requiresRedeployment = repository.hasScheduleChanged(original, updated);
 
     assertFalse(requiresRedeployment, "Same schedule should not require redeployment");
+  }
+
+  @Test
+  @DisplayName("requiresRedeployment should detect a timezone-only change")
+  void testRequiresRedeployment_TimezoneChange_ShouldReturnTrue() {
+    IngestionPipeline original = createPipelineWithSchedule("0 0 * * *");
+    IngestionPipeline updated = createPipelineWithSchedule("0 0 * * *");
+    updated.getAirflowConfig().setPipelineTimezone("Europe/Tallinn");
+
+    assertTrue(
+        repository.hasScheduleChanged(original, updated),
+        "A new timezone moves every run, so the CronJob must be redeployed");
   }
 
   @Test
@@ -1085,6 +1222,54 @@ class IngestionPipelineRepositoryTest {
     assertDoesNotThrow(() -> repo.closeStream("test-service.test-pipeline", UUID.randomUUID()));
   }
 
+  /** A write naming its service by id alone must still find the stored pipeline by its FQN. */
+  @Test
+  void aServiceReferencedByIdAloneGivesThePipelineItsStoredFqn() {
+    IngestionPipelineRepository repo = mock(IngestionPipelineRepository.class);
+    doCallRealMethod().when(repo).setFullyQualifiedName(any(IngestionPipeline.class));
+    UUID serviceId = UUID.randomUUID();
+    EntityReference byIdOnly =
+        new EntityReference().withId(serviceId).withType(Entity.DATABASE_SERVICE);
+    EntityReference resolved =
+        new EntityReference()
+            .withId(serviceId)
+            .withType(Entity.DATABASE_SERVICE)
+            .withName("mysql_prod")
+            .withFullyQualifiedName("mysql_prod");
+    IngestionPipeline pipeline = new IngestionPipeline().withName("dbt").withService(byIdOnly);
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity.when(() -> Entity.getEntityReference(byIdOnly, Include.ALL)).thenReturn(resolved);
+
+      repo.setFullyQualifiedName(pipeline);
+    }
+
+    assertEquals("mysql_prod.dbt", pipeline.getFullyQualifiedName());
+    assertEquals(resolved, pipeline.getService());
+  }
+
+  @Test
+  void aServiceReferenceCarryingItsFqnIsNotLookedUp() {
+    IngestionPipelineRepository repo = mock(IngestionPipelineRepository.class);
+    doCallRealMethod().when(repo).setFullyQualifiedName(any(IngestionPipeline.class));
+    IngestionPipeline pipeline =
+        new IngestionPipeline()
+            .withName("dbt")
+            .withService(
+                new EntityReference()
+                    .withId(UUID.randomUUID())
+                    .withType(Entity.DATABASE_SERVICE)
+                    .withFullyQualifiedName("mysql_prod"));
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      repo.setFullyQualifiedName(pipeline);
+
+      entity.verifyNoInteractions();
+    }
+
+    assertEquals("mysql_prod.dbt", pipeline.getFullyQualifiedName());
+  }
+
   private static IngestionPipeline createBasicPipeline() {
     IngestionPipeline pipeline = new IngestionPipeline();
     pipeline.setName("test-pipeline");
@@ -1096,6 +1281,67 @@ class IngestionPipelineRepositoryTest {
     pipeline.setService(serviceRef);
 
     return pipeline;
+  }
+
+  private static final String KILLED_PIPELINE_FQN = "warehouse.killed-agent";
+
+  private IngestionPipelineRepository repositoryKillingWith(int killResponseCode) {
+    PipelineServiceClientInterface pipelineServiceClient =
+        mock(PipelineServiceClientInterface.class);
+    when(pipelineServiceClient.killIngestion(any()))
+        .thenReturn(new PipelineServiceClientResponse().withCode(killResponseCode));
+    IngestionPipelineRepository killRepository = repositoryWithClient(pipelineServiceClient);
+    doReturn(
+            List.of(
+                new PipelineStatus()
+                    .withRunId("killed-run")
+                    .withPipelineState(PipelineStatusType.RUNNING),
+                new PipelineStatus()
+                    .withRunId("finished-run")
+                    .withPipelineState(PipelineStatusType.SUCCESS)))
+        .when(killRepository)
+        .getRecentPipelineStatuses(KILLED_PIPELINE_FQN);
+    doReturn(null).when(killRepository).addPipelineStatus(any(), any(), any());
+    return killRepository;
+  }
+
+  // #34148: a killed workflow never reports its end, so the kill must end the run.
+  @Test
+  void killRecordsTheRunStillGoingAsFailed() {
+    IngestionPipelineRepository killRepository = repositoryKillingWith(200);
+
+    killRepository.killIngestionPipeline(
+        null, pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
+
+    ArgumentCaptor<PipelineStatus> written = ArgumentCaptor.forClass(PipelineStatus.class);
+    verify(killRepository).addPipelineStatus(any(), eq(KILLED_PIPELINE_FQN), written.capture());
+    assertEquals("killed-run", written.getValue().getRunId());
+    assertEquals(PipelineStatusType.FAILED, written.getValue().getPipelineState());
+    assertNotNull(written.getValue().getEndDate());
+  }
+
+  @Test
+  void failedKillLeavesTheRunGoing() {
+    IngestionPipelineRepository killRepository = repositoryKillingWith(500);
+
+    killRepository.killIngestionPipeline(
+        null, pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
+
+    verify(killRepository, never()).addPipelineStatus(any(), any(), any());
+  }
+
+  @Test
+  void killStillSucceedsWhenRecordingARunFails() {
+    IngestionPipelineRepository killRepository = repositoryKillingWith(200);
+    doThrow(new IllegalStateException("index down"))
+        .when(killRepository)
+        .addPipelineStatus(any(), any(), any());
+
+    PipelineServiceClientResponse response =
+        killRepository.killIngestionPipeline(
+            null, pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
+
+    assertEquals(200, response.getCode());
   }
 
   private static IngestionPipeline pipelineWithConfig(Object config) {

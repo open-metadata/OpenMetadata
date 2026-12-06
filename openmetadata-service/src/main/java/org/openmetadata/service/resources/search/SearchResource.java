@@ -81,14 +81,17 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.monitoring.LatencyPhase;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.search.IndexManagementClient.IndexStats;
+import org.openmetadata.service.search.OntologyTermSearch;
+import org.openmetadata.service.search.ReadOperation;
 import org.openmetadata.service.search.SearchClient;
+import org.openmetadata.service.search.SearchGateway;
 import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchResultCsvExporter;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.SearchIndex;
-import org.openmetadata.service.search.security.PrivateSearchFields;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -276,7 +279,8 @@ public class SearchResource {
             .withExplain(explain)
             .withIncludeAggregations(includeAggregations);
 
-    return filterTestCaseResponses(cachedSearch(request, subjectContext), securityContext, request);
+    return filterSearchResponses(
+        cachedSearch(request, subjectContext), securityContext, request, subjectContext);
   }
 
   @POST
@@ -334,7 +338,23 @@ public class SearchResource {
             .withSearchAfter(body.getSearchAfter())
             .withExplain(body.getExplain())
             .withIncludeAggregations(body.getIncludeAggregations());
-    return filterTestCaseResponses(cachedSearch(request, subjectContext), securityContext, request);
+    return filterSearchResponses(
+        cachedSearch(request, subjectContext), securityContext, request, subjectContext);
+  }
+
+  private Response filterSearchResponses(
+      Response response,
+      SecurityContext securityContext,
+      SearchRequest request,
+      SubjectContext subject)
+      throws IOException {
+    final var filtered = filterTestCaseResponses(response, securityContext, request);
+    return subject.isAdmin()
+            && searchRepository
+                .getEntityTypesForIndex(request.getIndex())
+                .contains(Entity.ONTOLOGY_CONCEPT)
+        ? OntologyTermSearch.withAdminBindingNames(filtered)
+        : filtered;
   }
 
   private Response filterTestCaseResponses(
@@ -414,9 +434,11 @@ public class SearchResource {
   private Response executeSearch(
       SearchRequest request, SubjectContext subjectContext, CachedSearchLayer.Operation operation)
       throws IOException {
+    SearchGateway gateway = searchRepository.getSearchGateway();
+    AccessScope scope = AccessScope.forUser(subjectContext);
     return operation == CachedSearchLayer.Operation.ENTITY_TYPE_COUNTS
-        ? searchRepository.getEntityTypeCounts(request, request.getIndex(), subjectContext)
-        : searchRepository.search(request, subjectContext);
+        ? gateway.countByType(request, request.getIndex(), scope)
+        : gateway.search(request, scope);
   }
 
   @GET
@@ -577,17 +599,20 @@ public class SearchResource {
     SubjectContext subjectContext = getSubjectContext(securityContext);
     // The job searches later, so a search it would refuse is refused now rather than as a failed
     // job.
-    PrivateSearchFields.refuseReferences(
-        subjectContext,
-        buildExportSearchRequest(
-            subjectContext,
-            query,
-            index,
-            deleted,
-            queryFilter,
-            postFilter,
-            sortFieldParam,
-            sortOrder));
+    searchRepository
+        .getSearchGateway()
+        .requireReadable(
+            new ReadOperation.SearchForExport(
+                buildExportSearchRequest(
+                    subjectContext,
+                    query,
+                    index,
+                    deleted,
+                    queryFilter,
+                    postFilter,
+                    sortFieldParam,
+                    sortOrder)),
+            AccessScope.forUser(subjectContext));
     CsvAsyncJobArgs.SearchExportArgs searchExport =
         new CsvAsyncJobArgs.SearchExportArgs()
             .setQuery(query)
@@ -655,8 +680,10 @@ public class SearchResource {
             .withIncludeSourceFields(previewRequest.getIncludeSourceFields())
             .withExplain(previewRequest.getExplain());
 
-    return searchRepository.previewSearch(
-        searchRequest, subjectContext, previewRequest.getSearchSettings());
+    return searchRepository
+        .getSearchGateway()
+        .previewSearch(
+            searchRequest, previewRequest.getSearchSettings(), AccessScope.forUser(subjectContext));
   }
 
   private static void requireNonNegative(String fieldName, Integer value) {
@@ -776,8 +803,11 @@ public class SearchResource {
             .withSearchAfter(SearchUtils.searchAfter(searchAfter))
             .withExplain(explain);
 
-    return filterTestCaseResponses(
-        searchRepository.searchWithNLQ(request, subjectContext), securityContext, request);
+    return filterSearchResponses(
+        searchRepository.searchWithNLQ(request, subjectContext),
+        securityContext,
+        request,
+        subjectContext);
   }
 
   @GET
@@ -846,11 +876,15 @@ public class SearchResource {
           int size)
       throws IOException {
 
-    return filterTestCaseResponses(
-        searchRepository.searchByField(
-            fieldName, fieldValue, index, deleted, from, size, getSubjectContext(securityContext)),
+    final var subject = getSubjectContext(securityContext);
+    return filterSearchResponses(
+        searchRepository
+            .getSearchGateway()
+            .searchByField(
+                fieldName, fieldValue, index, deleted, from, size, AccessScope.forUser(subject)),
         securityContext,
-        new SearchRequest().withIndex(index));
+        new SearchRequest().withIndex(index),
+        subject);
   }
 
   @GET
@@ -874,7 +908,9 @@ public class SearchResource {
       throws IOException {
 
     return filterTestCaseResponses(
-        searchRepository.searchBySourceUrl(sourceUrl, getSubjectContext(securityContext)),
+        searchRepository
+            .getSearchGateway()
+            .searchBySourceUrl(sourceUrl, AccessScope.forSecurityContext(securityContext)),
         securityContext,
         new SearchRequest().withIndex("all"));
   }
@@ -1170,6 +1206,12 @@ public class SearchResource {
                             entityId,
                             entityType);
                         skippedCount++;
+                        continue;
+                      }
+
+                      if (OntologyTermSearch.isTerm(entityType)) {
+                        searchRepository.reindexOntologyTerm(ref);
+                        successCount++;
                         continue;
                       }
 

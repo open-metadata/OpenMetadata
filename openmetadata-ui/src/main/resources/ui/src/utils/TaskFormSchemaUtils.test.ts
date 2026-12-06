@@ -46,7 +46,10 @@ import {
   getTaskResolutionNewValue,
   getTaskTransitionFormSchema,
   getTaskTransitionUiSchema,
+  hasRequiredTaskFormFields,
   hasTaskFormFields,
+  isTransitionCommentMissing,
+  isTransitionCommentRequired,
   shouldRequireTaskResolutionValue,
   __resetTaskFormSchemaCache,
 } from './TaskFormSchemaUtils';
@@ -590,6 +593,74 @@ describe('TaskFormSchemaUtils', () => {
     });
   });
 
+  describe('hasRequiredTaskFormFields', () => {
+    it('returns true when the schema declares a non-empty required array', () => {
+      expect(
+        hasRequiredTaskFormFields({
+          type: 'object',
+          required: ['targetField', 'proposedText'],
+          properties: {
+            targetField: { type: 'string' },
+            proposedText: { type: 'string' },
+          },
+        })
+      ).toBe(true);
+    });
+
+    it('returns false when the schema has properties but no required fields', () => {
+      expect(
+        hasRequiredTaskFormFields({
+          type: 'object',
+          properties: { comment: { type: 'string' } },
+        })
+      ).toBe(false);
+    });
+
+    it('returns false when the required array is empty', () => {
+      expect(
+        hasRequiredTaskFormFields({
+          type: 'object',
+          required: [],
+          properties: {},
+        })
+      ).toBe(false);
+    });
+
+    it('returns false for undefined / null schemas', () => {
+      expect(hasRequiredTaskFormFields(undefined)).toBe(false);
+      // @ts-expect-error - guarding against a null schema from a malformed binding
+      expect(hasRequiredTaskFormFields(null)).toBe(false);
+    });
+
+    // The inbox's transition guard uses this to decide whether a workflow
+    // transition must open the form modal. A `requiresComment` transition whose
+    // form only adds a comment field (the seeded DDAR `reject`) reports
+    // `requiresForm` but `requiresComment` takes precedence, so the comment
+    // modal still handles it.
+    it('returns true for a requiresComment transition whose form requires a comment', () => {
+      const formSchema = getTaskTransitionFormSchema(
+        {
+          name: 'DataAccessRequest',
+          taskType: TaskEntityType.DataAccessRequest,
+          taskCategory: TaskCategory.DataAccess,
+          formSchema: { type: 'object', properties: {} },
+          transitionForms: {
+            reject: {
+              formSchema: {
+                type: 'object',
+                required: ['comment'],
+                properties: { comment: { type: 'string' } },
+              },
+            },
+          },
+        },
+        { id: 'reject', requiresComment: true }
+      );
+
+      expect(hasRequiredTaskFormFields(formSchema)).toBe(true);
+    });
+  });
+
   describe('tag suggestion tasks', () => {
     const tags = [
       {
@@ -924,6 +995,28 @@ describe('Suggestion form schema resolution', () => {
       );
     });
 
+    it('does not hand a strict lookup result to a caller that allows the fallback', async () => {
+      stubByUrl([{ match: isListUrl, data: { data: [] } }]);
+
+      const strict = await getResolvedTaskFormSchema(
+        TaskEntityType.DescriptionUpdate,
+        TaskCategory.MetadataUpdate,
+        { allowFallback: false }
+      );
+      const withFallback = await getResolvedTaskFormSchema(
+        TaskEntityType.DescriptionUpdate,
+        TaskCategory.MetadataUpdate
+      );
+
+      expect(strict).toBeUndefined();
+      expect(withFallback).toEqual(
+        getDefaultTaskFormSchema(
+          TaskEntityType.DescriptionUpdate,
+          TaskCategory.MetadataUpdate
+        )
+      );
+    });
+
     it('serves a second identical call from the cache without a new fetch', async () => {
       stubByUrl([{ match: isByNameUrl, data: tagSuggestionSchema }]);
 
@@ -1067,6 +1160,55 @@ describe('Suggestion form schema resolution', () => {
           limit: 1,
         },
       });
+    });
+  });
+
+  describe('transition comments', () => {
+    const SCHEMA: TaskFormSchema = {
+      name: 'CustomTask',
+      taskType: TaskEntityType.CustomTask,
+      taskCategory: TaskCategory.Custom,
+      formSchema: { type: 'object', properties: {} },
+      transitionForms: { close: { requiresComment: true } },
+    };
+    const REJECT = { id: 'reject', requiresComment: true };
+
+    it('needs a comment when the transition or its form says so', () => {
+      expect(isTransitionCommentRequired(undefined, REJECT)).toBe(true);
+      expect(isTransitionCommentRequired(SCHEMA, { id: 'close' })).toBe(true);
+      expect(isTransitionCommentRequired(SCHEMA, { id: 'approve' })).toBe(
+        false
+      );
+    });
+
+    it.each([
+      ['no comment', {}],
+      ['an empty comment', { comment: '' }],
+      ['an emptied editor', { comment: '<p></p>' }],
+      ['only whitespace', { comment: '<p>   </p>' }],
+    ])('treats %s as missing', (_, payload) => {
+      expect(isTransitionCommentMissing(undefined, REJECT, payload)).toBe(true);
+    });
+
+    it.each([
+      ['text', { comment: '<p>Not a real change</p>' }],
+      [
+        'a mention alone',
+        {
+          comment:
+            '<p><span data-type="mention" data-id="u1">@alice</span></p>',
+        },
+      ],
+    ])('accepts %s', (_, payload) => {
+      expect(isTransitionCommentMissing(undefined, REJECT, payload)).toBe(
+        false
+      );
+    });
+
+    it('never asks for a comment a transition does not need', () => {
+      expect(
+        isTransitionCommentMissing(SCHEMA, { id: 'approve' }, { comment: '' })
+      ).toBe(false);
     });
   });
 });

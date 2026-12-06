@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
@@ -40,6 +41,8 @@ import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingStore.Mutation;
 import org.openmetadata.service.ontology.OntologyTableBindingChecks.Write;
+import org.openmetadata.service.rdf.RdfUpdater;
+import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.util.FreshReadScope;
@@ -57,6 +60,7 @@ public final class OntologyConceptBindingService {
   private final OntologyConceptBindingStore store;
   private final OntologyBindingAccess targets;
   private final OntologyTableBindingChecks tableChecks;
+  private final Consumer<EntityReference> bindingsChanged;
 
   public record Access(UriInfo uriInfo, SecurityContext securityContext) {}
 
@@ -78,9 +82,22 @@ public final class OntologyConceptBindingService {
       final OntologyConceptBindingStore store,
       final Authorizer authorizer,
       final Function<String, EntityRepository<?>> repositories) {
+    this(store, authorizer, repositories, asset -> RdfUpdater.refreshEntities(List.of(asset)));
+  }
+
+  /**
+   * @param bindingsChanged told of each asset whose bindings a committed write may have changed;
+   *     the serving graph projects bindings as part of the bound asset
+   */
+  public OntologyConceptBindingService(
+      final OntologyConceptBindingStore store,
+      final Authorizer authorizer,
+      final Function<String, EntityRepository<?>> repositories,
+      final Consumer<EntityReference> bindingsChanged) {
     this.store = store;
     this.targets = new OntologyBindingAccess(authorizer, repositories);
     this.tableChecks = new OntologyTableBindingChecks(targets);
+    this.bindingsChanged = bindingsChanged;
   }
 
   public OntologyConceptBindingsResponse get(
@@ -187,7 +204,21 @@ public final class OntologyConceptBindingService {
         concept,
         (lockedConcept, locked, current) ->
             replace(access, lockedConcept, locked, current, replacement));
+    notifyChanged(concept, replacement.asset().getAssetType(), replacement.asset().getAssetId());
     return concept;
+  }
+
+  /**
+   * Cleanup under the lock only removes rows of assets already deleted, whose projection is gone
+   * with every edge into it, so only the written asset needs projecting again.
+   */
+  private void notifyChanged(
+      final OntologyConcept concept, final OntologyBindingAssetType type, final UUID assetId) {
+    PostCommitActionQueue.runOrDefer(
+        () -> {
+          OntologyTermSearch.bindingsChanged(concept.getEntityReference());
+          bindingsChanged.accept(new EntityReference().withType(type.value()).withId(assetId));
+        });
   }
 
   public OntologyConceptBindingsResponse remove(
@@ -213,6 +244,7 @@ public final class OntologyConceptBindingService {
           locked.remove(lockedConcept.getId(), assetId);
           return next;
         });
+    notifyChanged(concept, type, assetId);
     return firstPage(access, concept);
   }
 

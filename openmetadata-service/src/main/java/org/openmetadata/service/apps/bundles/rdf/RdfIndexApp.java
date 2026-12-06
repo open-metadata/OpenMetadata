@@ -25,7 +25,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppRunRecord;
-import org.openmetadata.schema.entity.app.SuccessContext;
 import org.openmetadata.schema.system.EntityStats;
 import org.openmetadata.schema.system.EventPublisherJob;
 import org.openmetadata.schema.system.IndexingError;
@@ -97,6 +96,9 @@ public class RdfIndexApp extends AbstractNativeApplication {
   private boolean rebuildsEntireProjection;
   private volatile boolean stopped = false;
   private boolean projectionUnchanged;
+  private boolean priorAuthProjectionCurrent;
+  // Set from reader threads when an entity is indexed without its loaded authorization fields.
+  private volatile boolean authFieldsIncomplete;
   private volatile long lastWebSocketUpdate = 0;
 
   @Getter private EventPublisherJob jobData;
@@ -159,6 +161,8 @@ public class RdfIndexApp extends AbstractNativeApplication {
     this.jobExecutionContext = jobExecutionContext;
     stopped = false;
     projectionUnchanged = false;
+    priorAuthProjectionCurrent = false;
+    authFieldsIncomplete = false;
 
     if (jobData == null) {
       String appConfigJson =
@@ -224,6 +228,7 @@ public class RdfIndexApp extends AbstractNativeApplication {
     boolean writesServingGraph = false;
     try {
       initialProjectionFailureVersion = RdfProjectionHealth.failureVersion();
+      priorAuthProjectionCurrent = resolvePriorAuthProjectionCurrent(jobExecutionContext);
       jobData.setRdfBuildDataset(null);
       jobData.setRdfRebuildId(null);
       rebuildLeaseFailure = null;
@@ -861,6 +866,22 @@ public class RdfIndexApp extends AbstractNativeApplication {
           entityType, new StepStats().withSuccessRecords(0).withFailedRecords(unread));
       recordIndexingFailure(entityType, unread, "could not read them: " + reason);
     }
+
+    /**
+     * The entities stay indexed (#29211), but a graph missing their loaded authorization fields
+     * cannot be declared current for non-admin reads, so this run neither stamps nor preserves the
+     * authorization projection version.
+     */
+    @Override
+    public void onStoredDataOnly(final String entityType, final int entities, final String reason) {
+      authFieldsIncomplete = true;
+      LOG.warn(
+          "RDF reindex indexed {} {} entities without their loaded fields, so non-admin SPARQL "
+              + "reads stay closed until a clean run; first reason: {}",
+          entities,
+          entityType,
+          reason);
+    }
   }
 
   private void recordIndexingFailure(String entityType, int failedCount, String errorMessage) {
@@ -1036,9 +1057,15 @@ public class RdfIndexApp extends AbstractNativeApplication {
       appRecord.setFailureContext(
           RdfProjectionStateResolver.failureContext(jobData.getFailure(), projectionUnchanged));
     }
+    boolean preservesAuthProjection = authProjectionCurrentAfterRun();
     if (jobData.getStats() != null) {
       appRecord.setSuccessContext(
-          new SuccessContext().withAdditionalProperty("stats", jobData.getStats()));
+          RdfProjectionStateResolver.successContextForProjection(
+              jobData.getStats(), preservesAuthProjection));
+    } else if (preservesAuthProjection
+        && jobData.getStatus() == EventPublisherJob.Status.COMPLETED) {
+      appRecord.setSuccessContext(
+          RdfProjectionStateResolver.successContextForProjection(null, true));
     }
     if (projectionUnchanged && jobData.getFailure() == null) {
       appRecord.setSuccessContext(RdfProjectionStateResolver.successContextOfUnchangedProjection());
@@ -1050,6 +1077,21 @@ public class RdfIndexApp extends AbstractNativeApplication {
       WebSocketManager.getInstance()
           .broadCastMessageToAll(RDF_INDEX_JOB_BROADCAST_CHANNEL, messageJson);
     }
+  }
+
+  /**
+   * Whether this run leaves the graph's authorization projection current: a clean run over every
+   * entity type, or a clean non-destructive partial run over a graph that was already current. A
+   * run that indexed any entity without its loaded authorization fields never qualifies.
+   */
+  boolean authProjectionCurrentAfterRun() {
+    boolean cleanRun =
+        !projectionUnchanged && jobData.getFailure() == null && !authFieldsIncomplete;
+    boolean coversAllEntities =
+        jobData.getEntities() != null && jobData.getEntities().containsAll(getAll());
+    boolean extendsCurrentProjection =
+        !Boolean.TRUE.equals(jobData.getRecreateIndex()) && priorAuthProjectionCurrent;
+    return cleanRun && (coversAllEntities || extendsCurrentProjection);
   }
 
   private void handleJobFailure(Exception ex) {
@@ -1084,6 +1126,18 @@ public class RdfIndexApp extends AbstractNativeApplication {
     } catch (IllegalArgumentException e) {
       throw AppException.byMessage(Response.Status.BAD_REQUEST, "Invalid App Configuration");
     }
+  }
+
+  private boolean resolvePriorAuthProjectionCurrent(JobExecutionContext jobExecutionContext) {
+    boolean current = false;
+    if (collectionDAO != null && collectionDAO.appExtensionTimeSeriesDao() != null) {
+      AppRunRecord currentRecord = getJobRecord(jobExecutionContext);
+      Long currentStartTime = currentRecord == null ? null : currentRecord.getStartTime();
+      current =
+          new RdfProjectionStateResolver(collectionDAO.appExtensionTimeSeriesDao())
+              .hasPriorCurrentAuthProjection(currentStartTime);
+    }
+    return current;
   }
 
   private Set<String> getAll() {

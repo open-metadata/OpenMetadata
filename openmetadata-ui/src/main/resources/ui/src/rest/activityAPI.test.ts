@@ -16,10 +16,8 @@ import {
   addActivityReaction,
   createActivityReply,
   getActivityByEntityLink,
-  getActivityCount,
   getActivityEvents,
   getEntityActivityByFqn,
-  getEntityActivityById,
   getFollowingActivityFeed,
   getMentionsActivityFeed,
   getMyActivityFeed,
@@ -53,17 +51,6 @@ describe('activityAPI', () => {
     await getActivityEvents(params);
 
     expect(APIClient.get).toHaveBeenCalledWith('/activity', { params });
-  });
-
-  it('lists activity for an entity id', async () => {
-    const params = { days: 30 };
-
-    await getEntityActivityById('table', 'entity-1', params);
-
-    expect(APIClient.get).toHaveBeenCalledWith(
-      '/activity/entity/table/entity-1',
-      { params }
-    );
   });
 
   it('encodes the entity FQN', async () => {
@@ -129,19 +116,13 @@ describe('activityAPI', () => {
     );
   });
 
-  it('lists activity by entity link and gets the count', async () => {
+  it('lists activity by entity link', async () => {
     const entityLink = '<#E::table::service.table>';
 
-    await Promise.all([
-      getActivityByEntityLink(entityLink, { days: 30 }),
-      getActivityCount({ days: 30 }),
-    ]);
+    await getActivityByEntityLink(entityLink, { days: 30 });
 
-    expect(APIClient.get).toHaveBeenNthCalledWith(1, '/activity/about', {
+    expect(APIClient.get).toHaveBeenCalledWith('/activity/about', {
       params: { entityLink, days: 30 },
-    });
-    expect(APIClient.get).toHaveBeenNthCalledWith(2, '/activity/count', {
-      params: { days: 30 },
     });
   });
 
