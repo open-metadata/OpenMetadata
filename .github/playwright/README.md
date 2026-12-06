@@ -1,10 +1,38 @@
 # Playwright CI planning
 
-`playwright-postgresql-e2e.yml` runs the full suite on merge-queue, scheduled, and manual events. `pull_request` events skip every job — PR CI runs no Playwright, so run the impacted specs locally (see [Local pre-merge runs](#local-pre-merge-runs) below). Manual runs can opt out of the full suite and can select HTTP/1.1 or HTTP/2.
+`playwright-postgresql-e2e.yml` runs on merge-queue, scheduled, and manual events. `pull_request` events run no Playwright: the `playwright-plan` job (no build, no secrets, read-only token, fork PRs included) writes the plan for the PR to its job summary, and you run it locally (see [Local pre-merge runs](#local-pre-merge-runs)). PR-reachable jobs may not write, so the plan is not posted as a comment. Manual runs can opt out of the full suite and can select HTTP/1.1 or HTTP/2.
 
 The manual HTTP/2 benchmark applies to browser/server lanes. Dedicated Airflow shards stay on HTTP/1.1 because the fixture's self-signed browser certificate is not part of generated ingestion workflow configuration.
 
-SSO stays in its dedicated workflow, while knowledge graph and ontology share one RDF workflow and environment. HTTP/2-specific, data-insight application, and nightly specs are explicitly recorded as delegated rather than being silently misclassified as common Chromium coverage. Add new production-to-test relationships to `impact-map.json`; do not make an unmapped source path trigger the full suite.
+SSO stays in its dedicated workflow, while knowledge graph and ontology share one RDF workflow and environment. HTTP/2-specific, data-insight application, and nightly specs are explicitly recorded as delegated rather than being silently misclassified as common Chromium coverage.
+
+## Selection by product area
+
+`select_playwright_tests.py` plans a diff (ADR:2026-12-04-playwright-specs-are-selected-by-product-area-and-the-queue-runs-the-plan). `impact-map.json` declares `areas`: each owns repo-relative `sources` globs (Java, ingestion, UI) and `specs` globs relative to the UI root, and names one `smoke` spec. Every runnable spec belongs to exactly one area (a spec in two areas must be listed in `allowMultiArea`); the tests in `test_playwright_ci_planning.py` fail on an orphan spec or a glob that matches nothing, so a new spec has to be placed in an area.
+
+The plan is a ladder in which every rung only adds specs:
+
+1. changed specs run;
+2. a changed file an area's `sources` match selects that area's specs;
+3. the hand-written `mappings` and the generated import/testId map;
+4. a changed `src/**` file selects the areas of the `src/pages/**` files that import it within 4 hops (static and lazy `import()`), which keeps most `components/common/**` changes off the full suite;
+5. one smoke spec per area, unless the diff is only runnable specs;
+6. **full** when a `sharedInfrastructure` glob matches, a `core` file is not bounded by rung 4 to 1–5 areas whose pages are all owned, a code file under `UNMAPPED_CODE_ROOTS` matches no rung, or the selection exceeds 60% of runnable specs. Canaries are added for unmapped non-code files.
+
+The plan JSON records `areas` (each with the files that selected it), `smoke`, `reason` (naming the rung), and the files behind a full plan (`sharedInfrastructureFiles`, `unboundedCoreFiles`, `unmappedCodeFiles`). A full plan keeps the set it would otherwise have run as `targetedSelectors`.
+
+The generated map is not committed. `detect-changes` in `reusable-playwright-e2e.yml` runs `generate_playwright_impact_map.py` into `$RUNNER_TEMP`, passes it with `--generated-impact-map`, and uploads it with `selection.json` (what runs) and `plan.json` (the computed plan) as the `playwright-selection` artifact.
+
+### Merge queue: shadow and enforce
+
+`merge_group` plans from the candidate diff (`base_sha..head`). The repository variable `PLAYWRIGHT_SELECTION` sets the reusable's `selection_mode`:
+
+- `shadow` (default, variable unset): the queue still runs the full suite; `plan.json` holds the plan, and `playwright-summary` writes `escapes: [...]` to its job summary — failed spec files outside the plan.
+- `enforce`: the queue runs the plan.
+
+Flip it with `gh variable set PLAYWRIGHT_SELECTION --body enforce` once the shadow summaries show no escapes, and back with `--body shadow`. `schedule`, `push`, and `workflow_dispatch` with `full_suite` always run the full suite.
+
+`python3 .github/scripts/replay_playwright_selection.py -n 60` replays the last 60 merges to main and prints each one's tier, areas and selected count, and the reasons for full; run it weekly to see where the map needs work.
 
 ## Local pre-merge runs
 
@@ -16,9 +44,9 @@ make playwright_affected_run                                     # run them, wri
 make playwright_affected_run ARGS="--update-pr --workers=2"      # also upsert the block in the PR body (needs gh)
 ```
 
-`.github/scripts/plan_local_playwright.py` diffs the branch against `origin/main` (`--base` to change it; includes uncommitted and untracked files) and feeds that list to `select_playwright_tests.py` as a `pull_request` event, so the selection is the targeted plan from `impact-map.json` and `impact-map.generated.json`: smoke, directly changed specs, impact-mapped specs, and canaries when shared infrastructure or unmapped files change. Delegated specs stay with their dedicated workflows.
+`.github/scripts/plan_local_playwright.py` diffs the branch against `origin/main` (`--base` to change it; includes uncommitted and untracked files), generates the import/testId map into a temporary directory as CI does, and feeds both to `select_playwright_tests.py` as a `pull_request` event, so the local plan is the CI plan. Delegated specs stay with their dedicated workflows.
 
-For unmapped code paths, the local plan runs the targeted set plus one canary per project and lists the unmapped files as impact-map gaps. Close a gap by adding a mapping here rather than running the full suite locally.
+When CI would run the full suite, the local plan runs the targeted set plus one canary per project, prints why, and lists unmapped files as impact-map gaps. Close a gap by adding the path to an area rather than running the full suite locally.
 
 The command passes spec files without `--project`, so Playwright routes each file to every project that claims it, as a normal local run does. Flags passed through `ARGS` that the script does not recognise (`--workers`, `--headed`, `--debug`) are forwarded to `npx playwright test`. Like every CI lane, the run sets `PLAYWRIGHT_IS_OSS=true` unless you export it yourself; without it `auth.setup.ts` calls the Collate-only ingestion-runner API and fails before any spec runs. The results block, delimited by `<!-- local-playwright-results:start/end -->` under "Playwright (UI) tests" in the PR template, records the tested commit, a warning for uncommitted changes, totals, and a per-spec table; selected specs that produced no results are listed as "not run" and mark the run as failed.
 

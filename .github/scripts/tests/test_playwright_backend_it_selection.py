@@ -14,9 +14,7 @@ BACKEND_IT = (
     "openmetadata-integration-tests/src/test/java/org/openmetadata/it/util/"
     "SqlQueryCounter.java"
 )
-UNMAPPED_SERVICE = (
-    "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/TableRepository.java"
-)
+UNMAPPED_SERVICE = "openmetadata-service/src/main/java/org/openmetadata/service/Unowned.java"
 
 
 def _select(tmp_path: Path, *changed: str) -> dict:
