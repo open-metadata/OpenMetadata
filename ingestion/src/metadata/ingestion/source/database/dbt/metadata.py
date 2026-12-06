@@ -20,6 +20,7 @@ import traceback
 from collections.abc import Iterable
 from copy import deepcopy
 from datetime import datetime
+from dateutil.relativedelta import relativedelta
 from functools import cached_property
 from typing import Any
 
@@ -70,6 +71,7 @@ from metadata.generated.schema.tests.testDefinition import (
     TestDefinition,
     TestPlatform,
 )
+from metadata.generated.schema.type.assetCertification import AssetCertification
 from metadata.generated.schema.type.basic import (
     EntityExtension,
     FullyQualifiedEntityName,
@@ -154,7 +156,7 @@ from metadata.utils.entity_link import get_table_fqn
 from metadata.utils.filters import filter_by_tag
 from metadata.utils.logger import ingestion_logger
 from metadata.utils.lru_cache import LRU_CACHE_SIZE, LRUCache
-from metadata.utils.tag_utils import get_ometa_tag_and_classification, get_tag_labels
+from metadata.utils.tag_utils import get_ometa_tag_and_classification, get_tag_labels, get_tag_label
 from metadata.utils.time_utils import datetime_to_timestamp
 
 logger = ingestion_logger()
@@ -300,6 +302,32 @@ class DbtSource(DbtServiceSource):
             logger.debug(traceback.format_exc())
             logger.warning(f"Unable to ingest domain from DBT due to: {exc}")
 
+        return None
+    
+    def get_dbt_certification(self, manifest_node: Any) -> AssetCertification | None:
+        """
+        Extracts certification from meta.openmetadata.certification and returns AssetCertification.
+        Sets the expiry date to the implicit default which is also applied when using the OpenMetadata UI (+3 months)
+        """
+        try:
+            if not manifest_node or not hasattr(manifest_node, "meta")or not manifest_node.meta:
+                return None
+            
+            dbt_meta_info = DbtMeta(**manifest_node.meta)
+            if dbt_meta_info.openmetadata:
+                certification = manifest_node.meta.get("openmetadata",{}).get("certification")
+                if certification:
+                    tag_label = get_tag_label(
+                        metadata=self.metadata,
+                        tag_name=certification.split(fqn.FQN_SEPARATOR)[-1],
+                        classification_name="Certification"                
+                    )
+                    expiry_date = datetime.now() + relativedelta(months=3)
+                    asset_certification = AssetCertification(tagLabel=tag_label, appliedDate=int(datetime.today().timestamp()), expiryDate=int(expiry_date.timestamp()))
+                    return asset_certification
+        except Exception as exc:
+            logger.debug(traceback.format_exc())
+            logger.warning(f"Unable to ingest certification from DBT due to: {exc}")
         return None
 
     def get_dbt_owner(self, manifest_node: Any, catalog_node: Any | None) -> EntityReferenceList | None:  # noqa: C901
@@ -913,10 +941,11 @@ class DbtSource(DbtServiceSource):
             # A source identifier can contain search metacharacters; choosing the first
             # wildcard match would attach its metadata and lineage to an arbitrary table.
             table_name = table_name.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?")
+        # Tags need to be fetched to include the certification
         entities = get_table_binding_resolution(self.metadata, parts[0]).resolve(
             TableReference(parts[1], parts[2], table_name),
             service_name=parts[0],
-            fields=("sourceHash",),
+            fields=("sourceHash,certification",),
             lookup=TableLookup.FIRST_MATCH,
         )
         if len(entities) > 1:
@@ -1158,6 +1187,15 @@ class DbtSource(DbtServiceSource):
                             f"Using Table Entity for datamodel: {table_entity.fullyQualifiedName.root}"
                             f"with id {table_entity.id}"
                         )
+                        # Update certification if needed
+                        if manifest_node.meta:
+                            new_asset_certification = self.get_dbt_certification(manifest_node)
+                            if new_asset_certification:
+                                if table_entity.certification == None or (table_entity.certification != None and new_asset_certification.tagLabel.tagFQN != table_entity.certification.tagLabel.tagFQN):
+                                    table_entity_modified = deepcopy(table_entity)
+                                    table_entity_modified.certification=new_asset_certification
+                                    self.metadata.patch(Table,table_entity,table_entity_modified)
+
                         # catalogMapping and searchAcrossDatabases can resolve the table under another
                         # database or service, and the domain, data products and custom properties
                         # read from meta are applied by the FQN of the table that was found
