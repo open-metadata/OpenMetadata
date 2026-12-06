@@ -159,6 +159,10 @@ const LineageConfigPage = () => {
       id: LineageLayer.DataObservability,
       label: t('label.data-observability'),
     },
+    {
+      id: LineageLayer.ArchitectureLayer,
+      label: t('label.architecture-layer'),
+    },
   ];
   const viewModeItems = [
     { id: PipelineViewMode.Edge, label: t('label.edge') },

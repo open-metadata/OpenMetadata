@@ -32,6 +32,7 @@ export const LINEAGE_LAYER_LABELS: Record<LineageLayer, string> = {
   [LineageLayer.EntityLineage]: 'label.entity-lineage',
   [LineageLayer.ColumnLevelLineage]: 'label.column-level-lineage',
   [LineageLayer.DataObservability]: 'label.data-observability',
+  [LineageLayer.ArchitectureLayer]: 'label.architecture-layer',
 };
 
 export const PIPELINE_VIEW_MODE_LABELS: Record<PipelineViewMode, string> = {
