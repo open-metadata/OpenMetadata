@@ -238,6 +238,7 @@ test.describe('Tag Page with Admin Roles', () => {
     }
   );
 
+  // Stays in Playwright: added assets must come back from the real search index on the Assets tab and its entity-type filter.
   test('Add and Remove Assets', async ({ adminPage }) => {
     test.slow();
     await redirectToHomePage(adminPage);
@@ -549,6 +550,7 @@ test.describe('Tag Page with Data Consumer Roles', () => {
     }
   );
 
+  // Stays in Playwright: added assets must come back from the real search index on the Assets tab and its entity-type filter.
   test('Add and Remove Assets for Data Consumer', async ({
     adminPage,
     dataConsumerPage,
@@ -638,6 +640,7 @@ test.describe('Tag Page with Data Steward Roles', () => {
     }
   );
 
+  // Stays in Playwright: added assets must come back from the real search index on the Assets tab and its entity-type filter.
   test('Add and Remove Assets for Data Steward', async ({
     adminPage,
     dataStewardPage,
@@ -705,6 +708,7 @@ test.describe('Tag Page with Limited EditTag Permission', () => {
     await afterAction();
   });
 
+  // Stays in Playwright: added assets must come back from the real search index on the Assets tab and its entity-type filter.
   test('Add and Remove Assets and Check Restricted Entity', async ({
     adminPage,
     limitedAccessPage,
