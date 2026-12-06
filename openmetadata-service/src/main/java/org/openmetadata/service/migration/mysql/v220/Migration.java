@@ -18,6 +18,7 @@ import static org.openmetadata.service.migration.utils.DataMigrationStep.runOnce
 
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
+import org.openmetadata.service.migration.utils.v220.DefaultBotSampleClearMigration;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
 
@@ -29,6 +30,11 @@ public class Migration extends MigrationProcessImpl {
 
   @Override
   public void runDataMigration() {
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        DefaultBotSampleClearMigration.STEP_NAME,
+        () -> DefaultBotSampleClearMigration.migrate(handle, MYSQL));
     runOnce(
         migrationDAO,
         getVersion(),
