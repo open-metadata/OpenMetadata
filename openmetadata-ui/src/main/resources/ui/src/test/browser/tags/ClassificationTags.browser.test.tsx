@@ -19,7 +19,7 @@
  */
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { Persona } from '../../../generated/entity/teams/persona';
+import { Persona } from '../fixtures/personas';
 import { DOMAINS } from '../fixtures/domains';
 import { ADMIN, DATA_CONSUMER } from '../fixtures/personas';
 import { renderApp } from '../renderWithApp';

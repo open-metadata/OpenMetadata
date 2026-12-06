@@ -98,7 +98,7 @@ const DESCRIPTION_IS_SET = '{"!=":[{"var":"description"},null]}';
  * (DataContractUtils.getDataContractTabByEntity); the spec's
  * `entitySupportsSchema` lists the same four.
  */
-const SCHEMA_TYPES = new Set<EntityLabel>([
+const SCHEMA_TYPES = new Set<ContractLabel>([
   'Table',
   'Topic',
   'DashboardDataModel',

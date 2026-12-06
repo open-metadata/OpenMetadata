@@ -47,7 +47,7 @@ const ARTICLE = {
   followers: [],
   version: 0.1,
   deleted: false,
-} as unknown as Page;
+} as unknown as Page & { id: string };
 
 const card = () => page.getByTestId(`custom-property-${PROPERTY.name}-card`);
 const tree = () => page.getByRole('treegrid', { name: 'Articles' });
@@ -71,7 +71,7 @@ describe('Article custom properties', suiteTimeout(120_000), () => {
   test('set and read a string custom property on an article', async () => {
     serveEntityType('page', [PROPERTY]);
     servePersona(ADMIN);
-    const server = serveEntity<Page>('contextCenter/pages', ARTICLE);
+    const server = serveEntity<Page & { id: string }>('contextCenter/pages', ARTICLE);
     worker.use(
       // The page tree beside the article: just this one.
       http.get('/api/v1/contextCenter/pages/search/hierarchy', () =>

@@ -58,7 +58,7 @@ const HIT = { ...TABLE, entityType: 'table' };
 const openAssets = async () => {
   const tagServer = serveTagPage(TAG, CLASSIFICATION, ADMIN, [HIT]);
   const server = serveEntity<PanelEntity>(CONFIG.endpoint, TABLE);
-  CONFIG.serveSchema?.(TABLE);
+  CONFIG.serveSchema?.();
   serveLineageTab(HIT);
   worker.use(
     http.get('/api/v1/dataQuality/testCases/testCaseIncidentStatus', () =>

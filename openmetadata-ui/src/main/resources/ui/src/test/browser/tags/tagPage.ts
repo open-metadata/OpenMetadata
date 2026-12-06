@@ -20,12 +20,11 @@ import {
   ProviderType,
 } from '../../../generated/entity/classification/classification';
 import { Tag } from '../../../generated/entity/classification/tag';
-import { Persona } from '../../../generated/entity/teams/persona';
 import { servePickers } from '../entity-matrix/entityMatrix';
 import { DOMAINS } from '../fixtures/domains';
 import { uid } from '../fixtures/entities';
 import { EntityServer, serveEntity } from '../fixtures/entityPage';
-import { servePersona } from '../fixtures/personas';
+import { Persona, servePersona } from '../fixtures/personas';
 import { SearchCorpus } from '../fixtures/search';
 import { worker } from '../msw';
 import { renderApp } from '../renderWithApp';

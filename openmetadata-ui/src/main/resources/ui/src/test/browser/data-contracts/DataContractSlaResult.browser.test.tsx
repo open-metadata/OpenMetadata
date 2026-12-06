@@ -24,6 +24,8 @@ import { page, userEvent } from 'vitest/browser';
 import {
   DataContract,
   EntityStatus,
+  RefreshFrequencyUnit,
+  RetentionUnit,
 } from '../../../generated/entity/data/dataContract';
 import {
   ContractExecutionStatus,
@@ -73,7 +75,7 @@ describe('Contract SLA results and edits', suiteTimeout(120_000), () => {
     const server = serveDataContracts(
       TABLE,
       saved(
-        { refreshFrequency: { interval: 1, unit: 'day' } },
+        { refreshFrequency: { interval: 1, unit: RefreshFrequencyUnit.Day } },
         {
           latestResult: {
             resultId: result.id,
@@ -111,8 +113,8 @@ describe('Contract SLA results and edits', suiteTimeout(120_000), () => {
     const server = serveDataContracts(
       TABLE,
       saved({
-        refreshFrequency: { interval: 15, unit: 'minute' },
-        retention: { period: 30, unit: 'day' },
+        refreshFrequency: { interval: 15, unit: RefreshFrequencyUnit.Minute },
+        retention: { period: 30, unit: RetentionUnit.Day },
         availabilityTime: '09:00 UTC',
         // Not a column of the table: kept as stored, not dropped.
         columnName: 'UPDATED_AT',

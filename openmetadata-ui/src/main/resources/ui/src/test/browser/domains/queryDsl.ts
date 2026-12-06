@@ -105,12 +105,12 @@ export const matches = (doc: Doc, clause: unknown): boolean => {
 };
 
 /** The documents `query_filter` selects; no filter selects them all. */
-export const filterDocs = <T extends Doc>(docs: T[], queryFilter: string) => {
+export const filterDocs = <T extends object>(docs: T[], queryFilter: string) => {
   if (!queryFilter) {
     return docs;
   }
   const parsed = JSON.parse(queryFilter) as Clause;
   const query = (parsed.query as Clause | undefined) ?? parsed;
 
-  return docs.filter((doc) => matches(doc, query));
+  return docs.filter((doc) => matches(doc as Doc, query));
 };

@@ -313,6 +313,7 @@ describe('Classification page', suiteTimeout(150_000), () => {
     const USED = tagOf(FIRST, 'PwUsedTag', 12);
     const UNUSED = tagOf(FIRST, 'PwUnusedTag', 13);
     const TABLE = PANEL_ENTITIES.Table.make() as PanelEntity;
+    const TABLE_HIT = { ...TABLE, entityType: 'table' };
 
     /** The `all` index's terms aggregation over the tags asked for. */
     const openUsage = async () => {
@@ -369,7 +370,7 @@ describe('Classification page', suiteTimeout(150_000), () => {
 
     test('the usage count opens the tag’s assets', async () => {
       await openUsage();
-      serveTagPage(USED, FIRST, ADMIN, [{ ...TABLE, entityType: 'table' }]);
+      serveTagPage(USED, FIRST, ADMIN, [TABLE_HIT]);
       await networkIdle();
 
       await userEvent.click(page.getByTestId(`usage-count-${USED.name}`));
