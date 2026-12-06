@@ -15,6 +15,7 @@ import { PageLayout } from '@openmetadata/ui-core-components';
 import React, { PropsWithChildren, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAnalytics } from 'use-analytics';
+import { useAppConfigurations } from '../../../hooks/useAppConfigurations';
 import { useSettingsHash } from '../../../hooks/useSettingsHash';
 import { useSettingsModalHost } from '../../../hooks/useSettingsModalHost';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
