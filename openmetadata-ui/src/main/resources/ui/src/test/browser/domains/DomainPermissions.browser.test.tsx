@@ -15,23 +15,29 @@
  * What a domain's permissions show: a Data Consumer who owns a domain gets
  * its management controls, one who does not gets none of them, and an asset
  * the reader's domain rules deny shows the permission placeholder instead of
- * the page. Which rule allows or denies is the server's: DomainIsolationIT,
- * MultiDomainHasDomainIT and QueryVisibilityPolicyIT.
+ * the page. A role that allows or denies the edit operations shows or hides
+ * a domain's and a data product's edit controls
+ * (playwright/e2e/Features/Permissions/DomainPermissions.spec.ts and
+ * DataProductPermissions.spec.ts). Which rule allows or denies is the
+ * server's: DomainIsolationIT, MultiDomainHasDomainIT and
+ * QueryVisibilityPolicyIT.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { Domain } from '../../../generated/entity/domains/domain';
 import { Operation } from '../../../generated/entity/policies/policy';
+import { queryClient } from '../../../queryClient';
 import {
   entityConfig,
   mountEntityPage,
   servePickers,
 } from '../entity-matrix/entityMatrix';
-import { DOMAINS } from '../fixtures/domains';
+import { propertyOf, serveEntityType } from '../fixtures/customProperties';
+import { DATA_PRODUCTS, DOMAINS } from '../fixtures/domains';
 import { serveEntity } from '../fixtures/entityPage';
-import { DATA_CONSUMER, servePersona } from '../fixtures/personas';
-import { worker } from '../msw';
+import { DATA_CONSUMER, Persona, servePersona } from '../fixtures/personas';
+import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
@@ -127,4 +133,117 @@ describe('Domain permissions', suiteTimeout(150_000), () => {
       .element(page.getByTestId('permission-error-placeholder'))
       .not.toBeInTheDocument();
   });
+});
+
+// The operations the specs' role allows or denies, on every resource.
+const ROLE_OPERATIONS = [
+  Operation.EditDescription,
+  Operation.EditOwners,
+  Operation.EditTags,
+  Operation.Delete,
+  Operation.EditDisplayName,
+  Operation.Create,
+  Operation.EditCustomFields,
+];
+const ALLOWING: Persona = {
+  ...DATA_CONSUMER,
+  allowed: [...DATA_CONSUMER.allowed, ...ROLE_OPERATIONS],
+};
+const DENYING: Persona = { ...DATA_CONSUMER, denied: ROLE_OPERATIONS };
+
+const openWithRole = async (
+  persona: Persona,
+  kind: 'domain' | 'dataProduct'
+) => {
+  queryClient.clear();
+  const entity = kind === 'domain' ? DOMAIN : DATA_PRODUCTS[0];
+  servePersona(persona);
+  serveEntity(kind === 'domain' ? 'domains' : 'dataProducts', entity);
+  serveEntityType(kind, [propertyOf('string')]);
+  worker.use(
+    http.get('/api/v1/search/query', () =>
+      HttpResponse.json({ hits: { total: { value: 0 }, hits: [] } })
+    ),
+    http.get('/api/v1/dataProducts/name/:fqn/portsView', () =>
+      HttpResponse.json({
+        entity: { id: entity.id, type: 'dataProduct' },
+        inputPorts: EMPTY_LIST,
+        outputPorts: EMPTY_LIST,
+      })
+    )
+  );
+  await renderApp(`/${kind}/${entity.fullyQualifiedName}`, persona.user);
+
+  await expect
+    .element(page.getByTestId('entity-header-name'), {
+      timeout: scaled(60_000),
+    })
+    .toHaveTextContent(entity.name);
+
+  await networkIdle();
+};
+
+const editControls = () => [
+  page.getByTestId('edit-description'),
+  page.getByTestId('tags-container').getByTestId('add-tag'),
+  page.getByTestId('add-owner').or(page.getByTestId('edit-owner')),
+];
+
+const customPropertyEditIcons = () =>
+  page.getByTestId('custom-properties-widget').getByTestId('edit-icon');
+
+const manageMenuItems = async () => {
+  await userEvent.click(page.getByTestId('manage-button'));
+
+  return [page.getByTestId('delete-button'), page.getByTestId('rename-button')];
+};
+
+describe.each([
+  ['domain', 'Domain'],
+  ['dataProduct', 'Data product'],
+] as const)('%s edit controls follow the role', (kind, label) => {
+  test(
+    `${label}: a role allowing the edit operations shows them`,
+    suiteTimeout(150_000),
+    async () => {
+      await openWithRole(ALLOWING, kind);
+
+      for (const control of editControls()) {
+        await expect.element(control.first()).toBeVisible();
+      }
+      if (kind === 'domain') {
+        await expect
+          .poll(() => customPropertyEditIcons().elements().length)
+          .toBeGreaterThan(0);
+      }
+      for (const item of await manageMenuItems()) {
+        await expect.element(item).toBeVisible();
+      }
+    }
+  );
+
+  test(
+    `${label}: a role denying the edit operations hides them`,
+    suiteTimeout(150_000),
+    async () => {
+      await openWithRole(DENYING, kind);
+
+      // Viewing is still allowed, so the page's custom properties render.
+      await expect
+        .element(page.getByTestId('custom-properties-widget'))
+        .toBeVisible();
+
+      expect(
+        [...editControls(), customPropertyEditIcons()].map(
+          (control) => control.elements().length
+        )
+      ).toEqual([0, 0, 0, 0]);
+
+      if (page.getByTestId('manage-button').query()) {
+        const items = await manageMenuItems();
+
+        expect(items.map((item) => item.elements().length)).toEqual([0, 0]);
+      }
+    }
+  );
 });
