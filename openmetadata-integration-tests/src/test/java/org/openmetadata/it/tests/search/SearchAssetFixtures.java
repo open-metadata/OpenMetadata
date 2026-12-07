@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.function.Predicate;
 import org.awaitility.Awaitility;
@@ -17,8 +18,11 @@ import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseTestFactory;
+import org.openmetadata.it.factories.GlossaryTermTestFactory;
+import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
+import org.openmetadata.it.factories.SearchServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.factories.TopicTestFactory;
@@ -29,16 +33,35 @@ import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreateAPICollection;
 import org.openmetadata.schema.api.data.CreateAPIEndpoint;
+import org.openmetadata.schema.api.data.CreateChart;
 import org.openmetadata.schema.api.data.CreateContainer;
 import org.openmetadata.schema.api.data.CreateDashboard;
+import org.openmetadata.schema.api.data.CreateDashboardDataModel;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.data.CreateMlModel;
 import org.openmetadata.schema.api.data.CreatePipeline;
+import org.openmetadata.schema.api.data.CreateSearchIndex;
 import org.openmetadata.schema.api.data.CreateStoredProcedure;
 import org.openmetadata.schema.api.data.StoredProcedureCode;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
+import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.classification.Tag;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.DataProduct;
+import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.AssetCertification;
+import org.openmetadata.schema.type.ChartType;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.DataModelType;
+import org.openmetadata.schema.type.SearchIndexDataType;
+import org.openmetadata.schema.type.SearchIndexField;
 import org.openmetadata.schema.type.StoredProcedureLanguage;
 import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.type.TagLabel.TagSource;
+import org.openmetadata.schema.type.api.BulkAssets;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -142,18 +165,78 @@ public final class SearchAssetFixtures {
   }
 
   static String createApiCollectionFqn(TestNamespace ns) {
+    return createApiCollection(ns).getFullyQualifiedName();
+  }
+
+  static EntityInterface<?> createApiCollection(TestNamespace ns) {
     return client()
         .apiCollections()
         .create(
             new CreateAPICollection()
                 .withName(ns.prefix("collection"))
-                .withService(APIServiceTestFactory.createRest(ns).getFullyQualifiedName()))
-        .getFullyQualifiedName();
+                .withService(APIServiceTestFactory.createRest(ns).getFullyQualifiedName()));
+  }
+
+  static EntityInterface<?> createChart(TestNamespace ns) {
+    return client()
+        .charts()
+        .create(
+            new CreateChart()
+                .withName(ns.prefix("chart"))
+                .withChartType(ChartType.Other)
+                .withService(
+                    DashboardServiceTestFactory.createMetabase(ns).getFullyQualifiedName()));
+  }
+
+  static EntityInterface<?> createDashboardDataModel(TestNamespace ns) {
+    return client()
+        .dashboardDataModels()
+        .create(
+            new CreateDashboardDataModel()
+                .withName(ns.prefix("datamodel"))
+                .withDataModelType(DataModelType.MetabaseDataModel)
+                .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.INT)))
+                .withService(
+                    DashboardServiceTestFactory.createMetabase(ns).getFullyQualifiedName()));
+  }
+
+  static EntityInterface<?> createSearchIndex(TestNamespace ns) {
+    return client()
+        .searchIndexes()
+        .create(
+            new CreateSearchIndex()
+                .withName(ns.prefix("searchindex"))
+                .withFields(
+                    List.of(
+                        new SearchIndexField()
+                            .withName("id")
+                            .withDataType(SearchIndexDataType.KEYWORD)))
+                .withService(
+                    SearchServiceTestFactory.createElasticSearch(ns).getFullyQualifiedName()));
+  }
+
+  /** A term in its own glossary, so repeated calls in one test never collide on the name. */
+  static EntityInterface<?> createGlossaryTerm(TestNamespace ns) {
+    return GlossaryTermTestFactory.createSimple(
+        ns, GlossaryTestFactory.createWithName(ns, uniqueName("glossary")));
   }
 
   static EntityInterface<?> createMetric(TestNamespace ns) {
+    return createMetric(ns, ns.prefix(uniqueName("metric")));
+  }
+
+  static EntityInterface<?> createMetric(TestNamespace ns, String name) {
     return ns.trackRoot(
-        Entity.METRIC, client().metrics().create(new CreateMetric().withName(ns.prefix("metric"))));
+        Entity.METRIC, client().metrics().create(new CreateMetric().withName(name)));
+  }
+
+  /** A tag in its own classification, so repeated calls in one test never collide on the name. */
+  static Tag createTag(TestNamespace ns) {
+    return createTag(ns, uniqueName("tag"));
+  }
+
+  static String uniqueName(String base) {
+    return base + "_" + UUID.randomUUID().toString().substring(0, 8);
   }
 
   static Tag createTag(TestNamespace ns, String name) {
@@ -232,6 +315,17 @@ public final class SearchAssetFixtures {
   /** Ids {@code GET /v1/search/query} returns for the query text, filter and extra params. */
   public static Set<String> searchIds(
       String index, String query, String queryFilter, Map<String, String> params) {
+    Set<String> ids = new HashSet<>();
+    search(index, query, queryFilter, params)
+        .path("hits")
+        .path("hits")
+        .forEach(hit -> ids.add(hit.path("_id").asText()));
+    return ids;
+  }
+
+  /** The raw {@code GET /v1/search/query} response for the query text, filter and extra params. */
+  public static JsonNode search(
+      String index, String query, String queryFilter, Map<String, String> params) {
     RequestOptions options =
         RequestOptions.builder()
             .queryParam("q", query)
@@ -240,13 +334,9 @@ public final class SearchAssetFixtures {
             .queryParam("query_filter", queryFilter)
             .queryParams(params)
             .build();
-    JsonNode response =
-        client()
-            .getHttpClient()
-            .execute(HttpMethod.GET, "/v1/search/query", null, JsonNode.class, options);
-    Set<String> ids = new HashSet<>();
-    response.path("hits").path("hits").forEach(hit -> ids.add(hit.path("_id").asText()));
-    return ids;
+    return client()
+        .getHttpClient()
+        .execute(HttpMethod.GET, "/v1/search/query", null, JsonNode.class, options);
   }
 
   static Set<String> awaitIds(Map<String, Object> queryFilter, Predicate<Set<String>> expected) {
@@ -279,6 +369,100 @@ public final class SearchAssetFixtures {
             "/v1/" + collection + "/" + entity.getId(),
             operations,
             JsonNode.class);
+  }
+
+  /** Applies the JSON-patch {@code operations} to {@code entity} and returns its id. */
+  @SafeVarargs
+  static String patched(
+      String collection, EntityInterface<?> entity, Map<String, Object>... operations) {
+    patch(collection, entity, operations(operations));
+    return entity.getId().toString();
+  }
+
+  @SafeVarargs
+  static JsonNode operations(Map<String, Object>... operations) {
+    return JsonUtils.valueToTree(List.of(operations));
+  }
+
+  static Map<String, Object> tagsOp(TagLabel... labels) {
+    return addOperation("/tags", List.of(labels));
+  }
+
+  static Map<String, Object> domainOp(Domain domain) {
+    return addOperation("/domains", List.of(reference(domain.getId().toString(), Entity.DOMAIN)));
+  }
+
+  static Map<String, Object> ownerOp(User owner) {
+    return addOperation("/owners", List.of(reference(owner.getId().toString(), Entity.USER)));
+  }
+
+  static Map<String, Object> displayNameOp(String displayName) {
+    return addOperation("/displayName", displayName);
+  }
+
+  static Map<String, Object> certificationOp(String tagFqn) {
+    return addOperation(
+        "/certification", new AssetCertification().withTagLabel(classification(tagFqn)));
+  }
+
+  static Map<String, Object> reference(String id, String type) {
+    return Map.of("id", id, "type", type);
+  }
+
+  static TagLabel classification(String tagFqn) {
+    return label(tagFqn, TagSource.CLASSIFICATION);
+  }
+
+  static Domain createDomain(TestNamespace ns, String displayName) {
+    return ns.trackRoot(
+        Entity.DOMAIN,
+        client()
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix(uniqueName("domain")))
+                    .withDisplayName(mixedCase(displayName))
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                    .withDescription(DESCRIPTION)));
+  }
+
+  static DataProduct createDataProduct(TestNamespace ns, Domain domain) {
+    return client()
+        .dataProducts()
+        .create(
+            new CreateDataProduct()
+                .withName(ns.prefix(uniqueName("product")))
+                .withDisplayName(mixedCase("ExploreProduct"))
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withDescription(DESCRIPTION));
+  }
+
+  static void addAsset(DataProduct product, Table table) {
+    client()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/dataProducts/" + product.getFullyQualifiedName() + "/assets/add",
+            new BulkAssets().withAssets(List.of(table.getEntityReference())),
+            Void.class);
+  }
+
+  static User createOwner(TestNamespace ns) {
+    String name = uniqueName("exploreowner");
+    return ns.trackRoot(
+        Entity.USER,
+        client()
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(name)
+                    .withEmail(name + "@test.om.org")
+                    .withDisplayName(mixedCase("ExploreOwner"))));
+  }
+
+  /** A unique value that keeps the capitals of {@code base}, so lowercasing it changes it. */
+  static String mixedCase(String base) {
+    return uniqueName(base);
   }
 
   static OpenMetadataClient client() {

@@ -12,6 +12,7 @@
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { DATA_ASSETS_SORT } from '../../constant/explore';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { expect, test } from '../../support/fixtures/base';
 import { performAdminLogin } from '../../utils/admin';
@@ -25,9 +26,18 @@ import {
 import { waitForAggregation } from '../../utils/searchAggregation';
 import { sidebarClick } from '../../utils/sidebar';
 
+// Every type's leg now has a browser test and a Java IT, so the describe carries the tags.
+const MIGRATED = migratedTo.split(
+  'src/test/browser/explore/ExploreSort.browser.test.tsx',
+  'ExploreQuickFilterIT#nameSortOrdersEachDataAssetTypeByDisplayName'
+);
+
 test.describe(
   'Explore Sort Order Filter',
-  PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
+  {
+    tag: [PLAYWRIGHT_BASIC_TEST_TAG_OBJ.tag, ...MIGRATED.tag],
+    annotation: MIGRATED.annotation,
+  },
   () => {
     DATA_ASSETS_SORT.forEach(({ name, filter }) => {
       test(`${name}`, async ({ browser }) => {

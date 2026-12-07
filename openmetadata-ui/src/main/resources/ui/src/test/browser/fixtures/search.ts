@@ -35,12 +35,23 @@ const matches = (doc: Doc, q: string) => {
   );
 };
 
+/** A terms bucket as the search API serializes it. */
+export interface TermsBucket {
+  key: string;
+  doc_count: number;
+  [aggregation: string]: unknown;
+}
+
 /**
  * Answers `GET /api/v1/search/query` like Elasticsearch does for the pickers:
  * filters the index's documents by `q` and wraps them in hits. Indexes not in
- * the corpus return no hits.
+ * the corpus return no hits. `aggregations` answers each request's terms
+ * aggregations (field → buckets), as Explore's tree and counts read them.
  */
-export const serveSearch = (corpus: SearchCorpus) => {
+export const serveSearch = (
+  corpus: SearchCorpus,
+  aggregations?: (params: URLSearchParams) => Record<string, TermsBucket[]>
+) => {
   const queries: URLSearchParams[] = [];
 
   worker.use(
@@ -63,7 +74,11 @@ export const serveSearch = (corpus: SearchCorpus) => {
             _source: doc,
           })),
         },
-        aggregations: {},
+        aggregations: Object.fromEntries(
+          Object.entries(aggregations?.(params) ?? {}).map(
+            ([field, buckets]) => [`sterms#${field}`, { buckets }]
+          )
+        ),
       });
     })
   );

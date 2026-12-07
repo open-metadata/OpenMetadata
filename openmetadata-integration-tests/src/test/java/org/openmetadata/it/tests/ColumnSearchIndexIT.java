@@ -22,6 +22,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -41,6 +43,7 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.DatabaseServices;
 
@@ -278,6 +281,27 @@ public class ColumnSearchIndexIT {
           awaitColumnSource(client, COLUMN_SEARCH_INDEX, "postal_code", ns.prefix(""));
       assertNotNull(source, "Deeply-nested grandchild column 'postal_code' should be indexed");
     }
+
+    /**
+     * Explore's Columns count is the hit total of the column index, so a struct and each of its
+     * descendants must be their own document: the total equals the flattened column count.
+     */
+    @Test
+    void nestedColumnsAreIndexedOneDocEach(TestNamespace ns) {
+      Table table = createTableWithDeeplyNestedColumns(ns, "one_doc_each");
+      int flatCount = flatColumnCount(table.getColumns());
+      assertEquals(5, flatCount, "id, address, location, postal_code and country_code");
+
+      Awaitility.await("one column doc per nested column")
+          .pollInterval(POLL_INTERVAL)
+          .atMost(POLL_AT_MOST)
+          .ignoreExceptions()
+          .untilAsserted(
+              () ->
+                  assertEquals(
+                      flatCount,
+                      columnDocCount(SdkClients.adminClient(), table.getFullyQualifiedName())));
+    }
   }
 
   @Nested
@@ -378,6 +402,35 @@ public class ColumnSearchIndexIT {
       }
     }
     return found;
+  }
+
+  private static int flatColumnCount(List<Column> columns) {
+    int count = 0;
+    for (Column column : columns) {
+      count += 1 + (column.getChildren() == null ? 0 : flatColumnCount(column.getChildren()));
+    }
+    return count;
+  }
+
+  private static int columnDocCount(OpenMetadataClient client, String tableFqn) throws Exception {
+    String byTable =
+        JsonUtils.pojoToJson(
+            Map.of(
+                "query",
+                Map.of(
+                    "term",
+                    Map.of(
+                        "table.fullyQualifiedName.keyword", tableFqn.toLowerCase(Locale.ROOT)))));
+    String response =
+        client
+            .search()
+            .query("*")
+            .index(COLUMN_SEARCH_INDEX)
+            .queryFilter(byTable)
+            .size(0)
+            .deleted(false)
+            .execute();
+    return OBJECT_MAPPER.readTree(response).path("hits").path("total").path("value").asInt();
   }
 
   // ===================================================================
