@@ -112,6 +112,7 @@ logger = ometa_logger()
 
 # Parallel workers can PUT the same new classification or tag at once: the server creates it for one
 # of them and answers the others 409. The entity exists by then, so the same PUT once more updates it.
+# (ADR:2026-12-07-ingestion-retries-a-classification-or-tag-put-once-after-a-create-race)
 CREATE_RACE_RETRIED_REQUESTS = (CreateClassificationRequest, CreateTagRequest)
 HTTP_CONFLICT = 409
 
