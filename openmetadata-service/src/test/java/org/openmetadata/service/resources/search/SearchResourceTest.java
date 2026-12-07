@@ -2,23 +2,38 @@ package org.openmetadata.service.resources.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.MockedStatic;
+import org.openmetadata.schema.api.search.GlobalSettings;
+import org.openmetadata.schema.api.search.SearchSettings;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.PreviewSearchRequest;
+import org.openmetadata.schema.search.SearchRequest;
+import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.search.SearchGateway;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class SearchResourceTest {
 
@@ -64,6 +79,67 @@ class SearchResourceTest {
 
       assertEquals(rejectedField + " must be greater than or equal to 0", error.getMessage());
       verifyNoInteractions(searchRepository);
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"-25, 25, from", "0, -1, size", ", -1, size"})
+  void searchPostRejectsNegativePaginationWithoutSearching(
+      final Integer from, final Integer size, final String rejectedField) {
+    final SearchRepository searchRepository = mock(SearchRepository.class);
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      final SearchResource resource = new SearchResource(mock(Authorizer.class));
+      final SearchRequest request =
+          new SearchRequest().withQuery("*").withIndex("table").withFrom(from).withSize(size);
+
+      final BadRequestException error =
+          assertThrows(
+              BadRequestException.class,
+              () -> resource.searchPost(mock(SecurityContext.class), request));
+
+      assertEquals(rejectedField + " must be greater than or equal to 0", error.getMessage());
+      verifyNoInteractions(searchRepository);
+    }
+  }
+
+  @Test
+  void searchByFieldRunsThroughTheGatewayUnderTheCallersScope() throws Exception {
+    SubjectContext nonAdmin =
+        new SubjectContext(
+            new User().withId(UUID.randomUUID()).withName("alice").withIsAdmin(false), null);
+    SearchGateway gateway = mock(SearchGateway.class);
+    Response hits = Response.ok("{\"hits\":{\"hits\":[{\"_id\":\"allowed-table\"}]}}").build();
+    when(gateway.searchByField(
+            eq("name"),
+            eq("*"),
+            eq(Entity.TABLE),
+            eq(false),
+            eq(0),
+            eq(10),
+            eq(AccessScope.forUser(nonAdmin))))
+        .thenReturn(hits);
+    SearchRepository searchRepository = mock(SearchRepository.class);
+    when(searchRepository.getSearchGateway()).thenReturn(gateway);
+
+    SecurityContext securityContext = mock(SecurityContext.class);
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class);
+        MockedStatic<DefaultAuthorizer> auth = mockStatic(DefaultAuthorizer.class);
+        MockedStatic<SettingsCache> settings = mockStatic(SettingsCache.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      auth.when(() -> DefaultAuthorizer.getSubjectContext(securityContext)).thenReturn(nonAdmin);
+      settings
+          .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
+          .thenReturn(
+              new SearchSettings()
+                  .withGlobalSettings(new GlobalSettings().withEnableAccessControl(true)));
+
+      Response response =
+          new SearchResource(mock(Authorizer.class))
+              .searchByField(null, securityContext, "name", "*", Entity.TABLE, false, 0, 10);
+
+      assertEquals(200, response.getStatus());
+      assertTrue(String.valueOf(response.getEntity()).contains("allowed-table"));
     }
   }
 }

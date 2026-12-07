@@ -72,6 +72,7 @@ import i18n from '../../../../utils/i18next/LocalUtil';
 import localUtilClassBase from '../../../../utils/i18next/LocalUtilClassBase';
 import navbarUtilClassBase from '../../../../utils/NavbarUtilClassBase';
 import DomainScopeControl from '../../../common/DomainScopeControl/DomainScopeControl';
+import { useAppModeUserMenuItems } from '../../../platform/ai-shell/appModeExtensions';
 import { AIUserMenuProps } from './AIUserMenu.interface';
 import { getLanguageName, getUserPersonas } from './AIUserMenu.utils';
 
@@ -292,6 +293,7 @@ const AIUserMenu: React.FC<AIUserMenuProps> = ({ collapsed = false }) => {
   const { setHash } = useSettingsHash();
   const { theme, setTheme } = useTheme();
   const openPanel = usePersonalSpaceStore((state) => state.open);
+  const extraItems = useAppModeUserMenuItems();
   const { activeDomain, activeDomainEntityRef } = useDomainStore();
   const {
     appVersion,
@@ -325,7 +327,7 @@ const AIUserMenu: React.FC<AIUserMenuProps> = ({ collapsed = false }) => {
     ? getEntityName(selectedPersona)
     : t('label.default');
   const userRole = currentUser?.isAdmin
-    ? t('label.admin')
+    ? t('label.admin-superuser')
     : getEntityName(currentUser?.roles?.[0]);
   const currentLocale = i18n.language;
   const allPersonas = useMemo(
@@ -417,7 +419,9 @@ const AIUserMenu: React.FC<AIUserMenuProps> = ({ collapsed = false }) => {
             data-testid="ai-user-menu-profile"
             id="profile"
             textValue={displayName}
-            onAction={() => setHash('profile')}>
+            onAction={() =>
+              setHash('profile', undefined, undefined, { push: true })
+            }>
             <Box align="center" gap={3}>
               <ProfilePicture
                 className="tw:*:font-medium"
@@ -531,6 +535,18 @@ const AIUserMenu: React.FC<AIUserMenuProps> = ({ collapsed = false }) => {
             <MenuRow icon={Assets} label={t('label.my-data-and-following')} />
           </Dropdown.Item>
 
+          {extraItems.map((item) => (
+            <Dropdown.Item
+              className={ROW_CLASS}
+              data-testid={`ai-user-menu-${item.key}`}
+              id={item.key}
+              key={item.key}
+              textValue={t(item.label)}
+              onAction={() => item.onAction(navigate)}>
+              <MenuRow icon={item.icon} label={t(item.label)} />
+            </Dropdown.Item>
+          ))}
+
           <SubmenuTrigger>
             <Dropdown.Item
               className={ROW_CLASS}
@@ -603,7 +619,9 @@ const AIUserMenu: React.FC<AIUserMenuProps> = ({ collapsed = false }) => {
             data-testid="ask-user-menu-settings"
             id="settings"
             textValue={t('label.setting-plural')}
-            onAction={() => setHash('preferences')}>
+            onAction={() =>
+              setHash('preferences', undefined, undefined, { push: true })
+            }>
             <MenuRow icon={Settings} label={t('label.setting-plural')} />
           </Dropdown.Item>
 

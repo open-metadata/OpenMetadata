@@ -17,9 +17,13 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import { ReactNode, useEffect } from 'react';
+import { ReactNode, useEffect, useLayoutEffect, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { Node, ReactFlowInstance } from 'reactflow';
+import {
+  ZOOM_TRANSITION_DURATION,
+  ZOOM_VALUE,
+} from '../../../constants/Lineage.constants';
 import { EntityType } from '../../../enums/entity.enum';
 import { LineageDirection } from '../../../generated/api/lineage/lineageDirection';
 import { User } from '../../../generated/entity/teams/user';
@@ -186,16 +190,40 @@ const UpdateEntityDataConsumer = () => {
   );
 };
 
+// The canvas and the impact-analysis table sync their entity from an effect.
+const EffectEntityDataConsumer = () => {
+  const { updateEntityData } = useLineageHandlers();
+  const [fqn, setFqn] = useState<string>();
+
+  useLayoutEffect(() => {
+    if (fqn) {
+      updateEntityData(EntityType.TABLE, {
+        id: 'e3',
+        name: 't3',
+        fullyQualifiedName: fqn,
+      } as SourceType);
+    }
+  }, [fqn]);
+
+  return (
+    <button data-testid="sync-entity" onClick={() => setFqn('svc.db.s.t3')}>
+      Sync Entity
+    </button>
+  );
+};
+
+const mockReactFlowInstance = {
+  viewportInitialized: true,
+  setCenter: jest.fn(),
+  fitView: jest.fn(),
+  getZoom: jest.fn(() => 1),
+} as unknown as ReactFlowInstance;
+
 const ReactFlowInitConsumer = () => {
   const { onInitReactFlow } = useLineageHandlers();
 
   useEffect(() => {
-    onInitReactFlow({
-      viewportInitialized: true,
-      setCenter: jest.fn(),
-      fitView: jest.fn(),
-      getZoom: jest.fn(() => 1),
-    } as unknown as ReactFlowInstance);
+    onInitReactFlow(mockReactFlowInstance);
   }, [onInitReactFlow]);
 
   return null;
@@ -419,6 +447,32 @@ describe('Lineage integration', () => {
     });
 
     expect(seenHandlers[seenHandlers.length - 1]).toBe(initial);
+  });
+
+  it('fits the whole graph into view after the initial draw', async () => {
+    (getLineageDataByFQN as jest.Mock).mockResolvedValue(TEMP_LINEAGE_RESPONSE);
+
+    render(
+      <MemoryRouter>
+        <Lineage
+          entity={entityFixture}
+          entityFqn="svc.db.s.t1"
+          entityType={EntityType.TABLE}
+          isPlatformLineage={false}>
+          <ReactFlowInitConsumer />
+        </Lineage>
+      </MemoryRouter>
+    );
+
+    await waitFor(() =>
+      expect(mockReactFlowInstance.fitView).toHaveBeenCalledWith({
+        padding: 0.2,
+        maxZoom: ZOOM_VALUE,
+        duration: ZOOM_TRANSITION_DURATION,
+      })
+    );
+
+    expect(mockReactFlowInstance.setCenter).not.toHaveBeenCalled();
   });
 
   it('hides and shows temp tables from the user preference without refetching', async () => {
@@ -669,6 +723,34 @@ describe('Lineage integration', () => {
     await waitFor(() => {
       expect(useLineageStore.getState().loading).toBe(false);
     });
+  });
+
+  it('updateEntityData can be called from an effect without flushSync warnings', async () => {
+    (getLineageDataByFQN as jest.Mock).mockResolvedValue({
+      nodes: {},
+      downstreamEdges: {},
+      upstreamEdges: {},
+    });
+    render(
+      <MemoryRouter>
+        <Lineage entityFqn="" isPlatformLineage={false}>
+          <EffectEntityDataConsumer />
+        </Lineage>
+      </MemoryRouter>
+    );
+    const consoleError = jest.spyOn(console, 'error');
+
+    fireEvent.click(screen.getByTestId('sync-entity'));
+
+    expect(useLineageStore.getState().entityFqn).toBe('svc.db.s.t3');
+    expect(consoleError.mock.calls.flat().map(String).join('\n')).not.toContain(
+      'flushSync was called from inside a lifecycle'
+    );
+
+    await waitFor(() => {
+      expect(useLineageStore.getState().loading).toBe(false);
+    });
+    consoleError.mockRestore();
   });
 
   it('fetches lineage when switching from impact-analysis mode to lineage mode', async () => {

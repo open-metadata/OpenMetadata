@@ -12,6 +12,7 @@
  */
 
 import { Grid, SkeletonParagraph } from '@openmetadata/ui-core-components';
+import { Trash01 } from '@openmetadata/ui-core-components/icons';
 import { getLayoutGutter } from '../../../../utils/common/layout.utils';
 
 import { AxiosError } from 'axios';
@@ -24,10 +25,13 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as DeleteIcon } from '../../../../assets/svg/ic-delete.svg';
-import { PAGE_SIZE_BASE } from '../../../../constants/constants';
+import {
+  INITIAL_PAGING_VALUE,
+  pagingObject,
+} from '../../../../constants/constants';
 import { EntityReference } from '../../../../generated/type/entityReference';
-import { usePaging } from '../../../../hooks/paging/usePaging';
+import { Paging } from '../../../../generated/type/paging';
+import { usePageSizeState } from '../../../../hooks/paging/usePageSizeState';
 import {
   getDataProductInputPorts,
   getDataProductOutputPorts,
@@ -66,15 +70,11 @@ const PortsListView = forwardRef<PortsListViewRef, PortsListViewProps>(
       [permissions]
     );
 
-    const {
-      currentPage,
-      pageSize,
-      paging,
-      handlePageChange,
-      handlePageSizeChange,
-      handlePagingChange,
-      showPagination,
-    } = usePaging(PAGE_SIZE_BASE);
+    // The input and output lists sit on one page, so each keeps its page in
+    // its own state: in the shared URL, paging one would page the other.
+    const [pageSize, setPageSize] = usePageSizeState();
+    const [currentPage, setCurrentPage] = useState(INITIAL_PAGING_VALUE);
+    const [paging, setPaging] = useState<Paging>(pagingObject);
 
     const fetchPorts = useCallback(
       async (page = 1) => {
@@ -98,16 +98,14 @@ const PortsListView = forwardRef<PortsListViewRef, PortsListViewProps>(
           })) as SourceType[];
 
           setPorts(portsData);
-          handlePagingChange({
-            total: response.paging.total,
-          });
+          setPaging({ total: response.paging.total });
         } catch (error) {
           showErrorToast(error as AxiosError);
         } finally {
           setIsLoading(false);
         }
       },
-      [dataProductFqn, portType, pageSize, handlePagingChange]
+      [dataProductFqn, portType, pageSize]
     );
 
     const refreshPorts = useCallback(() => {
@@ -118,12 +116,12 @@ const PortsListView = forwardRef<PortsListViewRef, PortsListViewProps>(
       refreshPorts,
     }));
 
-    const handlePagingChange2 = useCallback(
+    const handlePageChange = useCallback(
       ({ currentPage }: PagingHandlerParams) => {
-        handlePageChange(currentPage);
+        setCurrentPage(currentPage);
         fetchPorts(currentPage);
       },
-      [handlePageChange, fetchPorts]
+      [fetchPorts]
     );
 
     const handleDeleteClick = useCallback((port: SourceType) => {
@@ -173,8 +171,9 @@ const PortsListView = forwardRef<PortsListViewRef, PortsListViewProps>(
     }, []);
 
     useEffect(() => {
-      fetchPorts(1);
-    }, [dataProductFqn, portType]);
+      setCurrentPage(INITIAL_PAGING_VALUE);
+      fetchPorts(INITIAL_PAGING_VALUE);
+    }, [fetchPorts]);
 
     if (isLoading) {
       return (
@@ -211,6 +210,7 @@ const PortsListView = forwardRef<PortsListViewRef, PortsListViewProps>(
           minHeight: 0,
         }}>
         <div
+          className="tw:p-3"
           style={{
             flex: 1,
             overflowY: 'auto',
@@ -236,7 +236,7 @@ const PortsListView = forwardRef<PortsListViewRef, PortsListViewProps>(
                                 description={t('label.remove-entity', {
                                   entity: t('label.port'),
                                 })}
-                                icon={DeleteIcon}
+                                icon={Trash01}
                                 id="delete-port"
                                 name={t('label.remove')}
                               />
@@ -260,15 +260,15 @@ const PortsListView = forwardRef<PortsListViewRef, PortsListViewProps>(
           </Grid>
         </div>
 
-        {showPagination && (
+        {paging.total > 0 && (
           <div style={{ flexShrink: 0, paddingTop: '12px' }}>
             <NextPrevious
               isNumberBased
               currentPage={currentPage}
               pageSize={pageSize}
               paging={paging}
-              pagingHandler={handlePagingChange2}
-              onShowSizeChange={handlePageSizeChange}
+              pagingHandler={handlePageChange}
+              onShowSizeChange={setPageSize}
             />
           </div>
         )}

@@ -11,7 +11,8 @@
  *  limitations under the License.
  */
 
-import { APIRequestContext, Page } from '@playwright/test';
+import { APIRequestContext, Page, Response } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
@@ -28,8 +29,7 @@ test.use({ storageState: 'playwright/.auth/admin.json' });
 
 // The navbar pick is saved on the user (defaultDomain) and applied on load, so tests switch
 // domains as a throwaway admin to keep the pick out of parallel tests. Returns the task count
-// the reloaded page requests for the new selection; the waiter is armed only after the save and
-// matches the expected `domain` param, so a count request left over from before can't satisfy it.
+// the reloaded page requests; the waiter is armed only after the save.
 const switchDomain = async (
   apiContext: APIRequestContext,
   page: Page,
@@ -38,19 +38,20 @@ const switchDomain = async (
   await (domain
     ? setPersistedDomain(apiContext, domain.id ?? '')
     : clearPersistedDomain(apiContext));
-  const expectedDomain = domain?.fullyQualifiedName ?? null;
-  const taskCount = page.waitForResponse((response) => {
-    const url = new URL(response.url());
-
-    return (
+  const taskCount = page.waitForResponse(
+    (response) =>
       response.request().method() === 'GET' &&
-      url.pathname.endsWith('/api/v1/tasks/count') &&
-      url.searchParams.get('domain') === expectedDomain
-    );
-  });
+      new URL(response.url()).pathname.endsWith('/api/v1/tasks/count')
+  );
   await page.reload();
 
   return taskCount;
+};
+
+// Tasks are a work queue the navbar pick never narrows, so the count carries no domain.
+const expectUnscopedTaskCount = (response: Response) => {
+  expect(response.status()).toBe(200);
+  expect(new URL(response.url()).searchParams.get('domain')).toBeNull();
 };
 
 test.describe('Domain Filtering - Tasks Refetch on Domain Switch', () => {
@@ -139,89 +140,100 @@ test.describe('Domain Filtering - Tasks Refetch on Domain Switch', () => {
     }
   });
 
-  test('switching domain triggers feed API refetch on entity page', async ({
-    browser,
-  }) => {
-    const { page, apiContext, afterAction } = await loginAsIsolatedAdmin(
-      browser
-    );
-
-    try {
-      await tableInDomainA.visitEntityPage(page);
-      await waitForAllLoadersToDisappear(page);
-
-      const activityFeedTab = page.getByTestId('activity_feed');
-      await activityFeedTab.click();
-      await waitForAllLoadersToDisappear(page);
-
-      const response = await switchDomain(
-        apiContext,
-        page,
-        domainA.responseData
+  test(
+    'switching domain triggers feed API refetch on entity page',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainPickTasks.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, apiContext, afterAction } = await loginAsIsolatedAdmin(
+        browser
       );
 
-      expect(response.status()).toBe(200);
-    } finally {
-      await afterAction();
+      try {
+        await tableInDomainA.visitEntityPage(page);
+        await waitForAllLoadersToDisappear(page);
+
+        const activityFeedTab = page.getByTestId('activity_feed');
+        await activityFeedTab.click();
+        await waitForAllLoadersToDisappear(page);
+
+        const response = await switchDomain(
+          apiContext,
+          page,
+          domainA.responseData
+        );
+
+        expectUnscopedTaskCount(response);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('switching to different domain triggers new feed API call', async ({
-    browser,
-  }) => {
-    const { page, apiContext, afterAction } = await loginAsIsolatedAdmin(
-      browser
-    );
-
-    try {
-      await tableInDomainA.visitEntityPage(page);
-      await waitForAllLoadersToDisappear(page);
-
-      const activityFeedTab = page.getByTestId('activity_feed');
-      await activityFeedTab.click();
-      await waitForAllLoadersToDisappear(page);
-
-      await switchDomain(apiContext, page, domainA.responseData);
-      await waitForAllLoadersToDisappear(page);
-
-      const response = await switchDomain(
-        apiContext,
-        page,
-        domainB.responseData
+  test(
+    'switching to different domain triggers new feed API call',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainPickTasks.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, apiContext, afterAction } = await loginAsIsolatedAdmin(
+        browser
       );
 
-      expect(response.status()).toBe(200);
-    } finally {
-      await afterAction();
+      try {
+        await tableInDomainA.visitEntityPage(page);
+        await waitForAllLoadersToDisappear(page);
+
+        const activityFeedTab = page.getByTestId('activity_feed');
+        await activityFeedTab.click();
+        await waitForAllLoadersToDisappear(page);
+
+        await switchDomain(apiContext, page, domainA.responseData);
+        await waitForAllLoadersToDisappear(page);
+
+        const response = await switchDomain(
+          apiContext,
+          page,
+          domainB.responseData
+        );
+
+        expectUnscopedTaskCount(response);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('selecting All Domains removes domain filter from feed API call', async ({
-    browser,
-  }) => {
-    const { page, apiContext, afterAction } = await loginAsIsolatedAdmin(
-      browser
-    );
+  test(
+    'selecting All Domains removes domain filter from feed API call',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainPickTasks.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, apiContext, afterAction } = await loginAsIsolatedAdmin(
+        browser
+      );
 
-    try {
-      await tableInDomainA.visitEntityPage(page);
-      await waitForAllLoadersToDisappear(page);
+      try {
+        await tableInDomainA.visitEntityPage(page);
+        await waitForAllLoadersToDisappear(page);
 
-      const activityFeedTab = page.getByTestId('activity_feed');
-      await activityFeedTab.click();
-      await waitForAllLoadersToDisappear(page);
+        const activityFeedTab = page.getByTestId('activity_feed');
+        await activityFeedTab.click();
+        await waitForAllLoadersToDisappear(page);
 
-      await switchDomain(apiContext, page, domainA.responseData);
-      await waitForAllLoadersToDisappear(page);
+        await switchDomain(apiContext, page, domainA.responseData);
+        await waitForAllLoadersToDisappear(page);
 
-      // Resolves only on a count request without a `domain` param.
-      const response = await switchDomain(apiContext, page);
+        const response = await switchDomain(apiContext, page);
 
-      expect(response.status()).toBe(200);
-    } finally {
-      await afterAction();
+        expectUnscopedTaskCount(response);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 });
 
 test.describe('Domain Filtering - Task Counts Update', () => {
@@ -277,24 +289,26 @@ test.describe('Domain Filtering - Task Counts Update', () => {
     }
   });
 
-  test('task count API returns counts for created tasks', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await createNewPage(browser);
+  test(
+    'task count API returns counts for created tasks',
+    migratedTo.javaIT('TaskResourceIT#testGetCountReturnsCorrectTotals'),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
 
-    try {
-      const response = await apiContext.get('/api/v1/tasks/count');
+      try {
+        const response = await apiContext.get('/api/v1/tasks/count');
 
-      expect(response.ok()).toBe(true);
-      const counts = await response.json();
+        expect(response.ok()).toBe(true);
+        const counts = await response.json();
 
-      expect(counts).toHaveProperty('open');
-      expect(counts).toHaveProperty('total');
-      expect(counts.total).toBeGreaterThan(0);
-    } finally {
-      await afterAction();
+        expect(counts).toHaveProperty('open');
+        expect(counts).toHaveProperty('total');
+        expect(counts.total).toBeGreaterThan(0);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 });
 
 test.describe('Domain Filtering - Entity Page Activity Feed', () => {
@@ -350,14 +364,44 @@ test.describe('Domain Filtering - Entity Page Activity Feed', () => {
     }
   });
 
-  test('entity page activity feed refetches when domain is switched', async ({
-    browser,
-  }) => {
-    const { page, apiContext, afterAction } = await loginAsIsolatedAdmin(
-      browser
-    );
+  test(
+    'entity page activity feed refetches when domain is switched',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainPickTasks.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const { page, apiContext, afterAction } = await loginAsIsolatedAdmin(
+        browser
+      );
 
-    try {
+      try {
+        await tableInDomain.visitEntityPage(page);
+        await waitForAllLoadersToDisappear(page);
+
+        const activityFeedTab = page.getByTestId('activity_feed');
+        await activityFeedTab.click();
+        await waitForAllLoadersToDisappear(page);
+
+        // Switch domain and verify feeds API is called
+        const response = await switchDomain(
+          apiContext,
+          page,
+          domain.responseData
+        );
+
+        expectUnscopedTaskCount(response);
+      } finally {
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'entity page shows task cards for entity in selected domain',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainPickTasks.browser.test.tsx'
+    ),
+    async ({ page }) => {
       await tableInDomain.visitEntityPage(page);
       await waitForAllLoadersToDisappear(page);
 
@@ -365,42 +409,20 @@ test.describe('Domain Filtering - Entity Page Activity Feed', () => {
       await activityFeedTab.click();
       await waitForAllLoadersToDisappear(page);
 
-      // Switch domain and verify feeds API is called
-      const response = await switchDomain(
-        apiContext,
-        page,
-        domain.responseData
-      );
+      const tasksTab = page.getByTestId('activity-feed-widget-tab-Tasks');
+      if (await tasksTab.isVisible()) {
+        const taskListResponse = waitForTaskListResponse(page);
+        await tasksTab.click();
+        await taskListResponse;
+        await waitForAllLoadersToDisappear(page);
 
-      expect(response.status()).toBe(200);
-    } finally {
-      await afterAction();
+        const taskCards = page.locator('[data-testid="task-feed-card"]');
+        const count = await taskCards.count();
+
+        expect(count).toBeGreaterThan(0);
+      }
     }
-  });
-
-  test('entity page shows task cards for entity in selected domain', async ({
-    page,
-  }) => {
-    await tableInDomain.visitEntityPage(page);
-    await waitForAllLoadersToDisappear(page);
-
-    const activityFeedTab = page.getByTestId('activity_feed');
-    await activityFeedTab.click();
-    await waitForAllLoadersToDisappear(page);
-
-    const tasksTab = page.getByTestId('activity-feed-widget-tab-Tasks');
-    if (await tasksTab.isVisible()) {
-      const taskListResponse = waitForTaskListResponse(page);
-      await tasksTab.click();
-      await taskListResponse;
-      await waitForAllLoadersToDisappear(page);
-
-      const taskCards = page.locator('[data-testid="task-feed-card"]');
-      const count = await taskCards.count();
-
-      expect(count).toBeGreaterThan(0);
-    }
-  });
+  );
 });
 
 test.describe('Domain Filtering - API Validation', () => {
@@ -456,34 +478,42 @@ test.describe('Domain Filtering - API Validation', () => {
     }
   });
 
-  test('GET /tasks returns 200', async ({ browser }) => {
-    const { apiContext, afterAction } = await createNewPage(browser);
+  test(
+    'GET /tasks returns 200',
+    migratedTo.javaIT('TaskResourceIT#testListTasksByStatus'),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
 
-    try {
-      const response = await apiContext.get('/api/v1/tasks');
+      try {
+        const response = await apiContext.get('/api/v1/tasks');
 
-      expect(response.ok()).toBe(true);
-      const body = await response.json();
-      expect(body.data).toBeDefined();
-    } finally {
-      await afterAction();
+        expect(response.ok()).toBe(true);
+        const body = await response.json();
+        expect(body.data).toBeDefined();
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('GET /tasks/count returns task counts', async ({ browser }) => {
-    const { apiContext, afterAction } = await createNewPage(browser);
+  test(
+    'GET /tasks/count returns task counts',
+    migratedTo.javaIT('TaskResourceIT#testGetCountReturnsCorrectTotals'),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
 
-    try {
-      const response = await apiContext.get('/api/v1/tasks/count');
+      try {
+        const response = await apiContext.get('/api/v1/tasks/count');
 
-      expect(response.ok()).toBe(true);
-      const counts = await response.json();
+        expect(response.ok()).toBe(true);
+        const counts = await response.json();
 
-      expect(counts).toHaveProperty('open');
-      expect(counts).toHaveProperty('total');
-      expect(counts.total).toBeGreaterThan(0);
-    } finally {
-      await afterAction();
+        expect(counts).toHaveProperty('open');
+        expect(counts).toHaveProperty('total');
+        expect(counts.total).toBeGreaterThan(0);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 });

@@ -32,6 +32,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -42,6 +43,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.EntityCsv;
+import org.openmetadata.schema.FieldInterface;
 import org.openmetadata.schema.entity.data.Directory;
 import org.openmetadata.schema.entity.data.File;
 import org.openmetadata.schema.entity.services.DriveService;
@@ -66,6 +68,11 @@ import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public class FileRepository extends EntityRepository<File> {
+  private static final List<StoredParentReference<File>> STORED_PARENT_REFERENCES =
+      List.of(
+          new StoredParentReference<>(File::getDirectory, File::setDirectory),
+          new StoredParentReference<>(File::getService, File::setService));
+
   public static final String COLUMN_FIELD = "columns";
   public static final String FILE_SAMPLE_DATA_EXTENSION = "file.sampleData";
   static final String PATCH_FIELDS = "columns";
@@ -232,6 +239,17 @@ public class FileRepository extends EntityRepository<File> {
     if (file.getColumns() != null) {
       applyColumnTags(file.getColumns());
     }
+  }
+
+  // File columns are not in the ChildFieldResolver registry, yet their tags are stored.
+  @Override
+  protected Map<String, List<? extends FieldInterface>> taggedFieldContainers(File file) {
+    return Map.of(COLUMN_FIELD, listOrEmpty(file.getColumns()));
+  }
+
+  @Override
+  protected boolean hasTaggedFields() {
+    return true;
   }
 
   @Override
@@ -528,5 +546,10 @@ public class FileRepository extends EntityRepository<File> {
                   updated.getColumns(),
                   EntityUtil.columnMatch));
     }
+  }
+
+  @Override
+  protected List<StoredParentReference<File>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 }

@@ -13,6 +13,7 @@
 
 import { APIRequestContext, Page } from '@playwright/test';
 import { get } from 'lodash';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
@@ -36,6 +37,7 @@ import {
   waitForDomainAssetsRemoveDryRun,
 } from '../../utils/domain';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
+import { waitForDomainAssetCount } from '../../utils/search';
 import { sidebarClick } from '../../utils/sidebar';
 import { performUserLogin } from '../../utils/user';
 
@@ -101,184 +103,211 @@ test.describe('Domain Expert Permissions', () => {
     await afterAction();
   });
 
-  test('Domain expert can edit domain description and tags', async ({
-    browser,
-  }) => {
-    const { page: expertPage, afterAction } = await performUserLogin(
-      browser,
-      testResources.expertUser
-    );
+  test(
+    'Domain expert can edit domain description and tags',
+    migratedTo.javaIT(
+      'DomainAccessIT#aDomainsExpertMayEditItsDescriptionAndTags'
+    ),
+    async ({ browser }) => {
+      const { page: expertPage, afterAction } = await performUserLogin(
+        browser,
+        testResources.expertUser
+      );
 
-    await sidebarClick(expertPage, SidebarItem.DOMAIN);
-    await selectDomain(expertPage, testResources.domain.data);
+      await sidebarClick(expertPage, SidebarItem.DOMAIN);
+      await selectDomain(expertPage, testResources.domain.data);
 
-    await expect(expertPage.getByTestId('edit-description')).toBeVisible();
-    await expect(
-      expertPage.getByTestId('tags-container').getByTestId('add-tag')
-    ).toBeVisible();
+      await expect(expertPage.getByTestId('edit-description')).toBeVisible();
+      await expect(
+        expertPage.getByTestId('tags-container').getByTestId('add-tag')
+      ).toBeVisible();
 
-    await afterAction();
-  });
+      await afterAction();
+    }
+  );
 
-  test('Domain expert can manage data products', async ({ browser }) => {
-    const { page: expertPage, afterAction } = await performUserLogin(
-      browser,
-      testResources.expertUser
-    );
+  test(
+    'Domain expert can manage data products',
+    migratedTo.javaIT(
+      'DomainAccessIT#aDataProductsExpertMayEditItsDescription'
+    ),
+    async ({ browser }) => {
+      const { page: expertPage, afterAction } = await performUserLogin(
+        browser,
+        testResources.expertUser
+      );
 
-    await sidebarClick(expertPage, SidebarItem.DATA_PRODUCT);
-    await selectDataProduct(expertPage, testResources.dataProduct.responseData);
+      await sidebarClick(expertPage, SidebarItem.DATA_PRODUCT);
+      await selectDataProduct(
+        expertPage,
+        testResources.dataProduct.responseData
+      );
 
-    await expect(expertPage.getByTestId('edit-description')).toBeVisible();
+      await expect(expertPage.getByTestId('edit-description')).toBeVisible();
 
-    await afterAction();
-  });
+      await afterAction();
+    }
+  );
 });
 
 test.describe('Move Assets Between Domains', () => {
-  test('Move table from one domain to another via API', async ({ page }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain1 = new Domain();
-    const domain2 = new Domain();
-    const table = new TableClass();
+  test(
+    'Move table from one domain to another via API',
+    migratedTo.split(
+      'src/test/browser/domains/DomainAssetsScope.browser.test.tsx',
+      'DomainSearchAssetsIT#aMovedAssetLeavesItsOldDomainsAssets'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain1 = new Domain();
+      const domain2 = new Domain();
+      const table = new TableClass();
 
-    try {
-      await domain1.create(apiContext);
-      await domain2.create(apiContext);
-      await table.create(apiContext);
+      try {
+        await domain1.create(apiContext);
+        await domain2.create(apiContext);
+        await table.create(apiContext);
 
-      await table.patch({
-        apiContext,
-        patchData: [
-          {
-            op: 'add',
-            path: '/domains',
-            value: [
-              {
-                id: domain1.responseData.id,
-                type: 'domain',
-              },
-            ],
-          },
-        ],
-      });
+        await table.patch({
+          apiContext,
+          patchData: [
+            {
+              op: 'add',
+              path: '/domains',
+              value: [
+                {
+                  id: domain1.responseData.id,
+                  type: 'domain',
+                },
+              ],
+            },
+          ],
+        });
 
-      await page.goto(
-        `/table/${encodeURIComponent(
-          table.entityResponseData.fullyQualifiedName
-        )}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-
-      await expect(
-        page.locator('[data-testid="domain-link"]').first()
-      ).toContainText(domain1.data.displayName);
-
-      await table.patch({
-        apiContext,
-        patchData: [
-          {
-            op: 'replace',
-            path: '/domains',
-            value: [
-              {
-                id: domain2.responseData.id,
-                type: 'domain',
-              },
-            ],
-          },
-        ],
-      });
-
-      await page.reload({ waitUntil: 'domcontentloaded' });
-
-      await expect(
-        page.locator('[data-testid="domain-link"]').first()
-      ).toContainText(domain2.data.displayName);
-
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectDomain(page, domain1.data);
-      await page.getByTestId('assets').click();
-      await checkAssetsCount(page, 0);
-
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectDomain(page, domain2.data);
-      await page.getByTestId('assets').click();
-      await checkAssetsCount(page, 1);
-    } finally {
-      await table.delete(apiContext);
-      await domain1.delete(apiContext);
-      await domain2.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Move asset from domain to subdomain via API', async ({ page }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
-    const subDomain = new SubDomain(domain);
-    const table = new TableClass();
-
-    try {
-      await domain.create(apiContext);
-      await subDomain.create(apiContext);
-      await table.create(apiContext);
-
-      await table.patch({
-        apiContext,
-        patchData: [
-          {
-            op: 'add',
-            path: '/domains',
-            value: [
-              {
-                id: domain.responseData.id,
-                type: 'domain',
-              },
-            ],
-          },
-        ],
-      });
-
-      await table.patch({
-        apiContext,
-        patchData: [
-          {
-            op: 'replace',
-            path: '/domains',
-            value: [
-              {
-                id: subDomain.responseData.id,
-                type: 'domain',
-              },
-            ],
-          },
-        ],
-      });
-
-      await page.goto(
-        `/table/${encodeURIComponent(
-          table.entityResponseData.fullyQualifiedName
-        )}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-
-      const domainLinks = page.locator('[data-testid="domain-link"]');
-      const count = await domainLinks.count();
-
-      if (count > 0) {
-        await expect(domainLinks.first()).toContainText(
-          subDomain.data.displayName
+        await page.goto(
+          `/table/${encodeURIComponent(
+            table.entityResponseData.fullyQualifiedName
+          )}`,
+          { waitUntil: 'domcontentloaded' }
         );
+
+        await expect(
+          page.locator('[data-testid="domain-link"]').first()
+        ).toContainText(domain1.data.displayName);
+
+        await table.patch({
+          apiContext,
+          patchData: [
+            {
+              op: 'replace',
+              path: '/domains',
+              value: [
+                {
+                  id: domain2.responseData.id,
+                  type: 'domain',
+                },
+              ],
+            },
+          ],
+        });
+
+        await page.reload({ waitUntil: 'domcontentloaded' });
+
+        await expect(
+          page.locator('[data-testid="domain-link"]').first()
+        ).toContainText(domain2.data.displayName);
+
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await selectDomain(page, domain1.data);
+        await page.getByTestId('assets').click();
+        await checkAssetsCount(page, 0);
+
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await selectDomain(page, domain2.data);
+        await page.getByTestId('assets').click();
+        await checkAssetsCount(page, 1);
+      } finally {
+        await table.delete(apiContext);
+        await domain1.delete(apiContext);
+        await domain2.delete(apiContext);
+        await afterAction();
       }
-    } finally {
-      await table.delete(apiContext);
-      await subDomain.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
+
+  test(
+    'Move asset from domain to subdomain via API',
+    migratedTo.split(
+      'src/test/browser/domains/DomainAssetsScope.browser.test.tsx',
+      'DomainSearchAssetsIT#anAssetMovedIntoASubdomainStaysUnderItsParent'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
+      const subDomain = new SubDomain(domain);
+      const table = new TableClass();
+
+      try {
+        await domain.create(apiContext);
+        await subDomain.create(apiContext);
+        await table.create(apiContext);
+
+        await table.patch({
+          apiContext,
+          patchData: [
+            {
+              op: 'add',
+              path: '/domains',
+              value: [
+                {
+                  id: domain.responseData.id,
+                  type: 'domain',
+                },
+              ],
+            },
+          ],
+        });
+
+        await table.patch({
+          apiContext,
+          patchData: [
+            {
+              op: 'replace',
+              path: '/domains',
+              value: [
+                {
+                  id: subDomain.responseData.id,
+                  type: 'domain',
+                },
+              ],
+            },
+          ],
+        });
+
+        await page.goto(
+          `/table/${encodeURIComponent(
+            table.entityResponseData.fullyQualifiedName
+          )}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
+
+        const domainLinks = page.locator('[data-testid="domain-link"]');
+        const count = await domainLinks.count();
+
+        if (count > 0) {
+          await expect(domainLinks.first()).toContainText(
+            subDomain.data.displayName
+          );
+        }
+      } finally {
+        await table.delete(apiContext);
+        await subDomain.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
 });
 
 test.describe('Subdomain Permissions', () => {
@@ -373,263 +402,321 @@ test.describe('Subdomain Permissions', () => {
     await afterAction();
   });
 
-  test('User with domain access can view subdomains', async ({ browser }) => {
-    const { page: userPage, afterAction } = await performUserLogin(
-      browser,
-      testResources.testUser
-    );
+  test(
+    'User with domain access can view subdomains',
+    migratedTo.split(
+      'src/test/browser/domains/DataProductSubdomains.browser.test.tsx',
+      'DomainAccessIT#aDomainOnlyUserReachesTheSubdomainsOfTheirDomain'
+    ),
+    async ({ browser }) => {
+      const { page: userPage, afterAction } = await performUserLogin(
+        browser,
+        testResources.testUser
+      );
 
-    await sidebarClick(userPage, SidebarItem.DOMAIN);
-    await selectDomain(userPage, testResources.domain.data);
+      await sidebarClick(userPage, SidebarItem.DOMAIN);
+      await selectDomain(userPage, testResources.domain.data);
 
-    await userPage.getByTestId('subdomains').click();
+      await userPage.getByTestId('subdomains').click();
 
-    await expect(
-      userPage.getByTestId(testResources.subDomain.data.name)
-    ).toBeVisible();
+      await expect(
+        userPage.getByTestId(testResources.subDomain.data.name)
+      ).toBeVisible();
 
-    await afterAction();
-  });
+      await afterAction();
+    }
+  );
 
-  test('User can access subdomain details page', async ({ browser }) => {
-    const { page: userPage, afterAction } = await performUserLogin(
-      browser,
-      testResources.testUser
-    );
+  test(
+    'User can access subdomain details page',
+    migratedTo.split(
+      'src/test/browser/domains/DataProductSubdomains.browser.test.tsx',
+      'DomainAccessIT#aDomainOnlyUserReachesTheSubdomainsOfTheirDomain'
+    ),
+    async ({ browser }) => {
+      const { page: userPage, afterAction } = await performUserLogin(
+        browser,
+        testResources.testUser
+      );
 
-    const subDomainFqn =
-      testResources.subDomain.responseData.fullyQualifiedName;
-    await userPage.goto(`/domain/${encodeURIComponent(subDomainFqn)}`, {
-      waitUntil: 'domcontentloaded',
-    });
-    await waitForAllLoadersToDisappear(userPage);
+      const subDomainFqn =
+        testResources.subDomain.responseData.fullyQualifiedName;
+      await userPage.goto(`/domain/${encodeURIComponent(subDomainFqn)}`, {
+        waitUntil: 'domcontentloaded',
+      });
+      await waitForAllLoadersToDisappear(userPage);
 
-    await expect(
-      userPage.getByTestId('entity-header-display-name')
-    ).toContainText(testResources.subDomain.data.displayName);
+      await expect(
+        userPage.getByTestId('entity-header-display-name')
+      ).toContainText(testResources.subDomain.data.displayName);
 
-    await afterAction();
-  });
+      await afterAction();
+    }
+  );
 });
 
 test.describe('Domain Version History', () => {
-  test('Domain version history shows changes', async ({ page }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
+  test(
+    'Domain version history shows changes',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainAdvancedPage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
 
-    try {
-      await domain.create(apiContext);
+      try {
+        await domain.create(apiContext);
 
-      await domain.patch({
-        apiContext,
-        patchData: [
-          {
-            op: 'replace',
-            path: '/description',
-            value: 'Updated domain description for version test',
-          },
-        ],
-      });
-
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectDomain(page, domain.data);
-
-      await page.getByTestId('version-button').waitFor({
-        state: 'visible',
-      });
-
-      await expect(page.getByTestId('version-button')).toContainText('0.2');
-
-      await page.getByTestId('version-button').click();
-
-      await expect(page.locator('.version-data')).toBeVisible();
-    } finally {
-      await domain.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Data product version history shows changes', async ({ page }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
-    const dataProduct = new DataProduct([domain]);
-
-    try {
-      await domain.create(apiContext);
-      await dataProduct.create(apiContext);
-
-      await apiContext.patch(
-        `/api/v1/dataProducts/${dataProduct.responseData.id}`,
-        {
-          data: [
+        await domain.patch({
+          apiContext,
+          patchData: [
             {
               op: 'replace',
               path: '/description',
-              value: 'Updated data product description for version test',
+              value: 'Updated domain description for version test',
             },
           ],
-          headers: {
-            'Content-Type': 'application/json-patch+json',
-          },
-        }
-      );
+        });
 
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await selectDataProduct(page, dataProduct.responseData);
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await selectDomain(page, domain.data);
 
-      await page.getByTestId('version-button').waitFor({
-        state: 'visible',
-      });
+        await page.getByTestId('version-button').waitFor({
+          state: 'visible',
+        });
 
-      await expect(page.getByTestId('version-button')).toContainText('0.2');
-    } finally {
-      await dataProduct.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
+        await expect(page.getByTestId('version-button')).toContainText('0.2');
+
+        await page.getByTestId('version-button').click();
+
+        await expect(page.locator('.version-data')).toBeVisible();
+      } finally {
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
+
+  test(
+    'Data product version history shows changes',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainAdvancedPage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
+      const dataProduct = new DataProduct([domain]);
+
+      try {
+        await domain.create(apiContext);
+        await dataProduct.create(apiContext);
+
+        await apiContext.patch(
+          `/api/v1/dataProducts/${dataProduct.responseData.id}`,
+          {
+            data: [
+              {
+                op: 'replace',
+                path: '/description',
+                value: 'Updated data product description for version test',
+              },
+            ],
+            headers: {
+              'Content-Type': 'application/json-patch+json',
+            },
+          }
+        );
+
+        await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+        await selectDataProduct(page, dataProduct.responseData);
+
+        await page.getByTestId('version-button').waitFor({
+          state: 'visible',
+        });
+
+        await expect(page.getByTestId('version-button')).toContainText('0.2');
+      } finally {
+        await dataProduct.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
 });
 
 test.describe('Domain Description Editing', () => {
-  test('Admin can edit domain description', async ({ page }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
+  test(
+    'Admin can edit domain description',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainAdvancedPage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
 
-    try {
-      await domain.create(apiContext);
+      try {
+        await domain.create(apiContext);
 
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectDomain(page, domain.data);
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await selectDomain(page, domain.data);
 
-      await page.getByTestId('edit-description').click();
-      await page.locator('.om-block-editor[contenteditable="true"]').clear();
-      await page
-        .locator('.om-block-editor[contenteditable="true"]')
-        .fill('Updated domain description via UI');
+        await page.getByTestId('edit-description').click();
+        await page.locator('.om-block-editor[contenteditable="true"]').clear();
+        await page
+          .locator('.om-block-editor[contenteditable="true"]')
+          .fill('Updated domain description via UI');
 
-      const saveRes = page.waitForResponse('/api/v1/domains/*');
-      await page.getByTestId('save').click();
-      await saveRes;
+        const saveRes = page.waitForResponse('/api/v1/domains/*');
+        await page.getByTestId('save').click();
+        await saveRes;
 
-      await expect(
-        page.locator('.om-block-editor[contenteditable="false"]')
-      ).toContainText('Updated domain description via UI');
-    } finally {
-      await domain.delete(apiContext);
-      await afterAction();
+        await expect(
+          page.locator('.om-block-editor[contenteditable="false"]')
+        ).toContainText('Updated domain description via UI');
+      } finally {
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('Admin can edit data product description', async ({ page }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
-    const dataProduct = new DataProduct([domain]);
+  test(
+    'Admin can edit data product description',
+    migratedTo.browser(
+      'src/test/browser/domains/DataProductSubdomains.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
+      const dataProduct = new DataProduct([domain]);
 
-    try {
-      await domain.create(apiContext);
-      await dataProduct.create(apiContext);
+      try {
+        await domain.create(apiContext);
+        await dataProduct.create(apiContext);
 
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await selectDataProduct(page, dataProduct.responseData);
+        await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+        await selectDataProduct(page, dataProduct.responseData);
 
-      await page.getByTestId('edit-description').click();
-      await page.locator('.om-block-editor[contenteditable="true"]').clear();
-      await page
-        .locator('.om-block-editor[contenteditable="true"]')
-        .fill('Updated data product description via UI');
+        await page.getByTestId('edit-description').click();
+        await page.locator('.om-block-editor[contenteditable="true"]').clear();
+        await page
+          .locator('.om-block-editor[contenteditable="true"]')
+          .fill('Updated data product description via UI');
 
-      const saveRes = page.waitForResponse('/api/v1/dataProducts/*');
-      await page.getByTestId('save').click();
-      await saveRes;
+        const saveRes = page.waitForResponse('/api/v1/dataProducts/*');
+        await page.getByTestId('save').click();
+        await saveRes;
 
-      await expect(
-        page.locator('.om-block-editor[contenteditable="false"]')
-      ).toContainText('Updated data product description via UI');
-    } finally {
-      await dataProduct.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
+        await expect(
+          page.locator('.om-block-editor[contenteditable="false"]')
+        ).toContainText('Updated data product description via UI');
+      } finally {
+        await dataProduct.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 });
 
 test.describe('Bulk Domain Asset Operations', () => {
-  test('Add multiple assets to domain at once', async ({ page }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const { assets, assetCleanup } = await setupAssetsForDomain(page);
-    const domain = new Domain();
+  test(
+    'Add multiple assets to domain at once',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainAssetsDryRun.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const { assets, assetCleanup } = await setupAssetsForDomain(page);
+      const domain = new Domain();
 
-    try {
-      await domain.create(apiContext);
+      try {
+        await domain.create(apiContext);
 
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await addAssetsToDomain(page, domain, assets);
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await addAssetsToDomain(page, domain, assets);
 
-      await checkAssetsCount(page, assets.length);
-    } finally {
-      await domain.delete(apiContext);
-      await assetCleanup();
-      await afterAction();
+        await checkAssetsCount(page, assets.length);
+      } finally {
+        await domain.delete(apiContext);
+        await assetCleanup();
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('Remove multiple assets from domain at once', async ({ page }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const { assets, assetCleanup } = await setupAssetsForDomain(page);
-    const domain = new Domain();
+  test(
+    'Remove multiple assets from domain at once',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainAssetsDryRun.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const { assets, assetCleanup } = await setupAssetsForDomain(page);
+      const domain = new Domain();
 
-    try {
-      await domain.create(apiContext);
+      try {
+        await domain.create(apiContext);
 
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await addAssetsToDomain(page, domain, assets);
-      await checkAssetsCount(page, assets.length);
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await addAssetsToDomain(page, domain, assets);
+        await checkAssetsCount(page, assets.length);
 
-      for (const asset of assets) {
-        const name = get(asset, 'entityResponseData.name') as
-          | string
-          | undefined;
-        const fqn = get(asset, 'entityResponseData.fullyQualifiedName') as
-          | string
-          | undefined;
+        for (const asset of assets) {
+          const name = get(asset, 'entityResponseData.name') as
+            | string
+            | undefined;
+          const fqn = get(asset, 'entityResponseData.fullyQualifiedName') as
+            | string
+            | undefined;
 
-        if (!name || !fqn) {
-          throw new Error(
-            `Remove multiple assets: asset missing entityResponseData.name or fullyQualifiedName. Got name=${name}, fqn=${fqn}`
+          if (!name || !fqn) {
+            throw new Error(
+              `Remove multiple assets: asset missing entityResponseData.name or fullyQualifiedName. Got name=${name}, fqn=${fqn}`
+            );
+          }
+
+          // Narrow before check — same pattern as removeAssetsFromDataProduct.
+          // The asset tab wraps the search value into `*<value>*`, so match
+          // the name anywhere in the URL and let the next iteration's fill
+          // overwrite (no inter-iteration clear needed).
+          const searchRes = page.waitForResponse(
+            (response) =>
+              response.url().includes('/api/v1/search/query') &&
+              response.url().includes(name)
           );
+          await page.getByTestId('searchbar').fill(name);
+          await searchRes;
+          await waitForAllLoadersToDisappear(page);
+
+          await page
+            .locator(`[data-testid="table-data-card_${fqn}"]`)
+            .getByTestId('asset-checkbox')
+            .click();
         }
 
-        // Narrow before check — same pattern as removeAssetsFromDataProduct.
-        // The asset tab wraps the search value into `*<value>*`, so match
-        // the name anywhere in the URL and let the next iteration's fill
-        // overwrite (no inter-iteration clear needed).
-        const searchRes = page.waitForResponse(
-          (response) =>
-            response.url().includes('/api/v1/search/query') &&
-            response.url().includes(name)
+        // A dry-run PUT precedes the commit on the same URL; reloading after
+        // only the dry-run can abort the commit and leave every asset in place.
+        const removeRes = waitForDomainAssetsRemoveCommit(page);
+        await page.getByTestId('delete-all-button').click();
+        await removeRes;
+        // The badge reads the count once per load; reload only once it is 0.
+        await waitForDomainAssetCount(
+          page,
+          domain.responseData.fullyQualifiedName ?? domain.data.name,
+          0
         );
-        await page.getByTestId('searchbar').fill(name);
-        await searchRes;
-        await waitForAllLoadersToDisappear(page);
 
-        await page
-          .locator(`[data-testid="table-data-card_${fqn}"]`)
-          .getByTestId('asset-checkbox')
-          .click();
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await checkAssetsCount(page, 0);
+      } finally {
+        await domain.delete(apiContext);
+        await assetCleanup();
+        await afterAction();
       }
-
-      const removeRes = page.waitForResponse('/api/v1/domains/*/assets/remove');
-      await page.getByTestId('delete-all-button').click();
-      await removeRes;
-
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await checkAssetsCount(page, 0);
-    } finally {
-      await domain.delete(apiContext);
-      await assetCleanup();
-      await afterAction();
     }
-  });
+  );
 });
 
 test.describe('Cross-Domain Access Denial', () => {
@@ -766,252 +853,296 @@ test.describe('Cross-Domain Access Denial', () => {
     await afterAction();
   });
 
-  test('User can access assets in their domain', async ({ browser }) => {
-    const { page: userPage, afterAction } = await performUserLogin(
-      browser,
-      testResources.testUser
-    );
+  test(
+    'User can access assets in their domain',
+    migratedTo.split(
+      'src/test/browser/domains/DomainPermissions.browser.test.tsx',
+      'DomainIsolationIT#test_userDomainChange_appliesToAuthorizationImmediately'
+    ),
+    async ({ browser }) => {
+      const { page: userPage, afterAction } = await performUserLogin(
+        browser,
+        testResources.testUser
+      );
 
-    const tableFqn =
-      testResources.accessibleTable.entityResponseData.fullyQualifiedName;
-    await userPage.goto(`/table/${encodeURIComponent(tableFqn)}`, {
-      waitUntil: 'domcontentloaded',
-    });
-    await waitForAllLoadersToDisappear(userPage);
+      const tableFqn =
+        testResources.accessibleTable.entityResponseData.fullyQualifiedName;
+      await userPage.goto(`/table/${encodeURIComponent(tableFqn)}`, {
+        waitUntil: 'domcontentloaded',
+      });
+      await waitForAllLoadersToDisappear(userPage);
 
-    await expect(
-      userPage.getByTestId('permission-error-placeholder')
-    ).not.toBeVisible();
-    await expect(userPage.getByTestId('entity-header-title')).toBeVisible();
+      await expect(
+        userPage.getByTestId('permission-error-placeholder')
+      ).not.toBeVisible();
+      await expect(userPage.getByTestId('entity-header-title')).toBeVisible();
 
-    await afterAction();
-  });
+      await afterAction();
+    }
+  );
 
-  test('User with domain policy is restricted by policy rules', async ({
-    browser,
-  }) => {
-    const { page: userPage, afterAction } = await performUserLogin(
-      browser,
-      testResources.testUser
-    );
+  test(
+    'User with domain policy is restricted by policy rules',
+    migratedTo.split(
+      'src/test/browser/domains/DomainPermissions.browser.test.tsx',
+      'DomainIsolationIT#test_userDomainChange_appliesToAuthorizationImmediately'
+    ),
+    async ({ browser }) => {
+      const { page: userPage, afterAction } = await performUserLogin(
+        browser,
+        testResources.testUser
+      );
 
-    const tableFqn =
-      testResources.accessibleTable.entityResponseData.fullyQualifiedName;
-    await userPage.goto(`/table/${encodeURIComponent(tableFqn)}`, {
-      waitUntil: 'domcontentloaded',
-    });
-    await waitForAllLoadersToDisappear(userPage);
+      const tableFqn =
+        testResources.accessibleTable.entityResponseData.fullyQualifiedName;
+      await userPage.goto(`/table/${encodeURIComponent(tableFqn)}`, {
+        waitUntil: 'domcontentloaded',
+      });
+      await waitForAllLoadersToDisappear(userPage);
 
-    await expect(userPage.getByTestId('entity-header-title')).toBeVisible();
+      await expect(userPage.getByTestId('entity-header-title')).toBeVisible();
 
-    await afterAction();
-  });
+      await afterAction();
+    }
+  );
 });
 
 test.describe('Domain Type Behavior', () => {
-  test('Create domain with Source System type', async ({ page }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain({
-      name: `PW_Domain_SourceSystem_${uuid()}`,
-      displayName: `PW Domain SourceSystem ${uuid()}`,
-      description: 'Source system domain type test',
-      domainType: 'Source-aligned',
-      fullyQualifiedName: `PW_Domain_SourceSystem_${uuid()}`,
-    });
+  test(
+    'Create domain with Source System type',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainAdvancedPage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain({
+        name: `PW_Domain_SourceSystem_${uuid()}`,
+        displayName: `PW Domain SourceSystem ${uuid()}`,
+        description: 'Source system domain type test',
+        domainType: 'Source-aligned',
+        fullyQualifiedName: `PW_Domain_SourceSystem_${uuid()}`,
+      });
 
-    try {
-      await domain.create(apiContext);
+      try {
+        await domain.create(apiContext);
 
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectDomain(page, domain.data);
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await selectDomain(page, domain.data);
 
-      await expect(page.getByTestId('domain-type-label')).toContainText(
-        'Source-aligned'
-      );
-    } finally {
-      await domain.delete(apiContext);
-      await afterAction();
+        await expect(page.getByTestId('domain-type-label')).toContainText(
+          'Source-aligned'
+        );
+      } finally {
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('Create domain with Consumer-aligned type', async ({ page }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain({
-      name: `PW_Domain_Consumer_${uuid()}`,
-      displayName: `PW Domain Consumer ${uuid()}`,
-      description: 'Consumer-aligned domain type test',
-      domainType: 'Consumer-aligned',
-      fullyQualifiedName: `PW_Domain_Consumer_${uuid()}`,
-    });
+  test(
+    'Create domain with Consumer-aligned type',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainAdvancedPage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain({
+        name: `PW_Domain_Consumer_${uuid()}`,
+        displayName: `PW Domain Consumer ${uuid()}`,
+        description: 'Consumer-aligned domain type test',
+        domainType: 'Consumer-aligned',
+        fullyQualifiedName: `PW_Domain_Consumer_${uuid()}`,
+      });
 
-    try {
-      await domain.create(apiContext);
+      try {
+        await domain.create(apiContext);
 
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectDomain(page, domain.data);
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await selectDomain(page, domain.data);
 
-      await expect(page.getByTestId('domain-type-label')).toContainText(
-        'Consumer-aligned'
-      );
-    } finally {
-      await domain.delete(apiContext);
-      await afterAction();
+        await expect(page.getByTestId('domain-type-label')).toContainText(
+          'Consumer-aligned'
+        );
+      } finally {
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 });
 
 test.describe('Data Product Asset Management', () => {
-  test('Move assets between data products', async ({ page }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
-    const dataProduct1 = new DataProduct([domain]);
-    const dataProduct2 = new DataProduct([domain]);
-    const table = new TableClass();
+  test(
+    'Move assets between data products',
+    migratedTo.browser(
+      'src/test/browser/domains/DataProductAssets.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
+      const dataProduct1 = new DataProduct([domain]);
+      const dataProduct2 = new DataProduct([domain]);
+      const table = new TableClass();
 
-    try {
-      await domain.create(apiContext);
-      await dataProduct1.create(apiContext);
-      await dataProduct2.create(apiContext);
-      await table.create(apiContext);
+      try {
+        await domain.create(apiContext);
+        await dataProduct1.create(apiContext);
+        await dataProduct2.create(apiContext);
+        await table.create(apiContext);
 
-      await table.patch({
-        apiContext,
-        patchData: [
-          {
-            op: 'add',
-            path: '/domains',
-            value: [
-              {
-                id: domain.responseData.id,
-                type: 'domain',
-              },
-            ],
-          },
-        ],
-      });
+        await table.patch({
+          apiContext,
+          patchData: [
+            {
+              op: 'add',
+              path: '/domains',
+              value: [
+                {
+                  id: domain.responseData.id,
+                  type: 'domain',
+                },
+              ],
+            },
+          ],
+        });
 
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await selectDataProduct(page, dataProduct1.responseData);
-      await page.getByTestId('assets').click();
-      await page.getByTestId('data-product-details-add-button').click();
-      await waitForAllLoadersToDisappear(page);
+        await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+        await selectDataProduct(page, dataProduct1.responseData);
+        await page.getByTestId('assets').click();
+        await page.getByTestId('data-product-details-add-button').click();
+        await waitForAllLoadersToDisappear(page);
 
-      const tableName = table.entityResponseData.name;
-      const tableFqn = table.entityResponseData.fullyQualifiedName;
-      const searchRes = page.waitForResponse(
-        `/api/v1/search/query?q=${tableName}&index=all&from=0&size=25&*`
-      );
-      await page.getByTestId('searchbar').fill(tableName);
-      await searchRes;
+        const tableName = table.entityResponseData.name;
+        const tableFqn = table.entityResponseData.fullyQualifiedName;
+        const searchRes = page.waitForResponse(
+          `/api/v1/search/query?q=${tableName}&index=all&from=0&size=25&*`
+        );
+        await page.getByTestId('searchbar').fill(tableName);
+        await searchRes;
 
-      await page
-        .locator(`[data-testid="table-data-card_${tableFqn}"]`)
-        .getByTestId('asset-checkbox')
-        .click();
+        await page
+          .locator(`[data-testid="table-data-card_${tableFqn}"]`)
+          .getByTestId('asset-checkbox')
+          .click();
 
-      const addRes = page.waitForResponse('/api/v1/dataProducts/*/assets/add');
-      await page.getByTestId('save-btn').click();
-      await addRes;
+        const addRes = page.waitForResponse(
+          '/api/v1/dataProducts/*/assets/add'
+        );
+        await page.getByTestId('save-btn').click();
+        await addRes;
 
-      await checkAssetsCount(page, 1);
+        await checkAssetsCount(page, 1);
 
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await selectDataProduct(page, dataProduct2.responseData);
-      await page.getByTestId('assets').click();
-      await checkAssetsCount(page, 0);
-    } finally {
-      await table.delete(apiContext);
-      await dataProduct1.delete(apiContext);
-      await dataProduct2.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
+        await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+        await selectDataProduct(page, dataProduct2.responseData);
+        await page.getByTestId('assets').click();
+        await checkAssetsCount(page, 0);
+      } finally {
+        await table.delete(apiContext);
+        await dataProduct1.delete(apiContext);
+        await dataProduct2.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 });
 
 test.describe('Domain Search and Filter', () => {
-  test('Search for domain by name', async ({ page }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const uniqueId = uuid();
-    const domain = new Domain({
-      name: `SearchTestDomain_${uniqueId}`,
-      displayName: `Search Test Domain ${uniqueId}`,
-      description: 'Domain for search testing',
-      domainType: 'Aggregate',
-      fullyQualifiedName: `SearchTestDomain_${uniqueId}`,
-    });
-
-    try {
-      await domain.create(apiContext);
-
-      await sidebarClick(page, SidebarItem.DOMAIN);
-
-      const searchBox = page
-        .getByTestId('page-layout-v1')
-        .getByPlaceholder('Search');
-
-      const domainSearchResponse = page.waitForResponse(
-        '/api/v1/search/query?q=*&index=domain*'
-      );
-      await searchBox.fill(`SearchTestDomain_${uniqueId}`);
-
-      await domainSearchResponse;
-
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(page.getByTestId(domain.data.name)).toBeVisible();
-    } finally {
-      await domain.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('Filter assets by domain from explore page', async ({ page }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
-    const domain = new Domain();
-    const table = new TableClass();
-
-    try {
-      await domain.create(apiContext);
-      await table.create(apiContext);
-
-      await table.patch({
-        apiContext,
-        patchData: [
-          {
-            op: 'add',
-            path: '/domains',
-            value: [
-              {
-                id: domain.responseData.id,
-                type: 'domain',
-              },
-            ],
-          },
-        ],
+  test(
+    'Search for domain by name',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainAdvancedPage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const uniqueId = uuid();
+      const domain = new Domain({
+        name: `SearchTestDomain_${uniqueId}`,
+        displayName: `Search Test Domain ${uniqueId}`,
+        description: 'Domain for search testing',
+        domainType: 'Aggregate',
+        fullyQualifiedName: `SearchTestDomain_${uniqueId}`,
       });
 
-      await page.goto('/explore/tables', { waitUntil: 'domcontentloaded' });
+      try {
+        await domain.create(apiContext);
 
-      await page.getByTestId('domain-dropdown').click();
+        await sidebarClick(page, SidebarItem.DOMAIN);
 
-      const domainTag = page.getByTestId(
-        `tag-${domain.responseData.fullyQualifiedName}`
-      );
+        const searchBox = page
+          .getByTestId('page-layout-v1')
+          .getByPlaceholder('Search');
 
-      if (await domainTag.isVisible()) {
-        await domainTag.click();
-
-        await expect(page.getByTestId('domain-dropdown')).toContainText(
-          domain.data.displayName
+        const domainSearchResponse = page.waitForResponse(
+          '/api/v1/search/query?q=*&index=domain*'
         );
+        await searchBox.fill(`SearchTestDomain_${uniqueId}`);
+
+        await domainSearchResponse;
+
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(page.getByTestId(domain.data.name)).toBeVisible();
+      } finally {
+        await domain.delete(apiContext);
+        await afterAction();
       }
-    } finally {
-      await table.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
+
+  test(
+    'Filter assets by domain from explore page',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainExploreScope.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const { afterAction, apiContext } = await getApiContext(page);
+      const domain = new Domain();
+      const table = new TableClass();
+
+      try {
+        await domain.create(apiContext);
+        await table.create(apiContext);
+
+        await table.patch({
+          apiContext,
+          patchData: [
+            {
+              op: 'add',
+              path: '/domains',
+              value: [
+                {
+                  id: domain.responseData.id,
+                  type: 'domain',
+                },
+              ],
+            },
+          ],
+        });
+
+        await page.goto('/explore/tables', { waitUntil: 'domcontentloaded' });
+
+        await page.getByTestId('domain-dropdown').click();
+
+        const domainTag = page.getByTestId(
+          `tag-${domain.responseData.fullyQualifiedName}`
+        );
+
+        if (await domainTag.isVisible()) {
+          await domainTag.click();
+
+          await expect(page.getByTestId('domain-dropdown')).toContainText(
+            domain.data.displayName
+          );
+        }
+      } finally {
+        await table.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
 });
 
 test.describe('Domain asset dryRun — remove confirmation', () => {
@@ -1055,203 +1186,224 @@ test.describe('Domain asset dryRun — remove confirmation', () => {
       .click();
   };
 
-  test('single-asset remove with linked data product shows preview and commits on Remove Anyway', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const domain = new Domain();
-    const table = new TableClass();
-    const dataProduct = new DataProduct([domain]);
+  test(
+    'single-asset remove with linked data product shows preview and commits on Remove Anyway',
+    migratedTo.split(
+      'src/test/browser/domains/DomainAssetsDryRun.browser.test.tsx',
+      'DomainBulkAssetsDryRunIT#test_dryRunRemove_includesDataProductWarning'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const domain = new Domain();
+      const table = new TableClass();
+      const dataProduct = new DataProduct([domain]);
 
-    try {
-      await Promise.all([domain.create(apiContext), table.create(apiContext)]);
-      await addAssetToDomainViaApi(apiContext, domain, {
-        id: table.entityResponseData.id ?? '',
-        type: 'table',
-      });
-      await dataProduct.create(apiContext);
-      await dataProduct.addAssets(apiContext, [
-        {
+      try {
+        await Promise.all([
+          domain.create(apiContext),
+          table.create(apiContext),
+        ]);
+        await addAssetToDomainViaApi(apiContext, domain, {
           id: table.entityResponseData.id ?? '',
           type: 'table',
-        },
-      ]);
-
-      await navigateToDomainAssets(page, domain);
-      await selectAssetCardCheckbox(page, table);
-
-      const dryRunPromise = waitForDomainAssetsRemoveDryRun(page);
-      await page.getByTestId('delete-all-button').click();
-      const dryRunResponse = await dryRunPromise;
-      const dryRunBody = JSON.parse(
-        dryRunResponse.request().postData() ?? '{}'
-      );
-
-      expect(dryRunBody.dryRun).toBe(true);
-
-      const warningModal = page.getByTestId('domain-dry-run-modal');
-
-      await expect(warningModal).toBeVisible();
-
-      const warnings = warningModal.getByTestId('remove-dry-run-warnings');
-
-      await expect(warnings).toContainText(
-        'data product relationships will also be removed'
-      );
-      await expect(warnings).toContainText(
-        dataProduct.responseData.fullyQualifiedName ?? ''
-      );
-
-      const commitPromise = waitForDomainAssetsRemoveCommit(page);
-      await warningModal.getByTestId('save-button').click();
-      const commitResponse = await commitPromise;
-      const commitBody = JSON.parse(
-        commitResponse.request().postData() ?? '{}'
-      );
-
-      expect(commitBody.dryRun).not.toBe(true);
-      await expect(warningModal).not.toBeVisible();
-
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
-      await checkAssetsCount(page, 0);
-    } finally {
-      await dataProduct.delete(apiContext);
-      await table.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('cancel on remove warning modal keeps the asset in the domain', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const domain = new Domain();
-    const table = new TableClass();
-    const dataProduct = new DataProduct([domain]);
-
-    try {
-      await Promise.all([domain.create(apiContext), table.create(apiContext)]);
-      await addAssetToDomainViaApi(apiContext, domain, {
-        id: table.entityResponseData.id ?? '',
-        type: 'table',
-      });
-      await dataProduct.create(apiContext);
-      await dataProduct.addAssets(apiContext, [
-        {
-          id: table.entityResponseData.id ?? '',
-          type: 'table',
-        },
-      ]);
-
-      await navigateToDomainAssets(page, domain);
-      await selectAssetCardCheckbox(page, table);
-
-      const dryRunPromise = waitForDomainAssetsRemoveDryRun(page);
-      const commitOnCancel = page
-        .waitForRequest(
-          (req) => {
-            if (
-              req.method() !== 'PUT' ||
-              !/\/api\/v1\/domains\/[^/]+\/assets\/remove$/.test(req.url())
-            ) {
-              return false;
-            }
-            const body = JSON.parse(req.postData() ?? '{}');
-
-            return body.dryRun !== true;
+        });
+        await dataProduct.create(apiContext);
+        await dataProduct.addAssets(apiContext, [
+          {
+            id: table.entityResponseData.id ?? '',
+            type: 'table',
           },
-          { timeout: 2000 }
-        )
-        .catch(() => null);
+        ]);
 
-      await page.getByTestId('delete-all-button').click();
-      await dryRunPromise;
+        await navigateToDomainAssets(page, domain);
+        await selectAssetCardCheckbox(page, table);
 
-      const warningModal = page.getByTestId('domain-dry-run-modal');
+        const dryRunPromise = waitForDomainAssetsRemoveDryRun(page);
+        await page.getByTestId('delete-all-button').click();
+        const dryRunResponse = await dryRunPromise;
+        const dryRunBody = JSON.parse(
+          dryRunResponse.request().postData() ?? '{}'
+        );
 
-      await expect(warningModal).toBeVisible();
-      await warningModal.getByTestId('cancel').click();
-      await expect(warningModal).not.toBeVisible();
+        expect(dryRunBody.dryRun).toBe(true);
 
-      expect(await commitOnCancel).toBeNull();
+        const warningModal = page.getByTestId('domain-dry-run-modal');
 
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
-      await checkAssetsCount(page, 1);
-    } finally {
-      await dataProduct.delete(apiContext);
-      await table.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
+        await expect(warningModal).toBeVisible();
+
+        const warnings = warningModal.getByTestId('remove-dry-run-warnings');
+
+        await expect(warnings).toContainText(
+          'data product relationships will also be removed'
+        );
+        await expect(warnings).toContainText(
+          dataProduct.responseData.fullyQualifiedName ?? ''
+        );
+
+        const commitPromise = waitForDomainAssetsRemoveCommit(page);
+        await warningModal.getByTestId('save-button').click();
+        const commitResponse = await commitPromise;
+        const commitBody = JSON.parse(
+          commitResponse.request().postData() ?? '{}'
+        );
+
+        expect(commitBody.dryRun).not.toBe(true);
+        await expect(warningModal).not.toBeVisible();
+
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+        await checkAssetsCount(page, 0);
+      } finally {
+        await dataProduct.delete(apiContext);
+        await table.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('bulk remove with linked data product shows preview and commits on Remove Anyway', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const domain = new Domain();
-    const tableA = new TableClass();
-    const tableB = new TableClass();
-    const dataProduct = new DataProduct([domain]);
+  test(
+    'cancel on remove warning modal keeps the asset in the domain',
+    migratedTo.split(
+      'src/test/browser/domains/DomainAssetsDryRun.browser.test.tsx',
+      'DomainBulkAssetsDryRunIT#test_dryRunRemove_returnsImpactWithoutWriting'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const domain = new Domain();
+      const table = new TableClass();
+      const dataProduct = new DataProduct([domain]);
 
-    try {
-      await Promise.all([
-        domain.create(apiContext),
-        tableA.create(apiContext),
-        tableB.create(apiContext),
-      ]);
-      await Promise.all([
-        addAssetToDomainViaApi(apiContext, domain, {
-          id: tableA.entityResponseData.id ?? '',
+      try {
+        await Promise.all([
+          domain.create(apiContext),
+          table.create(apiContext),
+        ]);
+        await addAssetToDomainViaApi(apiContext, domain, {
+          id: table.entityResponseData.id ?? '',
           type: 'table',
-        }),
-        addAssetToDomainViaApi(apiContext, domain, {
-          id: tableB.entityResponseData.id ?? '',
-          type: 'table',
-        }),
-      ]);
-      await dataProduct.create(apiContext);
-      await dataProduct.addAssets(apiContext, [
-        {
-          id: tableA.entityResponseData.id ?? '',
-          type: 'table',
-        },
-      ]);
+        });
+        await dataProduct.create(apiContext);
+        await dataProduct.addAssets(apiContext, [
+          {
+            id: table.entityResponseData.id ?? '',
+            type: 'table',
+          },
+        ]);
 
-      await navigateToDomainAssets(page, domain);
-      await selectAssetCardCheckbox(page, tableA);
-      await selectAssetCardCheckbox(page, tableB);
+        await navigateToDomainAssets(page, domain);
+        await selectAssetCardCheckbox(page, table);
 
-      const dryRunPromise = waitForDomainAssetsRemoveDryRun(page);
-      await page.getByTestId('delete-all-button').click();
-      await dryRunPromise;
+        const dryRunPromise = waitForDomainAssetsRemoveDryRun(page);
+        const commitOnCancel = page
+          .waitForRequest(
+            (req) => {
+              if (
+                req.method() !== 'PUT' ||
+                !/\/api\/v1\/domains\/[^/]+\/assets\/remove$/.test(req.url())
+              ) {
+                return false;
+              }
+              const body = JSON.parse(req.postData() ?? '{}');
 
-      const warningModal = page.getByTestId('domain-dry-run-modal');
-      const warnings = warningModal.getByTestId('remove-dry-run-warnings');
+              return body.dryRun !== true;
+            },
+            { timeout: 2000 }
+          )
+          .catch(() => null);
 
-      await expect(warnings).toContainText(
-        'data product relationships will also be removed'
-      );
-      await expect(warnings).toContainText(
-        dataProduct.responseData.fullyQualifiedName ?? ''
-      );
+        await page.getByTestId('delete-all-button').click();
+        await dryRunPromise;
 
-      const commitPromise = waitForDomainAssetsRemoveCommit(page);
-      await warningModal.getByTestId('save-button').click();
-      await commitPromise;
+        const warningModal = page.getByTestId('domain-dry-run-modal');
 
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
-      await checkAssetsCount(page, 0);
-    } finally {
-      await dataProduct.delete(apiContext);
-      await tableA.delete(apiContext);
-      await tableB.delete(apiContext);
-      await domain.delete(apiContext);
-      await afterAction();
+        await expect(warningModal).toBeVisible();
+        await warningModal.getByTestId('cancel').click();
+        await expect(warningModal).not.toBeVisible();
+
+        expect(await commitOnCancel).toBeNull();
+
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+        await checkAssetsCount(page, 1);
+      } finally {
+        await dataProduct.delete(apiContext);
+        await table.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
+
+  test(
+    'bulk remove with linked data product shows preview and commits on Remove Anyway',
+    migratedTo.split(
+      'src/test/browser/domains/DomainAssetsDryRun.browser.test.tsx',
+      'DomainBulkAssetsDryRunIT#test_dryRunRemove_includesDataProductWarning'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const domain = new Domain();
+      const tableA = new TableClass();
+      const tableB = new TableClass();
+      const dataProduct = new DataProduct([domain]);
+
+      try {
+        await Promise.all([
+          domain.create(apiContext),
+          tableA.create(apiContext),
+          tableB.create(apiContext),
+        ]);
+        await Promise.all([
+          addAssetToDomainViaApi(apiContext, domain, {
+            id: tableA.entityResponseData.id ?? '',
+            type: 'table',
+          }),
+          addAssetToDomainViaApi(apiContext, domain, {
+            id: tableB.entityResponseData.id ?? '',
+            type: 'table',
+          }),
+        ]);
+        await dataProduct.create(apiContext);
+        await dataProduct.addAssets(apiContext, [
+          {
+            id: tableA.entityResponseData.id ?? '',
+            type: 'table',
+          },
+        ]);
+
+        await navigateToDomainAssets(page, domain);
+        await selectAssetCardCheckbox(page, tableA);
+        await selectAssetCardCheckbox(page, tableB);
+
+        const dryRunPromise = waitForDomainAssetsRemoveDryRun(page);
+        await page.getByTestId('delete-all-button').click();
+        await dryRunPromise;
+
+        const warningModal = page.getByTestId('domain-dry-run-modal');
+        const warnings = warningModal.getByTestId('remove-dry-run-warnings');
+
+        await expect(warnings).toContainText(
+          'data product relationships will also be removed'
+        );
+        await expect(warnings).toContainText(
+          dataProduct.responseData.fullyQualifiedName ?? ''
+        );
+
+        const commitPromise = waitForDomainAssetsRemoveCommit(page);
+        await warningModal.getByTestId('save-button').click();
+        await commitPromise;
+
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+        await checkAssetsCount(page, 0);
+      } finally {
+        await dataProduct.delete(apiContext);
+        await tableA.delete(apiContext);
+        await tableB.delete(apiContext);
+        await domain.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
 });

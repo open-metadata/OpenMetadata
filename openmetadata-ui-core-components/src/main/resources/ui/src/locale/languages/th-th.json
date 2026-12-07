@@ -13,15 +13,17 @@
     "current-page": "หน้าปัจจุบัน",
     "date-range-picker": "ตัวเลือกช่วงวันที่",
     "delete": "ลบ",
+    "deleted": "ถูกลบแล้ว",
     "edit": "แก้ไข",
     "edit-assignees": "แก้ไขผู้รับมอบหมาย",
     "expand-navigation-menu": "ขยายเมนูนำทาง",
     "field-documentation": "เอกสารประกอบฟิลด์",
     "hidden-breadcrumbs": "เบรดครัมบ์ที่ซ่อนอยู่",
+    "inherited": "สืบทอด",
     "loading": "กำลังโหลด…",
+    "next": "ถัดไป",
     "next-page": "ไปที่หน้าถัดไป",
     "no-data-found": "ไม่พบข้อมูล",
-    "no-owners": "ไม่มีเจ้าของ",
     "none-selected": "ยังไม่ได้เลือก",
     "ok": "ตกลง",
     "open-menu": "เปิดเมนู",
@@ -29,6 +31,7 @@
     "page": "หน้า",
     "pagination": "การแบ่งหน้า",
     "pagination-navigation": "การนำทางการแบ่งหน้า",
+    "previous": "ก่อนหน้า",
     "previous-page": "ไปที่หน้าก่อนหน้า",
     "records": "บันทึก",
     "remove": "ลบ",
@@ -43,6 +46,10 @@
     "show-count-more": "แสดงเพิ่มอีก {{count}} รายการ",
     "show-hidden-breadcrumbs": "แสดงเบรดครัมบ์ที่ซ่อนอยู่",
     "today": "วันนี้",
-    "tree-select": "เลือกแบบต้นไม้"
+    "tree-select": "เลือกแบบต้นไม้",
+    "view-more": "ดูเพิ่มเติม"
+  },
+  "message": {
+    "no-access-to-asset": "คุณไม่มีสิทธิ์เข้าถึงสินทรัพย์นี้"
   }
 }

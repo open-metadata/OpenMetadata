@@ -63,6 +63,7 @@ import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.api.teams.CreateTeam.TeamType;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.auth.TokenType;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.Persona;
 import org.openmetadata.schema.entity.teams.Team;
@@ -83,6 +84,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
+import org.openmetadata.service.alerting.channel.ProfileWebhookSecrets;
 import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
@@ -98,6 +100,7 @@ import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.security.AuthServeletHandlerRegistry;
 import org.openmetadata.service.security.AuthenticationException;
+import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.JwtFilter;
 import org.openmetadata.service.security.SecurityUtil;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
@@ -107,6 +110,7 @@ import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.security.policyevaluator.TeamHierarchyResolver;
 import org.openmetadata.service.security.session.SessionService;
+import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.tasks.TaskAssigneeCleanup;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.AsyncService.DatabaseOperation;
@@ -139,10 +143,13 @@ public class UserRepository extends EntityRepository<User> {
   static final String TEAMS_FIELD = "teams";
   public static final String AUTH_MECHANISM_FIELD = "authenticationMechanism";
   public static final String ALLOW_IMPERSONATION_FIELD = "allowImpersonation";
+  private static final String IS_FIRST_TIME_USER_FIELD = "isFirstTimeUser";
+  // lastLoginTime and lastActivityTime are loaded so a PATCH or a soft delete writes them back
+  // instead of clearing them; a PUT keeps them in UserUpdater.
   static final String USER_PATCH_FIELDS =
-      "profile,roles,teams,authenticationMechanism,isEmailVerified,personas,defaultPersona,defaultDomain,domains,personaPreferences";
+      "profile,roles,teams,authenticationMechanism,isEmailVerified,personas,defaultPersona,defaultDomain,domains,personaPreferences,lastLoginTime,lastActivityTime";
   static final String USER_UPDATE_FIELDS =
-      "profile,roles,teams,authenticationMechanism,isEmailVerified,personas,defaultPersona,defaultDomain,domains,personaPreferences";
+      "profile,roles,teams,authenticationMechanism,isEmailVerified,personas,defaultPersona,defaultDomain,domains,personaPreferences,lastLoginTime,lastActivityTime";
   private static final String OWNS_ENTITY_TYPE_PARAM = "ownsEntityType";
   private static final String DIRECT_OWNS_ONLY_PARAM = "directOwnsOnly";
   private volatile EntityReference organization;
@@ -291,6 +298,7 @@ public class UserRepository extends EntityRepository<User> {
     }
     validateRoles(user.getRoles());
     validateDefaultDomain(user);
+    validateDefaultPersona(user);
   }
 
   /**
@@ -325,6 +333,20 @@ public class UserRepository extends EntityRepository<User> {
     }
   }
 
+  /**
+   * A default persona selection must resolve to a real persona. The request body only requires id
+   * + type, so hydrate the reference here; otherwise the recorded ChangeDescription holds a sparse
+   * reference that governance rules (CheckChangeDescription) cannot match. Mirrors {@link
+   * #validateDefaultDomain}.
+   */
+  private void validateDefaultPersona(User user) {
+    if (user.getDefaultPersona() != null) {
+      user.setDefaultPersona(
+          Entity.getEntityReferenceById(
+              Entity.PERSONA, user.getDefaultPersona().getId(), NON_DELETED));
+    }
+  }
+
   @Override
   public void restorePatchAttributes(User original, User updated) {
     // Patch can't make changes to following fields. Ignore the changes
@@ -352,13 +374,28 @@ public class UserRepository extends EntityRepository<User> {
   }
 
   @Override
-  public void storeEntity(User user, boolean update) {
-    SecretsManager secretsManager = SecretsManagerFactory.getSecretsManager();
+  protected User createNewEntity(User user) {
+    user.setProfile(ProfileWebhookSecrets.ofANewEntity(user.getProfile()));
+    return super.createNewEntity(user);
+  }
+
+  @Override
+  protected boolean isStoragePreparationSideEffecting() {
+    return true;
+  }
+
+  @Override
+  protected User prepareForStorage(User user) {
+    final SecretsManager secretsManager = SecretsManagerFactory.getSecretsManager();
     if (secretsManager != null && Boolean.TRUE.equals(user.getIsBot())) {
       secretsManager.encryptAuthenticationMechanism(
           user.getName(), user.getAuthenticationMechanism());
     }
+    return user;
+  }
 
+  @Override
+  public void storeEntity(User user, boolean update) {
     store(user, update);
     // A new user has no other stored credential, so only a JWT mechanism is worth a hint;
     // storeEntities (bulk import) skips it because one hint per row would publish one Redis
@@ -374,29 +411,36 @@ public class UserRepository extends EntityRepository<User> {
 
   @Override
   public void storeEntities(List<User> entities) {
-    List<String> fqns = new ArrayList<>(entities.size());
-    List<String> jsons = new ArrayList<>(entities.size());
-
-    for (User user : entities) {
-      SecretsManager secretsManager = SecretsManagerFactory.getSecretsManager();
-      if (secretsManager != null && Boolean.TRUE.equals(user.getIsBot())) {
-        secretsManager.encryptAuthenticationMechanism(
-            user.getName(), user.getAuthenticationMechanism());
-      }
-
-      fqns.add(user.getFullyQualifiedName());
-      jsons.add(serializeForStorage(user));
-    }
-
-    dao.insertMany(dao.getTableName(), dao.getNameHashColumn(), fqns, jsons);
+    // A batch insert can be retried after a rollback, so the users keep what was submitted and
+    // copies carry the encrypted profile: a retry would read server ciphertext as submitted.
+    storeMany(entities.stream().map(UserRepository::withNewProfileEncrypted).toList());
   }
 
+  private static User withNewProfileEncrypted(User user) {
+    User stored = JsonUtils.deepCopy(user, User.class);
+    return stored.withProfile(ProfileWebhookSecrets.ofANewEntity(stored.getProfile()));
+  }
+
+  @Override
+  protected User forChangeEvent(User entity) {
+    return ProfileWebhookSecrets.masked(entity);
+  }
+
+  /**
+   * Records a login with a single-row JSON update rather than an entity patch. A patch inside the
+   * EntityUpdater session window consolidates changes by reloading the user with every field,
+   * including {@code owns}, which costs one lookup per asset the user's teams own. The direct write
+   * emits no change event and does not reindex the user; see
+   * ADR:2026-10-30-user-writes-keep-login-and-activity-times.
+   */
+  @Transaction
   public void updateUserLastLoginTime(User orginalUser, long lastLoginTime) {
-    User updatedUser = JsonUtils.deepCopy(orginalUser, User.class);
-    JsonPatch patch =
-        JsonUtils.getJsonPatch(orginalUser, updatedUser.withLastLoginTime(lastLoginTime));
-    UserRepository userRepository = (UserRepository) Entity.getEntityRepository(USER);
-    userRepository.patch(null, orginalUser.getId(), orginalUser.getUpdatedBy(), patch);
+    String fqn = quoteName(canonicalUserName(orginalUser.getName()));
+    LOG.debug("Updating lastLoginTime for user: {} to: {}", orginalUser.getName(), lastLoginTime);
+    // @BindFQN hashes the fqn, so it is passed unhashed
+    daoCollection.userDAO().updateLastLoginTime(fqn, lastLoginTime);
+    // The row changed under the entity cache: drop the cached copy so reads see the new value
+    invalidateCacheForEntity(USER, orginalUser.getId(), orginalUser.getFullyQualifiedName());
 
     // Update lastActivityTime immediately on login for metrics visibility
     // This ensures user metrics show activity right after login
@@ -465,16 +509,21 @@ public class UserRepository extends EntityRepository<User> {
    */
   @Override
   protected void clearEntitySpecificRelationshipsForMany(List<User> entities) {
-    if (entities.isEmpty()) return;
-    List<UUID> ids = entities.stream().map(User::getId).toList();
-    deleteFromMany(ids, Entity.USER, Relationship.HAS, Entity.ROLE);
-    deleteToMany(ids, Entity.USER, Relationship.HAS, Entity.TEAM);
+    if (!entities.isEmpty()) {
+      List<UUID> ids = entities.stream().map(User::getId).toList();
+      deleteFromMany(ids, Entity.USER, Relationship.HAS, Entity.ROLE);
+      deleteToMany(ids, Entity.USER, Relationship.HAS, Entity.TEAM);
+      invalidateTeamMembershipNowAndAfterCommit();
+    }
   }
 
   @Override
   public void storeRelationships(User user) {
     assignRoles(user, user.getRoles());
     assignTeams(user, user.getTeams());
+    if (!nullOrEmpty(user.getTeams())) {
+      invalidateTeamMembershipNowAndAfterCommit();
+    }
     assignDefaultPersona(user, user.getDefaultPersona());
     assignDefaultDomain(user, user.getDefaultDomain());
     assignPersonas(user, user.getPersonas());
@@ -500,7 +549,14 @@ public class UserRepository extends EntityRepository<User> {
   @Override
   public EntityRepository<User>.EntityUpdater getUpdater(
       User original, User updated, Operation operation, ChangeSource changeSource) {
+    // Before the diff, so the change description and the stored row carry ciphertext only.
+    updated.setProfile(ProfileWebhookSecrets.updated(original.getProfile(), updated.getProfile()));
     return new UserUpdater(original, updated, operation);
+  }
+
+  @Override
+  protected void validatePatch(User original, User updated, JsonPatch patch) {
+    ProfileWebhookSecrets.validatePatch(original.getProfile(), updated.getProfile(), patch);
   }
 
   @Override
@@ -585,10 +641,35 @@ public class UserRepository extends EntityRepository<User> {
     return false;
   }
 
-  public boolean isTeamJoinable(String teamId) {
-    Team team =
-        daoCollection.teamDAO().findEntityById(UUID.fromString(teamId), Include.NON_DELETED);
-    return team.getIsJoinable();
+  /**
+   * Members of a team hold the team's defaultRoles as inherited roles and are governed by its
+   * policies, so joining a team that is not open to everyone grants privileges the same way naming
+   * a role does, and leaving one sheds them, deny rules included, the way dropping a role does.
+   * Only the teams that change are looked up. Every user belongs to the organization, which is
+   * never left. A null {@code currentUser} is a user being created.
+   * ADR:2026-10-30-only-admins-add-roles-or-policies-to-a-team
+   */
+  public boolean changesClosedTeamMembership(User currentUser, List<UUID> requestedTeamIds) {
+    Set<UUID> currentTeamIds =
+        currentUser == null ? Set.of() : teamIds(listOrEmpty(currentUser.getTeams()));
+    Set<UUID> requested = new HashSet<>(listOrEmpty(requestedTeamIds));
+    Stream<UUID> joined = requested.stream().filter(teamId -> !currentTeamIds.contains(teamId));
+    Stream<UUID> left =
+        currentTeamIds.stream()
+            .filter(teamId -> !requested.contains(teamId) && !isOrganization(teamId));
+    return Stream.concat(joined, left).anyMatch(this::isClosedTeam);
+  }
+
+  private boolean isClosedTeam(UUID teamId) {
+    return !daoCollection.teamDAO().findEntityById(teamId, Include.NON_DELETED).getIsJoinable();
+  }
+
+  private boolean isOrganization(UUID teamId) {
+    return teamId.equals(getOrganization().getId());
+  }
+
+  private static Set<UUID> teamIds(List<EntityReference> teams) {
+    return teams.stream().map(EntityReference::getId).collect(Collectors.toSet());
   }
 
   public void validateTeams(User user) {
@@ -625,17 +706,25 @@ public class UserRepository extends EntityRepository<User> {
         .deleteAllForUser(entityInterface.getId());
   }
 
-  /* Validate if the user is already part of the given team */
-  public void validateTeamAddition(UUID userId, UUID teamId) {
-    User user = find(userId, NON_DELETED);
-    List<EntityReference> teams = getTeams(user);
-    Optional<EntityReference> team =
-        teams.stream().filter(t -> t.getId().equals(teamId)).findFirst();
-    if (team.isPresent()) {
-      throw new IllegalArgumentException(
-          CatalogExceptionMessage.userAlreadyPartOfTeam(
-              user.getName(), team.get().getDisplayName()));
+  /** Refuses a team list that names a team twice, as adding a team the user is in does. */
+  public void validateTeamsListedOnce(User user, List<UUID> teamIds) {
+    Set<UUID> seen = new HashSet<>();
+    for (UUID teamId : teamIds) {
+      if (!seen.add(teamId)) {
+        throw new IllegalArgumentException(
+            CatalogExceptionMessage.userAlreadyPartOfTeam(
+                user.getName(), teamDisplayName(user, teamId)));
+      }
     }
+  }
+
+  private static String teamDisplayName(User user, UUID teamId) {
+    EntityReference team =
+        listOrEmpty(user.getTeams()).stream()
+            .filter(stored -> stored.getId().equals(teamId))
+            .findFirst()
+            .orElseGet(() -> Entity.getEntityReferenceById(Entity.TEAM, teamId, ALL));
+    return nullOrEmpty(team.getDisplayName()) ? team.getName() : team.getDisplayName();
   }
 
   public boolean checkEmailAlreadyExists(String emailId) {
@@ -704,7 +793,7 @@ public class UserRepository extends EntityRepository<User> {
         getLoggedInUserByNameAndEmail(
             uriInfo, context.getUserPrincipal().getName(), email, Fields.EMPTY_FIELDS);
     List<EntityReference> teams = getTeams(user);
-    return getGroupTeams(teams);
+    return getGroupTeams(teams, new HashSet<>());
   }
 
   public User getLoggedInUserByNameAndEmail(
@@ -744,15 +833,18 @@ public class UserRepository extends EntityRepository<User> {
     }
   }
 
-  private List<EntityReference> getGroupTeams(List<EntityReference> teams) {
+  private List<EntityReference> getGroupTeams(List<EntityReference> teams, Set<UUID> visited) {
     Set<EntityReference> result = new HashSet<>();
     for (EntityReference t : teams) {
+      if (!visited.add(t.getId())) {
+        continue;
+      }
       Team team = Entity.getEntity(Entity.TEAM, t.getId(), "teamType", Include.ALL);
       if (TeamType.GROUP.equals(team.getTeamType())) {
         result.add(t);
       } else {
         List<EntityReference> children = getTeamChildren(team.getId());
-        result.addAll(getGroupTeams(children));
+        result.addAll(getGroupTeams(children, visited));
       }
     }
     return new ArrayList<>(result);
@@ -852,13 +944,10 @@ public class UserRepository extends EntityRepository<User> {
    * Fields an authentication flow must load before it mutates a user and PUTs it back. {@code
    * createOrUpdate} compares the whole entity against the stored one, so any field {@link
    * #clearFields} nulls and the caller did not ask for is recorded as a deletion and erased --
-   * that is the user's profile, their authentication mechanism, personas and domains. The two
-   * login timestamps are added on top of the update fields because they live in the stored JSON
-   * but are not part of the PUT field set.
+   * that is the user's profile, their authentication mechanism, personas and domains.
    */
   public Fields getAuthUpdateFields() {
     Set<String> fields = new HashSet<>(putFields.getFieldList());
-    fields.addAll(Set.of("lastLoginTime", "lastActivityTime"));
     return new Fields(fields);
   }
 
@@ -914,7 +1003,7 @@ public class UserRepository extends EntityRepository<User> {
     // back would erase them -- for a bot, that means its token.
     UUID userId = getByEmail(null, currentEmail, EntityUtil.Fields.EMPTY_FIELDS).getId();
     if (checkEmailAlreadyExists(normalizedNewEmail)
-        && !normalizedNewEmail.equalsIgnoreCase(currentEmail)) {
+        && !SecurityUtil.sameIdentifier(normalizedNewEmail, currentEmail)) {
       throw new IllegalArgumentException(
           String.format("Email %s is already used by another account", normalizedNewEmail));
     }
@@ -1508,6 +1597,7 @@ public class UserRepository extends EntityRepository<User> {
   public static class UserCsv extends EntityCsv<User> {
     public static final CsvDocumentation DOCUMENTATION = getCsvDocumentation(USER, false);
     public static final List<CsvHeader> HEADERS = DOCUMENTATION.getHeaders();
+    private static final String STORED_FIELDS = "roles,teams,personas,defaultPersona,domains";
     public final Team team;
 
     UserCsv(Team importingTeam, String updatedBy) {
@@ -1531,10 +1621,56 @@ public class UserRepository extends EntityRepository<User> {
                       .withIsAdmin(getBoolean(printer, csvRecord, 5)))
               .withTeams(getTeams(printer, csvRecord, csvRecord.get(0)))
               .withRoles(getEntityReferences(printer, csvRecord, 7, ROLE));
-      rejectPrivilegedFieldsFromNonAdmin(printer, csvRecord, user);
-      rejectEmailOutsideSignInDomains(printer, csvRecord, user);
+      User stored = processRecord ? storedUser(user) : null;
+      rejectUserTheImporterMayNotWrite(printer, csvRecord, user, stored);
+      rejectPrivilegedFieldsFromNonAdmin(printer, csvRecord, user, stored);
+      rejectClosedTeamChangeFromNonAdmin(printer, csvRecord, user, stored);
+      rejectEmailOutsideSignInDomains(printer, csvRecord, user, stored);
       if (processRecord) {
+        keepStoredFieldsTheRowDoesNotWrite(user, stored);
         createUserEntity(printer, csvRecord, user);
+      }
+    }
+
+    // Loaded once per row with every field the checks and the carry-over below read.
+    private static User storedUser(User user) {
+      UserRepository repository = (UserRepository) Entity.getEntityRepository(USER);
+      User match = repository.findMatchForImport(user);
+      return match == null
+          ? null
+          : repository.get(null, match.getId(), repository.getFields(STORED_FIELDS), ALL, false);
+    }
+
+    /**
+     * A row updates only what it can write: a non-admin's row keeps the stored roles, as a
+     * non-admin PUT does, and no row has columns for personas or domains, so every row keeps them.
+     * ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write
+     */
+    private void keepStoredFieldsTheRowDoesNotWrite(User user, User stored) {
+      if (stored != null) {
+        if (!SubjectContext.getSubjectContext(importedBy).isAdmin()) {
+          user.setRoles(stored.getRoles());
+        }
+        user.setPersonas(stored.getPersonas());
+        user.setDefaultPersona(stored.getDefaultPersona());
+        user.setDomains(stored.getDomains());
+      }
+    }
+
+    /**
+     * A row can name any user, so it is authorized as the PUT of that user: the importer's own row
+     * as a self-update, any other row as an edit or create of that user.
+     * ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write
+     */
+    private void rejectUserTheImporterMayNotWrite(
+        CSVPrinter printer, CSVRecord csvRecord, User user, User stored) throws IOException {
+      if (processRecord && !SecurityUtil.sameIdentifier(importedBy, user.getName())) {
+        try {
+          authorizeRow(USER, stored, user);
+        } catch (AuthorizationException e) {
+          importFailure(printer, e.getMessage(), csvRecord);
+          processRecord = false;
+        }
       }
     }
 
@@ -1544,10 +1680,9 @@ public class UserRepository extends EntityRepository<User> {
      * Runs before the write, so a dry run reports the row as well.
      * ADR:2026-10-16-users-created-through-the-api-must-pass-the-sign-in-domain-rule
      */
-    private void rejectEmailOutsideSignInDomains(CSVPrinter printer, CSVRecord csvRecord, User user)
-        throws IOException {
-      if (!processRecord
-          || ((UserRepository) Entity.getEntityRepository(USER)).isUpdateForImport(user)) {
+    private void rejectEmailOutsideSignInDomains(
+        CSVPrinter printer, CSVRecord csvRecord, User user, User stored) throws IOException {
+      if (!processRecord || stored != null) {
         return;
       }
       Optional<String> rejection =
@@ -1564,19 +1699,26 @@ public class UserRepository extends EntityRepository<User> {
     /**
      * The import endpoints authorize {@code EDIT_ALL} on users, not administrator, so anyone who
      * can manage a team could otherwise hand themselves {@code isAdmin} or any role straight from
-     * the spreadsheet - the escalation the PATCH and PUT paths already reject.
+     * the spreadsheet - the escalation the PATCH and PUT paths already reject. A row carries the
+     * flag whole, so one for an existing admin would revoke it just as easily: the flag is
+     * admin-only in both directions.
      *
      * <p>Keyed off {@code importedBy} rather than a {@code SecurityContext} because the async
      * import ({@code PUT /v1/users/importAsync}) runs the rows on a background thread where no
      * request context exists.
      */
     private void rejectPrivilegedFieldsFromNonAdmin(
-        CSVPrinter printer, CSVRecord csvRecord, User user) throws IOException {
+        CSVPrinter printer, CSVRecord csvRecord, User user, User stored) throws IOException {
       if (!processRecord || SubjectContext.getSubjectContext(importedBy).isAdmin()) {
         return;
       }
-      if (Boolean.TRUE.equals(user.getIsAdmin())) {
+      if (Boolean.TRUE.equals(user.getIsAdmin()) || isStoredAdmin(stored)) {
         importFailure(printer, privilegedFieldRequiresAdmin(5, "isAdmin"), csvRecord);
+        processRecord = false;
+        return;
+      }
+      if (Boolean.TRUE.equals(user.getIsBot()) || isStoredBot(stored)) {
+        importFailure(printer, privilegedFieldRequiresAdmin(6, "isBot"), csvRecord);
         processRecord = false;
         return;
       }
@@ -1586,8 +1728,46 @@ public class UserRepository extends EntityRepository<User> {
       }
     }
 
+    private static boolean isStoredAdmin(User stored) {
+      return stored != null && Boolean.TRUE.equals(stored.getIsAdmin());
+    }
+
+    private static boolean isStoredBot(User stored) {
+      return stored != null && Boolean.TRUE.equals(stored.getIsBot());
+    }
+
     public static String privilegedFieldRequiresAdmin(int field, String fieldName) {
       String error = String.format("Only an admin can set %s during user import", fieldName);
+      return String.format(
+          "#%s: Field %d error - %s", CsvErrorType.INVALID_FIELD, field + 1, error);
+    }
+
+    /**
+     * A row writes the user's whole team list, so it is judged on the teams it leaves the user in,
+     * with the same check the REST paths use. Runs before the write, so a dry run reports the row
+     * as well.
+     */
+    private void rejectClosedTeamChangeFromNonAdmin(
+        CSVPrinter printer, CSVRecord csvRecord, User user, User stored) throws IOException {
+      if (processRecord
+          && !SubjectContext.getSubjectContext(importedBy).isAdmin()
+          && changesClosedTeamMembership(user, stored)) {
+        importFailure(printer, closedTeamRequiresAdmin(6), csvRecord);
+        processRecord = false;
+      }
+    }
+
+    private static boolean changesClosedTeamMembership(User user, User stored) {
+      List<UUID> requestedTeamIds =
+          listOrEmpty(user.getTeams()).stream().map(EntityReference::getId).toList();
+      return ((UserRepository) Entity.getEntityRepository(USER))
+          .changesClosedTeamMembership(stored, requestedTeamIds);
+    }
+
+    private static String closedTeamRequiresAdmin(int field) {
+      String error =
+          "Only an admin can add a user to, or remove a user from, a team that is not open to"
+              + " everyone";
       return String.format(
           "#%s: Field %d error - %s", CsvErrorType.INVALID_FIELD, field + 1, error);
     }
@@ -1612,8 +1792,9 @@ public class UserRepository extends EntityRepository<User> {
         UserRepository userRepository,
         String parentTeam,
         List<User> users,
+        Set<UUID> visitedTeams,
         Fields fields) {
-      // Export the users by listing users for the entire team hierarchy
+      // Export the users by listing users for the entire team hierarchy, visiting each team once
       ListFilter filter = new ListFilter(Include.NON_DELETED).addQueryParam("team", parentTeam);
 
       // Add users for the given team
@@ -1625,7 +1806,10 @@ public class UserRepository extends EntityRepository<User> {
       filter = new ListFilter(Include.NON_DELETED).addQueryParam("parentTeam", parentTeam);
       List<Team> teamList = teamRepository.listAll(Fields.EMPTY_FIELDS, filter);
       for (Team teamEntry : teamList) {
-        listUsers(teamRepository, userRepository, teamEntry.getName(), users, fields);
+        if (visitedTeams.add(teamEntry.getId())) {
+          listUsers(
+              teamRepository, userRepository, teamEntry.getName(), users, visitedTeams, fields);
+        }
       }
       return users;
     }
@@ -1634,8 +1818,15 @@ public class UserRepository extends EntityRepository<User> {
       UserRepository userRepository = (UserRepository) Entity.getEntityRepository(USER);
       TeamRepository teamRepository = (TeamRepository) Entity.getEntityRepository(TEAM);
       final Fields fields = userRepository.getFields("roles,teams");
-      return exportCsv(
-          listUsers(teamRepository, userRepository, team.getName(), new ArrayList<>(), fields));
+      List<User> users =
+          listUsers(
+              teamRepository,
+              userRepository,
+              team.getName(),
+              new ArrayList<>(),
+              new HashSet<>(),
+              fields);
+      return exportCsv(retainViewableForExport(users, importedBy));
     }
 
     private List<EntityReference> getTeams(CSVPrinter printer, CSVRecord csvRecord, String user)
@@ -1676,7 +1867,8 @@ public class UserRepository extends EntityRepository<User> {
 
   /**
    * Every delete path runs this, including the bulk soft delete that removes a deleted bot's user
-   * without calling {@link #postDelete}, so the credential change is announced here.
+   * without calling {@link #postDelete}, so the credential change is announced, the user's MCP
+   * grants end and their push-feed sockets close here.
    */
   @Override
   protected DeleteLifecycle beginDeleteLifecycle(User entity, String deletedBy) {
@@ -1684,13 +1876,28 @@ public class UserRepository extends EntityRepository<User> {
     return () -> {
       try (parentLifecycle) {
         Credentials.changed(entity.getName());
+        daoCollection.oauthRefreshTokenDAO().revokeAllGrantsOfUser(entity.getName());
+        PostCommitActionQueue.runOrDefer(() -> endPushFeedAccess(entity));
       }
     };
+  }
+
+  /**
+   * Closes every push-feed socket of the deleted user, on this server and on its peers, including
+   * those opened with a token that carries no session, which revoking sessions cannot reach.
+   * ADR:2026-11-26-a-push-feed-socket-without-a-session-ends-when-its-token-expires-or-its-user-is-deleted
+   */
+  private static void endPushFeedAccess(User user) {
+    WebSocketManager sockets = WebSocketManager.getInstance();
+    if (sockets != null && user.getId() != null) {
+      sockets.endAccessForUser(user.getId());
+    }
   }
 
   @Override
   protected void postDelete(User entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
+    invalidateTeamMembershipNowAndAfterCommit();
     JwtFilter.invalidateResolvedEmailIdentity(entity.getEmail());
     revokeLiveSessions(entity);
     if (hardDelete) {
@@ -1718,27 +1925,50 @@ public class UserRepository extends EntityRepository<User> {
   @Override
   protected void postRestore(User entity) {
     super.postRestore(entity);
+    invalidateTeamMembershipNowAndAfterCommit();
     Credentials.changed(entity.getName());
+  }
+
+  /**
+   * Ends the sign-ins made with a user's previous password: refresh tokens, live sessions and MCP
+   * grants. Personal access tokens and bot tokens are credentials of their own and stay
+   * (ADR:2026-11-03-a-password-change-ends-the-users-sign-ins).
+   */
+  public void endSignIns(User user) {
+    endSignIns(user, AuthServeletHandlerRegistry.getSessionService());
+  }
+
+  /** For callers outside the server, such as the ops CLI, which build their own session service. */
+  public void endSignIns(User user, SessionService sessionService) {
+    Entity.getTokenRepository()
+        .deleteTokenByUserAndType(user.getId(), TokenType.REFRESH_TOKEN.toString());
+    daoCollection.oauthRefreshTokenDAO().revokeAllGrantsOfUser(user.getName());
+    Credentials.changed(user.getName());
+    revokeLiveSessions(user, sessionService);
   }
 
   /**
    * Soft delete is the normal off-boarding action in the UI, so it has to cut live access too — the
    * user's existing session-bound tokens keep working until natural expiry (7 days by default)
    * otherwise. Revocation notifies the WebSocket/cross-pod listeners, so peer pods drop the user's
-   * sockets as well.
+   * session-bound sockets as well; the delete lifecycle closes the rest ({@link
+   * #endPushFeedAccess}).
    */
   private void revokeLiveSessions(User entity) {
-    SessionService sessionService = AuthServeletHandlerRegistry.getSessionService();
+    revokeLiveSessions(entity, AuthServeletHandlerRegistry.getSessionService());
+  }
+
+  private void revokeLiveSessions(User entity, SessionService sessionService) {
     if (sessionService == null || entity.getId() == null) {
       return;
     }
     try {
       int revoked = sessionService.revokeSessionsForUser(entity.getId().toString());
       if (revoked > 0) {
-        LOG.info("Revoked {} session(s) for deleted user {}", revoked, entity.getName());
+        LOG.info("Revoked {} session(s) for user {}", revoked, entity.getName());
       }
     } catch (Exception e) {
-      LOG.error("Failed to revoke sessions for deleted user {}", entity.getName(), e);
+      LOG.error("Failed to revoke sessions for user {}", entity.getName(), e);
     }
   }
 
@@ -1823,6 +2053,11 @@ public class UserRepository extends EntityRepository<User> {
   static void evictNowAndAfterCommit(Runnable evict) {
     evict.run();
     PostCommitActionQueue.runOrDefer(evict);
+  }
+
+  private static void invalidateTeamMembershipNowAndAfterCommit() {
+    evictNowAndAfterCommit(SubjectCache::invalidateTeamMembership);
+    PostCommitActionQueue.runOrDefer(SubjectCache::publishTeamMembershipInvalidation);
   }
 
   /**
@@ -1910,6 +2145,12 @@ public class UserRepository extends EntityRepository<User> {
     public void entitySpecificUpdate(boolean consolidatingChanges) {
       // LowerCase Email
       updated.setEmail(original.getEmail().toLowerCase());
+      // The server records these on login and on each request, and a PUT body never carries them,
+      // so a PUT keeps the stored values instead of clearing them
+      // (ADR:2026-10-30-user-writes-keep-login-and-activity-times).
+      if (operation.isPut()) {
+        keepServerRecordedTimes();
+      }
       compareAndUpdate(
           "lastLoginTime",
           () ->
@@ -1920,6 +2161,7 @@ public class UserRepository extends EntityRepository<User> {
                   false,
                   objectMatch,
                   false));
+      compareAndUpdate(IS_FIRST_TIME_USER_FIELD, this::updateIsFirstTimeUser);
 
       compareAndUpdate("roles", () -> updateRoles(original, updated));
       compareAndUpdate("teams", () -> updateTeams(original, updated));
@@ -1959,6 +2201,30 @@ public class UserRepository extends EntityRepository<User> {
           "isAdmin");
       JwtFilter.invalidateResolvedEmailIdentity(original.getEmail());
       JwtFilter.invalidateResolvedEmailIdentity(updated.getEmail());
+    }
+
+    private void keepServerRecordedTimes() {
+      if (updated.getLastLoginTime() == null) {
+        updated.setLastLoginTime(original.getLastLoginTime());
+      }
+      if (updated.getLastActivityTime() == null) {
+        updated.setLastActivityTime(original.getLastActivityTime());
+      }
+    }
+
+    private void updateIsFirstTimeUser() {
+      if (operation.isPut()) {
+        // CreateUser does not carry isFirstTimeUser; PUT must not make a returning user first-time
+        updated.setIsFirstTimeUser(original.getIsFirstTimeUser());
+      } else {
+        recordChange(
+            IS_FIRST_TIME_USER_FIELD,
+            original.getIsFirstTimeUser(),
+            updated.getIsFirstTimeUser(),
+            false,
+            objectMatch,
+            false);
+      }
     }
 
     private void updateAllowImpersonation() {
@@ -2045,6 +2311,9 @@ public class UserRepository extends EntityRepository<User> {
       // only its id and user count would blank the owners and domains in its document. There is
       // no retry locator, because the rebuild files a retry for each document it fails to write.
       List<EntityReference> changedTeams = Stream.concat(added.stream(), deleted.stream()).toList();
+      if (!changedTeams.isEmpty()) {
+        invalidateTeamMembershipNowAndAfterCommit();
+      }
       searchRepository.deferIfFlushScopeActive(
           () -> searchRepository.updateEntitiesByReference(changedTeams),
           "reindexChangedTeams",

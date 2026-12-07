@@ -968,6 +968,30 @@ public interface EntityDataDAOs {
       return "fqnHash";
     }
 
+    /** Name and FQN of every deployed pipeline but one, soft-deleted ones included. */
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT name, JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')) AS fqn "
+                + "FROM ingestion_pipeline_entity "
+                + "WHERE JSON_EXTRACT(json, '$.deployed') = true AND id != :excludeId",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT name, json->>'fullyQualifiedName' AS fqn FROM ingestion_pipeline_entity "
+                + "WHERE json->>'deployed' = 'true' AND id != :excludeId",
+        connectionType = POSTGRES)
+    @RegisterRowMapper(DeployedPipelineMapper.class)
+    List<EntityReference> listOtherDeployed(@Bind("excludeId") String excludeId);
+
+    class DeployedPipelineMapper implements RowMapper<EntityReference> {
+      @Override
+      public EntityReference map(ResultSet rs, StatementContext ctx) throws SQLException {
+        return new EntityReference()
+            .withName(rs.getString("name"))
+            .withFullyQualifiedName(rs.getString("fqn"));
+      }
+    }
+
     /**
      * A pipeline's service category is not a column on the pipeline row — it lives in {@code
      * entity_relationship.fromEntity} — so the {@code serviceType} filter has to be a join rather
@@ -1422,7 +1446,7 @@ public interface EntityDataDAOs {
       if (!nullOrEmpty(entityId)) {
         condition =
             String.format(
-                "%s WHERE entity_relationship.fromId = :entityId and entity_relationship.relation = :relation and entity_relationship.toEntity = :toEntity and (query_entity.name > :afterName OR (query_entity.name = :afterName AND query_entity.name > :afterId))  order by query_entity.name ASC,query_entity.id ASC LIMIT :limit",
+                "%s WHERE entity_relationship.fromId = :entityId and entity_relationship.relation = :relation and entity_relationship.toEntity = :toEntity and (query_entity.name > :afterName OR (query_entity.name = :afterName AND query_entity.id > :afterId))  order by query_entity.name ASC,query_entity.id ASC LIMIT :limit",
                 condition);
 
         bindMap.put("entityId", entityId);
@@ -1470,14 +1494,8 @@ public interface EntityDataDAOs {
         ListFilter filter, int limit, String beforeName, String beforeId) {
       String status = filter.getQueryParam("status");
       if (status != null && !status.isEmpty()) {
-        // Remove status from filter to avoid SQL error
-        Map<String, String> params = new HashMap<>(filter.getQueryParams());
-        params.remove("status");
-        ListFilter cleanFilter = new ListFilter(filter.getInclude());
-        params.forEach(cleanFilter::addQueryParam);
-
-        // Build condition with status JOIN
-        String condition = cleanFilter.getCondition();
+        ListFilter cleanFilter = filter.copyWithoutQueryParam("status");
+        String condition = cleanFilter.getConditionForEntity(getTableName());
         String statusCondition =
             buildStatusJoinCondition(getTableName(), condition, status, beforeName, beforeId, true);
         return listBeforeWithStatus(
@@ -1490,14 +1508,8 @@ public interface EntityDataDAOs {
     default List<String> listAfter(ListFilter filter, int limit, String afterName, String afterId) {
       String status = filter.getQueryParam("status");
       if (status != null && !status.isEmpty()) {
-        // Remove status from filter to avoid SQL error
-        Map<String, String> params = new HashMap<>(filter.getQueryParams());
-        params.remove("status");
-        ListFilter cleanFilter = new ListFilter(filter.getInclude());
-        params.forEach(cleanFilter::addQueryParam);
-
-        // Build condition with status JOIN
-        String condition = cleanFilter.getCondition();
+        ListFilter cleanFilter = filter.copyWithoutQueryParam("status");
+        String condition = cleanFilter.getConditionForEntity(getTableName());
         String statusCondition =
             buildStatusJoinCondition(getTableName(), condition, status, afterName, afterId, false);
         return listAfterWithStatus(
@@ -1510,14 +1522,8 @@ public interface EntityDataDAOs {
     default int listCount(ListFilter filter) {
       String status = filter.getQueryParam("status");
       if (status != null && !status.isEmpty()) {
-        // Remove status from filter to avoid SQL error
-        Map<String, String> params = new HashMap<>(filter.getQueryParams());
-        params.remove("status");
-        ListFilter cleanFilter = new ListFilter(filter.getInclude());
-        params.forEach(cleanFilter::addQueryParam);
-
-        // Build condition with status JOIN
-        String condition = cleanFilter.getCondition();
+        ListFilter cleanFilter = filter.copyWithoutQueryParam("status");
+        String condition = cleanFilter.getConditionForEntity(getTableName());
         String statusCondition = buildStatusCountCondition(getTableName(), condition, status);
         return listCountWithStatus(statusCondition, getBindMap(cleanFilter, status, 0, null, null));
       }

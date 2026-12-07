@@ -23,7 +23,7 @@ import {
 import validator from '@rjsf/validator-ajv8';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
-import { isEmpty } from 'lodash';
+import { cloneDeep, isEmpty, upperFirst } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -37,6 +37,7 @@ import {
   VALIDATION_STATUS,
 } from '../../constants/SSO.constant';
 import { User } from '../../generated/entity/teams/user';
+import { SamlSSOClientConfig } from '../../generated/security/client/samlSSOClientConfig';
 import { AuthProvider, ClientType } from '../../generated/settings/settings';
 import { Status as TestLoginStatus } from '../../generated/system/testLoginResult';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
@@ -82,6 +83,7 @@ import {
   FormData,
   SecurityManagedPaths,
   SSOConfigurationFormProps,
+  UISchemaField,
   UISchemaObject,
 } from './SSOConfigurationForm/SSOConfigurationForm.interface';
 import { ConfigurationCheckOutcome } from './SsoTestLogin/SsoTestLogin.interface';
@@ -112,6 +114,28 @@ const SAML_METADATA_POINTERS = [
   '/samlConfiguration/idp/ssoLoginUrl',
   '/samlConfiguration/idp/idpX509Certificate',
 ];
+
+const HIDDEN_FIELD = { 'ui:widget': 'hidden', 'ui:hideError': true };
+
+/**
+ * java-saml applies Want Messages Signed and Want Assertions Signed only in strict mode, so the
+ * form offers them only while Strict Mode is on
+ * (ADR:2026-11-10-saml-security-settings-mean-what-the-form-shows).
+ */
+const withSamlSigningSwitchesForStrictMode = (
+  samlUiSchema: UISchemaObject,
+  isStrictMode: boolean
+): UISchemaObject =>
+  isStrictMode
+    ? samlUiSchema
+    : {
+        ...samlUiSchema,
+        security: {
+          ...(samlUiSchema.security as UISchemaObject),
+          wantAssertionsSigned: HIDDEN_FIELD,
+          wantMessagesSigned: HIDDEN_FIELD,
+        },
+      };
 
 /** What the deployment configuration leaves the admin free to change on this form. */
 const getFormLocks = (
@@ -200,17 +224,19 @@ export const useSsoConfiguration = ({
       setHasExistingConfig(true);
       setCurrentProvider(config.authenticationConfiguration.provider);
 
-      const configData = {
+      const configData = cloneDeep({
         authenticationConfiguration: config.authenticationConfiguration,
         authorizerConfiguration: config.authorizerConfiguration,
-      };
+      });
 
       if (config.authenticationConfiguration.provider === AuthProvider.Saml) {
         applySamlConfiguration(configData);
       }
 
+      // The saved snapshot is what a save compares against, so the form gets
+      // its own copy and nothing done to the form can change the snapshot.
       setSavedData(configData);
-      setInternalData(configData);
+      setInternalData(cloneDeep(configData));
       setShowForm(true);
 
       if (forceEditMode) {
@@ -500,14 +526,17 @@ export const useSsoConfiguration = ({
         errorMessages: string[],
         formErrorObj: FormValidation<unknown>
       ): void => {
+        // Server messages can come straight from the identity provider in lower case
+        // (LDAP answers "invalid credentials"); show them as sentences.
+        const messages = errorMessages.map(upperFirst);
         if (typeof formErrorObj.addError === 'function') {
-          for (const msg of errorMessages) {
+          for (const msg of messages) {
             formErrorObj.addError(msg);
           }
         } else {
           formErrorObj.__errors ??= [];
 
-          formErrorObj.__errors.push(...errorMessages);
+          formErrorObj.__errors.push(...messages);
         }
       };
 
@@ -566,6 +595,12 @@ export const useSsoConfiguration = ({
     canUploadSamlMetadata,
   } = getFormLocks(managedPaths, isReadOnly);
 
+  const currentSamlConfiguration = internalData?.authenticationConfiguration
+    ?.samlConfiguration as SamlSSOClientConfig | undefined;
+  const isSamlStrictMode = Boolean(
+    currentSamlConfiguration?.security?.strictMode
+  );
+
   const providerUiSchema = useMemo(() => {
     if (!currentProvider) {
       return {};
@@ -583,16 +618,22 @@ export const useSsoConfiguration = ({
       'ui:hideError': true,
     };
 
-    // Make clientType non-editable for existing SSO configurations
-    // Hide clientType for SAML/LDAP since they're always public
+    // SAML and LDAP are always public clients, so there is no choice to show.
     if (
-      (hasExistingConfig && savedData) ||
       currentProvider === AuthProvider.Saml ||
       currentProvider === AuthProvider.LDAP
     ) {
       authConfig.clientType = {
         'ui:widget': 'hidden',
         'ui:hideError': true,
+      };
+    } else if (hasExistingConfig && savedData) {
+      // A saved configuration cannot switch between the public and confidential flows, but
+      // admins still need to see which one is in use.
+      authConfig.clientType = {
+        ...(authConfig.clientType as UISchemaField),
+        'ui:disabled': true,
+        'ui:help': t('message.sso-client-type-locked'),
       };
     }
 
@@ -643,6 +684,13 @@ export const useSsoConfiguration = ({
       }
     }
 
+    if (currentProvider === AuthProvider.Saml) {
+      authConfig.samlConfiguration = withSamlSigningSwitchesForStrictMode(
+        authConfig.samlConfiguration as UISchemaObject,
+        isSamlStrictMode
+      );
+    }
+
     const finalSchema = {
       ...baseSchema,
       authenticationConfiguration: {
@@ -662,6 +710,8 @@ export const useSsoConfiguration = ({
     internalData?.authenticationConfiguration?.clientType,
     hasExistingConfig,
     savedData,
+    isSamlStrictMode,
+    t,
   ]);
 
   // Fields the deployment configuration owns are shown but cannot be edited: a change to one
@@ -1137,6 +1187,7 @@ export const useSsoConfiguration = ({
     isInitializing,
     internalData,
     savedData,
+    comparableFormData,
     currentProvider,
     showProviderSelector,
     hasExistingConfig,

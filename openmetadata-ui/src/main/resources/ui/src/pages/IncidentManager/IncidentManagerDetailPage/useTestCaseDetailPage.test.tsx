@@ -15,8 +15,10 @@ import { renderHook, waitFor } from '@testing-library/react';
 import React, { act } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
+import { EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { Include } from '../../../generated/type/include';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { MOCK_PERMISSIONS } from '../../../mocks/Glossary.mock';
 import { MOCK_TEST_CASE_DATA } from '../../../mocks/TestCase.mock';
 import {
@@ -26,14 +28,13 @@ import {
   restoreTestCase,
   updateTestCaseById,
 } from '../../../rest/testAPI';
-import {
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { TestCasePageTabs } from '../IncidentManager.interface';
-import { UseTestCaseStoreInterface } from './useTestCase.store';
+import {
+  useTestCaseStore,
+  UseTestCaseStoreInterface,
+} from './useTestCase.store';
 import { useTestCaseDetailPage } from './useTestCaseDetailPage';
 
 const mockTestCaseFqn =
@@ -44,6 +45,7 @@ const mockUseTestCase: UseTestCaseStoreInterface = {
   setSelectedRunTimestamp: jest.fn(),
   testCase: MOCK_TEST_CASE_DATA,
   setTestCase: jest.fn(),
+  mergeTestCase: jest.fn(),
   isLoading: false,
   setIsLoading: jest.fn(),
   reset: jest.fn(),
@@ -60,6 +62,7 @@ const mockUseTestCase: UseTestCaseStoreInterface = {
 };
 
 jest.mock('./useTestCase.store', () => ({
+  ...jest.requireActual('./useTestCase.store'),
   useTestCaseStore: jest.fn().mockImplementation(() => mockUseTestCase),
 }));
 
@@ -134,9 +137,13 @@ const mockNavigationState = {
     },
   ],
 };
-jest.mock('../../../utils/FeedUtilsPure', () => ({
-  fetchEntityTaskCountsInto: jest.fn(),
-  getFeedCounts: jest.fn(),
+jest.mock('../../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
 }));
 
 jest.mock('../../../utils/ToastUtils', () => ({
@@ -240,9 +247,10 @@ describe('useTestCaseDetailPage', () => {
       )
     );
 
-    expect(fetchEntityTaskCountsInto).toHaveBeenCalledWith(
+    expect(useEntityFeedCounts).toHaveBeenCalledWith(
+      EntityType.TEST_CASE,
       mockTestCaseFqn,
-      expect.any(Function)
+      { enabled: true, includeActivity: false }
     );
   });
 
@@ -389,6 +397,32 @@ describe('useTestCaseDetailPage', () => {
     );
   });
 
+  // #37951: the PATCH response omits the last run result, so the header and
+  // the Last run banner went blank after an owner change until a reload.
+  it('handleOwnerChange should keep the last run result the PATCH response omits', async () => {
+    const { testCaseResult, ...patchResponse } = MOCK_TEST_CASE_DATA;
+    const updatedAt = 1_800_000_000_000;
+    (updateTestCaseById as jest.Mock).mockResolvedValueOnce({
+      ...patchResponse,
+      updatedAt,
+    });
+    const { result } = renderDetailPageHook();
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      await result.current.handleOwnerChange([
+        { id: 'owner-id', type: 'user' },
+      ]);
+    });
+
+    await waitFor(() =>
+      expect(mockUseTestCase.setTestCase).toHaveBeenLastCalledWith(
+        expect.objectContaining({ testCaseResult, updatedAt })
+      )
+    );
+  });
+
   it('handleDisplayNameChange should patch the test case', async () => {
     const { result } = renderDetailPageHook();
 
@@ -521,6 +555,34 @@ describe('useTestCaseDetailPage', () => {
     expect(showSuccessToast).toHaveBeenCalled();
   });
 
+  it('should keep the last run result when the restore response omits it', async () => {
+    const { testCaseResult, ...restoreResponse } = MOCK_TEST_CASE_DATA;
+    const restoredAt = 1_800_000_000_000;
+    (restoreTestCase as jest.Mock).mockResolvedValueOnce({
+      ...restoreResponse,
+      deleted: false,
+      updatedAt: restoredAt,
+    });
+    mockUseTestCase.testCase = { ...MOCK_TEST_CASE_DATA, deleted: true };
+    const { result } = renderDetailPageHook();
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      await result.current.handleRestore();
+    });
+
+    await waitFor(() =>
+      expect(mockUseTestCase.setTestCase).toHaveBeenCalledWith(
+        expect.objectContaining({ updatedAt: restoredAt })
+      )
+    );
+
+    expect(mockUseTestCase.setTestCase).toHaveBeenLastCalledWith(
+      expect.objectContaining({ testCaseResult, updatedAt: restoredAt })
+    );
+  });
+
   it('should report restore failures without showing a success toast', async () => {
     const error = new Error('Restore failed');
     (restoreTestCase as jest.Mock).mockRejectedValueOnce(error);
@@ -539,7 +601,7 @@ describe('useTestCaseDetailPage', () => {
     expect(isRestored).toBe(false);
   });
 
-  it('getEntityFeedCount should fetch feed counts', async () => {
+  it('getEntityFeedCount should reload the feed counts', async () => {
     const { result } = renderDetailPageHook();
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -548,10 +610,101 @@ describe('useTestCaseDetailPage', () => {
       result.current.getEntityFeedCount();
     });
 
-    expect(getFeedCounts).toHaveBeenCalledWith(
-      'testCase',
-      mockTestCaseFqn,
-      expect.any(Function)
-    );
+    expect(
+      (useEntityFeedCounts as jest.Mock).mock.results.at(-1)?.value
+        .getEntityFeedCount
+    ).toHaveBeenCalled();
+  });
+
+  describe('version responses that resolve after the version page unmounts', () => {
+    // The store outlives the page, so these run against the real store.
+    const actualStore = jest.requireActual('./useTestCase.store');
+    const currentTestCase = {
+      ...MOCK_TEST_CASE_DATA,
+      displayName: 'Current name',
+      version: 0.3,
+    };
+    const historicalTestCase = {
+      ...MOCK_TEST_CASE_DATA,
+      displayName: 'Old name',
+      version: 0.1,
+    };
+
+    const leaveVersionPageForDetails = async () => {
+      mockParams = { ...mockParams, version: '0.1' };
+      const versionPage = renderDetailPageHook(true);
+
+      await waitFor(() => expect(getTestCaseVersionDetails).toHaveBeenCalled());
+
+      versionPage.unmount();
+      mockParams = { ...mockParams, version: undefined };
+      const detailsPage = renderDetailPageHook();
+
+      await waitFor(() =>
+        expect(detailsPage.result.current.testCase).toEqual(currentTestCase)
+      );
+
+      return detailsPage;
+    };
+
+    beforeEach(() => {
+      (useTestCaseStore as unknown as jest.Mock).mockImplementation(
+        actualStore.useTestCaseStore
+      );
+      (getTestCaseByFqn as jest.Mock).mockResolvedValue(currentTestCase);
+    });
+
+    afterEach(() => {
+      actualStore.useTestCaseStore.getState().reset();
+      (useTestCaseStore as unknown as jest.Mock).mockImplementation(
+        () => mockUseTestCase
+      );
+      (getTestCaseByFqn as jest.Mock).mockResolvedValue(MOCK_TEST_CASE_DATA);
+      (getTestCaseVersionDetails as jest.Mock).mockResolvedValue(
+        MOCK_TEST_CASE_DATA
+      );
+    });
+
+    it('should keep the current test case when an older version arrives late', async () => {
+      let resolveVersion!: (testCase: typeof historicalTestCase) => void;
+      (getTestCaseVersionDetails as jest.Mock).mockReturnValue(
+        new Promise((resolve) => {
+          resolveVersion = resolve;
+        })
+      );
+      const detailsPage = await leaveVersionPageForDetails();
+
+      await act(async () => {
+        resolveVersion(historicalTestCase);
+      });
+
+      expect(detailsPage.result.current.testCase).toEqual(currentTestCase);
+    });
+
+    it('should report a version fetch that fails while viewing the version', async () => {
+      const error = new Error('version fetch failed');
+      (getTestCaseVersionDetails as jest.Mock).mockRejectedValue(error);
+      mockParams = { ...mockParams, version: '0.1' };
+
+      renderDetailPageHook(true);
+
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(error));
+    });
+
+    it('should not report a version fetch that fails after leaving', async () => {
+      let rejectVersion!: (error: Error) => void;
+      (getTestCaseVersionDetails as jest.Mock).mockReturnValue(
+        new Promise((_resolve, reject) => {
+          rejectVersion = reject;
+        })
+      );
+      await leaveVersionPageForDetails();
+
+      await act(async () => {
+        rejectVersion(new Error('version fetch failed'));
+      });
+
+      expect(showErrorToast).not.toHaveBeenCalled();
+    });
   });
 });

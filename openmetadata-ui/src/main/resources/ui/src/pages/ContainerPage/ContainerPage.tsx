@@ -10,7 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Tabs } from '@openmetadata/ui-core-components';
+import { Box, ButtonUtility, Tabs } from '@openmetadata/ui-core-components';
+import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { AxiosError } from 'axios';
@@ -22,7 +23,6 @@ import { useNavigate } from 'react-router-dom';
 import { withActivityFeed } from '../../components/AppRouter/withActivityFeed';
 import NoDataPlaceholder from '../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import PermissionPlaceholder from '../../components/common/EmptyPlaceholder/PermissionPlaceholder';
-import { AlignRightIconButton } from '../../components/common/IconButtons/EditIconButton';
 import { ContainerChildrenCountContext } from '../../components/Container/ContainerChildren/ContainerChildrenCountContext';
 import { GenericProvider } from '../../components/Customization/GenericProvider/GenericProvider';
 import { DataAssetsHeader } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.component';
@@ -32,7 +32,6 @@ import { EntityName } from '../../components/Modals/EntityNameModal/EntityNameMo
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { ROUTES } from '../../constants/constants';
 import { CustomizeEntityType } from '../../constants/Customize.constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../constants/entity.constants';
 import { ClientErrors } from '../../enums/Axios.enum';
 import {
   EntityTabs,
@@ -49,10 +48,10 @@ import { PageType } from '../../generated/system/ui/page';
 import LimitWrapper from '../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useCustomPages } from '../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../hooks/useFqn';
 import { QueryVote } from '../../interface/entity/vote.interface';
-import { FeedCounts } from '../../interface/feed.interface';
 import {
   containerQueryFn,
   containerQueryKey,
@@ -77,11 +76,6 @@ import {
 } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../utils/FeedUtilsPure';
 import Fqn from '../../utils/Fqn';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import { addToRecentViewed } from '../../utils/RecentActivityUtils';
@@ -118,9 +112,8 @@ const ContainerPage = () => {
 
   const [isTabExpanded, setIsTabExpanded] = useState(false);
 
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.CONTAINER, resolvedEntityFqn);
   const [childrenCount, setChildrenCount] = useState<number>(0);
 
   // Two useEntityPermissions calls in this component, partitioned by deleted-sensitivity —
@@ -278,30 +271,6 @@ const ContainerPage = () => {
     () => refetchContainerData(),
     [refetchContainerData]
   );
-
-  const handleFeedCount = useCallback(
-    (data: FeedCounts) => setFeedCount(data),
-    []
-  );
-
-  const getEntityFeedCount = () =>
-    getFeedCounts(EntityType.CONTAINER, resolvedEntityFqn, handleFeedCount);
-
-  const fetchTaskCounts = useCallback(() => {
-    if (resolvedEntityFqn) {
-      fetchEntityTaskCountsInto(resolvedEntityFqn, setFeedCount);
-    }
-  }, [resolvedEntityFqn]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (resolvedEntityFqn) {
-      fetchEntityActivityCountInto(
-        EntityType.CONTAINER,
-        resolvedEntityFqn,
-        setFeedCount
-      );
-    }
-  }, [resolvedEntityFqn]);
 
   const { deleted, version, isUserFollowing } = useMemo(() => {
     return {
@@ -755,8 +724,6 @@ const ContainerPage = () => {
     }
     // Reset so a stale value from the previous container isn't shown.
     setChildrenCount(0);
-    fetchTaskCounts();
-    fetchActivityCount();
 
     // Eager-fetch the children total so the tab badge is correct even before
     // the user opens the Children tab. ContainerChildren is lazily mounted, so
@@ -848,9 +815,11 @@ const ContainerPage = () => {
 
   const renderTabBarExtraContent = () =>
     isExpandViewSupported && (
-      <AlignRightIconButton
-        className={isTabExpanded ? 'rotate-180' : ''}
-        title={isTabExpanded ? t('label.collapse') : t('label.expand')}
+      <ButtonUtility
+        data-testid="tab-expand-button"
+        icon={isTabExpanded ? Collapse : Expand}
+        size="lg"
+        tooltip={isTabExpanded ? t('label.collapse') : t('label.expand')}
         onClick={toggleTabExpanded}
       />
     );
@@ -863,7 +832,7 @@ const ContainerPage = () => {
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={afterDomainUpdateAction}
+            afterEntityUpdateAction={afterDomainUpdateAction}
             dataAsset={containerData}
             entityType={EntityType.CONTAINER}
             openTaskCount={feedCount.openTaskCount}

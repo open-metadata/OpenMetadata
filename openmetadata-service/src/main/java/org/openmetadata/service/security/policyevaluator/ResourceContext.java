@@ -15,12 +15,14 @@ import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.classification.Tag;
+import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -47,6 +49,7 @@ public class ResourceContext<T extends EntityInterface<?>> implements ResourceCo
   // When set (bulk authorization), on-demand fields are batch-loaded for the whole request instead
   // of once per entity. Null for single-entity requests, which keep the per-entity load.
   private BulkFieldHydrator bulkFieldHydrator;
+  private List<TagLabel> policyTags;
   // Service attributes are read only when a condition asks for them, then memoized for this
   // context. The loaded flags are needed separately because "no service" is a valid null result.
   private EntityInterface<?> serviceEntity;
@@ -54,12 +57,25 @@ public class ResourceContext<T extends EntityInterface<?>> implements ResourceCo
   private List<TagLabel> serviceTags;
   private boolean serviceTagsLoaded;
   private Boolean serviceResource;
+  @Getter private boolean entityTypeLevel;
 
   public ResourceContext(@NonNull String resource) {
     this.resource = resource;
     this.id = null;
     this.name = null;
     this.entityRepository = (EntityRepository<T>) Entity.getEntityRepository(resource);
+  }
+
+  /**
+   * A context for a request about the entity type itself, such as its custom property definitions.
+   * Conditional deny rules are skipped for it, so never use it for a request that returns asset
+   * data.
+   */
+  public static <T extends EntityInterface<?>> ResourceContext<T> forEntityType(
+      @NonNull String resource) {
+    ResourceContext<T> context = new ResourceContext<>(resource);
+    context.entityTypeLevel = true;
+    return context;
   }
 
   public ResourceContext(@NonNull String resource, UUID id, String name) {
@@ -138,6 +154,11 @@ public class ResourceContext<T extends EntityInterface<?>> implements ResourceCo
     this.bulkFieldHydrator = bulkFieldHydrator;
   }
 
+  /** Names a type and no entity of it, as the context a listing authorizes against does. */
+  public boolean isTypeLevel() {
+    return id == null && name == null && entity == null;
+  }
+
   @Override
   public List<EntityReference> getOwners() {
     resolveEntity();
@@ -198,8 +219,30 @@ public class ResourceContext<T extends EntityInterface<?>> implements ResourceCo
     if (entity == null) {
       return Collections.emptyList();
     }
+    if (entityRepository.hasNestedPolicyTags()) {
+      return nestedPolicyTags();
+    }
     ensureTagsLoaded();
     return Entity.getEntityTags(getResource(), entity);
+  }
+
+  /**
+   * Tags on inline children (columns, tasks, schema fields) are read from a copy loaded with the
+   * policy tag projection, so the entity being authorized, which a GET may return as is, keeps the
+   * projection it was loaded with (ADR:2026-11-03-tag-conditions-see-the-tags-of-inline-children).
+   */
+  private List<TagLabel> nestedPolicyTags() {
+    if (policyTags == null) {
+      List<TagLabel> fromBatch =
+          bulkFieldHydrator == null ? null : bulkFieldHydrator.policyTags(entity.getId());
+      policyTags =
+          fromBatch != null
+              ? fromBatch
+              : entityRepository
+                  .loadPolicyTags(List.of(entity))
+                  .getOrDefault(entity.getId(), List.of());
+    }
+    return policyTags;
   }
 
   /**
@@ -383,12 +426,18 @@ public class ResourceContext<T extends EntityInterface<?>> implements ResourceCo
   @Override
   public List<EntityReference> getDomains() {
     resolveEntity();
+    String entityType = entityRepository.getEntityType();
+    List<EntityReference> domains;
     if (entity == null) {
-      return null;
-    } else if (Entity.DOMAIN.equals(entityRepository.getEntityType())) {
-      return List.of(entity.getEntityReference()); // Domain for a domain is same as the domain
+      domains = null;
+    } else if (Entity.DOMAIN.equals(entityType)) {
+      domains = List.of(entity.getEntityReference()); // Domain for a domain is same as the domain
+    } else if (Entity.DATA_CONTRACT.equals(entityType)) {
+      domains = DataContractRepository.getGovernedEntityDomains((DataContract) entity);
+    } else {
+      domains = entity.getDomains();
     }
-    return entity.getDomains();
+    return domains;
   }
 
   private EntityInterface<?> resolveEntity() {
@@ -434,14 +483,21 @@ public class ResourceContext<T extends EntityInterface<?>> implements ResourceCo
    * never sees less than it did before.
    */
   private Fields authorizationFields() {
+    return authorizationFields(entityRepository, requestedFields);
+  }
+
+  /**
+   * {@link #authorizationFields(EntityRepository)} together with {@code requested}, for a caller
+   * that loads the entity itself to answer a request and authorizes on the same copy.
+   */
+  public static Fields authorizationFields(EntityRepository<?> entityRepository, Fields requested) {
     Fields securityFields = authorizationFields(entityRepository);
-    Fields result = securityFields;
-    if (requestedFields != null) {
-      Set<String> merged = new HashSet<>(securityFields.getFieldList());
-      merged.addAll(requestedFields.getFieldList());
-      result = new Fields(merged);
+    if (requested == null) {
+      return securityFields;
     }
-    return result;
+    Set<String> merged = new HashSet<>(securityFields.getFieldList());
+    merged.addAll(requested.getFieldList());
+    return new Fields(merged);
   }
 
   /**
@@ -471,11 +527,13 @@ public class ResourceContext<T extends EntityInterface<?>> implements ResourceCo
   }
 
   private Include resolveInclude() {
-    if (operation == ResourceContextInterface.Operation.PATCH
-        || operation == ResourceContextInterface.Operation.PUT) {
+    if (operation == ResourceContextInterface.Operation.PATCH) {
       return Include.NON_DELETED;
     }
-    if (operation == ResourceContextInterface.Operation.DELETE) {
+    // A PUT finds the entity it writes with Include.ALL and restores it when soft-deleted, so the
+    // decision has to see that entity too; without it every condition is evaluated against none.
+    if (operation == ResourceContextInterface.Operation.PUT
+        || operation == ResourceContextInterface.Operation.DELETE) {
       return Include.ALL;
     }
     return include != null ? include : Include.ALL;

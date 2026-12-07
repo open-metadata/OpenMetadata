@@ -76,6 +76,9 @@ import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
+  private static final List<StoredParentReference<DatabaseSchema>> STORED_PARENT_REFERENCES =
+      List.of(
+          new StoredParentReference<>(DatabaseSchema::getDatabase, DatabaseSchema::setDatabase));
 
   public static final String DATABASE_SCHEMA_PROFILER_CONFIG_EXTENSION =
       "databaseSchema.databaseSchemaProfilerConfig";
@@ -114,6 +117,11 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
   @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
     return List.of("service");
+  }
+
+  @Override
+  protected List<StoredParentReference<DatabaseSchema>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 
   @Override
@@ -671,7 +679,8 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
     List<Table> tables =
         tableRepository.listAllForCSV(
             tableRepository.getFields("owners,tags,domains,extension"),
-            schema.getFullyQualifiedName());
+            schema.getFullyQualifiedName(),
+            user);
     tables.forEach(
         table -> tableRepository.setFieldsInternal(table, new Fields(Set.of("columns", "tags"))));
     tables.sort(Comparator.comparing(EntityInterface<?>::getFullyQualifiedName));
@@ -682,7 +691,8 @@ public class DatabaseSchemaRepository extends EntityRepository<DatabaseSchema> {
     List<StoredProcedure> storedProcedures =
         spRepository.listAllForCSV(
             spRepository.getFields("owners,tags,domains,extension,storedProcedureCode"),
-            schema.getFullyQualifiedName());
+            schema.getFullyQualifiedName(),
+            user);
     storedProcedures.sort(Comparator.comparing(EntityInterface<?>::getFullyQualifiedName));
 
     // Export all entities using a single CSV

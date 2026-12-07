@@ -70,6 +70,7 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
+import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -89,6 +90,8 @@ import org.openmetadata.service.Entity;
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 public class DomainReassignmentAuthorizationIT {
+
+  private static final String RENAMED = "renamed by bulk";
 
   /** A user scoped to {@code heldDomain} by a hasDomain()-conditioned grant. */
   record DomainScopedUser(
@@ -299,7 +302,10 @@ public class DomainReassignmentAuthorizationIT {
         "An id-only move into an unheld domain must be denied cleanly, not 500");
   }
 
-  /** A patch that replaces the whole document names no domains path, yet stores the new domains. */
+  /**
+   * A patch that replaces the whole document names no domains path, so it would skip the domain
+   * check; it is refused outright (ADR:2026-11-03-input-parsing-is-bounded).
+   */
   @Test
   void test_wholeDocumentPatchCannotMoveAnAssetIntoAnUnheldDomain(TestNamespace ns)
       throws Exception {
@@ -307,7 +313,7 @@ public class DomainReassignmentAuthorizationIT {
     Table table = createTable(ns, scoped.heldDomain());
 
     assertThrows(
-        ForbiddenException.class,
+        InvalidRequestException.class,
         () -> patchWholeDocument(scoped.client(), table, scoped.otherDomain()));
     assertEquals(scoped.heldDomain().getId(), domainOf(table));
   }
@@ -353,6 +359,75 @@ public class DomainReassignmentAuthorizationIT {
     assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus(), JsonUtils.pojoToJson(result));
     assertEquals(scoped.heldSubDomain().getId(), domainOf(movable));
     assertEquals(scoped.heldDomain().getId(), domainOf(unmovable));
+  }
+
+  /** Bulk PUT authorizes an existing asset with the domain it inherits, as a single PUT does. */
+  @Test
+  void test_bulkPutCannotUpdateAnAssetThatInheritsAnUnheldDomain(TestNamespace ns)
+      throws Exception {
+    DomainScopedUser scoped = domainScopedUser(ns);
+    DatabaseSchema heldSchema = createSchema(ns);
+    patchDomainsAt(
+        SdkClients.adminClient(), "/v1/databaseSchemas/" + heldSchema.getId(), scoped.heldDomain());
+    Table held = createTableIn(ns, heldSchema, "held", null);
+    DatabaseSchema unheldSchema = createSchema(ns);
+    patchDomainsAt(
+        SdkClients.adminClient(),
+        "/v1/databaseSchemas/" + unheldSchema.getId(),
+        scoped.otherDomain());
+    Table unheld = createTableIn(ns, unheldSchema, "unheld", null);
+
+    BulkOperationResult result =
+        bulkPutAs(
+            scoped.user(),
+            tableIn(heldSchema, held, null).withDisplayName(RENAMED),
+            tableIn(unheldSchema, unheld, null).withDisplayName(RENAMED));
+
+    assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus(), JsonUtils.pojoToJson(result));
+    assertEquals(403, result.getFailedRequest().getFirst().getStatus());
+    assertEquals(
+        RENAMED, SdkClients.adminClient().tables().get(held.getId().toString()).getDisplayName());
+    assertEquals(
+        unheld.getDisplayName(),
+        SdkClients.adminClient().tables().get(unheld.getId().toString()).getDisplayName());
+    assertInheritsDomain(held, scoped.heldDomain());
+    assertInheritsDomain(unheld, scoped.otherDomain());
+  }
+
+  @Test
+  void test_bulkPutCannotMoveAnAssetThatInheritsAnUnheldDomainIntoAHeldOne(TestNamespace ns)
+      throws Exception {
+    DomainScopedUser scoped = domainScopedUser(ns);
+    DatabaseSchema schema = createSchema(ns);
+    patchDomainsAt(
+        SdkClients.adminClient(), "/v1/databaseSchemas/" + schema.getId(), scoped.otherDomain());
+    Table unheld = createTableIn(ns, schema, "unheld", null);
+
+    BulkOperationResult result =
+        bulkPutAs(scoped.user(), tableIn(schema, unheld, scoped.heldDomain()));
+
+    assertEquals(ApiStatus.FAILURE, result.getStatus(), JsonUtils.pojoToJson(result));
+    assertEquals(403, result.getFailedRequest().getFirst().getStatus());
+    assertInheritsDomain(unheld, scoped.otherDomain());
+  }
+
+  /** An owner of the schema owns its tables, and a bulk PUT must see that owner as a PATCH does. */
+  @Test
+  void test_inheritedOwnerCanBulkPut(TestNamespace ns) throws Exception {
+    User owner = createUser(ns, "owner", null);
+    DatabaseSchema schema = createSchema(ns);
+    addOwner("/v1/databaseSchemas/" + schema.getId(), owner);
+    Table table = createTableIn(ns, schema, "owned", null);
+
+    BulkOperationResult result =
+        bulkPutAs(owner, tableIn(schema, table, null).withDisplayName(RENAMED));
+
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), JsonUtils.pojoToJson(result));
+    Table reloaded = SdkClients.adminClient().tables().get(table.getId().toString(), "owners");
+    assertEquals(RENAMED, reloaded.getDisplayName());
+    EntityReference inheritedOwner = reloaded.getOwners().getFirst();
+    assertEquals(owner.getId(), inheritedOwner.getId());
+    assertTrue(Boolean.TRUE.equals(inheritedOwner.getInherited()), "owner must stay inherited");
   }
 
   @Test
@@ -605,6 +680,130 @@ public class DomainReassignmentAuthorizationIT {
     assertEquals(imported.getNumberOfRowsFailed(), dryRun.getNumberOfRowsFailed());
   }
 
+  @Test
+  void test_aNamedReviewerCannotMoveADataProductIntoAnUnheldDomain(TestNamespace ns) {
+    DomainScopedUser reviewer = dataProductPolicyUser(ns);
+    DataProduct dataProduct =
+        createDataProduct(ns, reviewer.heldDomain(), null, List.of(userRef(reviewer)));
+
+    assertThrows(
+        ForbiddenException.class,
+        () -> patchDataProductDomains(reviewer.client(), dataProduct, reviewer.otherDomain()),
+        "An explicit Deny must apply to a user listed as a reviewer");
+  }
+
+  @Test
+  void test_anOwnerWhoIsAlsoANamedReviewerCannotMoveADataProductIntoAnUnheldDomain(
+      TestNamespace ns) {
+    DomainScopedUser ownerReviewer = dataProductPolicyUser(ns);
+    List<EntityReference> self = List.of(userRef(ownerReviewer));
+    DataProduct dataProduct = createDataProduct(ns, ownerReviewer.heldDomain(), self, self);
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            patchDataProductDomains(
+                ownerReviewer.client(), dataProduct, ownerReviewer.otherDomain()),
+        "Being listed as a reviewer must not lift a Deny that applies to the owner");
+  }
+
+  @Test
+  void test_aNamedReviewerCanMoveADataProductIntoASubDomainOfAHeldDomain(TestNamespace ns) {
+    DomainScopedUser reviewer = dataProductPolicyUser(ns);
+    DataProduct dataProduct =
+        createDataProduct(ns, reviewer.heldDomain(), null, List.of(userRef(reviewer)));
+
+    patchDataProductDomains(reviewer.client(), dataProduct, reviewer.heldSubDomain());
+
+    assertEquals(
+        reviewer.heldSubDomain().getId(),
+        dataProductDomainId(dataProduct),
+        "A reviewer must still move a data product within its held domains");
+  }
+
+  @Test
+  void test_aNamedReviewerWithNoDenyRuleKeepsFullRightsOnTheDataProduct(TestNamespace ns) {
+    Domain from = createDomain(ns, "revfrom", null);
+    Domain to = createDomain(ns, "revto", null);
+    User plain = createUser(ns, "plainrev", null);
+    DataProduct dataProduct =
+        createDataProduct(ns, from, null, List.of(plain.getEntityReference()));
+
+    patchDataProductDomains(clientFor(plain), dataProduct, to);
+
+    assertEquals(
+        to.getId(),
+        dataProductDomainId(dataProduct),
+        "A reviewer needs no Allow rule on the entity it reviews");
+  }
+
+  /** The reported policy: owners and reviewers edit data products only within held domains. */
+  private static DomainScopedUser dataProductPolicyUser(TestNamespace ns) {
+    Domain held = createDomain(ns, "dpheld", null);
+    Domain heldSub = createDomain(ns, "dpheldsub", held.getFullyQualifiedName());
+    Domain other = createDomain(ns, "dpother", null);
+    Team team = createTeam(ns, createRole(ns, createDataProductDomainPolicy(ns)), held);
+    User user = createUser(ns, "dpreviewer", team);
+    return new DomainScopedUser(user, clientFor(user), team, held, heldSub, other);
+  }
+
+  private static Policy createDataProductDomainPolicy(TestNamespace ns) {
+    List<Rule> rules =
+        List.of(
+            dataProductRule(
+                "OwnerEdit",
+                Rule.Effect.ALLOW,
+                "isOwner()",
+                MetadataOperation.CREATE_TASK,
+                MetadataOperation.EDIT_ALL),
+            dataProductRule(
+                "ReviewerEdit",
+                Rule.Effect.ALLOW,
+                "isReviewer()",
+                MetadataOperation.CREATE_TASK,
+                MetadataOperation.EDIT_ALL),
+            dataProductRule("Create", Rule.Effect.ALLOW, null, MetadataOperation.CREATE),
+            dataProductRule(
+                "DenyOutsideHeldDomains",
+                Rule.Effect.DENY,
+                "!hasDomain()",
+                MetadataOperation.CREATE,
+                MetadataOperation.EDIT_DOMAINS));
+    return ns.trackRoot(
+        Entity.POLICY,
+        SdkClients.adminClient()
+            .policies()
+            .create(new CreatePolicy().withName(ns.shortPrefix("dppol")).withRules(rules)));
+  }
+
+  private static Rule dataProductRule(
+      String name, Rule.Effect effect, String condition, MetadataOperation... operations) {
+    return new Rule()
+        .withName(name)
+        .withResources(List.of(Entity.DATA_PRODUCT))
+        .withOperations(List.of(operations))
+        .withEffect(effect)
+        .withCondition(condition);
+  }
+
+  private static EntityReference userRef(DomainScopedUser scoped) {
+    return scoped.user().getEntityReference();
+  }
+
+  private static void patchDataProductDomains(
+      OpenMetadataClient client, DataProduct dataProduct, Domain target) {
+    patchDomainsAt(client, "/v1/dataProducts/" + dataProduct.getId(), target);
+  }
+
+  private static UUID dataProductDomainId(DataProduct dataProduct) {
+    return SdkClients.adminClient()
+        .dataProducts()
+        .get(dataProduct.getId().toString(), "domains")
+        .getDomains()
+        .getFirst()
+        .getId();
+  }
+
   static DomainScopedUser domainScopedUser(TestNamespace ns) {
     Domain held = createDomain(ns, "held", null);
     Domain heldSub = createDomain(ns, "heldsub", held.getFullyQualifiedName());
@@ -743,6 +942,22 @@ public class DomainReassignmentAuthorizationIT {
 
   private static String tokenFor(User user) {
     return JwtAuthProvider.tokenFor(user.getEmail(), user.getEmail(), new String[] {}, 3600);
+  }
+
+  private static BulkOperationResult bulkPutAs(User user, CreateTable... tables) throws Exception {
+    return BulkApi.upsert(Entity.TABLE + "s", List.of(tables), false, tokenFor(user));
+  }
+
+  /** The table still takes {@code domain} from its schema rather than holding it directly. */
+  private static void assertInheritsDomain(Table table, Domain domain) {
+    EntityReference reference =
+        SdkClients.adminClient()
+            .tables()
+            .get(table.getId().toString(), "domains")
+            .getDomains()
+            .getFirst();
+    assertEquals(domain.getId(), reference.getId());
+    assertTrue(Boolean.TRUE.equals(reference.getInherited()), "domain must stay inherited");
   }
 
   /** A table with no domain of its own, under a schema placed in {@code schemaDomain} so it inherits it. */
@@ -899,15 +1114,27 @@ public class DomainReassignmentAuthorizationIT {
   }
 
   private static DataProduct createDataProduct(TestNamespace ns, Domain domain) {
+    return createDataProduct(ns, domain, null, null);
+  }
+
+  private static DataProduct createDataProduct(
+      TestNamespace ns,
+      Domain domain,
+      List<EntityReference> owners,
+      List<EntityReference> reviewers) {
+    CreateDataProduct create =
+        new CreateDataProduct()
+            .withName(ns.shortPrefix("dp"))
+            .withDescription("Data product in " + domain.getName())
+            .withDomains(List.of(domain.getFullyQualifiedName()));
+    if (owners != null) {
+      create.withOwners(owners);
+    }
+    if (reviewers != null) {
+      create.withReviewers(reviewers);
+    }
     return ns.trackRoot(
-        Entity.DATA_PRODUCT,
-        SdkClients.adminClient()
-            .dataProducts()
-            .create(
-                new CreateDataProduct()
-                    .withName(ns.shortPrefix("dp"))
-                    .withDescription("Data product in " + domain.getName())
-                    .withDomains(List.of(domain.getFullyQualifiedName()))));
+        Entity.DATA_PRODUCT, SdkClients.adminClient().dataProducts().create(create));
   }
 
   private static BulkOperationResult addAssetsToDataProduct(

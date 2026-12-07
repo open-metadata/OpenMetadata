@@ -10,8 +10,17 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Button, Skeleton, Typography } from '@openmetadata/ui-core-components';
-import { Dataflow01, Plus } from '@openmetadata/ui-core-components/icons';
+import {
+  ButtonUtility,
+  Skeleton,
+  Tooltip,
+  Typography,
+} from '@openmetadata/ui-core-components';
+import {
+  Dataflow01,
+  Minus,
+  Plus,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import {
   Fragment,
@@ -22,7 +31,6 @@ import {
   useState,
 } from 'react';
 import { Handle, HandleProps, HandleType, Position } from 'reactflow';
-import { ReactComponent as MinusIcon } from '../../../assets/svg/control-minus.svg';
 import { EntityLineageNodeType } from '../../../enums/entity.enum';
 import { LineageDirection } from '../../../generated/api/lineage/lineageDirection';
 import { DataType } from '../../../generated/entity/data/table';
@@ -119,19 +127,21 @@ const ExpandHandle = ({
       onFocus={handleLineageNodeHandleMouseOver}
       onMouseOut={handleLineageNodeHandleMouseOut}
       onMouseOver={handleLineageNodeHandleMouseOver}>
-      <Plus
-        aria-hidden="false"
-        aria-label="expand"
-        className="lineage-expand-icon"
+      <ButtonUtility
         data-testid="plus-icon"
+        icon={Plus}
+        size="xs"
+        tooltip={t('label.expand')}
         onClick={handleLineageExpandIconClick}
       />
       {showExpandAll && (
         <>
           <div className="lineage-expand-icons-separator" />
-          <Dataflow01
-            className="lineage-expand-icon"
+          <ButtonUtility
             data-testid="lineage-expand-all-btn"
+            icon={Dataflow01}
+            size="xs"
+            tooltip={t('label.expand-all')}
             onClick={handleLineageExpandAllIconClick}
           />
         </>
@@ -152,30 +162,30 @@ export const getCollapseHandle = (
   onClickHandler: () => void
 ) => {
   return (
-    <Button
-      aria-label={t('label.collapse')}
+    <ButtonUtility
       // custom-node.less `.react-flow .lineage-node-handle` owns size, radius,
-      // border colour and surface bg (!important); these only replace what the
-      // antd button supplied (1px border, no padding).
+      // border colour and surface bg (!important).
       className={classNames(
-        'tw:absolute! lineage-node-minus lineage-node-handle flex-center nodrag nopan tw:border tw:p-0!',
+        'tw:absolute! lineage-node-minus lineage-node-handle flex-center nodrag nopan tw:border',
         direction === LineageDirection.Downstream
           ? 'react-flow__handle-right'
           : 'react-flow__handle-left'
       )}
-      color="tertiary"
       data-testid={
         direction === LineageDirection.Downstream
           ? 'downstream-collapse-handle'
           : 'upstream-collapse-handle'
       }
-      iconLeading={
-        <MinusIcon
-          className="lineage-expand-icon tw:dark:[&_path]:fill-fg-quaternary"
+      // Playwright targets the glyph by test id, so it stays an element.
+      icon={
+        <Minus
+          data-icon
+          className="tw:dark:[&_path]:fill-fg-quaternary tw:text-utility-gray-500"
           data-testid="minus-icon"
         />
       }
-      size="sm"
+      size="xs"
+      tooltip={t('label.collapse')}
       onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
         e.stopPropagation();
         onClickHandler();
@@ -184,9 +194,43 @@ export const getCollapseHandle = (
   );
 };
 
+// The parent path gives way first, so a deep path never hides the column name;
+// the name keeps at most 3/4 so some of the path always shows.
+const ColumnNameLabel = ({
+  name,
+  parentPath,
+}: {
+  name: string;
+  parentPath?: string;
+}) =>
+  parentPath ? (
+    <Tooltip
+      excludeTriggerFromTabOrder
+      title={`${parentPath}.${name}`}
+      triggerClassName="custom-node-column-label tw:flex tw:min-w-0 tw:max-w-full">
+      <Typography
+        as="span"
+        className="tw:min-w-0 tw:truncate"
+        color="secondary">
+        {`${parentPath}.`}
+      </Typography>
+      <Typography as="span" className="tw:max-w-3/4 tw:shrink-0 tw:truncate">
+        {name}
+      </Typography>
+    </Tooltip>
+  ) : (
+    <Typography
+      as="span"
+      className="custom-node-column-label"
+      ellipsis={{ tooltip: true }}>
+      {name}
+    </Typography>
+  );
+
 const getColumnNameContent = (
   column: EntityChildrenItem,
-  isLoading: boolean
+  isLoading: boolean,
+  parentPath?: string
 ) => {
   if (isLoading) {
     return <Skeleton height={32} variant="rounded" width={72} />;
@@ -202,12 +246,7 @@ const getColumnNameContent = (
           })}
         </div>
       )}
-      <Typography
-        as="span"
-        className="custom-node-column-label"
-        ellipsis={{ tooltip: true }}>
-        {getEntityName(column)}
-      </Typography>
+      <ColumnNameLabel name={getEntityName(column)} parentPath={parentPath} />
     </>
   );
 };
@@ -218,6 +257,8 @@ interface ColumnContentProps {
   isLoading: boolean;
   summary?: ColumnTestSummaryDefinition;
   depth?: number;
+  // Shown before the name when the list is flattened and parent rows are hidden.
+  parentPath?: string;
   className?: string;
   onColumnHover?: (columnFqn?: string) => void;
   onColumnSelect?: (columnFqn?: string) => void;
@@ -234,6 +275,7 @@ const ColumnContentInner = ({
   isLoading,
   summary,
   depth = 0,
+  parentPath,
   className = '',
   onColumnHover,
   onColumnSelect,
@@ -272,8 +314,8 @@ const ColumnContentInner = ({
   }, [onColumnHover, selectedColumn, setTracedColumns]);
 
   const columnNameContentRender = useMemo(
-    () => getColumnNameContent(column, isLoading),
-    [column, isLoading]
+    () => getColumnNameContent(column, isLoading, parentPath),
+    [column, isLoading, parentPath]
   );
 
   return (
@@ -337,6 +379,7 @@ export const ColumnContent = memo(ColumnContentInner, (prev, next) => {
   const renderPropsEqual =
     prev.summary === next.summary &&
     prev.depth === next.depth &&
+    prev.parentPath === next.parentPath &&
     prev.className === next.className;
   const columnCallbacksEqual =
     prev.onColumnHover === next.onColumnHover &&

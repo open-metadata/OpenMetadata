@@ -10,7 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Tabs } from '@openmetadata/ui-core-components';
+import { Box, ButtonUtility, Tabs } from '@openmetadata/ui-core-components';
+import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { AxiosError } from 'axios';
@@ -21,7 +22,6 @@ import { useNavigate } from 'react-router-dom';
 import { withActivityFeed } from '../../components/AppRouter/withActivityFeed';
 import NoDataPlaceholder from '../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import PermissionPlaceholder from '../../components/common/EmptyPlaceholder/PermissionPlaceholder';
-import { AlignRightIconButton } from '../../components/common/IconButtons/EditIconButton';
 import { GenericProvider } from '../../components/Customization/GenericProvider/GenericProvider';
 import { DataAssetsHeader } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.component';
 import { DataAssetWithDomains } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.interface';
@@ -30,7 +30,6 @@ import { EntityName } from '../../components/Modals/EntityNameModal/EntityNameMo
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { FQN_SEPARATOR_CHAR } from '../../constants/char.constants';
 import { ROUTES } from '../../constants/constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../constants/entity.constants';
 import { ClientErrors } from '../../enums/Axios.enum';
 import { EntityTabs, EntityType, FqnPart } from '../../enums/entity.enum';
 import { ResourceEntity } from '../../enums/permissions.enum';
@@ -43,10 +42,10 @@ import { PageType } from '../../generated/system/ui/page';
 import LimitWrapper from '../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useCustomPages } from '../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../hooks/useFqn';
 import { QueryVote } from '../../interface/entity/vote.interface';
-import { FeedCounts } from '../../interface/feed.interface';
 import {
   storedProcedureQueryFn,
   storedProcedureQueryKey,
@@ -65,11 +64,6 @@ import {
   getTabLabelMapFromTabs,
 } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import { addToRecentViewed } from '../../utils/RecentActivityUtils';
 import { getEntityDetailsPath, getVersionPath } from '../../utils/RouterUtils';
@@ -134,9 +128,14 @@ const StoredProcedurePage = () => {
   const { customizedPage, isLoading: loading } = useCustomPages(
     PageType.StoredProcedure
   );
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(
+      EntityType.STORED_PROCEDURE,
+      decodedStoredProcedureFQN,
+      {
+        enabled: viewBasicPermission,
+      }
+    );
 
   const storedProcedureCacheKey = useMemo(
     () =>
@@ -241,34 +240,6 @@ const StoredProcedurePage = () => {
       isFollowing: followers?.some(({ id }) => id === USER_ID),
     };
   }, [followers, USER_ID]);
-
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () => {
-    getFeedCounts(
-      EntityType.STORED_PROCEDURE,
-      decodedStoredProcedureFQN,
-      handleFeedCount
-    );
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedStoredProcedureFQN) {
-      fetchEntityTaskCountsInto(decodedStoredProcedureFQN, setFeedCount);
-    }
-  }, [decodedStoredProcedureFQN]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedStoredProcedureFQN) {
-      fetchEntityActivityCountInto(
-        EntityType.STORED_PROCEDURE,
-        decodedStoredProcedureFQN,
-        setFeedCount
-      );
-    }
-  }, [decodedStoredProcedureFQN]);
 
   const versionHandler = useCallback(() => {
     version &&
@@ -559,6 +530,7 @@ const StoredProcedurePage = () => {
 
     return updatedTabs;
   }, [
+    customizedPage?.tabs,
     code,
     deleted,
     feedCount.totalCount,
@@ -617,13 +589,6 @@ const StoredProcedurePage = () => {
     [storedProcedure, handleStoreProcedureUpdate]
   );
 
-  useEffect(() => {
-    if (viewBasicPermission) {
-      fetchTaskCounts();
-      fetchActivityCount();
-    }
-  }, [decodedStoredProcedureFQN, viewBasicPermission]);
-
   const isPageLoading = useMemo(
     () => permissionsLoading || loading || storedProcedureLoading,
     [permissionsLoading, loading, storedProcedureLoading]
@@ -661,7 +626,7 @@ const StoredProcedurePage = () => {
           <DataAssetsHeader
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={afterDomainUpdateAction}
+            afterEntityUpdateAction={afterDomainUpdateAction}
             dataAsset={storedProcedure}
             entityType={EntityType.STORED_PROCEDURE}
             openTaskCount={feedCount.openTaskCount}
@@ -696,9 +661,11 @@ const StoredProcedurePage = () => {
               <Tabs.List
                 actions={
                   isExpandViewSupported && (
-                    <AlignRightIconButton
-                      className={isTabExpanded ? 'rotate-180' : ''}
-                      title={
+                    <ButtonUtility
+                      data-testid="tab-expand-button"
+                      icon={isTabExpanded ? Collapse : Expand}
+                      size="lg"
+                      tooltip={
                         isTabExpanded ? t('label.collapse') : t('label.expand')
                       }
                       onClick={toggleTabExpanded}

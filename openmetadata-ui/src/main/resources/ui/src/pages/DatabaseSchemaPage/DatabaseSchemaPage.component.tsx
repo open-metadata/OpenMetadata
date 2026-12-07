@@ -11,7 +11,13 @@
  *  limitations under the License.
  */
 
-import { Box, Skeleton, Tabs } from '@openmetadata/ui-core-components';
+import {
+  Box,
+  ButtonUtility,
+  Skeleton,
+  Tabs,
+} from '@openmetadata/ui-core-components';
+import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { compare, Operation } from 'fast-json-patch';
@@ -28,7 +34,6 @@ import { useNavigate } from 'react-router-dom';
 import { withActivityFeed } from '../../components/AppRouter/withActivityFeed';
 import NoDataPlaceholder from '../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import PermissionPlaceholder from '../../components/common/EmptyPlaceholder/PermissionPlaceholder';
-import { AlignRightIconButton } from '../../components/common/IconButtons/EditIconButton';
 import { GenericProvider } from '../../components/Customization/GenericProvider/GenericProvider';
 import { DataAssetsHeader } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.component';
 import { DataAssetWithDomains } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.interface';
@@ -43,7 +48,6 @@ import {
   INITIAL_TABLE_FILTERS,
   ROUTES,
 } from '../../constants/constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../constants/entity.constants';
 import { GlobalSettingOptions } from '../../constants/GlobalSettings.constants';
 import { ClientErrors } from '../../enums/Axios.enum';
 import {
@@ -59,14 +63,13 @@ import { PageType } from '../../generated/system/ui/page';
 import { Include } from '../../generated/type/include';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useCustomPages } from '../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../hooks/useFqn';
 import { useTableFilters } from '../../hooks/useTableFilters';
 import { QueryVote } from '../../interface/entity/vote.interface';
-import { FeedCounts } from '../../interface/feed.interface';
 import {
   addFollowers,
-  getDatabaseSchemaDetailsByFQN,
   patchDatabaseSchemaDetails,
   removeFollowers,
   restoreDatabaseSchema,
@@ -90,11 +93,6 @@ import databaseSchemaClassBase from '../../utils/DatabaseSchemaClassBase';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import { getEntityDetailsPath, getVersionPath } from '../../utils/RouterUtils';
 import {
@@ -119,9 +117,6 @@ const DatabaseSchemaPage: FunctionComponent = () => {
   const navigate = useNavigate();
   const { showModal } = useEntityExportModalProvider();
 
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
   const [isTabExpanded, setIsTabExpanded] = useState(false);
   const { customizedPage } = useCustomPages(PageType.DatabaseSchema);
   const [storedProcedureCount, setStoredProcedureCount] = useState(0);
@@ -296,33 +291,10 @@ const DatabaseSchemaPage: FunctionComponent = () => {
     [databaseSchema]
   );
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = useCallback(() => {
-    getFeedCounts(
-      EntityType.DATABASE_SCHEMA,
-      decodedDatabaseSchemaFQN,
-      handleFeedCount
-    );
-  }, [decodedDatabaseSchemaFQN, handleFeedCount]);
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedDatabaseSchemaFQN) {
-      fetchEntityTaskCountsInto(decodedDatabaseSchemaFQN, setFeedCount);
-    }
-  }, [decodedDatabaseSchemaFQN]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedDatabaseSchemaFQN) {
-      fetchEntityActivityCountInto(
-        EntityType.DATABASE_SCHEMA,
-        decodedDatabaseSchemaFQN,
-        setFeedCount
-      );
-    }
-  }, [decodedDatabaseSchemaFQN]);
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.DATABASE_SCHEMA, decodedDatabaseSchemaFQN, {
+      enabled: viewDatabaseSchemaPermission,
+    });
 
   const saveUpdatedDatabaseSchemaData = useCallback(
     (updatedData: DatabaseSchema) => {
@@ -539,15 +511,8 @@ const DatabaseSchemaPage: FunctionComponent = () => {
   useEffect(() => {
     if (viewDatabaseSchemaPermission) {
       fetchStoreProcedureCount();
-      fetchTaskCounts();
-      fetchActivityCount();
     }
-  }, [
-    viewDatabaseSchemaPermission,
-    fetchStoreProcedureCount,
-    fetchTaskCounts,
-    fetchActivityCount,
-  ]);
+  }, [viewDatabaseSchemaPermission, fetchStoreProcedureCount]);
 
   useEffect(() => {
     fetchTableCount();
@@ -624,6 +589,7 @@ const DatabaseSchemaPage: FunctionComponent = () => {
       EntityTabs.TABLE
     );
   }, [
+    customizedPage?.tabs,
     feedCount,
     activeTab,
     databaseSchema,
@@ -642,19 +608,12 @@ const DatabaseSchemaPage: FunctionComponent = () => {
   const updateVote = async (data: QueryVote, id: string) => {
     try {
       await updateDatabaseSchemaVotes(id, data);
-      const response = await getDatabaseSchemaDetailsByFQN(
-        decodedDatabaseSchemaFQN,
-        {
-          fields: [
-            TabSpecificField.OWNERS,
-            ...(viewUsagePermission ? [TabSpecificField.USAGE_SUMMARY] : []),
-            TabSpecificField.TAGS,
-            TabSpecificField.VOTES,
-          ],
-          include: Include.All,
-        }
-      );
-      setDatabaseSchema(response);
+      // Server-side {@code updateVote} mutates a relationship only — the rest of the entity is
+      // unchanged. Invalidate the cache slot so the next read picks up the new vote totals
+      // (a focused refetch instead of the prior narrow GET + {@code setDatabaseSchema} that
+      // would null out domains/followers/extension/dataProducts). Background revalidation
+      // keeps the current data on screen until the new body arrives.
+      await refetchDatabaseSchema();
     } catch (error) {
       showErrorToast(error as AxiosError);
     }
@@ -678,9 +637,11 @@ const DatabaseSchemaPage: FunctionComponent = () => {
   const expandButton = useMemo(
     () =>
       isExpandViewSupported && (
-        <AlignRightIconButton
-          className={isTabExpanded ? 'rotate-180' : ''}
-          title={isTabExpanded ? t('label.collapse') : t('label.expand')}
+        <ButtonUtility
+          data-testid="tab-expand-button"
+          icon={isTabExpanded ? Collapse : Expand}
+          size="lg"
+          tooltip={isTabExpanded ? t('label.collapse') : t('label.expand')}
           onClick={toggleTabExpanded}
         />
       ),
@@ -849,7 +810,7 @@ const DatabaseSchemaPage: FunctionComponent = () => {
               <DataAssetsHeader
                 isRecursiveDelete
                 afterDeleteAction={afterDeleteAction}
-                afterDomainUpdateAction={afterDomainUpdateAction}
+                afterEntityUpdateAction={afterDomainUpdateAction}
                 dataAsset={databaseSchema}
                 entityType={EntityType.DATABASE_SCHEMA}
                 extraDropdownContent={extraDropdownContent}

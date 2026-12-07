@@ -15,7 +15,7 @@ Entity Fetcher Strategy
 import traceback
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator
-from typing import cast
+from typing import Any, cast
 
 from pydantic import BaseModel
 
@@ -47,10 +47,9 @@ from metadata.profiler.source.fetcher.profiler_source_factory import (
 from metadata.profiler.source.model import ProfilerSourceAndEntity
 from metadata.utils.db_utils import Table
 from metadata.utils.filters import (
+    _filter_server_compatible,
     filter_by_classifications,
     filter_by_container,
-    filter_by_schema,
-    filter_by_table,
     filter_by_topic,
     validate_regex,
 )
@@ -241,8 +240,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         return schema_filter is not None and table_filter is not None and schema_filter.mode != table_filter.mode
 
     def _filter_deferred_excludes(self, table: Table) -> bool:
-        """Apply exclude filters that were deferred to client-side
-        because schema and table filters use conflicting modes."""
+        """Apply conflicting-mode excludes with the listing API's substring semantics."""
         schema_filter = self.schema_filter_pattern
         table_filter = self.table_filter_pattern
 
@@ -253,7 +251,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                 if self.source_config.useFqnForFiltering
                 else table.databaseSchema.name
             )
-            if schema_name and filter_by_schema(exclude_only, schema_name):
+            if schema_name and _filter_server_compatible(exclude_only, schema_name):
                 self.status.filter(
                     schema_name,
                     f"Schema pattern not allowed for schema {schema_name}",
@@ -265,7 +263,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
             table_name = table.name.root
             if table.fullyQualifiedName and self.source_config.useFqnForFiltering:
                 table_name = table.fullyQualifiedName.root
-            if filter_by_table(exclude_only, table_name):
+            if _filter_server_compatible(exclude_only, table_name):
                 self.status.filter(
                     table_name,
                     f"Table pattern not allowed for table {table_name}",
@@ -281,6 +279,8 @@ class DatabaseFetcherStrategy(FetcherStrategy):
             entity=Table,
             fields=FIELDS,
             params=params,
+            skip_on_failure=True,
+            on_skip=self._record_unparseable_table,
         )
 
         has_deferred = self._has_conflicting_filter_modes()
@@ -294,12 +294,25 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                 continue
             yield table
 
+    def _record_unparseable_table(self, raw_table: dict[str, Any], exc: Exception) -> None:
+        """One table the client cannot parse must not cost the rest of the database."""
+        self.status.failed(
+            StackTraceError(
+                name=raw_table.get("fullyQualifiedName", "<unknown table>"),
+                error=f"Skipping table the client could not parse: {exc}",
+                stackTrace=traceback.format_exc(),
+            )
+        )
+
     def _seed_table_total(self, database: Database, db_fqn: str) -> None:
         """Seed this database's server-side-filtered table count so % and ETA
         have an immediate denominator. A failure only skips the seed — the
-        scope still reconciles to the observed count."""
+        scope still reconciles to the observed count. The optional estimate opts
+        out of GET-only gateway retries to avoid delaying discovery."""
         try:
-            total = self.metadata.list_entities(entity=Table, params=self._build_table_params(database), limit=1).total
+            total = self.metadata.list_entities(
+                entity=Table, params=self._build_table_params(database), limit=1, retry_safe_get=False
+            ).total
         except Exception as exc:
             logger.debug(f"Could not seed table total for `{db_fqn}`: {exc}")
             total = None
@@ -327,6 +340,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         except Exception:
             # Tables listed before a paging failure are still profiled, as when they
             # were handed over one at a time.
+            self.progress.mark_inventory_incomplete(Table.__name__)
             if batch:
                 yield batch
             raise
@@ -339,6 +353,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
             db_fqn = getattr(database.fullyQualifiedName, "root", None) or str(database.name.root)
             self._seed_table_total(database, db_fqn)
             observed = 0
+            listing_started = False
             try:
                 profiler_source = profiler_source_factory.create(
                     self.config.source.type.lower(),
@@ -348,6 +363,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     self.global_profiler_config,
                 )
 
+                listing_started = True
                 for batch in self._batched(self._get_table_entities(database)):
                     registered_batch = TABLE_BATCH_WINDOW.register(
                         [table.fullyQualifiedName.root for table in batch if table.fullyQualifiedName]
@@ -366,10 +382,17 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     finally:
                         TABLE_BATCH_WINDOW.discard(registered_batch)
             except Exception as exc:
+                if listing_started:
+                    self.progress.mark_inventory_incomplete(Table.__name__)
+                    error = (
+                        f"Incomplete table discovery for database `{db_fqn}` after emitting {observed} tables: [{exc}]"
+                    )
+                else:
+                    error = f"Error listing source and entities for database due to [{exc}]"
                 yield Either(
                     left=StackTraceError(
                         name=db_fqn,
-                        error=f"Error listing source and entities for database due to [{exc}]",
+                        error=error,
                         stackTrace=traceback.format_exc(),
                     ),
                     right=None,

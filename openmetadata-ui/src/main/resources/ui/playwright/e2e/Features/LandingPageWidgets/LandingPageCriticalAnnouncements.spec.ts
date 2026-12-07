@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { APIRequestContext, Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import {
   createLandingPageAccount,
   deleteLandingPageAccount,
@@ -107,66 +108,94 @@ test.describe('Landing page critical announcements', () => {
     await deleteLandingPageAccount(apiContext, consumer);
   });
 
-  test('a user sees live critical system announcements as a carousel', async ({
-    browser,
-  }) => {
-    const page = await openLandingPageAccountPage(browser, consumer);
+  test(
+    'a user sees live criticals as a carousel and other system announcements in the rail',
+    migratedTo.browser(
+      'src/test/browser/announcements/LandingPageCriticalAnnouncements.browser.test.tsx'
+    ),
+    async ({ browser }) => {
+      const page = await openLandingPageAccountPage(browser, consumer);
 
-    try {
-      await openHome(page);
+      try {
+        await openHome(page);
 
-      // Newest first: it is the one in view, the older one waits off-screen.
-      await expect(titleOf(page, NEWEST)).toBeInViewport();
-      await expect(titleOf(page, OLDER)).not.toBeInViewport();
+        // Newest first: it is the one in view, the older one waits off-screen.
+        await expect(titleOf(page, NEWEST)).toBeInViewport();
+        await expect(titleOf(page, OLDER)).not.toBeInViewport();
 
-      await page.getByTestId('critical-announcement-next').click();
+        await page.getByTestId('critical-announcement-next').click();
 
-      await expect(titleOf(page, OLDER)).toBeInViewport();
-      await expect(titleOf(page, NEWEST)).not.toBeInViewport();
+        await expect(titleOf(page, OLDER)).toBeInViewport();
+        await expect(titleOf(page, NEWEST)).not.toBeInViewport();
 
-      await page.getByTestId('critical-announcement-previous').click();
+        await page.getByTestId('critical-announcement-previous').click();
 
-      await expect(titleOf(page, NEWEST)).toBeInViewport();
+        await expect(titleOf(page, NEWEST)).toBeInViewport();
 
-      // Only critical system announcements reach users, and only here: the
-      // notice is nowhere on Home, and the rail never repeats a critical one.
-      await expect(page.getByText(NOTICE)).toHaveCount(0);
-      await expect(
-        page.getByTestId('announcement-rail').getByText(RUN)
-      ).toHaveCount(0);
-    } finally {
-      await page.close();
+        // The dots page the same rail: the second is the older critical.
+        const dots = page.getByTestId('critical-announcement-dots');
+        await dots.getByLabel('Page 2', { exact: true }).click();
+
+        await expect(titleOf(page, OLDER)).toBeInViewport();
+        await expect(
+          dots.getByLabel('Page 2', { exact: true })
+        ).toHaveAttribute('aria-current', 'page');
+
+        await dots.getByLabel('Page 1', { exact: true }).click();
+
+        await expect(titleOf(page, NEWEST)).toBeInViewport();
+
+        // Every other system announcement is in the rail below; the rail never
+        // repeats a critical the banner already shows.
+        const [newest, older, notice] = seeded;
+        const rail = page.getByTestId('announcement-rail');
+
+        await expect(
+          rail.getByTestId(`announcement-card-${notice.id}`)
+        ).toHaveCount(1);
+        await expect(
+          rail.getByTestId(`announcement-card-${newest.id}`)
+        ).toHaveCount(0);
+        await expect(
+          rail.getByTestId(`announcement-card-${older.id}`)
+        ).toHaveCount(0);
+      } finally {
+        await page.close();
+      }
     }
-  });
+  );
 
-  test('a dismissal holds across reloads, for that user only', async ({
-    browser,
-    page: adminPage,
-  }) => {
-    const page = await openLandingPageAccountPage(browser, consumer);
+  test(
+    'a dismissal holds across reloads, for that user only',
+    migratedTo.browser(
+      'src/test/browser/announcements/LandingPageCriticalAnnouncements.browser.test.tsx'
+    ),
+    async ({ browser, page: adminPage }) => {
+      const page = await openLandingPageAccountPage(browser, consumer);
 
-    try {
-      await openHome(page);
+      try {
+        await openHome(page);
 
-      await expect(titleOf(page, NEWEST)).toBeInViewport();
+        await expect(titleOf(page, NEWEST)).toBeInViewport();
 
-      await bannerOf(page, NEWEST)
-        .getByTestId('critical-announcement-dismiss')
-        .click();
+        await bannerOf(page, NEWEST)
+          .getByTestId('critical-announcement-dismiss')
+          .click();
 
-      await expect(titleOf(page, OLDER)).toBeInViewport();
+        await expect(titleOf(page, OLDER)).toBeInViewport();
 
-      await page.reload();
-      await expect(banner(page)).toBeVisible();
+        await page.reload();
+        await expect(banner(page)).toBeVisible();
 
-      await expect(titleOf(page, OLDER)).toBeInViewport();
-      await expect(page.getByText(NEWEST)).toHaveCount(0);
-    } finally {
-      await page.close();
+        await expect(titleOf(page, OLDER)).toBeInViewport();
+        await expect(page.getByText(NEWEST)).toHaveCount(0);
+      } finally {
+        await page.close();
+      }
+
+      await openHome(adminPage);
+
+      await expect(titleOf(adminPage, NEWEST)).toBeInViewport();
     }
-
-    await openHome(adminPage);
-
-    await expect(titleOf(adminPage, NEWEST)).toBeInViewport();
-  });
+  );
 });

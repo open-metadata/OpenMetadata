@@ -13,18 +13,17 @@
 import { Box, Tooltip, Typography } from '@openmetadata/ui-core-components';
 import {
   CheckCircle,
+  Inherit,
   MinusCircle,
   XCircle,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as InheritIcon } from '../../../assets/svg/ic-inherit.svg';
 import { SemanticsRule } from '../../../generated/entity/data/dataContract';
 import { DataContractResult } from '../../../generated/entity/datacontract/dataContractResult';
 import { getContractStatusType } from '../../../utils/DataContract/DataContractUtils';
 import RichTextEditorPreviewerNew from '../../common/RichTextEditor/RichTextEditorPreviewNew';
 import StatusBadgeV2 from '../../common/StatusBadge/StatusBadgeV2.component';
-import './contract-semantics.less';
 
 const ContractSemantics: React.FC<{
   semantics: SemanticsRule[];
@@ -47,8 +46,8 @@ const ContractSemantics: React.FC<{
   };
 
   return (
-    <div className="contract-semantic-component-container">
-      <div className="rule-item-container">
+    <div className="contract-semantic-component-container tw:flex tw:items-start tw:justify-between tw:gap-30">
+      <div className="rule-item-container tw:flex tw:flex-col tw:gap-2">
         {semantics.map((item) => {
           const inheritedIcon = item.inherited ? (
             <Tooltip
@@ -58,16 +57,18 @@ const ContractSemantics: React.FC<{
                 entity: t('label.semantic-plural'),
               })}
               triggerClassName="tw:inline-flex">
-              <InheritIcon
-                className="inherit-icon tw:cursor-pointer"
-                width={14}
+              <Inherit
+                className="inherit-icon tw:cursor-pointer tw:text-utility-blue-700"
+                size={14}
               />
             </Tooltip>
           ) : null;
           const RuleIcon = getSemanticIconPerLastExecution(item);
 
           return (
-            <div className="rule-item" key={item.rule}>
+            <div
+              className="rule-item tw:flex tw:items-start tw:gap-3"
+              key={item.rule}>
               {/* One size for every status; 20px matches the rule name's line height. */}
               <RuleIcon
                 className={classNames(
@@ -80,12 +81,20 @@ const ContractSemantics: React.FC<{
                   }
                 )}
               />
-              <div className="rule-item-content">
+              <div className="rule-item-content tw:flex tw:flex-col">
                 <div className="d-flex items-center gap-1">
-                  <Typography className="rule-name">{item.name}</Typography>
+                  <Typography
+                    className="rule-name"
+                    size="text-sm"
+                    weight="medium">
+                    {item.name}
+                  </Typography>
                   {inheritedIcon}
                 </div>
-                <Typography className="rule-description">
+                <Typography
+                  className="rule-description"
+                  color="secondary"
+                  size="text-sm">
                   <RichTextEditorPreviewerNew
                     enableSeeMoreVariant
                     markdown={item.description}
@@ -100,14 +109,14 @@ const ContractSemantics: React.FC<{
       {contractStatus && (
         <Box
           align="center"
-          className="contract-status-container tw:self-start"
+          className="contract-status-container tw:flex-none tw:self-start"
           gap={3}>
-          <Typography className="contract-status-label">{`${t(
-            'label.entity-status',
-            {
-              entity: t('label.semantic-plural'),
-            }
-          )} :`}</Typography>
+          <Typography
+            className="contract-status-label tw:text-secondary"
+            size="text-sm"
+            weight="medium">{`${t('label.entity-status', {
+            entity: t('label.semantic-plural'),
+          })} :`}</Typography>
           <StatusBadgeV2
             dataTestId="contract-status-card-item-semantics-status"
             label={contractStatus}

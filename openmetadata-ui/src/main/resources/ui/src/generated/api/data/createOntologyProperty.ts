@@ -27,20 +27,22 @@ export interface CreateOntologyProperty {
      * Semantic IRI preserved for imported definitions. If omitted, creation mints an IRI from
      * the ontology namespace and entity UUID; updates preserve the stored IRI.
      */
-    iri?:          string;
-    isIdentifier?: boolean;
-    kind:          Kind;
-    name:          string;
+    iri?:           string;
+    isDisplayName?: boolean;
+    isIdentifier?:  boolean;
+    kind:           Kind;
+    name:           string;
     /**
      * Fully qualified name of the owning ontology.
      */
-    ontology:       string;
-    owners?:        EntityReference[];
-    propertyChain?: string[];
-    provider?:      ProviderType;
-    range?:         string[];
-    replacedBy?:    string;
-    unit?:          string;
+    ontology:         string;
+    owners?:          EntityReference[];
+    propertyChain?:   string[];
+    provider?:        ProviderType;
+    range?:           string[];
+    replacedBy?:      string;
+    superProperties?: string[];
+    unit?:            string;
 }
 
 export enum Characteristic {

@@ -10,13 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Tabs } from '@openmetadata/ui-core-components';
+import { Box, ButtonUtility, Tabs } from '@openmetadata/ui-core-components';
+import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
 import classNames from 'classnames';
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { AssetsOfEntity } from '../../../enums/Assets.enum';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
@@ -31,8 +31,8 @@ import {
 } from '../../../generated/entity/data/glossaryTerm';
 import { PageType } from '../../../generated/system/ui/page';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useFqn } from '../../../hooks/useFqn';
-import { FeedCounts } from '../../../interface/feed.interface';
 import { MOCK_GLOSSARY_NO_PERMISSIONS } from '../../../mocks/Glossary.mock';
 import { searchQuery } from '../../../rest/searchAPI';
 import {
@@ -42,11 +42,6 @@ import {
   getTabLabelMapFromTabs,
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityVersionByField } from '../../../utils/EntityVersionUtilsPure';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import glossaryTermClassBase from '../../../utils/Glossary/GlossaryTermClassBase';
 import { getQueryFilterToExcludeTerm } from '../../../utils/GlossaryPureUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
@@ -57,7 +52,6 @@ import {
 import { getTermQuery } from '../../../utils/SearchPureUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
-import { AlignRightIconButton } from '../../common/IconButtons/EditIconButton';
 import Loader from '../../common/Loader/Loader';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import { GenericProvider } from '../../Customization/GenericProvider/GenericProvider';
@@ -91,8 +85,10 @@ const GlossaryTermsV1 = ({
   const navigate = useNavigate();
   const assetTabRef = useRef<AssetsTabRef>(null);
   const [assetModalVisible, setAssetModalVisible] = useState(false);
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
+  const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
+    EntityType.GLOSSARY_TERM,
+    glossaryTerm.fullyQualifiedName,
+    { enabled: !isVersionView }
   );
   const [assetCount, setAssetCount] = useState<number>(0);
   const [previewAsset, setPreviewAsset] =
@@ -121,32 +117,6 @@ const GlossaryTermsV1 = ({
       { replace: true }
     );
   };
-
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () => {
-    getFeedCounts(
-      EntityType.GLOSSARY_TERM,
-      glossaryTerm.fullyQualifiedName ?? '',
-      handleFeedCount
-    );
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    const fqn = glossaryTerm.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityTaskCountsInto(fqn, setFeedCount);
-    }
-  }, [glossaryTerm.fullyQualifiedName]);
-
-  const fetchActivityCount = useCallback(() => {
-    const fqn = glossaryTerm.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityActivityCountInto(EntityType.GLOSSARY_TERM, fqn, setFeedCount);
-    }
-  }, [glossaryTerm.fullyQualifiedName]);
 
   const fetchGlossaryTermAssets = async () => {
     if (glossaryTerm) {
@@ -243,12 +213,12 @@ const GlossaryTermsV1 = ({
 
   useEffect(() => {
     // Adding manual wait for ES to update assets when glossary term is renamed
-    setTimeout(() => {
+    const assetCountTimer = setTimeout(() => {
       fetchGlossaryTermAssets();
     }, 500);
-    if (!isVersionView) {
-      Promise.all([fetchTaskCounts(), fetchActivityCount()]);
-    }
+
+    // A term left within the wait must not search for its assets afterwards.
+    return () => clearTimeout(assetCountTimer);
   }, [glossaryFqn, isVersionView]);
 
   const updatedGlossaryTerm = useMemo(() => {
@@ -329,9 +299,11 @@ const GlossaryTermsV1 = ({
             <Tabs.List
               actions={
                 isExpandViewSupported && (
-                  <AlignRightIconButton
-                    className={isTabExpanded ? 'rotate-180' : ''}
-                    title={
+                  <ButtonUtility
+                    data-testid="tab-expand-button"
+                    icon={isTabExpanded ? Collapse : Expand}
+                    size="lg"
+                    tooltip={
                       isTabExpanded ? t('label.collapse') : t('label.expand')
                     }
                     onClick={toggleTabExpanded}

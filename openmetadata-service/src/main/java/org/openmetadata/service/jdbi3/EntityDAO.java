@@ -14,9 +14,6 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.service.exception.CatalogExceptionMessage.entityNotFound;
-import static org.openmetadata.service.jdbi3.ListFilter.escape;
-import static org.openmetadata.service.jdbi3.ListFilter.escapeBackslashAndApostrophe;
-import static org.openmetadata.service.jdbi3.ListFilter.escapeForMySqlRegexReplacement;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.MYSQL;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 
@@ -44,6 +41,7 @@ import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
@@ -265,6 +263,40 @@ public interface EntityDAO<T extends EntityInterface<?>> {
     }
     String prefixPattern = FullyQualifiedName.buildHash(oldPrefix) + ".%";
     return listIdFqnByPrefixHash(getTableName(), getNameHashColumn(), prefixPattern);
+  }
+
+  @SqlQuery(
+      "SELECT e.id FROM <table> e WHERE e.<nameHashColumn> LIKE :prefix AND ("
+          + "EXISTS (SELECT 1 FROM entity_relationship r "
+          + "WHERE r.fromId = e.id AND r.relation = :relation) "
+          + "OR EXISTS (SELECT 1 FROM entity_relationship r "
+          + "WHERE r.toId = e.id AND r.relation = :relation)) "
+          + "LIMIT :limit")
+  List<String> listIdsInRelationByPrefixHash(
+      @Define("table") String table,
+      @Define("nameHashColumn") String nameHashColumn,
+      @Bind("prefix") String prefix,
+      @Bind("relation") int relation,
+      @Bind("limit") int limit);
+
+  /**
+   * Ids of up to {@code limit} descendants of {@code fqn} that are an end of a lineage edge, deleted
+   * ones included as lineage keeps them. Empty for a type whose name-hash column is not {@code
+   * fqnHash}: such a type has no FQN parent.
+   */
+  default List<UUID> listDescendantIdsWithLineage(String fqn, int limit) {
+    if (!getNameHashColumn().equals("fqnHash")) {
+      return List.of();
+    }
+    return listIdsInRelationByPrefixHash(
+            getTableName(),
+            getNameHashColumn(),
+            FullyQualifiedName.buildHash(fqn) + ".%",
+            Relationship.UPSTREAM.ordinal(),
+            limit)
+        .stream()
+        .map(UUID::fromString)
+        .toList();
   }
 
   /**
@@ -540,54 +572,59 @@ public interface EntityDAO<T extends EntityInterface<?>> {
     if (!getNameHashColumn().equals("fqnHash")) {
       return;
     }
-    // The regex replacement argument to MySQL's REGEXP_REPLACE has its own escape layer
-    // on top of the SQL string-literal layer — `\1`/`\2` are backreferences, `\\` is a
-    // literal backslash. Using escapeBackslashAndApostrophe here would only escape for the
-    // SQL layer, leaving a stray backslash in newPrefix to be interpreted by the regex
-    // engine. escapeForMySqlRegexReplacement applies both layers (regex-replacement first,
-    // then SQL string-literal) so an input backslash round-trips to a single literal
-    // backslash in the replacement output. The source pattern goes through escape() which
-    // already covers the SQL + LIKE-underscore layers — the regex-pattern layer is
-    // tolerated here because OpenMetadata's name validation forbids the regex metas that
-    // would matter (\ . * ? + ^ $ ( ) [ ] { } |).
-    String mySqlUpdate =
-        String.format(
-            "UPDATE %s SET json = "
-                + "JSON_REPLACE(json, '$.fullyQualifiedName', REGEXP_REPLACE(JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')), '^%s\\.', '%s.')) "
-                + ", fqnHash = REPLACE(fqnHash, '%s.', '%s.') "
-                + "WHERE fqnHash LIKE '%s.%%'",
-            getTableName(),
-            escape(oldPrefix),
-            escapeForMySqlRegexReplacement(newPrefix),
-            FullyQualifiedName.buildHash(oldPrefix),
-            FullyQualifiedName.buildHash(newPrefix),
-            FullyQualifiedName.buildHash(oldPrefix));
-
-    // Postgres path embeds the prefixes inside a double-quoted JSON pattern, so escape
-    // backslashes and apostrophes first (so a literal "\\" or "''" isn't reparsed by the
-    // SQL string-literal layer), then escape double-quotes so the JSON-pattern delimiter
-    // can't be broken out of. Apostrophe escaping is still required because the JSON
-    // pattern itself sits inside a single-quoted SQL string literal.
-    String postgresUpdate =
-        String.format(
-            "UPDATE %s SET json = "
-                + "REPLACE(json::text, '\"fullyQualifiedName\": \"%s.', "
-                + "'\"fullyQualifiedName\": \"%s.')::jsonb "
-                + ", fqnHash = REPLACE(fqnHash, '%s.', '%s.') "
-                + "WHERE fqnHash LIKE '%s.%%'",
-            getTableName(),
-            ReindexingUtil.escapeDoubleQuotes(escapeBackslashAndApostrophe(oldPrefix)),
-            ReindexingUtil.escapeDoubleQuotes(escapeBackslashAndApostrophe(newPrefix)),
-            FullyQualifiedName.buildHash(oldPrefix),
-            FullyQualifiedName.buildHash(newPrefix),
-            FullyQualifiedName.buildHash(oldPrefix));
-    updateFqnInternal(mySqlUpdate, postgresUpdate);
+    // Names are bound, never formatted into the statement: JDBI re-lexes rendered text with its
+    // own string-literal rules, so escaping a value before rendering is not reliable
+    // (ADR:2026-11-03-dao-statements-bind-every-value).
+    String oldHash = FullyQualifiedName.buildHash(oldPrefix);
+    String newHash = FullyQualifiedName.buildHash(newPrefix);
+    updateFqnInternal(
+        getTableName(),
+        oldPrefix,
+        newPrefix,
+        jsonFqnPrefix(oldPrefix),
+        jsonFqnPrefix(newPrefix),
+        oldHash + Entity.SEPARATOR,
+        newHash + Entity.SEPARATOR,
+        oldHash + Entity.SEPARATOR + "%");
   }
 
-  @ConnectionAwareSqlUpdate(value = "<mySqlUpdate>", connectionType = MYSQL)
-  @ConnectionAwareSqlUpdate(value = "<postgresUpdate>", connectionType = POSTGRES)
+  /**
+   * {@code "fullyQualifiedName": "<prefix>.} as the database writes it when it serializes a JSON
+   * document, for a bound {@code REPLACE} over that text.
+   */
+  static String jsonFqnPrefix(String prefix) {
+    return "\"fullyQualifiedName\": \""
+        + ReindexingUtil.escapeDoubleQuotes(prefix.replace("\\", "\\\\"))
+        + Entity.SEPARATOR;
+  }
+
+  // fqnHash LIKE 'oldHash.%' selects only rows whose FQN starts with "oldPrefix.", so MySQL swaps
+  // the prefix by length rather than matching the name as a regular expression.
+  @ConnectionAwareSqlUpdate(
+      value =
+          "UPDATE <table> SET json = "
+              + "JSON_REPLACE(json, '$.fullyQualifiedName', CONCAT(:newPrefix, SUBSTRING("
+              + "JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')), "
+              + "CHAR_LENGTH(:oldPrefix) + 1))) "
+              + ", fqnHash = REPLACE(fqnHash, :oldHashPrefix, :newHashPrefix) "
+              + "WHERE fqnHash LIKE :oldHashLike",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlUpdate(
+      value =
+          "UPDATE <table> SET json = "
+              + "REPLACE(json::text, :oldJsonPrefix, :newJsonPrefix)::jsonb "
+              + ", fqnHash = REPLACE(fqnHash, :oldHashPrefix, :newHashPrefix) "
+              + "WHERE fqnHash LIKE :oldHashLike",
+      connectionType = POSTGRES)
   void updateFqnInternal(
-      @Define("mySqlUpdate") String mySqlUpdate, @Define("postgresUpdate") String postgresUpdate);
+      @Define("table") String table,
+      @Bind("oldPrefix") String oldPrefix,
+      @Bind("newPrefix") String newPrefix,
+      @Bind("oldJsonPrefix") String oldJsonPrefix,
+      @Bind("newJsonPrefix") String newJsonPrefix,
+      @Bind("oldHashPrefix") String oldHashPrefix,
+      @Bind("newHashPrefix") String newHashPrefix,
+      @Bind("oldHashLike") String oldHashLike);
 
   @SqlQuery("SELECT json FROM <table> WHERE id = :id <cond>")
   String findById(
@@ -596,6 +633,15 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   @SqlQuery("SELECT json FROM <table> WHERE id = :id <cond> FOR UPDATE")
   String findByIdForUpdate(
       @Define("table") String table, @BindUUID("id") UUID id, @Define("cond") String cond);
+
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT JSON_UNQUOTE(JSON_EXTRACT(json, '$.version')) FROM <table> WHERE id = :id FOR UPDATE",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value = "SELECT (json->>'version')::text FROM <table> WHERE id = :id FOR UPDATE",
+      connectionType = POSTGRES)
+  String findVersionByIdForUpdate(@Define("table") String table, @BindUUID("id") UUID id);
 
   @SqlQuery("SELECT id, json FROM <table> WHERE id IN (<ids>) <cond>")
   @RegisterRowMapper(EntityIdJsonPairMapper.class)
@@ -617,6 +663,10 @@ public interface EntityDAO<T extends EntityInterface<?>> {
    */
   @SqlQuery("SELECT id FROM <table> WHERE id IN (<ids>) FOR SHARE")
   List<String> lockExistingIds(@Define("table") String table, @BindList("ids") List<String> ids);
+
+  /** The delete's side of {@link #lockExistingIds}: an exclusive lock on rows about to go. */
+  @SqlQuery("SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR UPDATE")
+  List<String> lockIdsForUpdate(@Define("table") String table, @BindList("ids") List<String> ids);
 
   @SqlQuery("SELECT json FROM <table> WHERE <nameColumnHash> = :name <cond>")
   String findByName(
@@ -659,6 +709,11 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   // field, which exhausts sort_buffer_size and throws ER_OUT_OF_SORTMEMORY ("Out of sort memory")
   // on wide entities (e.g. table_entity with many columns) once a single sort row exceeds the
   // buffer. See idx_<table>_name_id and #28888.
+  // PostgreSQL takes the cursor as a row value, which becomes an index bound on (name, id), so a
+  // page starts at the cursor instead of walking the index from the first row. MySQL keeps the OR
+  // form, which it range-scans; behind another predicate a row value only uses the index prefix
+  // (MySQL manual, "Row Constructor Expression Optimization").
+  // Recorded in ADR:2026-11-03-entity-list-cursors-are-row-values-on-postgres-only.
   @ConnectionAwareSqlQuery(
       value =
           "SELECT <table>.json FROM <table> "
@@ -675,7 +730,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
           "SELECT <table>.json FROM <table> "
               + "INNER JOIN ("
               + "SELECT <table>.id FROM <table> <postgresCond> AND "
-              + "(<table>.name < :beforeName OR (<table>.name = :beforeName AND <table>.id < :beforeId)) "
+              + "(<table>.name, <table>.id) < (:beforeName, :beforeId) "
               + "ORDER BY <table>.name DESC,<table>.id DESC "
               + "LIMIT :limit"
               + ") last_rows_subquery ON <table>.id = last_rows_subquery.id "
@@ -706,7 +761,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
           "SELECT <table>.json FROM <table> "
               + "INNER JOIN ("
               + "SELECT <table>.id FROM <table> <postgresCond> AND "
-              + "(<table>.name > :afterName OR (<table>.name = :afterName AND <table>.id > :afterId)) "
+              + "(<table>.name, <table>.id) > (:afterName, :afterId) "
               + "ORDER BY <table>.name,<table>.id "
               + "LIMIT :limit"
               + ") next_rows_subquery ON <table>.id = next_rows_subquery.id "
@@ -741,7 +796,9 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   // Deferred join (see listBefore/listAfter above): resolve the cursor page index-only on (name,
   // id) in the derived table (groupBy collapses any JOIN fan-out to one id per row), then fetch
   // json by primary key for only the paged rows so the json blob never enters the filesort. Callers
-  // must group on the (name, id) key, not on <table>.json.
+  // must group on the (name, id) key, not on <table>.json. PostgreSQL keeps the OR cursor here: the
+  // GROUP BY reduces to the primary key, so the page is hashed and sorted rather than read in
+  // (name, id) index order, and a row-value cursor gains little.
   @ConnectionAwareSqlQuery(
       value =
           "SELECT <table>.json FROM <table> "
@@ -811,15 +868,28 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   // Deferred join (see the ConnectionAware listBefore/listAfter above): resolve the cursor page
   // index-only on (name, id), then fetch json by primary key for only the :limit paged rows so the
   // ORDER BY ... LIMIT filesort never materializes the json blob and cannot exhaust sort memory.
-  @SqlQuery(
-      "SELECT <table>.json FROM <table> "
-          + "INNER JOIN ("
-          + "SELECT <table>.id FROM <table> <cond> AND "
-          + "(<table>.name < :beforeName OR (<table>.name = :beforeName AND <table>.id < :beforeId)) "
-          + "ORDER BY <table>.name DESC, <table>.id DESC "
-          + "LIMIT :limit"
-          + ") last_rows_subquery ON <table>.id = last_rows_subquery.id "
-          + "ORDER BY <table>.name,<table>.id")
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> "
+              + "INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <cond> AND "
+              + "(<table>.name < :beforeName OR (<table>.name = :beforeName AND <table>.id < :beforeId)) "
+              + "ORDER BY <table>.name DESC, <table>.id DESC "
+              + "LIMIT :limit"
+              + ") last_rows_subquery ON <table>.id = last_rows_subquery.id "
+              + "ORDER BY <table>.name,<table>.id",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> "
+              + "INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <cond> AND "
+              + "(<table>.name, <table>.id) < (:beforeName, :beforeId) "
+              + "ORDER BY <table>.name DESC, <table>.id DESC "
+              + "LIMIT :limit"
+              + ") last_rows_subquery ON <table>.id = last_rows_subquery.id "
+              + "ORDER BY <table>.name,<table>.id",
+      connectionType = POSTGRES)
   List<String> listBefore(
       @Define("table") String table,
       @BindMap Map<String, ?> params,
@@ -828,15 +898,28 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @Bind("beforeName") String beforeName,
       @Bind("beforeId") String beforeId);
 
-  @SqlQuery(
-      "SELECT <table>.json FROM <table> "
-          + "INNER JOIN ("
-          + "SELECT <table>.id FROM <table> <cond> AND "
-          + "(<table>.name > :afterName OR (<table>.name = :afterName AND <table>.id > :afterId)) "
-          + "ORDER BY <table>.name,<table>.id "
-          + "LIMIT :limit"
-          + ") next_rows_subquery ON <table>.id = next_rows_subquery.id "
-          + "ORDER BY <table>.name,<table>.id")
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> "
+              + "INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <cond> AND "
+              + "(<table>.name > :afterName OR (<table>.name = :afterName AND <table>.id > :afterId)) "
+              + "ORDER BY <table>.name,<table>.id "
+              + "LIMIT :limit"
+              + ") next_rows_subquery ON <table>.id = next_rows_subquery.id "
+              + "ORDER BY <table>.name,<table>.id",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> "
+              + "INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <cond> AND "
+              + "(<table>.name, <table>.id) > (:afterName, :afterId) "
+              + "ORDER BY <table>.name,<table>.id "
+              + "LIMIT :limit"
+              + ") next_rows_subquery ON <table>.id = next_rows_subquery.id "
+              + "ORDER BY <table>.name,<table>.id",
+      connectionType = POSTGRES)
   List<String> listAfter(
       @Define("table") String table,
       @BindMap Map<String, ?> params,
@@ -993,8 +1076,20 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   @SqlUpdate("DELETE FROM <table> WHERE id = :id")
   int delete(@Define("table") String table, @BindUUID("id") UUID id);
 
-  @SqlUpdate("DELETE FROM <table> WHERE id IN (<ids>)")
-  int deleteByIds(@Define("table") String table, @BindList("ids") List<String> ids);
+  // MySQL plans a full scan when its statistics are stale, as right after a bulk load, and under
+  // REPEATABLE READ that scan next-key locks the rows of a concurrent bulk delete, which holds them
+  // from its own earlier statements while this one holds theirs. The hint pins the primary-key
+  // range so only the rows being deleted are locked. PostgreSQL reads the hint as a comment, and
+  // JDBI does not expand <table> inside a comment, so the hint is defined whole.
+  @SqlUpdate("DELETE <primaryKeyHint> FROM <table> WHERE id IN (<ids>)")
+  int deleteByIds(
+      @Define("table") String table,
+      @Define("primaryKeyHint") String primaryKeyHint,
+      @BindList("ids") List<String> ids);
+
+  private String primaryKeyHint() {
+    return "/*+ INDEX(" + getTableName() + " PRIMARY) */";
+  }
 
   default int deleteByIds(List<UUID> ids) {
     if (ids == null || ids.isEmpty()) {
@@ -1003,12 +1098,12 @@ public interface EntityDAO<T extends EntityInterface<?>> {
     List<String> stringIds = ids.stream().map(UUID::toString).toList();
     int maxChunkSize = MAX_IN_LIST_CHUNK_SIZE;
     if (stringIds.size() <= maxChunkSize) {
-      return deleteByIds(getTableName(), stringIds);
+      return deleteByIds(getTableName(), primaryKeyHint(), stringIds);
     }
     int deleted = 0;
     for (int i = 0; i < stringIds.size(); i += maxChunkSize) {
       List<String> chunk = stringIds.subList(i, Math.min(i + maxChunkSize, stringIds.size()));
-      deleted += deleteByIds(getTableName(), chunk);
+      deleted += deleteByIds(getTableName(), primaryKeyHint(), chunk);
     }
     return deleted;
   }

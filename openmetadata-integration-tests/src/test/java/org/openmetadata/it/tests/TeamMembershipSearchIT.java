@@ -59,6 +59,25 @@ public class TeamMembershipSearchIT {
   }
 
   @Test
+  void teamPatch_reindexesTheMembers(TestNamespace ns) {
+    Team department = TeamHierarchyTestFactory.departmentUnderDivision(ns, "pat", null);
+    Team group = TeamHierarchyTestFactory.groupUnder(ns, "patgroup", department);
+    User user = UserTestFactory.createUser(ns, "patched");
+    awaitDoc(USER_INDEX, user.getId(), doc -> true);
+
+    Team joined = client().teams().get(group.getId().toString(), "users");
+    joined.setUsers(List.of(new EntityReference().withId(user.getId()).withType("user")));
+    client().teams().update(group.getId().toString(), joined);
+    awaitDoc(USER_INDEX, user.getId(), doc -> refOf(doc.path("teams"), group.getId()).isObject());
+
+    Team emptied = client().teams().get(group.getId().toString(), "users");
+    emptied.setUsers(List.of());
+    client().teams().update(group.getId().toString(), emptied);
+    awaitDoc(
+        USER_INDEX, user.getId(), doc -> refOf(doc.path("teams"), group.getId()).isMissingNode());
+  }
+
+  @Test
   void userTeamChange_keepsTheRestOfTheTeamDocument(TestNamespace ns) {
     Team department = TeamHierarchyTestFactory.departmentUnderDivision(ns, "kept", null);
     User owner = UserTestFactory.createUser(ns, "teamowner");
@@ -78,6 +97,30 @@ public class TeamMembershipSearchIT {
 
     JsonNode doc = awaitDoc(TEAM_INDEX, group.getId(), d -> d.path("userCount").asInt() == 1);
     assertTrue(refOf(doc.path("owners"), owner.getId()).isObject(), doc.path("owners").toString());
+  }
+
+  @Test
+  void teamCreatedWithAUserKeepsItsUserCountThroughAPlainEdit(TestNamespace ns) {
+    Team department = TeamHierarchyTestFactory.departmentUnderDivision(ns, "counted", null);
+    User member = UserTestFactory.createUser(ns, "countedmember");
+    Team group =
+        TeamHierarchyTestFactory.team(
+            new CreateTeam()
+                .withName(ns.prefix("countedgroup"))
+                .withTeamType(CreateTeam.TeamType.GROUP)
+                .withParents(List.of(department.getId()))
+                .withUsers(List.of(member.getId())));
+    awaitDoc(TEAM_INDEX, group.getId(), doc -> doc.path("userCount").asInt() == 1);
+
+    Team edited = client().teams().get(group.getId().toString());
+    edited.setDescription("Edited description");
+    client().teams().update(group.getId().toString(), edited);
+    awaitDoc(
+        TEAM_INDEX,
+        group.getId(),
+        doc ->
+            "Edited description".equals(doc.path("description").asText())
+                && doc.path("userCount").asInt() == 1);
   }
 
   private static OpenMetadataClient client() {

@@ -252,6 +252,13 @@ jest.mock(
   })
 );
 
+jest.mock(
+  '../../../../hooks/useEntityPermissions/useEntityPermissions',
+  () => ({
+    useEntityPermissions: jest.fn(() => ({ permissions: {} })),
+  })
+);
+
 jest.mock('../../../../hooks/useEntityRules', () => ({
   useEntityRules: jest.fn().mockImplementation(() => ({
     entityRules: {
@@ -276,7 +283,9 @@ describe('Incident Manager Page Header component', () => {
       />
     );
 
-    expect(getListTestCaseIncidentByStateId).toHaveBeenCalledWith(INCIDENT_ID);
+    expect(getListTestCaseIncidentByStateId).toHaveBeenCalledWith(INCIDENT_ID, {
+      limit: 1,
+    });
   });
 
   it('should trigger onOwnerUpdate', async () => {

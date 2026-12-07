@@ -15,6 +15,8 @@ import { compare } from 'fast-json-patch';
 import { first, isEmpty, isUndefined, last } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { EntityType } from '../../../../enums/entity.enum';
+import { ResourceEntity } from '../../../../enums/permissions.enum';
+import { Operation } from '../../../../generated/entity/policies/policy';
 import {
   ChangeDescription,
   EntityReference,
@@ -25,6 +27,7 @@ import {
   TestCaseResolutionStatus,
   TestCaseResolutionStatusTypes,
 } from '../../../../generated/tests/testCaseResolutionStatus';
+import { useEntityPermissions } from '../../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useEntityRules } from '../../../../hooks/useEntityRules';
 import { useTestCaseStore } from '../../../../pages/IncidentManager/IncidentManagerDetailPage/useTestCase.store';
 import {
@@ -124,7 +127,7 @@ export const useTestCaseIncidentHeader = ({
   const {
     testCase: testCaseData,
     testCasePermission,
-    setTestCase,
+    mergeTestCase,
   } = useTestCaseStore();
 
   const isDeleted = Boolean(testCaseData?.deleted);
@@ -164,6 +167,15 @@ export const useTestCaseIncidentHeader = ({
   const tableFqn = useMemo(
     () => getEntityFQN(testCaseData?.entityLink ?? ''),
     [testCaseData]
+  );
+
+  // The incident APIs also accept EditTests/EditAll on the table under test
+  // (TestCaseResolutionStatusResource.buildEditAuthRequests), a grant the test
+  // case permission never reflects.
+  const { permissions: tablePermission } = useEntityPermissions(
+    ResourceEntity.TABLE,
+    tableFqn,
+    { enabled: Boolean(tableFqn) && !isVersionPage && !isDeleted }
   );
 
   const handleSeverityUpdate = async (severity?: Severities) => {
@@ -219,7 +231,9 @@ export const useTestCaseIncidentHeader = ({
       // would invite the user to repeat a transition the server has applied.
       let latest: TestCaseResolutionStatus | undefined;
       try {
-        const refreshed = await getListTestCaseIncidentByStateId(taskId);
+        const refreshed = await getListTestCaseIncidentByStateId(taskId, {
+          limit: 1,
+        });
         latest = refreshed?.data?.[0];
       } catch (error) {
         showErrorToast(error as AxiosError);
@@ -276,7 +290,7 @@ export const useTestCaseIncidentHeader = ({
 
   const fetchTestCaseResolution = async (id: string) => {
     try {
-      const { data } = await getListTestCaseIncidentByStateId(id);
+      const { data } = await getListTestCaseIncidentByStateId(id, { limit: 1 });
 
       return first(data);
     } catch {
@@ -374,7 +388,7 @@ export const useTestCaseIncidentHeader = ({
     if (patch.length && testCaseData.id) {
       try {
         const updated = await updateTestCaseById(testCaseData.id, patch);
-        setTestCase(updated);
+        mergeTestCase(updated);
       } catch (error) {
         showErrorToast(error as AxiosError);
       }
@@ -389,13 +403,14 @@ export const useTestCaseIncidentHeader = ({
         }
       : {
           hasEditStatusPermission:
-            testCasePermission &&
-            getDerivedPermissionFlags(testCasePermission).canEditStatus,
+            (testCasePermission &&
+              getDerivedPermissionFlags(testCasePermission).canEditStatus) ||
+            getDerivedPermissionFlags(tablePermission).can(Operation.EditTests),
           hasEditOwnerPermission:
             testCasePermission &&
             getDerivedPermissionFlags(testCasePermission).canEditOwners,
         };
-  }, [testCasePermission, isVersionPage, isDeleted]);
+  }, [testCasePermission, tablePermission, isVersionPage, isDeleted]);
 
   const taskLinkInfo = useMemo(
     () =>

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import test, { APIRequestContext, expect, Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { Glossary } from '../../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../../support/glossary/GlossaryTerm';
 import {
@@ -262,7 +263,8 @@ test.describe('Glossary Status Filter - Nested Terms', () => {
     const { apiContext, afterAction } = await createNewPage(browser);
 
     await glossary.create(apiContext);
-    // GlossaryTermApprovalWorkflow owns term stages; exclude this glossary while seeding them.
+    // GlossaryTermApprovalWorkflow owns term stages, so this glossary stays excluded until
+    // afterAll: a run its seeding events start late would otherwise approve the seeded terms.
     await excludeGlossaryFromApprovalWorkflow(apiContext, glossary);
 
     // Create basic hierarchy: Parent (Approved) -> Child (Draft)
@@ -366,7 +368,6 @@ test.describe('Glossary Status Filter - Nested Terms', () => {
     await draftChild.create(apiContext);
     await setTermStatus(apiContext, draftChild, 'Draft');
 
-    await includeGlossaryInApprovalWorkflow(apiContext, glossary);
     await afterAction();
   });
 
@@ -389,275 +390,357 @@ test.describe('Glossary Status Filter - Nested Terms', () => {
   // ==================== BASIC NESTED TERM STATUS FILTERING ====================
 
   test.describe('Basic Nested Term Status Filtering', () => {
-    test('filter by parent status shows parent and allows expansion to see children', async ({
-      page,
-    }) => {
-      await applyStatusFilter(page, ['Approved']);
+    test(
+      'filter by parent status shows parent and allows expansion to see children',
+      migratedTo.split(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx',
+        'GlossaryTermResourceIT#test_termsTable_statusFilterAndSearchCoverNestedTermsInScope'
+      ),
+      async ({ page }) => {
+        await applyStatusFilter(page, ['Approved']);
 
-      // Parent should be visible
-      await verifyTermVisible(page, basicParent.data.displayName);
+        // Parent should be visible
+        await verifyTermVisible(page, basicParent.data.displayName);
 
-      // Expand parent to reveal child
-      await expandTerm(page, basicParent.responseData.name);
+        // Expand parent to reveal child
+        await expandTerm(page, basicParent.responseData.name);
 
-      // Child should be visible (all children shown when expanded, regardless of status)
-      await verifyTermVisible(page, basicChild.data.displayName);
-    });
+        // Child should be visible (all children shown when expanded, regardless of status)
+        await verifyTermVisible(page, basicChild.data.displayName);
+      }
+    );
 
-    test('filter shows parent when status matches and all children on expand', async ({
-      page,
-    }) => {
-      await applyStatusFilter(page, ['Approved']);
+    test(
+      'filter shows parent when status matches and all children on expand',
+      migratedTo.split(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx',
+        'GlossaryTermResourceIT#test_termsTable_statusFilterAndSearchCoverNestedTermsInScope'
+      ),
+      async ({ page }) => {
+        await applyStatusFilter(page, ['Approved']);
 
-      // Verify parent is visible
-      await verifyTermVisible(page, basicParent.data.displayName);
+        // Verify parent is visible
+        await verifyTermVisible(page, basicParent.data.displayName);
 
-      // Expand parent
-      await expandTerm(page, basicParent.responseData.name);
+        // Expand parent
+        await expandTerm(page, basicParent.responseData.name);
 
-      // Child should be visible even though it's Draft (children loaded without filter)
-      await verifyTermVisible(page, basicChild.data.displayName);
-    });
+        // Child should be visible even though it's Draft (children loaded without filter)
+        await verifyTermVisible(page, basicChild.data.displayName);
+      }
+    );
 
-    test('multiple status filter shows terms matching any selected status', async ({
-      page,
-    }) => {
-      await applyStatusFilter(page, ['Approved', 'Draft']);
+    test(
+      'multiple status filter shows terms matching any selected status',
+      migratedTo.split(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx',
+        'GlossaryTermResourceIT#test_termsTable_statusFilterAndSearchCoverNestedTermsInScope'
+      ),
+      async ({ page }) => {
+        await applyStatusFilter(page, ['Approved', 'Draft']);
 
-      // Both Approved and Draft terms should be visible at root level
-      await verifyTermVisible(page, basicParent.data.displayName);
-    });
+        // Both Approved and Draft terms should be visible at root level
+        await verifyTermVisible(page, basicParent.data.displayName);
+      }
+    );
   });
 
   // ==================== MULTI-LEVEL HIERARCHY TESTS ====================
 
   test.describe('Multi-Level Hierarchy (3 levels)', () => {
-    test('filter by grandparent status shows only approved terms', async ({
-      page,
-    }) => {
-      await applyStatusFilter(page, ['Approved']);
+    test(
+      'filter by grandparent status shows only approved terms',
+      migratedTo.split(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx',
+        'GlossaryTermResourceIT#test_termsTable_statusFilterAndSearchCoverNestedTermsInScope'
+      ),
+      async ({ page }) => {
+        await applyStatusFilter(page, ['Approved']);
 
-      // Grandparent is Approved, should be visible
-      await verifyTermVisible(page, multiGrandparent.data.displayName);
+        // Grandparent is Approved, should be visible
+        await verifyTermVisible(page, multiGrandparent.data.displayName);
 
-      // Parent is Draft, should NOT be visible (doesn't match Approved filter)
-      await verifyTermNotVisible(page, multiParent.data.displayName);
+        // Parent is Draft, should NOT be visible (doesn't match Approved filter)
+        await verifyTermNotVisible(page, multiParent.data.displayName);
 
-      // Child is In Review, should NOT be visible (doesn't match Approved filter)
-      await verifyTermNotVisible(page, multiChild.data.displayName);
-    });
+        // Child is In Review, should NOT be visible (doesn't match Approved filter)
+        await verifyTermNotVisible(page, multiChild.data.displayName);
+      }
+    );
 
-    test('expanding grandparent shows parent with any status', async ({
-      page,
-    }) => {
-      await applyStatusFilter(page, ['Approved']);
+    test(
+      'expanding grandparent shows parent with any status',
+      migratedTo.split(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx',
+        'GlossaryTermResourceIT#test_termsTable_statusFilterAndSearchCoverNestedTermsInScope'
+      ),
+      async ({ page }) => {
+        await applyStatusFilter(page, ['Approved']);
 
-      // Expand grandparent
-      await expandTerm(page, multiGrandparent.responseData.name);
+        // Expand grandparent
+        await expandTerm(page, multiGrandparent.responseData.name);
 
-      // Parent should be visible even though it's Draft (children loaded without filter)
-      await verifyTermVisible(page, multiParent.data.displayName);
-    });
+        // Parent should be visible even though it's Draft (children loaded without filter)
+        await verifyTermVisible(page, multiParent.data.displayName);
+      }
+    );
   });
 
   // ==================== SEARCH + STATUS FILTER TESTS ====================
 
   test.describe('Search + Status Filter with Nested Terms', () => {
-    test('search for child term name + apply non-matching status filter shows no results', async ({
-      page,
-    }) => {
-      // Search for child term (Draft status)
-      await performSearch(page, basicChild.data.name);
+    test(
+      'search for child term name + apply non-matching status filter shows no results',
+      migratedTo.split(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx',
+        'GlossaryTermResourceIT#test_termsTable_statusFilterAndSearchCoverNestedTermsInScope'
+      ),
+      async ({ page }) => {
+        // Search for child term (Draft status)
+        await performSearch(page, basicChild.data.name);
 
-      // Apply Approved filter (doesn't match child's Draft status)
-      await applyStatusFilter(page, ['Approved']);
+        // Apply Approved filter (doesn't match child's Draft status)
+        await applyStatusFilter(page, ['Approved']);
 
-      // Child should NOT be visible (status doesn't match)
-      await verifyTermNotVisible(page, basicChild.data.displayName);
-    });
+        // Child should NOT be visible (status doesn't match)
+        await verifyTermNotVisible(page, basicChild.data.displayName);
+      }
+    );
 
-    test('search for child term name + matching status shows child', async ({
-      page,
-    }) => {
-      await performSearch(page, basicChild.data.name);
-      await applyStatusFilter(page, ['Draft']);
+    test(
+      'search for child term name + matching status shows child',
+      migratedTo.split(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx',
+        'GlossaryTermResourceIT#test_termsTable_statusFilterAndSearchCoverNestedTermsInScope'
+      ),
+      async ({ page }) => {
+        await performSearch(page, basicChild.data.name);
+        await applyStatusFilter(page, ['Draft']);
 
-      // Child is Draft, should be visible
-      await verifyTermVisible(page, basicChild.data.displayName);
-    });
+        // Child is Draft, should be visible
+        await verifyTermVisible(page, basicChild.data.displayName);
+      }
+    );
 
-    test('search for parent term name with child status filter shows no results', async ({
-      page,
-    }) => {
-      await performSearch(page, basicParent.data.name);
-      await applyStatusFilter(page, ['Draft']);
+    test(
+      'search for parent term name with child status filter shows no results',
+      migratedTo.split(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx',
+        'GlossaryTermResourceIT#test_termsTable_statusFilterAndSearchCoverNestedTermsInScope'
+      ),
+      async ({ page }) => {
+        await performSearch(page, basicParent.data.name);
+        await applyStatusFilter(page, ['Draft']);
 
-      // Parent is Approved, should NOT be visible with Draft filter
-      await verifyTermNotVisible(page, basicParent.data.displayName);
-    });
+        // Parent is Approved, should NOT be visible with Draft filter
+        await verifyTermNotVisible(page, basicParent.data.displayName);
+      }
+    );
 
-    test('clearing search maintains status filter', async ({ page }) => {
-      await performSearch(page, basicChild.data.name);
-      await applyStatusFilter(page, ['Approved']);
+    test(
+      'clearing search maintains status filter',
+      migratedTo.split(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx',
+        'GlossaryTermResourceIT#test_termsTable_statusFilterAndSearchCoverNestedTermsInScope'
+      ),
+      async ({ page }) => {
+        await performSearch(page, basicChild.data.name);
+        await applyStatusFilter(page, ['Approved']);
 
-      await clearSearch(page);
+        await clearSearch(page);
 
-      // Status filter should still be active (Approved)
-      await verifyTermVisible(page, basicParent.data.displayName);
-    });
+        // Status filter should still be active (Approved)
+        await verifyTermVisible(page, basicParent.data.displayName);
+      }
+    );
 
-    test('clearing status filter maintains search results', async ({
-      page,
-    }) => {
-      await performSearch(page, basicParent.data.name);
-      await applyStatusFilter(page, ['Draft']);
+    test(
+      'clearing status filter maintains search results',
+      migratedTo.split(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx',
+        'GlossaryTermResourceIT#test_termsTable_statusFilterAndSearchCoverNestedTermsInScope'
+      ),
+      async ({ page }) => {
+        await performSearch(page, basicParent.data.name);
+        await applyStatusFilter(page, ['Draft']);
 
-      // Parent not visible (doesn't match Draft)
-      await verifyTermNotVisible(page, basicParent.data.displayName);
+        // Parent not visible (doesn't match Draft)
+        await verifyTermNotVisible(page, basicParent.data.displayName);
 
-      // Reset filter to All
-      await resetStatusFilter(page);
+        // Reset filter to All
+        await resetStatusFilter(page);
 
-      // Now parent should be visible (search still active, but no status filter)
-      await verifyTermVisible(page, basicParent.data.displayName);
-    });
+        // Now parent should be visible (search still active, but no status filter)
+        await verifyTermVisible(page, basicParent.data.displayName);
+      }
+    );
   });
 
   // ==================== EXPAND/COLLAPSE BEHAVIOR TESTS ====================
 
   test.describe('Expand/Collapse Behavior', () => {
-    test('apply filter, expand parent, verify children shown', async ({
-      page,
-    }) => {
-      await applyStatusFilter(page, ['Approved']);
-      await verifyTermVisible(page, basicParent.data.displayName);
+    test(
+      'apply filter, expand parent, verify children shown',
+      migratedTo.split(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx',
+        'GlossaryTermResourceIT#test_termsTable_statusFilterAndSearchCoverNestedTermsInScope'
+      ),
+      async ({ page }) => {
+        await applyStatusFilter(page, ['Approved']);
+        await verifyTermVisible(page, basicParent.data.displayName);
 
-      await expandTerm(page, basicParent.responseData.name);
+        await expandTerm(page, basicParent.responseData.name);
 
-      // Child should be visible
-      await verifyTermVisible(page, basicChild.data.displayName);
-    });
+        // Child should be visible
+        await verifyTermVisible(page, basicChild.data.displayName);
+      }
+    );
 
-    test('change filter while expanded updates visible root terms', async ({
-      page,
-    }) => {
-      // Expand parent first with All filter
-      await expandTerm(page, basicParent.responseData.name);
-      await verifyTermVisible(page, basicChild.data.displayName);
+    test(
+      'change filter while expanded updates visible root terms',
+      migratedTo.split(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx',
+        'GlossaryTermResourceIT#test_termsTable_statusFilterAndSearchCoverNestedTermsInScope'
+      ),
+      async ({ page }) => {
+        // Expand parent first with All filter
+        await expandTerm(page, basicParent.responseData.name);
+        await verifyTermVisible(page, basicChild.data.displayName);
 
-      // Change filter to Draft only
-      await applyStatusFilter(page, ['Draft']);
+        // Change filter to Draft only
+        await applyStatusFilter(page, ['Draft']);
 
-      // Parent (Approved) should no longer be visible
-      await verifyTermNotVisible(page, basicParent.data.displayName);
-    });
+        // Parent (Approved) should no longer be visible
+        await verifyTermNotVisible(page, basicParent.data.displayName);
+      }
+    );
 
-    test('expand all button loads all terms', async ({ page }) => {
-      await applyStatusFilter(page, ['Approved']);
+    test(
+      'expand all button loads all terms',
+      migratedTo.browser(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await applyStatusFilter(page, ['Approved']);
 
-      // Click expand all
-      const termRes = page.waitForResponse('/api/v1/glossaryTerms?*');
-      await page.getByTestId('expand-collapse-all-button').click();
-      await termRes;
+        // Click expand all
+        const termRes = page.waitForResponse('/api/v1/glossaryTerms?*');
+        await page.getByTestId('expand-collapse-all-button').click();
+        await termRes;
 
-      await waitForAllLoadersToDisappear(page);
+        await waitForAllLoadersToDisappear(page);
 
-      // Terms should be expanded
-      const rowCount = await getRowCount(page);
-      expect(rowCount).toBeGreaterThan(0);
-    });
+        // Terms should be expanded
+        const rowCount = await getRowCount(page);
+        expect(rowCount).toBeGreaterThan(0);
+      }
+    );
   });
 
   // ==================== EDGE CASES ====================
 
   test.describe('Edge Cases', () => {
-    test('all children have same status different from parent', async ({
-      page,
-    }) => {
-      // Filter by Draft - nested children with Draft status should appear in search
-      await performSearch(page, 'MultiChild');
-      await applyStatusFilter(page, ['Draft']);
+    test(
+      'all children have same status different from parent',
+      migratedTo.split(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx',
+        'GlossaryTermResourceIT#test_termsTable_statusFilterAndSearchCoverNestedTermsInScope'
+      ),
+      async ({ page }) => {
+        // Filter by Draft - nested children with Draft status should appear in search
+        await performSearch(page, 'MultiChild');
+        await applyStatusFilter(page, ['Draft']);
 
-      // Only MultiChild2 (Draft) should be visible
-      await verifyTermVisible(page, multiChildren[1].data.displayName);
-    });
+        // Only MultiChild2 (Draft) should be visible
+        await verifyTermVisible(page, multiChildren[1].data.displayName);
+      }
+    );
 
-    test('only leaf nodes match filter - parent chain does not', async ({
-      page,
-    }) => {
-      // Search for the deepest term (Deprecated)
-      await performSearch(page, deepTerms[4].data.name);
-      await applyStatusFilter(page, ['Deprecated']);
+    test(
+      'only leaf nodes match filter - parent chain does not',
+      migratedTo.split(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx',
+        'GlossaryTermResourceIT#test_termsTable_statusFilterAndSearchCoverNestedTermsInScope'
+      ),
+      async ({ page }) => {
+        // Search for the deepest term (Deprecated)
+        await performSearch(page, deepTerms[4].data.name);
+        await applyStatusFilter(page, ['Deprecated']);
 
-      // Only the leaf term should be visible
-      await verifyTermVisible(page, deepTerms[4].data.displayName);
+        // Only the leaf term should be visible
+        await verifyTermVisible(page, deepTerms[4].data.displayName);
 
-      // Parent chain should NOT be visible (different statuses)
-      await verifyTermNotVisible(page, deepTerms[0].data.displayName);
-    });
+        // Parent chain should NOT be visible (different statuses)
+        await verifyTermNotVisible(page, deepTerms[0].data.displayName);
+      }
+    );
   });
 
   // ==================== EXPAND ALL REGARDLESS OF STATUS FILTER ====================
 
   test.describe('Expand All Regardless of Status Filter', () => {
-    test('Expand All shows all children regardless of status filter', async ({
-      page,
-    }) => {
-      test.slow();
+    test(
+      'Expand All shows all children regardless of status filter',
+      migratedTo.browser(
+        'src/test/browser/glossary/GlossaryTermsStatusFilter.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
 
-      // All six fixture terms across both hierarchies must show once expanded,
-      // regardless of the active status filter.
-      const allFixtureTerms = [
-        'ApprovedParent',
-        'ApprovedChild1',
-        'ApprovedChild2',
-        'MixedStatusChild',
-        'DraftParent',
-        'DraftChild',
-      ];
+        // All six fixture terms across both hierarchies must show once expanded,
+        // regardless of the active status filter.
+        const allFixtureTerms = [
+          'ApprovedParent',
+          'ApprovedChild1',
+          'ApprovedChild2',
+          'MixedStatusChild',
+          'DraftParent',
+          'DraftChild',
+        ];
 
-      const expectAllTermsVisible = async () => {
-        for (const term of allFixtureTerms) {
-          await expect(page.getByTestId(term)).toBeVisible();
-        }
-      };
-
-      // The expand/collapse control is a single stateful toggle, so its internal
-      // flag can desync from the tree after a status-filter change. Drive the
-      // tree to a fully expanded state by toggling until a known nested child is
-      // visible, instead of assuming a fixed expand/collapse parity.
-      const ensureExpanded = async () => {
-        const sampleChild = page.getByTestId('ApprovedChild1');
-        await expect(async () => {
-          if (!(await sampleChild.isVisible())) {
-            await clickExpandAll(page);
+        const expectAllTermsVisible = async () => {
+          for (const term of allFixtureTerms) {
+            await expect(page.getByTestId(term)).toBeVisible();
           }
-          await expect(sampleChild).toBeVisible({ timeout: 2000 });
-        }).toPass({ timeout: 30000 });
-      };
+        };
 
-      await test.step('Apply Draft filter, expand all, verify every term shown', async () => {
-        await applyStatusFilter(page, ['Draft']);
-        await ensureExpanded();
+        // The expand/collapse control is a single stateful toggle, so its internal
+        // flag can desync from the tree after a status-filter change. Drive the
+        // tree to a fully expanded state by toggling until a known nested child is
+        // visible, instead of assuming a fixed expand/collapse parity.
+        const ensureExpanded = async () => {
+          const sampleChild = page.getByTestId('ApprovedChild1');
+          await expect(async () => {
+            if (!(await sampleChild.isVisible())) {
+              await clickExpandAll(page);
+            }
+            await expect(sampleChild).toBeVisible({ timeout: 2000 });
+          }).toPass({ timeout: 30000 });
+        };
 
-        // Expand All must ignore the Draft filter and reveal the full hierarchy,
-        // including the Approved parent chain and its non-matching children.
-        await expectAllTermsVisible();
-      });
+        await test.step('Apply Draft filter, expand all, verify every term shown', async () => {
+          await applyStatusFilter(page, ['Draft']);
+          await ensureExpanded();
 
-      await test.step('Switch to Approved filter, expand all, verify every term shown', async () => {
-        await applyStatusFilter(page, ['Approved']);
-        await ensureExpanded();
+          // Expand All must ignore the Draft filter and reveal the full hierarchy,
+          // including the Approved parent chain and its non-matching children.
+          await expectAllTermsVisible();
+        });
 
-        await expectAllTermsVisible();
-      });
+        await test.step('Switch to Approved filter, expand all, verify every term shown', async () => {
+          await applyStatusFilter(page, ['Approved']);
+          await ensureExpanded();
 
-      await test.step('Reset to default (All) filter, expand all, verify every term shown', async () => {
-        await resetStatusFilter(page);
-        await ensureExpanded();
+          await expectAllTermsVisible();
+        });
 
-        await expectAllTermsVisible();
-      });
-    });
+        await test.step('Reset to default (All) filter, expand all, verify every term shown', async () => {
+          await resetStatusFilter(page);
+          await ensureExpanded();
+
+          await expectAllTermsVisible();
+        });
+      }
+    );
   });
 });

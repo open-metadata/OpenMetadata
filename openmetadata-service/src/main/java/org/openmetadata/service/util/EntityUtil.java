@@ -41,6 +41,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -49,6 +50,7 @@ import java.util.function.BiPredicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import lombok.Getter;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
@@ -58,15 +60,14 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.FieldInterface;
 import org.openmetadata.schema.api.data.TermReference;
 import org.openmetadata.schema.entity.classification.Tag;
-import org.openmetadata.schema.entity.data.APIEndpoint;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
-import org.openmetadata.schema.entity.data.SearchIndex;
 import org.openmetadata.schema.entity.data.Table;
-import org.openmetadata.schema.entity.data.Topic;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.type.CustomProperty;
 import org.openmetadata.schema.type.*;
+import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Field;
 import org.openmetadata.schema.type.TagLabel.TagSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
@@ -76,12 +77,15 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.AccessControlDAOs.UsageDAO;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityVersionPair;
+import org.openmetadata.service.jdbi3.DomainFilterExclusions;
 import org.openmetadata.service.jdbi3.DomainNavFilter;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
+import org.openmetadata.service.search.SearchListFilter;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.ActiveDomainContext;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
@@ -159,9 +163,48 @@ public final class EntityUtil {
       (constraint1, constraint2) ->
           constraint1.getConstraintType() == constraint2.getConstraintType()
               && constraint1.getColumns().equals(constraint2.getColumns())
-              && ((constraint1.getReferredColumns() == null
-                      && constraint2.getReferredColumns() == null)
-                  || (constraint1.getReferredColumns().equals(constraint2.getReferredColumns())));
+              && Objects.equals(constraint1.getReferredColumns(), constraint2.getReferredColumns());
+
+  /**
+   * Sort a constraint's column and referredColumn lists together as pairs keyed by the local
+   * column name, so that the FK mapping {@code columns[i] → referredColumns[i]} is preserved
+   * after normalization. When there is no column-for-column mapping ({@code referredColumns} is
+   * null or its size differs from {@code columns}), each list is sorted on its own as before.
+   */
+  public static void sortConstraintPairs(TableConstraint constraint) {
+    final List<String> columns = constraint.getColumns();
+    final List<String> referredColumns = constraint.getReferredColumns();
+    if (isPairedByPosition(columns, referredColumns)) {
+      sortPairsByLocalColumn(columns, referredColumns);
+    } else {
+      sortIfPresent(columns);
+      sortIfPresent(referredColumns);
+    }
+  }
+
+  private static boolean isPairedByPosition(List<String> columns, List<String> referredColumns) {
+    return columns != null && referredColumns != null && columns.size() == referredColumns.size();
+  }
+
+  private static void sortPairsByLocalColumn(List<String> columns, List<String> referredColumns) {
+    final List<Integer> order =
+        IntStream.range(0, columns.size())
+            .boxed()
+            .sorted(Comparator.comparing(columns::get))
+            .toList();
+    final List<String> sortedColumns = order.stream().map(columns::get).toList();
+    final List<String> sortedReferredColumns = order.stream().map(referredColumns::get).toList();
+    columns.clear();
+    columns.addAll(sortedColumns);
+    referredColumns.clear();
+    referredColumns.addAll(sortedReferredColumns);
+  }
+
+  private static void sortIfPresent(List<String> values) {
+    if (values != null) {
+      Collections.sort(values);
+    }
+  }
 
   public static final BiPredicate<MlFeature, MlFeature> mlFeatureMatch = MlFeature::equals;
   public static final BiPredicate<MlHyperParameter, MlHyperParameter> mlHyperParameterMatch =
@@ -451,6 +494,22 @@ public final class EntityUtil {
   }
 
   /** Merge two sets of tags */
+  /** Merges the tags of {@code columns} and of every column nested under them. */
+  public static void mergeColumnTags(List<TagLabel> mergeTo, List<Column> columns) {
+    for (Column column : listOrEmpty(columns)) {
+      mergeTags(mergeTo, column.getTags());
+      mergeColumnTags(mergeTo, column.getChildren());
+    }
+  }
+
+  /** Merges the tags of schema {@code fields} and of every field nested under them. */
+  public static void mergeFieldTags(List<TagLabel> mergeTo, List<Field> fields) {
+    for (Field field : listOrEmpty(fields)) {
+      mergeTags(mergeTo, field.getTags());
+      mergeFieldTags(mergeTo, field.getChildren());
+    }
+  }
+
   public static void mergeTags(List<TagLabel> mergeTo, List<TagLabel> mergeFrom) {
     if (nullOrEmpty(mergeFrom)) {
       return;
@@ -729,47 +788,6 @@ public final class EntityUtil {
     return String.join(Entity.SEPARATOR, strings);
   }
 
-  /** Return column field name of format "columns".columnName.columnFieldName */
-  public static String getColumnField(Column column, String columnField) {
-    // Remove table FQN from column FQN to get the local name
-    String localColumnName = column.getName();
-    return columnField == null
-        ? FullyQualifiedName.build("columns", localColumnName)
-        : FullyQualifiedName.build("columns", localColumnName, columnField);
-  }
-
-  /** Return schema field name of format "schemaFields".fieldName.fieldName */
-  public static String getSchemaField(Topic topic, Field field, String fieldName) {
-    // Remove topic FQN from schemaField FQN to get the local name
-    String localFieldName =
-        EntityUtil.getLocalColumnName(topic.getFullyQualifiedName(), field.getFullyQualifiedName());
-    return fieldName == null
-        ? FullyQualifiedName.build("schemaFields", localFieldName)
-        : FullyQualifiedName.build("schemaFields", localFieldName, fieldName);
-  }
-
-  public static String getSchemaField(APIEndpoint apiEndpoint, Field field, String fieldName) {
-    // Remove APIEndpoint FQN from schemaField FQN to get the local name
-    String localFieldName =
-        EntityUtil.getLocalColumnName(
-            apiEndpoint.getFullyQualifiedName(), field.getFullyQualifiedName());
-    return fieldName == null
-        ? FullyQualifiedName.build("schemaFields", localFieldName)
-        : FullyQualifiedName.build("schemaFields", localFieldName, fieldName);
-  }
-
-  /** Return searchIndex field name of format "fields".fieldName.fieldName */
-  public static String getSearchIndexField(
-      SearchIndex searchIndex, SearchIndexField field, String fieldName) {
-    // Remove topic FQN from schemaField FQN to get the local name
-    String localFieldName =
-        EntityUtil.getLocalColumnName(
-            searchIndex.getFullyQualifiedName(), field.getFullyQualifiedName());
-    return fieldName == null
-        ? FullyQualifiedName.build("fields", localFieldName)
-        : FullyQualifiedName.build("fields", localFieldName, fieldName);
-  }
-
   /** Return rule field name of format "rules".ruleName.ruleFieldName */
   public static String getRuleField(Rule rule, String ruleField) {
     return ruleField == null
@@ -791,6 +809,16 @@ public final class EntityUtil {
 
   public static Double previousVersion(Double version) {
     return Math.round((version - 0.1) * 10.0) / 10.0;
+  }
+
+  /**
+   * Sets who wrote {@code entity} and the bot of the current request, null for a direct or a system
+   * write. A write that rebuilds an entity from its stored copy must set both: the copy names the
+   * bot of the previous change. See ADR:2026-11-16-every-version-names-the-bot-of-the-request-that-wrote-it.
+   */
+  public static void recordWriter(EntityInterface<?> entity, String updatedBy) {
+    entity.setUpdatedBy(updatedBy);
+    entity.setImpersonatedBy(ImpersonationContext.getImpersonatedBy());
   }
 
   public static Double nextVersion(Double version) {
@@ -1100,13 +1128,17 @@ public final class EntityUtil {
     if (domainRestricted) {
       List<EntityReference> allowed = subjectContext.getUserDomains();
       if (!nullOrEmpty(allowed)) {
-        // The navbar selection narrows within the role's scope; it can never widen past it.
-        EntityReference selected = resolveSelectedDomain(activeDomain(securityContext));
+        // The navbar selection narrows within the role's scope; it can never widen past it. Types
+        // the pick never narrows (e.g. a task list about an asset) keep the role's full scope.
+        EntityReference selected =
+            DomainFilterExclusions.isExcluded(entityType)
+                ? null
+                : resolveSelectedDomain(activeDomain(securityContext));
         boolean selectedAllowed =
             selected != null && allowed.stream().anyMatch(d -> coversDomain(d, selected));
+        // A domain covers its sub-domains, as entity access and the search RBAC filter do.
         filter.addQueryParam(
-            "domainId",
-            getCommaSeparatedIdsFromRefs(selectedAllowed ? List.of(selected) : allowed));
+            "domainId", domainsAndSubDomainIds(selectedAllowed ? List.of(selected) : allowed));
         filter.addQueryParam("domainAccessControl", "true");
       } else {
         filter.addQueryParam("domainId", NULL_PARAM);
@@ -1131,6 +1163,15 @@ public final class EntityUtil {
     }
   }
 
+  /**
+   * As above, for a count computed where no security context is at hand (e.g. a glossary's term
+   * count): the selection comes from the request, and there is none on bot or background threads.
+   */
+  public static void addNavbarDomainFilter(
+      ListFilter filter, String entityType, Supplier<ResourceContextInterface> parent) {
+    applyNavbarDomain(null, filter, entityType, parent);
+  }
+
   // Global (navbar) domain filter: a view preference that narrows lists to the selected domain and
   // never restricts access, so it applies to admins too.
   private static void applyNavbarDomain(
@@ -1152,19 +1193,153 @@ public final class EntityUtil {
                 : parentScope(parent.get(), selectedFqn));
   }
 
+  /** The navbar domain filter for a search-backed list (e.g. articles sorted by update time). */
+  public static void addNavbarDomainFilter(
+      SecurityContext securityContext, SearchListFilter filter, String entityType) {
+    if (getSubjectContext(securityContext).isBot()) {
+      return;
+    }
+    EntityReference selected = resolveSelectedDomain(activeDomain(securityContext));
+    boolean applies =
+        selected != null
+            && DomainNavFilter.shouldApply(
+                entityType,
+                supportsDomains(entityType),
+                filter.getQueryParam("domains") != null,
+                selected.getId().toString());
+    if (applies) {
+      filter.addQueryParam(SearchListFilter.NAV_DOMAIN_PARAM, selected.getFullyQualifiedName());
+      filter.addQueryParam(
+          SearchListFilter.NAV_DOMAIN_KEEPS_UNASSIGNED_PARAM,
+          String.valueOf(DomainFilterExclusions.keepsUnassigned(entityType)));
+    }
+  }
+
+  /**
+   * The caller's navbar domain and its sub-domains as ids, or empty when the pick does not narrow
+   * {@code entityType}; for lists that build their own query (e.g. a search aggregation).
+   */
+  public static List<String> navbarDomainIds(SecurityContext securityContext, String entityType) {
+    if (getSubjectContext(securityContext).isBot()) {
+      return List.of();
+    }
+    EntityReference selected = resolveSelectedDomain(activeDomain(securityContext));
+    boolean applies =
+        selected != null
+            && DomainNavFilter.shouldApply(
+                entityType, supportsDomains(entityType), false, selected.getId().toString());
+    return applies ? List.of(domainAndSubDomainIds(selected).split(",")) : List.of();
+  }
+
+  /**
+   * The caller's navbar domain and its sub-domains as a search query filter, or null with no pick;
+   * for reads that query search documents directly (e.g. Data Insights charts).
+   */
+  public static String navbarDomainSearchFilter(SecurityContext securityContext) {
+    if (getSubjectContext(securityContext).isBot()) {
+      return null;
+    }
+    EntityReference selected = resolveSelectedDomain(activeDomain(securityContext));
+    if (selected == null || nullOrEmpty(selected.getFullyQualifiedName())) {
+      return null;
+    }
+    String fqn = selected.getFullyQualifiedName();
+    Map<String, Object> inSubtree =
+        Map.of(
+            "bool",
+            Map.of(
+                "should",
+                List.of(
+                    Map.of("term", Map.of("domains.fullyQualifiedName", fqn)),
+                    Map.of(
+                        "prefix", Map.of("domains.fullyQualifiedName", fqn + Entity.SEPARATOR)))));
+    return JsonUtils.pojoToJson(Map.of("query", inSubtree));
+  }
+
+  /**
+   * Ids of the {@code entityType} entities in the caller's navbar domain or its sub-domains, or
+   * empty when the pick does not narrow that type; for lists that page their own rows.
+   */
+  public static Optional<Set<UUID>> navbarDomainMemberIds(
+      SecurityContext securityContext, String entityType) {
+    List<String> domainIds = navbarDomainIds(securityContext, entityType);
+    if (domainIds.isEmpty()) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        Entity.getCollectionDAO()
+            .relationshipDAO()
+            .findToBatch(domainIds, Relationship.HAS.ordinal(), Entity.DOMAIN, entityType)
+            .stream()
+            .map(row -> UUID.fromString(row.getToId()))
+            .collect(Collectors.toSet()));
+  }
+
   // Resolved up front so list queries bind plain ids: planners estimate an id list well, but not a
   // fqnHash LIKE inside the query (e.g. Postgres generic plans then probe every domain asset).
-  private static String domainAndSubDomainIds(EntityReference domain) {
-    String fqn = domain.getFullyQualifiedName();
-    if (nullOrEmpty(fqn)) {
-      return domain.getId().toString();
+  public static String domainAndSubDomainIds(EntityReference domain) {
+    return domainsAndSubDomainIds(List.of(domain));
+  }
+
+  private static final int MAX_SUBTREES_PER_REQUEST = 16;
+
+  // One request can build the same list filter many times (the services overview does it per
+  // service type), so the resolved subtrees are kept for the request; PerRequestContextCleaner
+  // drops them.
+  private static final ThreadLocal<Map<String, String>> REQUEST_DOMAIN_SUBTREES =
+      ThreadLocal.withInitial(
+          () ->
+              new java.util.LinkedHashMap<>(MAX_SUBTREES_PER_REQUEST, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                  return size() > MAX_SUBTREES_PER_REQUEST;
+                }
+              });
+
+  public static void clearRequestDomainSubtrees() {
+    REQUEST_DOMAIN_SUBTREES.remove();
+  }
+
+  /** The domains and all their sub-domains as comma-separated ids, resolved in one query. */
+  static String domainsAndSubDomainIds(List<EntityReference> domains) {
+    String key =
+        domains.stream()
+            .map(domain -> domain.getId() + "=" + domain.getFullyQualifiedName())
+            .sorted()
+            .collect(Collectors.joining(","));
+    return REQUEST_DOMAIN_SUBTREES.get().computeIfAbsent(key, k -> resolveSubtrees(domains));
+  }
+
+  private static String resolveSubtrees(List<EntityReference> domains) {
+    Set<String> ids = new java.util.LinkedHashSet<>();
+    List<String> conditions = new ArrayList<>();
+    Map<String, String> bindings = new HashMap<>();
+    for (EntityReference domain : domains) {
+      ids.add(domain.getId().toString());
+      String fqn = domain.getFullyQualifiedName();
+      // A domain nested under another listed one is already inside that subtree.
+      boolean subtreeRoot =
+          !nullOrEmpty(fqn)
+              && domains.stream()
+                  .noneMatch(
+                      other ->
+                          other.getFullyQualifiedName() != null
+                              && FullyQualifiedName.isParent(fqn, other.getFullyQualifiedName()));
+      if (subtreeRoot) {
+        int index = bindings.size() / 2;
+        String fqnHash = FullyQualifiedName.buildHash(fqn);
+        bindings.put("h" + index, fqnHash);
+        bindings.put("p" + index, fqnHash + Entity.SEPARATOR + "%");
+        conditions.add(String.format("fqnHash = :h%d OR fqnHash LIKE :p%d", index, index));
+      }
     }
-    String fqnHash = FullyQualifiedName.buildHash(fqn);
-    List<String> ids =
-        Entity.getCollectionDAO()
-            .domainDAO()
-            .listSubtreeIds(fqnHash, fqnHash + Entity.SEPARATOR + "%");
-    return ids.isEmpty() ? domain.getId().toString() : String.join(",", ids);
+    if (!conditions.isEmpty()) {
+      ids.addAll(
+          Entity.getCollectionDAO()
+              .domainDAO()
+              .listSubtreesIds(String.join(" OR ", conditions), bindings));
+    }
+    return String.join(",", ids);
   }
 
   // An allowed domain covers itself and its sub-domains, as domain access does.

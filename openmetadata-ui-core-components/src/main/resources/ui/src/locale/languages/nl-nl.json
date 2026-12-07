@@ -13,15 +13,17 @@
     "current-page": "Huidige pagina",
     "date-range-picker": "Datumbereikkiezer",
     "delete": "Verwijderen",
+    "deleted": "Verwijderd",
     "edit": "Bewerken",
     "edit-assignees": "Toegewezenen bewerken",
     "expand-navigation-menu": "Navigatiemenu uitvouwen",
     "field-documentation": "Velddocumentatie",
     "hidden-breadcrumbs": "Verborgen kruimelpad",
+    "inherited": "Geërfd",
     "loading": "Laden…",
+    "next": "Volgende",
     "next-page": "Naar volgende pagina",
     "no-data-found": "Geen gegevens gevonden",
-    "no-owners": "Geen eigenaren",
     "none-selected": "Niets geselecteerd",
     "ok": "Oké",
     "open-menu": "Menu openen",
@@ -29,6 +31,7 @@
     "page": "Pagina",
     "pagination": "Paginering",
     "pagination-navigation": "Pagineringsnavigatie",
+    "previous": "Vorige",
     "previous-page": "Naar vorige pagina",
     "records": "Records",
     "remove": "Verwijderen",
@@ -43,6 +46,10 @@
     "show-count-more": "Nog {{count}} tonen",
     "show-hidden-breadcrumbs": "Verborgen kruimelpad weergeven",
     "today": "Vandaag",
-    "tree-select": "Boomselectie"
+    "tree-select": "Boomselectie",
+    "view-more": "Meer weergeven"
+  },
+  "message": {
+    "no-access-to-asset": "U hebt geen toegang tot dit asset"
   }
 }

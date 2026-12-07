@@ -10,17 +10,15 @@ import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.configuration.apps.AppPrivateConfig;
 import org.openmetadata.schema.entity.app.App;
-import org.openmetadata.schema.entity.app.AppMarketPlaceDefinition;
 import org.openmetadata.schema.entity.events.EventSubscription;
-import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -29,14 +27,11 @@ import org.openmetadata.service.apps.bundles.rdf.RdfIndexRunRecovery;
 import org.openmetadata.service.apps.scheduler.AppScheduler;
 import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.cache.CacheConfig;
-import org.openmetadata.service.events.consumer.schedule.AlertJobs;
 import org.openmetadata.service.exception.EntityNotFoundException;
-import org.openmetadata.service.jdbi3.AppMarketPlaceRepository;
 import org.openmetadata.service.jdbi3.AppRepository;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.EventSubscriptionRepository;
-import org.openmetadata.service.resources.events.subscription.EventSubscriptionMapper;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 import org.quartz.JobDataMap;
@@ -56,14 +51,12 @@ public class ApplicationHandler {
   @Getter private static ApplicationHandler instance;
   private final OpenMetadataApplicationConfig config;
   private final AppRepository appRepository;
-  private final AppMarketPlaceRepository appMarketPlaceRepository;
   private final EventSubscriptionRepository eventSubscriptionRepository;
   private final ConfigurationReader configReader = new ConfigurationReader();
 
   private ApplicationHandler(OpenMetadataApplicationConfig config) {
     this.config = config;
     this.appRepository = new AppRepository();
-    this.appMarketPlaceRepository = new AppMarketPlaceRepository();
     this.eventSubscriptionRepository = new EventSubscriptionRepository();
   }
 
@@ -172,10 +165,16 @@ public class ApplicationHandler {
       SearchRepository searchRepository,
       Map<String, Object> configPayload,
       String triggeredBy) {
+    initializeApplicationForTrigger(app, daoCollection, searchRepository, triggeredBy)
+        .triggerOnDemand(configPayload);
+  }
+
+  public AbstractNativeApplication initializeApplicationForTrigger(
+      App app, CollectionDAO daoCollection, SearchRepository searchRepository, String triggeredBy) {
     try {
       AbstractNativeApplication application = runAppInit(app, daoCollection, searchRepository);
       application.setTriggeredBy(triggeredBy);
-      application.triggerOnDemand(configPayload);
+      return application;
     } catch (ClassNotFoundException
         | NoSuchMethodException
         | InvocationTargetException
@@ -187,11 +186,66 @@ public class ApplicationHandler {
     }
   }
 
+  /**
+   * Ask the application to check the configuration that is about to be stored. The instance comes
+   * from its constructor alone: {@code init} registers the app in the application context and the
+   * install steps schedule it, and neither must happen for a configuration that may be refused. An
+   * application that inherits the default check is not built, because that check accepts every
+   * configuration.
+   */
+  public void validateConfigurationForSave(
+      App app, CollectionDAO daoCollection, SearchRepository searchRepository) {
+    try {
+      Optional<Class<? extends AbstractNativeApplication>> nativeClass =
+          findNativeApplicationClass(app.getClassName())
+              .filter(ApplicationHandler::declaresOwnSaveCheck);
+      if (nativeClass.isPresent()) {
+        nativeClass
+            .get()
+            .getDeclaredConstructor(CollectionDAO.class, SearchRepository.class)
+            .newInstance(daoCollection, searchRepository)
+            .validateConfigForSave(configurationAsMap(app));
+      }
+    } catch (NoSuchMethodException
+        | InvocationTargetException
+        | InstantiationException
+        | IllegalAccessException e) {
+      LOG.error("Failed to check the configuration of application {}", app.getName(), e);
+      throw AppException.byMessage(
+          app.getName(), "validateConfig", e.getMessage(), Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  private static Optional<Class<? extends AbstractNativeApplication>> findNativeApplicationClass(
+      String className) {
+    try {
+      Class<?> clz = Class.forName(className);
+      return AbstractNativeApplication.class.isAssignableFrom(clz)
+          ? Optional.of(clz.asSubclass(AbstractNativeApplication.class))
+          : Optional.empty();
+    } catch (ClassNotFoundException e) {
+      return Optional.empty();
+    }
+  }
+
+  private static boolean declaresOwnSaveCheck(Class<? extends AbstractNativeApplication> clz) {
+    try {
+      return clz.getMethod("validateConfigForSave", Map.class).getDeclaringClass()
+          != AbstractNativeApplication.class;
+    } catch (NoSuchMethodException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static Map<String, Object> configurationAsMap(App app) {
+    Map<String, Object> configuration = JsonUtils.getMap(app.getAppConfiguration());
+    return configuration == null ? new HashMap<>() : configuration;
+  }
+
   public void installApplication(
       App app, CollectionDAO daoCollection, SearchRepository searchRepository, String installedBy) {
     try {
       runAppInit(app, daoCollection, searchRepository).install(installedBy);
-      installEventSubscriptions(app, installedBy);
     } catch (ClassNotFoundException
         | NoSuchMethodException
         | InvocationTargetException
@@ -221,10 +275,11 @@ public class ApplicationHandler {
   public App appWithDecryptedAppConfiguration(
       App app, CollectionDAO daoCollection, SearchRepository searchRepository) {
     try {
+      final App runtimeApp = JsonUtils.deepCopy(app, App.class);
       Map<String, Object> decryptedAppConfig =
-          runAppInit(app, daoCollection, searchRepository, true)
-              .decryptConfiguration(JsonUtils.getMap(app.getAppConfiguration()));
-      return app.withAppConfiguration(decryptedAppConfig);
+          runAppInit(runtimeApp, daoCollection, searchRepository, true)
+              .decryptConfiguration(JsonUtils.getMap(runtimeApp.getAppConfiguration()));
+      return app.withAppConfiguration(decryptedAppConfig).withEnabled(runtimeApp.getEnabled());
     } catch (ClassNotFoundException
         | NoSuchMethodException
         | InvocationTargetException
@@ -242,10 +297,11 @@ public class ApplicationHandler {
   public App appWithEncryptedAppConfiguration(
       App app, CollectionDAO daoCollection, SearchRepository searchRepository) {
     try {
+      final App runtimeApp = JsonUtils.deepCopy(app, App.class);
       Map<String, Object> encryptedAppConfig =
-          runAppInit(app, daoCollection, searchRepository, true)
-              .encryptConfiguration(JsonUtils.getMap(app.getAppConfiguration()));
-      return app.withAppConfiguration(encryptedAppConfig);
+          runAppInit(runtimeApp, daoCollection, searchRepository, true)
+              .encryptConfiguration(JsonUtils.getMap(runtimeApp.getAppConfiguration()));
+      return app.withAppConfiguration(encryptedAppConfig).withEnabled(runtimeApp.getEnabled());
     } catch (ClassNotFoundException
         | NoSuchMethodException
         | InvocationTargetException
@@ -258,34 +314,6 @@ public class ApplicationHandler {
           e.getMessage(),
           Response.Status.INTERNAL_SERVER_ERROR);
     }
-  }
-
-  private void installEventSubscriptions(App app, String installedBy) {
-    AppMarketPlaceDefinition definition = appMarketPlaceRepository.getDefinition(app);
-    Map<String, EntityReference> eventSubscriptionsReferences =
-        listOrEmpty(app.getEventSubscriptions()).stream()
-            .collect(Collectors.toMap(EntityReference::getName, e -> e));
-    definition.getEventSubscriptions().stream()
-        .map(
-            request ->
-                Optional.ofNullable(eventSubscriptionsReferences.get(request.getName()))
-                    .flatMap(
-                        sub ->
-                            Optional.ofNullable(
-                                eventSubscriptionRepository.findByNameOrNull(
-                                    sub.getName(), Include.ALL)))
-                    .orElseGet(
-                        () -> {
-                          EventSubscription createdEventSub =
-                              eventSubscriptionRepository.create(
-                                  null,
-                                  // TODO need to get the actual user
-                                  new EventSubscriptionMapper()
-                                      .createToEntity(request, installedBy));
-                          appRepository.addEventSubscription(app, createdEventSub);
-                          return createdEventSub;
-                        }))
-        .forEach(eventSub -> AlertJobs.convergeAfterCommit(eventSub.getId()));
   }
 
   public void configureApplication(

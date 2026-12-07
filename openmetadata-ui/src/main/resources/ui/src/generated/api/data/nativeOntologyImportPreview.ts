@@ -60,17 +60,34 @@ export interface CreateOntologyChangeSetRequest {
 export interface OntologyChangeOperation {
     axiom?: OntologyAxiom;
     /**
-     * Version used for optimistic concurrency. Omitted for create operations.
+     * Version used for optimistic concurrency. Omitted for create operations. On a binding
+     * operation it is the binding revision of the class that the operation was built against,
+     * required when the table is already bound to the class.
      */
     baseVersion?: number;
-    concept?:     OntologyConcept;
+    /**
+     * Only on an UPSERT_SHAPE operation.
+     */
+    basis?: Basis;
+    /**
+     * The payload of an UPSERT_BINDING operation.
+     */
+    binding?: OntologyBindingChange;
+    concept?: OntologyConcept;
     /**
      * Model confidence in this AI suggestion, from 0 to 1.
      */
     confidence?: number;
-    glossary?:   Glossary;
-    id:          string;
-    mapping?:    ConceptMapping;
+    /**
+     * The tables and columns that support the operation. A save stores the entries about tables
+     * its writer may view and keeps the stored entries its writer was not shown. A read returns
+     * only the entries whose table the reader may view. A change event has no single reader, so
+     * no change event and no recorded change carries an entry.
+     */
+    evidence?: OntologyChangeEvidence[];
+    glossary?: Glossary;
+    id:        string;
+    mapping?:  ConceptMapping;
     /**
      * Identifier of the model that produced this AI suggestion.
      */
@@ -83,12 +100,33 @@ export interface OntologyChangeOperation {
     rationale?:    string;
     relationship?: OntologyRelationship;
     /**
+     * IRIs of concepts that the operation needs in the ontology. Applying the operation is
+     * refused unless each of them is declared by the ontology or created by an UPSERT_CONCEPT
+     * operation of the same change set. A binding or a shape operation always needs its own
+     * class, listed here or not.
+     */
+    requiresConceptIris?: string[];
+    /**
+     * The payload of an UPSERT_SHAPE operation. Its `targetConcept` names the class by IRI.
+     */
+    shape?: OntologyShape;
+    /**
      * Published context memories that support this AI suggestion.
      */
     sourceMemoryIds?: string[];
     state:            OperationState;
     targetId?:        string;
     term?:            GlossaryTerm;
+    /**
+     * How many evidence entries a read left out of this operation because the reader may not
+     * view the table they name, or because that table no longer exists. The server sets it on
+     * every operation it returns that stores evidence. It is never stored. It is read-only in
+     * effect: a client sends it back unchanged on a save, and when it is present and differs
+     * from the number the server withholds from that writer now for the stored operation, the
+     * save is refused with a 412 and the writer reads the change set again. A save that sends
+     * none is not checked.
+     */
+    withheldEvidenceCount?: number;
 }
 
 /**
@@ -370,6 +408,131 @@ export enum ProviderType {
 }
 
 /**
+ * Only on an UPSERT_SHAPE operation.
+ *
+ * Where a proposed shape comes from. `declared` restates what the catalog already declares,
+ * such as a column constraint. `observed` generalizes from what the stored metadata shows,
+ * such as a profile.
+ */
+export enum Basis {
+    Declared = "declared",
+    Observed = "observed",
+}
+
+/**
+ * The payload of an UPSERT_BINDING operation.
+ *
+ * One table binding of one class, as a change set operation carries it. The class and each
+ * property are named by IRI, so the operation can refer to definitions that the same change
+ * set creates. Applying it adds or replaces the binding of this table and keeps the other
+ * bindings of the class.
+ */
+export interface OntologyBindingChange {
+    /**
+     * Full IRI of the class the table is bound to.
+     */
+    classIri: string;
+    columns?: ColumnBinding[];
+    role?:    Role;
+    /**
+     * Applying an operation that sets or changes it also requires ViewSampleData on the table.
+     */
+    rowFilter?: RowFilter;
+    /**
+     * Present exactly when the binding has a role.
+     */
+    subjectKey?: Array<string[]>;
+    /**
+     * The table that holds records of the class.
+     */
+    tableId: string;
+}
+
+/**
+ * One property bound to one column of the table.
+ */
+export interface ColumnBinding {
+    columnPath: string[];
+    /**
+     * Required when the property is an OBJECT property, and not allowed otherwise.
+     */
+    join?: Join;
+    /**
+     * Full IRI of a DATA or OBJECT property of the ontology.
+     */
+    propertyIri: string;
+}
+
+/**
+ * Required when the property is an OBJECT property, and not allowed otherwise.
+ *
+ * How a column bound to an OBJECT property reaches the table that holds the related
+ * records. It carries no status. A join that a change set writes is stored as `inferred`,
+ * and only a write through the bindings API confirms one.
+ */
+export interface Join {
+    on: JoinColumnPair[];
+    /**
+     * The table that holds the related records. It sits in the same database as the bound table.
+     */
+    targetAssetId: string;
+}
+
+/**
+ * One equality of a join. `child` is a column of the bound table and `parent` is a column
+ * of the target table.
+ */
+export interface JoinColumnPair {
+    child:  string[];
+    parent: string[];
+}
+
+/**
+ * How a bound table takes part in the records of its class. An `identity` table defines the
+ * records, and a class has at most one. A `contributing` table adds columns or relations to
+ * records the identity table defines. A binding without a role is unassigned.
+ */
+export enum Role {
+    Contributing = "contributing",
+    Identity = "identity",
+}
+
+/**
+ * Applying an operation that sets or changes it also requires ViewSampleData on the table.
+ *
+ * One comparison on one column of the bound table that says which rows belong to the class.
+ * A write that sets or changes it parses each value as the data type of the column and
+ * refuses a value that does not parse. The value is stored as written.
+ */
+export interface RowFilter {
+    column:   string[];
+    operator: RowFilterOperator;
+    /**
+     * The value the column is compared with. A string of at most 1024 characters, a number or a
+     * boolean for the comparison operators, an array of 1 to 100 of those for `in`, and absent
+     * for `isNull` and `isNotNull`.
+     */
+    value?: any;
+}
+
+/**
+ * The closed set of row filter comparisons. `equals`, `notEquals`, `lessThan`,
+ * `lessThanOrEquals`, `greaterThan` and `greaterThanOrEquals` compare the column with one
+ * value. `in` matches any of a list of values. `isNull` and `isNotNull` take no value.
+ */
+export enum RowFilterOperator {
+    Equals = "equals",
+    GreaterThan = "greaterThan",
+    GreaterThanOrEquals = "greaterThanOrEquals",
+    In = "in",
+    IsNotNull = "isNotNull",
+    IsNull = "isNull",
+    LessThan = "lessThan",
+    LessThanOrEquals = "lessThanOrEquals",
+    NotEquals = "notEquals",
+}
+
+/**
  * A formal class, SKOS concept, or both, owned by an ontology independently of glossary
  * terms.
  */
@@ -494,6 +657,46 @@ export enum OntologyDefinitionStatus {
     Approved = "Approved",
     Draft = "Draft",
     InReview = "InReview",
+}
+
+/**
+ * One piece of catalog metadata that supports a change set operation: a table and, when the
+ * support is narrower, some of its columns. A caller of the change set API reads and writes
+ * only the entries whose table that caller may view.
+ */
+export interface OntologyChangeEvidence {
+    /**
+     * The columns of that table the evidence is about. Absent when it is about the table as a
+     * whole.
+     */
+    columns?: Array<string[]>;
+    kind:     EvidenceKind;
+    /**
+     * The table the evidence is about.
+     */
+    tableId: string;
+}
+
+/**
+ * The closed set of metadata that can support an operation. `declaredKey` is a key
+ * constraint declared on the table. `storedJoinCount` is a join count that the catalog
+ * stores for the columns. `testCase` is a data quality test on the table or its columns.
+ * `lineage` is lineage that reaches the table or its columns. `profile` is a stored profile
+ * of the table or its columns. `name` is the name of the table or of its columns.
+ * `sampleData` is values seen in the sample rows that the catalog stores for the table.
+ * `measured` is a count or a rate computed by running a query against the source table,
+ * such as the distinct and null counts of a key column, or the share of the values of a
+ * join column that find a match in the target column.
+ */
+export enum EvidenceKind {
+    DeclaredKey = "declaredKey",
+    Lineage = "lineage",
+    Measured = "measured",
+    Name = "name",
+    Profile = "profile",
+    SampleData = "sampleData",
+    StoredJoinCount = "storedJoinCount",
+    TestCase = "testCase",
 }
 
 /**
@@ -886,9 +1089,11 @@ export enum OperationType {
     UpdateRelationship = "UPDATE_RELATIONSHIP",
     UpdateTerm = "UPDATE_TERM",
     UpsertAxiom = "UPSERT_AXIOM",
+    UpsertBinding = "UPSERT_BINDING",
     UpsertConcept = "UPSERT_CONCEPT",
     UpsertMapping = "UPSERT_MAPPING",
     UpsertProperty = "UPSERT_PROPERTY",
+    UpsertShape = "UPSERT_SHAPE",
 }
 
 /**
@@ -937,11 +1142,17 @@ export interface OntologyProperty {
      */
     iri: string;
     /**
+     * Marks a DATA property as the one whose value names its class's instances. This annotation
+     * does not assert functionality or uniqueness. A class has at most one such property, and
+     * the field is absent when unset.
+     */
+    isDisplayName?: boolean;
+    /**
      * Identifier intent for a DATA property. This annotation does not assert functionality, an
      * OWL key, or uniqueness in source data.
      */
     isIdentifier?: boolean;
-    kind:          Kind;
+    kind:          PropertyKind;
     name:          string;
     /**
      * Owning ontology entity. Glossaries do not own ontology definitions.
@@ -962,6 +1173,12 @@ export interface OntologyProperty {
      */
     replacedBy?: string;
     /**
+     * Semantic IRIs of the named properties this property specializes (rdfs:subPropertyOf).
+     * Each must be a declared property of the same kind; a property cannot name itself, and the
+     * links cannot form a cycle.
+     */
+    superProperties?: string[];
+    /**
      * Unit IRI or display symbol for a DATA property, retained as an annotation without
      * implying conversion.
      */
@@ -981,7 +1198,7 @@ export enum Characteristic {
     Transitive = "TRANSITIVE",
 }
 
-export enum Kind {
+export enum PropertyKind {
     Annotation = "ANNOTATION",
     Data = "DATA",
     Object = "OBJECT",
@@ -1002,6 +1219,96 @@ export interface OntologyRelationship {
     relationshipType: EntityReference;
     status:           EntityStatus;
     toTerm:           EntityReference;
+}
+
+/**
+ * The payload of an UPSERT_SHAPE operation. Its `targetConcept` names the class by IRI.
+ *
+ * A SHACL node shape that targets one class of an ontology and lists constraints on the
+ * properties of its instances.
+ */
+export interface OntologyShape {
+    changeDescription?: ChangeDescription;
+    /**
+     * Constraints on the properties of the target class, in authored order.
+     */
+    constraints:        OntologyShapeConstraint[];
+    deleted?:           boolean;
+    description:        string;
+    displayName:        string;
+    fullyQualifiedName: string;
+    href?:              string;
+    id:                 string;
+    /**
+     * Bot user that performed the action on behalf of the actual user.
+     */
+    impersonatedBy?:               string;
+    incrementalChangeDescription?: ChangeDescription;
+    name:                          string;
+    ontology:                      EntityReference;
+    owners?:                       EntityReference[];
+    provider?:                     ProviderType;
+    severity:                      Severity;
+    /**
+     * Full IRI of the class the shape applies to.
+     */
+    targetConcept: string;
+    updatedAt?:    number;
+    updatedBy?:    string;
+    version?:      number;
+}
+
+/**
+ * One constraint of an ontology shape: the values a property may take on instances of the
+ * shape's target class.
+ */
+export interface OntologyShapeConstraint {
+    /**
+     * Every value must be an instance of this class.
+     */
+    classIri?: string;
+    /**
+     * Every value must be a literal of this datatype.
+     */
+    datatypeIri?: string;
+    /**
+     * Identity of the constraint inside its shape. It stays the same when the constraint is
+     * edited.
+     */
+    id: string;
+    /**
+     * Every value must be one of these nodes.
+     */
+    in?:           Value[];
+    maxCount?:     number;
+    maxInclusive?: Literal;
+    minCount?:     number;
+    minInclusive?: Literal;
+    /**
+     * Full IRI of the ontology property the constraint applies to.
+     */
+    path: string;
+    /**
+     * Every value's lexical form must match this regular expression.
+     */
+    pattern?: string;
+}
+
+/**
+ * A node a constraint accepts: an IRI or a literal, never both.
+ */
+export interface Value {
+    iri?:     string;
+    literal?: Literal;
+}
+
+/**
+ * How serious a failed constraint is, as SHACL defines the severities.
+ */
+export enum Severity {
+    Info = "Info",
+    Violation = "Violation",
+    Warning = "Warning",
 }
 
 export enum OperationState {
@@ -1229,7 +1536,35 @@ export interface OntologyPackSource {
      */
     moduleIds: string[];
     packId:    string;
-    version:   string;
+    /**
+     * Set when a library install job cut the pack into change sets. Applying the change set
+     * verifies its operations against the job's recorded plan.
+     */
+    slice?:  Slice;
+    version: string;
+}
+
+/**
+ * Set when a library install job cut the pack into change sets. Applying the change set
+ * verifies its operations against the job's recorded plan.
+ */
+export interface Slice {
+    /**
+     * Number of slices in the plan.
+     */
+    count: number;
+    /**
+     * Zero-based position of this slice in the plan.
+     */
+    index: number;
+    /**
+     * Background job that planned this slice.
+     */
+    jobId: number;
+    /**
+     * SHA-256 of the plan's ordered slice digests.
+     */
+    planDigest: string;
 }
 
 export enum ChangeSetState {
@@ -1252,10 +1587,23 @@ export interface NativeOntologyImportSummary {
      */
     detectedFormat: Format;
     /**
+     * The parsed definitions in the order the source lists them, each with the status applying
+     * it would give, at most 5,000 of them. Past that budget ALREADY_EXISTS items are left out
+     * first, since nothing can be done with them; `counts` still covers every definition. On a
+     * preview against a target each NEW or UPDATE item names its change set operation; a
+     * preview against a new ontology has no operations yet.
+     */
+    items?: NativeOntologyImportItem[];
+    /**
+     * Parsed definitions beyond the listed items.
+     */
+    omittedItems?: number;
+    /**
      * Label of the source ontology, when the source declares exactly one ontology header with a
      * label.
      */
-    ontologyLabel?: string;
+    ontologyLabel?:     string;
+    skippedStatements?: SkippedStatements;
 }
 
 /**
@@ -1298,4 +1646,140 @@ export enum Format {
     Ntriples = "ntriples",
     Rdfxml = "rdfxml",
     Turtle = "turtle",
+}
+
+/**
+ * One definition an import source states, with what applying it would do to the target.
+ */
+export interface NativeOntologyImportItem {
+    /**
+     * Concepts the warning names, the clashing concept first.
+     */
+    conceptIds?: string[];
+    /**
+     * IRIs of the NEW concepts of this same import that the item states a fact about. A
+     * relationship or rule applies only with every one of them.
+     */
+    dependsOnIris?: string[];
+    /**
+     * For UPDATE, what changes, for example `Description: none to A customer.`.
+     */
+    detail?: string;
+    /**
+     * Derived from what the item states, so it is the same in every preview of one source and a
+     * selection survives a second preview.
+     */
+    id: string;
+    /**
+     * IRI of the concept or property, or of the subject of a relationship or rule.
+     */
+    iri?: string;
+    kind: ItemKind;
+    /**
+     * What a reader calls the item: a display name, or the sentence of a relationship or rule.
+     */
+    label: string;
+    /**
+     * The change set operation that applies this item. Absent for ALREADY_EXISTS, DUPLICATE,
+     * and SKIPPED.
+     */
+    operationId?: string;
+    /**
+     * Why the item is DUPLICATE or SKIPPED.
+     */
+    reason?: string;
+    status:  Status;
+    /**
+     * A finding applying the item would cause, for example a disjointness clash. The item stays
+     * selectable.
+     */
+    warning?: string;
+}
+
+/**
+ * What the item is. A rule is any axiom other than a named subclass link or an object
+ * property assertion between two named concepts.
+ */
+export enum ItemKind {
+    Concept = "CONCEPT",
+    Property = "PROPERTY",
+    Relationship = "RELATIONSHIP",
+    Rule = "RULE",
+}
+
+/**
+ * NEW and UPDATE carry a change set operation. ALREADY_EXISTS matches a stored definition.
+ * DUPLICATE repeats an earlier item of the same source. SKIPPED names a reason in `reason`
+ * and carries no operation.
+ */
+export enum Status {
+    AlreadyExists = "ALREADY_EXISTS",
+    Duplicate = "DUPLICATE",
+    New = "NEW",
+    Skipped = "SKIPPED",
+    Update = "UPDATE",
+}
+
+/**
+ * What the importer left out of an RDF source because the native model cannot hold it, so a
+ * reviewer sees what the preview does not cover. A native export re-imported skips nothing.
+ */
+export interface SkippedStatements {
+    /**
+     * At most 100 groups, largest first.
+     */
+    groups: SkipGroup[];
+    /**
+     * Groups beyond the listed ones.
+     */
+    omittedGroups: number;
+    /**
+     * Statements skipped across all groups, including groups omitted from the list.
+     */
+    total: number;
+}
+
+/**
+ * RDF statements skipped for one reason and predicate. Blank-node structure hanging off a
+ * skipped statement is part of that statement and is not counted separately.
+ */
+export interface SkipGroup {
+    count: number;
+    /**
+     * IRI of the object, set only when the predicate is rdf:type.
+     */
+    object?: string;
+    /**
+     * IRI of the skipped statements' predicate. Absent for INDIVIDUAL, which covers every
+     * predicate of the individual.
+     */
+    predicate?: string;
+    reason:     SkipReason;
+    /**
+     * A bounded sample of the subjects, the lexicographically first, so the sample is the same
+     * on every parse.
+     */
+    subjects?: string[];
+}
+
+/**
+ * Why an RDF statement was left out. NON_PREFERRED_LANGUAGE: another language of a text the
+ * import keeps in its preferred language (untagged, then `en`, then the lexicographically
+ * first tag). EXTRA_VALUE: a further value of a single-valued field; the import keeps the
+ * lexicographically first. UNSUPPORTED_ANNOTATION: an annotation the native model has no
+ * field for. UNSUPPORTED_STRUCTURE: a construct the native model cannot represent
+ * faithfully, such as a union domain or a SHACL shape. INDIVIDUAL: a statement about a
+ * named individual that is not a class or concept. IMPORTS: an `owl:imports` statement; the
+ * importer never fetches other documents. UNDECLARED_REFERENCE: a link, such as
+ * `rdfs:subPropertyOf`, to a property that neither the source nor the target ontology
+ * declares; the definition is kept without the link.
+ */
+export enum SkipReason {
+    ExtraValue = "EXTRA_VALUE",
+    Imports = "IMPORTS",
+    Individual = "INDIVIDUAL",
+    NonPreferredLanguage = "NON_PREFERRED_LANGUAGE",
+    UndeclaredReference = "UNDECLARED_REFERENCE",
+    UnsupportedAnnotation = "UNSUPPORTED_ANNOTATION",
+    UnsupportedStructure = "UNSUPPORTED_STRUCTURE",
 }

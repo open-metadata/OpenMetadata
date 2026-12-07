@@ -21,7 +21,11 @@ import {
   ConversationReply,
 } from '../../../generated/entity/feed/conversation';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
-import { canManageFeedPost } from '../../../utils/FeedUtilsPure';
+import {
+  canDeleteFeedPost,
+  canManageFeedPost,
+} from '../../../utils/FeedUtilsPure';
+import { useFeedDeleteAccess } from '../../discovery/personal-space/InboxPage/useFeedDeleteAccess';
 import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
 
 const ConfirmationModal = withSuspenseFallback(
@@ -56,8 +60,8 @@ interface ActivityFeedActionsProps {
 }
 
 /**
- * Fall back to the feed's own author-or-admin rule for whichever action the
- * caller did not state a permission for.
+ * Fall back to the feed's own rules for whichever action the caller did not
+ * state a permission for: author-or-admin to edit, canDeleteFeedPost to delete.
  *
  * This default is the *conversation* rule, not the task-comment one. A
  * conversation reply is authorized through RBAC
@@ -71,11 +75,12 @@ interface ActivityFeedActionsProps {
  */
 const resolveActionVisibility = (
   canManage: boolean,
+  canDeleteByPolicy: boolean,
   canEdit?: boolean,
   canDelete?: boolean
 ) => ({
   showEdit: canEdit ?? canManage,
-  showDelete: canDelete ?? canManage,
+  showDelete: canDelete ?? canDeleteByPolicy,
 });
 
 const ActivityFeedActions = ({
@@ -94,6 +99,8 @@ const ActivityFeedActions = ({
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const { deleteFeed, hideDrawer } = useActivityFeedProvider();
+  const deleteAccess = useFeedDeleteAccess(canDelete === undefined);
+  const author = isReply ? reply?.author : conversation?.createdBy;
 
   const handleDelete = async () => {
     if (onDelete) {
@@ -137,10 +144,8 @@ const ActivityFeedActions = ({
   };
 
   const { showEdit, showDelete } = resolveActionVisibility(
-    canManageFeedPost(
-      currentUser,
-      isReply ? reply?.author : conversation?.createdBy
-    ),
+    canManageFeedPost(currentUser, author),
+    canDeleteFeedPost(currentUser, deleteAccess, author),
     canEdit,
     canDelete
   );
@@ -152,18 +157,12 @@ const ActivityFeedActions = ({
   return (
     <>
       <Dropdown.Root>
-        {/* The menu trigger stays pressed while the menu is open; only a
-            keyboard focus keeps the ring. size-6: a 24px target around the
-            20px glyph, which a long name beside it must not shrink. */}
+        {/* sm: a 24px target around the glyph, which a long name beside it
+            must not shrink. The ring shows only on keyboard focus. */}
         <Dropdown.DotsButton
-          className={({ isFocusVisible, isPressed }) =>
-            classNames(
-              'tw:size-6 tw:shrink-0',
-              isPressed && !isFocusVisible && 'tw:outline-0',
-              className
-            )
-          }
+          className={classNames('tw:shrink-0', className)}
           data-testid="conversation-actions"
+          size="sm"
         />
         <Dropdown.Popover className="tw:w-min">
           <Dropdown.Menu

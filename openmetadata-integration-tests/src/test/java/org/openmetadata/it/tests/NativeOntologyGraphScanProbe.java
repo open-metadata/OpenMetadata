@@ -39,6 +39,8 @@ import org.openmetadata.service.util.FullyQualifiedName;
  */
 @Slf4j
 final class NativeOntologyGraphScanProbe {
+  private static final int BUDGET_SAMPLES = 3;
+
   private NativeOntologyGraphScanProbe() {}
 
   /** Inserts {@code count} binding rows to topics that do not exist, ids ascending from after. */
@@ -210,6 +212,15 @@ final class NativeOntologyGraphScanProbe {
     observed.assertBounded();
   }
 
+  /**
+   * The fewest SQL statements a first-page graph read runs over a few reads. A single read can also
+   * pay for a one-off cache miss outside the graph (e.g. the reader's ownership lookup), which says
+   * nothing about how the graph scales.
+   */
+  static int fewestReads(final OpenMetadataClient client, final Ontology ontology) {
+    return IntStream.range(0, BUDGET_SAMPLES).map(i -> reads(client, ontology)).min().orElseThrow();
+  }
+
   /** The SQL statements one first-page graph read runs, each logged with its request. */
   static int reads(final OpenMetadataClient client, final Ontology ontology) {
     final var sequence = new AtomicInteger();
@@ -245,6 +256,8 @@ final class NativeOntologyGraphScanProbe {
     private static final int PAGE = 500;
     private final List<Long> bindingRows = new CopyOnWriteArrayList<>();
     private final List<Long> axiomRows = new CopyOnWriteArrayList<>();
+    private final List<String> bindingSql = new CopyOnWriteArrayList<>();
+    private final AtomicInteger selects = new AtomicInteger();
     private final AtomicInteger largestInList = new AtomicInteger();
     private final AtomicBoolean boundedRows = new AtomicBoolean(true);
 
@@ -270,6 +283,16 @@ final class NativeOntologyGraphScanProbe {
       return List.copyOf(axiomRows);
     }
 
+    /** The lower-cased text of each binding scan statement, in the order they ran. */
+    List<String> bindingSql() {
+      return List.copyOf(bindingSql);
+    }
+
+    /** Every SELECT statement of the observed requests. */
+    int selects() {
+      return selects.get();
+    }
+
     int largestInList() {
       return largestInList.get();
     }
@@ -279,12 +302,16 @@ final class NativeOntologyGraphScanProbe {
       if (!sql.contains("select")) {
         return false;
       }
+      selects.incrementAndGet();
       final var lists = IN_LIST.matcher(sql);
       while (lists.find()) {
         largestInList.accumulateAndGet(lists.group(1).split(",").length, Math::max);
       }
       final var rows = scanRows(sql);
       if (rows != null) {
+        if (rows == bindingRows) {
+          bindingSql.add(sql);
+        }
         boundedRows.compareAndSet(true, sql.contains(" limit "));
         statement.addCleanable(
             () -> {

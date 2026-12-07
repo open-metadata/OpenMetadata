@@ -19,13 +19,18 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
+import org.flowable.bpmn.exceptions.XMLException;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
+import org.openmetadata.schema.entity.app.AppSchedule;
+import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.elements.EdgeDefinition;
 import org.openmetadata.schema.governance.workflows.elements.WorkflowNodeDefinitionInterface;
 import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.ExpiryTimer;
 import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.UserApprovalTaskDefinition;
+import org.openmetadata.schema.governance.workflows.elements.triggers.PeriodicBatchEntityTriggerDefinition;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -39,12 +44,15 @@ import org.openmetadata.service.governance.workflows.SinkEntityTypeRule;
 import org.openmetadata.service.governance.workflows.Workflow;
 import org.openmetadata.service.governance.workflows.WorkflowExpressionValidator;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.WorkflowTriggeringBots;
+import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
 import org.openmetadata.service.resources.governance.WorkflowDefinitionResource;
 import org.openmetadata.service.secrets.WorkflowSinkSecrets;
 import org.openmetadata.service.secrets.masker.WorkflowDefinitionMasker;
 import org.openmetadata.service.secrets.masker.WorkflowDefinitionSecretGuards;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
+import org.openmetadata.service.util.TimezoneUtil;
 
 @Slf4j
 public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefinition> {
@@ -53,6 +61,22 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
 
   private static final String CREATE_AND_RUN_INGESTION_PIPELINE_TASK =
       "createAndRunIngestionPipelineTask";
+
+  /**
+   * Subtypes whose delegates dereference the deserialized {@code recognizerFeedback} workflow
+   * variable (and so NPE without a null guard when the variable is missing). The schema for these
+   * nodes declares every {@code inputNamespaceMap} key as {@code required} with a {@code "global"}
+   * default — but only when the map itself is present. Deploying such a node with the
+   * {@code inputNamespaceMap} absent leaves the delegate reading {@code null} feedback and failing
+   * at runtime, so this shape is rejected by {@link #validateRecognizerFeedbackInputNamespaceMap}
+   * on creation and on graph-changing updates; a stored definition that predates the rule can still
+   * be edited for unrelated fields, with the delegate null-guard as a safety net.
+   */
+  private static final Set<String> RECOGNIZER_FEEDBACK_NODE_SUBTYPES =
+      Set.of(
+          "applyRecognizerFeedbackTask",
+          "rejectRecognizerFeedbackTask",
+          "createRecognizerFeedbackApprovalTask");
 
   public WorkflowDefinitionRepository() {
     super(
@@ -67,6 +91,40 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
   @Override
   public List<WorkflowDefinition> getEntitiesFromSeedData() throws IOException {
     return getEntitiesFromSeedData(".*json/data/governance/workflows/.*\\.json$");
+  }
+
+  /** Runs on every start, after seed data, so the deployed workflows follow this server's code. */
+  public void deployChangedWorkflows() {
+    final List<String> deployed = WorkflowHandler.getInstance().deployChanged(listReadable());
+    LOG.info(
+        "Deployed {} workflow(s) that changed since their last deployment: {}",
+        deployed.size(),
+        deployed);
+  }
+
+  /**
+   * The stored, non-deleted workflows this server can read. A definition it cannot read, such as
+   * one with a node type from another version, is logged and left out, so it does not stop the
+   * others.
+   */
+  public List<WorkflowDefinition> listReadable() {
+    return readable(
+        getDao().listAfter(new ListFilter(Include.NON_DELETED), Integer.MAX_VALUE, "", ""));
+  }
+
+  static List<WorkflowDefinition> readable(List<String> storedDefinitions) {
+    final List<WorkflowDefinition> workflows = new ArrayList<>();
+    for (final String json : storedDefinitions) {
+      try {
+        workflows.add(JsonUtils.readValue(json, WorkflowDefinition.class));
+      } catch (JsonParsingException e) {
+        LOG.error(
+            "Skipping workflow '{}': this server cannot read its stored definition",
+            JsonUtils.readTree(json).path("name").asText(),
+            e);
+      }
+    }
+    return List.copyOf(workflows);
   }
 
   @Override
@@ -96,11 +154,53 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
   @Override
   protected void postDelete(WorkflowDefinition entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
-    WorkflowHandler.getInstance().deleteWorkflowDefinition(entity);
+    if (hardDelete) {
+      WorkflowHandler.getInstance().deleteWorkflowDefinition(entity);
+    } else {
+      stopNewRuns(entity);
+    }
     GovernanceApprovalRegistry.invalidate();
     ChangeRequestService.cancelAllForWorkflow(
         entity.getId(), "Approval workflow %s was deleted".formatted(entity.getName()));
     EntityStatusWorkflows.invalidate();
+  }
+
+  @Override
+  protected void postRestore(WorkflowDefinition entity) {
+    super.postRestore(entity);
+    if (entity != null) {
+      startNewRunsAgain(entity);
+      GovernanceApprovalRegistry.invalidate();
+      EntityStatusWorkflows.invalidate();
+    }
+  }
+
+  // A soft delete keeps the deployed workflow while runs it already started are open, so they can
+  // still finish; with none open it undeploys, as before, and a restore deploys it again. Only a
+  // hard delete removes open runs
+  // (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
+  private static void stopNewRuns(WorkflowDefinition entity) {
+    WorkflowHandler handler = WorkflowHandler.getInstance();
+    if (handler.hasOpenRuns(entity.getName())) {
+      try {
+        handler.suspendWorkflow(entity.getName());
+      } catch (IllegalArgumentException notDeployed) {
+        LOG.debug("Workflow '{}' was never deployed; nothing to suspend", entity.getName());
+      }
+    } else {
+      handler.deleteWorkflowDefinition(entity);
+    }
+  }
+
+  // A restored workflow takes new runs again unless it was suspended before it was deleted. One
+  // soft-deleted by an earlier server lost its deployment, so it is deployed again.
+  private static void startNewRunsAgain(WorkflowDefinition entity) {
+    WorkflowHandler handler = WorkflowHandler.getInstance();
+    if (!handler.isDeployed(entity)) {
+      handler.deploy(new Workflow(entity));
+    } else if (!Boolean.TRUE.equals(entity.getSuspended())) {
+      handler.resumeWorkflow(entity.getName());
+    }
   }
 
   @Override
@@ -122,6 +222,26 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     // trigger (getUpdater), so a stored definition that breaks them can still be edited otherwise.
     LOG.info("Validating workflow configuration for: {}", entity.getName());
     validateWorkflowStructure(entity);
+    if (entity.getTrigger() instanceof PeriodicBatchEntityTriggerDefinition periodic
+        && periodic.getConfig() != null
+        && periodic.getConfig().getSchedule() != null) {
+      AppSchedule schedule = periodic.getConfig().getSchedule();
+      schedule.setTimezone(TimezoneUtil.normalize(schedule.getTimezone()));
+      PeriodicBatchEntityTrigger.requireServerTimezone(schedule);
+    }
+    requireDeployable(entity);
+  }
+
+  // postCreate and postUpdate deploy the stored definition, so one whose BPMN cannot be built is
+  // refused here instead of being stored behind a failed deploy.
+  private static void requireDeployable(WorkflowDefinition workflowDefinition) {
+    try {
+      WorkflowHandler.toBpmn(new Workflow(workflowDefinition));
+    } catch (XMLException e) {
+      throw BadRequestException.of(
+          "Workflow '%s' cannot be deployed: %s"
+              .formatted(workflowDefinition.getName(), e.getMessage()));
+    }
   }
 
   @Override
@@ -138,6 +258,7 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     updated.setSuspended(original.getSuspended());
     WorkflowDefinitionMasker.restoreMaskedSecrets(original, updated);
     if (operation != Operation.SOFT_DELETE) {
+      requireNewTriggeringBotsAllowed(original, updated);
       WorkflowDefinitionSecretGuards.requireNoMaskedSecrets(updated);
       WorkflowDefinitionSecretGuards.requireStoredEncryptedSecrets(original, updated);
     }
@@ -146,8 +267,31 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     WorkflowSinkSecrets.encrypt(original, updated);
     if (changesWorkflowGraph(original, updated)) {
       validateBatchAndSinkRules(updated);
+      validateRecognizerFeedbackInputNamespaceMap(updated);
     }
     return new WorkflowDefinitionRepository.WorkflowDefinitionUpdater(original, updated, operation);
+  }
+
+  /**
+   * Only a bot an admin created can trigger a workflow. Only bots newly listed are checked, so a
+   * listed bot deleted later never blocks another edit of the workflow; it simply starts nothing.
+   */
+  private static void requireNewTriggeringBotsAllowed(
+      WorkflowDefinition original, WorkflowDefinition updated) {
+    List<String> added = triggeringBotsOf(updated);
+    added.removeAll(triggeringBotsOf(original));
+    WorkflowTriggeringBots.requireAdminCreatedBots(updated.getName(), added);
+  }
+
+  private static List<String> triggeringBotsOf(WorkflowDefinition workflowDefinition) {
+    List<String> bots = new ArrayList<>();
+    if (workflowDefinition != null) {
+      JsonUtils.valueToTree(workflowDefinition.getTrigger())
+          .path("config")
+          .path("triggeringBots")
+          .forEach(bot -> bots.add(bot.asText()));
+    }
+    return bots;
   }
 
   /** PATCH is the one write that can read a stored secret, through a copy or move operation. */
@@ -243,7 +387,9 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
   }
 
   private static void prepareForCreate(WorkflowDefinition entity) {
+    requireNewTriggeringBotsAllowed(null, entity);
     validateBatchAndSinkRules(entity);
+    validateRecognizerFeedbackInputNamespaceMap(entity);
     WorkflowDefinitionSecretGuards.requireNoMaskedSecrets(entity);
     WorkflowDefinitionSecretGuards.requireNoEncryptedSecrets(entity);
     WorkflowSinkSecrets.encrypt(entity);
@@ -254,7 +400,12 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
 
   public UUID getIdFromName(String workflowDefinitionName) {
     EntityReference workflowDefinitionReference =
-        getByName(null, workflowDefinitionName, new EntityUtil.Fields(Set.of("*")))
+        getByName(
+                null,
+                workflowDefinitionName,
+                new EntityUtil.Fields(Set.of("*")),
+                Include.ALL,
+                false)
             .getEntityReference();
     return workflowDefinitionReference.getId();
   }
@@ -264,7 +415,10 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
    * This returns the full object so callers can extract both ID and stage displayName without additional DB calls.
    */
   public WorkflowDefinition getByNameForStageProcessing(String workflowDefinitionName) {
-    return getByName(null, workflowDefinitionName, EntityUtil.Fields.EMPTY_FIELDS);
+    // A soft-deleted workflow keeps running the runs it already started, so their stages are
+    // still recorded (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
+    return getByName(
+        null, workflowDefinitionName, EntityUtil.Fields.EMPTY_FIELDS, Include.ALL, false);
   }
 
   /**
@@ -278,6 +432,7 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
   public void validateWorkflow(WorkflowDefinition workflowDefinition) {
     validateWorkflowStructure(workflowDefinition);
     validateBatchAndSinkRules(workflowDefinition);
+    validateRecognizerFeedbackInputNamespaceMap(workflowDefinition);
   }
 
   private void validateWorkflowStructure(WorkflowDefinition workflowDefinition) {
@@ -298,6 +453,27 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     validateEdgeConditions(workflowDefinition);
     // 8. Restrict every other value the BPMN builders interpolate into JUEL expressions
     validateExpressionInterpolation(workflowDefinition);
+    // 9. Trigger filter entries are JSON Logic strings
+    validateTriggerFilterEntries(workflowDefinition);
+  }
+
+  private static void validateTriggerFilterEntries(WorkflowDefinition workflowDefinition) {
+    JsonNode filter =
+        JsonUtils.valueToTree(workflowDefinition.getTrigger()).path("config").path("filter");
+    List<String> invalid = new ArrayList<>();
+    filter
+        .fields()
+        .forEachRemaining(
+            entry -> {
+              if (!entry.getValue().isTextual() && !entry.getValue().isNull()) {
+                invalid.add(entry.getKey());
+              }
+            });
+    if (!invalid.isEmpty()) {
+      throw BadRequestException.of(
+          "Workflow '%s': trigger filter entries must be JSON Logic strings: %s"
+              .formatted(workflowDefinition.getName(), String.join(", ", invalid)));
+    }
   }
 
   /**
@@ -469,6 +645,37 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     validateBatchExecution(workflowDefinition);
     // Provider capabilities determine the entity types a sink can sync
     validateSinkEntityTypes(workflowDefinition);
+  }
+
+  /**
+   * Rejects a recognizer-feedback node deployed without an {@code inputNamespaceMap}: its delegate
+   * dereferences the deserialized {@code recognizerFeedback} variable and NPEs when the map is
+   * absent. Gated to creation and graph-changing updates (see {@link #changesWorkflowGraph}) so a
+   * stored definition that predates this rule can still be edited for unrelated fields; the
+   * runtime null-guard in the delegates remains as a safety net for those older definitions.
+   */
+  private static void validateRecognizerFeedbackInputNamespaceMap(
+      WorkflowDefinition workflowDefinition) {
+    if (workflowDefinition.getNodes() == null || workflowDefinition.getNodes().isEmpty()) {
+      return;
+    }
+    for (WorkflowNodeDefinitionInterface node : workflowDefinition.getNodes()) {
+      if (!RECOGNIZER_FEEDBACK_NODE_SUBTYPES.contains(node.getSubType())) {
+        continue;
+      }
+      Map<String, String> inputNamespaceMap =
+          JsonUtils.readOrConvertValue(node.getInputNamespaceMap(), Map.class);
+      if (inputNamespaceMap == null) {
+        throw BadRequestException.of(
+            String.format(
+                "Invalid Workflow: Node '%s' of subType '%s' requires an inputNamespaceMap that "
+                    + "maps recognizerFeedback (and the related inputs) to a namespace, but the "
+                    + "inputNamespaceMap was omitted; provide an inputNamespaceMap with at least "
+                    + "{\"relatedEntity\":\"global\", \"updatedBy\":\"global\", "
+                    + "\"triggeringObjectId\":\"global\", \"recognizerFeedback\":\"global\"}",
+                node.getName(), node.getSubType()));
+      }
+    }
   }
 
   /** Checked on write only: a stored definition that fails it is still deployed and run. */
@@ -781,7 +988,7 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     String workflowName = workflow.getName();
 
     try {
-      // Suspend all active process instances for this workflow
+      // New runs stop; runs already open keep going so their tasks can still be decided
       WorkflowHandler.getInstance().suspendWorkflow(workflowName);
 
       // updatedAt moves the definition epoch, so every server drops its cached approval rules.

@@ -14,10 +14,18 @@ import {
   Box,
   Button,
   Divider,
+  FeaturedIcon,
   PageHeader,
   Tabs,
 } from '@openmetadata/ui-core-components';
 import { Icon } from '@openmetadata/ui-core-components/icon';
+import {
+  Edit01,
+  ImageBrush,
+  Tag01,
+  TagOff,
+  Trash01,
+} from '@openmetadata/ui-core-components/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { AxiosError } from 'axios';
@@ -26,11 +34,6 @@ import { cloneDeep, isEmpty } from 'lodash';
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as IconTag } from '../../assets/svg/classification.svg';
-import { ReactComponent as IconDisableTag } from '../../assets/svg/disable-tag.svg';
-import { ReactComponent as EditIcon } from '../../assets/svg/edit-new.svg';
-import { ReactComponent as IconDelete } from '../../assets/svg/ic-delete.svg';
-import { ReactComponent as StyleIcon } from '../../assets/svg/style.svg';
 import { ActivityFeedTab } from '../../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.component';
 import {
   ActivityFeedLayoutType,
@@ -58,8 +61,7 @@ import { TabProps } from '../../components/common/TabsLabel/TabsLabel.interface'
 import { GenericProvider } from '../../components/Customization/GenericProvider/GenericProvider';
 import { GenericTab } from '../../components/Customization/GenericTab/GenericTab';
 import { AssetSelectionModal } from '../../components/DataAssets/AssetsSelectionModal/AssetSelectionModal';
-import DataQualityDashboard from '../../components/DataQuality/DataQualityDashboard/DataQualityDashboard.component';
-import EntityHeaderTitle from '../../components/Entity/EntityHeaderTitle/EntityHeaderTitle.component';
+import { EntityPageTitle } from '../../components/Entity/EntityPageTitle/EntityPageTitle';
 import { EntityStatusBadge } from '../../components/Entity/EntityStatusBadge/EntityStatusBadge.component';
 import { EntityDetailsObjectInterface } from '../../components/Explore/ExplorePage.interface';
 import AssetsTabs, {
@@ -70,14 +72,11 @@ import EntityNameModal from '../../components/Modals/EntityNameModal/EntityNameM
 import IconColorModal from '../../components/Modals/IconColorModal/IconColorModal';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import {
-  BLACK_COLOR,
   CERTIFICATION_CATEGORY,
-  DE_ACTIVE_COLOR,
   ROUTES,
   TIER_CATEGORY,
 } from '../../constants/constants';
 import { CustomizeEntityType } from '../../constants/Customize.constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../constants/entity.constants';
 import { LEARNING_PAGE_IDS } from '../../constants/Learning.constants';
 import { COMMON_RESIZABLE_PANEL_CONFIG } from '../../constants/ResizablePanel.constants';
 import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
@@ -92,9 +91,9 @@ import { PageType } from '../../generated/system/ui/page';
 import { Style } from '../../generated/type/tagLabel';
 import { useIsAiMode } from '../../hooks/useAppMode';
 import { useCustomPages } from '../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../hooks/useFqn';
-import { FeedCounts } from '../../interface/feed.interface';
 import {
   tagQueryFn,
   tagQueryKey,
@@ -103,14 +102,11 @@ import {
 import { searchQuery } from '../../rest/searchAPI';
 import { deleteTag, patchTag } from '../../rest/tagAPI';
 import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
+import { LazyDataQualityDashboard } from '../../utils/Domain/LazyDomainComponents';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../utils/FeedUtilsPure';
+import { revokeEditPermissions } from '../../utils/PermissionsUtils';
 import {
   getClassificationDetailsPath,
   getClassificationTagPath,
@@ -120,10 +116,18 @@ import {
   getExcludedIndexesBasedOnEntityTypeEditTagPermission,
   getQueryFilterToExcludeTermsAndEntities,
   getTagAssetsQueryFilter,
+  getTagRenameRules,
 } from '../../utils/TagsPureUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import './tag-page.less';
+
+const ActivityFeedTabLabel = withSuspenseFallback(
+  lazy(
+    () =>
+      import('../../components/activity-feed/ActivityFeed/ActivityFeedTabLabel')
+  )
+);
 const EntitySummaryPanel = withSuspenseFallback(
   lazy(
     () =>
@@ -170,9 +174,6 @@ const TagPage = () => {
   const assetTabRef = useRef<AssetsTabRef>(null);
   const [previewAsset, setPreviewAsset] =
     useState<EntityDetailsObjectInterface>();
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
 
   const tagCacheKey = useMemo(
     () => tagQueryKey(tagFqn, TAG_DEFAULT_FIELDS),
@@ -210,6 +211,7 @@ const TagPage = () => {
   const {
     permissions: tagPermissions,
     canEditAll: tagCanEditAll,
+    canEditDomains: tagCanEditDomains,
     error: tagPermissionsError,
   } = useEntityPermissions(
     ResourceEntity.TAG,
@@ -280,21 +282,27 @@ const TagPage = () => {
     []
   );
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.TAG, tagItem?.fullyQualifiedName);
 
   const { editTagsPermission, disabledAwarePermissions } = useMemo(() => {
     if (tagItem) {
       const isEditable = !tagItem.disabled && !tagItem.deleted;
 
+      if (!isEditable) {
+        return {
+          editTagsPermission: false,
+          disabledAwarePermissions: revokeEditPermissions(tagPermissions),
+        };
+      }
+
       return {
-        editTagsPermission: isEditable && tagCanEditAll,
+        editTagsPermission: tagCanEditAll,
         disabledAwarePermissions: {
           ...tagPermissions,
-          EditOwners:
-            isEditable && (tagCanEditAll || tagPermissions.EditOwners),
-          EditAll: isEditable && tagCanEditAll,
+          EditOwners: tagCanEditAll || tagPermissions.EditOwners,
+          EditDomains: tagCanEditDomains,
+          EditAll: tagCanEditAll,
         },
       };
     }
@@ -308,7 +316,7 @@ const TagPage = () => {
     // `tagItem?.disabled`/`tagItem?.deleted` are `undefined` both before and after the load).
     // Folded in while touching this memo, per the ColumnDetailPanel/GlossaryTermTab precedent
     // (Task 8 Batches 3–4) of fixing missing deps in passing.
-  }, [tagPermissions, tagCanEditAll, tagItem]);
+  }, [tagPermissions, tagCanEditAll, tagCanEditDomains, tagItem]);
 
   const editEntitiesTagPermission = useMemo(
     () => getExcludedIndexesBasedOnEntityTypeEditTagPermission(permissions),
@@ -364,12 +372,13 @@ const TagPage = () => {
           const response = await patchTag(tagItem.id ?? '', jsonPatch);
 
           setTagItem(response);
+          void getEntityFeedCount();
         } catch (error) {
           showErrorToast(error as AxiosError);
         }
       }
     },
-    [tagItem, setTagItem]
+    [tagItem, setTagItem, getEntityFeedCount]
   );
 
   const onNameSave = async (obj: Tag) => {
@@ -473,32 +482,6 @@ const TagPage = () => {
     }
   }, [tagFqn, t]);
 
-  const fetchFeedCount = async () => {
-    if (tagItem?.fullyQualifiedName) {
-      await getFeedCounts(
-        EntityType.TAG,
-        tagItem.fullyQualifiedName,
-        handleFeedCount
-      );
-    }
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    if (tagItem?.fullyQualifiedName) {
-      fetchEntityTaskCountsInto(tagItem.fullyQualifiedName, setFeedCount);
-    }
-  }, [tagItem?.fullyQualifiedName]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (tagItem?.fullyQualifiedName) {
-      fetchEntityActivityCountInto(
-        EntityType.TAG,
-        tagItem.fullyQualifiedName,
-        setFeedCount
-      );
-    }
-  }, [tagItem?.fullyQualifiedName]);
-
   const handleAssetSave = useCallback(() => {
     fetchClassificationTagAssets();
     assetTabRef.current?.refreshAssets();
@@ -516,7 +499,7 @@ const TagPage = () => {
                 description={t('message.rename-entity', {
                   entity: t('label.tag-lowercase'),
                 })}
-                icon={EditIcon}
+                icon={Edit01}
                 id="rename-button"
                 name={t('label.rename')}
               />
@@ -534,7 +517,7 @@ const TagPage = () => {
                 description={t('message.edit-entity-style-description', {
                   entity: t('label.tag-lowercase'),
                 })}
-                icon={StyleIcon}
+                icon={ImageBrush}
                 id="rename-button"
                 name={t('label.style')}
               />
@@ -558,7 +541,7 @@ const TagPage = () => {
                     ? t('message.enable-tag-description')
                     : t('message.disable-tag-description')
                 }
-                icon={IconDisableTag}
+                icon={TagOff}
                 id="enable-disable-tag"
                 name={
                   tagItem?.disabled ? t('label.enable') : t('label.disable')
@@ -585,7 +568,7 @@ const TagPage = () => {
                     entityType: t('label.tag-lowercase'),
                   }
                 )}
-                icon={IconDelete}
+                icon={Trash01}
                 id="delete-button"
                 name={t('label.delete')}
               />
@@ -669,7 +652,7 @@ const TagPage = () => {
                   handleClosePanel={() => setPreviewAsset(undefined)}
                 />
               ),
-              ...COMMON_RESIZABLE_PANEL_CONFIG.RIGHT_PANEL,
+              ...COMMON_RESIZABLE_PANEL_CONFIG.ENTITY_SUMMARY_PANEL,
               className:
                 'entity-summary-resizable-right-panel-container tag-resizable-panel-container',
             }}
@@ -678,8 +661,9 @@ const TagPage = () => {
       },
       {
         label: (
-          <TabsLabel
+          <ActivityFeedTabLabel
             count={feedCount.totalCount}
+            entityType={EntityType.TAG}
             id={EntityTabs.ACTIVITY_FEED}
             isActive={activeTab === EntityTabs.ACTIVITY_FEED}
             name={t('label.activity-feed-and-task-plural')}
@@ -688,14 +672,12 @@ const TagPage = () => {
         key: EntityTabs.ACTIVITY_FEED,
         children: (
           <ActivityFeedTab
-            refetchFeed
-            entityFeedTotalCount={feedCount.totalCount}
             entityType={EntityType.TAG}
             feedCount={feedCount}
             layoutType={ActivityFeedLayoutType.THREE_PANEL}
             owners={tagItem.owners}
             subTab={ActivityFeedTabs.ALL}
-            onFeedUpdate={fetchFeedCount}
+            onFeedUpdate={getEntityFeedCount}
             onUpdateEntityDetails={refetchTagItem}
             onUpdateFeedCount={handleFeedCount}
           />
@@ -712,9 +694,8 @@ const TagPage = () => {
         ),
         children: (
           <div className="tag-page-dq-tab-pane">
-            <DataQualityDashboard
+            <LazyDataQualityDashboard
               isGovernanceView
-              className="data-quality-governance-tab-wrapper"
               hiddenFilters={
                 dqFilterKey === 'tags' ? ['tags'] : ['tags', dqFilterKey]
               }
@@ -745,6 +726,7 @@ const TagPage = () => {
     haveAssetEditPermission,
     handleAssetSave,
     handleAssetClick,
+    getEntityFeedCount,
     handleFeedCount,
     refetchTagItem,
     assetTabRef,
@@ -758,17 +740,23 @@ const TagPage = () => {
     [tabItems]
   );
 
-  const icon = useMemo(() => {
-    if (tagItem?.style?.iconURL) {
-      return (
-        <div className="align-middle" data-testid="icon">
-          <Icon iconValue={tagItem.style.iconURL} size={36} />
-        </div>
-      );
-    }
-
-    return <IconTag className="h-9" style={{ color: DE_ACTIVE_COLOR }} />;
-  }, [tagItem]);
+  const icon = useMemo(
+    () => (
+      <FeaturedIcon
+        color="gray"
+        icon={
+          tagItem?.style?.iconURL ? (
+            <Icon iconValue={tagItem.style.iconURL} size={20} />
+          ) : (
+            Tag01
+          )
+        }
+        size="md"
+        theme="surface"
+      />
+    ),
+    [tagItem]
+  );
 
   const badge = useMemo(() => {
     if (!tagItem) {
@@ -785,7 +773,13 @@ const TagPage = () => {
 
     const statusBadge =
       shouldShowStatus && entityStatus ? (
-        <EntityStatusBadge showDivider={false} status={entityStatus} />
+        <EntityStatusBadge
+          entityId={tagItem.id}
+          entityType={EntityType.TAG}
+          fqn={tagItem.fullyQualifiedName}
+          showDivider={false}
+          status={entityStatus}
+        />
       ) : null;
 
     const disabledBadge = tagItem.disabled ? (
@@ -820,13 +814,6 @@ const TagPage = () => {
     fetchClassificationTagAssets();
   }, [fetchClassificationTagAssets]);
 
-  useEffect(() => {
-    if (tagItem) {
-      fetchTaskCounts();
-      fetchActivityCount();
-    }
-  }, [tagItem, fetchTaskCounts, fetchActivityCount]);
-
   if (tagLoading || isCustomPageLoading) {
     return <Loader />;
   }
@@ -850,9 +837,7 @@ const TagPage = () => {
     );
   }
 
-  const learningIcon = (
-    <LearningIcon className="m-t-xss" pageId={LEARNING_PAGE_IDS.TAGS} />
-  );
+  const learningIcon = <LearningIcon pageId={LEARNING_PAGE_IDS.TAGS} />;
 
   const renderAddAssetsButton = () =>
     !isCertificationClassification && !tagItem.disabled ? (
@@ -901,6 +886,7 @@ const TagPage = () => {
         secondaryActions={haveAssetEditPermission ? manageDropdown : null}
         tabs={aiHeaderTabs}
         title={getEntityName(tagItem)}
+        variant="flat"
         onTabChange={activeTabHandler}
       />
     </div>
@@ -928,15 +914,14 @@ const TagPage = () => {
       className="data-classification"
       data-testid="data-classification"
       title={
-        <EntityHeaderTitle
-          badge={badge}
-          color={tagItem.style?.color ?? BLACK_COLOR}
+        <EntityPageTitle
+          actions={learningIcon}
+          badges={badge}
           deleted={tagItem.deleted}
           displayName={tagItem.displayName}
           icon={icon}
           name={tagItem.name}
-          serviceName={tagItem.name}
-          suffix={learningIcon}
+          testId={`${tagItem.name}-${tagItem.name}`}
         />
       }
     />
@@ -955,17 +940,7 @@ const TagPage = () => {
       <EntityNameModal
         allowRename
         entity={tagItem}
-        nameValidationRules={[
-          {
-            min: 1,
-            max: 128,
-            message: t('message.entity-size-in-between', {
-              entity: t('label.name'),
-              min: 1,
-              max: 128,
-            }),
-          },
-        ]}
+        nameValidationRules={getTagRenameRules(t)}
         title={t('label.edit-entity', {
           entity: t('label.name'),
         })}

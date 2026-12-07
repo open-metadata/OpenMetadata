@@ -10,29 +10,68 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { SlideoutMenu } from '@openmetadata/ui-core-components';
 import { render, screen } from '@testing-library/react';
 import { DrawerHeaderConfig, useDrawerHeader } from './useDrawerHeader';
 
-const Header = (config: DrawerHeaderConfig) =>
+const HeaderContent = (config: DrawerHeaderConfig) =>
   useDrawerHeader(config).drawerHeader;
 
+// Inside the floating drawer, as useDrawer renders it.
+const Header = (config: DrawerHeaderConfig) => (
+  <SlideoutMenu isOpen aria-label="Drawer" variant="floating">
+    <HeaderContent {...config} />
+  </SlideoutMenu>
+);
+
 describe('useDrawerHeader', () => {
-  it('moves the default top spacing to a margin so the close button centres on the title row', () => {
+  it('lays out the guide header with the close button after the actions', () => {
     render(<Header actions={<button>action</button>} title="Title" />);
 
     const header = screen.getByRole('banner');
+    const action = screen.getByText('action');
+    const close = screen.getByRole('button', { name: /close/i });
 
-    expect(header).toHaveClass('tw:flex', 'tw:mt-6', 'tw:pt-0');
-    expect(header).not.toHaveClass('tw:pt-6');
-    expect(header).toContainElement(screen.getByText('action'));
+    expect(header).toHaveClass('tw:flex', 'tw:min-h-18', 'tw:border-b');
+    expect(header).toContainElement(action);
+    expect(
+      action.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   it("lets a caller's className override the default spacing", () => {
-    render(<Header className="tw:mt-0 tw:py-5!" title="Title" />);
+    render(<Header className="tw:py-5!" title="Title" />);
+
+    expect(screen.getByRole('banner')).toHaveClass('tw:flex', 'tw:py-5!');
+  });
+
+  it('renders the icon, then the title, then the subtitle', () => {
+    const Icon = () => <svg data-testid="header-icon" />;
+    render(<Header icon={Icon} subtitle="Subtitle" title="Title" />);
 
     const header = screen.getByRole('banner');
+    const icon = screen.getByTestId('header-icon');
+    const title = screen.getByTestId('form-heading');
+    const subtitle = screen.getByText('Subtitle');
 
-    expect(header).toHaveClass('tw:flex', 'tw:mt-0', 'tw:py-5!');
-    expect(header).not.toHaveClass('tw:mt-6');
+    expect(header).toContainElement(subtitle);
+    expect(title).toHaveTextContent('Title');
+    expect(
+      icon.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      title.compareDocumentPosition(subtitle) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it('renders only the title without a subtitle or icon', () => {
+    render(<Header title="Title" />);
+
+    const titleRow = screen
+      .getByTestId('form-heading')
+      .closest('.tw\\:flex-1') as HTMLElement;
+
+    expect(titleRow).toHaveTextContent(/^Title$/);
+    expect(titleRow.querySelector('svg')).toBeNull();
   });
 });

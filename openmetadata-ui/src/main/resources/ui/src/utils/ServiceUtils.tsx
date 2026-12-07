@@ -25,19 +25,14 @@ import type { DashboardService } from '../generated/entity/services/dashboardSer
 import type { MessagingService } from '../generated/entity/services/messagingService';
 import type { MlmodelService } from '../generated/entity/services/mlmodelService';
 import type { PipelineService } from '../generated/entity/services/pipelineService';
-import type { DatabaseServiceSearchSource } from '../interface/search.interface';
 import type { ServicesType } from '../interface/service.interface';
-import { searchService } from '../rest/serviceAPI';
 import connectionsRouterClassBase from './ConnectionsRouterClassBase';
 import { getDashboardURL } from './DashboardServiceUtils';
 import entityUtilClassBase from './EntityUtilClassBase';
 import { MarkdownToHTMLConverter } from './FeedUtilsPure';
 import { t } from './i18next/LocalUtil';
 import { getBrokers } from './MessagingServiceUtils';
-import {
-  getSearchIndexFromService,
-  getServiceCategoryLabel,
-} from './ServicePureUtils';
+import { getServiceCategoryLabel } from './ServicePureUtils';
 import serviceUtilClassBase from './ServiceUtilClassBase';
 
 export const getOptionalFields = (
@@ -93,24 +88,14 @@ export const getOptionalFields = (
       const mlmodel = service as MlmodelService;
 
       return (
-        <>
-          <div className="m-b-xss truncate" data-testid="additional-field">
-            <span className="m-b-0">{t('label.registry')}:</span>
-            <span
-              className="m-l-xss font-normal text-grey-body"
-              data-testid="pipeline-url">
-              {mlmodel.connection?.config?.registryUri || '--'}
-            </span>
-          </div>
-          <div className="m-b-xss truncate" data-testid="additional-field">
-            <span className="m-b-0">{t('label.tracking')}:</span>
-            <span
-              className="m-l-xss font-normal text-grey-body"
-              data-testid="pipeline-url">
-              {mlmodel.connection?.config?.trackingUri || '--'}
-            </span>
-          </div>
-        </>
+        <div className="m-b-xss truncate" data-testid="additional-field">
+          <span className="m-b-0">{t('label.tracking')}:</span>
+          <span
+            className="m-l-xss font-normal text-grey-body"
+            data-testid="pipeline-url">
+            {mlmodel.connection?.config?.trackingUri || '--'}
+          </span>
+        </div>
       );
     }
     default: {
@@ -197,52 +182,6 @@ export const getAddServiceEntityBreadcrumb = (
       id: 'add-service',
     },
   ];
-};
-
-// Perform an exact search for services by name within a given service category
-export const searchServiceByExactName = async (
-  name: string,
-  serviceName: string
-) => {
-  try {
-    const {
-      hits: { hits },
-    } = await searchService({
-      search: name,
-      searchIndex: getSearchIndexFromService(serviceName),
-    });
-
-    const services = hits.map(
-      ({ _source }) => _source as DatabaseServiceSearchSource
-    );
-
-    return services;
-  } catch {
-    return [];
-  }
-};
-
-// Validate if a service name already exists in the given category
-export const validateServiceName = async (
-  name: string,
-  serviceName: string
-): Promise<string | null> => {
-  if (!name || !serviceName) {
-    return null;
-  }
-  const searchedServices = await searchServiceByExactName(name, serviceName);
-
-  const isServiceNamePresent = searchedServices.some(
-    (service) => service.name === name
-  );
-
-  if (isServiceNamePresent) {
-    return t('message.entity-already-exists', {
-      entity: t('label.name'),
-    });
-  }
-
-  return null;
 };
 
 const convertAdmonitionsToHtml = (markdown: string): string => {

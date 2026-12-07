@@ -11,21 +11,14 @@
  *  limitations under the License.
  */
 
-import { Box, Tabs } from '@openmetadata/ui-core-components';
+import { Box, ButtonUtility, Tabs } from '@openmetadata/ui-core-components';
+import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
 import { AxiosError } from 'axios';
 import { EntityTags } from 'Models';
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityTabs, EntityType, FqnPart } from '../../../enums/entity.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import { Tag } from '../../../generated/entity/classification/tag';
@@ -36,8 +29,8 @@ import { TagLabel } from '../../../generated/type/tagLabel';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useFqn } from '../../../hooks/useFqn';
-import { FeedCounts } from '../../../interface/feed.interface';
 import { restoreDriveAsset } from '../../../rest/driveAPI';
 import connectionsRouterClassBase from '../../../utils/ConnectionsRouterClassBase';
 import {
@@ -49,11 +42,6 @@ import {
 import directoryClassBase from '../../../utils/DirectoryClassBase';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
@@ -69,7 +57,6 @@ import { ActivityFeedTab } from '../../ActivityFeed/ActivityFeedTab/ActivityFeed
 import { ActivityFeedLayoutType } from '../../ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
 import { withActivityFeed } from '../../AppRouter/withActivityFeed';
 import { CustomPropertyTable } from '../../common/CustomPropertyTable/CustomPropertyTable';
-import { AlignRightIconButton } from '../../common/IconButtons/EditIconButton';
 import Loader from '../../common/Loader/Loader';
 import { GenericProvider } from '../../Customization/GenericProvider/GenericProvider';
 import { DataAssetsHeader } from '../../DataAssets/DataAssetsHeader/DataAssetsHeader.component';
@@ -108,10 +95,6 @@ function DirectoryDetails({
   const { entityFqn: decodedDirectoryFQN } = useFqn({
     type: EntityType.DIRECTORY,
   });
-
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
 
   const {
     owners,
@@ -270,28 +253,8 @@ function DirectoryDetails({
     await onDirectoryUpdate(updatedDirectoryDetails, 'dataProducts');
   };
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () =>
-    getFeedCounts(EntityType.DIRECTORY, decodedDirectoryFQN, handleFeedCount);
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedDirectoryFQN) {
-      fetchEntityTaskCountsInto(decodedDirectoryFQN, setFeedCount);
-    }
-  }, [decodedDirectoryFQN]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedDirectoryFQN) {
-      fetchEntityActivityCountInto(
-        EntityType.DIRECTORY,
-        decodedDirectoryFQN,
-        setFeedCount
-      );
-    }
-  }, [decodedDirectoryFQN]);
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.DIRECTORY, decodedDirectoryFQN);
 
   const afterDeleteAction = useCallback(
     (isSoftDelete?: boolean) =>
@@ -321,11 +284,6 @@ function DirectoryDetails({
     [directoryPermissions, deleted]
   );
 
-  useEffect(() => {
-    fetchTaskCounts();
-    fetchActivityCount();
-  }, [directoryPermissions, decodedDirectoryFQN]);
-
   const tabs = useMemo(() => {
     const tabLabelMap = getTabLabelMapFromTabs(customizedPage?.tabs);
 
@@ -333,8 +291,6 @@ function DirectoryDetails({
       childrenCount: directoryDetails.children?.length ?? 0,
       activityFeedTab: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.DIRECTORY}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}
@@ -371,6 +327,7 @@ function DirectoryDetails({
       EntityTabs.CHILDREN
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     feedCount.totalCount,
     directoryTags,
@@ -428,7 +385,7 @@ function DirectoryDetails({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateDirectoryDetailsState}
+            afterEntityUpdateAction={updateDirectoryDetailsState}
             dataAsset={directoryDetails}
             entityType={EntityType.DIRECTORY}
             openTaskCount={feedCount.openTaskCount}
@@ -459,9 +416,11 @@ function DirectoryDetails({
               <Tabs.List
                 actions={
                   isExpandViewSupported && (
-                    <AlignRightIconButton
-                      className={isTabExpanded ? 'rotate-180' : ''}
-                      title={
+                    <ButtonUtility
+                      data-testid="tab-expand-button"
+                      icon={isTabExpanded ? Collapse : Expand}
+                      size="lg"
+                      tooltip={
                         isTabExpanded ? t('label.collapse') : t('label.expand')
                       }
                       onClick={toggleTabExpanded}

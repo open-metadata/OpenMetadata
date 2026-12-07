@@ -28,7 +28,6 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.text.WordUtils;
-import org.jetbrains.annotations.NotNull;
 import org.openmetadata.schema.dataInsight.DataInsightChartResult;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChartResultList;
@@ -36,10 +35,13 @@ import org.openmetadata.schema.dataInsight.custom.FormulaHolder;
 import org.openmetadata.schema.entity.data.QueryCostSearchResult;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.dataInsight.DataInsightAggregatorInterface;
+import org.openmetadata.service.dataInsight.DataInsightChartQuery;
 import org.openmetadata.service.jdbi3.DataInsightChartRepository;
 import org.openmetadata.service.jdbi3.DataInsightSystemChartRepository;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.search.DataInsightAggregatorClient;
+import org.openmetadata.service.search.ReadOperation;
+import org.openmetadata.service.search.ReadPolicy;
 import org.openmetadata.service.search.elasticsearch.dataInsightAggregators.ElasticSearchAggregatedUnusedAssetsCountAggregator;
 import org.openmetadata.service.search.elasticsearch.dataInsightAggregators.ElasticSearchAggregatedUnusedAssetsSizeAggregator;
 import org.openmetadata.service.search.elasticsearch.dataInsightAggregators.ElasticSearchAggregatedUsedvsUnusedAssetsCountAggregator;
@@ -53,47 +55,84 @@ import org.openmetadata.service.search.elasticsearch.dataInsightAggregators.Elas
 import org.openmetadata.service.search.elasticsearch.dataInsightAggregators.ElasticSearchPageViewsByEntitiesAggregator;
 import org.openmetadata.service.search.elasticsearch.dataInsightAggregators.ElasticSearchUnusedAssetsAggregator;
 import org.openmetadata.service.search.elasticsearch.dataInsightAggregators.QueryCostRecordsAggregator;
+import org.openmetadata.service.search.security.RBACConditionEvaluator;
 
 @Slf4j
 public class ElasticSearchDataInsightAggregatorManager implements DataInsightAggregatorClient {
   private final ElasticsearchClient client;
   private final boolean isClientAvailable;
+  private final RBACConditionEvaluator rbacConditionEvaluator;
 
   public ElasticSearchDataInsightAggregatorManager(ElasticsearchClient client) {
-    this.client = client;
-    this.isClientAvailable = client != null;
+    this(client, null);
   }
 
-  @Override
-  public DataInsightCustomChartResultList buildDIChart(
-      @NotNull DataInsightCustomChart diChart, long start, long end, boolean live)
-      throws IOException {
+  public ElasticSearchDataInsightAggregatorManager(
+      ElasticsearchClient client, RBACConditionEvaluator rbacConditionEvaluator) {
+    this.client = client;
+    this.isClientAvailable = client != null;
+    this.rbacConditionEvaluator = rbacConditionEvaluator;
+  }
+
+  DataInsightCustomChartResultList executeBuildDIChart(
+      ReadOperation.DataInsightChart operation, ReadPolicy policy) throws IOException {
+    DataInsightCustomChartResultList result = null;
     if (!isClientAvailable) {
       LOG.error("ElasticSearch client is not available. Cannot build DI chart.");
-      return null;
-    }
-
-    ElasticSearchDynamicChartAggregatorInterface aggregator =
-        ElasticSearchDynamicChartAggregatorFactory.getAggregator(diChart);
-    if (aggregator != null) {
-      List<FormulaHolder> formulas = new ArrayList<>();
-      Map<String, ElasticSearchLineChartAggregator.MetricFormulaHolder> metricFormulaHolder =
-          new HashMap<>();
-      SearchRequest searchRequest =
-          aggregator.prepareSearchRequest(diChart, start, end, formulas, metricFormulaHolder, live);
-      Timer.Sample searchTimerSample = RequestLatencyContext.startSearchOperation();
-      SearchResponse<JsonData> searchResponse;
-      try {
-        searchResponse = client.search(searchRequest, JsonData.class);
-      } finally {
-        if (searchTimerSample != null) {
-          RequestLatencyContext.endSearchOperation(searchTimerSample);
-        }
+    } else {
+      DataInsightChartQuery chartQuery = operation.chartQuery();
+      DataInsightCustomChart diChart = chartQuery.chart();
+      ElasticSearchDynamicChartAggregatorInterface aggregator =
+          ElasticSearchDynamicChartAggregatorFactory.getAggregator(diChart);
+      if (aggregator != null) {
+        result = runChartAggregation(aggregator, chartQuery, policy);
       }
-      return aggregator.processSearchResponse(
-          diChart, searchResponse, formulas, metricFormulaHolder);
     }
-    return null;
+    return result;
+  }
+
+  private DataInsightCustomChartResultList runChartAggregation(
+      ElasticSearchDynamicChartAggregatorInterface aggregator,
+      DataInsightChartQuery chartQuery,
+      ReadPolicy policy)
+      throws IOException {
+    List<FormulaHolder> formulas = new ArrayList<>();
+    Map<String, ElasticSearchLineChartAggregator.MetricFormulaHolder> metricFormulaHolder =
+        new HashMap<>();
+    SearchRequest searchRequest =
+        aggregator.prepareSearchRequest(
+            chartQuery.chart(),
+            chartQuery.start(),
+            chartQuery.end(),
+            formulas,
+            metricFormulaHolder,
+            chartQuery.live());
+    if (chartQuery.live()) {
+      searchRequest = applyLiveChartPolicy(searchRequest, policy);
+    }
+    Timer.Sample searchTimerSample = RequestLatencyContext.startSearchOperation();
+    SearchResponse<JsonData> searchResponse;
+    try {
+      searchResponse = client.search(searchRequest, JsonData.class);
+    } finally {
+      if (searchTimerSample != null) {
+        RequestLatencyContext.endSearchOperation(searchTimerSample);
+      }
+    }
+    return aggregator.processSearchResponse(
+        chartQuery.chart(), searchResponse, formulas, metricFormulaHolder);
+  }
+
+  private static SearchRequest applyLiveChartPolicy(SearchRequest unrestricted, ReadPolicy policy) {
+    Query restricted = ElasticRbacQueries.applyPolicy(unrestricted.query(), policy);
+    return restricted == unrestricted.query()
+        ? unrestricted
+        : SearchRequest.of(
+            b ->
+                b.index(unrestricted.index())
+                    .size(unrestricted.size())
+                    .aggregations(unrestricted.aggregations())
+                    .query(restricted));
   }
 
   @Override

@@ -13,6 +13,7 @@
 
 import base, { expect, Page } from '@playwright/test';
 import { SearchIndex } from '../../../src/enums/search.enum';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
@@ -108,440 +109,495 @@ test.describe('Data Products', () => {
     await redirectToHomePage(page);
   });
 
-  test('Data Product List Page - Initial Load', async ({ page }) => {
-    await test.step('Navigate to Data Products page', async () => {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await waitForAllLoadersToDisappear(page);
-    });
-
-    await test.step('Verify page header and controls', async () => {
-      await expect(
-        page.getByRole('heading', { name: 'Data Products' })
-      ).toBeVisible();
-      await expect(
-        page.getByRole('main').getByPlaceholder('Search')
-      ).toBeVisible();
-      await expect(page.getByTestId('add-entity-button')).toBeVisible();
-    });
-
-    await test.step('Verify view toggle buttons', async () => {
-      await expect(page.getByTestId('table-view-toggle')).toBeVisible();
-      await expect(page.getByTestId('card-view-toggle')).toBeVisible();
-    });
-  });
-
-  test('Create Data Product and Manage Assets', async ({ page }) => {
-    // Add assets flow waits on the search API which can take >30s under CI load
-    test.slow();
-    const dataProduct = new DataProduct([domain]);
-    const table = new TableClass();
-
-    await test.step('Setup test assets', async () => {
-      const { apiContext, afterAction } = await performAdminLogin(
-        page.context().browser()!
-      );
-      await table.create(apiContext);
-      // Assign table to domain so it appears in data product asset selection
-      await table.patch({
-        apiContext,
-        patchData: [
-          {
-            op: 'add',
-            path: '/domains',
-            value: [
-              {
-                id: domain.responseData.id,
-                type: 'domain',
-              },
-            ],
-          },
-        ],
+  test(
+    'Data Product List Page - Initial Load',
+    migratedTo.browser(
+      'src/test/browser/domains/DataProductsList.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await test.step('Navigate to Data Products page', async () => {
+        await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+        await waitForAllLoadersToDisappear(page);
       });
-      await afterAction();
-    });
 
-    await test.step('Navigate to Data Products page', async () => {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await waitForAllLoadersToDisappear(page);
-    });
+      await test.step('Verify page header and controls', async () => {
+        await expect(
+          page.getByRole('heading', { name: 'Data Products' })
+        ).toBeVisible();
+        await expect(
+          page.getByRole('main').getByPlaceholder('Search')
+        ).toBeVisible();
+        await expect(page.getByTestId('add-entity-button')).toBeVisible();
+      });
 
-    await test.step('Create new data product', async () => {
-      await createDataProductFromListPage(page, dataProduct.data, domain.data);
-    });
+      await test.step('Verify view toggle buttons', async () => {
+        await expect(page.getByTestId('table-view-toggle')).toBeVisible();
+        await expect(page.getByTestId('card-view-toggle')).toBeVisible();
+      });
+    }
+  );
 
-    await test.step('Open data product details', async () => {
-      await selectDataProduct(page, dataProduct.data);
+  test(
+    'Create Data Product and Manage Assets',
+    migratedTo.browser(
+      'src/test/browser/domains/DataProductAssets.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      // Add assets flow waits on the search API which can take >30s under CI load
+      test.slow();
+      const dataProduct = new DataProduct([domain]);
+      const table = new TableClass();
 
-      // Verify we're on the data product details page
-      await expect(page.getByTestId('entity-header-display-name')).toHaveText(
-        dataProduct.data.displayName
-      );
-    });
+      await test.step('Setup test assets', async () => {
+        const { apiContext, afterAction } = await performAdminLogin(
+          page.context().browser()!
+        );
+        await table.create(apiContext);
+        // Assign table to domain so it appears in data product asset selection
+        await table.patch({
+          apiContext,
+          patchData: [
+            {
+              op: 'add',
+              path: '/domains',
+              value: [
+                {
+                  id: domain.responseData.id,
+                  type: 'domain',
+                },
+              ],
+            },
+          ],
+        });
+        await afterAction();
+      });
 
-    await test.step('Add assets to data product', async () => {
-      await page.getByTestId('assets').click();
-      await addAssetsToDataProduct(
-        page,
-        dataProduct.data.fullyQualifiedName ?? dataProduct.data.name,
-        [table]
-      );
-    });
+      await test.step('Navigate to Data Products page', async () => {
+        await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+        await waitForAllLoadersToDisappear(page);
+      });
 
-    await test.step('Verify asset count', async () => {
-      await waitForAllLoadersToDisappear(page);
-      await expect(page.getByTestId('assets').getByTestId('count')).toHaveText(
-        '1'
-      );
-    });
-
-    await test.step('Remove assets from data product', async () => {
-      await removeAssetsFromDataProduct(page, dataProduct.data, [table]);
-    });
-
-    await test.step('Delete data product', async () => {
-      await page.getByTestId('manage-button').click();
-      await expect(page.getByTestId('delete-button-title')).toBeVisible();
-      await waitForAriaOverlayToSettle(page);
-      await page.getByTestId('delete-button-title').click();
-
-      await expect(page.getByTestId('modal-header')).toContainText(
-        dataProduct.data.name
-      );
-
-      const deleteRes = page.waitForResponse('/api/v1/dataProducts/*');
-      await fillDeleteConfirmationIfPresent(page);
-      await page.getByTestId('confirm-button').click();
-      await deleteRes;
-    });
-
-    await test.step('Cleanup test assets', async () => {
-      const { afterAction } = await performAdminLogin(
-        page.context().browser()!
-      );
-      await afterAction();
-    });
-  });
-
-  test('Search Data Products', async ({ page }) => {
-    // Names share no token: n-gram matching pulled a shared `catalog` in.
-    const dataProduct1 = new DataProduct([domain], `revenue${uuid()}`);
-    const dataProduct2 = new DataProduct([domain], `shipyard${uuid()}`);
-
-    await test.step('Create test data products', async () => {
-      const { apiContext, afterAction } = await performAdminLogin(
-        page.context().browser()!
-      );
-      await dataProduct1.create(apiContext);
-      await dataProduct2.create(apiContext);
-      await afterAction();
-    });
-
-    await test.step('Navigate to Data Products page', async () => {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await waitForAllLoadersToDisappear(page);
-    });
-
-    await test.step('Search for specific data product', async () => {
-      const searchResponse = page.waitForResponse((response) => {
-        const url = new URL(response.url());
-
-        return (
-          response.request().method() === 'GET' &&
-          url.pathname === '/api/v1/search/query' &&
-          url.searchParams.get('index') === SearchIndex.DATA_PRODUCT &&
-          url.searchParams.get('q') === dataProduct1.data.name
+      await test.step('Create new data product', async () => {
+        await createDataProductFromListPage(
+          page,
+          dataProduct.data,
+          domain.data
         );
       });
-      await page
-        .getByRole('main')
-        .getByPlaceholder('Search')
-        .fill(dataProduct1.data.name);
-      expect((await searchResponse).status()).toBe(200);
-      await waitForAllLoadersToDisappear(page);
 
-      await expect(page.getByText(dataProduct1.data.displayName)).toBeVisible();
-      await expect(
-        page.getByText(dataProduct2.data.displayName)
-      ).not.toBeVisible();
-    });
+      await test.step('Open data product details', async () => {
+        await selectDataProduct(page, dataProduct.data);
 
-    await test.step('Clear search', async () => {
-      await page.getByRole('main').getByPlaceholder('Search').clear();
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(page.getByTestId('pagination')).toBeVisible();
-    });
-
-    await test.step('Cleanup test data products', async () => {
-      const { apiContext, afterAction } = await performAdminLogin(
-        page.context().browser()!
-      );
-      await dataProduct1.delete(apiContext);
-      await dataProduct2.delete(apiContext);
-      await afterAction();
-    });
-  });
-
-  test('View Toggle - Table and Card Views', async ({ page }) => {
-    const dataProduct = new DataProduct([domain]);
-
-    await test.step('Create test data product', async () => {
-      const { apiContext, afterAction } = await performAdminLogin(
-        page.context().browser()!
-      );
-      await dataProduct.create(apiContext);
-      await afterAction();
-    });
-
-    await test.step('Navigate to Data Products page', async () => {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await waitForAllLoadersToDisappear(page);
-    });
-
-    await test.step('Verify table view is default', async () => {
-      // Table should be visible with rows and column headers
-      await expect(page.getByTestId('table-view-container')).toBeVisible();
-    });
-
-    await test.step('Switch to card view', async () => {
-      await page.getByTestId('card-view-toggle').click();
-
-      // Table should be hidden, cards should be visible
-      await expect(page.getByTestId('table-view-container')).not.toBeVisible();
-      await expect(page.getByTestId('card-view-container')).toBeVisible();
-      await expect(
-        page.getByTestId('entity-card').filter({ visible: true })
-      ).not.toHaveCount(0);
-    });
-
-    await test.step('Switch back to table view', async () => {
-      await page.getByTestId('table-view-toggle').click();
-
-      await expect(page.getByTestId('card-view-container')).not.toBeVisible();
-      await expect(page.getByTestId('table-view-container')).toBeVisible();
-    });
-
-    await test.step('Cleanup test data product', async () => {
-      const { apiContext, afterAction } = await performAdminLogin(
-        page.context().browser()!
-      );
-      await dataProduct.delete(apiContext);
-      await afterAction();
-    });
-  });
-
-  test('Empty State - No Data Products', async ({ page }) => {
-    await test.step('Mock API to return empty data products list', async () => {
-      // Mock the search API to simulate empty state without deleting real data
-      await page.route('**/api/v1/search/query*', async (route, request) => {
-        const url = new URL(request.url());
-        const index = url.searchParams.get('index');
-
-        // Only mock dataProduct requests
-        if (index === 'dataProduct') {
-          await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-              hits: {
-                total: { value: 0 },
-                hits: [],
-              },
-              aggregations: {},
-            }),
-          });
-        } else {
-          await route.continue();
-        }
+        // Verify we're on the data product details page
+        await expect(page.getByTestId('entity-header-display-name')).toHaveText(
+          dataProduct.data.displayName
+        );
       });
-    });
 
-    await test.step('Navigate to Data Products page', async () => {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await waitForAllLoadersToDisappear(page);
-    });
+      await test.step('Add assets to data product', async () => {
+        await page.getByTestId('assets').click();
+        await addAssetsToDataProduct(
+          page,
+          dataProduct.data.fullyQualifiedName ?? dataProduct.data.name,
+          [table]
+        );
+      });
 
-    await test.step('Verify empty state is shown', async () => {
-      await expect(page.getByTestId('no-data-placeholder')).toBeVisible();
-      await expect(
-        page
+      await test.step('Verify asset count', async () => {
+        await waitForAllLoadersToDisappear(page);
+        await expect(
+          page.getByTestId('assets').getByTestId('count')
+        ).toHaveText('1');
+      });
+
+      await test.step('Remove assets from data product', async () => {
+        await removeAssetsFromDataProduct(page, dataProduct.data, [table]);
+      });
+
+      await test.step('Delete data product', async () => {
+        await page.getByTestId('manage-button').click();
+        await expect(page.getByTestId('delete-button-title')).toBeVisible();
+        await waitForAriaOverlayToSettle(page);
+        await page.getByTestId('delete-button-title').click();
+
+        await expect(page.getByTestId('modal-header')).toContainText(
+          dataProduct.data.name
+        );
+
+        const deleteRes = page.waitForResponse('/api/v1/dataProducts/*');
+        await fillDeleteConfirmationIfPresent(page);
+        await page.getByTestId('confirm-button').click();
+        await deleteRes;
+      });
+
+      await test.step('Cleanup test assets', async () => {
+        const { afterAction } = await performAdminLogin(
+          page.context().browser()!
+        );
+        await afterAction();
+      });
+    }
+  );
+
+  test(
+    'Search Data Products',
+    migratedTo.browser(
+      'src/test/browser/domains/DataProductsList.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const dataProduct1 = new DataProduct([domain], `revenue${uuid()}`);
+      // A near miss: its hex id can fuzzy-match the search, but must rank lower.
+      const dataProduct2 = new DataProduct([domain], `shipyard${uuid()}`);
+
+      await test.step('Create test data products', async () => {
+        const { apiContext, afterAction } = await performAdminLogin(
+          page.context().browser()!
+        );
+        await dataProduct1.create(apiContext);
+        await dataProduct2.create(apiContext);
+        await afterAction();
+      });
+
+      await test.step('Navigate to Data Products page', async () => {
+        await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+        await waitForAllLoadersToDisappear(page);
+      });
+
+      await test.step('Search for specific data product', async () => {
+        const searchResponse = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+
+          return (
+            response.request().method() === 'GET' &&
+            url.pathname === '/api/v1/search/query' &&
+            url.searchParams.get('index') === SearchIndex.DATA_PRODUCT &&
+            url.searchParams.get('q') === dataProduct1.data.name
+          );
+        });
+        await page
+          .getByRole('main')
+          .getByPlaceholder('Search')
+          .fill(dataProduct1.data.name);
+        const response = await searchResponse;
+        expect(response.status()).toBe(200);
+        // Search is fuzzy, so other names may follow; the exact name ranks first.
+        const { hits } = await response.json();
+        expect(hits.hits[0]?._source.name).toBe(dataProduct1.data.name);
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(
+          page.getByText(dataProduct1.data.displayName)
+        ).toBeVisible();
+      });
+
+      await test.step('Clear search', async () => {
+        await page.getByRole('main').getByPlaceholder('Search').clear();
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(page.getByTestId('pagination')).toBeVisible();
+      });
+
+      await test.step('Cleanup test data products', async () => {
+        const { apiContext, afterAction } = await performAdminLogin(
+          page.context().browser()!
+        );
+        await dataProduct1.delete(apiContext);
+        await dataProduct2.delete(apiContext);
+        await afterAction();
+      });
+    }
+  );
+
+  test(
+    'View Toggle - Table and Card Views',
+    migratedTo.browser(
+      'src/test/browser/domains/DataProductsList.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const dataProduct = new DataProduct([domain]);
+
+      await test.step('Create test data product', async () => {
+        const { apiContext, afterAction } = await performAdminLogin(
+          page.context().browser()!
+        );
+        await dataProduct.create(apiContext);
+        await afterAction();
+      });
+
+      await test.step('Navigate to Data Products page', async () => {
+        await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+        await waitForAllLoadersToDisappear(page);
+      });
+
+      await test.step('Verify table view is default', async () => {
+        // Table should be visible with rows and column headers
+        await expect(page.getByTestId('table-view-container')).toBeVisible();
+      });
+
+      await test.step('Switch to card view', async () => {
+        await page.getByTestId('card-view-toggle').click();
+
+        // Table should be hidden, cards should be visible
+        await expect(
+          page.getByTestId('table-view-container')
+        ).not.toBeVisible();
+        await expect(page.getByTestId('card-view-container')).toBeVisible();
+        await expect(
+          page.getByTestId('entity-card').filter({ visible: true })
+        ).not.toHaveCount(0);
+      });
+
+      await test.step('Switch back to table view', async () => {
+        await page.getByTestId('table-view-toggle').click();
+
+        await expect(page.getByTestId('card-view-container')).not.toBeVisible();
+        await expect(page.getByTestId('table-view-container')).toBeVisible();
+      });
+
+      await test.step('Cleanup test data product', async () => {
+        const { apiContext, afterAction } = await performAdminLogin(
+          page.context().browser()!
+        );
+        await dataProduct.delete(apiContext);
+        await afterAction();
+      });
+    }
+  );
+
+  test(
+    'Empty State - No Data Products',
+    migratedTo.browser(
+      'src/test/browser/domains/DataProductsList.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await test.step('Mock API to return empty data products list', async () => {
+        // Mock the search API to simulate empty state without deleting real data
+        await page.route('**/api/v1/search/query*', async (route, request) => {
+          const url = new URL(request.url());
+          const index = url.searchParams.get('index');
+
+          // Only mock dataProduct requests
+          if (index === 'dataProduct') {
+            await route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                hits: {
+                  total: { value: 0 },
+                  hits: [],
+                },
+                aggregations: {},
+              }),
+            });
+          } else {
+            await route.continue();
+          }
+        });
+      });
+
+      await test.step('Navigate to Data Products page', async () => {
+        await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+        await waitForAllLoadersToDisappear(page);
+      });
+
+      await test.step('Verify empty state is shown', async () => {
+        await expect(page.getByTestId('no-data-placeholder')).toBeVisible();
+        await expect(
+          page
+            .getByTestId('no-data-placeholder')
+            .getByRole('button', { name: 'Add Data Product' })
+        ).toBeVisible();
+      });
+
+      await test.step('Click add button from empty state', async () => {
+        await page
           .getByTestId('no-data-placeholder')
           .getByRole('button', { name: 'Add Data Product' })
-      ).toBeVisible();
-    });
+          .click();
 
-    await test.step('Click add button from empty state', async () => {
-      await page
-        .getByTestId('no-data-placeholder')
-        .getByRole('button', { name: 'Add Data Product' })
-        .click();
+        await expect(
+          page.getByRole('heading', { name: /add data product/i })
+        ).toBeVisible();
+      });
+    }
+  );
 
-      await expect(
-        page.getByRole('heading', { name: /add data product/i })
-      ).toBeVisible();
-    });
-  });
+  test(
+    'Data Product - Follow/Unfollow',
+    migratedTo.browser(
+      'src/test/browser/domains/DataProductAssets.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const dataProduct = new DataProduct([domain]);
 
-  test('Data Product - Follow/Unfollow', async ({ page }) => {
-    const dataProduct = new DataProduct([domain]);
-
-    await test.step('Create test data product', async () => {
-      const { apiContext, afterAction } = await performAdminLogin(
-        page.context().browser()!
-      );
-      await dataProduct.create(apiContext);
-      await afterAction();
-    });
-
-    await test.step('Navigate to data product details', async () => {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await waitForAllLoadersToDisappear(page);
-
-      await selectDataProduct(page, dataProduct.data);
-    });
-
-    await test.step('Follow data product', async () => {
-      await followEntity(page, EntityTypeEndpoint.DATA_PRODUCT);
-    });
-
-    await test.step('Verify follow button is changed to unfollow', async () => {
-      const followButton = page.getByTestId('entity-follow-button');
-      await expect(followButton).toContainText('Unfollow');
-    });
-
-    await test.step('Cleanup test data product', async () => {
-      const { apiContext, afterAction } = await performAdminLogin(
-        page.context().browser()!
-      );
-      await dataProduct.delete(apiContext);
-      await afterAction();
-    });
-  });
-
-  test('Create data product with tags using TagSuggestion', async ({
-    page,
-  }) => {
-    const dataProduct = new DataProduct([domain]);
-
-    await test.step('Navigate to add data product', async () => {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await waitForAllLoadersToDisappear(page);
-      await page.getByTestId('add-entity-button').click();
-      await expect(page.getByTestId('form-heading')).toContainText(
-        'Add Data Product'
-      );
-    });
-
-    await test.step('Fill data product form', async () => {
-      await page.locator('#root\\/name').fill(dataProduct.data.name);
-      await page
-        .locator('#root\\/displayName')
-        .fill(dataProduct.data.displayName);
-      await fillDescriptionBox(page, dataProduct.data.description);
-
-      const domainContainer = page.getByTestId('domain-select');
-      await domainContainer.scrollIntoViewIfNeeded();
-      await domainContainer.waitFor({ state: 'visible' });
-      const domainInput = domainContainer.getByRole('combobox');
-      await domainInput.click();
-      const searchDomain = page.waitForResponse(
-        '/api/v1/search/query?q=*index=domain*'
-      );
-      await domainInput.fill(domain.data.displayName);
-      await searchDomain;
-      const domainOption = page.getByText(domain.data.displayName);
-      await domainOption.waitFor({ state: 'visible' });
-      await domainOption.click();
-      await page.keyboard.press('Escape');
-      await page
-        .locator('[role="listbox"]')
-        .first()
-        .waitFor({ state: 'hidden' });
-    });
-
-    await test.step('Search and select tag via TagSuggestion', async () => {
-      await selectTagInTagSuggestion(page, {
-        searchTerm: tag.data.displayName,
-        tagFqn: tag.responseData.fullyQualifiedName,
+      await test.step('Create test data product', async () => {
+        const { apiContext, afterAction } = await performAdminLogin(
+          page.context().browser()!
+        );
+        await dataProduct.create(apiContext);
+        await afterAction();
       });
 
-      await expect(
-        page
-          .getByTestId('add-domain-form')
-          .getByTestId('filter-chip')
-          .getByText(tag.data.displayName)
-      ).toBeVisible();
-    });
+      await test.step('Navigate to data product details', async () => {
+        await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+        await waitForAllLoadersToDisappear(page);
 
-    await test.step('Save and verify tag is applied', async () => {
-      const dpRes = page.waitForResponse('/api/v1/dataProducts');
-      await page.getByTestId('save-btn').click();
-      await dpRes;
+        await selectDataProduct(page, dataProduct.data);
+      });
 
-      await selectDataProduct(page, dataProduct.data);
+      await test.step('Follow data product', async () => {
+        await followEntity(page, EntityTypeEndpoint.DATA_PRODUCT);
+      });
 
-      await expect(
-        page.locator(
-          `[data-testid="tag-${tag.responseData.fullyQualifiedName}"]`
-        )
-      ).toBeVisible();
-    });
+      await test.step('Verify follow button is changed to unfollow', async () => {
+        const followButton = page.getByTestId('entity-follow-button');
+        await expect(followButton).toContainText('Unfollow');
+      });
 
-    await test.step('Cleanup', async () => {
-      const { apiContext, afterAction } = await performAdminLogin(
-        page.context().browser()!
-      );
-      await dataProduct.delete(apiContext);
-      await afterAction();
-    });
-  });
+      await test.step('Cleanup test data product', async () => {
+        const { apiContext, afterAction } = await performAdminLogin(
+          page.context().browser()!
+        );
+        await dataProduct.delete(apiContext);
+        await afterAction();
+      });
+    }
+  );
 
-  test('Data Product — Data Observability tab', async ({ page }) => {
-    const dataProduct = new DataProduct([domain]);
+  test(
+    'Create data product with tags using TagSuggestion',
+    migratedTo.browser(
+      'src/test/browser/domains/DataProductsList.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const dataProduct = new DataProduct([domain]);
 
-    await test.step('Create test data product', async () => {
-      const { apiContext, afterAction } = await performAdminLogin(
-        page.context().browser()!
-      );
-      await dataProduct.create(apiContext);
-      await afterAction();
-    });
+      await test.step('Navigate to add data product', async () => {
+        await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+        await waitForAllLoadersToDisappear(page);
+        await page.getByTestId('add-entity-button').click();
+        await expect(page.getByTestId('form-heading')).toContainText(
+          'Add Data Product'
+        );
+      });
 
-    await test.step('Navigate to data product details', async () => {
-      // The listing is not what this test covers; going straight to the
-      // details page avoids the sidebar click and the search-index lag.
-      await page.goto(
-        `/dataProduct/${encodeURIComponent(
-          dataProduct.responseData.fullyQualifiedName ?? dataProduct.data.name
-        )}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-    });
+      await test.step('Fill data product form', async () => {
+        await page.locator('#root\\/name').fill(dataProduct.data.name);
+        await page
+          .locator('#root\\/displayName')
+          .fill(dataProduct.data.displayName);
+        await fillDescriptionBox(page, dataProduct.data.description);
 
-    await test.step('Data Observability tab is visible on data product page', async () => {
-      await expect(
-        page.getByRole('tab', { name: /data observability/i })
-      ).toBeVisible({ timeout: 15000 });
-    });
+        const domainContainer = page.getByTestId('domain-select');
+        await domainContainer.scrollIntoViewIfNeeded();
+        await domainContainer.waitFor({ state: 'visible' });
+        const domainInput = domainContainer.getByRole('combobox');
+        await domainInput.click();
+        const searchDomain = page.waitForResponse(
+          '/api/v1/search/query?q=*index=domain*'
+        );
+        await domainInput.fill(domain.data.displayName);
+        await searchDomain;
+        const domainOption = page.getByText(domain.data.displayName);
+        await domainOption.waitFor({ state: 'visible' });
+        await domainOption.click();
+        await page.keyboard.press('Escape');
+        await page
+          .locator('[role="listbox"]')
+          .first()
+          .waitFor({ state: 'hidden' });
+      });
 
-    await test.step('Clicking Data Observability tab loads DQ dashboard', async () => {
-      const dqReportResponse = page.waitForResponse((r) =>
-        r.url().includes('/api/v1/dataQuality/testSuites/dataQualityReport')
-      );
-      await page.getByRole('tab', { name: /data observability/i }).click();
-      expect((await dqReportResponse).ok()).toBeTruthy();
-      await waitForAllLoadersToDisappear(page);
+      await test.step('Search and select tag via TagSuggestion', async () => {
+        await selectTagInTagSuggestion(page, {
+          searchTerm: tag.data.displayName,
+          tagFqn: tag.responseData.fullyQualifiedName,
+        });
 
-      await expect(page.getByTestId('dq-dashboard-container')).toBeVisible();
-    });
+        await expect(
+          page
+            .getByTestId('add-domain-form')
+            .getByTestId('filter-chip')
+            .getByText(tag.data.displayName)
+        ).toBeVisible();
+      });
 
-    await test.step('Cleanup test data product', async () => {
-      const { apiContext, afterAction } = await performAdminLogin(
-        page.context().browser()!
-      );
-      await dataProduct.delete(apiContext);
-      await afterAction();
-    });
-  });
+      await test.step('Save and verify tag is applied', async () => {
+        const dpRes = page.waitForResponse('/api/v1/dataProducts');
+        await page.getByTestId('save-btn').click();
+        await dpRes;
+
+        await selectDataProduct(page, dataProduct.data);
+
+        await expect(
+          page.locator(
+            `[data-testid="tag-${tag.responseData.fullyQualifiedName}"]`
+          )
+        ).toBeVisible();
+      });
+
+      await test.step('Cleanup', async () => {
+        const { apiContext, afterAction } = await performAdminLogin(
+          page.context().browser()!
+        );
+        await dataProduct.delete(apiContext);
+        await afterAction();
+      });
+    }
+  );
+
+  test(
+    'Data Product — Data Observability tab',
+    migratedTo.browser(
+      'src/test/browser/domains/DataProductsList.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const dataProduct = new DataProduct([domain]);
+
+      await test.step('Create test data product', async () => {
+        const { apiContext, afterAction } = await performAdminLogin(
+          page.context().browser()!
+        );
+        await dataProduct.create(apiContext);
+        await afterAction();
+      });
+
+      await test.step('Navigate to data product details', async () => {
+        // The listing is not what this test covers; going straight to the
+        // details page avoids the sidebar click and the search-index lag.
+        await page.goto(
+          `/dataProduct/${encodeURIComponent(
+            dataProduct.responseData.fullyQualifiedName ?? dataProduct.data.name
+          )}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
+      });
+
+      await test.step('Data Observability tab is visible on data product page', async () => {
+        await expect(
+          page.getByRole('tab', { name: /data observability/i })
+        ).toBeVisible({ timeout: 15000 });
+      });
+
+      await test.step('Clicking Data Observability tab loads DQ dashboard', async () => {
+        const dqReportResponse = page.waitForResponse((r) =>
+          r.url().includes('/api/v1/dataQuality/testSuites/dataQualityReport')
+        );
+        await page.getByRole('tab', { name: /data observability/i }).click();
+        expect((await dqReportResponse).ok()).toBeTruthy();
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(page.getByTestId('dq-dashboard-container')).toBeVisible();
+      });
+
+      await test.step('Cleanup test data product', async () => {
+        const { apiContext, afterAction } = await performAdminLogin(
+          page.context().browser()!
+        );
+        await dataProduct.delete(apiContext);
+        await afterAction();
+      });
+    }
+  );
 });

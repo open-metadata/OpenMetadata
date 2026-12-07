@@ -42,8 +42,9 @@ export const PERMISSION_POLICY = {
    *            pre-refactor behavior.
    * 'attempt' — conditionalAllow counts as PERMITTED ("can attempt"); the
    *            backend still enforces per entity on every real read/write.
-   *            This is the fix for OpenMetadata#31783 (domain-scoped users
-   *            wrongly blocked from Services lists).
+   *            The Services settings list no longer consults this switch; it
+   *            leaves rows to the list API
+   *            (ADR:2026-12-04-services-settings-list-leaves-row-access-to-the-list-api).
    *
    * Flipping to 'attempt' is expected to fail
    * playwright/e2e/Features/Permissions/ServiceEntityPermissions.spec.ts:163
@@ -56,4 +57,11 @@ export const PERMISSION_POLICY = {
    * there the backend has already evaluated the conditions for that entity.
    */
   resourceLevelConditionalAllow: 'strict' as 'strict' | 'attempt',
+  /**
+   * Exception to `resourceLevelConditionalAllow` for the table page's Queries tab, which is
+   * hidden without view access on the `query` resource. A conditionalAllow user may see some
+   * queries, so keeps the tab; what the tab then lists is decided by the backend
+   * (ADR:2026-11-09-table-queries-tab-follows-query-resource-view-access).
+   */
+  tableQueriesTabConditionalAllow: 'attempt' as 'strict' | 'attempt',
 } as const;

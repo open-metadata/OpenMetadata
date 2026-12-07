@@ -63,6 +63,19 @@ final class OntologyPropertyRdfWriter {
                         kind == OntologyPropertyKind.DATA
                             ? EntityKind.DATA_PROPERTY
                             : EntityKind.OBJECT_PROPERTY)));
+    listOrEmpty(definition.getSuperProperties())
+        .forEach(
+            iri ->
+                property.addProperty(
+                    RDFS.subPropertyOf,
+                    reference(
+                        model,
+                        iri,
+                        switch (kind) {
+                          case OBJECT -> EntityKind.OBJECT_PROPERTY;
+                          case DATA -> EntityKind.DATA_PROPERTY;
+                          case ANNOTATION -> EntityKind.ANNOTATION_PROPERTY;
+                        })));
     if (!nullOrEmpty(definition.getPropertyChain())) {
       property.addProperty(
           OWL2.propertyChainAxiom,
@@ -108,6 +121,11 @@ final class OntologyPropertyRdfWriter {
       OwlEntityDeclarations.declare(
           model, OntologyRdfVocabulary.IDENTIFIER_INTENT, EntityKind.ANNOTATION_PROPERTY);
       property.addLiteral(OntologyRdfVocabulary.IDENTIFIER_INTENT, true);
+    }
+    if (Boolean.TRUE.equals(definition.getIsDisplayName())) {
+      OwlEntityDeclarations.declare(
+          model, OntologyRdfVocabulary.DISPLAY_NAME_INTENT, EntityKind.ANNOTATION_PROPERTY);
+      property.addLiteral(OntologyRdfVocabulary.DISPLAY_NAME_INTENT, true);
     }
   }
 

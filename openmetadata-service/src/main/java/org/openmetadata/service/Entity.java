@@ -26,6 +26,7 @@ import java.lang.reflect.Modifier;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -224,6 +225,7 @@ public final class Entity {
   public static final String ONTOLOGY_PROPERTY = "ontologyProperty";
   public static final String ONTOLOGY_RELEASE = "ontologyRelease";
   public static final String ONTOLOGY_AXIOM = "ontologyAxiom";
+  public static final String ONTOLOGY_SHAPE = "ontologyShape";
   public static final String ONTOLOGY_CHANGE_SET = "ontologyChangeSet";
   public static final String TAG = "tag";
   public static final String CLASSIFICATION = "classification";
@@ -485,7 +487,8 @@ public final class Entity {
         entity.toLowerCase(Locale.ROOT), entity);
     EntityTimeSeriesInterface.ENTITY_TYPE_TO_CLASS_MAP.put(entity.toLowerCase(Locale.ROOT), clazz);
     ENTITY_LIST.add(entity);
-    EntityIndexCapabilityRegistry.register(EntityIndexCapability.forTimeSeries(entity));
+    EntityIndexCapabilityRegistry.register(
+        EntityIndexCapability.forTimeSeries(entity, entityRepository.getSearchDeletedField()));
 
     LOG.debug("Registering entity time series {} {}", clazz, entity);
   }
@@ -510,6 +513,10 @@ public final class Entity {
 
   public static Set<String> getEntityList() {
     return Collections.unmodifiableSet(ENTITY_LIST);
+  }
+
+  public static Collection<EntityRepository<? extends EntityInterface<?>>> getEntityRepositories() {
+    return Collections.unmodifiableCollection(ENTITY_REPOSITORY_MAP.values());
   }
 
   /**

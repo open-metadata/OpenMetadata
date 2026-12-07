@@ -77,7 +77,6 @@ describe('Custom Node Utils', () => {
       );
 
       expect(getByTestId('plus-icon')).toBeInTheDocument();
-      expect(getByTestId('plus-icon')).toHaveClass('lineage-expand-icon');
     });
 
     it('calls the onClickHandler when clicked', () => {
@@ -163,6 +162,25 @@ describe('Custom Node Utils', () => {
       expect(getByTestId('column-test.column')).toBeInTheDocument();
       expect(getByText('test column')).toBeInTheDocument();
       expect(getByText('NOT NULL')).toBeInTheDocument();
+    });
+
+    it('keeps the column name in its own segment after the parent path', () => {
+      const { getByTestId, getByText } = render(
+        <ReactFlowProvider>
+          <ColumnContent
+            column={mockColumn}
+            isLoading={false}
+            parentPath="Region.Country.State"
+            showDataObservabilitySummary={false}
+          />
+        </ReactFlowProvider>
+      );
+
+      expect(getByText('Region.Country.State.')).toBeInTheDocument();
+      expect(getByText('test column')).toBeInTheDocument();
+      expect(getByTestId('column-test.column')).toHaveTextContent(
+        'Region.Country.State.test column'
+      );
     });
 
     it('should apply tracing class when isColumnTraced is true', () => {

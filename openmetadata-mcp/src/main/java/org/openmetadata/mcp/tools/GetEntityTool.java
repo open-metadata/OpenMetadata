@@ -5,6 +5,7 @@ import static org.openmetadata.schema.type.MetadataOperation.VIEW_ALL;
 import static org.openmetadata.schema.type.MetadataOperation.VIEW_BASIC;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 
+import com.fasterxml.jackson.core.io.CharTypes;
 import com.google.common.annotations.VisibleForTesting;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -19,7 +20,10 @@ import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Metric;
+import org.openmetadata.schema.entity.data.Page;
+import org.openmetadata.schema.entity.data.PageType;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.AIContext;
 import org.openmetadata.schema.type.Edge;
 import org.openmetadata.schema.type.EntityLineage;
@@ -29,10 +33,12 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.aicontext.AIContextBuilder;
 import org.openmetadata.service.aicontext.AIContextMarkdown;
+import org.openmetadata.service.aicontext.PromptText;
 import org.openmetadata.service.jdbi3.LineageRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.lineage.LineagePermissionFilter;
-import org.openmetadata.service.search.vector.OpenSearchVectorService;
+import org.openmetadata.service.ontology.OntologyChangeSetReadAccess;
+import org.openmetadata.service.search.vector.PageBodyTextContributor;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.mask.PIIMasker;
@@ -56,7 +62,6 @@ public class GetEntityTool implements McpTool {
           "votes",
           "totalVotes",
           "usageSummary",
-          "lifeCycle",
           "sourceHash",
           "fqnParts",
           "fqnHash",
@@ -71,16 +76,10 @@ public class GetEntityTool implements McpTool {
           "descriptionStatus");
 
   private static final String COLUMNS_KEY = "columns";
-  private static final String SCHEMA_DEFINITION_KEY = "schemaDefinition";
-  private static final String DATA_MODEL_KEY = "dataModel";
-  private static final String SQL_KEY = "sql";
-  private static final String RAW_SQL_KEY = "rawSql";
-  private static final String SCHEMA_DEFINITION_TRUNCATED_KEY = "schemaDefinitionTruncated";
-  private static final String SQL_TRUNCATED_KEY = "sqlTruncated";
-
   private static final String ENTITIES_PARAM = "entities";
   private static final char REFERENCE_SEPARATOR = ':';
   private static final int MAX_BATCH = 10;
+  private static final int MAX_BATCH_REFERENCE_LENGTH = 200;
   private static final String BAD_REFERENCE_MESSAGE =
       "Expected 'entityType:fqn', e.g. 'table:svc.db.schema.orders'";
 
@@ -99,6 +98,7 @@ public class GetEntityTool implements McpTool {
   private static final int MAX_PASSAGES = 10;
   private static final String TEST_SUITE_KEY = "testSuite";
   private static final String CERTIFICATION_KEY = "certification";
+  private static final String LIFE_CYCLE_KEY = "lifeCycle";
 
   /** Two hops. The second one is what tells a caller whether a lone neighbour starts a chain. */
   private static final int REACH_DEPTH = 2;
@@ -116,25 +116,43 @@ public class GetEntityTool implements McpTool {
   private static final int DEFAULT_COLUMN_OFFSET = 0;
   private static final int NO_COLUMN_LIMIT = -1;
 
-  /**
-   * Anti-OOM/anti-nuke safety valve for the entity-level DDL ({@code schemaDefinition}) and dbt model
-   * {@code sql}/{@code rawSql}. These are single fields returned in full — this is the detail tool, so
-   * their content is never truncated for context optimization. Unlike columns they cannot be
-   * paginated, so a runaway value could push the response past the dispatch-level {@link
-   * McpResponseTrim#MAX_RESPONSE_CHARS} cap and discard everything. The valve sits far above any
-   * human-authored SQL or realistic DDL (~600-column tables) so real content is never cut; when it
-   * does trip on machine-generated bloat the response flags it and stays retrievable.
-   */
-  private static final int SCHEMA_SQL_MAX_LENGTH = 30_000;
+  private record TextField(List<String> path, String flag) {}
+
+  private static final Map<String, List<TextField>> CAPPED_TEXT_FIELDS =
+      Map.of(
+          Entity.TABLE,
+          List.of(
+              new TextField(List.of("schemaDefinition"), "schemaDefinitionTruncated"),
+              new TextField(List.of("dataModel", "sql"), "sqlTruncated"),
+              new TextField(List.of("dataModel", "rawSql"), "sqlTruncated")),
+          Entity.DASHBOARD_DATA_MODEL,
+          List.of(new TextField(List.of("sql"), "sqlTruncated")),
+          Entity.STORED_PROCEDURE,
+          List.of(
+              new TextField(List.of("storedProcedureCode", "code"), "codeTruncated"),
+              new TextField(List.of("code"), "codeTruncated")),
+          Entity.QUERY,
+          List.of(new TextField(List.of("query"), "queryTruncated")),
+          Entity.PIPELINE,
+          List.of(new TextField(List.of("tasks", "taskSQL"), "taskSQLTruncated")));
 
   /**
-   * Combined ceiling shared across {@code schemaDefinition}, {@code dataModel.sql} and {@code
-   * dataModel.rawSql}. All three are entity-level, un-paginable text, so three independent {@link
-   * #SCHEMA_SQL_MAX_LENGTH} caps could sum close to the {@link McpResponseTrim#MAX_RESPONSE_CHARS}
-   * dispatch cap and still nuke the payload. A shared budget keeps their combined size bounded while
-   * the common single-field case still gets the full per-field valve.
+   * SQL and DDL cannot be paginated. Leave realistic statements intact while preventing a runaway
+   * generated field from pushing the response past the dispatch cap and discarding the payload.
+   * See ADR:2026-12-04-get-entity-details-batches-fit-the-response-limit.
    */
-  private static final int SCHEMA_SQL_COMBINED_MAX = 60_000;
+  private static final int MAX_TEXT_FIELD_CHARS = 30_000;
+
+  /**
+   * Several unpageable fields can together exhaust the response budget even with individual caps.
+   * See ADR:2026-12-04-get-entity-details-batches-fit-the-response-limit.
+   */
+  private static final int MAX_ENTITY_TEXT_CHARS = 60_000;
+
+  // Keep the 30k/60k allowances at the default cap and preserve headroom at lower configured caps.
+  private static final double TEXT_FIELD_BUDGET_FACTOR = 0.3;
+  private static final double ENTITY_TEXT_BUDGET_FACTOR = 0.6;
+  private static final int[] JSON_ASCII_ESCAPES = CharTypes.get7BitOutputEscapes();
 
   /**
    * Fraction of {@link McpResponseTrim#MAX_RESPONSE_CHARS} the windowed columns may occupy. Leaves
@@ -189,7 +207,93 @@ public class GetEntityTool implements McpTool {
               "%d entities requested, %d returned. Ask for at most %d per call.",
               batch.size(), entities.size(), MAX_BATCH));
     }
+    int cap = McpResponseTrim.maxResponseChars();
+    if (McpResponseTrim.serializedLength(result) > cap) {
+      fitBatch(result, entities, batch, cap);
+    }
     return result;
+  }
+
+  /**
+   * Dispatch accepts responses up to the hard cap, so use that room to retain useful entries.
+   * A large early entry should not prevent smaller later entries from being returned.
+   * See ADR:2026-12-04-get-entity-details-batches-fit-the-response-limit.
+   */
+  private static void fitBatch(
+      Map<String, Object> result,
+      List<Map<String, Object>> entities,
+      List<String> references,
+      int cap) {
+    List<Map<String, Object>> fallbacks = new ArrayList<>();
+    List<Map<String, Object>> candidates = new ArrayList<>();
+    List<Integer> omitted = new ArrayList<>();
+    List<Integer> kept = new ArrayList<>();
+    int[] sizes = new int[entities.size()];
+    for (int i = 0; i < entities.size(); i++) {
+      String reference = references.get(i);
+      int end = Math.min(reference.length(), MAX_BATCH_REFERENCE_LENGTH);
+      if (end < reference.length()
+          && Character.isSurrogatePair(reference.charAt(end - 1), reference.charAt(end))) {
+        end--;
+      }
+      String echo = reference.substring(0, end);
+      Map<String, Object> fallback = Map.of("index", i, "requested", echo, "omitted", true);
+      Map<String, Object> entry = entities.get(i);
+      if (entry.get(McpResponseTrim.ERROR_KEY) instanceof String error) {
+        entry = batchError(echo, error);
+      }
+      fallbacks.add(fallback);
+      candidates.add(entry);
+      sizes[i] = McpResponseTrim.serializedLength(entry);
+      omitted.add(i);
+    }
+
+    String countMessage = (String) result.getOrDefault(McpResponseTrim.MESSAGE_KEY, "");
+    List<Map<String, Object>> fitted = new ArrayList<>(fallbacks);
+    result.put("entities", fitted);
+    result.put(McpResponseTrim.TRUNCATED_KEY, true);
+    describeBatchOmissions(result, countMessage, omitted, sizes, cap);
+    long remaining = cap - McpResponseTrim.serializedLength(result);
+    for (int i = 0; i < candidates.size(); i++) {
+      int extra = sizes[i] - McpResponseTrim.serializedLength(fallbacks.get(i));
+      if (extra <= remaining) {
+        fitted.set(i, candidates.get(i));
+        omitted.remove(Integer.valueOf(i));
+        kept.add(i);
+        remaining -= extra;
+      }
+    }
+
+    describeBatchOmissions(result, countMessage, omitted, sizes, cap);
+    while (McpResponseTrim.serializedLength(result) > cap && !kept.isEmpty()) {
+      int index = kept.removeLast();
+      fitted.set(index, fallbacks.get(index));
+      omitted.add(index);
+      omitted.sort(Integer::compareTo);
+      describeBatchOmissions(result, countMessage, omitted, sizes, cap);
+    }
+  }
+
+  private static void describeBatchOmissions(
+      Map<String, Object> result,
+      String countMessage,
+      List<Integer> omitted,
+      int[] sizes,
+      int cap) {
+    String message =
+        omitted.isEmpty()
+            ? "Long error references were shortened to fit the response size limit."
+            : "Response size limit omitted zero-based indexes "
+                + omitted
+                + ". Request them in a separate call.";
+    if (omitted.stream().anyMatch(index -> sizes[index] > cap)) {
+      message +=
+          " For an entity that exceeds the limit on its own, try columnLimit or fewer include sections.";
+    }
+    result.put("omitted", omitted.size());
+    result.put(
+        McpResponseTrim.MESSAGE_KEY,
+        countMessage.isEmpty() ? message : countMessage + " " + message);
   }
 
   /** One batch entry, with its own failure contained to itself. */
@@ -251,15 +355,24 @@ public class GetEntityTool implements McpTool {
       String fqn) {
     List<String> includes =
         McpParams.getStringList(params, INCLUDE_PARAM).stream().distinct().toList();
-    if (includes.size() == 1 && includes.contains(INCLUDE_CONTENT)) {
-      return readContentOnly(authorizer, securityContext, params, entityType, fqn);
-    }
+    requireDraftRead(authorizer, securityContext, entityType, fqn);
+    return includes.size() == 1 && includes.contains(INCLUDE_CONTENT)
+        ? readContentOnly(authorizer, securityContext, params, entityType, fqn)
+        : readFullDetails(authorizer, securityContext, params, entityType, fqn, includes);
+  }
+
+  private Map<String, Object> readFullDetails(
+      Authorizer authorizer,
+      CatalogSecurityContext securityContext,
+      Map<String, Object> params,
+      String entityType,
+      String fqn,
+      List<String> includes) {
     // Authorize by FQN so entity-scoped tag/owner/domain policies are evaluated, not just the
     // resource-type permission.
+    final ResourceContext<?> resourceContext = new ResourceContext<>(entityType, null, fqn);
     authorizer.authorize(
-        securityContext,
-        new OperationContext(entityType, VIEW_ALL),
-        new ResourceContext<>(entityType, null, fqn));
+        securityContext, new OperationContext(entityType, VIEW_ALL), resourceContext);
     LOG.info("Getting details for entity type: {}, FQN: {}", entityType, fqn);
     int columnOffset =
         Math.max(0, McpParams.getInt(params, COLUMN_OFFSET_PARAM, DEFAULT_COLUMN_OFFSET));
@@ -268,19 +381,22 @@ public class GetEntityTool implements McpTool {
     // a second time for that would be the same fetch twice in one request.
     EntityInterface<?> entity =
         CommonUtils.withVisibleEvidence(
-            CommonUtils.readEntityForCaller(entityType, fqn, "*", null, securityContext),
+            CommonUtils.readEntityDetailsForCaller(
+                entityType, fqn, authorizer, securityContext, resourceContext),
             authorizer,
             securityContext);
     if (entity instanceof User user) {
       // The email is hidden from callers without PII access, as UserResource does. The user is
       // the copy maskSecrets made, so this does not touch the repository's entity.
       PIIMasker.maskUser(authorizer, securityContext, user);
+    } else if (entity instanceof TestCase testCase) {
+      PIIMasker.getTestCase(testCase, authorizer, securityContext);
     }
     Map<String, Object> entityData = JsonUtils.getMap(entity);
 
     // Clean response to optimize LLM context usage, then bound the columns array so a wide entity
     // stays under the dispatch-level size cap instead of being replaced by an empty stub.
-    Map<String, Object> cleaned = cleanEntityResponse(entityData);
+    Map<String, Object> cleaned = cleanEntityResponse(entityType, entityData);
     resolveCertification(cleaned);
     Map<String, Object> windowed = applyColumnWindow(cleaned, columnOffset, columnLimit);
     if (entity instanceof Metric metric) {
@@ -292,6 +408,24 @@ public class GetEntityTool implements McpTool {
         new IncludeContext(authorizer, securityContext, entityType, fqn, entity, options(params)),
         includes);
     return windowed;
+  }
+
+  /**
+   * A change set holds operations no release has published, so it is read with the right that
+   * edits its scope, as the REST resource does, whatever sections the call asks for.
+   */
+  private static void requireDraftRead(
+      Authorizer authorizer,
+      CatalogSecurityContext securityContext,
+      String entityType,
+      String fqn) {
+    if (Entity.ONTOLOGY_CHANGE_SET.equals(entityType)) {
+      OntologyChangeSetReadAccess.requireRead(
+          authorizer,
+          securityContext,
+          Entity.getEntityByName(
+              entityType, fqn, OntologyChangeSetReadAccess.SCOPE_FIELDS, Include.ALL));
+    }
   }
 
   private static Map<String, Object> readContentOnly(
@@ -383,8 +517,12 @@ public class GetEntityTool implements McpTool {
             ctx.securityContext(),
             new OperationContext(ctx.entityType(), VIEW_ALL),
             new ResourceContext<>(ctx.entityType(), null, ctx.fqn()));
+    if (masksTestCaseContent(ctx)) {
+      return renderText(ctx, "");
+    }
     AIContext context =
         new AIContextBuilder(ctx.entityType(), ctx.fqn())
+            .withMetricSemantics(ctx.options().asJson())
             .withQuery(ctx.options().query())
             .withSecurity(ctx.authorizer(), ctx.securityContext())
             .build();
@@ -414,6 +552,9 @@ public class GetEntityTool implements McpTool {
   }
 
   private static Object knowledgeContent(IncludeContext ctx) {
+    if (masksTestCaseContent(ctx)) {
+      return renderText(ctx, "");
+    }
     String query = ctx.options().query();
     List<String> found =
         query != null && !query.isBlank() && vectorSearchEnabled()
@@ -421,8 +562,7 @@ public class GetEntityTool implements McpTool {
             : List.of();
     Object rendered;
     if (found.isEmpty()) {
-      String body = AIContextBuilder.fullContentOf(ctx.entity());
-      rendered = renderText(ctx, body == null ? "" : body);
+      rendered = renderText(ctx, fullKnowledgeText(ctx.entity()));
     } else {
       rendered =
           ctx.options().asJson()
@@ -432,18 +572,47 @@ public class GetEntityTool implements McpTool {
     return rendered;
   }
 
+  private static String fullKnowledgeText(EntityInterface<?> entity) {
+    String body =
+        entity instanceof Page page && isArticle(page)
+            ? PromptText.forArticleRead(page.getDescription())
+            : AIContextBuilder.fullContentOf(entity);
+    return body == null ? "" : body;
+  }
+
+  private static boolean masksTestCaseContent(IncludeContext ctx) {
+    return ctx.entity() instanceof TestCase testCase
+        && PIIMasker.shouldMaskTestCase(testCase, ctx.authorizer(), ctx.securityContext());
+  }
+
   /**
    * The entity read is already authorized, so its chunks are searched as the caller. Search can
    * still withhold every chunk (an anchored or retired memory, or a body not chunked yet); the
    * caller then gets the full body rather than nothing.
    */
   private static List<String> passages(IncludeContext ctx, String query) {
-    return OpenSearchVectorService.getInstance()
-        .searchChunksByParent(
-            ctx.entity().getId().toString(),
-            query,
-            ctx.options().passages(),
-            getSubjectContext(ctx.securityContext()));
+    List<String> found =
+        Entity.getSearchRepository()
+            .getVectorIndexService()
+            .searchChunksByParent(
+                ctx.entity().getId().toString(),
+                query,
+                ctx.options().passages(),
+                getSubjectContext(ctx.securityContext()));
+    return ctx.entity() instanceof Page page ? readablePassages(page, found) : found;
+  }
+
+  private static List<String> readablePassages(Page page, List<String> passages) {
+    return isArticle(page)
+        ? PageBodyTextContributor.readableArticlePassages(page, passages)
+        : passages.stream()
+            .map(PromptText::forContentRead)
+            .filter(passage -> !nullOrEmpty(passage) && !passage.isBlank())
+            .toList();
+  }
+
+  private static boolean isArticle(Page page) {
+    return page.getPageType() != PageType.QUICK_LINK;
   }
 
   private static Object renderText(IncludeContext ctx, String text) {
@@ -454,7 +623,7 @@ public class GetEntityTool implements McpTool {
 
   private static boolean vectorSearchEnabled() {
     return Entity.getSearchRepository().isVectorEmbeddingEnabled()
-        && OpenSearchVectorService.getInstance() != null;
+        && Entity.getSearchRepository().getVectorIndexService() != null;
   }
 
   /** Runs one include section, converting a failure into a note instead of losing the whole read. */
@@ -798,66 +967,67 @@ public class GetEntityTool implements McpTool {
   }
 
   /**
-   * Removes verbose index/noise fields and applies the anti-nuke safety valve to the entity-level
-   * DDL and dbt model SQL. Column descriptions and the entity-level description are deliberately left
-   * in full — this is the detail tool, and total response size is bounded by column windowing rather
-   * than by mangling field content. The map tree comes from a fresh Jackson conversion ({@code
-   * JsonUtils.getMap}), so in-place edits never touch the cached entity POJO.
+   * Removes verbose index fields and caps entity-specific SQL and code. The map tree comes from a
+   * fresh Jackson conversion ({@code JsonUtils.getMap}), so in-place edits never touch the cached
+   * entity POJO.
    */
   @VisibleForTesting
-  static Map<String, Object> cleanEntityResponse(Map<String, Object> entityData) {
+  static Map<String, Object> cleanEntityResponse(
+      String entityType, Map<String, Object> entityData) {
     Map<String, Object> cleaned = new HashMap<>();
     if (entityData != null) {
       cleaned = new HashMap<>(entityData);
       EXCLUDE_FIELDS.forEach(cleaned::remove);
       McpResponseTrim.VECTOR_NOISE_FIELDS.forEach(cleaned::remove);
-      trimEntityText(cleaned);
+      cleaned.computeIfPresent(
+          LIFE_CYCLE_KEY, (key, value) -> McpResponseTrim.slimLifeCycle(value));
+      trimEntityText(entityType, cleaned, McpResponseTrim.maxResponseChars());
     }
     return cleaned;
   }
 
-  /**
-   * Applies the anti-nuke safety valve to the entity-level DDL and dbt model SQL under a single
-   * shared budget. schemaDefinition is trimmed first, then dataModel.sql/rawSql draw from whatever
-   * budget remains, so the three fields combined can never approach the dispatch cap.
-   */
-  private static void trimEntityText(Map<String, Object> entity) {
-    int remaining = trimSchemaDefinition(entity, SCHEMA_SQL_COMBINED_MAX);
-    trimDataModelSql(entity, remaining);
-  }
-
-  private static int trimSchemaDefinition(Map<String, Object> entity, int budget) {
-    int cap = Math.min(SCHEMA_SQL_MAX_LENGTH, budget);
-    int used = 0;
-    if (entity.get(SCHEMA_DEFINITION_KEY) instanceof String ddl) {
-      used = Math.min(ddl.length(), cap);
-      if (ddl.length() > cap) {
-        entity.put(SCHEMA_DEFINITION_KEY, McpResponseTrim.truncate(ddl, cap));
-        entity.put(SCHEMA_DEFINITION_TRUNCATED_KEY, Boolean.TRUE);
+  private static void trimEntityText(String entityType, Map<String, Object> entity, int cap) {
+    int remaining = (int) Math.min(MAX_ENTITY_TEXT_CHARS, cap * ENTITY_TEXT_BUDGET_FACTOR);
+    int perField =
+        Entity.DASHBOARD_DATA_MODEL.equals(entityType)
+            ? remaining
+            : (int) Math.min(MAX_TEXT_FIELD_CHARS, cap * TEXT_FIELD_BUDGET_FACTOR);
+    for (TextField field : CAPPED_TEXT_FIELDS.getOrDefault(entityType, List.of())) {
+      Object target = field.path().size() == 1 ? entity : entity.get(field.path().getFirst());
+      if (target instanceof Map<?, ?>) {
+        remaining -= trimTextField(castMap(target), field, Math.min(perField, remaining));
+      } else if (target instanceof List<?> items) {
+        for (Object item : items) {
+          if (item instanceof Map<?, ?>) {
+            remaining -= trimTextField(castMap(item), field, Math.min(perField, remaining));
+          }
+        }
       }
     }
-    return budget - used;
   }
 
-  private static void trimDataModelSql(Map<String, Object> entity, int budget) {
-    if (entity.get(DATA_MODEL_KEY) instanceof Map) {
-      Map<String, Object> dataModel = castMap(entity.get(DATA_MODEL_KEY));
-      int remaining = trimSqlField(dataModel, SQL_KEY, budget);
-      trimSqlField(dataModel, RAW_SQL_KEY, remaining);
-    }
-  }
-
-  private static int trimSqlField(Map<String, Object> dataModel, String key, int budget) {
-    int cap = Math.min(SCHEMA_SQL_MAX_LENGTH, budget);
+  private static int trimTextField(Map<String, Object> target, TextField field, int cap) {
+    String key = field.path().getLast();
     int used = 0;
-    if (dataModel.get(key) instanceof String sql) {
-      used = Math.min(sql.length(), cap);
-      if (sql.length() > cap) {
-        dataModel.put(key, McpResponseTrim.truncate(sql, cap));
-        dataModel.put(SQL_TRUNCATED_KEY, Boolean.TRUE);
+    if (target.get(key) instanceof String value) {
+      int end = 0;
+      while (end < value.length() && used < cap) {
+        int codePoint = value.codePointAt(end);
+        int width = Character.charCount(codePoint);
+        int escape = codePoint < JSON_ASCII_ESCAPES.length ? JSON_ASCII_ESCAPES[codePoint] : 0;
+        int escapedWidth = escape == 0 ? width : escape < 0 ? 6 : 2;
+        if (used + escapedWidth > cap) {
+          break;
+        }
+        used += escapedWidth;
+        end += width;
+      }
+      if (end < value.length()) {
+        target.put(key, McpResponseTrim.truncate(value, end));
+        target.put(field.flag(), Boolean.TRUE);
       }
     }
-    return budget - used;
+    return used;
   }
 
   @SuppressWarnings("unchecked")

@@ -54,6 +54,11 @@ $$section
   - **This field is read-only** - it cannot be edited
   - **Copy this exact URL** and add it to AWS Cognito's allowed redirect URIs list
   - Format is always: `{your-domain}/callback`
+
+**MCP sign-in**
+
+- Enable the authorization code grant for this client. MCP requests `response_type=code`. Keep the existing browser redirect and its response type (the public web app defaults to `id_token`).
+- Add `<om-url>/mcp/callback` to the Cognito app client’s allowed callback URLs. Use the external address where users reach the OpenMetadata MCP server, for example `https://catalog.example.com/mcp/callback`.
 $$
 
 $$section
@@ -131,7 +136,7 @@ $$section
 - **Definition:** Method used to authenticate the client with AWS Cognito.
 - **Default:** client_secret_post (automatically configured)
 - **Why it matters:** OpenMetadata uses `client_secret_post` which is supported by AWS Cognito.
-- **Note:** This field is hidden and automatically configured. Cognito supports both `client_secret_post` and `client_secret_basic`.
+- **Note:** Shown read-only: the form sets it for this provider.
 $$
 
 $$section
@@ -143,15 +148,6 @@ $$section
 - **Example:** 3600 (1 hour)
 - **Why it matters:** Controls the lifetime of the token used for OpenMetadata API requests.
 - **Note:** This value is not inherited from the Cognito token lifetime, but while **End Session With Identity Provider** is on it is an upper bound: OpenMetadata tokens never outlive Cognito's access token, so each refresh can renew the Cognito tokens in time.
-$$
-
-$$section
-## OIDC Custom Parameters $(id="customParams")
-
-- **Definition:** Additional parameters to send in OIDC requests.
-- **Example:** {"prompt": "login", "response_type": "code"}
-- **Why it matters:** Allows customization of AWS Cognito authentication behavior.
-- **Note:** Common parameters include `prompt`, `response_type`, `scope`
 $$
 
 $$section
@@ -316,7 +312,10 @@ $$section
 - **Definition:** List of user principals who will have admin access.
 - **Example:** ["admin", "superuser", "john.doe"]
 - **Why it matters:** These users will have full administrative privileges in OpenMetadata.
-- **Note:** Use usernames (NOT email addresses) - these are derived from the email prefix (part before @)
+- **Note:**
+  - Use usernames (NOT email addresses) - these are derived from the email prefix (part before @)
+  - Add each username as its own entry. Entries must match a username exactly, so an entry such as `jane.doe@company.com, john.smith@company.com` gives no one admin access.
+  - To check a username, run **Test Login**: its result shows the username under **User**.
 $$
 
 $$section
@@ -353,11 +352,8 @@ $$
 $$section
 ### Enable Secure Socket Connection $(id="enableSecureSocketConnection")
 
-- **Definition:** Whether to use SSL/TLS for secure connections.
+- **Deprecated — has no effect.** Socket handshakes are always authenticated under every configuration; this setting is retained only for backward compatibility.
 - **Default:** false
-- **Example:** true
-- **Why it matters:** Ensures encrypted communication for security.
-- **Note:** Should be enabled in production environments
 $$
 
 $$section

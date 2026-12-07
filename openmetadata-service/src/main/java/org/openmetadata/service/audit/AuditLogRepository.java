@@ -1,6 +1,7 @@
 package org.openmetadata.service.audit;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+import static org.openmetadata.service.Entity.FIELD_TAGS;
 import static org.openmetadata.service.audit.AuditFieldValues.getFieldValue;
 
 import com.google.common.cache.Cache;
@@ -29,6 +30,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.AuditLogger;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
+import org.openmetadata.service.security.mask.PIIMasker;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.AsyncService.DatabaseOperation;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -251,6 +253,12 @@ public class AuditLogRepository {
         appendFieldChanges(joiner, desc.getFieldsUpdated());
         appendFieldChanges(joiner, desc.getFieldsDeleted());
       }
+      // Postgres full-text search reads a dotted FQN (e.g. svc.db.schema.orders) as one or two
+      // words, so the asset's own name never matches. Added last, so the length cap trims it first.
+      String fqn = changeEvent.getEntityFullyQualifiedName();
+      if (!nullOrEmpty(fqn) && fqn.contains(".")) {
+        joiner.add(fqn.replace('.', ' '));
+      }
       String text = joiner.toString();
       if (text.length() > MAX_SEARCH_TEXT_LENGTH) {
         text = text.substring(0, MAX_SEARCH_TEXT_LENGTH);
@@ -268,13 +276,19 @@ public class AuditLogRepository {
     }
     for (FieldChange field : fields) {
       addIfNotEmpty(joiner, field.getName());
-      String value = getFieldValue(field.getNewValue());
-      if (!nullOrEmpty(value) && value.length() <= 200) {
-        joiner.add(value);
-      }
-      String oldVal = getFieldValue(field.getOldValue());
-      if (!nullOrEmpty(oldVal) && oldVal.length() <= 200) {
-        joiner.add(oldVal);
+      boolean tagField = field.getName() != null && field.getName().endsWith(FIELD_TAGS);
+      addFieldValue(joiner, getFieldValue(field.getNewValue()), tagField);
+      addFieldValue(joiner, getFieldValue(field.getOldValue()), tagField);
+    }
+  }
+
+  // Postgres full-text search reads a dotted tag FQN (e.g. glossary.term) as one word, so tag
+  // values also go in with spaces for dots; then the glossary or classification name finds them.
+  private void addFieldValue(StringJoiner joiner, String value, boolean tagField) {
+    if (!nullOrEmpty(value) && value.length() <= 200) {
+      joiner.add(value);
+      if (tagField && value.contains(".")) {
+        joiner.add(value.replace('.', ' '));
       }
     }
   }
@@ -310,6 +324,8 @@ public class AuditLogRepository {
    * Export audit logs in batches to avoid long-running queries that could cause resource
    * contention with concurrent writes. Uses cursor-based pagination for efficient batching.
    *
+   * @param readsUserEmails whether the requester reads user emails; otherwise events about users
+   *     carry them masked, as in the listing
    * @param progressCallback Optional callback for progress notifications (can be null)
    */
   public int streamExportAsJson(
@@ -323,6 +339,7 @@ public class AuditLogRepository {
       Long endTs,
       String searchTerm,
       int totalLimit,
+      boolean readsUserEmails,
       ExportProgressCallback progressCallback)
       throws IOException {
 
@@ -346,7 +363,8 @@ public class AuditLogRepository {
                 eventType,
                 startTs,
                 endTs,
-                searchTerm),
+                searchTerm,
+                null),
             totalLimit,
             userName,
             actorType,
@@ -391,7 +409,9 @@ public class AuditLogRepository {
               batchSize,
               null, // before
               afterCursor,
-              false); // skip the count — it would re-run once per batch
+              false, // skip the count — it would re-run once per batch
+              readsUserEmails,
+              null);
 
       if (batch.getData().isEmpty()) {
         break;
@@ -450,10 +470,83 @@ public class AuditLogRepository {
         startTs,
         endTs,
         searchTerm,
-        sanitizeLimit(limitParam),
+        limitParam,
         before,
         after,
         true);
+  }
+
+  /**
+   * A page of entries; for a caller who does not read user emails, events about users carry them
+   * masked, in the event, its raw JSON and its summary.
+   */
+  public ResultList<AuditLogEntry> list(
+      String userName,
+      String actorType,
+      String serviceName,
+      String entityType,
+      String entityFqn,
+      String eventType,
+      Long startTs,
+      Long endTs,
+      String searchTerm,
+      int limitParam,
+      String before,
+      String after,
+      boolean readsUserEmails) {
+    return list(
+        userName,
+        actorType,
+        serviceName,
+        entityType,
+        entityFqn,
+        eventType,
+        startTs,
+        endTs,
+        searchTerm,
+        limitParam,
+        before,
+        after,
+        readsUserEmails,
+        null);
+  }
+
+  /**
+   * As above, limited to the rows of one entity when {@code entityId} is set. A name can be held by
+   * an entity that no longer exists and by another that took it, and the rows of the two are not
+   * the same reader's to see.
+   */
+  public ResultList<AuditLogEntry> list(
+      String userName,
+      String actorType,
+      String serviceName,
+      String entityType,
+      String entityFqn,
+      String eventType,
+      Long startTs,
+      Long endTs,
+      String searchTerm,
+      int limitParam,
+      String before,
+      String after,
+      boolean readsUserEmails,
+      UUID entityId) {
+    return list(
+        userName,
+        actorType,
+        serviceName,
+        entityType,
+        entityFqn,
+        eventType,
+        startTs,
+        endTs,
+        searchTerm,
+        sanitizeLimit(limitParam),
+        before,
+        after,
+        true,
+        readsUserEmails,
+        entityId);
   }
 
   private ResultList<AuditLogEntry> list(
@@ -469,7 +562,9 @@ public class AuditLogRepository {
       int limitParam,
       String before,
       String after,
-      boolean countTotal) {
+      boolean countTotal,
+      boolean readsUserEmails,
+      UUID entityId) {
     RestUtil.validateCursors(before, after);
 
     int limit = Math.max(1, limitParam);
@@ -488,7 +583,8 @@ public class AuditLogRepository {
             eventType,
             startTs,
             endTs,
-            searchTerm);
+            searchTerm,
+            entityId);
 
     List<AuditLogRecord> records;
     boolean isBackward = beforeCursor != null;
@@ -571,7 +667,8 @@ public class AuditLogRepository {
                 searchTerm)
             : records.size();
 
-    List<AuditLogEntry> resultEntries = records.stream().map(this::toAuditLogEntry).toList();
+    List<AuditLogEntry> resultEntries =
+        records.stream().map(record -> toAuditLogEntry(record, readsUserEmails)).toList();
 
     // Compute cursors for navigation
     String beforeCursorOut = null;
@@ -595,8 +692,16 @@ public class AuditLogRepository {
     return new ResultList<>(resultEntries, beforeCursorOut, afterCursorOut, total);
   }
 
-  private AuditLogEntry toAuditLogEntry(AuditLogRecord record) {
+  private AuditLogEntry toAuditLogEntry(AuditLogRecord record, boolean readsUserEmails) {
     ChangeEvent changeEvent = deserializeChangeEvent(record);
+    // Only admins and bots read user emails; the summary is computed from the masked event.
+    boolean masked = Entity.APPLICATION.equals(record.getEntityType());
+    if (masked) {
+      changeEvent = AppAuditProjection.apply(changeEvent);
+    } else if (!readsUserEmails && Entity.USER.equals(record.getEntityType())) {
+      changeEvent = PIIMasker.maskUserChangeEvent(changeEvent);
+      masked = true;
+    }
 
     if (record.getEntityFQN() == null) {
       resolveMissingFqn(record, changeEvent);
@@ -617,8 +722,13 @@ public class AuditLogRepository {
         .createdAt(record.getCreatedAt())
         .changeEvent(changeEvent)
         .summary(computeSummary(changeEvent, record))
-        .rawEventJson(record.getEventJson())
+        .rawEventJson(masked ? maskedEventJson(changeEvent) : record.getEventJson())
         .build();
+  }
+
+  // A raw event that did not parse is withheld rather than returned unmasked.
+  private static String maskedEventJson(ChangeEvent maskedEvent) {
+    return maskedEvent == null ? null : JsonUtils.pojoToJson(maskedEvent);
   }
 
   /**
@@ -832,7 +942,8 @@ public class AuditLogRepository {
       String eventType,
       Long startTs,
       Long endTs,
-      String searchTerm) {
+      String searchTerm,
+      UUID entityId) {
     StringBuilder condition = new StringBuilder("WHERE 1 = 1");
     appendEq(condition, userName, "user_name", "userName");
     appendEq(condition, actorType, "actor_type", "actorType");
@@ -841,6 +952,7 @@ public class AuditLogRepository {
     // entity_fqn has no index; its hash does, and the write path always populates both together.
     appendEq(condition, entityFqnHash, "entity_fqn_hash", "entityFQNHASH");
     appendEq(condition, eventType, "event_type", "eventType");
+    appendEntityId(condition, entityId);
     if (startTs != null) {
       condition.append(" AND event_ts >= :startTs");
     }
@@ -857,6 +969,16 @@ public class AuditLogRepository {
       }
     }
     return condition.toString();
+  }
+
+  /**
+   * The id is a {@link UUID}, so the literal holds only hex digits and dashes. The row filter binds
+   * no parameter because the listing and its count take a fixed set of them.
+   */
+  private void appendEntityId(StringBuilder condition, UUID entityId) {
+    if (entityId != null) {
+      condition.append(" AND entity_id = '").append(entityId).append("'");
+    }
   }
 
   private void appendEq(StringBuilder condition, String value, String column, String param) {

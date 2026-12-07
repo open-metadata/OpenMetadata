@@ -12,6 +12,7 @@
  */
 import {
   Box,
+  Card,
   FieldProp,
   FieldTypes,
   FormField,
@@ -20,13 +21,15 @@ import {
   getField,
   HelperTextType,
   HookForm,
+  Input,
   TimePicker,
   TimePickerValue,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { isEmpty } from 'lodash';
+import type { TFunction } from 'i18next';
+import { isEmpty, isNil } from 'lodash';
 import { ReactNode, useEffect, useMemo, useRef } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, type UseFormReturn } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import {
   MAX_LATENCY_UNITS,
@@ -43,7 +46,6 @@ import { generateSelectOptionsFromString } from '../../../utils/DataContract/Dat
 import { getColumnOptionsFromTableColumn } from '../../../utils/TablePureUtils';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import { ContractFormStep } from '../ContractFormStep/ContractFormStep';
-import './contract-sla-form-tab.less';
 
 // Number inputs hold strings: the core Input trims its value on blur.
 interface ContractSLAFormValues {
@@ -87,8 +89,103 @@ const findColumnItem = (
   );
 };
 
-const toNumberString = (value?: number) =>
-  value === undefined ? '' : String(value);
+// A stored legacy refreshFrequency may carry `interval: null` (the backend
+// tolerates missing *or* null intervals for non-minute units); treat both
+// null and undefined as "no interval" so either legacy shape seeds blank.
+const toNumberString = (value?: number | null) =>
+  isNil(value) ? '' : String(value);
+
+const MIN_REFRESH_INTERVAL = 1;
+const MAX_REFRESH_INTERVAL = 2_147_483_647;
+const WHOLE_NUMBER = /^[0-9]+$/;
+
+const isRefreshInterval = (interval: string) => {
+  if (!WHOLE_NUMBER.test(interval)) {
+    return false;
+  }
+  const value = Number(interval);
+
+  return value >= MIN_REFRESH_INTERVAL && value <= MAX_REFRESH_INTERVAL;
+};
+
+// The backend deliberately keeps legacy `refreshFrequency` values that carry a
+// `unit` but no `interval` readable and round-trippable through unrelated JSON
+// patches (see `RefreshFrequencyDeserializer`). The form cannot represent an
+// interval-less frequency, so it seeds a blank interval with the stored unit.
+// A draft that matches that stored legacy shape is the stored, server-valid
+// value, not a user-authored incomplete edit — so it must stay savable even
+// after the refresh group is touched (otherwise re-selecting the stored unit
+// after a stray change bricks the whole SLA form for the rest of the session).
+const matchesStoredLegacyRefreshFrequency = (
+  values: Partial<ContractSLAFormValues>,
+  storedSLA?: ContractSLA
+) => {
+  const interval = values.refresh_frequency_interval?.trim();
+  const unit = values.refresh_frequency_unit?.id;
+  const stored = storedSLA?.refreshFrequency;
+
+  return (
+    !interval &&
+    Boolean(unit) &&
+    isNil(stored?.interval) &&
+    stored?.unit === unit
+  );
+};
+
+const getRefreshFrequencyError = (
+  values: Partial<ContractSLAFormValues>,
+  t: TFunction,
+  storedSLA?: ContractSLA
+) => {
+  const interval = values.refresh_frequency_interval?.trim();
+  const unit = values.refresh_frequency_unit?.id;
+
+  if (!interval && !unit) {
+    return undefined;
+  }
+  // A draft identical to a stored legacy unit-only refreshFrequency is
+  // server-valid; preserve it instead of flagging it invalid by shape.
+  if (matchesStoredLegacyRefreshFrequency(values, storedSLA)) {
+    return undefined;
+  }
+  if (!interval) {
+    return t('message.field-text-is-required', {
+      fieldText: t('label.interval'),
+    });
+  }
+  if (!isRefreshInterval(interval)) {
+    return t('message.integer-value-out-of-range', {
+      min: MIN_REFRESH_INTERVAL,
+      max: MAX_REFRESH_INTERVAL,
+    });
+  }
+  if (!unit) {
+    return t('message.field-text-is-required', {
+      fieldText: t('label.unit'),
+    });
+  }
+
+  return undefined;
+};
+
+const synchronizeRefreshFields = (
+  form: UseFormReturn<ContractSLAFormValues>,
+  field?: string
+) => {
+  if (field === 'refresh_frequency_interval' && form.getValues(field) === '') {
+    form.setValue('refresh_frequency_unit', null);
+    void form.trigger('refresh_frequency_interval');
+  }
+  if (field === 'refresh_frequency_unit') {
+    void form.trigger('refresh_frequency_interval');
+  }
+};
+
+const toRefreshInterval = (value?: string) => {
+  const trimmed = value?.trim();
+
+  return trimmed && isRefreshInterval(trimmed) ? Number(trimmed) : undefined;
+};
 
 const toNonNegative = (value?: string) =>
   value === undefined || value === '' || Number(value) < 0
@@ -142,7 +239,7 @@ const SLA_FIELD_GROUP: Partial<
 const toModelledSLA = (
   values: Partial<ContractSLAFormValues>
 ): Pick<ContractSLA, ModelledSLAKey> => {
-  const refreshInterval = toNonNegative(values.refresh_frequency_interval);
+  const refreshInterval = toRefreshInterval(values.refresh_frequency_interval);
   const maxLatency = toNonNegative(values.max_latency_value);
   const retention = toNonNegative(values.retention_period);
 
@@ -195,9 +292,19 @@ const toContractSLA = (
   const sla: ContractSLA = { ...storedSLA };
 
   Object.entries(toModelledSLA(values)).forEach(([key, value]) => {
+    const modelledKey = key as ModelledSLAKey;
     if (value !== undefined) {
       sla[key] = value;
-    } else if (touched.has(key as ModelledSLAKey)) {
+    } else if (touched.has(modelledKey)) {
+      // A draft matching a stored legacy unit-only refreshFrequency is the
+      // stored value itself; keep it (already present via the shallow copy)
+      // instead of emitting a destructive JSON-Patch `remove` op.
+      if (
+        modelledKey === 'refreshFrequency' &&
+        matchesStoredLegacyRefreshFrequency(values, storedSLA)
+      ) {
+        return;
+      }
       delete sla[key];
     }
   });
@@ -207,6 +314,7 @@ const toContractSLA = (
 
 export const ContractSLAFormTab: React.FC<{
   onChange: (data: Partial<DataContract>) => void;
+  onRefreshValidityChange?: (isValid: boolean) => void;
   onPrev: () => void;
   initialValues?: Partial<DataContract>;
   buttonProps: {
@@ -214,22 +322,32 @@ export const ContractSLAFormTab: React.FC<{
     prevLabel?: string;
     isNextVisible?: boolean;
   };
-}> = ({ onChange, onPrev, buttonProps, initialValues }) => {
+}> = ({
+  onChange,
+  onRefreshValidityChange,
+  onPrev,
+  buttonProps,
+  initialValues,
+}) => {
   const { t } = useTranslation();
   const { data: tableData } = useGenericContext();
 
   const { columnItems, topLevelColumnIds } = useMemo(() => {
     const { columns } = tableData as Table;
+    const topLevelColumnIds = new Set(
+      (columns ?? []).map((column) => column.fullyQualifiedName ?? column.name)
+    );
 
     return {
+      // Freshness evaluation resolves only top-level columns.
       columnItems: isEmpty(columns)
         ? []
-        : toItems(getColumnOptionsFromTableColumn(columns, true)),
-      topLevelColumnIds: new Set(
-        (columns ?? []).map(
-          (column) => column.fullyQualifiedName ?? column.name
-        )
-      ),
+        : toItems(
+            getColumnOptionsFromTableColumn(columns, true).filter((opt) =>
+              topLevelColumnIds.has(opt.value)
+            )
+          ),
+      topLevelColumnIds,
     };
   }, [tableData]);
 
@@ -310,26 +428,37 @@ export const ContractSLAFormTab: React.FC<{
   }, [initialValues]);
 
   useEffect(() => {
-    const { unsubscribe } = form.watch((values, { type, name }) => {
-      if (type === 'change') {
-        const group = name
-          ? SLA_FIELD_GROUP[name as keyof ContractSLAFormValues]
-          : undefined;
-        if (group) {
-          touchedSLAFieldsRef.current.add(group);
-        }
-        onChange({
-          sla: toContractSLA(
-            values as ContractSLAFormValues,
-            storedSLARef.current ?? {},
-            touchedSLAFieldsRef.current
-          ),
-        });
+    const { unsubscribe } = form.watch((_, { type, name }) => {
+      if (type !== 'change') {
+        return;
       }
+
+      const group = name
+        ? SLA_FIELD_GROUP[name as keyof ContractSLAFormValues]
+        : undefined;
+      const touched = touchedSLAFieldsRef.current;
+      if (group) {
+        touched.add(group);
+      }
+
+      synchronizeRefreshFields(form, name);
+      const draft = form.getValues();
+      const error = touched.has('refreshFrequency')
+        ? getRefreshFrequencyError(draft, t, storedSLARef.current)
+        : undefined;
+      onRefreshValidityChange?.(!error);
+
+      if (error) {
+        return;
+      }
+
+      onChange({
+        sla: toContractSLA(draft, storedSLARef.current ?? {}, touched),
+      });
     });
 
     return unsubscribe;
-  }, [form, onChange]);
+  }, [form, onChange, onRefreshValidityChange, t]);
 
   const numberField = (
     name: keyof ContractSLAFormValues,
@@ -355,14 +484,15 @@ export const ContractSLAFormTab: React.FC<{
   const unitField = (
     name: keyof ContractSLAFormValues,
     options: FormSelectItem[],
-    testId: string
+    testId: string,
+    required = true
   ): FieldProp => ({
     id: name,
     label: t('label.unit'),
     name,
     placeholder: t('label.select-entity', { entity: t('label.unit') }),
     props: { 'data-testid': testId, options, size: 'md' },
-    required: true,
+    required,
     type: FieldTypes.SELECT,
   });
 
@@ -371,13 +501,23 @@ export const ContractSLAFormTab: React.FC<{
     description: string,
     children: ReactNode
   ) => (
-    <div className="sla-form-card-container">
-      <Typography className="sla-form-card-title">{title}</Typography>
-      <Typography className="sla-form-card-description">
-        {description}
-      </Typography>
-      {children}
-    </div>
+    <Card className="sla-form-card-container">
+      <Card.Content>
+        <Typography
+          className="sla-form-card-title tw:block tw:text-secondary"
+          size="text-sm"
+          weight="semibold">
+          {title}
+        </Typography>
+        <Typography
+          className="sla-form-card-description tw:mb-6 tw:block"
+          color="secondary"
+          size="text-sm">
+          {description}
+        </Typography>
+        {children}
+      </Card.Content>
+    </Card>
   );
 
   const renderPair = (left: ReactNode, right: ReactNode) => (
@@ -399,18 +539,46 @@ export const ContractSLAFormTab: React.FC<{
           t('label.refresh-frequency'),
           t('message.refresh-frequency-contract-description'),
           renderPair(
-            getField(
-              numberField(
-                'refresh_frequency_interval',
-                t('label.interval'),
-                'refresh-frequency-interval-input'
-              )
-            ),
+            <FormField
+              control={form.control}
+              name="refresh_frequency_interval"
+              rules={{
+                validate: () =>
+                  getRefreshFrequencyError(
+                    form.getValues(),
+                    t,
+                    storedSLARef.current
+                  ),
+              }}>
+              {({ field, fieldState }) => (
+                // A number input reports incomplete edits like "15e" as empty.
+                <Box className="tw:gap-1.5" direction="col">
+                  <FormItemLabel label={t('label.interval')} />
+                  <Input
+                    aria-label={t('label.interval')}
+                    data-testid="refresh-frequency-interval-input"
+                    hint={fieldState.error?.message}
+                    inputMode="numeric"
+                    isInvalid={fieldState.invalid}
+                    name={field.name}
+                    placeholder={t('label.enter-entity', {
+                      entity: t('label.interval'),
+                    })}
+                    ref={field.ref}
+                    size="md"
+                    value={field.value}
+                    onBlur={field.onBlur}
+                    onChange={field.onChange}
+                  />
+                </Box>
+              )}
+            </FormField>,
             getField(
               unitField(
                 'refresh_frequency_unit',
                 refreshUnitItems,
-                'refresh-frequency-unit-select'
+                'refresh-frequency-unit-select',
+                false
               )
             )
           )

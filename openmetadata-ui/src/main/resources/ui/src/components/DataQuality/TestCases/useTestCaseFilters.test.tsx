@@ -16,7 +16,6 @@ import {
   TEST_CASE_FILTERS,
   TEST_CASE_FILTERS_LABELS,
 } from '../../../constants/profiler.constant';
-import { TestCaseStatus } from '../../../generated/tests/testCase';
 import { FetchedOption } from './useTestCaseFilterOptions';
 import {
   useTestCaseFilters,
@@ -65,6 +64,7 @@ const renderFilters = (overrides: Partial<UseTestCaseFiltersProps> = {}) =>
   );
 
 const DEFAULT_SELECTED_FILTERS = [
+  TEST_CASE_FILTERS.lastRun,
   TEST_CASE_FILTERS.status,
   TEST_CASE_FILTERS.type,
   TEST_CASE_FILTERS.table,
@@ -87,7 +87,6 @@ describe('useTestCaseFilters', () => {
     expect(typeof result.current.setSelectedFilter).toBe('function');
     expect(typeof result.current.handleMenuClick).toBe('function');
     expect(typeof result.current.handleSearchParam).toBe('function');
-    expect(typeof result.current.handleFilterChange).toBe('function');
     expect(Array.isArray(result.current.filterMenu)).toBe(true);
     expect(Array.isArray(result.current.filters)).toBe(true);
     expect(typeof result.current.hasActiveFilters).toBe('boolean');
@@ -139,22 +138,6 @@ describe('useTestCaseFilters', () => {
     });
   });
 
-  it('should reset the page back to the first one when any other filter changes while paginated', () => {
-    mockLocation.search = '?currentPage=3&pageSize=15';
-
-    const { result } = renderFilters();
-
-    act(() => {
-      result.current.handleFilterChange({
-        testCaseStatus: TestCaseStatus.Failed,
-      });
-    });
-
-    expect(mockNavigate).toHaveBeenCalledWith({
-      search: expect.stringContaining('currentPage=1'),
-    });
-  });
-
   it('should keep the current page when adding a filter that has no value yet', () => {
     mockLocation.search = '?currentPage=3&pageSize=15';
 
@@ -166,20 +149,6 @@ describe('useTestCaseFilters', () => {
 
     expect(mockNavigate).toHaveBeenCalledWith({
       search: expect.stringContaining('currentPage=3'),
-    });
-  });
-
-  it('should route a single changed value through handleSearchParam on handleFilterChange', () => {
-    const { result } = renderFilters();
-
-    act(() => {
-      result.current.handleFilterChange({
-        testCaseStatus: TestCaseStatus.Failed,
-      });
-    });
-
-    expect(mockNavigate).toHaveBeenCalledWith({
-      search: expect.stringContaining('testCaseStatus=Failed'),
     });
   });
 
@@ -222,10 +191,11 @@ describe('useTestCaseFilters', () => {
     ).toEqual(Object.values(TEST_CASE_FILTERS));
   });
 
-  it('should build descriptors that track the selected filters in the canonical order with the injected loading flag', () => {
+  it('should build descriptors that track the selected filters in the canonical order, Last Run first, with the injected loading flag', () => {
     const { result } = renderFilters({ isOptionsLoading: true });
 
     expect(result.current.filters.map((descriptor) => descriptor.key)).toEqual([
+      TEST_CASE_FILTERS.lastRun,
       TEST_CASE_FILTERS.table,
       TEST_CASE_FILTERS.type,
       TEST_CASE_FILTERS.status,
@@ -296,24 +266,24 @@ describe('useTestCaseFilters', () => {
     ]);
   });
 
-  it('should surface the date control for lastRun and the multiselect control for platform when selected', () => {
+  it('should surface the lastRun date control by default with no value, and the multiselect control for platform when selected', () => {
     const { result } = renderFilters();
-
-    act(() => {
-      result.current.handleMenuClick({ key: TEST_CASE_FILTERS.lastRun });
-    });
-    act(() => {
-      result.current.handleMenuClick({ key: TEST_CASE_FILTERS.platform });
-    });
 
     const lastRunDescriptor = result.current.filters.find(
       (descriptor) => descriptor.key === TEST_CASE_FILTERS.lastRun
     );
+
+    expect(lastRunDescriptor?.controlType).toBe('date');
+    expect(lastRunDescriptor?.value).toBeUndefined();
+
+    act(() => {
+      result.current.handleMenuClick({ key: TEST_CASE_FILTERS.platform });
+    });
+
     const platformDescriptor = result.current.filters.find(
       (descriptor) => descriptor.key === TEST_CASE_FILTERS.platform
     );
 
-    expect(lastRunDescriptor?.controlType).toBe('date');
     expect(platformDescriptor?.controlType).toBe('multiselect');
   });
 

@@ -58,10 +58,10 @@ from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.generated.schema.type.tagLabel import TagLabel
 from metadata.generated.schema.type.usageRequest import UsageRequest
-from metadata.ingestion.api.delete import delete_entity_from_source
+from metadata.ingestion.api.delete import SourceListing, delete_entity_from_source
 from metadata.ingestion.api.models import Either, Entity, StackTraceError
 from metadata.ingestion.api.steps import Source
-from metadata.ingestion.api.topology_runner import C, TopologyRunnerMixin
+from metadata.ingestion.api.topology_runner import C, PerSourceState, TopologyRunnerMixin
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.models.delete_entity import DeleteEntity
@@ -71,7 +71,6 @@ from metadata.ingestion.models.patch_request import PatchRequest
 from metadata.ingestion.models.topology import (
     NodeStage,
     ServiceTopology,
-    TopologyContextManager,
     TopologyNode,
 )
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -188,12 +187,6 @@ class DashboardServiceTopology(ServiceTopology):
                 consumer=["dashboard_service"],
                 clear_context=True,
             ),
-            NodeStage(  # pyright: ignore[reportCallIssue]
-                type_=AddLineageRequest,
-                processor="yield_dashboard_chart_lineage",
-                consumer=["dashboard_service"],
-                nullable=True,
-            ),
             NodeStage(
                 type_=AddLineageRequest,
                 processor="yield_dashboard_lineage",
@@ -203,6 +196,12 @@ class DashboardServiceTopology(ServiceTopology):
             NodeStage(
                 type_=UsageRequest,
                 processor="yield_dashboard_usage",
+                consumer=["dashboard_service"],
+                nullable=True,
+            ),
+            NodeStage(
+                type_=PatchRequest,
+                processor="yield_dashboard_extension",
                 consumer=["dashboard_service"],
                 nullable=True,
             ),
@@ -227,10 +226,9 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
     service_connection: DashboardConnection.model_fields["config"].annotation  # noqa: F821
 
     topology = DashboardServiceTopology()
-    context: TopologyContextManager
-    dashboard_source_state: set = set()  # noqa: RUF012
-    datamodel_source_state: set = set()  # noqa: RUF012
-    chart_source_state: set = set()  # noqa: RUF012
+    dashboard_source_state = PerSourceState(set)
+    datamodel_source_state = PerSourceState(set)
+    chart_source_state = PerSourceState(set)
 
     @property
     def tags_registry(self) -> TagRegistry:
@@ -331,11 +329,13 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
         metadata: OpenMetadata,
     ):
         super().__init__()
-        self.context = TopologyContextManager(self.topology)
         self.config = config
         self.metadata = metadata
         self.service_connection = self.config.serviceConnection.root.config
         self.source_config: DashboardServiceMetadataPipeline = self.config.sourceConfig.config
+        # Per instance, unlike the class-level seen-sets, so each run starts unconfirmed.
+        self.dashboard_listing = SourceListing()
+        self.datamodel_listing = SourceListing()
         self._connection = create_connection(self.service_connection)
         self.client = self._connection.client if self._connection else get_connection(self.service_connection)
         self.connection_obj = self.client
@@ -471,59 +471,16 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
         prefix_parts = (db_service_prefix or "").split(".")
         return prefix_parts + ([None] * (4 - len(prefix_parts)))
 
-    def yield_dashboard_chart_lineage(self, _) -> Iterable[Either[OMetaLineageRequest]]:
+    @property
+    def include_direct_chart_lineage(self) -> bool:
         """
-        One Dashboard -> Chart edge per chart the server holds under the dashboard, so the
-        visual hierarchy can be walked through lineage. It is a stage of its own so that a
-        connector replacing yield_dashboard_lineage still draws these edges.
+        Whether a connector draws lineage straight from a chart's upstream sources to the chart,
+        on top of the lineage to its dashboard. The server draws the Dashboard -> Chart edges
+        itself and ignores it.
 
-        The charts are read back from the server instead of taken from the context: a chart
-        that was filtered out, failed in the connector or was rejected by the server is not
-        under the dashboard and gets no edge. The read returns chart references, which is
-        all an edge needs, so no chart is fetched on its own.
+        Only an explicit false turns it off, so an unset value keeps the schema's default of true.
         """
-        dashboard_name = self.context.get().dashboard  # pyright: ignore[reportAttributeAccessIssue]
-        if not dashboard_name:
-            return
-        # Flush the sink buffer so the dashboard and its charts are persisted before
-        # they are read back.
-        yield Either(right=Barrier(reason="dashboard_chart_lineage_flush"))  # pyright: ignore[reportCallIssue]
-        try:
-            dashboard_fqn = fqn.build(
-                self.metadata,
-                entity_type=Dashboard,
-                service_name=self.context.get().dashboard_service,  # pyright: ignore[reportAttributeAccessIssue]
-                dashboard_name=dashboard_name,
-            )
-            dashboard = self.metadata.get_by_name(
-                entity=Dashboard,
-                fqn=dashboard_fqn,  # pyright: ignore[reportArgumentType]
-                fields=["charts"],
-            )
-            if not dashboard or not dashboard.charts:
-                return
-            dashboard_reference = EntityReference(  # pyright: ignore[reportCallIssue]
-                id=dashboard.id,
-                type=LINEAGE_MAP[Dashboard],
-                fullyQualifiedName=model_str(dashboard.fullyQualifiedName),
-            )
-            for chart in dashboard.charts.root:
-                lineage = AddLineageRequest(
-                    edge=EntitiesEdge(
-                        fromEntity=dashboard_reference,
-                        toEntity=chart,
-                        lineageDetails=LineageDetails(source=LineageSource.DashboardLineage),
-                    )
-                )
-                yield from self.yield_lineage_request(Either(right=lineage))  # pyright: ignore[reportCallIssue]
-        except Exception as exc:
-            yield Either(  # pyright: ignore[reportCallIssue]
-                left=StackTraceError(
-                    name=dashboard_name,
-                    error=f"Error to yield dashboard chart lineage for [{dashboard_name}]: {exc}",
-                    stackTrace=traceback.format_exc(),
-                )
-            )
+        return self.source_config.includeDirectChartLineage is not False
 
     def yield_dashboard_lineage(self, dashboard_details: Any) -> Iterable[Either[OMetaLineageRequest]]:
         """
@@ -581,6 +538,15 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
         if not self.source_config.includeUsage:
             return
 
+    def yield_dashboard_extension(self, dashboard_details: Any) -> Iterable[Either[PatchRequest]]:
+        """
+        Custom property values that change on every run, such as the last run status. They
+        are patched in once the dashboard exists: a bot PUT keeps the stored extension unless
+        metadata is overridden, so values sent with the dashboard would stop updating after
+        the first run (ADR:2026-11-02-run-changing-dashboard-custom-properties-are-patched-after-the-dashboard).
+        """
+        yield from ()
+
     def close(self):
         if self._connection is not None:
             self._connection.close()
@@ -606,6 +572,7 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
                 entity_source_state=self.dashboard_source_state,
                 recursive=self.source_config.markDeletedDashboards,
                 params={"service": self.context.get().dashboard_service},
+                source_listing=self.dashboard_listing,
             )
 
     def mark_datamodels_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
@@ -620,6 +587,8 @@ class DashboardServiceSource(TopologyRunnerMixin, Source, ABC):
                 entity_source_state=self.datamodel_source_state,
                 recursive=self.source_config.markDeletedDataModels,
                 params={"service": self.context.get().dashboard_service},
+                # A run that skips data models has not confirmed that none exist.
+                source_listing=self.datamodel_listing if self.source_config.includeDataModels else None,
             )
 
     def mark_charts_as_deleted(self) -> Iterable[Either[DeleteEntity]]:

@@ -16,9 +16,9 @@ import {
   Tooltip,
   TooltipTrigger,
 } from '@openmetadata/ui-core-components';
+import { ChevronDown } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as DropDownIcon } from '../../../assets/svg/drop-down.svg';
 import DatePickerMenu from '../../../components/common/DatePickerMenu/DatePickerMenu.component';
 import { UserTeamSelectableList } from '../../../components/common/UserTeamSelectableList/UserTeamSelectableList.component';
 import PageHeader from '../../../components/PageHeader/PageHeader.component';
@@ -31,7 +31,6 @@ import {
   glossaryTagsToFqns,
 } from '../../common/GlossaryTermPicker/GlossaryTagSuggestionUtils';
 import GlossaryTermPicker from '../../common/GlossaryTermPicker/GlossaryTermPicker';
-import './data-quality-dashboard.style.less';
 import { DqDashboardChartFilters } from './DataQualityDashboard.interface';
 import DqDashboardSectionContent, {
   DQ_DASHBOARD_SECTIONS,
@@ -124,11 +123,7 @@ const DataQualityDashboard = ({
                             </span>
                           )}
                         </div>
-                        <DropDownIcon
-                          className="flex self-center"
-                          height={12}
-                          width={12}
-                        />
+                        <ChevronDown className="flex self-center" size={12} />
                       </div>
                     </UserTeamSelectableList>
                   </TooltipTrigger>
@@ -187,16 +182,16 @@ const DataQualityDashboard = ({
 
   const chartCards = DQ_DASHBOARD_SECTIONS.map((section) => (
     <Grid.Item className="export-pdf-container" key={section.key} span={24}>
-      <Card
-        className={cardClassName}
-        data-tour-step={`data-quality-${section.key}`}>
+      <Card className={cardClassName}>
         <div className={cardBodyClass}>
-          <PageHeader
-            data={{
-              header: t(section.header.header),
-              subHeader: t(section.header.subHeader),
-            }}
-          />
+          <div className="tw:mb-5">
+            <PageHeader
+              data={{
+                header: t(section.header.header),
+                subHeader: t(section.header.subHeader),
+              }}
+            />
+          </div>
           <DqDashboardSectionContent
             defaultFilters={defaultFilters}
             pieChartFilters={pieChartFilters}
@@ -210,12 +205,15 @@ const DataQualityDashboard = ({
   if (isGovernanceView) {
     return (
       <div
-        className={classNames('data-quality-governance-layout', className)}
+        className={classNames(
+          'data-quality-governance-layout tw:flex tw:h-full tw:flex-col tw:overflow-hidden tw:rounded-xl tw:bg-surface tw:p-4',
+          className
+        )}
         data-testid="dq-dashboard-container">
-        <div className="data-quality-governance-filter-bar">
+        <div className="data-quality-governance-filter-bar tw:shrink-0 tw:pb-3">
           {filterBarContent}
         </div>
-        <div className="data-quality-governance-charts">
+        <div className="data-quality-governance-charts tw:min-h-0 tw:flex-1 tw:overflow-y-auto">
           <Grid rowGap="6">{chartCards}</Grid>
         </div>
       </div>

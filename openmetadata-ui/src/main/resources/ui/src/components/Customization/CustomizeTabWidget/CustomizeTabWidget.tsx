@@ -40,6 +40,7 @@ import { EntityTabs } from '../../../enums/entity.enum';
 import { Page, Tab } from '../../../generated/system/ui/page';
 import { PageType } from '../../../generated/system/ui/uiCustomization';
 import { useLeftPanelCrossDrop } from '../../../hooks/platform/useLeftPanelCrossDrop';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useGridLayoutDirection } from '../../../hooks/useGridLayoutDirection';
 import {
   WidgetCommonProps,
@@ -121,9 +122,10 @@ type TargetKey = React.MouseEvent | React.KeyboardEvent | string;
 export const CustomizeTabWidget = () => {
   const { currentPage, currentPageType, updateCurrentPage } =
     useCustomizeStore();
+  const rdfEnabled = useApplicationStore((state) => state.rdfEnabled);
   const systemTabs = useMemo(
-    () => getDefaultTabs(currentPageType as PageType),
-    [currentPageType]
+    () => getDefaultTabs(currentPageType as PageType, rdfEnabled),
+    [currentPageType, rdfEnabled]
   );
 
   const items = useMemo(() => {
@@ -315,6 +317,11 @@ export const CustomizeTabWidget = () => {
   const handleSideLayoutUpdate = useCallback(
     (updatedLayout: Layout[]) => {
       const drop = takeDrop();
+      // Removing the panel's only widget would empty it; it stays, as when
+      // that widget is dragged out, and the user is told why.
+      if (isEmpty(updatedLayout) && !isEmpty(leftPanelWidget?.children)) {
+        handleLastPanelWidgetKept();
+      }
       if (!isEmpty(tabLayouts) && !isEmpty(updatedLayout)) {
         const newLayout = cloneDeep(persistedTabLayouts);
         const sidePanelLayout = newLayout.find((layout) =>
@@ -352,6 +359,8 @@ export const CustomizeTabWidget = () => {
       tabLayouts,
       persistedTabLayouts,
       takeDrop,
+      leftPanelWidget,
+      handleLastPanelWidgetKept,
       currentPage,
       items,
       activeKey,

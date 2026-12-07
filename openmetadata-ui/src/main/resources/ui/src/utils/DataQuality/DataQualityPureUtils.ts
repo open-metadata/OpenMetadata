@@ -10,6 +10,16 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import {
+  Accuracy,
+  ActivityAssetUpdated,
+  Completeness,
+  Dimension,
+  Integrity,
+  Sql,
+  SuccessfulTests,
+  Uniqueness,
+} from '@openmetadata/ui-core-components/icons';
 import { compare, type Operation } from 'fast-json-patch';
 import {
   cloneDeep,
@@ -26,14 +36,6 @@ import {
   pick,
 } from 'lodash';
 import QueryString from 'qs';
-import { ReactComponent as AccuracyIcon } from '../../assets/svg/ic-accuracy.svg';
-import { ReactComponent as CompletenessIcon } from '../../assets/svg/ic-completeness.svg';
-import { ReactComponent as ConsistencyIcon } from '../../assets/svg/ic-consistency.svg';
-import { ReactComponent as IntegrityIcon } from '../../assets/svg/ic-integrity.svg';
-import { ReactComponent as SqlIcon } from '../../assets/svg/ic-sql.svg';
-import { ReactComponent as UniquenessIcon } from '../../assets/svg/ic-uniqueness.svg';
-import { ReactComponent as ValidityIcon } from '../../assets/svg/ic-validity.svg';
-import { ReactComponent as NoDimensionIcon } from '../../assets/svg/no-dimension-icon.svg';
 import type { TestCaseFormType } from '../../components/DataQuality/AddDataQualityTest/AddDataQualityTest.interface';
 import type { StatusData } from '../../components/DataQuality/ChartWidgets/StatusCardWidget/StatusCardWidget.interface';
 import type { TestCaseSearchParams } from '../../components/DataQuality/DataQuality.interface';
@@ -41,7 +43,9 @@ import type { SearchDropdownOption } from '../../components/SearchDropdown/Searc
 import { DEFAULT_DIMENSIONS_DATA } from '../../constants/DataQuality.constants';
 import { DATA_QUALITY_DIMENSION_INDEX_FIELD } from '../../constants/DataQualityDimension.constants';
 import { TEST_CASE_FILTERS } from '../../constants/profiler.constant';
+import { EntityFields } from '../../enums/AdvancedSearch.enum';
 import { DataQualityDimensions } from '../../enums/DataQuality.enum';
+import { EntityType } from '../../enums/entity.enum';
 import { TestCaseType } from '../../enums/TestSuite.enum';
 import type { CreateTestCase } from '../../generated/api/tests/createTestCase';
 import type { Table } from '../../generated/entity/data/table';
@@ -65,6 +69,7 @@ import type {
 } from '../../rest/testAPI';
 import { formatDate } from '../date-time/DateTimeUtils';
 import { CUSTOM_DATE_RANGE_KEY } from '../DatePickerMenuUtils';
+import { getDomainSubtreeClauses } from '../DomainFilterUtils';
 import EntityLink from '../EntityLink';
 import { getColumnNameFromEntityLink } from '../EntityPureUtils';
 import { getEntityFQN } from '../FeedUtilsPure';
@@ -539,6 +544,38 @@ export const buildDataQualityTableFilters = (
   return mustFilter;
 };
 
+/**
+ * Explore filter for the Data Assets Coverage "Not covered" segment. The chart
+ * counts coverage from test-case results in the selected time range, which the
+ * table index cannot express, so "no test suite" is the closest table-level match.
+ */
+export const getNotCoveredTablesQueryFilter = (
+  filters?: DataQualityDashboardChartFilters
+) => ({
+  query: {
+    bool: {
+      must: [
+        {
+          bool: {
+            should: [
+              {
+                term: { [EntityFields.ENTITY_TYPE_KEYWORD]: EntityType.TABLE },
+              },
+            ],
+          },
+        },
+        ...buildDataQualityTableFilters(filters),
+        // The chart scopes counts by domain (and its sub-domains) through the
+        // API's domain param, so the domain has to travel as an explicit clause here.
+        ...(filters?.domainFqn
+          ? [{ bool: { should: getDomainSubtreeClauses(filters.domainFqn) } }]
+          : []),
+      ],
+      must_not: [{ exists: { field: 'testSuite.id' } }],
+    },
+  },
+});
+
 const buildDataQualityDimensionFilter = (dimension: string) => {
   // No Dimension is represented by an absent field in the search document,
   // matching the Test Cases listing endpoint's filter semantics.
@@ -719,23 +756,36 @@ export const buildDataQualityDashboardFilters = (data: {
 export const getDimensionIcon = (dimension: DataQualityDimensions) => {
   switch (dimension) {
     case DataQualityDimensions.Accuracy:
-      return AccuracyIcon;
+      return Accuracy;
     case DataQualityDimensions.Consistency:
-      return ConsistencyIcon;
+      return ActivityAssetUpdated;
     case DataQualityDimensions.Completeness:
-      return CompletenessIcon;
+      return Completeness;
     case DataQualityDimensions.Integrity:
-      return IntegrityIcon;
+      return Integrity;
     case DataQualityDimensions.SQL:
-      return SqlIcon;
+      return Sql;
     case DataQualityDimensions.Uniqueness:
-      return UniquenessIcon;
+      return Uniqueness;
     case DataQualityDimensions.Validity:
-      return ValidityIcon;
+      return SuccessfulTests;
     default:
-      return NoDimensionIcon;
+      return Dimension;
   }
 };
+
+const DIMENSION_ICON_CLASS: Partial<Record<DataQualityDimensions, string>> = {
+  [DataQualityDimensions.Accuracy]: 'tw:text-utility-blue-500',
+  [DataQualityDimensions.Completeness]: 'tw:text-utility-blue-700',
+  [DataQualityDimensions.Consistency]: 'tw:text-utility-warning-500',
+  [DataQualityDimensions.Integrity]: 'tw:text-utility-error-500',
+  [DataQualityDimensions.SQL]: 'tw:text-utility-brand-900',
+  [DataQualityDimensions.Uniqueness]: 'tw:text-utility-brand-900',
+  [DataQualityDimensions.Validity]: 'tw:text-utility-green-500',
+};
+
+export const getDimensionIconClassName = (dimension: DataQualityDimensions) =>
+  DIMENSION_ICON_CLASS[dimension] ?? 'tw:text-utility-blue-700';
 
 export const convertSearchSourceToTable = (
   searchSource: TableSearchSource
@@ -800,10 +850,7 @@ export const aggregateTestResultsByEntity = (
 
   const entities = data.reduce((acc, item) => {
     const entity = item.entityFQN;
-    const status = item['testCaseResult.testCaseStatus'] as
-      | 'failed'
-      | 'success'
-      | 'aborted';
+    const status = item['testCaseResult.testCaseStatus'];
     const count = parseInt(item.document_count, 10);
 
     if (!acc[entity]) {
@@ -815,10 +862,13 @@ export const aggregateTestResultsByEntity = (
       };
     }
 
-    acc[entity][status] = (acc[entity][status] || 0) + count;
-    acc[entity].total += count;
+    // Tests without a displayed result status still contribute to the total.
+    if (status === 'failed' || status === 'success' || status === 'aborted') {
+      acc[entity][status] += count;
+      overallTotal[status] += count;
+    }
 
-    overallTotal[status] = (overallTotal[status] || 0) + count;
+    acc[entity].total += count;
     overallTotal.total += count;
 
     return acc;

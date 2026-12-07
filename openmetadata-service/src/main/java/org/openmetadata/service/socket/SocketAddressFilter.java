@@ -13,6 +13,13 @@
 
 package org.openmetadata.service.socket;
 
+import static org.openmetadata.service.socket.HandshakeIdentity.PROVIDER_HEADER;
+import static org.openmetadata.service.socket.HandshakeIdentity.SESSION_ID_HEADER;
+import static org.openmetadata.service.socket.HandshakeIdentity.STAMPED_HEADERS;
+import static org.openmetadata.service.socket.HandshakeIdentity.TOKEN_EXPIRES_AT_HEADER;
+import static org.openmetadata.service.socket.HandshakeIdentity.USER_ID_HEADER;
+
+import com.auth0.jwt.RegisteredClaims;
 import com.auth0.jwt.interfaces.Claim;
 import io.socket.engineio.server.utils.ParseQS;
 import jakarta.servlet.Filter;
@@ -22,12 +29,14 @@ import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
+import org.openmetadata.schema.services.connections.metadata.AuthProvider;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
@@ -88,6 +97,16 @@ public class SocketAddressFilter implements Filter {
   }
 
   /**
+   * The provider handshakes are validated under now; null when there is no configuration to
+   * validate a token with. Only the reload listener replaces it, and only for a reload that
+   * succeeded, so a provider a reload published and then rolled back never shows here.
+   */
+  public AuthProvider validatingProvider() {
+    JwtFilter validator = jwtFilter;
+    return validator != null ? validator.getProviderType() : null;
+  }
+
+  /**
    * Socket handshakes are always authenticated: a presented token is validated against the
    * authentication configuration, a session cookie is validated against the session store, and a
    * handshake with neither is rejected. Token validation must not depend on
@@ -130,13 +149,15 @@ public class SocketAddressFilter implements Filter {
    * @throws CredentialUnavailableException the stored-credential check could not be confirmed
    */
   public HandshakeIdentity authenticate(HttpServletRequest request) throws AuthenticationException {
+    // Read once: the provider stamped on the socket must be the one whose filter validated it.
+    JwtFilter validator = jwtFilter;
     Map<String, String> query = parseQuery(request);
     String requestedUserId = trimToNull(query.get("userId"));
-    TokenIdentity tokenIdentity = resolveTokenIdentity(request, query, requestedUserId);
+    TokenIdentity tokenIdentity = resolveTokenIdentity(validator, request, query, requestedUserId);
     String socketUserId = socketUserId(tokenIdentity, requestedUserId);
     SessionValidationResult sessionValidation =
         isSessionStillActive(request, tokenPrincipal(tokenIdentity), socketUserId);
-    return identity(sessionValidation, tokenIdentity, socketUserId);
+    return identity(sessionValidation, tokenIdentity, socketUserId, providerOf(validator));
   }
 
   @Override
@@ -166,27 +187,33 @@ public class SocketAddressFilter implements Filter {
     }
   }
 
-  /** The token binds the socket to its user only when the caller-id agrees — else it is invalid. */
+  /** Null when the handshake presents no token. */
   private TokenIdentity resolveTokenIdentity(
-      HttpServletRequest request, Map<String, String> query, String requestedUserId) {
+      JwtFilter validator,
+      HttpServletRequest request,
+      Map<String, String> query,
+      String requestedUserId) {
     String tokenWithType = resolveHandshakeToken(request, query);
-    if (!hasText(tokenWithType)) {
-      return null;
-    }
-    JwtFilter currentJwtFilter = jwtFilter;
-    if (currentJwtFilter == null) {
+    return hasText(tokenWithType)
+        ? validatedTokenIdentity(validator, tokenWithType, requestedUserId)
+        : null;
+  }
+
+  /** The token binds the socket to its user only when the caller-id agrees — else it is invalid. */
+  private TokenIdentity validatedTokenIdentity(
+      JwtFilter validator, String tokenWithType, String requestedUserId) {
+    if (validator == null) {
       // A credential was presented but this filter has no configuration to validate it.
       throw new HandshakeRejectedException(
           HttpServletResponse.SC_UNAUTHORIZED, HANDSHAKE_UNAUTHORIZED_MESSAGE);
     }
-    ValidatedTokenPrincipal tokenPrincipal =
-        validatePrefixedTokenRequest(currentJwtFilter, tokenWithType);
-    UUID resolvedUserId = getUserIdForPrincipal(tokenPrincipal.userName());
+    ValidatedToken validated = validateToken(validator, tokenWithType);
+    UUID resolvedUserId = getUserIdForPrincipal(validated.principal().userName());
     if (requestedUserId != null && !requestedUserId.equals(resolvedUserId.toString())) {
       throw new HandshakeRejectedException(
           HttpServletResponse.SC_FORBIDDEN, SOCKET_USER_TOKEN_MISMATCH_MESSAGE);
     }
-    return new TokenIdentity(tokenPrincipal, resolvedUserId);
+    return new TokenIdentity(validated.principal(), resolvedUserId, validated.expiresAt());
   }
 
   private void sendHandshakeError(ServletResponse response, int status, String message)
@@ -260,9 +287,11 @@ public class SocketAddressFilter implements Filter {
     Optional<UserSession> session = sessionService.getFreshSessionById(sessionId);
     if (session.isEmpty()
         || session.get().getStatus() != SessionStatus.ACTIVE
-        || session.get().isExpired(System.currentTimeMillis())) {
+        || session.get().isExpired(System.currentTimeMillis())
+        || sessionService.isFromAnotherProvider(session.get())) {
       LOG.info(
-          "Rejecting WebSocket handshake: session {} is not active",
+          "Rejecting WebSocket handshake: session {} is not active or its provider is no longer"
+              + " configured",
           SessionService.truncateId(sessionId));
       throw new HandshakeRejectedException(
           HttpServletResponse.SC_UNAUTHORIZED, "Session is no longer active");
@@ -289,21 +318,34 @@ public class SocketAddressFilter implements Filter {
   }
 
   /**
-   * Binds the token to the same identity its HTTP requests carry ({@link JwtFilter#resolveUserName}):
+   * Binds the token to the same identity its HTTP requests carry ({@link
+   * JwtFilter#resolveUserName(Map, String)}):
    * with {@code emailClaim} configured that is the stored username resolved from the email, which
    * need not match any legacy principal claim.
    */
   public static ValidatedTokenPrincipal validatePrefixedTokenRequest(
       JwtFilter jwtFilter, String prefixedToken) {
+    return validateToken(jwtFilter, prefixedToken).principal();
+  }
+
+  private static ValidatedToken validateToken(JwtFilter jwtFilter, String prefixedToken) {
     String token = JwtFilter.extractToken(prefixedToken);
     Map<String, Claim> claims = jwtFilter.verifySignatureOnly(token);
-    String userName = jwtFilter.resolveUserName(claims);
+    String userName = jwtFilter.resolveUserName(claims, token);
     jwtFilter.checkValidationsForToken(claims, token, userName, null);
     String sessionId =
         claims.containsKey(JWTTokenGenerator.SESSION_ID_CLAIM)
             ? claims.get(JWTTokenGenerator.SESSION_ID_CLAIM).asString()
             : null;
-    return new ValidatedTokenPrincipal(userName, sessionId);
+    return new ValidatedToken(new ValidatedTokenPrincipal(userName, sessionId), expiryOf(claims));
+  }
+
+  /** The verified exp; null when the token has none, as an Unlimited bot token or PAT may lack. */
+  private static Instant expiryOf(Map<String, Claim> claims) {
+    Claim expiresAt = claims.get(RegisteredClaims.EXPIRES_AT);
+    return expiresAt == null || expiresAt.isNull() || expiresAt.isMissing()
+        ? null
+        : expiresAt.asInstant();
   }
 
   private UUID getUserIdForPrincipal(String userName) {
@@ -340,8 +382,17 @@ public class SocketAddressFilter implements Filter {
     return tokenIdentity != null ? tokenIdentity.userId().toString() : requestedUserId;
   }
 
+  private static String providerOf(JwtFilter validator) {
+    return validator != null && validator.getProviderType() != null
+        ? validator.getProviderType().value()
+        : null;
+  }
+
   private static HandshakeIdentity identity(
-      SessionValidationResult sessionValidation, TokenIdentity tokenIdentity, String socketUserId) {
+      SessionValidationResult sessionValidation,
+      TokenIdentity tokenIdentity,
+      String socketUserId,
+      String provider) {
     ValidatedTokenPrincipal principal = tokenPrincipal(tokenIdentity);
     String sessionId =
         hasText(sessionValidation.sessionId())
@@ -354,7 +405,17 @@ public class SocketAddressFilter implements Filter {
       throw new HandshakeRejectedException(
           HttpServletResponse.SC_UNAUTHORIZED, HANDSHAKE_UNAUTHORIZED_MESSAGE);
     }
-    return new HandshakeIdentity(userId, sessionId);
+    return new HandshakeIdentity(
+        userId, sessionId, provider, sessionlessTokenExpiry(sessionId, tokenIdentity));
+  }
+
+  /**
+   * A socket with a session is governed by that session, which the sweep re-checks; only a socket
+   * accepted on its token alone is bounded by the token's exp.
+   * ADR:2026-11-26-a-push-feed-socket-without-a-session-ends-when-its-token-expires-or-its-user-is-deleted
+   */
+  private static Instant sessionlessTokenExpiry(String sessionId, TokenIdentity tokenIdentity) {
+    return hasText(sessionId) || tokenIdentity == null ? null : tokenIdentity.expiresAt();
   }
 
   private static ValidatedTokenPrincipal tokenPrincipal(TokenIdentity tokenIdentity) {
@@ -367,19 +428,26 @@ public class SocketAddressFilter implements Filter {
    */
   private static void stampIdentity(
       HeaderRequestWrapper requestWrapper, HandshakeIdentity identity) {
-    requestWrapper.removeHeader("UserId");
-    requestWrapper.removeHeader("SessionId");
-    if (hasText(identity.userId())) {
-      requestWrapper.addHeader("UserId", identity.userId());
-    }
-    if (hasText(identity.sessionId())) {
-      requestWrapper.addHeader("SessionId", identity.sessionId());
+    STAMPED_HEADERS.forEach(requestWrapper::removeHeader);
+    stampIfPresent(requestWrapper, USER_ID_HEADER, identity.userId());
+    stampIfPresent(requestWrapper, SESSION_ID_HEADER, identity.sessionId());
+    stampIfPresent(requestWrapper, PROVIDER_HEADER, identity.provider());
+    stampIfPresent(requestWrapper, TOKEN_EXPIRES_AT_HEADER, identity.tokenExpiresAtHeaderValue());
+  }
+
+  private static void stampIfPresent(
+      HeaderRequestWrapper requestWrapper, String name, String value) {
+    if (hasText(value)) {
+      requestWrapper.addHeader(name, value);
     }
   }
 
   public record ValidatedTokenPrincipal(String userName, String sessionId) {}
 
-  private record TokenIdentity(ValidatedTokenPrincipal tokenPrincipal, UUID userId) {}
+  private record ValidatedToken(ValidatedTokenPrincipal principal, Instant expiresAt) {}
+
+  private record TokenIdentity(
+      ValidatedTokenPrincipal tokenPrincipal, UUID userId, Instant expiresAt) {}
 
   private record SessionValidationResult(String sessionId, String userId) {
     private static SessionValidationResult accepted() {

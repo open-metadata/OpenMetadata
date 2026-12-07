@@ -128,6 +128,35 @@ describe('GovernanceGlossaryList', () => {
     expect(screen.getByTestId('relation-name-relatedTo')).toBeInTheDocument();
   });
 
+  it('filters relation types by name or display name, ignoring case', async () => {
+    await renderAndWaitForTable();
+    fireEvent.change(screen.getByTestId('relation-type-search'), {
+      target: { value: 'RELATED to' },
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('relation-name-broader')
+      ).not.toBeInTheDocument()
+    );
+
+    expect(screen.getByTestId('relation-name-relatedTo')).toBeInTheDocument();
+  });
+
+  it('shows the no-results placeholder when nothing matches the search', async () => {
+    await renderAndWaitForTable();
+    fireEvent.change(screen.getByTestId('relation-type-search'), {
+      target: { value: 'does-not-exist' },
+    });
+
+    expect(
+      await screen.findByText('label.no-matching-result-plural')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('relation-types-table')
+    ).not.toBeInTheDocument();
+  });
+
   it('calls onNavigate with glossary-edit when edit is clicked', async () => {
     await renderAndWaitForTable();
     fireEvent.click(screen.getByTestId('edit-relatedTo-btn'));
@@ -162,7 +191,7 @@ describe('GovernanceGlossaryList', () => {
       );
     });
 
-    expect(mockDeleteRelationshipType).toHaveBeenCalledWith('rt-2');
+    expect(mockDeleteRelationshipType).toHaveBeenCalledWith('rt-2', true);
     expect(
       screen.queryByTestId('relation-name-relatedTo')
     ).not.toBeInTheDocument();

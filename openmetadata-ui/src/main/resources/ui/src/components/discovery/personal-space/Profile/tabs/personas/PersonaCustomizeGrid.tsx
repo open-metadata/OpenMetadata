@@ -13,8 +13,8 @@
 
 import { Box, Card, Typography } from '@openmetadata/ui-core-components';
 import { useMemo } from 'react';
-import { getCustomizePageCategories } from '../../../../../../utils/Persona/PersonaUtils';
-import { getLandingIconColor } from '../../components/LandingIcon.constants';
+import { getLandingIconColor } from '../../../../../../constants/LandingIcon.constants';
+import { getCustomizePageCategoryCards } from '../../../../../../utils/Persona/PersonaUtils';
 import { PERSONA_CATEGORY_ICONS } from './personaCategoryIcons';
 
 interface PersonaCustomizeGridProps {
@@ -24,7 +24,7 @@ interface PersonaCustomizeGridProps {
 const PersonaCustomizeGrid = ({
   onSelectCategory,
 }: PersonaCustomizeGridProps) => {
-  const categories = useMemo(() => getCustomizePageCategories(), []);
+  const categories = useMemo(() => getCustomizePageCategoryCards(), []);
 
   return (
     <Box
@@ -50,7 +50,7 @@ const PersonaCustomizeGrid = ({
                 handler(category.key);
               }
             }}>
-            <Card.Content>
+            <Card.Content className="tw:px-3">
               <Box align="start" direction="row" gap={4}>
                 <Box
                   align="center"

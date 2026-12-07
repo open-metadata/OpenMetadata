@@ -13,9 +13,12 @@
 
 package org.openmetadata.service.resources.tasks;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.MissingNode;
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -47,6 +50,8 @@ import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -73,6 +78,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.SuggestionPayload;
 import org.openmetadata.schema.type.TaskAvailableTransition;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskComment;
@@ -87,7 +93,9 @@ import org.openmetadata.service.ResourceRegistry;
 import org.openmetadata.service.context.review.MemoryConflictResolution;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.governance.approval.ChangeRequestReview;
+import org.openmetadata.service.governance.approval.ChangeRequestVisibility;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
+import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
@@ -107,6 +115,8 @@ import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.security.policyevaluator.TaskResourceContext;
+import org.openmetadata.service.tasks.IncidentWorkflowStages;
+import org.openmetadata.service.tasks.TableConstraintSuggestion;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -165,8 +175,11 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
   private static final String COUNT_VIEW_MENTIONED = "mentioned";
   private static final String COUNT_VIEW_ENTITY = "entity";
 
+  private final TaskAboutVisibility aboutVisibility;
+
   public TaskResource(Authorizer authorizer, Limits limits) {
     super(Entity.TASK, authorizer, limits);
+    this.aboutVisibility = new TaskAboutVisibility(authorizer);
     // PATCH on assignees / priority must require ReassignTask, not the default EditAll.
     // Without this, any holder of EditAll on the task resource (filer, assignees, reviewers via
     // TaskAuthorPolicy) could reassign or change priority through a JSON Patch, bypassing the
@@ -267,6 +280,12 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       @Parameter(description = "Filter by user FQN who was mentioned in task comments")
           @QueryParam("mentionedUser")
           String mentionedUser,
+      @Parameter(
+              description =
+                  "Comma-separated suggestion types, for example Description,Tag; matches Suggestion tasks"
+                      + " whose payload carries one of them")
+          @QueryParam("suggestionType")
+          String suggestionType,
       @Parameter(description = TASK_SEARCH_DESCRIPTION) @QueryParam("q") String q,
       @Parameter(description = "Limit the number results", schema = @Schema(type = "integer"))
           @DefaultValue("10")
@@ -284,6 +303,15 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       @Parameter(description = "Filter by tasks created on or before this timestamp (epoch millis)")
           @QueryParam("endTs")
           Long endTs,
+      @Parameter(
+              description =
+                  "Filter by tasks last updated on or after this timestamp (epoch millis)")
+          @QueryParam("updatedSince")
+          Long updatedSince,
+      @Parameter(
+              description = "Timestamp to sort by: createdAt or updatedAt (defaults to createdAt)")
+          @QueryParam("sortBy")
+          String sortBy,
       @Parameter(
               description = TASK_SORT_ORDER_DESCRIPTION,
               schema =
@@ -304,6 +332,9 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       filter.addQueryParam("taskStatus", status.value());
     }
     applyTaskTimeRange(filter, startTs, endTs);
+    if (updatedSince != null) {
+      filter.addQueryParam("taskUpdatedSince", updatedSince.toString());
+    }
     if (category != null) {
       filter.addQueryParam("category", category.value());
     }
@@ -347,10 +378,29 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     if (mentionedUser != null) {
       filter.addQueryParam("mentionedUser", mentionedUser);
     }
+    if (suggestionType != null) {
+      validateCsvAgainstEnum(
+          "suggestionType", suggestionType, SuggestionPayload.SuggestionType.class);
+      filter.addQueryParam("suggestionType", suggestionType);
+    }
     applyTaskSearch(filter, q);
 
-    TaskListOrder.fromParam(sortOrder).applyTo(filter);
-    return listInternal(uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+    TaskListOrder.fromParam(sortOrder).applyTo(filter, sortBy);
+    return withoutUnreadableValues(
+        securityContext,
+        aboutVisibility.retainViewable(
+            securityContext,
+            listInternal(
+                uriInfo, securityContext, fieldsParam, filter, limitParam, before, after)));
+  }
+
+  // Every viewer of the entity sees its tasks; a change request's proposed values reach only the
+  // users who may read the request.
+  private ResultList<Task> withoutUnreadableValues(
+      SecurityContext securityContext, ResultList<Task> page) {
+    ChangeRequestVisibility.withoutUnreadableValues(
+        authorizer, securityContext, listOrEmpty(page.getData()));
+    return page;
   }
 
   private void applyTaskSearch(ListFilter filter, String q) {
@@ -402,6 +452,10 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       @Parameter(description = "Filter by user FQN who was mentioned in task comments")
           @QueryParam("mentionedUser")
           String mentionedUser) {
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
+        new ResourceContext<>(entityType));
     ListFilter baseFilter =
         buildCountFilter(
             uriInfo,
@@ -597,8 +651,12 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     authorizer.authorize(securityContext, operationContext, resourceContext);
     EntityUtil.addDomainQueryParam(securityContext, filter, entityType);
 
-    return repository.listDataAccessRequests(
-        uriInfo, fields, filter, limitParam, offset, sortOrder);
+    return withoutUnreadableValues(
+        securityContext,
+        aboutVisibility.retainViewable(
+            securityContext,
+            repository.listDataAccessRequests(
+                uriInfo, fields, filter, limitParam, offset, sortOrder)));
   }
 
   @GET
@@ -670,7 +728,12 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     applyTaskTimeRange(filter, startTs, endTs);
 
     TaskListOrder.fromParam(sortOrder).applyTo(filter);
-    return listInternal(uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+    return withoutUnreadableValues(
+        securityContext,
+        aboutVisibility.retainViewable(
+            securityContext,
+            listInternal(
+                uriInfo, securityContext, fieldsParam, filter, limitParam, before, after)));
   }
 
   @GET
@@ -743,7 +806,12 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     applyTaskTimeRange(filter, startTs, endTs);
 
     TaskListOrder.fromParam(sortOrder).applyTo(filter);
-    return listInternal(uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+    return withoutUnreadableValues(
+        securityContext,
+        aboutVisibility.retainViewable(
+            securityContext,
+            listInternal(
+                uriInfo, securityContext, fieldsParam, filter, limitParam, before, after)));
   }
 
   @GET
@@ -827,7 +895,12 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     applyTaskTimeRange(filter, startTs, endTs);
 
     TaskListOrder.fromParam(sortOrder).applyTo(filter);
-    return listInternal(uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+    return withoutUnreadableValues(
+        securityContext,
+        aboutVisibility.retainViewable(
+            securityContext,
+            listInternal(
+                uriInfo, securityContext, fieldsParam, filter, limitParam, before, after)));
   }
 
   @GET
@@ -900,7 +973,12 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     applyTaskTimeRange(filter, startTs, endTs);
 
     TaskListOrder.fromParam(sortOrder).applyTo(filter);
-    return listInternal(uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+    return withoutUnreadableValues(
+        securityContext,
+        aboutVisibility.retainViewable(
+            securityContext,
+            listInternal(
+                uriInfo, securityContext, fieldsParam, filter, limitParam, before, after)));
   }
 
   @GET
@@ -931,7 +1009,10 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
           @QueryParam("include")
           @DefaultValue("non-deleted")
           Include include) {
-    return getInternal(uriInfo, securityContext, id, fieldsParam, include);
+    Task task = getInternal(uriInfo, securityContext, id, fieldsParam, include);
+    authorizeViewOnAboutEntity(securityContext, aboutOf(id));
+    ChangeRequestVisibility.withoutUnreadableValues(authorizer, securityContext, List.of(task));
+    return task;
   }
 
   @GET
@@ -962,7 +1043,10 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
           @QueryParam("include")
           @DefaultValue("non-deleted")
           Include include) {
-    return getByNameInternal(uriInfo, securityContext, taskId, fieldsParam, include);
+    Task task = getByNameInternal(uriInfo, securityContext, taskId, fieldsParam, include);
+    authorizeViewOnAboutEntity(securityContext, aboutOf(task.getId()));
+    ChangeRequestVisibility.withoutUnreadableValues(authorizer, securityContext, List.of(task));
+    return task;
   }
 
   @GET
@@ -985,7 +1069,11 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       @Context SecurityContext securityContext,
       @Parameter(description = "Task Id", schema = @Schema(type = "UUID")) @PathParam("id")
           UUID id) {
-    return super.listVersionsInternal(securityContext, id);
+    EntityHistory history = super.listVersionsInternal(securityContext, id);
+    authorizeViewOnAboutEntity(securityContext, aboutOf(id));
+    // A version carries the task's payload as stored, so it is not shown without the values.
+    ChangeRequestVisibility.requireTaskVisible(authorizer, securityContext, id);
+    return history;
   }
 
   @GET
@@ -1015,7 +1103,10 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
               schema = @Schema(type = "string", example = "0.1 or 1.1"))
           @PathParam("version")
           String version) {
-    return super.getVersionInternal(securityContext, id, version);
+    Task task = super.getVersionInternal(securityContext, id, version);
+    authorizeViewOnAboutEntity(securityContext, aboutOf(id));
+    ChangeRequestVisibility.requireTaskVisible(authorizer, securityContext, id);
+    return task;
   }
 
   @POST
@@ -1116,7 +1207,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     OperationContext operationContext =
         new OperationContext(aboutRef.getType(), MetadataOperation.CREATE_TASK);
     authorizer.authorize(securityContext, operationContext, resourceContext);
-    if (OntologyApprovalWorkflow.isReview(task)) {
+    if (OntologyApprovalWorkflow.isReview(task) || isApprovalTaskType(task.getType())) {
       EntityReference target = aboutRef;
       if (Entity.ONTOLOGY_RELEASE.equals(aboutRef.getType())) {
         OntologyRelease release = Entity.getEntity(aboutRef, "", Include.NON_DELETED);
@@ -1127,6 +1218,28 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
           new OperationContext(target.getType(), MetadataOperation.EDIT_ALL),
           new ResourceContext<>(target.getType(), target.getId(), null));
     }
+  }
+
+  /**
+   * Resolving one of these approves the entity it is about, so filing one through the API takes
+   * the edit rights that approval exercises. Governance workflows open them on their own path.
+   */
+  private static final Set<TaskEntityType> APPROVAL_TASK_TYPES =
+      Set.of(TaskEntityType.GlossaryApproval, TaskEntityType.RequestApproval);
+
+  private static boolean isApprovalTaskType(TaskEntityType type) {
+    return type != null && APPROVAL_TASK_TYPES.contains(type);
+  }
+
+  /**
+   * The entity a task is about, read whatever fields the request asked for: a task discloses its
+   * target, so every read of it needs what reading the target needs, its creator and assignees
+   * included (ADR:2026-11-03-read-handlers-authorize-like-the-entity-reads-they-mirror).
+   */
+  private EntityReference aboutOf(UUID taskId) {
+    return repository
+        .get(null, taskId, repository.getFields(TaskRepository.FIELD_ABOUT), Include.ALL, false)
+        .getAbout();
   }
 
   private void authorizeViewOnAboutEntity(
@@ -1261,8 +1374,6 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     // populated and JsonUtils.applyPatch does not blow up on a null list. The diff-based
     // checks in validateTaskPatch read a subset of these anyway.
     Task original = repository.get(uriInfo, id, repository.getPatchFields());
-    Task patched = JsonUtils.applyPatch(original, patch, Task.class);
-    validateTaskPatch(original, patched, isAdmin(securityContext));
     // Authorize against TaskResourceContext for the same reason DELETE does: the generic
     // ResourceContext leaves createdBy null and resolves isOwner() to the Task's own owners
     // rather than the target entity's, so both isTaskFiler() and the entity-owner rule would
@@ -1271,7 +1382,25 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
         List.of(
             new AuthRequest(
                 new OperationContext(Entity.TASK, patch), new TaskResourceContext(original)));
-    return patchInternal(uriInfo, securityContext, authRequests, AuthorizationLogic.ALL, id, patch);
+    // Authorize before simulating the patch: its errors quote the stored task.
+    authorizer.authorizeRequests(securityContext, authRequests, AuthorizationLogic.ALL);
+    // The response returns the task with its proposed values.
+    ChangeRequestVisibility.requireTaskVisible(authorizer, securityContext, original);
+    Task patched = JsonUtils.applyPatch(original, patch, Task.class);
+    validateTaskPatch(original, patched, isAdmin(securityContext));
+    JsonPatch effectivePatch = keepWorkflowBinding(original, patched, patch);
+    List<AuthRequest> effectiveAuthRequests =
+        List.of(
+            new AuthRequest(
+                new OperationContext(Entity.TASK, effectivePatch),
+                new TaskResourceContext(original)));
+    return patchInternal(
+        uriInfo,
+        securityContext,
+        effectiveAuthRequests,
+        AuthorizationLogic.ALL,
+        id,
+        effectivePatch);
   }
 
   private boolean isAdmin(SecurityContext securityContext) {
@@ -1313,6 +1442,64 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     rejectAvailableTransitionsEditByNonAdmin(original, patched, callerIsAdmin);
     rejectPayloadOrAboutEditAfterOpen(original, patched);
     rejectServerOpenedTaskEdit(original, patched);
+    rejectWorkflowBindingEdits(original, patched);
+    rejectUndeclaredConstraintKeys(original, patched);
+  }
+
+  /** A table constraint suggestion's payload holds only the keys the suggestion payload declares. */
+  private static void rejectUndeclaredConstraintKeys(Task original, Task patched) {
+    if (!Objects.equals(original.getPayload(), patched.getPayload())) {
+      TableConstraintSuggestion.requireDeclaredKeys(patched);
+    }
+  }
+
+  /** The type and category of a task decide which resolve rules apply to it. */
+  private void rejectWorkflowBindingEdits(Task original, Task patched) {
+    if (!Objects.equals(original.getType(), patched.getType())) {
+      throw workflowOwnedFieldRejection("type");
+    }
+    if (!Objects.equals(original.getCategory(), patched.getCategory())) {
+      throw workflowOwnedFieldRejection("category");
+    }
+  }
+
+  /**
+   * The workflow instance and change request a task belongs to are the server's: a PATCH keeps
+   * them. A client that diffs a copy taken before the workflow recorded them would otherwise remove
+   * them, so they are restored rather than refused, and the PATCH is rebuilt only when it touched
+   * them.
+   */
+  private static JsonPatch keepWorkflowBinding(Task original, Task patched, JsonPatch patch) {
+    JsonPatch effective = patch;
+    boolean keepsBinding =
+        Objects.equals(original.getWorkflowInstanceId(), patched.getWorkflowInstanceId())
+            && Objects.equals(changeRequestIdOf(original), changeRequestIdOf(patched));
+    if (!keepsBinding) {
+      patched.setWorkflowInstanceId(original.getWorkflowInstanceId());
+      patched.setPayload(withChangeRequestId(patched.getPayload(), changeRequestIdOf(original)));
+      effective = JsonUtils.getJsonPatch(original, patched);
+    }
+    return effective;
+  }
+
+  private static Object changeRequestIdOf(Task task) {
+    return task.getPayload() == null
+        ? null
+        : JsonUtils.getMap(task.getPayload()).get(ChangePreviewUtils.CHANGE_REQUEST_ID_KEY);
+  }
+
+  private static Object withChangeRequestId(Object payload, Object changeRequestId) {
+    Object result = payload;
+    if (payload != null) {
+      Map<String, Object> fields = new LinkedHashMap<>(JsonUtils.getMap(payload));
+      if (changeRequestId == null) {
+        fields.remove(ChangePreviewUtils.CHANGE_REQUEST_ID_KEY);
+      } else {
+        fields.put(ChangePreviewUtils.CHANGE_REQUEST_ID_KEY, changeRequestId);
+      }
+      result = fields;
+    }
+    return result;
   }
 
   /**
@@ -1344,6 +1531,11 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       MemoryConflictResolution.requireReviewEnded(task);
     }
   }
+
+  private static final Set<String> ASSIGNMENT_TRANSITIONS =
+      Set.of(
+          IncidentWorkflowStages.ASSIGN_TRANSITION_ID,
+          IncidentWorkflowStages.REASSIGN_TRANSITION_ID);
 
   private static boolean isServerOpenedType(TaskEntityType type) {
     return type != null && SERVER_OPENED_TYPES.containsKey(type);
@@ -1444,7 +1636,13 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     Fields fields = getFields(FIELDS);
     Task task = repository.get(uriInfo, id, fields);
 
-    repository.checkPermissionsForResolveTask(authorizer, task, false, securityContext);
+    repository.checkPermissionsForResolveTask(
+        authorizer,
+        task,
+        false,
+        securityContext,
+        new TaskRepository.TaskResolutionInput(
+            resolveTask.getPayload(), resolveTask.getNewValue()));
     validateTaskCanBeResolved(task);
 
     // Use TaskWorkflowHandler to resolve the task and apply entity changes. The strict-transition
@@ -1472,6 +1670,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     Object resolvedPayload = resolveTask.getPayload();
     String comment = resolveTask.getComment();
     validateTransitionComment(task, transitionId, comment);
+    requireReassignForPayloadAssignees(task, transitionId, resolvedPayload, securityContext);
 
     Task resolvedTask =
         repository.resolveTaskWithWorkflow(
@@ -1484,6 +1683,49 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
             userName,
             ChangeRequestReview.of(resolveTask));
     return Response.ok(resolvedTask).build();
+  }
+
+  /**
+   * The assign and reassign transitions carry their new assignees in the payload. On any other
+   * transition, a payload that names different assignees changes who decides the task, which PATCH
+   * and bulk Assign reserve to ReassignTask.
+   */
+  private void requireReassignForPayloadAssignees(
+      Task task, String transitionId, Object payload, SecurityContext securityContext) {
+    if (!isAssignmentTransition(transitionId) && changesAssignees(task, payload)) {
+      repository.checkPermissionsForOwnerOnlyAction(
+          authorizer, securityContext, task, "reassignTask");
+    }
+  }
+
+  private static boolean isAssignmentTransition(String transitionId) {
+    return transitionId != null && ASSIGNMENT_TRANSITIONS.contains(transitionId);
+  }
+
+  static boolean changesAssignees(Task task, Object payload) {
+    JsonNode requested =
+        payload == null ? MissingNode.getInstance() : JsonUtils.valueToTree(payload);
+    JsonNode assignees = requested.path("assignees");
+    boolean changes = false;
+    if (assignees.isArray() && !assignees.isEmpty()) {
+      Set<String> current = new HashSet<>();
+      listOrEmpty(task.getAssignees())
+          .forEach(
+              assignee -> {
+                current.add(String.valueOf(assignee.getId()));
+                current.add(assignee.getName());
+              });
+      Set<String> wanted = new HashSet<>();
+      assignees.forEach(
+          assignee ->
+              wanted.add(
+                  assignee.hasNonNull("id")
+                      ? assignee.get("id").asText()
+                      : assignee.path("name").asText()));
+      changes =
+          !current.containsAll(wanted) || wanted.size() != listOrEmpty(task.getAssignees()).size();
+    }
+    return changes;
   }
 
   private ListFilter buildTaskListFilter(
@@ -1664,7 +1906,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     validateTaskCanBeClosed(task);
     requireClosable(task);
 
-    Task closedTask = repository.closeTask(task, userName, comment);
+    Task closedTask = repository.closeTaskAndCancelWorkflowRun(task, userName, comment);
     return Response.ok(closedTask).build();
   }
 
@@ -1915,7 +2157,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
         repository.checkPermissionsForResolveTask(authorizer, task, true, securityContext);
         validateTaskCanBeClosed(task);
         requireClosable(task);
-        repository.closeTask(task, userName, comment);
+        repository.closeTaskAndCancelWorkflowRun(task, userName, comment);
       }
     }
   }
@@ -1932,13 +2174,14 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
 
   /**
    * Per-token validation for a comma-separated enum query param. Surfaces a 400 if any token
-   * isn't a recognized {@link Enum} value, so callers see a clear error instead of an opaque
+   * isn't a recognized {@link Enum} value in the form the API takes (the enum's {@code toString()},
+   * which is the schema value for generated enums), so callers see a clear error instead of an opaque
    * empty result set or a downstream SQL surprise.
    */
   private <E extends Enum<E>> void validateCsvAgainstEnum(
       String paramName, String csv, Class<E> enumClass) {
     Set<String> allowed =
-        Arrays.stream(enumClass.getEnumConstants()).map(Enum::name).collect(Collectors.toSet());
+        Arrays.stream(enumClass.getEnumConstants()).map(Enum::toString).collect(Collectors.toSet());
     Arrays.stream(csv.split(","))
         .map(String::trim)
         .filter(s -> !s.isEmpty())
@@ -2111,6 +2354,9 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     // requires — otherwise a caller denied access to the entity reads its task through this
     // endpoint (issue #18158). A task with no target has nothing to gate.
     authorizeViewOnAboutEntity(securityContext, task.getAbout());
+    // The response also returns the task's proposed values, which only those who may read its
+    // change request see.
+    ChangeRequestVisibility.requireTaskVisible(authorizer, securityContext, task);
 
     TaskComment comment =
         new TaskComment()
@@ -2153,6 +2399,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     String userName = securityContext.getUserPrincipal().getName();
     Fields fields = getFields(FIELDS);
     Task task = repository.get(uriInfo, id, fields);
+    ChangeRequestVisibility.requireTaskVisible(authorizer, securityContext, task);
 
     Task updatedTask =
         repository.editComment(task, commentId, updateComment.getMessage(), userName);
@@ -2192,6 +2439,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
 
     Fields fields = getFields(FIELDS);
     Task task = repository.get(uriInfo, id, fields);
+    ChangeRequestVisibility.requireTaskVisible(authorizer, securityContext, task);
 
     Task updatedTask = repository.deleteComment(task, commentId, userName, isAdmin);
     return Response.ok(updatedTask).build();

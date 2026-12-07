@@ -14,13 +14,17 @@ import {
   Avatar,
   Box,
   Button,
+  ButtonUtility,
   Dropdown,
   Tabs,
 } from '@openmetadata/ui-core-components';
 import {
   Announcement02,
   ChevronDown,
+  Collapse,
   Edit01,
+  Expand,
+  ImageBrush,
   Trash01,
   Version,
 } from '@openmetadata/ui-core-components/icons';
@@ -31,7 +35,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ReactComponent as StyleIcon } from '../../../assets/svg/style.svg';
 import { ManageButtonItemLabel } from '../../../components/common/ManageButtonContentItem/ManageButtonContentItem.component';
 import { EntityHeader } from '../../../components/Entity/EntityHeader/EntityHeader.component';
 import { EntityStatusBadge } from '../../../components/Entity/EntityStatusBadge/EntityStatusBadge.component';
@@ -40,7 +43,6 @@ import { AssetsTabRef } from '../../../components/Glossary/GlossaryTerms/tabs/As
 import EntityNameModal from '../../../components/Modals/EntityNameModal/EntityNameModal.component';
 import { FQN_SEPARATOR_CHAR } from '../../../constants/char.constants';
 import { ERROR_MESSAGE, ROUTES } from '../../../constants/constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { LEARNING_PAGE_IDS } from '../../../constants/Learning.constants';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
@@ -54,16 +56,13 @@ import { Domain } from '../../../generated/entity/domains/domain';
 import { ChangeDescription } from '../../../generated/entity/type';
 import { PageType } from '../../../generated/system/ui/page';
 import { Style } from '../../../generated/type/tagLabel';
+import { useActiveAnnouncements } from '../../../hooks/useActiveAnnouncements';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useMarketplaceStore } from '../../../hooks/useMarketplaceStore';
 import { VotingDataProps } from '../../../interface/entity/vote.interface';
-import { FeedCounts } from '../../../interface/feed.interface';
-import {
-  AnnouncementEntity,
-  getActiveAnnouncements,
-} from '../../../rest/announcementsAPI';
 import {
   addDataProducts,
   patchDataProduct,
@@ -86,15 +85,9 @@ import {
   getQueryFilterToExcludeDomainTerms,
 } from '../../../utils/DomainFilterUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getEntityVersionByField } from '../../../utils/EntityVersionUtilsPure';
 import { getEntityVoteStatus } from '../../../utils/EntityVoteUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import {
   setCreateEntityFieldError,
   submitAndClose,
@@ -117,6 +110,7 @@ import { withActivityFeed } from '../../AppRouter/withActivityFeed';
 import AnnouncementsWidgetV3Body from '../../common/AnnouncementsWidget/AnnouncementsWidgetV3Body.component';
 import { useFormDrawerWithHook } from '../../common/atoms/drawer/useFormDrawer';
 import { CoverImage } from '../../common/CoverImage/CoverImage.component';
+import { useEditCoverImage } from '../../common/CoverImage/useEditCoverImage';
 import DeleteModal from '../../common/DeleteModal/DeleteModal';
 import AnnouncementDrawer from '../../common/EntityPageInfos/AnnouncementDrawer/AnnouncementDrawer';
 import {
@@ -124,7 +118,6 @@ import {
   ManageMenuItem,
 } from '../../common/EntityPageInfos/ManageButton/ManageMenu';
 import HeaderBreadcrumb from '../../common/HeaderBreadcrumb/HeaderBreadcrumb.component';
-import { AlignRightIconButton } from '../../common/IconButtons/EditIconButton';
 import { DEFAULT_DOMAIN_ICON } from '../../common/IconPicker/IconPicker.constants';
 import Loader from '../../common/Loader/Loader';
 import { GenericProvider } from '../../Customization/GenericProvider/GenericProvider';
@@ -252,14 +245,16 @@ const DomainDetails = ({
   const [assetCount, setAssetCount] = useState<number>(0);
   const [dataProductsCount, setDataProductsCount] = useState<number>(0);
   const [subDomainsCount, setSubDomainsCount] = useState<number>(0);
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
+  const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
+    EntityType.DOMAIN,
+    domain.fullyQualifiedName
   );
   const [isAnnouncementDrawerOpen, setIsAnnouncementDrawerOpen] =
     useState<boolean>(false);
-  const [activeAnnouncements, setActiveAnnouncements] = useState<
-    AnnouncementEntity[]
-  >([]);
+  const {
+    announcements: activeAnnouncements,
+    refetch: refetchActiveAnnouncements,
+  } = useActiveAnnouncements(EntityType.DOMAIN, domain.fullyQualifiedName);
   const encodedFqn = getEncodedFqn(
     escapeESReservedCharacters(domain.fullyQualifiedName)
   );
@@ -394,32 +389,6 @@ const DomainDetails = ({
     setIsDeleting(false);
   }, [domain, onDelete]);
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () => {
-    getFeedCounts(
-      EntityType.DOMAIN,
-      domain.fullyQualifiedName ?? '',
-      handleFeedCount
-    );
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    const fqn = domain.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityTaskCountsInto(fqn, setFeedCount);
-    }
-  }, [domain.fullyQualifiedName]);
-
-  const fetchActivityCount = useCallback(() => {
-    const fqn = domain.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityActivityCountInto(EntityType.DOMAIN, fqn, setFeedCount);
-    }
-  }, [domain.fullyQualifiedName]);
-
   const handleDataProductSubmit = useCallback(
     async (data: DomainFormValues) => {
       const formData = transformDomainFormData(
@@ -552,24 +521,13 @@ const DomainDetails = ({
     setIsAssetDrawerOpen(false);
   }, []);
 
-  const fetchActiveAnnouncement = async () => {
-    try {
-      const announcements = await getActiveAnnouncements(
-        getEntityFeedLink(EntityType.DOMAIN, domain.fullyQualifiedName ?? '')
-      );
-      setActiveAnnouncements(announcements.data ?? []);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    }
-  };
-
   const handleOpenAnnouncementDrawer = () => {
     setIsAnnouncementDrawerOpen(true);
   };
 
   const handleCloseAnnouncementDrawer = () => {
     setIsAnnouncementDrawerOpen(false);
-    fetchActiveAnnouncement();
+    void refetchActiveAnnouncements();
   };
 
   const [name, displayName] = useMemo(() => {
@@ -794,6 +752,7 @@ const DomainDetails = ({
 
   const onStyleSave = async (data: Style) => {
     const style: Style = {
+      ...domain.style,
       // if color/iconURL is empty or undefined send undefined
       color: data.color ?? undefined,
       iconURL: data.iconURL ?? undefined,
@@ -806,6 +765,13 @@ const DomainDetails = ({
     await onUpdate(updatedDetails);
     setIsStyleEditing(false);
   };
+
+  const { coverAction, coverModal } = useEditCoverImage({
+    entity: domain,
+    entityType: EntityType.DOMAIN,
+    canEdit: editAllPermission && !isVersionsView,
+    onUpdate,
+  });
 
   const handleAssetClick = useCallback(
     (asset?: EntityDetailsObjectInterface) => {
@@ -867,7 +833,7 @@ const DomainDetails = ({
                 description={t('message.edit-entity-style-description', {
                   entity: t('label.domain'),
                 })}
-                icon={StyleIcon}
+                icon={ImageBrush}
                 id="edit-style-button"
                 name={t('label.style')}
               />
@@ -976,9 +942,6 @@ const DomainDetails = ({
   useEffect(() => {
     fetchDomainAssets();
     fetchDataProducts();
-    fetchTaskCounts();
-    fetchActivityCount();
-    fetchActiveAnnouncement();
   }, [domain.fullyQualifiedName]);
 
   useEffect(() => {
@@ -1007,7 +970,16 @@ const DomainDetails = ({
   const statusBadge =
     entityUtilClassBase.shouldShowEntityStatus(EntityType.DOMAIN) &&
     domain.entityStatus ? (
-      <EntityStatusBadge showDivider={false} status={domain.entityStatus} />
+      // ml-2 restores the 12px gap after the copy/learning group's 4px.
+      <Box className="tw:ml-2">
+        <EntityStatusBadge
+          entityId={domain.id}
+          entityType={EntityType.DOMAIN}
+          fqn={domain.fullyQualifiedName}
+          showDivider={false}
+          status={domain.entityStatus}
+        />
+      </Box>
     ) : null;
 
   if (isLoading) {
@@ -1024,6 +996,7 @@ const DomainDetails = ({
         direction="col">
         {!isTreeView && (
           <CoverImage
+            action={coverAction}
             imageUrl={domain.style?.coverImage?.url}
             position={{ y: domain.style?.coverImage?.position }}
           />
@@ -1046,10 +1019,10 @@ const DomainDetails = ({
               serviceName=""
               suffix={
                 <>
-                  {statusBadge}
                   {!isTreeView && (
                     <LearningIcon pageId={LEARNING_PAGE_IDS.DOMAIN} />
                   )}
+                  {statusBadge}
                 </>
               }
               titleColor={domain.style?.color}
@@ -1168,9 +1141,11 @@ const DomainDetails = ({
                 <Tabs.List
                   actions={
                     isExpandViewSupported && (
-                      <AlignRightIconButton
-                        className={isTabExpanded ? 'rotate-180' : ''}
-                        title={
+                      <ButtonUtility
+                        data-testid="tab-expand-button"
+                        icon={isTabExpanded ? Collapse : Expand}
+                        size="lg"
+                        tooltip={
                           isTabExpanded
                             ? t('label.collapse')
                             : t('label.expand')
@@ -1244,6 +1219,7 @@ const DomainDetails = ({
         onCancel={() => setIsStyleEditing(false)}
         onSubmit={onStyleSave}
       />
+      {coverModal}
       {subDomainDrawer}
 
       <AnnouncementDrawer

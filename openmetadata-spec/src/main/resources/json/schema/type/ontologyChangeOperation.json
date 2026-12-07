@@ -24,7 +24,9 @@
         "UPSERT_CONCEPT",
         "DELETE_CONCEPT",
         "UPSERT_PROPERTY",
-        "DELETE_PROPERTY"
+        "DELETE_PROPERTY",
+        "UPSERT_BINDING",
+        "UPSERT_SHAPE"
       ]
     },
     "state": {
@@ -35,6 +37,15 @@
         "UNDONE"
       ],
       "default": "ACTIVE"
+    },
+    "basis": {
+      "description": "Where a proposed shape comes from. `declared` restates what the catalog already declares, such as a column constraint. `observed` generalizes from what the stored metadata shows, such as a profile.",
+      "javaType": "org.openmetadata.schema.type.OntologyShapeBasis",
+      "type": "string",
+      "enum": [
+        "declared",
+        "observed"
+      ]
     }
   },
   "properties": {
@@ -48,7 +59,7 @@
       "$ref": "basic.json#/definitions/uuid"
     },
     "baseVersion": {
-      "description": "Version used for optimistic concurrency. Omitted for create operations.",
+      "description": "Version used for optimistic concurrency. Omitted for create operations. On a binding operation it is the binding revision of the class that the operation was built against, required when the table is already bound to the class.",
       "type": "number",
       "minimum": 0.1,
       "multipleOf": 0.1
@@ -95,11 +106,47 @@
     "state": {
       "$ref": "#/definitions/state"
     },
+    "requiresConceptIris": {
+      "description": "IRIs of concepts that the operation needs in the ontology. Applying the operation is refused unless each of them is declared by the ontology or created by an UPSERT_CONCEPT operation of the same change set. A binding or a shape operation always needs its own class, listed here or not.",
+      "type": "array",
+      "items": {
+        "$ref": "ontologyIri.json"
+      },
+      "existingJavaType": "java.util.List<java.net.URI>"
+    },
     "concept": {
       "$ref": "../entity/data/ontologyConcept.json"
     },
     "property": {
       "$ref": "../entity/data/ontologyProperty.json"
+    },
+    "binding": {
+      "description": "The payload of an UPSERT_BINDING operation.",
+      "$ref": "ontologyBindingChange.json"
+    },
+    "shape": {
+      "description": "The payload of an UPSERT_SHAPE operation. Its `targetConcept` names the class by IRI.",
+      "$ref": "../entity/data/ontologyShape.json"
+    },
+    "basis": {
+      "description": "Only on an UPSERT_SHAPE operation.",
+      "$ref": "#/definitions/basis"
+    },
+    "evidence": {
+      "description": "The tables and columns that support the operation. A save stores the entries about tables its writer may view and keeps the stored entries its writer was not shown. A read returns only the entries whose table the reader may view. A change event has no single reader, so no change event and no recorded change carries an entry.",
+      "type": "array",
+      "items": {
+        "$ref": "ontologyChangeEvidence.json"
+      },
+      "maxItems": 20,
+      "default": null,
+      "mask": true
+    },
+    "withheldEvidenceCount": {
+      "description": "How many evidence entries a read left out of this operation because the reader may not view the table they name, or because that table no longer exists. The server sets it on every operation it returns that stores evidence. It is never stored. It is read-only in effect: a client sends it back unchanged on a save, and when it is present and differs from the number the server withholds from that writer now for the stored operation, the save is refused with a 412 and the writer reads the change set again. A save that sends none is not checked.",
+      "type": "integer",
+      "minimum": 0,
+      "mask": true
     }
   },
   "required": [

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.io.JsonStringEncoder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Collectors;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.type.Include;
@@ -13,6 +14,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.DataQualityDimensionRepository;
 import org.openmetadata.service.jdbi3.Filter;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
+import org.openmetadata.service.search.capability.EntityIndexCapability;
+import org.openmetadata.service.search.capability.EntityIndexCapabilityRegistry;
 import org.openmetadata.service.search.security.ContextMemoryAnchorPins;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
 
@@ -48,6 +51,8 @@ public class SearchListFilter extends Filter<SearchListFilter> {
   private static final String FIELD_OWNERS_ID = "owners.id";
   private static final String FIELD_CREATED_BY = "createdBy";
   private static final String FIELD_DOMAINS_FQN = "domains.fullyQualifiedName";
+  public static final String NAV_DOMAIN_PARAM = "navDomain";
+  public static final String NAV_DOMAIN_KEEPS_UNASSIGNED_PARAM = "navDomainKeepsUnassigned";
   private static final String FIELD_DATA_PRODUCTS_FQN = "dataProducts.fullyQualifiedName";
   private static final String FIELD_SERVICE_NAME = "service.name";
   private static final String FIELD_TEST_CASE_STATUS = "testCaseResult.testCaseStatus";
@@ -58,6 +63,7 @@ public class SearchListFilter extends Filter<SearchListFilter> {
   private static final String FIELD_PINNED = "pinned";
   private static final String FIELD_PRIMARY_ENTITY_ID =
       ContextMemoryAnchorPins.FIELD_PRIMARY_ENTITY_ID;
+  private static final String FIELD_PRIMARY_ENTITY_DELETED = "primaryEntity.deleted";
   private static final String FIELD_RELATED_ENTITIES_ID = "relatedEntities.id";
 
   @Override
@@ -151,28 +157,58 @@ public class SearchListFilter extends Filter<SearchListFilter> {
     return String.format("\"_source\": {%s}", addCondition(conditions));
   }
 
+  // A domain filter matches the domain and its sub-domains, as the navbar pick does.
   private String getDomainCondition() {
     String domain = getQueryParam("domains");
     if (!nullOrEmpty(domain)) {
-      return String.format(
-          "{\"term\": {\"%s\": \"%s\"}}", FIELD_DOMAINS_FQN, escapeJsonString(domain));
+      return domainSubtreeCondition(domain, false);
     }
-    return "";
+    return getNavbarDomainCondition();
   }
 
+  // The navbar pick optionally keeps items with no domain too.
+  private String getNavbarDomainCondition() {
+    String navDomain = getQueryParam(NAV_DOMAIN_PARAM);
+    if (nullOrEmpty(navDomain)) {
+      return "";
+    }
+    return domainSubtreeCondition(
+        navDomain, Boolean.parseBoolean(getQueryParam(NAV_DOMAIN_KEEPS_UNASSIGNED_PARAM)));
+  }
+
+  private String domainSubtreeCondition(String domainFqn, boolean keepUnassigned) {
+    String fqn = escapeJsonString(domainFqn);
+    String unassigned =
+        keepUnassigned
+            ? String.format(
+                ",{\"bool\":{\"must_not\":{\"exists\":{\"field\":\"%s\"}}}}", FIELD_DOMAINS_FQN)
+            : "";
+    return String.format(
+        "{\"bool\":{\"should\":[{\"term\":{\"%s\":\"%s\"}},{\"prefix\":{\"%s\":\"%s.\"}}%s],\"minimum_should_match\":1}}",
+        FIELD_DOMAINS_FQN, fqn, FIELD_DOMAINS_FQN, fqn, unassigned);
+  }
+
+  // A document indexed before its deleted field existed counts as not deleted.
   private String getIncludeCondition(String entityType) {
-    boolean supportsDeleted = true;
-    if (entityType != null) {
-      Class<?> clazz = Entity.getEntityClassFromType(entityType);
-      if (clazz == null) clazz = Entity.getEntityTimeSeriesClassFromType(entityType);
-      supportsDeleted = (clazz != null) && Entity.getEntityFields(clazz).contains("deleted");
+    String deletedField = deletedFieldOf(entityType);
+    String condition = "";
+    if (include == Include.DELETED && deletedField != null) {
+      condition = String.format("{\"term\": {\"%s\": \"true\"}}", deletedField);
+    } else if (include != Include.ALL && deletedField != null) {
+      condition =
+          String.format(
+              "{\"bool\": {\"must_not\": [{\"term\": {\"%s\": \"true\"}}]}}", deletedField);
     }
-    String deleted = "";
-    if (include != Include.ALL && supportsDeleted) {
-      deleted =
-          String.format("{\"term\": {\"%s\": \"%s\"}}", FIELD_DELETED, include == Include.DELETED);
+    return condition;
+  }
+
+  // The field each entity's capability names: an incident takes its deletion from its test case.
+  private static String deletedFieldOf(String entityType) {
+    if (entityType == null) {
+      return FIELD_DELETED;
     }
-    return deleted;
+    EntityIndexCapability capability = EntityIndexCapabilityRegistry.get(entityType);
+    return capability == null ? null : capability.deletedField();
   }
 
   private String getOwnerCondition() {
@@ -214,8 +250,14 @@ public class SearchListFilter extends Filter<SearchListFilter> {
       if (!assetIds.isEmpty()) {
         conditions.add(
             String.format(
-                "{\"bool\":{\"should\":[{\"terms\":{\"%s\":[%s]}},{\"nested\":{\"path\":\"relatedEntities\",\"query\":{\"terms\":{\"%s\":[%s]}},\"ignore_unmapped\":true}}]}}",
-                FIELD_PRIMARY_ENTITY_ID, assetIds, FIELD_RELATED_ENTITIES_ID, assetIds));
+                "{\"bool\":{\"should\":["
+                    + "{\"bool\":{\"filter\":{\"terms\":{\"%s\":[%s]}},\"must_not\":{\"term\":{\"%s\":true}}}},"
+                    + "{\"nested\":{\"path\":\"relatedEntities\",\"query\":{\"terms\":{\"%s\":[%s]}},\"ignore_unmapped\":true}}]}}",
+                FIELD_PRIMARY_ENTITY_ID,
+                assetIds,
+                FIELD_PRIMARY_ENTITY_DELETED,
+                FIELD_RELATED_ENTITIES_ID,
+                assetIds));
       }
     }
 
@@ -273,6 +315,7 @@ public class SearchListFilter extends Filter<SearchListFilter> {
     String dataProductFqn = getQueryParam("dataProductFqn");
     String followedBy = getQueryParam("followedBy");
     String columnName = getQueryParam("columnName");
+    String testDefinition = getQueryParam("testDefinition");
 
     if (tags != null) {
       String tagsList =
@@ -289,7 +332,7 @@ public class SearchListFilter extends Filter<SearchListFilter> {
       conditions.add(
           String.format(
               "{\"term\":{\"tier.tagFQN\":\"%s\"}}",
-              escapeJsonString(tier.toLowerCase(java.util.Locale.ROOT))));
+              escapeJsonString(tier.toLowerCase(Locale.ROOT))));
     }
 
     if (serviceName != null) {
@@ -336,6 +379,14 @@ public class SearchListFilter extends Filter<SearchListFilter> {
           String.format(
               "{\"term\": {\"%s\": \"%s\"}}",
               FIELD_DATA_PRODUCTS_FQN, escapeJsonString(dataProductFqn)));
+    }
+
+    // ADR:2026-11-12-test-cases-filter-by-test-definition-through-search-list
+    if (testDefinition != null && !testDefinition.isBlank()) {
+      conditions.add(
+          String.format(
+              "{\"term\": {\"testDefinition.fullyQualifiedName\": \"%s\"}}",
+              escapeJsonString(testDefinition.toLowerCase(Locale.ROOT))));
     }
 
     if (followedBy != null) {

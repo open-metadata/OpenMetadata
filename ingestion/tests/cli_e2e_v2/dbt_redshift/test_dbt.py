@@ -1,0 +1,162 @@
+#  Copyright 2026 Collate
+#  Licensed under the Collate Community License, Version 1.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#  https://github.com/open-metadata/OpenMetadata/blob/main/ingestion/LICENSE
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+"""Owned Redshift schema -> metadata CLI -> dbt CLI from rendered local artifacts -> persisted state."""
+
+import pytest
+
+from metadata.generated.schema.entity.classification.tag import Tag
+from metadata.ingestion.ometa.utils import model_str
+
+from ..features.database.lineage import lineage_has_columns, lineage_query
+from ..features.dbt.checks import (
+    data_model_matches,
+    dbt_test_cases_match,
+    dbt_test_cases_query,
+    descriptions_are,
+    owners_are,
+    tags_are,
+    upstream_tables_are,
+)
+from ..runtime import expect
+from ..runtime.expect import Query
+from .baseline import RAW_ORDERS, RAW_ORDERS_COMMENT
+from .expected import (
+    COLUMN_DESCRIPTIONS,
+    DESCRIPTIONS,
+    KEY_TAG,
+    MART_TAG,
+    ORDERS_COMMENTS,
+    column_tags,
+    data_model,
+    expected_test_cases,
+    owner,
+    table_description,
+    table_tags,
+    upstream,
+)
+
+
+def _ingest(cli, dbt_redshift, **dbt_options):
+    """Ingest the owned schema, wait until search can resolve it, then attach the dbt artifacts."""
+    cli.run(dbt_redshift.metadata_invocation())
+    dbt_redshift.wait_until_indexed()
+    result = cli.run(dbt_redshift.dbt_invocation(**dbt_options))
+    # A model or upstream that does not resolve is only a warning, so warnings must stay at zero.
+    warnings = {step.name: step.warnings for step in result.status.steps if step.warnings}
+    assert not warnings, f"dbt workflow warnings: {warnings}"
+
+
+@pytest.mark.e2e_contract("dbt.data-model")
+def test_data_models(cli, dbt_redshift):
+    """Every model and source carries its exact dbt data model: SQL, upstream, columns, owners and tags."""
+    _ingest(cli, dbt_redshift)
+    for name in dbt_redshift.relation_names:
+        expect.poll(dbt_redshift.redshift.table_query(name)).satisfies(
+            data_model_matches(data_model(dbt_redshift, name))
+        )
+
+
+@pytest.mark.e2e_contract("dbt.descriptions")
+def test_descriptions_fill_only_empty_ones(cli, dbt_redshift):
+    """dbt describes what Redshift left undescribed, and keeps a source comment while dbtUpdateDescriptions is off."""
+    _ingest(cli, dbt_redshift)
+    for name in dbt_redshift.relation_names:
+        expect.poll(dbt_redshift.redshift.table_query(name)).satisfies(
+            descriptions_are(table_description(name), COLUMN_DESCRIPTIONS[name])
+        )
+
+
+@pytest.mark.e2e_contract("dbt.descriptions.override")
+def test_update_descriptions_overrides_model_comments(cli, dbt_redshift):
+    """dbtUpdateDescriptions replaces a model's comments with dbt's, but never with an undeclared one, nor a source's."""
+    source = dbt_redshift.redshift.source
+    orders = f'{source.qualified}."orders"'
+    source.run(f"COMMENT ON TABLE {orders} IS '{ORDERS_COMMENTS['table']}'")
+    for column in ("status", "customer_id"):
+        source.run(f"COMMENT ON COLUMN {orders}.\"{column}\" IS '{ORDERS_COMMENTS[column]}'")
+    _ingest(cli, dbt_redshift, dbtUpdateDescriptions=True)
+    # orders.customer_id has no dbt description, so its Redshift comment must survive.
+    expect.poll(dbt_redshift.redshift.table_query("orders")).satisfies(
+        descriptions_are(
+            DESCRIPTIONS["orders"], {**COLUMN_DESCRIPTIONS["orders"], "customer_id": ORDERS_COMMENTS["customer_id"]}
+        )
+    )
+    expect.poll(dbt_redshift.redshift.table_query(RAW_ORDERS)).satisfies(
+        descriptions_are(RAW_ORDERS_COMMENT, COLUMN_DESCRIPTIONS[RAW_ORDERS])
+    )
+
+
+@pytest.mark.e2e_contract("dbt.tags")
+def test_tags(cli, dbt_redshift):
+    """Model and column tags land in the configured classification, on exactly the tables that declare them."""
+    _ingest(cli, dbt_redshift)
+    for name in dbt_redshift.relation_names:
+        expect.poll(dbt_redshift.redshift.table_query(name)).satisfies(
+            tags_are(table_tags(dbt_redshift, name), column_tags(dbt_redshift, name))
+        )
+    om = dbt_redshift.redshift.om
+    classification = dbt_redshift.classification
+
+    def tags_in_classification():
+        tags = om.list_all_entities(entity=Tag, params={"parent": classification})
+        return {model_str(tag.fullyQualifiedName) for tag in tags}
+
+    def exact(actual):
+        wanted = {f"{classification}.{MART_TAG}", f"{classification}.{KEY_TAG}"}
+        assert actual == wanted, f"classification tags {actual} != {wanted}"
+
+    expect.poll(Query(f"tags of {classification}", tags_in_classification)).satisfies(exact)
+
+
+@pytest.mark.e2e_contract("dbt.owners")
+def test_owners(cli, dbt_redshift):
+    """meta.openmetadata.owner wins over the catalog's relation owner, which covers every other table."""
+    _ingest(cli, dbt_redshift)
+    for name in dbt_redshift.relation_names:
+        expect.poll(dbt_redshift.redshift.table_query(name)).satisfies(
+            owners_are(frozenset({owner(dbt_redshift, name)}))
+        )
+
+
+@pytest.mark.e2e_contract("dbt.tests")
+def test_test_cases_and_results(cli, dbt_redshift):
+    """Each dbt test is a test case on its column with the run's result; the failing one is Failed."""
+    _ingest(cli, dbt_redshift)
+    for name in dbt_redshift.relation_names:
+        fqn = dbt_redshift.redshift.table_fqn(name)
+        expect.poll(dbt_test_cases_query(dbt_redshift.redshift.om, fqn)).satisfies(
+            dbt_test_cases_match(expected_test_cases(dbt_redshift, name))
+        )
+
+
+@pytest.mark.e2e_contract("dbt.lineage")
+def test_lineage(cli, dbt_redshift):
+    """Every model's upstream comes from dbt, with column lineage parsed from its compiled SQL."""
+    _ingest(cli, dbt_redshift)
+    redshift = dbt_redshift.redshift
+    for name in dbt_redshift.relation_names:
+        fqn = redshift.table_fqn(name)
+        expect.poll(lineage_query(redshift.om, fqn)).satisfies(upstream_tables_are(fqn, upstream(dbt_redshift, name)))
+
+    def columns(source, target, pairs):
+        return lineage_has_columns(
+            tuple(redshift.column_fqn(source, a) for a, _ in pairs),
+            tuple(redshift.column_fqn(target, b) for _, b in pairs),
+        )
+
+    renamed = (("id", "customer_id"), ("first_name", "first_name"), ("last_name", "last_name"))
+    expect.poll(lineage_query(redshift.om, redshift.table_fqn("stg_customers"))).satisfies(
+        columns("raw_customers", "stg_customers", renamed)
+    )
+    aggregated = (("order_id", "number_of_orders"), ("amount", "lifetime_value"))
+    expect.poll(lineage_query(redshift.om, redshift.table_fqn("customers"))).satisfies(
+        columns("stg_orders", "customers", aggregated)
+    )

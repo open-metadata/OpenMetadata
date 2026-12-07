@@ -19,6 +19,7 @@ import { File, FileType } from '../../../generated/entity/data/file';
 import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useFqn } from '../../../hooks/useFqn';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
 import { restoreDriveAsset } from '../../../rest/driveAPI';
@@ -33,20 +34,11 @@ jest.mock('../../../hooks/useCustomPages');
 jest.mock('../../../hooks/useFqn');
 jest.mock('../../../utils/useRequiredParams');
 jest.mock('../../../rest/driveAPI');
-const mockGetFeedCounts = jest.fn();
-const mockFetchEntityTaskCountsInto = jest.fn();
-const mockFetchEntityActivityCountInto = jest.fn();
 
 jest.mock('../../../utils/EntityDisplayPureUtils', () => ({
   getEntityMissingError: jest.fn(),
 }));
-jest.mock('../../../utils/FeedUtilsPure', () => ({
-  fetchEntityActivityCountInto: (...args: unknown[]) =>
-    mockFetchEntityActivityCountInto(...args),
-  fetchEntityTaskCountsInto: (...args: unknown[]) =>
-    mockFetchEntityTaskCountsInto(...args),
-  getFeedCounts: (...args: unknown[]) => mockGetFeedCounts(...args),
-}));
+jest.mock('../../../hooks/useEntityFeedCounts');
 jest.mock('../../../utils/RouterUtils');
 jest.mock('../../../utils/ToastUtils');
 jest.mock('../../../utils/FileClassBase', () => ({
@@ -125,18 +117,6 @@ jest.mock('../../../hoc/LimitWrapper', () =>
   jest.fn(({ children }) => <div>{children}</div>)
 );
 
-jest.mock('../../common/IconButtons/EditIconButton', () => ({
-  AlignRightIconButton: jest.fn(({ onClick, title, className }) => (
-    <button
-      className={className}
-      data-testid="expand-button"
-      title={title}
-      onClick={onClick}>
-      Expand
-    </button>
-  )),
-}));
-
 const mockNavigate = jest.fn();
 jest.mock('react-router-dom', () => ({
   ...jest.requireActual('react-router-dom'),
@@ -147,6 +127,7 @@ const mockUseApplicationStore = useApplicationStore as jest.MockedFunction<
   typeof useApplicationStore
 >;
 const mockUseCustomPages = useCustomPages as jest.Mock;
+const mockUseEntityFeedCounts = useEntityFeedCounts as jest.Mock;
 const mockUseFqn = useFqn as jest.Mock;
 const mockUseRequiredParams = useRequiredParams as jest.Mock;
 const mockRestoreDriveAsset = restoreDriveAsset as jest.Mock;
@@ -261,8 +242,10 @@ describe('FileDetails', () => {
       tab: EntityTabs.OVERVIEW,
     });
 
-    mockGetFeedCounts.mockImplementation((_entityType, _fqn, callback) => {
-      callback(FEED_COUNT_INITIAL_DATA);
+    mockUseEntityFeedCounts.mockReturnValue({
+      feedCount: FEED_COUNT_INITIAL_DATA,
+      getEntityFeedCount: jest.fn(),
+      handleFeedCount: jest.fn(),
     });
 
     mockGetEntityDetailsPath.mockReturnValue(
@@ -339,14 +322,9 @@ describe('FileDetails', () => {
 
     await waitFor(
       () => {
-        expect(mockFetchEntityTaskCountsInto).toHaveBeenCalledWith(
-          'test-service.test-file.txt',
-          expect.any(Function)
-        );
-        expect(mockFetchEntityActivityCountInto).toHaveBeenCalledWith(
+        expect(mockUseEntityFeedCounts).toHaveBeenCalledWith(
           EntityType.FILE,
-          'test-service.test-file.txt',
-          expect.any(Function)
+          'test-service.test-file.txt'
         );
       },
       { timeout: 3000 }
@@ -564,7 +542,7 @@ describe('FileDetails', () => {
   it('should toggle tab expanded state', async () => {
     renderFileDetails();
 
-    const expandButton = screen.queryByTestId('expand-button');
+    const expandButton = screen.queryByTestId('tab-expand-button');
     if (expandButton) {
       fireEvent.click(expandButton);
     }
@@ -633,8 +611,10 @@ describe('FileDetails', () => {
       closedTaskCount: 3,
     };
 
-    mockGetFeedCounts.mockImplementation((_entityType, _fqn, callback) => {
-      callback(mockFeedCount);
+    mockUseEntityFeedCounts.mockReturnValue({
+      feedCount: { ...FEED_COUNT_INITIAL_DATA, ...mockFeedCount },
+      getEntityFeedCount: jest.fn(),
+      handleFeedCount: jest.fn(),
     });
 
     renderFileDetails();

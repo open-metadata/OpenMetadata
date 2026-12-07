@@ -32,6 +32,14 @@ import openMetadataPlaywright from './eslint-rules/openmetadata-playwright.mjs';
 import openMetadataUiPatterns from './eslint-rules/openmetadata-ui-patterns.mjs';
 import omPlaywright from './playwright/eslint-rules/index.mjs';
 
+// Flat config replaces a rule's options wholesale, so every block that sets
+// `@typescript-eslint/no-restricted-imports` must list this again.
+const REFLEX_STYLESHEET_RESTRICTION = {
+  group: ['react-reflex/styles.css'],
+  message:
+    'Its global splitter rules paint every ResizablePanels splitter grey. Import common/ResizablePanels/resizable-panels.less instead.',
+};
+
 export default [
   // Base recommended configs
   js.configs.recommended,
@@ -175,17 +183,6 @@ export default [
 
       // React hooks rules
       'react-hooks/rules-of-hooks': 'error',
-
-      // Jest rules
-      'jest/consistent-test-it': [
-        'error',
-        {
-          fn: 'it',
-          withinDescribe: 'it',
-        },
-      ],
-      'jest/no-disabled-tests': 'error',
-      'jest-formatting/padding-around-all': 'error',
 
       // TypeScript rules
       '@typescript-eslint/explicit-function-return-type': 'off',
@@ -347,9 +344,15 @@ export default [
       // per-area, then promote to 'error' (and re-add a shade-restricted
       // fixer). See docs/colors.md + the dark-mode guidelines.
       'openmetadata-ui-patterns/no-non-adaptive-palette': 'warn',
+      // The error baseline preserves existing consumers; its counts only shrink.
+      // Keep warnings visible while new references exceed the baseline and fail.
+      'openmetadata-ui-patterns/deprecated-om-tokens': 'warn',
+      'openmetadata-ui-patterns/no-new-om-tokens': 'error',
       // A Typography ellipsis tooltip inside a link/button renders a nested
       // <button> (#30779). Report-only, so `eslint --fix` never edits it.
       'openmetadata-ui-patterns/no-nested-ellipsis-tooltip-trigger': 'error',
+      // An undefined fallback on a controlled React Aria prop flips it to uncontrolled (#37771). ADR:2026-11-13-react-aria-controlled-props-are-cleared-with-null-not-undefined
+      'openmetadata-ui-patterns/no-undefined-controlled-prop': 'error',
       'sonarjs/no-collapsible-if': 'error',
       'sonarjs/no-extra-arguments': 'error',
       'sonarjs/no-redundant-jump': 'error',
@@ -461,6 +464,7 @@ export default [
               message:
                 'Import charts and chart types from @openmetadata/ui-core-components/charts.',
             },
+            REFLEX_STYLESHEET_RESTRICTION,
           ],
         },
       ],
@@ -524,6 +528,7 @@ export default [
               message:
                 'Metric workflows use icons from @openmetadata/ui-core-components/icons.',
             },
+            REFLEX_STYLESHEET_RESTRICTION,
           ],
         },
       ],
@@ -578,6 +583,7 @@ export default [
               message:
                 'Import charts and chart types from @openmetadata/ui-core-components/charts.',
             },
+            REFLEX_STYLESHEET_RESTRICTION,
           ],
         },
       ],
@@ -839,6 +845,67 @@ export default [
             'Prefer the `page` fixture (test.use({ storageState })) over browser.newPage() + manual login for single-user admin tests. For multi-user tests that need a second non-admin page, this warning is expected — no action needed.',
         },
       ],
+    },
+  },
+
+  // Unit-test JSX is deliberately simplified mock UI, not shipped UI. Applying
+  // production accessibility, rendering-cost and architecture rules here forces
+  // mocks to reproduce behavior the tests are meant to isolate.
+  {
+    files: ['src/**/*.test.{js,jsx,ts,tsx}'],
+    rules: {
+      ...Object.fromEntries(
+        Object.keys(jsxA11y.rules).map((rule) => [`jsx-a11y/${rule}`, 'off'])
+      ),
+      ...Object.fromEntries(
+        Object.keys(openMetadataImports.rules).map((rule) => [
+          `openmetadata-imports/${rule}`,
+          'off',
+        ])
+      ),
+      ...Object.fromEntries(
+        Object.keys(openMetadataPerformance.rules).map((rule) => [
+          `openmetadata-performance/${rule}`,
+          'off',
+        ])
+      ),
+      // Long fixtures and regex cases must preserve their exact input text.
+      'max-len': [
+        'error',
+        {
+          code: 200,
+          comments: 120,
+          ignoreTrailingComments: true,
+          ignoreUrls: true,
+          ignoreStrings: true,
+          ignoreTemplateLiterals: true,
+          ignoreRegExpLiterals: true,
+        },
+      ],
+      'react/no-array-index-key': 'off',
+      'react/no-unstable-nested-components': 'off',
+      'react/jsx-no-constructed-context-values': 'off',
+      'react/no-danger': 'off',
+      'sonarjs/cognitive-complexity': 'off',
+      'sonarjs/cyclomatic-complexity': 'off',
+      'sonarjs/expression-complexity': 'off',
+      'sonarjs/no-nested-functions': 'off',
+      'sonarjs/no-nested-conditional': 'off',
+      'sonarjs/no-identical-functions': 'off',
+      'openmetadata-ui-patterns/no-new-om-tokens': 'off',
+      'openmetadata-ui-patterns/deprecated-om-tokens': 'off',
+      'openmetadata-ui-patterns/no-non-adaptive-palette': 'off',
+      'jest/consistent-test-it': ['error', { fn: 'it', withinDescribe: 'it' }],
+      'jest/no-disabled-tests': 'error',
+      'jest-formatting/padding-around-all': 'error',
+      // A committed `.only` silently shrinks a suite to one test.
+      'jest/no-focused-tests': 'error',
+      'jest/valid-expect-in-promise': 'error',
+      'jest/valid-describe-callback': 'error',
+      'jest/no-done-callback': 'error',
+      'jest/no-mocks-import': 'error',
+      'jest/no-test-prefixes': 'error',
+      'jest/no-identical-title': 'error',
     },
   },
 

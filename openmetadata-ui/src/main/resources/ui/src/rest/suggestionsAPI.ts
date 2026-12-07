@@ -21,6 +21,9 @@ import {
   SuggestionType,
 } from '../types/taskSuggestion';
 import EntityLink from '../utils/EntityLink';
+import { ENTITY_LINK_SEPARATOR } from '../utils/EntityPureUtils';
+import Fqn from '../utils/Fqn';
+import { parseTaskFieldPath } from '../utils/TaskFieldPathUtils';
 import APIClient from './axiosClient';
 import {
   resolveTask,
@@ -60,6 +63,9 @@ const mapTaskStatusToSuggestionStatus = (
   }
 };
 
+// Payload suggestion types that map to a card; keep in step with mapSuggestionTypeFromPayload.
+const SHOWABLE_SUGGESTION_TYPES = 'Description,Tag';
+
 const mapSuggestionTypeFromPayload = (
   payload?: Record<string, unknown>
 ): SuggestionType | undefined => {
@@ -77,28 +83,21 @@ const mapSuggestionTypeFromPayload = (
 const buildEntityLink = (task: Task): string => {
   const entityType = task.about?.type ?? '';
   const entityFQN = task.about?.fullyQualifiedName ?? '';
-  const fieldPath = (task.payload?.fieldPath ?? task.payload?.field) as
-    | string
-    | undefined;
+  const fieldPath = parseTaskFieldPath(
+    task.payload?.fieldPath as string | undefined
+  );
 
-  if (fieldPath) {
-    // Task fieldPath uses dot notation (e.g. "columns.col_name.description").
-    // Entity links use '::' to separate the field category from the column path
-    // (e.g. "<#E::table::FQN::columns::col_name>"). Only the first dot is a
-    // category separator; remaining dots are part of the column name (nested
-    // columns like "address.zip" must be preserved as-is at index [3]).
-    // A bare "description" or "tags" means entity-level — no field suffix needed.
-    const linkField = fieldPath
-      .replace(/\.(description|tags)$/, '')
-      .replace(/^(description|tags)$/, '')
-      .replace(/^([^.]+)\./, '$1::');
-
-    return linkField
-      ? EntityLink.getEntityLink(entityType, entityFQN, linkField)
-      : EntityLink.getEntityLink(entityType, entityFQN);
-  }
-
-  return EntityLink.getEntityLink(entityType, entityFQN);
+  // An entity link names a field as <container>::<name path>, without the
+  // property; a path to the entity itself has no field part.
+  return fieldPath?.container
+    ? EntityLink.getEntityLink(
+        entityType,
+        entityFQN,
+        `${fieldPath.container}${ENTITY_LINK_SEPARATOR}${Fqn.build(
+          ...fieldPath.names
+        )}`
+      )
+    : EntityLink.getEntityLink(entityType, entityFQN);
 };
 
 const getTaskCreatedBy = (task: Task): Task['createdBy'] | undefined => {
@@ -117,26 +116,54 @@ const getTaskCreatedBy = (task: Task): Task['createdBy'] | undefined => {
   return undefined;
 };
 
+// Suggestion producers send the proposed tags as a JSON string in suggestedValue.
+const parseSuggestedTags = (value: unknown): TagLabel[] | undefined => {
+  try {
+    const tags = JSON.parse(value as string);
+
+    return Array.isArray(tags) ? tags : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const taskToSuggestion = (task: Task): Suggestion => {
   const payload = task.payload;
+  const type = mapSuggestionTypeFromPayload(
+    payload as Record<string, unknown> | undefined
+  );
 
   return {
     id: task.id,
     entityLink: buildEntityLink(task),
-    type: mapSuggestionTypeFromPayload(
-      payload as Record<string, unknown> | undefined
-    ),
+    type,
     status: mapTaskStatusToSuggestionStatus(task.status),
     description: (payload?.newDescription ?? payload?.suggestedValue) as
       | string
       | undefined,
-    tagLabels: (payload?.tagsToAdd as TagLabel[] | undefined) ?? undefined,
+    tagLabels:
+      (payload?.tagsToAdd as TagLabel[] | undefined) ??
+      (type === SuggestionType.SuggestTagLabel
+        ? parseSuggestedTags(payload?.suggestedValue)
+        : undefined),
     createdBy: getTaskCreatedBy(task),
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     updatedBy: task.updatedBy,
   };
 };
+
+// The task list is asked only for the suggestion types that have a card, so the server's
+// total counts what is shown. A task of another type is still left out of the data.
+const toShowableSuggestions = (
+  tasks: Task[],
+  paging: PagingResponse<Suggestion[]>['paging']
+): PagingResponse<Suggestion[]> => ({
+  data: tasks
+    .map(taskToSuggestion)
+    .filter((suggestion) => suggestion.type !== undefined),
+  paging,
+});
 
 export const getSuggestionsList = async (
   params?: ListSuggestionsParams
@@ -145,6 +172,7 @@ export const getSuggestionsList = async (
     params: {
       aboutEntity: params?.entityFQN,
       type: TaskEntityType.Suggestion,
+      suggestionType: SHOWABLE_SUGGESTION_TYPES,
       status: TaskEntityStatus.Open,
       limit: params?.limit,
       before: params?.before,
@@ -153,10 +181,7 @@ export const getSuggestionsList = async (
     },
   });
 
-  return {
-    data: response.data.data.map(taskToSuggestion),
-    paging: response.data.paging,
-  };
+  return toShowableSuggestions(response.data.data, response.data.paging);
 };
 
 export const getSuggestionsByUserId = async (
@@ -167,6 +192,7 @@ export const getSuggestionsByUserId = async (
     params: {
       aboutEntity: params?.entityFQN,
       type: TaskEntityType.Suggestion,
+      suggestionType: SHOWABLE_SUGGESTION_TYPES,
       status: TaskEntityStatus.Open,
       createdById: userId,
       limit: params?.limit,
@@ -176,10 +202,7 @@ export const getSuggestionsByUserId = async (
     },
   });
 
-  return {
-    data: response.data.data.map(taskToSuggestion),
-    paging: response.data.paging,
-  };
+  return toShowableSuggestions(response.data.data, response.data.paging);
 };
 
 export const updateSuggestionStatus = async (

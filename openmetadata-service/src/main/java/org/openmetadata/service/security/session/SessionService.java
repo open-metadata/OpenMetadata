@@ -5,6 +5,8 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import io.dropwizard.lifecycle.Managed;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -16,7 +18,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.service.fernet.Fernet;
@@ -154,6 +158,7 @@ public class SessionService implements Managed {
     long now = System.currentTimeMillis();
     int sessionExpirySeconds = getSessionExpirySeconds();
     long expiresAt = now + TimeUnit.SECONDS.toMillis(sessionExpirySeconds);
+    SessionDeviceDetails device = SessionDeviceDetails.fromRequest(request);
     UserSession session =
         UserSession.builder()
             .id(SessionIdGenerator.newSessionId())
@@ -164,6 +169,8 @@ public class SessionService implements Managed {
             .username(user.getName())
             .email(user.getEmail())
             .omRefreshToken(encryptIfPresent(omRefreshToken))
+            .userAgent(device.userAgent())
+            .location(device.location())
             .version(0L)
             .createdAt(now)
             .updatedAt(now)
@@ -242,6 +249,7 @@ public class SessionService implements Managed {
     int sessionExpirySeconds = getSessionExpirySeconds();
     long expiresAt = now + TimeUnit.SECONDS.toMillis(sessionExpirySeconds);
     String newSessionId = SessionIdGenerator.newSessionId();
+    SessionDeviceDetails device = SessionDeviceDetails.fromRequest(request);
     UserSession.UserSessionBuilder activatedBuilder =
         UserSession.builder()
             .id(newSessionId)
@@ -253,6 +261,8 @@ public class SessionService implements Managed {
             .email(user.getEmail())
             .omRefreshToken(encryptIfPresent(omRefreshToken))
             .redirectUri(pendingSession.getRedirectUri())
+            .userAgent(device.userAgent())
+            .location(device.location())
             .lastAccessedAt(now)
             .createdAt(now)
             .updatedAt(now)
@@ -322,6 +332,66 @@ public class SessionService implements Managed {
       }
     }
     return result;
+  }
+
+  /**
+   * Stores what a pending login must later match, such as the id of the SAML request sent to the
+   * identity provider. Loses to any concurrent change of the session, and then returns empty.
+   */
+  public Optional<UserSession> recordPendingState(UserSession pendingSession, String state) {
+    return updatePendingSession(pendingSession, builder -> builder.state(state));
+  }
+
+  /**
+   * Attaches the account an identity provider vouched for to a pending login and returns the
+   * one-time code that completes it. The code goes back only to the browser that delivered the
+   * answer, and completing the login takes it together with the cookie of the browser that started
+   * the login, so only a browser that did both completes it. Only the code's hash is stored. The
+   * state it matched is cleared, so one answer is used once.
+   */
+  public Optional<String> recordPendingUser(UserSession pendingSession, User user) {
+    String completionCode = SessionIdGenerator.newSessionId();
+    return updatePendingSession(
+            pendingSession,
+            builder ->
+                builder
+                    .state(null)
+                    .nonce(completionCodeHash(completionCode))
+                    .userId(user.getId().toString())
+                    .username(user.getName())
+                    .email(user.getEmail()))
+        .map(recorded -> completionCode);
+  }
+
+  /** Whether {@code code} is the one-time code {@link #recordPendingUser} issued for the login. */
+  public boolean isCompletionCode(UserSession pendingSession, String code) {
+    String stored = pendingSession.getNonce();
+    return !nullOrEmpty(stored)
+        && !nullOrEmpty(code)
+        && MessageDigest.isEqual(
+            stored.getBytes(StandardCharsets.UTF_8),
+            completionCodeHash(code).getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static String completionCodeHash(String code) {
+    return DigestUtils.sha256Hex(code);
+  }
+
+  private Optional<UserSession> updatePendingSession(
+      UserSession pendingSession, UnaryOperator<UserSession.UserSessionBuilder> change) {
+    long expectedVersion = safeVersion(pendingSession);
+    UserSession updated =
+        change
+            .apply(pendingSession.toBuilder())
+            .updatedAt(now())
+            .version(expectedVersion + 1)
+            .build();
+    if (!repository.updateIfVersion(updated, expectedVersion)) {
+      cache.invalidate(pendingSession.getId());
+      return Optional.empty();
+    }
+    cache.put(updated.getId(), updated);
+    return Optional.of(updated);
   }
 
   public Optional<UserSession> getActiveSession(
@@ -419,12 +489,13 @@ public class SessionService implements Managed {
     return Optional.empty();
   }
 
-  private boolean isFromAnotherProvider(UserSession session) {
-    return authConfig != null
-        && authConfig.getProvider() != null
-        && !nullOrEmpty(session.getProvider())
-        && !SessionProviders.isSameProvider(
-            session.getProvider(), authConfig.getProvider().value());
+  /**
+   * Judged against the configuration this server runs now, so a reload applies at the next check.
+   */
+  public boolean isFromAnotherProvider(UserSession session) {
+    AuthenticationConfiguration current = authConfig;
+    return current != null
+        && SessionProviders.isFromAnotherProvider(session.getProvider(), current.getProvider());
   }
 
   /**
@@ -701,6 +772,50 @@ public class SessionService implements Managed {
       }
     }
     return revoked;
+  }
+
+  /** The user's live sign-in sessions, most recently used first. MCP sessions are not listed. */
+  public List<UserSession> listActiveSessions(String userId) {
+    long now = now();
+    return findRevocableSessions(userId).stream()
+        .filter(session -> session.getType() == SessionType.AUTH && !session.isExpired(now))
+        .sorted(Comparator.comparing(SessionService::lastAccessedOrZero).reversed())
+        .toList();
+  }
+
+  /**
+   * Revokes one of the user's own live sessions, found by its {@link UserSession#publicHandle()}.
+   * Returns {@code false} when none of the user's sessions has that handle, so callers cannot tell a
+   * stranger's session from a missing one, or when the revoke did not take effect.
+   */
+  public boolean revokeUserSession(String userId, String publicHandle) {
+    Optional<UserSession> ownSession =
+        nullOrEmpty(publicHandle)
+            ? Optional.empty()
+            : listActiveSessions(userId).stream()
+                .filter(session -> publicHandle.equals(session.publicHandle()))
+                .findFirst();
+    return ownSession
+        .flatMap(session -> revokeSession(session.getId()))
+        .filter(SessionService::isTerminal)
+        .isPresent();
+  }
+
+  /** Signs the user out everywhere except {@code keepSessionId}, which may be null. */
+  public int revokeOtherSessions(String userId, String keepSessionId) {
+    int revoked = 0;
+    for (UserSession session : listActiveSessions(userId)) {
+      boolean isOther = !session.getId().equals(keepSessionId);
+      if (isOther
+          && revokeSession(session.getId()).filter(SessionService::isTerminal).isPresent()) {
+        revoked++;
+      }
+    }
+    return revoked;
+  }
+
+  private static long lastAccessedOrZero(UserSession session) {
+    return session.getLastAccessedAt() == null ? 0L : session.getLastAccessedAt();
   }
 
   /**

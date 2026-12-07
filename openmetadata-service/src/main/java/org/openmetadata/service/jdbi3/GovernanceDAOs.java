@@ -18,11 +18,14 @@ import static org.openmetadata.service.jdbi3.locator.ConnectionType.MYSQL;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
 import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
+import org.jdbi.v3.sqlobject.customizer.BindMap;
+import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.openmetadata.schema.entity.data.DataContract;
@@ -90,11 +93,32 @@ public interface GovernanceDAOs {
       return false;
     }
 
+    /** Id and style of every styled domain, as JSON; served to chips by id from {@code /v1/domains/styles}. */
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT JSON_OBJECT('id', id, 'style', JSON_EXTRACT(json, '$.style')) FROM domain_entity"
+                + " WHERE JSON_EXTRACT(json, '$.style') IS NOT NULL",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT jsonb_build_object('id', id, 'style', json -> 'style')::text FROM domain_entity"
+                + " WHERE json -> 'style' IS NOT NULL",
+        connectionType = POSTGRES)
+    List<String> listStyles();
+
     /** Ids of the domain with {@code fqnHash} and of every domain nested under it. */
     @SqlQuery(
         "SELECT id FROM domain_entity WHERE fqnHash = :fqnHash OR fqnHash LIKE :fqnHashPrefix")
     List<String> listSubtreeIds(
         @Bind("fqnHash") String fqnHash, @Bind("fqnHashPrefix") String fqnHashPrefix);
+
+    /**
+     * Ids of several domain subtrees in one query; {@code condition} ORs {@code fqnHash = :hN} and
+     * {@code fqnHash LIKE :pN} over the bound hashes.
+     */
+    @SqlQuery("SELECT id FROM domain_entity WHERE <condition>")
+    List<String> listSubtreesIds(
+        @Define("condition") String condition, @BindMap Map<String, String> bindings);
 
     @Override
     default int listCount(ListFilter filter) {
@@ -218,6 +242,19 @@ public interface GovernanceDAOs {
     default String getTableName() {
       return "data_product_entity";
     }
+
+    /** Id and style of every styled data product, as JSON; served to chips by id from {@code /v1/domains/styles}. */
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT JSON_OBJECT('id', id, 'style', JSON_EXTRACT(json, '$.style')) FROM data_product_entity"
+                + " WHERE JSON_EXTRACT(json, '$.style') IS NOT NULL",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT jsonb_build_object('id', id, 'style', json -> 'style')::text FROM data_product_entity"
+                + " WHERE json -> 'style' IS NOT NULL",
+        connectionType = POSTGRES)
+    List<String> listStyles();
 
     @Override
     default Class<DataProduct> getEntityClass() {
@@ -365,6 +402,14 @@ public interface GovernanceDAOs {
     @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
     ChangeRequest findByTaskId(@BindUUID("taskId") UUID taskId);
 
+    @SqlQuery("SELECT * FROM change_request WHERE taskId IN (<taskIds>)")
+    @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
+    List<ChangeRequest> listByTaskIds(@BindList("taskIds") List<String> taskIds);
+
+    @SqlQuery("SELECT * FROM change_request WHERE id IN (<ids>)")
+    @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
+    List<ChangeRequest> listByIds(@BindList("ids") List<String> ids);
+
     @SqlQuery("SELECT COUNT(*) FROM change_request WHERE status = :status")
     int countByStatus(@Bind("status") String status);
 
@@ -437,6 +482,11 @@ public interface GovernanceDAOs {
     @SqlQuery(
         "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(updatedAt), 0)) FROM workflow_definition_entity")
     String workflowDefinitionEpoch();
+
+    // Workflows resolve the bots they list to bot users, so a bot created, deleted or reassigned to
+    // another user changes what they resolve to.
+    @SqlQuery("SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(updatedAt), 0)) FROM bot_entity")
+    String botEpoch();
 
     @SqlUpdate(
         "UPDATE change_request SET deliveryStatus = 'Pending', deliveryAttempts = 0,"

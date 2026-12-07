@@ -4,10 +4,16 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.openmetadata.service.apps.scheduler.OmAppJobListener.TRIGGER_TYPE_KEY;
 
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
+import org.apache.jena.rdf.model.ModelFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -21,12 +27,17 @@ import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.schema.entity.app.AppRunRecord;
+import org.openmetadata.schema.entity.data.Dashboard;
+import org.openmetadata.schema.system.EntityError;
 import org.openmetadata.schema.system.EventPublisherJob;
 import org.openmetadata.schema.system.IndexingError;
 import org.openmetadata.schema.system.Stats;
 import org.openmetadata.schema.system.StepStats;
 import org.openmetadata.schema.type.Relationship;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipDAO;
@@ -35,9 +46,14 @@ import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.RdfInfraDAOs.RdfReindexLockDAO;
 import org.openmetadata.service.jdbi3.RdfInfraDAOs.RdfReindexLockDAO.RdfReindexLockRecord;
+import org.openmetadata.service.jdbi3.TimeSeriesDAOs.AppExtensionTimeSeries;
 import org.openmetadata.service.rdf.RdfProjectionHealth;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.rebuild.RdfDatasetManager.BuildTarget;
+import org.openmetadata.service.rdf.storage.CompactionResult;
+import org.openmetadata.service.rdf.storage.RdfStorageInterface;
+import org.openmetadata.service.rdf.storage.RdfStorageLowDiskException;
 import org.openmetadata.service.search.SearchRepository;
 import org.quartz.JobDataMap;
 import org.quartz.JobDetail;
@@ -52,6 +68,9 @@ class RdfIndexAppTest {
   @Mock private SearchRepository searchRepository;
   @Mock private EntityRelationshipDAO relationshipDAO;
   @Mock private RdfReindexLockDAO reindexLockDAO;
+
+  private static final CompactionResult COMPACTED =
+      new CompactionResult(CompactionResult.Outcome.SUCCEEDED, "1", null, Duration.ZERO);
 
   private static MockedStatic<RdfRepository> rdfRepositoryMockedStatic;
   private static RdfRepository mockRdfRepository;
@@ -106,6 +125,29 @@ class RdfIndexAppTest {
     }
   }
 
+  /** What /rdf/status reports when {@code pushed} is the newest run and a completed run preceded it. */
+  private static RdfProjectionState projectionStateAfter(final AppRunRecord pushed) {
+    final AppExtensionTimeSeries runStore = mock(AppExtensionTimeSeries.class);
+    when(runStore.listAppExtensionByName(eq("RdfIndexApp"), anyInt(), eq(0), eq("status")))
+        .thenReturn(
+            List.of(
+                JsonUtils.pojoToJson(pushed),
+                JsonUtils.pojoToJson(
+                    new AppRunRecord()
+                        .withStatus(AppRunRecord.Status.COMPLETED)
+                        .withSuccessContext(
+                            RdfProjectionStateResolver.successContextForProjection(null, true)))));
+    return new RdfProjectionStateResolver(runStore, () -> false).resolve();
+  }
+
+  /** Reads the run history once RDF is on again: the run the app pushed is the only one. */
+  private static RdfProjectionStateResolver resolverAfter(final AppRunRecord pushed) {
+    final AppExtensionTimeSeries runStore = mock(AppExtensionTimeSeries.class);
+    when(runStore.listAppExtensionByName(eq("RdfIndexApp"), anyInt(), eq(0), eq("status")))
+        .thenReturn(List.of(JsonUtils.pojoToJson(pushed)));
+    return new RdfProjectionStateResolver(runStore, () -> false);
+  }
+
   @AfterEach
   void resetProjectionHealth() {
     RdfProjectionHealth.markReady();
@@ -123,8 +165,69 @@ class RdfIndexAppTest {
     lenient().when(mockRdfRepository.isEnabled()).thenReturn(true);
     lenient().when(mockRdfRepository.forRun(null, null, 0)).thenReturn(mockRdfRepository);
     lenient().when(mockRdfRepository.configuredAppendPayloadBytes()).thenReturn(16L << 20);
+    // The repository mock is shared by every test, so stub without invoking earlier answers.
+    lenient()
+        .doAnswer(
+            invocation ->
+                invocation.<Function<RdfRepository, ?>>getArgument(1).apply(mockRdfRepository))
+        .when(mockRdfRepository)
+        .withServingWritesPaused(anyString(), any());
+    lenient().doReturn(Duration.ofMinutes(5)).when(mockRdfRepository).maintenanceBudget();
+    lenient().doReturn(COMPACTED).when(mockRdfRepository).compact(any());
     clearInvocations(mockRdfRepository);
     rdfIndexApp = new RdfIndexApp(collectionDAO, searchRepository);
+  }
+
+  @Nested
+  @DisplayName("RDF not initialized tests")
+  class RdfNotInitializedTests {
+
+    @Test
+    @DisplayName("run completes with nothing indexed when RdfRepository was never initialized")
+    void runCompletesWhenRepositoryNotInitialized() throws Exception {
+      rdfRepositoryMockedStatic.when(RdfRepository::getInstanceOrNull).thenReturn(null);
+      rdfRepositoryMockedStatic
+          .when(RdfRepository::getInstance)
+          .thenThrow(new IllegalStateException("RdfRepository not initialized"));
+      try {
+        TestableRdfIndexApp testApp = new TestableRdfIndexApp(collectionDAO, searchRepository);
+        testApp.appRunRecord = new AppRunRecord().withStatus(AppRunRecord.Status.RUNNING);
+        EventPublisherJob jobConfig =
+            new EventPublisherJob()
+                .withEntities(Set.of("table"))
+                .withStatus(EventPublisherJob.Status.STARTED);
+        var jobDataField = RdfIndexApp.class.getDeclaredField("jobData");
+        jobDataField.setAccessible(true);
+        jobDataField.set(testApp, jobConfig);
+
+        JobExecutionContext context = mock(JobExecutionContext.class);
+        JobDetail jobDetail = mock(JobDetail.class);
+        lenient().when(context.getJobDetail()).thenReturn(jobDetail);
+        lenient().when(jobDetail.getJobDataMap()).thenReturn(new JobDataMap());
+        lenient().when(jobDetail.getKey()).thenReturn(JobKey.jobKey("rdf-index-test"));
+
+        assertDoesNotThrow(() -> testApp.execute(context));
+
+        assertEquals(EventPublisherJob.Status.COMPLETED, testApp.getJobData().getStatus());
+        assertNull(testApp.getJobData().getFailure());
+        assertTrue(testApp.pushedUpdate, "skipped run must push a final status update");
+        assertEquals(AppRunRecord.Status.COMPLETED, testApp.pushedRecord.getStatus());
+        assertNull(testApp.pushedRecord.getFailureContext());
+        assertEquals(
+            Boolean.TRUE,
+            testApp
+                .pushedRecord
+                .getSuccessContext()
+                .getAdditionalProperties()
+                .get("projectionUnchanged"));
+        assertEquals(RdfProjectionState.REBUILDING, resolverAfter(testApp.pushedRecord).resolve());
+      } finally {
+        rdfRepositoryMockedStatic
+            .when(RdfRepository::getInstanceOrNull)
+            .thenReturn(mockRdfRepository);
+        rdfRepositoryMockedStatic.when(RdfRepository::getInstance).thenReturn(mockRdfRepository);
+      }
+    }
   }
 
   @Nested
@@ -186,6 +289,7 @@ class RdfIndexAppTest {
       assertTrue(testApp.getJobData().getFailure().getMessage().contains("deferred"));
       assertTrue(testApp.pushedUpdate, "deferred run must push a final status update");
       verify(mockRdfRepository, never()).ensureStorageReady();
+      assertEquals(RdfProjectionState.READY, projectionStateAfter(testApp.pushedRecord));
     }
 
     @Test
@@ -298,7 +402,7 @@ class RdfIndexAppTest {
       // Order matters: an un-cleared reuse would merge the previous rebuild's triples.
       InOrder order = inOrder(mockRdfRepository, buildRepository);
       order.verify(buildRepository).clearAll();
-      order.verify(buildRepository).compactStorage();
+      order.verify(buildRepository).compact(any());
       order.verify(buildRepository).reloadOntologies();
     }
 
@@ -314,6 +418,25 @@ class RdfIndexAppTest {
 
       assertNull(buildField.get(testApp));
       verify(mockRdfRepository, never()).activateDataset(anyString(), anyString(), anyString());
+      verify(mockRdfRepository, never()).clearRetiredDataset(anyString());
+    }
+
+    @Test
+    @DisplayName(
+        "the dataset a promotion retired is emptied; a failure there does not fail the run")
+    void retiredDatasetIsEmptiedBestEffort() throws Exception {
+      TestableRdfIndexApp testApp = appWith(true, true);
+      var method = RdfIndexApp.class.getDeclaredMethod("clearRetiredDataset", String.class);
+      method.setAccessible(true);
+      doReturn(COMPACTED).when(mockRdfRepository).clearRetiredDataset("openmetadata");
+
+      method.invoke(testApp, "openmetadata");
+      verify(mockRdfRepository).clearRetiredDataset("openmetadata");
+
+      doThrow(new IllegalStateException("Fuseki unavailable"))
+          .when(mockRdfRepository)
+          .clearRetiredDataset("openmetadata");
+      assertDoesNotThrow(() -> method.invoke(testApp, "openmetadata"));
     }
   }
 
@@ -389,7 +512,7 @@ class RdfIndexAppTest {
       promote(testApp);
 
       InOrder promotion = inOrder(mockRdfRepository);
-      promotion.verify(mockRdfRepository).compactStorage();
+      promotion.verify(mockRdfRepository).compact(any());
       promotion
           .verify(mockRdfRepository)
           .activateDataset(eq("openmetadata_a"), eq("run-1"), anyString());
@@ -406,7 +529,7 @@ class RdfIndexAppTest {
                 return null;
               })
           .when(mockRdfRepository)
-          .compactStorage();
+          .compact(any());
 
       assertThrows(java.util.concurrent.CancellationException.class, () -> promote(testApp));
 
@@ -593,29 +716,12 @@ class RdfIndexAppTest {
     @Test
     @DisplayName("A run that finds another run holding the lock is skipped, not failed")
     void runFindingTheLockHeldEndsStoppedNamingTheHolder() throws Exception {
-      when(reindexLockDAO.tryAcquireLock(
-              anyString(), anyString(), anyString(), anyLong(), anyLong()))
-          .thenReturn(false);
-      when(reindexLockDAO.findByKey("RDF_REINDEX_LOCK"))
-          .thenReturn(
-              new RdfReindexLockRecord(
-                  "RDF_REINDEX_LOCK", "run-9", "server-b", 1L, 1L, Long.MAX_VALUE));
+      givenLockHeldByAnotherRun();
       final TestableRdfIndexApp testApp = new TestableRdfIndexApp(collectionDAO, searchRepository);
       testApp.appRunRecord = new AppRunRecord().withStatus(AppRunRecord.Status.RUNNING);
-      final EventPublisherJob jobConfig =
-          new EventPublisherJob()
-              .withEntities(Set.of("table"))
-              .withStatus(EventPublisherJob.Status.STARTED);
-      var jobDataField = RdfIndexApp.class.getDeclaredField("jobData");
-      jobDataField.setAccessible(true);
-      jobDataField.set(testApp, jobConfig);
-      final JobExecutionContext context = mock(JobExecutionContext.class);
-      final JobDetail jobDetail = mock(JobDetail.class);
-      lenient().when(context.getJobDetail()).thenReturn(jobDetail);
-      lenient().when(jobDetail.getJobDataMap()).thenReturn(new JobDataMap());
-      lenient().when(jobDetail.getKey()).thenReturn(JobKey.jobKey("rdf-index-test"));
+      final EventPublisherJob jobConfig = startedJob(testApp);
 
-      testApp.execute(context);
+      testApp.execute(jobContext());
 
       assertEquals(EventPublisherJob.Status.STOPPED, jobConfig.getStatus());
       assertEquals(AppRunRecord.Status.STOPPED, testApp.pushedRecord.getStatus());
@@ -623,6 +729,80 @@ class RdfIndexAppTest {
       assertTrue(reason.contains("server 'server-b' (run run-9)"), reason);
       verify(mockRdfRepository, never()).ensureStorageReady();
       verify(reindexLockDAO, never()).releaseLock(anyString(), anyString());
+      assertEquals(RdfProjectionState.READY, projectionStateAfter(testApp.pushedRecord));
+    }
+
+    @Test
+    @DisplayName("A run that cannot take the lock fails but leaves the projection state alone")
+    void runThatCannotTakeTheLockLeavesTheProjectionStateAlone() throws Exception {
+      when(reindexLockDAO.tryAcquireLock(
+              anyString(), anyString(), anyString(), anyLong(), anyLong()))
+          .thenThrow(new IllegalStateException("lock table unavailable"));
+      final TestableRdfIndexApp testApp = new TestableRdfIndexApp(collectionDAO, searchRepository);
+      testApp.appRunRecord = new AppRunRecord().withStatus(AppRunRecord.Status.RUNNING);
+      startedJob(testApp);
+
+      testApp.execute(jobContext());
+
+      assertEquals(AppRunRecord.Status.FAILED, testApp.pushedRecord.getStatus());
+      assertEquals(RdfProjectionState.READY, projectionStateAfter(testApp.pushedRecord));
+    }
+
+    @Test
+    @DisplayName("A real failure after a skipped run still marks the projection degraded")
+    void realFailureAfterASkippedRunStillMarksTheProjectionDegraded() throws Exception {
+      givenLockHeldByAnotherRun();
+      final TestableRdfIndexApp testApp = new TestableRdfIndexApp(collectionDAO, searchRepository);
+      testApp.appRunRecord = new AppRunRecord().withStatus(AppRunRecord.Status.RUNNING);
+      startedJob(testApp);
+      testApp.execute(jobContext());
+      assertEquals(AppRunRecord.Status.STOPPED, testApp.pushedRecord.getStatus());
+      assertEquals(RdfProjectionState.READY, projectionStateAfter(testApp.pushedRecord));
+
+      when(reindexLockDAO.tryAcquireLock(
+              anyString(), anyString(), anyString(), anyLong(), anyLong()))
+          .thenReturn(true);
+      final String failure = "Fuseki unreachable";
+      doThrow(new IllegalStateException(failure)).when(mockRdfRepository).ensureStorageReady();
+      try {
+        testApp.execute(jobContext());
+      } finally {
+        doNothing().when(mockRdfRepository).ensureStorageReady();
+      }
+
+      assertEquals(AppRunRecord.Status.FAILED, testApp.pushedRecord.getStatus());
+      assertTrue(testApp.getJobData().getFailure().getMessage().contains(failure));
+      assertEquals(RdfProjectionState.DEGRADED, projectionStateAfter(testApp.pushedRecord));
+    }
+
+    private void givenLockHeldByAnotherRun() {
+      when(reindexLockDAO.tryAcquireLock(
+              anyString(), anyString(), anyString(), anyLong(), anyLong()))
+          .thenReturn(false);
+      when(reindexLockDAO.findByKey("RDF_REINDEX_LOCK"))
+          .thenReturn(
+              new RdfReindexLockRecord(
+                  "RDF_REINDEX_LOCK", "run-9", "server-b", 1L, 1L, Long.MAX_VALUE));
+    }
+
+    private EventPublisherJob startedJob(final TestableRdfIndexApp testApp) throws Exception {
+      final EventPublisherJob jobConfig =
+          new EventPublisherJob()
+              .withEntities(Set.of("table"))
+              .withStatus(EventPublisherJob.Status.STARTED);
+      var jobDataField = RdfIndexApp.class.getDeclaredField("jobData");
+      jobDataField.setAccessible(true);
+      jobDataField.set(testApp, jobConfig);
+      return jobConfig;
+    }
+
+    private JobExecutionContext jobContext() {
+      final JobExecutionContext context = mock(JobExecutionContext.class);
+      final JobDetail jobDetail = mock(JobDetail.class);
+      lenient().when(context.getJobDetail()).thenReturn(jobDetail);
+      lenient().when(jobDetail.getJobDataMap()).thenReturn(new JobDataMap());
+      lenient().when(jobDetail.getKey()).thenReturn(JobKey.jobKey("rdf-index-test"));
+      return context;
     }
 
     private RdfReindexRunLock lock() {
@@ -896,15 +1076,78 @@ class RdfIndexAppTest {
       }
 
       // TDB2 copies index pages even for append-only transactions. Reclaim both the old
-      // generation before loading and the intermediate pages produced by the new load.
+      // generation before loading and the intermediate pages produced by the new load, each with
+      // live writes paused, because Fuseki blocks writers for the whole operation.
       InOrder recreateFlow = inOrder(mockRdfRepository);
-      recreateFlow.verify(mockRdfRepository).clearAll();
-      recreateFlow.verify(mockRdfRepository).compactStorage();
+      recreateFlow.verify(mockRdfRepository).withServingWritesPaused(anyString(), any());
+      recreateFlow.verify(mockRdfRepository).clearAllAsMaintenance(Duration.ofMinutes(5));
+      recreateFlow.verify(mockRdfRepository).compact(Duration.ofMinutes(5));
       recreateFlow.verify(mockRdfRepository).reloadOntologies();
-      recreateFlow.verify(mockRdfRepository).compactStorage();
-      verify(mockRdfRepository, times(2)).compactStorage();
+      recreateFlow.verify(mockRdfRepository).withServingWritesPaused(anyString(), any());
+      recreateFlow.verify(mockRdfRepository).compact(Duration.ofMinutes(5));
+      verify(mockRdfRepository, never()).clearAll();
       assertEquals(EventPublisherJob.Status.COMPLETED, jobConfig.getStatus());
       assertFalse(RdfProjectionHealth.isDegraded());
+    }
+
+    @Test
+    @DisplayName("A clear that fails still compacts, then fails the run without reloading")
+    void clearThatFailsStillCompactsAndFailsTheRun() throws Exception {
+      doThrow(new IllegalStateException("Fuseki refused the update"))
+          .when(mockRdfRepository)
+          .clearAllAsMaintenance(any());
+      try {
+        final EventPublisherJob jobConfig = executeInPlaceRebuild();
+
+        verify(mockRdfRepository).compact(any());
+        verify(mockRdfRepository, never()).reloadOntologies();
+        assertEquals(EventPublisherJob.Status.FAILED, jobConfig.getStatus());
+        assertTrue(
+            jobConfig.getFailure().getMessage().contains("Fuseki refused the update"),
+            jobConfig.getFailure().getMessage());
+      } finally {
+        doNothing().when(mockRdfRepository).clearAllAsMaintenance(any());
+      }
+    }
+
+    @Test
+    @DisplayName("A clear the disk guard refuses compacts to make room, then clears and succeeds")
+    void clearRefusedForLowDiskCompactsThenRetries() throws Exception {
+      doThrow(new RdfStorageLowDiskException("maintenanceUpdate"))
+          .doNothing()
+          .when(mockRdfRepository)
+          .clearAllAsMaintenance(any());
+      try {
+        final EventPublisherJob jobConfig = executeInPlaceRebuild();
+
+        final InOrder reset = inOrder(mockRdfRepository);
+        reset.verify(mockRdfRepository).clearAllAsMaintenance(any());
+        reset.verify(mockRdfRepository).compact(any());
+        reset.verify(mockRdfRepository).clearAllAsMaintenance(any());
+        reset.verify(mockRdfRepository).compact(any());
+        reset.verify(mockRdfRepository).reloadOntologies();
+        assertEquals(EventPublisherJob.Status.COMPLETED, jobConfig.getStatus());
+      } finally {
+        doNothing().when(mockRdfRepository).clearAllAsMaintenance(any());
+      }
+    }
+
+    @Test
+    @DisplayName("A clear refused again after making room fails the run after a final compaction")
+    void clearRefusedTwiceFailsTheRunAfterCompacting() throws Exception {
+      doThrow(new RdfStorageLowDiskException("maintenanceUpdate"))
+          .when(mockRdfRepository)
+          .clearAllAsMaintenance(any());
+      try {
+        final EventPublisherJob jobConfig = executeInPlaceRebuild();
+
+        verify(mockRdfRepository, times(2)).clearAllAsMaintenance(any());
+        verify(mockRdfRepository, times(2)).compact(any());
+        verify(mockRdfRepository, never()).reloadOntologies();
+        assertEquals(EventPublisherJob.Status.FAILED, jobConfig.getStatus());
+      } finally {
+        doNothing().when(mockRdfRepository).clearAllAsMaintenance(any());
+      }
     }
 
     @Test
@@ -918,7 +1161,7 @@ class RdfIndexAppTest {
                 return null;
               })
           .when(mockRdfRepository)
-          .clearAll();
+          .clearAllAsMaintenance(any());
       try {
         final EventPublisherJob jobConfig = executeInPlaceRebuild();
 
@@ -926,7 +1169,7 @@ class RdfIndexAppTest {
         assertEquals(EventPublisherJob.Status.COMPLETED, jobConfig.getStatus());
         assertFalse(RdfProjectionHealth.isDegraded());
       } finally {
-        doNothing().when(mockRdfRepository).clearAll();
+        doNothing().when(mockRdfRepository).clearAllAsMaintenance(any());
       }
     }
 
@@ -948,12 +1191,51 @@ class RdfIndexAppTest {
     }
 
     private EventPublisherJob executeInPlaceRebuild() throws Exception {
+      return executeTableRun(true, Set.of());
+    }
+
+    @Test
+    @DisplayName("A completed recreate of some entity types leaves the projection degraded")
+    void aRecreateOfSomeEntityTypesDoesNotRepairTheProjection() throws Exception {
+      RdfProjectionHealth.markDegraded();
+
+      final EventPublisherJob job = executeTableRun(true, Set.of("table", "dashboard"));
+
+      assertEquals(EventPublisherJob.Status.COMPLETED, job.getStatus());
+      assertTrue(RdfProjectionHealth.isDegraded());
+    }
+
+    @Test
+    @DisplayName("A completed incremental run leaves the projection degraded")
+    void anIncrementalRunDoesNotRepairTheProjection() throws Exception {
+      RdfProjectionHealth.markDegraded();
+
+      final EventPublisherJob job = executeTableRun(false, Set.of("table"));
+
+      assertEquals(EventPublisherJob.Status.COMPLETED, job.getStatus());
+      assertTrue(RdfProjectionHealth.isDegraded());
+    }
+
+    /** Runs the app over tables on an installation that has the given entity types. */
+    private EventPublisherJob executeTableRun(
+        final boolean recreateIndex, final Set<String> installedEntityTypes) throws Exception {
+      return runEntities("table", recreateIndex, installedEntityTypes, (repository, dao) -> {})
+          .getJobData();
+    }
+
+    /** Runs the app over one entity type whose repository {@code rows} sets up. */
+    private TestableRdfIndexApp runEntities(
+        final String entityType,
+        final boolean recreateIndex,
+        final Set<String> installedEntityTypes,
+        final BiConsumer<EntityRepository<EntityInterface<?>>, EntityDAO<EntityInterface<?>>> rows)
+        throws Exception {
       final TestableRdfIndexApp testApp = new TestableRdfIndexApp(collectionDAO, searchRepository);
       testApp.appRunRecord = new AppRunRecord().withStatus(AppRunRecord.Status.RUNNING);
       final EventPublisherJob jobConfig =
           new EventPublisherJob()
-              .withEntities(Set.of("table"))
-              .withRecreateIndex(true)
+              .withEntities(Set.of(entityType))
+              .withRecreateIndex(recreateIndex)
               .withStatus(EventPublisherJob.Status.STARTED);
       var jobDataField = RdfIndexApp.class.getDeclaredField("jobData");
       jobDataField.setAccessible(true);
@@ -965,6 +1247,7 @@ class RdfIndexAppTest {
       EntityDAO<EntityInterface<?>> entityDAO = mock(EntityDAO.class);
       lenient().when(repository.getDao()).thenReturn(entityDAO);
       lenient().when(entityDAO.listTotalCount()).thenReturn(0);
+      rows.accept(repository, entityDAO);
 
       JobExecutionContext context = mock(JobExecutionContext.class);
       JobDetail jobDetail = mock(JobDetail.class);
@@ -973,15 +1256,90 @@ class RdfIndexAppTest {
       lenient().when(jobDetail.getKey()).thenReturn(JobKey.jobKey("rdf-index-test"));
 
       try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
-        entityMock.when(() -> Entity.getEntityRepository("table")).thenReturn(repository);
+        entityMock.when(Entity::getEntityList).thenReturn(installedEntityTypes);
+        entityMock.when(() -> Entity.getEntityRepository(anyString())).thenReturn(repository);
 
         testApp.execute(context);
       }
-      return jobConfig;
+      return testApp;
     }
 
     @Test
-    @DisplayName("Should still call compactStorage at end of incremental run (free-space hygiene)")
+    @DisplayName("A full rebuild that loads every entity cleanly stamps the projection current")
+    void aCleanFullRebuildStampsTheProjectionCurrent() throws Exception {
+      final Dashboard dashboard = revenue();
+      final TestableRdfIndexApp app =
+          runEntities(
+              "dashboard",
+              true,
+              Set.of("dashboard"),
+              (repository, dao) ->
+                  onePage(repository, dao, dashboard, new ResultList<>(List.of(dashboard))));
+
+      assertEquals(AppRunRecord.Status.COMPLETED, app.pushedRecord.getStatus());
+      assertEquals(RdfProjectionState.READY, resolverAfter(app.pushedRecord).resolve());
+    }
+
+    @Test
+    @DisplayName(
+        "A full rebuild that indexed an entity from stored data only leaves the projection"
+            + " degraded")
+    void aRebuildWithAStoredDataOnlyEntityIsNotStampedCurrent() throws Exception {
+      final Dashboard dashboard = revenue();
+      final EntityError storedOnly =
+          new EntityError().withMessage("owners could not be loaded").withEntity(dashboard);
+      final TestableRdfIndexApp app =
+          runEntities(
+              "dashboard",
+              true,
+              Set.of("dashboard"),
+              (repository, dao) ->
+                  onePage(
+                      repository,
+                      dao,
+                      dashboard,
+                      new ResultList<>(List.of(), List.of(storedOnly), null, null, 1)));
+
+      assertEquals(AppRunRecord.Status.COMPLETED, app.pushedRecord.getStatus());
+      assertEquals(RdfProjectionState.DEGRADED, resolverAfter(app.pushedRecord).resolve());
+    }
+
+    private static Dashboard revenue() {
+      return new Dashboard()
+          .withId(UUID.randomUUID())
+          .withName("revenue")
+          .withFullyQualifiedName("looker.revenue");
+    }
+
+    /** One page holding {@code dashboard}, which loads as {@code loaded} and translates. */
+    private void onePage(
+        final EntityRepository<EntityInterface<?>> repository,
+        final EntityDAO<EntityInterface<?>> dao,
+        final Dashboard dashboard,
+        final ResultList<EntityInterface<?>> loaded) {
+      final String row = JsonUtils.pojoToJson(dashboard);
+      lenient().when(dao.listTotalCount()).thenReturn(1);
+      lenient()
+          .when(dao.listAfter(any(), anyInt(), anyString(), anyString()))
+          .thenReturn(List.of(row), List.of());
+      lenient().when(repository.hydrate(eq(List.of(row)), any(), any())).thenReturn(loaded);
+      lenient()
+          .when(mockRdfRepository.translateEntities(any()))
+          .thenReturn(
+              List.of(
+                  new RdfStorageInterface.EntityWriteRequest(
+                      "dashboard", dashboard.getId(), ModelFactory.createDefaultModel())));
+      lenient().when(repository.getEntityType()).thenReturn("dashboard");
+      lenient().doReturn(Dashboard.class).when(repository).getEntityClass();
+      lenient()
+          .when(repository.getCursorValue(any(), any()))
+          .thenReturn(
+              JsonUtils.pojoToJson(
+                  Map.of("name", dashboard.getName(), "id", dashboard.getId().toString())));
+    }
+
+    @Test
+    @DisplayName("Should still compact at the end of an incremental run (free-space hygiene)")
     void testCompactStorageStillFiresOnIncrementalIndex() throws Exception {
       TestableRdfIndexApp testApp = new TestableRdfIndexApp(collectionDAO, searchRepository);
       testApp.appRunRecord = new AppRunRecord().withStatus(AppRunRecord.Status.RUNNING);
@@ -1015,9 +1373,10 @@ class RdfIndexAppTest {
         testApp.execute(context);
       }
 
-      verify(mockRdfRepository, never()).clearAll();
+      verify(mockRdfRepository, never()).clearAllAsMaintenance(any());
       verify(mockRdfRepository, never()).reloadOntologies();
-      verify(mockRdfRepository).compactStorage();
+      verify(mockRdfRepository).withServingWritesPaused(anyString(), any());
+      verify(mockRdfRepository).compact(Duration.ofMinutes(5));
     }
 
     @Test
@@ -1101,6 +1460,126 @@ class RdfIndexAppTest {
       }
 
       verify(mockRdfRepository, never()).clearAllGlossaryTermRelations();
+    }
+
+    @Test
+    @DisplayName(
+        "Non-destructive partial reindex after versioned full rebuild preserves READY;"
+            + " destructive or pre-upgrade partial runs stay DEGRADED")
+    void testPartialReindexAuthProjectionVersionPreservation() throws Exception {
+      @SuppressWarnings("unchecked")
+      EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+      @SuppressWarnings("unchecked")
+      EntityDAO<EntityInterface<?>> entityDAO = mock(EntityDAO.class);
+      lenient().when(repository.getDao()).thenReturn(entityDAO);
+      lenient().when(entityDAO.listTotalCount()).thenReturn(0);
+
+      AppExtensionTimeSeries runStore = mock(AppExtensionTimeSeries.class);
+      when(collectionDAO.appExtensionTimeSeriesDao()).thenReturn(runStore);
+
+      String currentRunning =
+          JsonUtils.pojoToJson(
+              new AppRunRecord().withStartTime(200L).withStatus(AppRunRecord.Status.RUNNING));
+      String fullVersionedPrior =
+          JsonUtils.pojoToJson(
+              new AppRunRecord()
+                  .withStartTime(100L)
+                  .withStatus(AppRunRecord.Status.COMPLETED)
+                  .withSuccessContext(
+                      RdfProjectionStateResolver.successContextForProjection(null, true)));
+      String preUpgradePrior =
+          JsonUtils.pojoToJson(
+              new AppRunRecord().withStartTime(100L).withStatus(AppRunRecord.Status.COMPLETED));
+
+      // 1. Full versioned rebuild -> non-destructive partial reindex (recreateIndex=false): READY
+      when(runStore.listAppExtensionByName(eq("RdfIndexApp"), anyInt(), eq(0), eq("status")))
+          .thenReturn(List.of(currentRunning, fullVersionedPrior));
+      AppRunRecord incrementalAfterFull = runPartialReindex(repository, false, 200L);
+      assertEquals(RdfProjectionState.READY, resolverAfter(incrementalAfterFull).resolve());
+
+      // 2. Full versioned rebuild -> destructive partial rebuild (recreateIndex=true): DEGRADED
+      AppRunRecord destructivePartial = runPartialReindex(repository, true, 200L);
+      assertEquals(RdfProjectionState.DEGRADED, resolverAfter(destructivePartial).resolve());
+
+      // 3. Pre-upgrade graph -> non-destructive partial reindex (recreateIndex=false): DEGRADED
+      when(runStore.listAppExtensionByName(eq("RdfIndexApp"), anyInt(), eq(0), eq("status")))
+          .thenReturn(List.of(currentRunning, preUpgradePrior));
+      AppRunRecord partialOnPreUpgrade = runPartialReindex(repository, false, 200L);
+      assertEquals(RdfProjectionState.DEGRADED, resolverAfter(partialOnPreUpgrade).resolve());
+    }
+
+    @Test
+    @DisplayName(
+        "Only a full rebuild, or a non-destructive partial run over a current graph, keeps the"
+            + " authorization projection version")
+    void theAuthProjectionVersionFollowsTheRunsScope() throws Exception {
+      @SuppressWarnings("unchecked")
+      EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getEntityList).thenReturn(Set.of("table", "dashboard"));
+        entityMock.when(() -> Entity.getEntityRepository(anyString())).thenReturn(repository);
+        Set<String> all = Set.of("table", "dashboard");
+        Set<String> partial = Set.of("table");
+
+        // A full rebuild stamps the version; a non-destructive partial run over a current graph
+        // keeps it.
+        assertTrue(appAfterRun(all, true, false).authProjectionCurrentAfterRun());
+        assertTrue(appAfterRun(partial, false, true).authProjectionCurrentAfterRun());
+        // A destructive partial run, or one over a pre-upgrade graph, never does.
+        assertFalse(appAfterRun(partial, true, true).authProjectionCurrentAfterRun());
+        assertFalse(appAfterRun(partial, false, false).authProjectionCurrentAfterRun());
+      }
+    }
+
+    private RdfIndexApp appAfterRun(
+        Set<String> entities, boolean recreateIndex, boolean priorProjectionCurrent)
+        throws Exception {
+      RdfIndexApp app = new TestableRdfIndexApp(collectionDAO, searchRepository);
+      setField(
+          app,
+          "jobData",
+          new EventPublisherJob()
+              .withEntities(entities)
+              .withRecreateIndex(recreateIndex)
+              .withStatus(EventPublisherJob.Status.COMPLETED));
+      setField(app, "priorAuthProjectionCurrent", priorProjectionCurrent);
+      return app;
+    }
+
+    private static void setField(RdfIndexApp app, String name, Object value) throws Exception {
+      var field = RdfIndexApp.class.getDeclaredField(name);
+      field.setAccessible(true);
+      field.set(app, value);
+    }
+
+    private AppRunRecord runPartialReindex(
+        EntityRepository<EntityInterface<?>> repository, boolean recreateIndex, long startTime)
+        throws Exception {
+      TestableRdfIndexApp testApp = new TestableRdfIndexApp(collectionDAO, searchRepository);
+      testApp.appRunRecord =
+          new AppRunRecord().withStartTime(startTime).withStatus(AppRunRecord.Status.RUNNING);
+
+      EventPublisherJob jobConfig =
+          new EventPublisherJob()
+              .withEntities(Set.of("table"))
+              .withRecreateIndex(recreateIndex)
+              .withStatus(EventPublisherJob.Status.STARTED);
+      var jobDataField = RdfIndexApp.class.getDeclaredField("jobData");
+      jobDataField.setAccessible(true);
+      jobDataField.set(testApp, jobConfig);
+
+      JobExecutionContext context = mock(JobExecutionContext.class);
+      JobDetail jobDetail = mock(JobDetail.class);
+      when(context.getJobDetail()).thenReturn(jobDetail);
+      when(jobDetail.getJobDataMap()).thenReturn(new JobDataMap());
+      when(jobDetail.getKey()).thenReturn(JobKey.jobKey("rdf-index-test"));
+
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getEntityList).thenReturn(Set.of("table", "dashboard"));
+        entityMock.when(() -> Entity.getEntityRepository(anyString())).thenReturn(repository);
+        testApp.execute(context);
+      }
+      return testApp.pushedRecord;
     }
   }
 }

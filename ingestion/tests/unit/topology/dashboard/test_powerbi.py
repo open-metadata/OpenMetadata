@@ -8,7 +8,7 @@ from metadata.generated.schema.entity.data.dashboardDataModel import (
     DashboardDataModel,
     DataModelType,
 )
-from metadata.generated.schema.entity.data.table import Column, DataType
+from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
@@ -17,9 +17,11 @@ from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.lineage.parser import LineageParser
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.models.topology import TopologyContextManager
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.dashboard.powerbi.metadata import PowerbiSource
 from metadata.ingestion.source.dashboard.powerbi.models import (
     Dataflow,
@@ -34,6 +36,7 @@ from metadata.ingestion.source.dashboard.powerbi.models import (
     Group,
     PowerBiColumns,
     PowerBIDashboard,
+    PowerBiMeasures,
     PowerBIReport,
     PowerBiTable,
     PowerBITableSource,
@@ -668,6 +671,26 @@ MOCK_DATASET_FROM_WORKSPACE_V3 = Dataset(
         },
     ],
 )
+MOCK_DATASET_WITH_QUERY_PARAMETERS = Dataset(
+    id="testdataset",
+    name="Test Dataset",
+    tables=[],
+    expressions=[
+        {"name": "P_SNOWFLAKE", "expression": '"-acct-" meta [IsParameterQuery=true, Type="Text"]'},
+        {"name": "P_SNOWFLAKE_DB", "expression": '"SALES_DB" meta [IsParameterQuery=true, Type="Text"]'},
+        {"name": "P_SNOWFLAKE_SCHEMA", "expression": '"REPORTING" meta [IsParameterQuery=true, Type="Text"]'},
+        {"name": "DBSchema", "expression": '"SALES_DB.REPORTING." meta [IsParameterQuery=true, Type="Text"]'},
+    ],
+)
+
+
+def _snowflake_native_query(sql: str) -> str:
+    return (
+        'let\n    Source = Value.NativeQuery(Snowflake.Databases("org"&P_SNOWFLAKE&"east1.snowflakecomputing.com",'
+        f'"WH"){{[Name="SALES_DB"]}}[Data], "{sql}", null, [EnableFolding=true])\nin\n    Source'
+    )
+
+
 MOCK_DASHBOARD_DATA_MODEL = DashboardDataModel(
     name="dummy_datamodel",
     id=uuid.uuid4(),
@@ -714,8 +737,7 @@ class PowerBIUnitTest(TestCase):
 
     @patch("metadata.ingestion.source.dashboard.dashboard_service.DashboardServiceSource.test_connection")
     @patch("metadata.ingestion.source.dashboard.dashboard_service.create_connection")
-    def __init__(self, methodName, create_connection, test_connection) -> None:  # noqa: N803
-        super().__init__(methodName)
+    def setUp(self, create_connection, test_connection) -> None:
         create_connection.return_value.client = False
         test_connection.return_value = False
         self.config = OpenMetadataWorkflowConfig.model_validate(mock_config)
@@ -1124,6 +1146,44 @@ class PowerBIUnitTest(TestCase):
         self.assertEqual(result["database"], "MANUFACTURING_BUSINESS_DATA_PRODUCTS")
         self.assertEqual(result["schema"], "INVENTORY_BY_PURPOSE")
         self.assertEqual(result["table"], "CUSTOMER_TABLE")
+
+    @patch.object(WorkspaceState, "find_dataset", return_value=MOCK_DATASET_WITH_QUERY_PARAMETERS)
+    def test_snowflake_native_query_resolves_dataset_parameters(self, *_):
+        expected = [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS_WEEKLY"}]
+        for sql in (
+            'select distinct * from  " & P_SNOWFLAKE_DB &"." & P_SNOWFLAKE_SCHEMA & ".ORDERS_WEEKLY where Period_Type<>\'WEEK\'',
+            'select * from "&DBSchema&"ORDERS_WEEKLY',
+        ):
+            with self.subTest(sql=sql):
+                result = self.powerbi._parse_snowflake_source(_snowflake_native_query(sql), MOCK_DASHBOARD_DATA_MODEL)
+                self.assertEqual(result, expected)
+
+    @patch.object(WorkspaceState, "find_dataset", return_value=MOCK_DATASET_WITH_QUERY_PARAMETERS)
+    def test_snowflake_native_query_multiline_layout(self, *_):
+        expression = (
+            "let\n    Source =\n        Value.NativeQuery(\n            Snowflake.Databases(\n"
+            '                "org" & P_SNOWFLAKE & "east1.snowflakecomputing.com", "WH"\n'
+            '            ){[Name="SALES_DB"]}[Data],\n            "select * from " & DBSchema & "ORDERS_WEEKLY"  , null\n'
+            "        )\nin\n    Source"
+        )
+        result = self.powerbi._parse_snowflake_source(expression, MOCK_DASHBOARD_DATA_MODEL)
+        assert result == [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS_WEEKLY"}]
+
+    @patch.object(WorkspaceState, "find_dataset", return_value=MOCK_DATASET_WITH_QUERY_PARAMETERS)
+    def test_snowflake_native_query_unknown_parameter_stays_unresolved(self, *_):
+        sql = 'select * from " & P_UNKNOWN & ".REPORTING.ORDERS_WEEKLY'
+        result = self.powerbi._parse_snowflake_source(_snowflake_native_query(sql), MOCK_DASHBOARD_DATA_MODEL)
+        assert result == [{"database": None, "schema": "REPORTING", "table": "ORDERS_WEEKLY"}]
+
+    @patch.object(WorkspaceState, "find_dataset", return_value=MOCK_DATASET_WITH_QUERY_PARAMETERS)
+    def test_snowflake_native_query_skips_commented_out_step(self, *_):
+        old_step = _snowflake_native_query("select * from SALES_DB.REPORTING.ORDERS_OLD")
+        expression = (
+            f"/* {old_step} */\n// {old_step.splitlines()[1]}\n"
+            f"{_snowflake_native_query('select * from SALES_DB.REPORTING.ORDERS_WEEKLY')}"
+        )
+        result = self.powerbi._parse_snowflake_source(expression, MOCK_DASHBOARD_DATA_MODEL)
+        assert result == [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS_WEEKLY"}]
 
     @pytest.mark.order(12)
     def test_create_dataset_upstream_dataset_column_lineage(self):
@@ -1812,6 +1872,83 @@ class PowerBIUnitTest(TestCase):
         result = self.powerbi._extract_tables_from_sql("", "db", "server")
         assert result is None
 
+    @pytest.mark.order(40)
+    def test_extract_tables_from_sql_line_comment_ends_at_its_line(self):
+        """
+        A -- comment must only comment out its own #(lf)-separated line,
+        not every table referenced after it.
+        """
+        result = self.powerbi._extract_tables_from_sql(
+            "SELECT yr.res_id,--some comment#(lf)  yr.res_periodTo#(lf)"
+            "FROM yachtReservation yr#(lf)"
+            "LEFT JOIN V_reservationSubCategory  vrsc ON vrsc.res_id = yr.res_id",
+            "MyDb",
+            "server",
+        )
+        assert result is not None
+        tables = {t["table"] for t in result}
+        assert tables == {"yachtReservation", "V_reservationSubCategory"}
+
+        result = self.powerbi._extract_tables_from_sql(
+            "WITH cte AS (SELECT id FROM dbo.first_table) -- first CTE#(lf)"
+            "SELECT * FROM cte#(lf)"
+            "JOIN dbo.second_table s ON s.id = cte.id",
+            "MyDb",
+            "server",
+        )
+        assert result is not None
+        tables = {t["table"] for t in result}
+        assert tables == {"first_table", "second_table"}
+
+    @pytest.mark.order(40)
+    def test_extract_tables_from_sql_keeps_dashes_in_string_literals(self):
+        """
+        `--` inside a string literal is not a comment
+        """
+        with patch(
+            "metadata.ingestion.source.dashboard.powerbi.metadata.LineageParser",
+            wraps=LineageParser,
+        ) as parser_spy:
+            result = self.powerbi._extract_tables_from_sql(
+                "SELECT id#(lf)FROM orders#(lf)WHERE note = 'a--b'#(lf)  AND status = 1",
+                "MyDb",
+                "server",
+            )
+        assert result is not None
+        assert {t["table"] for t in result} == {"orders"}
+        assert "'a--b'" in parser_spy.call_args.args[0]
+
+    @pytest.mark.order(40)
+    def test_extract_tables_from_sql_keeps_dashes_in_bracketed_identifiers(self):
+        """
+        `--` inside a [bracketed identifier] is not a comment
+        """
+        with patch(
+            "metadata.ingestion.source.dashboard.powerbi.metadata.LineageParser",
+            wraps=LineageParser,
+        ) as parser_spy:
+            result = self.powerbi._extract_tables_from_sql(
+                "SELECT [a--b]#(lf)FROM dbo.orders",
+                "MyDb",
+                "server",
+            )
+        assert result is not None
+        assert {t["table"] for t in result} == {"orders"}
+        assert "[a--b]" in parser_spy.call_args.args[0]
+
+    @pytest.mark.order(40)
+    def test_extract_tables_from_sql_keeps_dashes_in_block_comments(self):
+        """
+        `--` inside a /* block comment */ does not hide the rest of the query
+        """
+        result = self.powerbi._extract_tables_from_sql(
+            "SELECT o.id#(lf)FROM dbo.orders o /* -- legacy */#(lf)JOIN dbo.customers c ON c.id = o.customer_id",
+            "MyDb",
+            "server",
+        )
+        assert result is not None
+        assert {t["table"] for t in result} == {"orders", "customers"}
+
     @pytest.mark.order(41)
     def test_create_dataflow_table_lineage(self):
         """
@@ -2050,6 +2187,54 @@ class PowerBIUnitTest(TestCase):
         assert result[0]["entity_name"] == "Channel Categories"
         assert result[0]["tables"][0]["table"] == "DimChannels"
         assert result[0]["tables"][0]["schema"] == "dbo"
+
+    @pytest.mark.order(45)
+    def test_parse_dataflow_m_document_snowflake_native_query(self):
+        """
+        Snowflake Value.NativeQuery entities of a dataflow resolve `" & PARAM & "` from the
+        dataflow's own parameter queries, whatever the layout of the NativeQuery call.
+        """
+        source = (
+            'Value.NativeQuery(Snowflake.Databases("acme"&P_Account&".snowflakecomputing.com",'
+            "P_Warehouse){[Name=P_DB]}[Data], "
+        )
+        doc = (
+            "section Section1;\r\n"
+            f'shared Orders = let\n  Source = {source}"SELECT * // all columns#(lf)FROM " & P_DB_Schema & ".ORDERS", null, '
+            "[EnableFolding=true])\nin\n  Source;\r\n"
+            "shared Customers = let\n  Source =\n    Value.NativeQuery(\n      Snowflake.Databases(\n"
+            '        "acme" & P_Account & ".snowflakecomputing.com",\n        P_Warehouse\n'
+            '      ){[Name=P_DB]}[Data],\n      "select *\n from " & P_DB_Schema & ".CUSTOMERS"  , null,\n'
+            "      [EnableFolding=true]\n    )\nin\n  Source;\r\n"
+            "shared Invoices = // replaced the old source\n"
+            f'/* let Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES_V1", null) */\n'
+            f'// let Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES_OLD", null)\n'
+            f'let\n  Source = {source}"SELECT * FROM " & P_DB_Schema & ".INVOICES", null)\nin\n  Source;\r\n'
+            f'shared Refunds = let\n  Source = {source}"SELECT * FROM REPORTING.REFUNDS", null)\nin\n  Source;\r\n'
+            'shared Users = let\n  Source = Sql.Database("dwsql", "dw", [Query="SELECT a FROM dbo.Users '
+            "WHERE u LIKE '% //%'\"])\nin\n  Source;\r\n"
+            'shared P_DB_Schema = "SALES_DB.REPORTING" meta [IsParameterQuery = true, Type = type text];\r\n'
+            'shared P_DB = "SALES_DB" meta [IsParameterQuery = true, Type = type text];\r\n'
+        )
+        entities = ["Orders", "Customers", "Invoices", "Refunds", "Users"]
+        export = DataflowExportResponse(
+            name="TestDataflow",
+            entities=[],
+            **{
+                "pbi:mashup": DataflowMashup(
+                    document=doc,
+                    queriesMetadata={name: {"queryName": name, "loadEnabled": True} for name in entities},
+                )
+            },
+        )
+        result = {entry["entity_name"]: entry["tables"] for entry in self.powerbi._parse_dataflow_m_document(export)}
+        assert result == {
+            "Orders": [{"database": "SALES_DB", "schema": "REPORTING", "table": "ORDERS"}],
+            "Customers": [{"database": "SALES_DB", "schema": "REPORTING", "table": "CUSTOMERS"}],
+            "Invoices": [{"database": "SALES_DB", "schema": "REPORTING", "table": "INVOICES"}],
+            "Refunds": [{"database": "SALES_DB", "schema": "REPORTING", "table": "REFUNDS"}],
+            "Users": [{"database": "dw", "schema": "dbo", "table": "Users"}],
+        }
 
     @pytest.mark.order(46)
     def test_parse_sql_source_multiple_databases(self):
@@ -2503,3 +2688,177 @@ class PowerBIUnitTest(TestCase):
         assert request.dataModelType == DataModelType.PowerBIDatamart
         assert request.columns == []
         assert request.sourceUrl.root.endswith("/groups/ws-1/datamarts/datamart_b?experience=power-bi")
+
+    def _dataset_with_hidden_fields(self) -> Dataset:
+        return Dataset(
+            id="hidden-dataset-id",
+            name="hidden-dataset",
+            tables=[
+                PowerBiTable(
+                    name="Fact",
+                    columns=[
+                        PowerBiColumns(name="Amount", dataType="Double"),
+                        PowerBiColumns(name="InternalKey", dataType="Int64", isHidden=True),
+                    ],
+                    measures=[
+                        PowerBiMeasures(name="Total", expression="SUM(Fact[Amount])"),
+                        PowerBiMeasures(name="HelperMeasure", expression="1", isHidden=True),
+                    ],
+                ),
+                PowerBiTable(
+                    name="Helper",
+                    isHidden=True,
+                    columns=[PowerBiColumns(name="Key", dataType="Int64")],
+                ),
+            ],
+        )
+
+    @pytest.mark.order(59)
+    def test_hidden_fields_skipped_when_include_hidden_fields_disabled(self):
+        """
+        Hidden tables, columns and measures are not ingested into the data model
+        when includeHiddenFields is False
+        """
+        with patch.object(self.powerbi.service_connection, "includeHiddenFields", False):
+            result = self.powerbi._get_column_info(self._dataset_with_hidden_fields())
+
+        assert [table.displayName for table in result] == ["Fact"]
+        assert [child.displayName for child in result[0].children] == ["Amount", "Total"]
+
+    @pytest.mark.order(60)
+    def test_hidden_fields_kept_when_include_hidden_fields_enabled(self):
+        """
+        With includeHiddenFields True, hidden objects are ingested as before
+        and hidden measures keep the MEASURE_HIDDEN type
+        """
+        with patch.object(self.powerbi.service_connection, "includeHiddenFields", True):
+            result = self.powerbi._get_column_info(self._dataset_with_hidden_fields())
+
+        assert [table.displayName for table in result] == ["Fact", "Helper"]
+        children = {child.displayName: child.dataType for child in result[0].children}
+        assert list(children) == ["Amount", "InternalKey", "Total", "HelperMeasure"]
+        assert children["HelperMeasure"] == DataType.MEASURE_HIDDEN
+
+    def _lineage_columns(self, table: PowerBiTable) -> list[tuple[str, str]] | None:
+        """
+        Column lineage from the warehouse table behind `table` to a data model that
+        holds a visible Fact table with Key and Amount columns
+        """
+        warehouse_table = Table(
+            id=uuid.uuid4(),
+            name=table.name,
+            fullyQualifiedName=f"warehouse.db.schema.{table.name}",
+            columns=[
+                Column(
+                    name=column.name,
+                    dataType=DataType.INT,
+                    fullyQualifiedName=f"warehouse.db.schema.{table.name}.{column.name}",
+                )
+                for column in table.columns
+            ],
+        )
+        datamodel = DashboardDataModel(
+            name="hidden_lineage_datamodel",
+            id=uuid.uuid4(),
+            dataModelType=DataModelType.PowerBIDataModel.value,
+            columns=[
+                Column(
+                    name="Fact",
+                    dataType=DataType.TABLE,
+                    children=[
+                        Column(name=name, dataType=DataType.INT, fullyQualifiedName=f"model.Fact.{name}")
+                        for name in ["Key", "Amount"]
+                    ],
+                )
+            ],
+        )
+        with patch.object(self.powerbi.metadata, "search_in_any_service", return_value=warehouse_table):
+            results = list(
+                self.powerbi._get_table_and_datamodel_lineage(
+                    db_service_prefix=None, table=table, datamodel_entity=datamodel
+                )
+            )
+        if not results:
+            return None
+        lineage = results[0].right.edge.lineageDetails.columnsLineage or []
+        return [(model_str(item.fromColumns[0]), model_str(item.toColumn)) for item in lineage]
+
+    @pytest.mark.order(61)
+    def test_hidden_table_keeps_table_lineage_without_columns_when_include_hidden_fields_disabled(self):
+        """
+        A hidden table still feeds the data model, so it keeps its table-level edge, but its
+        columns are not in the data model, so its Key column must not link to Fact.Key
+        """
+        helper = PowerBiTable(name="Helper", isHidden=True, source=[], columns=[PowerBiColumns(name="Key")])
+
+        with patch.object(self.powerbi.service_connection, "includeHiddenFields", False):
+            assert self._lineage_columns(helper) == []
+
+    @pytest.mark.order(62)
+    def test_column_lineage_stays_on_the_table_it_loads(self):
+        """
+        Two tables of one dataset share a column name; each warehouse column links to the
+        column of the data model table it loads, not to the first same-named column
+        """
+        orders = PowerBiTable(
+            name="orders",
+            source=[],
+            columns=[PowerBiColumns(name="order_id"), PowerBiColumns(name="customer_id")],
+        )
+        warehouse_orders = Table(
+            id=uuid.uuid4(),
+            name="orders",
+            fullyQualifiedName="warehouse.db.schema.orders",
+            columns=[
+                Column(name=name, dataType=DataType.INT, fullyQualifiedName=f"warehouse.db.schema.orders.{name}")
+                for name in ["order_id", "customer_id"]
+            ],
+        )
+        datamodel = DashboardDataModel(
+            name="shared_column_datamodel",
+            id=uuid.uuid4(),
+            dataModelType=DataModelType.PowerBIDataModel.value,
+            columns=[
+                Column(
+                    name=table,
+                    dataType=DataType.TABLE,
+                    children=[
+                        Column(name=name, dataType=DataType.INT, fullyQualifiedName=f"model.{table}.{name}")
+                        for name in names
+                    ],
+                )
+                for table, names in [("customers", ["customer_id", "name"]), ("orders", ["order_id", "customer_id"])]
+            ],
+        )
+        with patch.object(self.powerbi.metadata, "search_in_any_service", return_value=warehouse_orders):
+            (result,) = list(
+                self.powerbi._get_table_and_datamodel_lineage(
+                    db_service_prefix=None, table=orders, datamodel_entity=datamodel
+                )
+            )
+        lineage = result.right.edge.lineageDetails.columnsLineage
+        assert [(model_str(item.fromColumns[0]), model_str(item.toColumn)) for item in lineage] == [
+            ("warehouse.db.schema.orders.order_id", "model.orders.order_id"),
+            ("warehouse.db.schema.orders.customer_id", "model.orders.customer_id"),
+        ]
+
+    @pytest.mark.order(62)
+    def test_hidden_column_lineage_skipped_when_include_hidden_fields_disabled(self):
+        """
+        Only visible columns of a visible table get column lineage when includeHiddenFields is False;
+        with the default True, hidden columns keep theirs
+        """
+        fact = PowerBiTable(
+            name="Fact",
+            source=[],
+            columns=[PowerBiColumns(name="Key", isHidden=True), PowerBiColumns(name="Amount")],
+        )
+
+        with patch.object(self.powerbi.service_connection, "includeHiddenFields", False):
+            assert self._lineage_columns(fact) == [("warehouse.db.schema.Fact.Amount", "model.Fact.Amount")]
+
+        with patch.object(self.powerbi.service_connection, "includeHiddenFields", True):
+            assert self._lineage_columns(fact) == [
+                ("warehouse.db.schema.Fact.Key", "model.Fact.Key"),
+                ("warehouse.db.schema.Fact.Amount", "model.Fact.Amount"),
+            ]

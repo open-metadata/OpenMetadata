@@ -13,15 +13,17 @@
     "current-page": "目前頁面",
     "date-range-picker": "日期範圍選擇器",
     "delete": "刪除",
+    "deleted": "已刪除",
     "edit": "編輯",
     "edit-assignees": "編輯被分配者",
     "expand-navigation-menu": "展開導覽選單",
     "field-documentation": "欄位文件",
     "hidden-breadcrumbs": "隱藏的階層路徑",
+    "inherited": "已繼承",
     "loading": "載入中…",
+    "next": "下一個",
     "next-page": "前往下一頁",
     "no-data-found": "未找到資料",
-    "no-owners": "無所有者",
     "none-selected": "未選擇",
     "ok": "確定",
     "open-menu": "開啟選單",
@@ -29,6 +31,7 @@
     "page": "頁面",
     "pagination": "分頁",
     "pagination-navigation": "分頁導覽",
+    "previous": "上一個",
     "previous-page": "前往上一頁",
     "records": "記錄",
     "remove": "移除",
@@ -43,6 +46,10 @@
     "show-count-more": "顯示另外 {{count}} 項",
     "show-hidden-breadcrumbs": "顯示隱藏的階層路徑",
     "today": "今天",
-    "tree-select": "樹狀選擇"
+    "tree-select": "樹狀選擇",
+    "view-more": "查看更多"
+  },
+  "message": {
+    "no-access-to-asset": "您無權存取此資產"
   }
 }

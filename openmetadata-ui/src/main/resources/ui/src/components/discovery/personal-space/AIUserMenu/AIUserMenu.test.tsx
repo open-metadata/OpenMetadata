@@ -137,6 +137,17 @@ jest.mock(
   })
 );
 
+// Boundary: plugin rows arrive through the extension registry.
+let mockUserMenuItems: Array<{
+  key: string;
+  label: string;
+  icon: React.FC;
+  onAction: jest.Mock;
+}> = [];
+jest.mock('../../../platform/ai-shell/appModeExtensions', () => ({
+  useAppModeUserMenuItems: () => mockUserMenuItems,
+}));
+
 // Boundary: the domain picker owns its own store, API and lazy chunk.
 jest.mock('../../../common/DomainScopeControl/DomainScopeControl', () => ({
   __esModule: true,
@@ -256,6 +267,7 @@ describe('AIUserMenu', () => {
     mockAppVersion = '1.0.0';
     mockActiveDomain = 'Banking';
     mockGetHelpItems.mockReturnValue([]);
+    mockUserMenuItems = [];
   });
 
   it('shows the user name and active domain on the expanded trigger', () => {
@@ -355,7 +367,9 @@ describe('AIUserMenu', () => {
 
     fireEvent.click(screen.getByTestId('ai-user-menu-profile'));
 
-    expect(mockSetHash).toHaveBeenCalledWith('profile');
+    expect(mockSetHash).toHaveBeenCalledWith('profile', undefined, undefined, {
+      push: true,
+    });
   });
 
   it('opens My Data in the personal-space modal', () => {
@@ -364,6 +378,31 @@ describe('AIUserMenu', () => {
     fireEvent.click(screen.getByTestId('ai-user-menu-my-data'));
 
     expect(mockOpenPanel).toHaveBeenCalledWith('my-data');
+  });
+
+  it('renders a contributed row after My Data and runs its action with navigate', () => {
+    const onAction = jest.fn();
+    mockUserMenuItems = [
+      {
+        key: 'plugin-row',
+        label: 'label.plugin-row',
+        icon: () => null,
+        onAction,
+      },
+    ];
+    renderMenu();
+
+    const myData = screen.getByTestId('ai-user-menu-my-data');
+    const row = screen.getByTestId('ai-user-menu-plugin-row');
+
+    expect(row).toHaveTextContent('label.plugin-row');
+    expect(
+      myData.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    fireEvent.click(row);
+
+    expect(onAction).toHaveBeenCalledWith(mockNavigate);
   });
 
   it('renders the domain scope row with the active domain', () => {
@@ -413,7 +452,14 @@ describe('AIUserMenu', () => {
 
     fireEvent.click(screen.getByTestId('ask-user-menu-settings'));
 
-    expect(mockSetHash).toHaveBeenCalledWith('preferences');
+    expect(mockSetHash).toHaveBeenCalledWith(
+      'preferences',
+      undefined,
+      undefined,
+      {
+        push: true,
+      }
+    );
     expect(mockNavigate).not.toHaveBeenCalledWith('/settings');
   });
 
@@ -423,17 +469,6 @@ describe('AIUserMenu', () => {
     fireEvent.click(screen.getByTestId('ai-user-menu-logout'));
 
     expect(mockOnLogoutHandler).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not offer an interface-mode switch', () => {
-    renderMenu();
-
-    expect(
-      screen.queryByTestId('interface-mode-option-classic')
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId('interface-mode-option-ai')
-    ).not.toBeInTheDocument();
   });
 
   describe('version fetch on mount', () => {

@@ -362,6 +362,14 @@ class JSONLogicSearchClassBase {
         label: t('label.tier'),
         type: '!group',
         mode: 'some',
+        // The group keeps the `tier` key (without a `fieldName: 'tags'` alias) so a
+        // saved Tags rule — which also serializes to `{"var":"tags"}` — still loads
+        // back into the Tags field. RAQB therefore emits the group variable as
+        // `{"var":"tier"}`, which has no property on any serialized entity. The
+        // export/import pipeline (utils/queryBuilder/jsonLogicTierVar) rewrites that
+        // variable to `tags` on the way out and routes the `contains`-family rules
+        // (the only operators this multiselect exposes) back to `tier` on the way
+        // in, mirroring the Data Contract semantics builder's `tags` remap.
         defaultField: 'tagFQN',
         subfields: {
           tagFQN: {
@@ -680,10 +688,10 @@ class JSONLogicSearchClassBase {
     fieldLabel,
     queryFilter,
   }) => {
-    return (search) => {
+    return (search, offset = 0) => {
       return searchQuery({
         query: Array.isArray(search) ? search.join(',') : search ?? '',
-        pageNumber: 1,
+        pageNumber: Math.floor(offset / PAGE_SIZE_BASE) + 1,
         pageSize: PAGE_SIZE_BASE,
         queryFilter,
         searchIndex: searchIndex ?? SearchIndex.DATA_ASSET,
@@ -695,7 +703,7 @@ class JSONLogicSearchClassBase {
             value: get(item._source, fieldName, ''),
             title: get(item._source, fieldLabel, ''),
           })),
-          hasMore: false,
+          hasMore: offset + data.length < response.hits.total.value,
         };
       });
     };

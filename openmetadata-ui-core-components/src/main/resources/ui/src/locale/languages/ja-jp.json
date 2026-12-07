@@ -13,15 +13,17 @@
     "current-page": "現在のページ",
     "date-range-picker": "日付範囲ピッカー",
     "delete": "削除",
+    "deleted": "削除済み",
     "edit": "編集",
     "edit-assignees": "担当者を編集",
     "expand-navigation-menu": "ナビゲーションメニューを展開",
     "field-documentation": "フィールドドキュメント",
     "hidden-breadcrumbs": "非表示のパンくずリスト",
+    "inherited": "継承済み",
     "loading": "読み込み中…",
+    "next": "次へ",
     "next-page": "次のページへ",
     "no-data-found": "データが見つかりません",
-    "no-owners": "所有者なし",
     "none-selected": "未選択",
     "ok": "OK",
     "open-menu": "メニューを開く",
@@ -29,6 +31,7 @@
     "page": "ページ",
     "pagination": "ページネーション",
     "pagination-navigation": "ページネーションナビゲーション",
+    "previous": "前へ",
     "previous-page": "前のページへ",
     "records": "レコード",
     "remove": "削除",
@@ -43,6 +46,10 @@
     "show-count-more": "さらに {{count}} 件表示",
     "show-hidden-breadcrumbs": "非表示のパンくずリストを表示",
     "today": "今日",
-    "tree-select": "ツリー選択"
+    "tree-select": "ツリー選択",
+    "view-more": "もっと見る"
+  },
+  "message": {
+    "no-access-to-asset": "このアセットへのアクセス権がありません"
   }
 }

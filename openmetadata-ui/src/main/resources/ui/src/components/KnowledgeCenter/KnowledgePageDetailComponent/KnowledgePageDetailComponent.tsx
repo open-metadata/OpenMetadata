@@ -29,6 +29,7 @@ import {
   useState,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import ActivityFeedTabLabel from '../../../components/activity-feed/ActivityFeed/ActivityFeedTabLabel';
 import { ActivityFeedTab } from '../../../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.component';
 import { ActivityFeedLayoutType } from '../../../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
 import ActivityThreadPanel from '../../../components/ActivityFeed/ActivityThreadPanel/ActivityThreadPanel';
@@ -48,7 +49,6 @@ import {
   SHORT_DELAY,
 } from '../../../constants/constants';
 import { CustomizeEntityType } from '../../../constants/Customize.constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import {
   getKnowledgePageFields,
   isKnowledgePageFullWidthTab,
@@ -65,12 +65,12 @@ import {
   useArticleDraftStore,
 } from '../../../hooks/useArticleDraftStore';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import {
   QueryVoteType,
   VotingDataProps,
 } from '../../../interface/entity/vote.interface';
-import { FeedCounts } from '../../../interface/feed.interface';
 import {
   ContentChangeState,
   KnowledgeCenterPageProps,
@@ -86,12 +86,8 @@ import {
 } from '../../../rest/knowledgeCenterAPI';
 import { stripPendingUploadNodes } from '../../../utils/BlockEditorPureUtils';
 import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
-import i18n, { Transi18next } from '../../../utils/i18next/LocalUtil';
+import { withExtractionState } from '../../../utils/discovery/context-center/memoryExtraction.utils';
+import i18n from '../../../utils/i18next/LocalUtil';
 import { getKnowledgePageName } from '../../../utils/KnowledgePagePureUtils';
 import {
   addToKnowledgeCenterRecentViewed,
@@ -103,6 +99,7 @@ import { createTagObject } from '../../../utils/TagsPureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import { withSuspenseFallback } from '../../AppRouter/withSuspenseFallback';
+import { DomainMismatchAlert } from '../../common/DomainMismatchAlert/DomainMismatchAlert.component';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
 import KnowledgePageDetailRightPanel from '../KnowledgePageDetailRightPanel/KnowledgePageDetailRightPanel';
@@ -172,6 +169,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   const editorRef = useRef<BlockEditorRef>({} as BlockEditorRef);
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const pendingSaveCountByArticleRef = useRef<Map<string, number>>(new Map());
+  const extractionStateRequestRef = useRef(0);
   const knowledgePageIdRef = useRef<string | undefined>();
   const location = useLocation();
   const navigate = useNavigate();
@@ -186,11 +184,14 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   // never ran; that responsibility now belongs to isPermissionsLoading.
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [knowledgePage, setKnowledgePage] = useState<KnowledgePage>();
+  // BlockEditor resets to its content prop whenever they differ, so save responses
+  // (which update knowledgePage, the server's copy) must never reach it. It is
+  // seeded on load and, since leaving the Content tab unmounts it, with the last
+  // text it emitted when a tab change brings it back.
+  const [editorSeed, setEditorSeed] = useState('');
+  const editorTextRef = useRef('');
   const [activeTab, setActiveTab] = useState<string>(
     tab ?? EntityTabs.OVERVIEW
-  );
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
   );
 
   const [threadLink, setThreadLink] = useState<string>('');
@@ -228,6 +229,29 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     }
   }, [permissionsError]);
 
+  // A body write changes whether the article reads Not processed, which its PATCH response omits.
+  // Callers start it once their write is settled: it never holds a save or a load.
+  const refreshExtractionState = useCallback(async (page: KnowledgePage) => {
+    extractionStateRequestRef.current += 1;
+    const request = extractionStateRequestRef.current;
+    try {
+      const read = await getKnowledgePageByFqn(page.fullyQualifiedName, {
+        fields: KNOWLEDGE_PAGE_FIELDS.NEVER_EXTRACTED,
+      });
+      if (request === extractionStateRequestRef.current) {
+        setKnowledgePage((prev) => withExtractionState(prev, read));
+      }
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+    }
+  }, []);
+
+  // What an Extract or Retry left: newer than any refresh still in flight, which it discards.
+  const applyExtractionState = useCallback((page: KnowledgePage) => {
+    extractionStateRequestRef.current += 1;
+    setKnowledgePage((prev) => withExtractionState(prev, page));
+  }, []);
+
   // Persists a locally-stashed draft (created while offline/unsaved) back to the
   // server once the canonical page has been fetched.
   const syncDraftedKnowledgePage = async (
@@ -253,6 +277,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       if (response.id === knowledgePageIdRef.current) {
         setContentChangeState(ContentChangeState.SAVED);
       }
+      void refreshExtractionState(response);
     } catch (syncError) {
       showErrorToast(syncError as AxiosError);
       if (response.id === knowledgePageIdRef.current) {
@@ -270,6 +295,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
           KNOWLEDGE_PAGE_FIELDS.EDITORS,
           KNOWLEDGE_PAGE_FIELDS.PARENT,
           KNOWLEDGE_PAGE_FIELDS.EXTENSION,
+          KNOWLEDGE_PAGE_FIELDS.NEVER_EXTRACTED,
         ]),
       });
 
@@ -278,9 +304,13 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
 
       if (pageWithDraft) {
         setKnowledgePage(pageWithDraft);
+        editorTextRef.current = pageWithDraft.description ?? '';
+        setEditorSeed(editorTextRef.current);
         await syncDraftedKnowledgePage(response, pageWithDraft);
       } else {
         setKnowledgePage(response);
+        editorTextRef.current = response.description ?? '';
+        setEditorSeed(editorTextRef.current);
         removeDraft(response.id);
       }
 
@@ -501,6 +531,9 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       } finally {
         endTrackedSave(currentKnowledgePage.id, didSucceed);
       }
+      if (didSucceed) {
+        void refreshExtractionState(currentKnowledgePage);
+      }
     },
     [
       knowledgePage,
@@ -509,12 +542,25 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       beginTrackedSave,
       endTrackedSave,
       onArticleSaved,
+      refreshExtractionState,
     ]
   );
 
-  const handleContentSave = useCallback(
-    debounce(updatedPageContent, updateDelay),
-    [updatedPageContent, updateDelay, canEditDescription]
+  // One debouncer per delay, so no orphaned instance saves older text later. The
+  // ref moves in an effect so the switch-time flush below still runs the previous
+  // article's handler, not one built on the next article's unloaded permissions.
+  const updatedPageContentRef = useRef(updatedPageContent);
+  useEffect(() => {
+    updatedPageContentRef.current = updatedPageContent;
+  }, [updatedPageContent]);
+
+  const handleContentSave = useMemo(
+    () =>
+      debounce(
+        (content: string) => updatedPageContentRef.current(content),
+        updateDelay
+      ),
+    [updateDelay]
   );
 
   const saveDraftContent = useCallback(
@@ -529,6 +575,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
 
   const handleContentOnChange = useCallback(
     (content: string) => {
+      editorTextRef.current = content;
       const persistableContent = stripPendingUploadNodes(content);
       const isChanged = !isEqual(
         knowledgePage?.description ?? '',
@@ -677,9 +724,27 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     ]
   );
 
-  const handleDisplayNameSave = useCallback(
-    debounce(handleDisplayNameUpdate, updateDelay),
-    [handleDisplayNameUpdate, updateDelay, canEditDisplayName]
+  const handleDisplayNameUpdateRef = useRef(handleDisplayNameUpdate);
+  useEffect(() => {
+    handleDisplayNameUpdateRef.current = handleDisplayNameUpdate;
+  }, [handleDisplayNameUpdate]);
+
+  const handleDisplayNameSave = useMemo(
+    () =>
+      debounce(
+        (name: string) => handleDisplayNameUpdateRef.current(name),
+        updateDelay
+      ),
+    [updateDelay]
+  );
+
+  // Pending text belongs to the article and delay it was typed under.
+  useEffect(
+    () => () => {
+      handleContentSave.flush();
+      handleDisplayNameSave.flush();
+    },
+    [handleContentSave, handleDisplayNameSave, fqn]
   );
 
   const saveDraftDisplayName = useCallback(
@@ -763,40 +828,16 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     }
   };
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () => {
-    if (knowledgePage?.fullyQualifiedName) {
-      getFeedCounts(
-        EntityType.KNOWLEDGE_PAGE,
-        knowledgePage.fullyQualifiedName,
-        handleFeedCount
-      );
-    }
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    if (knowledgePage?.fullyQualifiedName) {
-      fetchEntityTaskCountsInto(knowledgePage.fullyQualifiedName, setFeedCount);
-    }
-  }, [knowledgePage?.fullyQualifiedName]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (knowledgePage?.fullyQualifiedName) {
-      fetchEntityActivityCountInto(
-        EntityType.KNOWLEDGE_PAGE,
-        knowledgePage.fullyQualifiedName,
-        setFeedCount
-      );
-    }
-  }, [knowledgePage?.fullyQualifiedName]);
+  const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
+    EntityType.KNOWLEDGE_PAGE,
+    knowledgePage?.fullyQualifiedName
+  );
 
   const handleTabChange = (activeKey: string) => {
     if (activeKey !== activeTab) {
       navigate(contextCenterClassBase.getArticlePath(fqn, activeKey));
       setActiveTab(activeKey);
+      setEditorSeed(editorTextRef.current);
     }
   };
 
@@ -835,7 +876,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
               entityFqn={knowledgePage?.fullyQualifiedName ?? ''}
               entityType={EntityType.KNOWLEDGE_PAGE}>
               <BlockEditor
-                content={knowledgePage?.description ?? ''}
+                content={editorSeed}
                 editable={canEditDescription}
                 ref={editorRef}
                 showInlineAlert={false}
@@ -848,8 +889,9 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       {
         name: t('label.activity-feed-and-task-plural'),
         label: (
-          <TabsLabel
+          <ActivityFeedTabLabel
             count={feedCount.totalCount}
+            entityType={EntityType.KNOWLEDGE_PAGE}
             id={EntityTabs.ACTIVITY_FEED}
             isActive={activeTab === EntityTabs.ACTIVITY_FEED}
             name={t('label.activity-feed-and-task-plural')}
@@ -891,6 +933,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     return items;
   }, [
     knowledgePage,
+    editorSeed,
     feedCount,
     activeTab,
     canEditDisplayName,
@@ -916,6 +959,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   useEffect(() => {
     if (tab) {
       setActiveTab(tab);
+      setEditorSeed(editorTextRef.current);
     }
   }, [tab]);
 
@@ -931,13 +975,6 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       fetchKnowledgePage(fqn);
     }
   }, [fqn, hasViewPermission]);
-
-  useEffect(() => {
-    if (knowledgePage?.fullyQualifiedName) {
-      fetchTaskCounts();
-      fetchActivityCount();
-    }
-  }, [knowledgePage?.fullyQualifiedName]);
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -972,9 +1009,17 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   );
 
   useEffect(() => {
-    return () => {
+    const flushDrafts = () => {
       saveDraftContent.flush();
       saveDraftDisplayName.flush();
+    };
+    // A reload or tab close never unmounts, so the last 300ms of edits would
+    // otherwise miss the draft stash and a stale draft gets synced on return.
+    window.addEventListener('pagehide', flushDrafts);
+
+    return () => {
+      window.removeEventListener('pagehide', flushDrafts);
+      flushDrafts();
     };
   }, [saveDraftContent, saveDraftDisplayName]);
 
@@ -1005,6 +1050,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
             permissions={permissions}
             tags={tags}
             updatePageTag={updatePageTag}
+            onExtractionStateChange={applyExtractionState}
           />
         </GenericProvider>
       );
@@ -1040,6 +1086,7 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     feedCount,
     tags,
     tabs,
+    applyExtractionState,
   ]);
 
   useEffect(() => {
@@ -1054,15 +1101,9 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     return (
       <div className="tw:relative tw:flex-1 tw:h-full">
         <PermissionPlaceholder
-          description={
-            <Transi18next
-              i18nKey="message.no-access-placeholder"
-              renderElement={<b />}
-              values={{
-                entity: t('label.view-entity', { entity: t('label.article') }),
-              }}
-            />
-          }
+          description={t('message.no-access-placeholder', {
+            entity: t('label.view-entity', { entity: t('label.article') }),
+          })}
           icon={<Lock />}
           title={t('label.access-denied')}
         />
@@ -1083,6 +1124,11 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
 
   return (
     <>
+      <DomainMismatchAlert
+        className="tw:mb-4"
+        domains={knowledgePage.domains}
+        entityId={knowledgePage.id}
+      />
       {activeTabContent}
       {threadLink ? (
         <ActivityThreadPanel

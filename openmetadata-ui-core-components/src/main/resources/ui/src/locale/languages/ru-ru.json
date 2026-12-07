@@ -13,15 +13,17 @@
     "current-page": "Текущая страница",
     "date-range-picker": "Выбор диапазона дат",
     "delete": "Удалить",
+    "deleted": "Удалено",
     "edit": "Редактировать",
     "edit-assignees": "Редактировать исполнителей",
     "expand-navigation-menu": "Развернуть меню навигации",
     "field-documentation": "Документация поля",
     "hidden-breadcrumbs": "Скрытые хлебные крошки",
+    "inherited": "Унаследованный",
     "loading": "Загрузка…",
+    "next": "Далее",
     "next-page": "Перейти на следующую страницу",
     "no-data-found": "Данные не найдены",
-    "no-owners": "Нет владельцев",
     "none-selected": "Ничего не выбрано",
     "ok": "Ок",
     "open-menu": "Открыть меню",
@@ -29,6 +31,7 @@
     "page": "Страница",
     "pagination": "Пагинация",
     "pagination-navigation": "Навигация по страницам",
+    "previous": "Назад",
     "previous-page": "Перейти на предыдущую страницу",
     "records": "Записи",
     "remove": "Удалить",
@@ -43,6 +46,10 @@
     "show-count-more": "Показать ещё {{count}}",
     "show-hidden-breadcrumbs": "Показать скрытые хлебные крошки",
     "today": "Сегодня",
-    "tree-select": "Выбор из дерева"
+    "tree-select": "Выбор из дерева",
+    "view-more": "Показать больше"
+  },
+  "message": {
+    "no-access-to-asset": "У вас нет доступа к этому ресурсу"
   }
 }

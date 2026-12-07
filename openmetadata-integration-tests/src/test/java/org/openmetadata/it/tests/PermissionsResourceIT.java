@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -23,16 +24,24 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.GlossaryTermTestFactory;
+import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.PolicyTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
@@ -44,6 +53,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.policyevaluator.PermissionDebugInfo;
 
 /**
@@ -63,6 +73,26 @@ import org.openmetadata.service.security.policyevaluator.PermissionDebugInfo;
 public class PermissionsResourceIT {
 
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+  private static final List<MetadataOperation> HEADER_FIELD_EDITS =
+      List.of(
+          MetadataOperation.EDIT_TIER,
+          MetadataOperation.EDIT_OWNERS,
+          MetadataOperation.EDIT_CERTIFICATION);
+
+  @Test
+  void testServiceResourcesExposeTrigger() throws Exception {
+    for (String serviceType : Entity.getServiceEntityTypes()) {
+      ResourcePermission permission =
+          getPermissionForResource(SdkClients.adminClient(), serviceType);
+      assertTrue(
+          permission.getPermissions().stream()
+              .anyMatch(
+                  p ->
+                      p.getOperation() == MetadataOperation.TRIGGER
+                          && p.getAccess() == Permission.Access.ALLOW),
+          serviceType);
+    }
+  }
 
   @Test
   void testGetPermissionsForLoggedInUser() throws Exception {
@@ -170,9 +200,38 @@ public class PermissionsResourceIT {
         });
   }
 
+  /** OrganizationPolicy's noOwner() rule: anyone may claim an ownerless asset, not an owned one. */
   @Test
-  @org.junit.jupiter.api.Disabled("Requires DataConsumer/DataSteward users that may not exist")
+  void testDataConsumerMayEditOwnersOfAnOwnerlessTableOnly() throws Exception {
+    final OpenMetadataClient adminClient = SdkClients.adminClient();
+    final TestNamespace ns = new TestNamespace("PermissionsResourceIT");
+    // The client signs in as this user, so it has to exist first.
+    UserTestFactory.getDataConsumer(ns);
+    final OpenMetadataClient dataConsumerClient = SdkClients.dataConsumerClient();
+    final User owner = UserTestFactory.createUser(ns, "table_owner");
+    final Table ownerless = createTestTable(adminClient, ns, "ownerless_table");
+    final Table owned = createTestTableWithOwner(adminClient, ns, "owned_table", owner);
+
+    assertEquals(Permission.Access.ALLOW, editOwnersAccess(dataConsumerClient, ownerless));
+    assertEquals(Permission.Access.NOT_ALLOW, editOwnersAccess(dataConsumerClient, owned));
+
+    cleanupTable(adminClient, ownerless);
+    cleanupTable(adminClient, owned);
+  }
+
+  private Permission.Access editOwnersAccess(OpenMetadataClient client, Table table)
+      throws Exception {
+    return getPermissionForEntity(client, "table", table.getId()).getPermissions().stream()
+        .filter(permission -> permission.getOperation() == MetadataOperation.EDIT_OWNERS)
+        .map(Permission::getAccess)
+        .findFirst()
+        .orElseThrow();
+  }
+
+  @Test
   void testDataConsumerPermissionsOnNonOwnedTable() throws Exception {
+    // The client signs in as this user, so it has to exist first.
+    UserTestFactory.getDataConsumer(new TestNamespace("PermissionsResourceIT"));
     OpenMetadataClient dataConsumerClient = SdkClients.dataConsumerClient();
     OpenMetadataClient adminClient = SdkClients.adminClient();
     TestNamespace ns = new TestNamespace("PermissionsResourceIT");
@@ -208,8 +267,9 @@ public class PermissionsResourceIT {
   }
 
   @Test
-  @org.junit.jupiter.api.Disabled("Requires DataConsumer/DataSteward users that may not exist")
   void testDataConsumerPermissionsOnOwnedTable() throws Exception {
+    // The client signs in as this user, so it has to exist first.
+    UserTestFactory.getDataConsumer(new TestNamespace("PermissionsResourceIT"));
     OpenMetadataClient dataConsumerClient = SdkClients.dataConsumerClient();
     OpenMetadataClient adminClient = SdkClients.adminClient();
     TestNamespace ns = new TestNamespace("PermissionsResourceIT");
@@ -245,8 +305,9 @@ public class PermissionsResourceIT {
   }
 
   @Test
-  @org.junit.jupiter.api.Disabled("Requires DataConsumer/DataSteward users that may not exist")
   void testNonAdminCannotGetAnotherUserPermissions() {
+    // The client signs in as this user, so it has to exist first.
+    UserTestFactory.getDataConsumer(new TestNamespace("PermissionsResourceIT"));
     OpenMetadataClient dataConsumerClient = SdkClients.dataConsumerClient();
     TestNamespace ns = new TestNamespace("PermissionsResourceIT");
 
@@ -475,6 +536,111 @@ public class PermissionsResourceIT {
     }
   }
 
+  @Test
+  void testListGlossaryTermsWithPermissions_eachRowCarriesItsPermissions() throws Exception {
+    TestNamespace ns = new TestNamespace("PermissionsResourceIT");
+    Glossary glossary = GlossaryTestFactory.createSimple(ns);
+    Set<String> terms =
+        Set.of(
+            GlossaryTermTestFactory.createWithName(ns, glossary, "perm_list_term_1")
+                .getId()
+                .toString(),
+            GlossaryTermTestFactory.createWithName(ns, glossary, "perm_list_term_2")
+                .getId()
+                .toString());
+    String byGlossary = "limit=50&glossary=" + glossary.getId();
+
+    for (OpenMetadataClient client : List.of(SdkClients.adminClient(), SdkClients.user2Client())) {
+      assertSidecarMatchesEntityPermissions(
+          client, Entity.GLOSSARY_TERM, "/v1/glossaryTerms?" + byGlossary, terms);
+      assertSidecarMatchesEntityPermissions(
+          client, Entity.GLOSSARY_TERM, "/v1/glossaryTerms/search?" + byGlossary, terms);
+    }
+  }
+
+  @Test
+  void testListRolesWithPermissions_eachPageCarriesItsRowsPermissions() throws Exception {
+    OpenMetadataClient adminClient = SdkClients.adminClient();
+    TestNamespace ns = new TestNamespace("PermissionsResourceIT");
+    Role role =
+        adminClient
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(ns.prefix("perm_list_role"))
+                    .withPolicies(List.of("DataConsumerPolicy")));
+    try {
+      for (OpenMetadataClient client : List.of(adminClient, SdkClients.user2Client())) {
+        // Roles are global and other tests add them concurrently, so walk the listing to the
+        // created role instead of assuming which page it lands on.
+        Map<String, ResourcePermission> sidecars = walkSidecars(client, "/v1/roles?limit=100");
+        ResourcePermission listed = sidecars.get(role.getId().toString());
+        assertNotNull(listed, "the role listing must carry the created role's permissions");
+        assertEquals(
+            accessByOperation(getPermissionForEntity(client, Entity.ROLE, role.getId())),
+            accessByOperation(listed));
+      }
+    } finally {
+      adminClient.roles().delete(role.getId().toString(), Map.of("hardDelete", "true"));
+    }
+  }
+
+  /**
+   * The page at {@code path} carries exactly {@code expectedRows}, each with the permissions {@code
+   * GET /permissions/{resource}/{id}} answers for the same caller, and no map unless asked.
+   */
+  private void assertSidecarMatchesEntityPermissions(
+      OpenMetadataClient client, String resource, String path, Set<String> expectedRows)
+      throws Exception {
+    EntityListWrapper page = listPage(client, path + "&includePermissions=true");
+    assertEquals(expectedRows, rowIds(page), path);
+    assertNotNull(page.entityPermissions, path + " must carry entityPermissions when opted in");
+    assertEquals(expectedRows, page.entityPermissions.keySet(), path);
+    for (String id : expectedRows) {
+      assertEquals(
+          accessByOperation(getPermissionForEntity(client, resource, UUID.fromString(id))),
+          accessByOperation(page.entityPermissions.get(id)),
+          path + " row " + id);
+    }
+    assertNull(listPage(client, path).entityPermissions, path + " omits the map unless opted in");
+  }
+
+  /** Follows the cursor listing at {@code path}; each page's map must name exactly its rows. */
+  private Map<String, ResourcePermission> walkSidecars(OpenMetadataClient client, String path)
+      throws Exception {
+    Map<String, ResourcePermission> sidecars = new HashMap<>();
+    String after = null;
+    int pagesFetched = 0;
+    do {
+      String pagePath = path + "&includePermissions=true";
+      if (after != null) {
+        pagePath += "&after=" + URLEncoder.encode(after, StandardCharsets.UTF_8);
+      }
+      EntityListWrapper page = listPage(client, pagePath);
+      assertNotNull(page.entityPermissions, pagePath + " must carry entityPermissions");
+      assertEquals(rowIds(page), page.entityPermissions.keySet(), pagePath);
+      sidecars.putAll(page.entityPermissions);
+      after = page.paging == null ? null : page.paging.getAfter();
+      pagesFetched++;
+    } while (after != null && pagesFetched < 50);
+    return sidecars;
+  }
+
+  private EntityListWrapper listPage(OpenMetadataClient client, String path) throws Exception {
+    String response = client.getHttpClient().executeForString(HttpMethod.GET, path, null);
+    return OBJECT_MAPPER.readValue(response, EntityListWrapper.class);
+  }
+
+  private static Set<String> rowIds(EntityListWrapper page) {
+    return page.data.stream().map(row -> String.valueOf(row.get("id"))).collect(Collectors.toSet());
+  }
+
+  private static Map<MetadataOperation, Permission.Access> accessByOperation(
+      ResourcePermission permission) {
+    return permission.getPermissions().stream()
+        .collect(Collectors.toMap(Permission::getOperation, Permission::getAccess));
+  }
+
   private TableListWrapper listTablesPaged(
       OpenMetadataClient client, String schemaFqn, int limit, String after) throws Exception {
     StringBuilder path =
@@ -590,6 +756,121 @@ public class PermissionsResourceIT {
     return wrapper.getData();
   }
 
+  /** The header's tier, owner and certification edits stay closed when only EditAll is allowed. */
+  @Test
+  void anExplicitFieldEditDenyBeatsAnEditAllAllow() throws Exception {
+    final OpenMetadataClient adminClient = SdkClients.adminClient();
+    final TestNamespace ns = new TestNamespace("PermissionsResourceIT");
+    final Table table = createTestTable(adminClient, ns, "edit_all_allowed_table");
+    try {
+      final Principal principal =
+          createPrincipalWithRules(
+              adminClient,
+              ns,
+              "editAllAllowed",
+              List.of(
+                  rule("editAll", Rule.Effect.ALLOW, MetadataOperation.EDIT_ALL),
+                  rule("fieldEdits", Rule.Effect.DENY, HEADER_FIELD_EDITS)));
+      try {
+        final Map<MetadataOperation, Permission.Access> access =
+            accessByOperation(principal.client(), table);
+        HEADER_FIELD_EDITS.forEach(
+            operation ->
+                assertEquals(Permission.Access.DENY, access.get(operation), operation.value()));
+        assertEquals(Permission.Access.ALLOW, access.get(MetadataOperation.EDIT_DISPLAY_NAME));
+      } finally {
+        cleanupPrincipal(adminClient, principal);
+      }
+    } finally {
+      cleanupTable(adminClient, table);
+    }
+  }
+
+  /** Allowing the header's field edits by name does not survive an EditAll deny. */
+  @Test
+  void anEditAllDenyRefusesFieldEditsAllowedByName() throws Exception {
+    final OpenMetadataClient adminClient = SdkClients.adminClient();
+    final TestNamespace ns = new TestNamespace("PermissionsResourceIT");
+    final Table table = createTestTable(adminClient, ns, "edit_all_denied_table");
+    try {
+      final Principal principal =
+          createPrincipalWithRules(
+              adminClient,
+              ns,
+              "editAllDenied",
+              List.of(
+                  rule("editAll", Rule.Effect.DENY, MetadataOperation.EDIT_ALL),
+                  rule("fieldEdits", Rule.Effect.ALLOW, HEADER_FIELD_EDITS)));
+      try {
+        final Map<MetadataOperation, Permission.Access> access =
+            accessByOperation(principal.client(), table);
+        HEADER_FIELD_EDITS.forEach(
+            operation ->
+                assertEquals(Permission.Access.DENY, access.get(operation), operation.value()));
+        // Not a blanket refusal: OrganizationPolicy still lets the user view the table.
+        assertEquals(Permission.Access.ALLOW, access.get(MetadataOperation.VIEW_ALL));
+      } finally {
+        cleanupPrincipal(adminClient, principal);
+      }
+    } finally {
+      cleanupTable(adminClient, table);
+    }
+  }
+
+  private record Principal(OpenMetadataClient client, User user, Role role, Policy policy) {}
+
+  private static Rule rule(String name, Rule.Effect effect, MetadataOperation operation) {
+    return rule(name, effect, List.of(operation));
+  }
+
+  private static Rule rule(String name, Rule.Effect effect, List<MetadataOperation> operations) {
+    return new Rule()
+        .withName(name)
+        .withResources(List.of(Entity.ALL_RESOURCES))
+        .withOperations(operations)
+        .withEffect(effect);
+  }
+
+  private static Principal createPrincipalWithRules(
+      OpenMetadataClient adminClient, TestNamespace ns, String label, List<Rule> rules) {
+    final String name = ns.prefix(label);
+    final Policy policy =
+        adminClient
+            .policies()
+            .create(new CreatePolicy().withName(name + "_policy").withRules(rules));
+    final Role role =
+        adminClient
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(name + "_role")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    final String userName = ns.shortPrefix() + label.toLowerCase();
+    final String email = userName + "@test.openmetadata.org";
+    final User user =
+        adminClient
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(userName)
+                    .withEmail(email)
+                    .withRoles(List.of(role.getId())));
+    return new Principal(
+        SdkClients.createClient(email, email, new String[] {}), user, role, policy);
+  }
+
+  private static void cleanupPrincipal(OpenMetadataClient adminClient, Principal principal) {
+    adminClient.users().delete(principal.user().getId().toString());
+    adminClient.roles().delete(principal.role().getId().toString());
+    adminClient.policies().delete(principal.policy().getId().toString());
+  }
+
+  private Map<MetadataOperation, Permission.Access> accessByOperation(
+      OpenMetadataClient client, Table table) throws Exception {
+    return getPermissionForEntity(client, "table", table.getId()).getPermissions().stream()
+        .collect(Collectors.toMap(Permission::getOperation, Permission::getAccess));
+  }
+
   private Table createTestTable(OpenMetadataClient client, TestNamespace ns, String tableName)
       throws Exception {
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
@@ -700,6 +981,13 @@ public class PermissionsResourceIT {
   @JsonIgnoreProperties(ignoreUnknown = true)
   private static class TableListWrapper {
     public List<Table> data;
+    public Map<String, ResourcePermission> entityPermissions;
+    public Paging paging;
+  }
+
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  private static class EntityListWrapper {
+    public List<Map<String, Object>> data;
     public Map<String, ResourcePermission> entityPermissions;
     public Paging paging;
   }

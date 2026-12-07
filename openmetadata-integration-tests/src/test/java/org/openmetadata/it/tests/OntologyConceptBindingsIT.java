@@ -45,6 +45,7 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyAssetBinding;
+import org.openmetadata.schema.type.OntologyAssetConceptLinks;
 import org.openmetadata.schema.type.OntologyAxiomType;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
 import org.openmetadata.schema.type.OntologyColumnBinding;
@@ -130,6 +131,37 @@ class OntologyConceptBindingsIT extends BaseOntologyApprovalIT {
     assertEquals(1L, get(admin(), child).getRevision());
   }
 
+  /**
+   * A class under two named classes inherits the properties of both, and of everything above each.
+   * The axioms are read by name, so the walk meets {@code ChildIsAFirst} before {@code
+   * ChildIsBSecond}, and only the second parent leads to the root.
+   */
+  @Test
+  void propertiesOfTheSecondParentAndOfEverythingAboveItAreApplicable(TestNamespace ns) {
+    final var ontology = createOntology(ns);
+    final var child = declareClass(ontology, "Child", URI.create("urn:Child"));
+    final var first = declareClass(ontology, "First", URI.create("urn:First"));
+    final var second = declareClass(ontology, "Second", URI.create("urn:Second"));
+    final var other = declareClass(ontology, "Other", URI.create("urn:Other"));
+    final var root = declareClass(ontology, "Root", URI.create("urn:Root"));
+    final var stranger = declareClass(ontology, "Stranger", URI.create("urn:Stranger"));
+    subclassOf(ontology, child, first, "ChildIsAFirst");
+    subclassOf(ontology, child, second, "ChildIsBSecond");
+    subclassOf(ontology, first, other, "FirstIsOther");
+    subclassOf(ontology, second, root, "SecondIsRoot");
+    final var table = table(ns);
+
+    assertEquals(
+        1L, put(admin(), child, association(table, property(ontology, root)), 0L).getRevision());
+    assertEquals(
+        2L, put(admin(), child, association(table, property(ontology, second)), 1L).getRevision());
+    assertEquals(
+        3L, put(admin(), child, association(table, property(ontology, other)), 2L).getRevision());
+    assertStatus(
+        400, () -> put(admin(), child, association(table, property(ontology, stranger)), 3L));
+    assertEquals(3L, get(admin(), child).getRevision());
+  }
+
   @Test
   void hiddenTargetsAreNotReturnedOrOverwrittenByVisibleAssetUpdates(TestNamespace ns) {
     final var ontology = createOntology(ns);
@@ -157,6 +189,87 @@ class OntologyConceptBindingsIT extends BaseOntologyApprovalIT {
       assertEquals(List.of(), remove(client, concept, visible, 2L).getAssets());
       assertEquals(hidden.getAssetId(), get(admin(), concept).getAssets().getFirst().getAssetId());
     }
+  }
+
+  @Test
+  void anAssetListsTheConceptsItIsBoundToWithTheColumnsBoundToEach(TestNamespace ns) {
+    final var ontology = createOntology(ns);
+    final var customer = declareClass(ontology, "Customer", URI.create("urn:Customer"));
+    final var order = declareClass(ontology, "Order", URI.create("urn:Order"));
+    final var table = table(ns);
+    final var property = property(ontology, customer);
+    put(admin(), customer, association(table, property), 0L);
+    put(
+        admin(),
+        order,
+        new OntologyAssetBinding()
+            .withAssetType(OntologyBindingAssetType.TABLE)
+            .withAssetId(table.getId()),
+        0L);
+    final var other = table(ns);
+
+    final var links = conceptsBoundTo(admin(), "table", table);
+
+    assertEquals(
+        Set.of(customer.getId(), order.getId()),
+        links.getLinks().stream()
+            .map(link -> link.getConcept().getId())
+            .collect(Collectors.toSet()));
+    final var customerLink =
+        links.getLinks().stream()
+            .filter(link -> link.getConcept().getId().equals(customer.getId()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(ontology.getId(), customerLink.getOntology().getId());
+    assertEquals("postal.code", customerLink.getColumns().getFirst().getColumn().getName());
+    assertEquals(property.getId(), customerLink.getColumns().getFirst().getProperty().getId());
+    assertEquals(
+        OntologyColumnBindingState.RESOLVED, customerLink.getColumns().getFirst().getState());
+    assertEquals(List.of(), conceptsBoundTo(admin(), "table", other).getLinks());
+    assertEquals(
+        List.of(), conceptsBoundTo(admin(), "topic", TopicTestFactory.createSimple(ns)).getLinks());
+  }
+
+  @Test
+  void anAssetListsEveryVisibleLinkEvenWhenHiddenConceptsComeFirstPastOneHundredRows(
+      TestNamespace ns) {
+    final var live = createOntology(ns, "liveLinks");
+    final var archived = createOntology(ns, "archivedLinks");
+    final var table = table(ns);
+    final var visible = new HashSet<java.util.UUID>();
+    for (int index = 0; index < 70; index++) {
+      final var concept = declareClass(live, "Live" + index, URI.create("urn:Live" + index));
+      put(admin(), concept, association(table, null), 0L);
+      visible.add(concept.getId());
+    }
+    for (int index = 0; index < 60; index++) {
+      final var concept = declareClass(archived, "Gone" + index, URI.create("urn:Gone" + index));
+      put(admin(), concept, association(table, null), 0L);
+    }
+    admin().ontologies().delete(archived.getId().toString(), Map.of("recursive", "true"));
+
+    final var links = conceptsBoundTo(admin(), "table", table);
+
+    assertEquals(
+        visible,
+        links.getLinks().stream()
+            .map(link -> link.getConcept().getId())
+            .collect(Collectors.toSet()));
+  }
+
+  @Test
+  void aReaderDeniedTheAssetIsRefusedTheLinks(TestNamespace ns) {
+    final var ontology = createOntology(ns);
+    final var concept = declareClass(ontology, "Customer", URI.create("urn:Customer"));
+    final var table = table(ns);
+    put(admin(), concept, association(table, property(ontology, concept)), 0L);
+    try (var fixtures = new RdfAccessFixtures("links" + ns.shortPrefix())) {
+      final var denied = fixtures.denyRole(MetadataOperation.VIEW_ALL, Entity.TABLE);
+      final var reader = client(fixtures.userToken("reader", List.of(denied.getId())));
+
+      assertStatus(403, () -> conceptsBoundTo(reader, "table", table));
+    }
+    assertEquals(1, conceptsBoundTo(admin(), "table", table).getLinks().size());
   }
 
   @Test
@@ -477,6 +590,26 @@ class OntologyConceptBindingsIT extends BaseOntologyApprovalIT {
     }
   }
 
+  private static void subclassOf(
+      Ontology ontology, OntologyConcept child, OntologyConcept parent, String name) {
+    admin()
+        .ontologyAxioms()
+        .create(
+            new CreateOntologyAxiom()
+                .withName(name)
+                .withDisplayName(name)
+                .withDescription("A named parent that supplies applicable property domains.")
+                .withOntology(ontology.getFullyQualifiedName())
+                .withAxiomType(OntologyAxiomType.SUBCLASS_OF)
+                .withSubjectIri(child.getIri())
+                .withProvenance(RelationProvenance.MANUAL)
+                .withExpressions(
+                    List.of(
+                        new OntologyExpression()
+                            .withKind(OntologyExpressionKind.NAMED_CLASS)
+                            .withClassIri(parent.getIri()))));
+  }
+
   private static OntologyProperty property(Ontology ontology, OntologyConcept domain) {
     return admin()
         .ontologyProperties()
@@ -532,6 +665,11 @@ class OntologyConceptBindingsIT extends BaseOntologyApprovalIT {
   }
 
   private static OntologyAssetBinding association(Table table, OntologyProperty property) {
+    if (property == null) {
+      return new OntologyAssetBinding()
+          .withAssetId(table.getId())
+          .withAssetType(OntologyBindingAssetType.TABLE);
+    }
     return new OntologyAssetBinding()
         .withAssetId(table.getId())
         .withAssetType(OntologyBindingAssetType.TABLE)
@@ -553,6 +691,17 @@ class OntologyConceptBindingsIT extends BaseOntologyApprovalIT {
 
   private static String path(OntologyConcept concept) {
     return "/v1/ontologyConcepts/" + concept.getId() + "/bindings";
+  }
+
+  private static OntologyAssetConceptLinks conceptsBoundTo(
+      OpenMetadataClient client, String assetType, org.openmetadata.schema.EntityInterface asset) {
+    return client
+        .getHttpClient()
+        .execute(
+            HttpMethod.GET,
+            "/v1/ontologyConcepts/boundTo/" + assetType + "/" + asset.getId(),
+            null,
+            OntologyAssetConceptLinks.class);
   }
 
   private static OntologyConceptBindingsResponse get(

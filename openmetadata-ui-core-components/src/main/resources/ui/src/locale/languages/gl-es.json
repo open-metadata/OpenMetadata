@@ -13,15 +13,17 @@
     "current-page": "Páxina actual",
     "date-range-picker": "Selector de intervalo de datas",
     "delete": "Eliminar",
+    "deleted": "Eliminado",
     "edit": "Editar",
     "edit-assignees": "Editar asignados",
     "expand-navigation-menu": "Expandir menú de navegación",
     "field-documentation": "Documentación do campo",
     "hidden-breadcrumbs": "Migas de pan ocultas",
+    "inherited": "Herdado",
     "loading": "Cargando…",
+    "next": "Seguinte",
     "next-page": "Ir á páxina seguinte",
     "no-data-found": "Non se atoparon datos",
-    "no-owners": "Sen propietarios",
     "none-selected": "Ningún seleccionado",
     "ok": "Aceptar",
     "open-menu": "Abrir menú",
@@ -29,6 +31,7 @@
     "page": "Páxina",
     "pagination": "Paxinación",
     "pagination-navigation": "Navegación de paxinación",
+    "previous": "Anterior",
     "previous-page": "Ir á páxina anterior",
     "records": "Rexistros",
     "remove": "Eliminar",
@@ -43,6 +46,10 @@
     "show-count-more": "Amosar {{count}} máis",
     "show-hidden-breadcrumbs": "Amosar migas de pan ocultas",
     "today": "Hoxe",
-    "tree-select": "Selección de árbore"
+    "tree-select": "Selección de árbore",
+    "view-more": "Ver máis"
+  },
+  "message": {
+    "no-access-to-asset": "Non tes acceso a este activo"
   }
 }

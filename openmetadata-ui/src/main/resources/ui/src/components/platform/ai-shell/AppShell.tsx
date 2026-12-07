@@ -16,11 +16,12 @@ import React, { PropsWithChildren, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAnalytics } from 'use-analytics';
 import { useSettingsHash } from '../../../hooks/useSettingsHash';
-import { useSettingsLinkInterceptor } from '../../../hooks/useSettingsLinkInterceptor';
+import { useSettingsModalHost } from '../../../hooks/useSettingsModalHost';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import { isFullscreenPersonaHash } from '../../discovery/personal-space/Profile/tabs/personas/Personas.utils';
 import { useAppModeBanners, useAppModeOverlays } from './appModeExtensions';
 import './AssistantLayout/assistant-layout.less';
+import GlobalSearchModal from './GlobalSearch/GlobalSearchModal';
 import Sidebar from './Sidebar/Sidebar';
 
 // Core personal-space chrome is OSS-owned, while proprietary overlays continue
@@ -54,7 +55,7 @@ export const AppShell = ({ children }: PropsWithChildren) => {
   const { pathname, search, hash } = useLocation();
   const analytics = useAnalytics();
   const { state: settingsHash } = useSettingsHash();
-  useSettingsLinkInterceptor();
+  useSettingsModalHost();
   // Hidden, not unmounted: the routed page keeps its state for when the
   // persona fullscreen view closes and the personal-space modal reopens on it.
   const isPersonaFullscreen = isFullscreenPersonaHash(
@@ -88,9 +89,8 @@ export const AppShell = ({ children }: PropsWithChildren) => {
         {/* Routed pages own the main landmark. A neutral grid cell here avoids
             nesting a second main around every PageLayout.Content. */}
         <div
-          className="assistant-content tw:my-1.5 tw:mr-1.5 tw:rounded-2xl tw:[html[data-product-tour-pending]_&]:invisible"
-          data-testid="app-shell-content"
-          data-tour-page="">
+          className="assistant-content tw:my-1.5 tw:mr-1.5 tw:rounded-2xl"
+          data-testid="app-shell-content">
           {banners.map(({ key, component: Banner }) => (
             <Banner key={key} />
           ))}
@@ -100,6 +100,7 @@ export const AppShell = ({ children }: PropsWithChildren) => {
       {overlays.map(({ key, component: Overlay }) => (
         <Overlay key={key} />
       ))}
+      <GlobalSearchModal />
       <PersonalSpaceModal />
       <PersonaFullscreenPortal />
     </>

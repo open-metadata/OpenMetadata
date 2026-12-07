@@ -13,6 +13,7 @@
 
 import { Page } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { SidebarItem } from '../../constant/sidebar';
 import { expect, test as base } from '../../support/fixtures/base';
@@ -68,9 +69,9 @@ test.beforeAll('Setup', async ({ browser }) => {
   // return undefined and the item is silently dropped from the rendered nav.
   // governance is the sole exception — its key is the literal string 'governance'.
   //
-  // This saved nav simulates a persona created before Ontology Studio and
-  // Metrics existed: governance only has Glossary and Tags (Tags is hidden).
-  // Ontology Studio and Metrics are entirely absent — new items shipped later.
+  // This saved nav simulates a persona created before Metrics existed:
+  // governance only has Glossary and Tags (Tags is hidden). Metrics is
+  // entirely absent — a new item shipped later.
   const savedNavigation = [
     {
       id: '/explore',
@@ -96,9 +97,8 @@ test.beforeAll('Setup', async ({ browser }) => {
           isHidden: true,
           pageId: '/tags',
         },
-        // '/metrics' and '/governance/ontology' (Ontology Studio) are
-        // deliberately absent — they simulate new items shipped after this
-        // persona's nav snapshot was saved.
+        // '/metrics' is deliberately absent — it simulates a new item
+        // shipped after this persona's nav snapshot was saved.
       ],
     },
     // '/data-insights' deliberately absent — top-level new item test
@@ -148,13 +148,134 @@ test.describe(
   'Persona navigation — new sidebar items hidden by default',
   PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
   () => {
-    test('new sidebar items absent from saved persona nav are toggled OFF in admin settings and hidden in sidebar', async ({
-      adminPage,
-      userPage,
-    }) => {
-      test.slow();
+    test(
+      'new sidebar items absent from saved persona nav are toggled OFF in admin settings and hidden in sidebar',
+      migratedTo.split(
+        'src/test/browser/customize-page/CustomizeUI.browser.test.tsx',
+        'DocStoreResourceIT#personaLayoutIsReadableThroughPersonaAssignment'
+      ),
+      async ({ adminPage, userPage }) => {
+        test.slow();
 
-      await test.step('admin: Ontology Studio toggle is OFF for items absent from saved nav', async () => {
+        await test.step('admin: toggle is OFF for items absent from saved nav', async () => {
+          await redirectToHomePage(adminPage);
+
+          const personaListResponse =
+            adminPage.waitForResponse('/api/v1/personas?*');
+          await settingClick(adminPage, GlobalSettingOptions.PERSONA);
+          await personaListResponse;
+
+          await navigateToPersonaWithPagination(
+            adminPage,
+            persona.data.name,
+            true
+          );
+
+          await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
+          await adminPage.getByTestId('navigation').click();
+
+          // Metrics was not in the saved nav (shipped after persona was
+          // created) — its toggle must be OFF, not ON.
+          await expect(
+            adminPage
+              .getByTestId('page-layout-v1')
+              .getByRole('row', { name: 'Metrics', exact: true })
+              .getByRole('switch')
+          ).not.toBeChecked();
+
+          // Glossary IS in the saved nav with isHidden: false — toggle must be ON.
+          await expect(
+            adminPage
+              .getByTestId('page-layout-v1')
+              .getByRole('row', { name: 'Glossary', exact: true })
+              .getByRole('switch')
+          ).toBeChecked();
+        });
+
+        await test.step('user: switch to the test persona', async () => {
+          await redirectToHomePage(userPage);
+
+          await userPage.getByTestId('dropdown-profile').click();
+
+          const personaMenuItem = userPage.getByRole('menuitem', {
+            name: persona.responseData.displayName,
+          });
+
+          await expect(personaMenuItem).toBeVisible();
+
+          const personaDocStoreResponse = userPage.waitForResponse(
+            `/api/v1/docStore/name/persona.${getEncodedFqn(
+              persona.responseData.fullyQualifiedName ?? ''
+            )}*`
+          );
+
+          await personaMenuItem.click();
+          await personaDocStoreResponse;
+          await waitForAllLoadersToDisappear(userPage);
+          await clickOutside(userPage);
+        });
+
+        await test.step('sidebar: top-level item absent from saved nav is hidden', async () => {
+          await expect(
+            userPage.getByTestId(`app-bar-item-${SidebarItem.DATA_INSIGHT}`)
+          ).not.toBeVisible();
+        });
+
+        await test.step('sidebar: top-level item explicitly set isHidden is not visible', async () => {
+          await expect(
+            userPage.getByTestId(`app-bar-item-${SidebarItem.EXPLORE}`)
+          ).not.toBeVisible();
+        });
+
+        await test.step('sidebar: governance children — present item visible, absent and hidden items not visible', async () => {
+          await userPage.hover('[data-testid="left-sidebar"]');
+          await userPage.click('[data-testid="governance"]');
+
+          // Wait for the governance dropdown to fully expand before checking children
+          const anyGovernanceChild = userPage
+            .locator('[data-testid="left-sidebar"]')
+            .locator('[data-testid^="app-bar-item-"]')
+            .first();
+
+          await expect(anyGovernanceChild).toBeVisible();
+
+          // Glossary is in saved nav with isHidden: false — must be visible
+          await expect(
+            userPage
+              .locator(`[data-testid="app-bar-item-${SidebarItem.GLOSSARY}"]`)
+              .filter({ visible: true })
+          ).not.toHaveCount(0);
+
+          // Tags is in saved nav with isHidden: true — must not be visible
+          await expect(
+            userPage
+              .locator(`[data-testid="app-bar-item-${SidebarItem.TAGS}"]`)
+              .first()
+          ).not.toBeVisible();
+
+          // Metrics is absent from saved nav's governance children — must not be visible
+          await expect(
+            userPage
+              .locator(`[data-testid="app-bar-item-${SidebarItem.METRICS}"]`)
+              .first()
+          ).not.toBeVisible();
+
+          await userPage.click('[data-testid="governance"]');
+        });
+      }
+    );
+
+    // Regression: cancel button used to trigger both CustomizablePageHeader's
+    // local modal AND NavigationBlocker's modal, forcing users to click
+    // Discard twice. A single Discard click must exit the customize page.
+    test(
+      'cancel button on customize navigation shows a single confirmation modal and Discard exits the page',
+      migratedTo.browser(
+        'src/test/browser/customize-page/CustomizeUI.browser.test.tsx'
+      ),
+      async ({ adminPage }) => {
+        test.slow();
+
         await redirectToHomePage(adminPage);
 
         const personaListResponse =
@@ -167,161 +288,35 @@ test.describe(
           persona.data.name,
           true
         );
-
         await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
         await adminPage.getByTestId('navigation').click();
 
-        // Ontology Studio was not in the saved nav (shipped after persona
-        // was created) — its toggle must be OFF, not ON.
+        // Toggle Glossary to create an unsaved change (enables the blocker)
+        await adminPage
+          .getByTestId('page-layout-v1')
+          .getByRole('row', { name: 'Glossary', exact: true })
+          .locator('[data-testid^="navigation-switch-"]')
+          .click();
+
+        await expect(adminPage.getByTestId('save-button')).toBeEnabled();
+
+        await adminPage.getByTestId('cancel-button').click();
+
+        // Assert on -title (inside the visible .ant-modal) rather than the
+        // root testid, whose 0×0 wrapper trips Playwright's toBeVisible.
         await expect(
-          adminPage
-            .getByTestId('page-layout-v1')
-            .getByRole('row', { name: 'Ontology Studio', exact: true })
-            .getByRole('switch')
-        ).not.toBeChecked();
+          adminPage.getByTestId('unsaved-changes-modal-title')
+        ).toBeVisible();
 
-        // Metrics was also not in the saved nav — toggle must be OFF.
+        await adminPage.getByTestId('unsaved-changes-modal-discard').click();
+
         await expect(
-          adminPage
-            .getByTestId('page-layout-v1')
-            .getByRole('row', { name: 'Metrics', exact: true })
-            .getByRole('switch')
-        ).not.toBeChecked();
-
-        // Glossary IS in the saved nav with isHidden: false — toggle must be ON.
+          adminPage.getByTestId('unsaved-changes-modal-title')
+        ).toBeHidden();
         await expect(
-          adminPage
-            .getByTestId('page-layout-v1')
-            .getByRole('row', { name: 'Glossary', exact: true })
-            .getByRole('switch')
-        ).toBeChecked();
-      });
-
-      await test.step('user: switch to the test persona', async () => {
-        await redirectToHomePage(userPage);
-
-        await userPage.getByTestId('dropdown-profile').click();
-
-        const personaMenuItem = userPage.getByRole('menuitem', {
-          name: persona.responseData.displayName,
-        });
-
-        await expect(personaMenuItem).toBeVisible();
-
-        const personaDocStoreResponse = userPage.waitForResponse(
-          `/api/v1/docStore/name/persona.${getEncodedFqn(
-            persona.responseData.fullyQualifiedName ?? ''
-          )}*`
-        );
-
-        await personaMenuItem.click();
-        await personaDocStoreResponse;
-        await waitForAllLoadersToDisappear(userPage);
-        await clickOutside(userPage);
-      });
-
-      await test.step('sidebar: top-level item absent from saved nav is hidden', async () => {
-        await expect(
-          userPage.getByTestId(`app-bar-item-${SidebarItem.DATA_INSIGHT}`)
-        ).not.toBeVisible();
-      });
-
-      await test.step('sidebar: top-level item explicitly set isHidden is not visible', async () => {
-        await expect(
-          userPage.getByTestId(`app-bar-item-${SidebarItem.EXPLORE}`)
-        ).not.toBeVisible();
-      });
-
-      await test.step('sidebar: governance children — present item visible, absent and hidden items not visible', async () => {
-        await userPage.hover('[data-testid="left-sidebar"]');
-        await userPage.click('[data-testid="governance"]');
-
-        // Wait for the governance dropdown to fully expand before checking children
-        const anyGovernanceChild = userPage
-          .locator('[data-testid="left-sidebar"]')
-          .locator('[data-testid^="app-bar-item-"]')
-          .first();
-
-        await expect(anyGovernanceChild).toBeVisible();
-
-        // Glossary is in saved nav with isHidden: false — must be visible
-        await expect(
-          userPage
-            .locator(`[data-testid="app-bar-item-${SidebarItem.GLOSSARY}"]`)
-            .filter({ visible: true })
-        ).not.toHaveCount(0);
-
-        // Tags is in saved nav with isHidden: true — must not be visible
-        await expect(
-          userPage
-            .locator(`[data-testid="app-bar-item-${SidebarItem.TAGS}"]`)
-            .first()
-        ).not.toBeVisible();
-
-        // Metrics is absent from saved nav's governance children — must not be visible
-        await expect(
-          userPage
-            .locator(`[data-testid="app-bar-item-${SidebarItem.METRICS}"]`)
-            .first()
-        ).not.toBeVisible();
-
-        // Ontology Studio is absent from saved nav's governance children — must not be visible
-        await expect(
-          userPage
-            .locator(
-              `[data-testid="app-bar-item-${SidebarItem.ONTOLOGY_EXPLORER}"]`
-            )
-            .first()
-        ).not.toBeVisible();
-
-        await userPage.click('[data-testid="governance"]');
-      });
-    });
-
-    // Regression: cancel button used to trigger both CustomizablePageHeader's
-    // local modal AND NavigationBlocker's modal, forcing users to click
-    // Discard twice. A single Discard click must exit the customize page.
-    test('cancel button on customize navigation shows a single confirmation modal and Discard exits the page', async ({
-      adminPage,
-    }) => {
-      test.slow();
-
-      await redirectToHomePage(adminPage);
-
-      const personaListResponse =
-        adminPage.waitForResponse('/api/v1/personas?*');
-      await settingClick(adminPage, GlobalSettingOptions.PERSONA);
-      await personaListResponse;
-
-      await navigateToPersonaWithPagination(adminPage, persona.data.name, true);
-      await adminPage.getByRole('tab', { name: 'Customize UI' }).click();
-      await adminPage.getByTestId('navigation').click();
-
-      // Toggle Glossary to create an unsaved change (enables the blocker)
-      await adminPage
-        .getByTestId('page-layout-v1')
-        .getByRole('row', { name: 'Glossary', exact: true })
-        .locator('[data-testid^="navigation-switch-"]')
-        .click();
-
-      await expect(adminPage.getByTestId('save-button')).toBeEnabled();
-
-      await adminPage.getByTestId('cancel-button').click();
-
-      // Assert on -title (inside the visible .ant-modal) rather than the
-      // root testid, whose 0×0 wrapper trips Playwright's toBeVisible.
-      await expect(
-        adminPage.getByTestId('unsaved-changes-modal-title')
-      ).toBeVisible();
-
-      await adminPage.getByTestId('unsaved-changes-modal-discard').click();
-
-      await expect(
-        adminPage.getByTestId('unsaved-changes-modal-title')
-      ).toBeHidden();
-      await expect(
-        adminPage.getByTestId('customize-landing-page-header')
-      ).toBeHidden();
-    });
+          adminPage.getByTestId('customize-landing-page-header')
+        ).toBeHidden();
+      }
+    );
   }
 );

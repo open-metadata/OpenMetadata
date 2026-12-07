@@ -115,7 +115,7 @@ jobs:
   # Detects whether the PR touches Okta-specific files so the Okta leg (a
   # ~40-min live-tenant run) can be selectively enabled on PRs that touch
   # its own code without paying the cost on every unrelated auth PR.
-  # Mirrors the `check-changes` pattern used by playwright-e2e-reusable.yml.
+  # Mirrors the `check-changes` pattern used by reusable-playwright-e2e.yml.
   # Empty output on schedule / dispatch is fine — the SKIP_LEG expression
   # only consults it inside the pull_request/push clause.
   check-changes:
@@ -172,6 +172,7 @@ jobs:
   #   4. Every SsoScenarios describe block is tagged `[@<slug>, @sso-matrix]`
   #      — the filter picks a leg's own describes automatically.
   sso-login:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: check-changes
     runs-on: ubuntu-latest
     environment: test
@@ -285,6 +286,23 @@ jobs:
         if: env.SKIP_LEG != 'true'
         uses: actions/checkout@v7
 
+      # ADR:2026-12-03-sso-nightly-apt-prefers-the-ubuntu-archive-over-azure
+      # The runner lists Azure's mirror first; a throttled-but-alive Azure
+      # mirror stalled a leg into the 45-min timeout (run 47024555735).
+      # Reordering avoids a slow mirror; the timeouts only catch a fully idle
+      # connection, turning it into an error so apt fails over.
+      - name: Configure apt mirrors
+        if: env.SKIP_LEG != 'true'
+        run: |
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            printf '%s\tpriority:1\n%s\tpriority:2\n%s\tpriority:3\n' \
+              https://archive.ubuntu.com/ubuntu/ \
+              http://azure.archive.ubuntu.com/ubuntu/ \
+              https://security.ubuntu.com/ubuntu/ | sudo tee /etc/apt/apt-mirrors.txt
+          fi
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
+            | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts
+
       - name: Cache Maven Dependencies
         if: env.SKIP_LEG != 'true'
         uses: actions/cache@v6
@@ -300,7 +318,7 @@ jobs:
       # any pinned image invalidates it deterministically.
       - name: Cache SSO Docker images
         if: ${{ env.SKIP_LEG != 'true' && matrix.provider.needs_docker != '' }}
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: /tmp/sso-docker-cache
           key: sso-docker-images-${{ hashFiles('docker/development/docker-compose.yml', 'docker/local-sso/keycloak-saml/docker-compose.yml', 'docker/local-sso/openldap/docker-compose.yml') }}-v1
@@ -311,6 +329,10 @@ jobs:
           for image in /tmp/sso-docker-cache/*.tar; do
             [ -f "$image" ] && docker load -i "$image" || true
           done
+
+      - name: Install ANTLR CLI
+        if: env.SKIP_LEG != 'true'
+        run: sudo make install_antlr_cli
 
       - name: Setup OpenMetadata Test Environment
         if: env.SKIP_LEG != 'true'
@@ -329,10 +351,8 @@ jobs:
           PW_E2E_BUILD: 'true'
         uses: ./.github/actions/setup-openmetadata-test-environment
         with:
-          python-version: '3.10'
           args: '-d postgresql -i false'
           ingestion_dependency: 'all'
-          install-test-dependencies: 'false'
 
       - name: Setup Node.js
         if: env.SKIP_LEG != 'true'
@@ -344,10 +364,11 @@ jobs:
         if: env.SKIP_LEG != 'true'
         working-directory: openmetadata-ui/src/main/resources/ui/
         run: |
+          corepack enable
           # Retry transient registry failures (5xx on tarball fetches) —
-          # yarn v1 does not retry HTTP errors on its own.
+          # Yarn retries each request, but not a sustained outage.
           for attempt in 1 2 3; do
-            yarn --ignore-scripts --frozen-lockfile --network-timeout 100000 && break
+            YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
               echo "yarn install failed after 3 attempts" >&2
               exit 1
@@ -356,9 +377,73 @@ jobs:
             sleep $((attempt * 15))
           done
 
+      # Restore-only: populate-playwright-caches.yml is the single main-scoped
+      # writer of both caches below. Keys and the apt package list MUST stay
+      # identical to that workflow and reusable-playwright-e2e.yml.
+      - name: Restore Playwright browser cache
+        if: env.SKIP_LEG != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('openmetadata-ui/src/main/resources/ui/yarn.lock') }}
+
+      # cache-apt-pkgs keys only on packages + arch, so a mixed 24.04/26.04
+      # fleet would restore one release's libraries onto the other.
+      - name: Resolve Ubuntu release for the apt cache
+        if: env.SKIP_LEG != 'true'
+        run: echo "UBUNTU_RELEASE=$(. /etc/os-release && echo "$VERSION_ID")" >> "$GITHUB_ENV"
+
+      - name: Cache Playwright system deps
+        id: apt-deps-cache
+        if: env.SKIP_LEG != 'true'
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.0
+        continue-on-error: true
+        timeout-minutes: 10
+        with:
+          packages: >-
+            fonts-ipafont-gothic fonts-freefont-ttf fonts-tlwg-loma-otf
+            fonts-unifont fonts-wqy-zenhei xfonts-encodings xfonts-utils
+            xfonts-cyrillic xfonts-scalable
+            libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64
+            libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1
+            libglib2.0-0t64
+            libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1
+            libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+          version: playwright-chromium-deps-v3-${{ env.UBUNTU_RELEASE }}
+
+      # On an apt cache hit the files are restored but not registered in dpkg,
+      # so `install-deps` would re-download everything — skip it. On a miss,
+      # `timeout` + one retry fails fast instead of eating the job timeout;
+      # reap_apt clears the lock an orphaned apt-get leaves behind.
       - name: Install Playwright Browsers
         if: env.SKIP_LEG != 'true'
-        run: npx playwright@1.57.0 install chromium --with-deps
+        working-directory: openmetadata-ui/src/main/resources/ui/
+        env:
+          APT_DEPS_CACHE_HIT: ${{ steps.apt-deps-cache.outputs.cache-hit }}
+        run: |
+          if [[ "$APT_DEPS_CACHE_HIT" != "true" ]]; then
+            reap_apt() {
+              sudo killall -9 apt apt-get dpkg 2>/dev/null || true
+              sudo rm -f /var/lib/apt/lists/lock \
+                /var/cache/apt/archives/lock \
+                /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend
+              sudo dpkg --configure -a 2>/dev/null || true
+            }
+            install_deps() {
+              timeout --signal=TERM --kill-after=30s 8m \
+                npx playwright install-deps chromium
+            }
+            reap_apt
+            if ! install_deps; then
+              echo "::warning::install-deps chromium failed on first attempt; retrying once" >&2
+              reap_apt
+              sleep 15
+              install_deps
+            fi
+          else
+            echo "apt deps cache hit — skipping install-deps"
+          fi
+          npx playwright install chromium
 
       - name: Start OpenLDAP
         if: ${{ env.SKIP_LEG != 'true' && matrix.provider.needs_docker == 'ldap' }}
@@ -494,7 +579,7 @@ jobs:
   # with per-cell emoji and right-alignment — no monospace hack needed.
   # The summary Python script builds the full payload; this step just POSTs.
   notify-slack:
-    if: ${{ always() && (github.event_name == 'schedule' || inputs.send_slack_notification == true) }}
+    if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.send_slack_notification == true) }}
     needs: sso-login
     runs-on: ubuntu-latest
     steps:
@@ -509,7 +594,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Download leg outcomes
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: sso-login-outcome-*
           path: outcomes
@@ -540,62 +625,4 @@ jobs:
           if [ "$(echo "$response" | jq -r '.ok')" != "true" ]; then
             echo "::error::Slack post failed: $response"
             exit 1
-          fi
-
-  # continue-on-error on the post step: fork PRs run under a read-only
-  # GITHUB_TOKEN and the comment API returns 403 — swallow that rather
-  # than red-x'ing the whole workflow for a nice-to-have.
-  notify-pr:
-    if: ${{ always() && github.event_name == 'pull_request' }}
-    needs: sso-login
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - name: Checkout (for shared summary script)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          sparse-checkout: |
-            .github/scripts/build_sso_login_summary.py
-          sparse-checkout-cone-mode: false
-
-      - name: Download leg outcomes
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          pattern: sso-login-outcome-*
-          path: outcomes
-
-      - name: Build consolidated summary
-        env:
-          RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          REF_NAME: ${{ github.ref_name }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: python3 .github/scripts/build_sso_login_summary.py /tmp/sso-summary
-
-      - name: Post sticky PR comment
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          marker='<!-- sso-login-nightly-summary -->'
-
-          # Sticky lookup: match the marker AND scope to the workflow bot's
-          # own comments. Marker-only would let any PR participant paste
-          # the string into their comment and have subsequent runs
-          # overwrite it.
-          existing=$(gh api "repos/${REPO}/issues/${PR_NUMBER}/comments" \
-            --paginate --jq \
-            ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"${marker}\"))) | .id" \
-            | head -n1 || true)
-
-          if [ -n "$existing" ]; then
-            gh api -X PATCH "repos/${REPO}/issues/comments/${existing}" \
-              -F body=@/tmp/sso-summary/pr_comment.md
-          else
-            gh api -X POST "repos/${REPO}/issues/${PR_NUMBER}/comments" \
-              -F body=@/tmp/sso-summary/pr_comment.md
           fi

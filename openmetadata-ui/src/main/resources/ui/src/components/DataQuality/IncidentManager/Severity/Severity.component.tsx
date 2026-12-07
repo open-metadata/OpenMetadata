@@ -11,9 +11,8 @@
  *  limitations under the License.
  */
 
-import { Typography } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
-import { toLower } from 'lodash';
+import { ButtonUtility, Typography } from '@openmetadata/ui-core-components';
+import { Edit01 } from '@openmetadata/ui-core-components/icons';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NO_DATA_PLACEHOLDER } from '../../../../constants/constants';
@@ -22,19 +21,15 @@ import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { Operation } from '../../../../generated/entity/policies/policy';
 import { Severities } from '../../../../generated/tests/testCaseResolutionStatus';
 import { checkPermission } from '../../../../utils/PermissionsUtils';
-import AppBadge from '../../../common/Badge/Badge.component';
-import { EditIconButton } from '../../../common/IconButtons/EditIconButton';
-import '../incident-manager.style.less';
+import IncidentSeverityBadge from '../../../observability/IncidentManager/IncidentGroups/IncidentSeverityBadge';
 import InlineSeverity from './InlineSeverity.component';
 import { SeverityProps } from './Severity.interface';
-import { getSeverityLabel } from './Severity.utils';
 import SeverityModal from './SeverityModal.component';
 
 const Severity = ({
   severity,
   onSubmit,
   hasPermission,
-  newLook = false,
   headerName,
   isInline = false,
 }: SeverityProps) => {
@@ -81,7 +76,7 @@ const Severity = ({
   if (headerName) {
     return (
       <div className="tw:flex tw:flex-col tw:gap-1.5">
-        <div className="tw:flex tw:items-center tw:gap-1">
+        <div className="tw:flex tw:min-h-6 tw:items-center tw:gap-1">
           <Typography
             as="span"
             className="tw:whitespace-nowrap tw:text-secondary"
@@ -90,11 +85,10 @@ const Severity = ({
             {headerName}
           </Typography>
           {canEditSeverity && (
-            <EditIconButton
+            <ButtonUtility
               data-testid="edit-severity-icon"
-              newLook={newLook}
-              size="small"
-              title={t('label.edit-entity', {
+              icon={Edit01}
+              tooltip={t('label.edit-entity', {
                 entity: t('label.severity'),
               })}
               onClick={onEditSeverity}
@@ -103,10 +97,7 @@ const Severity = ({
         </div>
         <div className="tw:flex tw:items-center">
           {severity ? (
-            <AppBadge
-              className={classNames('severity', toLower(severity))}
-              label={getSeverityLabel(severity, t)}
-            />
+            <IncidentSeverityBadge severity={severity} />
           ) : (
             NO_DATA_PLACEHOLDER
           )}
@@ -121,21 +112,16 @@ const Severity = ({
     <>
       <div className="tw:flex tw:items-center tw:gap-2">
         {severity ? (
-          <AppBadge
-            className={classNames('severity', toLower(severity))}
-            label={getSeverityLabel(severity, t)}
-          />
+          <IncidentSeverityBadge severity={severity} />
         ) : (
           NO_DATA_PLACEHOLDER
         )}
         {canEditSeverity && (
-          <EditIconButton
-            newLook
-            className="flex-center"
+          <ButtonUtility
             data-testid="edit-severity-icon"
-            disabled={!hasEditPermission}
-            size="small"
-            title={t('label.edit-entity', {
+            icon={Edit01}
+            isDisabled={!hasEditPermission}
+            tooltip={t('label.edit-entity', {
               entity: t('label.severity'),
             })}
             onClick={onEditSeverity}

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import type { ContextCardFamily } from '@openmetadata/ui-core-components';
 import type { Operation } from 'fast-json-patch';
 import { capitalize } from 'lodash';
 import type { FC } from 'react';
@@ -59,6 +60,11 @@ import { patchTopicDetails } from '../rest/topicsAPI';
 import { ExtraDatabaseDropdownOptions } from './Database/DatabaseDropdownOptions';
 import { ExtraDatabaseSchemaDropdownOptions } from './DatabaseSchemaDropdownOptions';
 import { ExtraDatabaseServiceDropdownOptions } from './DatabaseServiceUtils';
+import {
+  DEFAULT_HOVER_CARD_FAMILY,
+  HOVER_CARD_FAMILY_BY_TYPE,
+} from './entity/hover-card/hoverCard.constants';
+import type { HoverCardConfig } from './entity/hover-card/hoverCard.types';
 import { getEntityByFqnUtil } from './EntityByFqnUtils';
 import { getEntityDetailComponent as getLazyEntityDetailComponent } from './EntityDetailComponentUtils';
 import { EntityTypeName } from './EntityNameUtils';
@@ -283,7 +289,6 @@ const FQN_PARENT_LEVEL_BY_TYPE: Record<string, number> = {
   [EntityType.TOPIC]: 2,
   [EntityType.SEARCH_INDEX]: 2,
   [EntityType.METRIC]: 2,
-  [EntityType.WORKSHEET]: 2,
   [EntityType.PIPELINE]: 2,
   [EntityType.DASHBOARD]: 2,
   [EntityType.MLMODEL]: 2,
@@ -444,6 +449,19 @@ class EntityUtilClassBase {
     );
   }
 
+  /**
+   * Whether getEntityLink has a route for this type, rather than its Table fallback. An ingestion
+   * pipeline is routed through its service, so without the service it has none.
+   */
+  public hasEntityLink(indexType: string): boolean {
+    return (
+      indexType === EntityType.TABLE ||
+      getOwnHandler(ENTITY_DETAILS_PATH_TYPE_MAP, indexType) !== undefined ||
+      (indexType !== EntityType.INGESTION_PIPELINE &&
+        getOwnHandler(ENTITY_LINK_HANDLERS, indexType) !== undefined)
+    );
+  }
+
   public getEntityPatchAPI(entityType: EntityType): PatchAPIFunction {
     if (!entityType) {
       throw new Error('Entity type is required');
@@ -459,6 +477,33 @@ class EntityUtilClassBase {
   }
   public getEntityByFqn(entityType: string, fqn: string, fields?: string) {
     return getEntityByFqnUtil(entityType, fqn, fields);
+  }
+
+  /**
+   * The hover-card config for a type: the fields to fetch, how the entity maps
+   * onto the card and which facts load separately. A type with no config gets
+   * the minimal card (name, type, path, then what the entity has). The configs
+   * load on the first card a session opens, so no route carries them.
+   * Collate registers its own types by overriding this in EntityUtilClassCollate
+   * (ADR:2026-12-04-hover-card-types-register-through-get-hover-card-config).
+   */
+  public getHoverCardConfig(
+    entityType: string
+  ): Promise<HoverCardConfig | undefined> {
+    return import('./entity/hover-card/hoverCard.configs').then(
+      ({ HOVER_CARD_CONFIGS }) => getOwnHandler(HOVER_CARD_CONFIGS, entityType)
+    );
+  }
+
+  /**
+   * A type's family colour. Synchronous, unlike the config, because the card's
+   * frame is drawn before anything loads; Collate overrides it for its types.
+   */
+  public getHoverCardFamily(entityType: string): ContextCardFamily {
+    return (
+      getOwnHandler(HOVER_CARD_FAMILY_BY_TYPE, entityType) ??
+      DEFAULT_HOVER_CARD_FAMILY
+    );
   }
 
   public getEntityDetailComponent(entityType: string): FC | null {

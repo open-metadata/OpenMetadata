@@ -49,13 +49,20 @@ export enum MemberKind {
  * A typed OWL 2 DL profile guardrail finding.
  */
 export interface OntologyProfileViolation {
-    code:     Code;
-    message:  string;
-    path:     string;
-    severity: Severity;
+    code: Code;
+    /**
+     * Declared concepts a rule clash involves, the clashing class first, so a client can link
+     * to each.
+     */
+    conceptIds?: string[];
+    message:     string;
+    path:        string;
+    severity:    Severity;
 }
 
 export enum Code {
+    DisjointClash = "DISJOINT_CLASH",
+    DuplicateDisplayName = "DUPLICATE_DISPLAY_NAME",
     IllegalPunning = "ILLEGAL_PUNNING",
     InvalidAxiomShape = "INVALID_AXIOM_SHAPE",
     InvalidClassKind = "INVALID_CLASS_KIND",
@@ -64,7 +71,11 @@ export enum Code {
     NonSimpleProperty = "NON_SIMPLE_PROPERTY",
     PropertyChainRegularity = "PROPERTY_CHAIN_REGULARITY",
     ReservedSubjectIRI = "RESERVED_SUBJECT_IRI",
+    ShapeCardinalityConflict = "SHAPE_CARDINALITY_CONFLICT",
+    ShapeEmptyValueList = "SHAPE_EMPTY_VALUE_LIST",
+    ShapeInvalidConstraint = "SHAPE_INVALID_CONSTRAINT",
     SubclassCycle = "SUBCLASS_CYCLE",
+    SubpropertyCycle = "SUBPROPERTY_CYCLE",
     TransitiveCardinality = "TRANSITIVE_CARDINALITY",
     UndeclaredClass = "UNDECLARED_CLASS",
     UndeclaredProperty = "UNDECLARED_PROPERTY",

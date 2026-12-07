@@ -58,6 +58,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.HttpUrl;
@@ -122,6 +123,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private static final String OMJOB_GROUP = "pipelines.openmetadata.org";
   private static final String OMJOB_VERSION = "v1";
   private static final String CRONOMJOB_PLURAL = "cronomjobs";
+  private static final String OMJOB_PLURAL = "omjobs";
 
   // Config keys for K8s client initialization
   private static final String IN_CLUSTER_KEY = "inCluster";
@@ -389,6 +391,12 @@ public class K8sPipelineClient extends PipelineServiceClient {
     } catch (IOException e) {
       throw new PipelineServiceClientException(FAILED_TO_INITIALIZE_K8S_CLIENT + e.getMessage());
     }
+  }
+
+  /** The CronJob, ConfigMap, Secret and Job names and the pipeline label are the name alone. */
+  @Override
+  public boolean addressesPipelinesByName() {
+    return true;
   }
 
   @Override
@@ -664,7 +672,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
       List<String> errors = new ArrayList<>();
 
-      // Delete in order: Jobs -> CronJob/CronOMJob -> Secret -> ConfigMap
+      // Delete in order: Jobs -> CronJob/CronOMJob -> OMJobs -> Secret -> ConfigMap. OMJobs go
+      // after the CronOMJob, which would otherwise create a new one in between.
       try {
         deleteJobsForPipeline(pipelineName);
       } catch (ApiException e) {
@@ -679,6 +688,14 @@ public class K8sPipelineClient extends PipelineServiceClient {
         }
       } catch (ApiException e) {
         errors.add("Failed to delete cronjob: " + parseK8sErrorMessage(e));
+      }
+
+      if (useOMJobOperator) {
+        try {
+          deleteOMJobsForPipeline(pipelineName);
+        } catch (ApiException e) {
+          errors.add("Failed to delete omjobs: " + parseK8sErrorMessage(e));
+        }
       }
 
       try {
@@ -1340,7 +1357,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
             new V1ObjectMeta()
                 .name(name)
                 .namespace(k8sConfig.getNamespace())
-                .labels(buildLabels(pipeline, null)))
+                .labels(buildLabels(pipeline, null))
+                .annotations(podAnnotations()))
         .data(Map.of(CONFIG_MAP_KEY_CONFIG, workflowConfig));
   }
 
@@ -1361,7 +1379,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
             new V1ObjectMeta()
                 .name(name)
                 .namespace(k8sConfig.getNamespace())
-                .labels(buildLabels(pipeline, null)))
+                .labels(buildLabels(pipeline, null))
+                .annotations(podAnnotations()))
         .data(secretData);
   }
 
@@ -1374,7 +1393,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
             new V1ObjectMeta()
                 .name(name)
                 .namespace(k8sConfig.getNamespace())
-                .labels(buildLabels(pipeline, null)))
+                .labels(buildLabels(pipeline, null))
+                .annotations(podAnnotations()))
         .spec(
             new V1CronJobSpec()
                 .schedule(schedule)
@@ -1386,7 +1406,10 @@ public class K8sPipelineClient extends PipelineServiceClient {
                 .suspend(!Boolean.TRUE.equals(pipeline.getEnabled()))
                 .jobTemplate(
                     new V1JobTemplateSpec()
-                        .metadata(new V1ObjectMeta().labels(buildLabels(pipeline, null)))
+                        .metadata(
+                            new V1ObjectMeta()
+                                .labels(buildLabels(pipeline, null))
+                                .annotations(podAnnotations()))
                         .spec(buildJobSpecForCronJob(pipeline))));
   }
 
@@ -1607,7 +1630,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
             new V1ObjectMeta()
                 .name(jobName)
                 .namespace(k8sConfig.getNamespace())
-                .labels(buildLabels(pipeline, runId)))
+                .labels(buildLabels(pipeline, runId))
+                .annotations(podAnnotations()))
         .spec(buildJobSpec(pipeline, runId, configOverride, service));
   }
 
@@ -1707,6 +1731,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
     if (k8sConfig.getFsGroup() != null) {
       context.setFsGroup(k8sConfig.getFsGroup());
     }
+    context.setSeccompProfile(k8sConfig.getSeccomp());
     return context;
   }
 
@@ -1715,6 +1740,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
         .runAsNonRoot(k8sConfig.isRunAsNonRoot())
         .runAsUser(k8sConfig.getRunAsUser())
         .allowPrivilegeEscalation(false)
+        .seccompProfile(k8sConfig.getSeccomp())
         .readOnlyRootFilesystem(false) // Ingestion may need to write temp files
         .capabilities(new V1Capabilities().drop(List.of("ALL")));
   }
@@ -1801,6 +1827,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
   }
 
   private V1Job buildAutomationJob(Workflow workflow, String runId, String jobName) {
+    Map<String, String> labels = buildAutomationLabels(runId);
     List<V1EnvVar> envVars = new ArrayList<>();
     envVars.add(new V1EnvVar().name(ENV_CONFIG).value(JsonUtils.pojoToJson(workflow)));
     addExtraEnvVars(envVars);
@@ -1810,12 +1837,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
             new V1ObjectMeta()
                 .name(jobName)
                 .namespace(k8sConfig.getNamespace())
-                .labels(
-                    Map.of(
-                        LABEL_APP, LABEL_VALUE_OPENMETADATA,
-                        LABEL_COMPONENT, LABEL_VALUE_AUTOMATION,
-                        LABEL_MANAGED_BY, LABEL_VALUE_OPENMETADATA,
-                        LABEL_RUN_ID, runId)))
+                .labels(labels)
+                .annotations(podAnnotations()))
         .spec(
             new V1JobSpec()
                 .backoffLimit(k8sConfig.getBackoffLimit())
@@ -1823,10 +1846,12 @@ public class K8sPipelineClient extends PipelineServiceClient {
                 .ttlSecondsAfterFinished(k8sConfig.getTtlSecondsAfterFinished())
                 .template(
                     new V1PodTemplateSpec()
+                        .metadata(new V1ObjectMeta().labels(labels).annotations(podAnnotations()))
                         .spec(
                             new V1PodSpec()
                                 .serviceAccountName(k8sConfig.getServiceAccountName())
                                 .restartPolicy(RESTART_POLICY_NEVER)
+                                .securityContext(buildPodSecurityContext())
                                 .imagePullSecrets(
                                     k8sConfig.getImagePullSecrets().isEmpty()
                                         ? null
@@ -1839,6 +1864,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                             .imagePullPolicy(k8sConfig.getImagePullPolicy())
                                             .command(List.of(PYTHON_MAIN_PY, RUN_AUTOMATION_PY))
                                             .env(envVars)
+                                            .securityContext(buildContainerSecurityContext())
                                             .resources(
                                                 new V1ResourceRequirements()
                                                     .requests(k8sConfig.getResourceRequests())
@@ -1853,7 +1879,11 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
     return new V1Job()
         .metadata(
-            new V1ObjectMeta().name(jobName).namespace(k8sConfig.getNamespace()).labels(labels))
+            new V1ObjectMeta()
+                .name(jobName)
+                .namespace(k8sConfig.getNamespace())
+                .labels(labels)
+                .annotations(podAnnotations()))
         .spec(
             new V1JobSpec()
                 .backoffLimit(k8sConfig.getBackoffLimit())
@@ -1861,10 +1891,12 @@ public class K8sPipelineClient extends PipelineServiceClient {
                 .ttlSecondsAfterFinished(k8sConfig.getTtlSecondsAfterFinished())
                 .template(
                     new V1PodTemplateSpec()
+                        .metadata(new V1ObjectMeta().labels(labels).annotations(podAnnotations()))
                         .spec(
                             new V1PodSpec()
                                 .serviceAccountName(k8sConfig.getServiceAccountName())
                                 .restartPolicy(RESTART_POLICY_NEVER)
+                                .securityContext(buildPodSecurityContext())
                                 .imagePullSecrets(
                                     k8sConfig.getImagePullSecrets().isEmpty()
                                         ? null
@@ -1881,6 +1913,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                                     APPLICATIONS_RUNNER,
                                                     APPLICATIONS_RUNNER_MODULE))
                                             .env(envVars)
+                                            .securityContext(buildContainerSecurityContext())
                                             .resources(
                                                 new V1ResourceRequirements()
                                                     .requests(k8sConfig.getResourceRequests())
@@ -1958,17 +1991,26 @@ public class K8sPipelineClient extends PipelineServiceClient {
   }
 
   private Map<String, String> buildApplicationLabels(App application, String runId) {
-    return Map.of(
-        LABEL_APP,
-        LABEL_VALUE_OPENMETADATA,
-        LABEL_COMPONENT,
-        LABEL_VALUE_APPLICATION,
-        LABEL_MANAGED_BY,
-        LABEL_VALUE_OPENMETADATA,
-        LABEL_APP_NAME,
-        sanitizeName(application.getName()),
-        LABEL_RUN_ID,
-        runId);
+    Map<String, String> labels = new HashMap<>(k8sConfig.getPodLabels());
+    labels.put(LABEL_APP, LABEL_VALUE_OPENMETADATA);
+    labels.put(LABEL_COMPONENT, LABEL_VALUE_APPLICATION);
+    labels.put(LABEL_MANAGED_BY, LABEL_VALUE_OPENMETADATA);
+    labels.put(LABEL_APP_NAME, sanitizeName(application.getName()));
+    labels.put(LABEL_RUN_ID, runId);
+    return labels;
+  }
+
+  private Map<String, String> buildAutomationLabels(String runId) {
+    Map<String, String> labels = new HashMap<>(k8sConfig.getPodLabels());
+    labels.put(LABEL_APP, LABEL_VALUE_OPENMETADATA);
+    labels.put(LABEL_COMPONENT, LABEL_VALUE_AUTOMATION);
+    labels.put(LABEL_MANAGED_BY, LABEL_VALUE_OPENMETADATA);
+    labels.put(LABEL_RUN_ID, runId);
+    return labels;
+  }
+
+  private Map<String, String> podAnnotations() {
+    return k8sConfig.getPodAnnotations().isEmpty() ? null : k8sConfig.getPodAnnotations();
   }
 
   private String buildWorkflowConfig(IngestionPipeline pipeline, ServiceEntityInterface service) {
@@ -2130,7 +2172,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
   }
 
   private Map<String, String> buildLabels(IngestionPipeline pipeline, String runId) {
-    Map<String, String> labels = new HashMap<>();
+    // Configured labels go first so they can never shadow the labels used in selectors.
+    // ADR:2026-10-27-pod-labels-and-annotations-cover-every-spawned-resource
+    Map<String, String> labels = new HashMap<>(k8sConfig.getPodLabels());
     labels.put(LABEL_APP, LABEL_VALUE_OPENMETADATA);
     labels.put(LABEL_COMPONENT, LABEL_VALUE_INGESTION);
     labels.put(LABEL_MANAGED_BY, LABEL_VALUE_OPENMETADATA);
@@ -2275,6 +2319,48 @@ public class K8sPipelineClient extends PipelineServiceClient {
           .propagationPolicy(PROPAGATION_POLICY_BACKGROUND)
           .execute();
       LOG.debug("Deleted Job: {}", jobName);
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private void deleteOMJobsForPipeline(String pipelineName) throws ApiException {
+    Map<String, Object> omJobs =
+        (Map<String, Object>)
+            customObjectsApi
+                .listNamespacedCustomObject(
+                    OMJOB_GROUP, OMJOB_VERSION, k8sConfig.getNamespace(), OMJOB_PLURAL)
+                .labelSelector(LABEL_PIPELINE + "=" + pipelineName)
+                .execute();
+    for (String omJobName : customObjectNames(omJobs)) {
+      deleteOMJobIfExists(omJobName);
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static List<String> customObjectNames(Map<String, Object> list) {
+    List<Map<String, Object>> items = (List<Map<String, Object>>) list.get("items");
+    return items == null
+        ? List.of()
+        : items.stream()
+            .map(item -> (Map<String, Object>) item.get("metadata"))
+            .filter(Objects::nonNull)
+            .map(metadata -> (String) metadata.get("name"))
+            .filter(name -> name != null && !name.isEmpty())
+            .toList();
+  }
+
+  private void deleteOMJobIfExists(String name) throws ApiException {
+    try {
+      customObjectsApi
+          .deleteNamespacedCustomObject(
+              OMJOB_GROUP, OMJOB_VERSION, k8sConfig.getNamespace(), OMJOB_PLURAL, name)
+          .propagationPolicy(PROPAGATION_POLICY_BACKGROUND)
+          .execute();
+      LOG.debug("Deleted OMJob: {}", name);
+    } catch (ApiException e) {
+      if (e.getCode() != 404) {
+        throw e;
+      }
     }
   }
 

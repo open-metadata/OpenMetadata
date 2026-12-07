@@ -56,6 +56,12 @@ export interface OntologyProperty {
      */
     iri: string;
     /**
+     * Marks a DATA property as the one whose value names its class's instances. This annotation
+     * does not assert functionality or uniqueness. A class has at most one such property, and
+     * the field is absent when unset.
+     */
+    isDisplayName?: boolean;
+    /**
      * Identifier intent for a DATA property. This annotation does not assert functionality, an
      * OWL key, or uniqueness in source data.
      */
@@ -80,6 +86,12 @@ export interface OntologyProperty {
      * IRI of the property in the same ontology that replaces this one.
      */
     replacedBy?: string;
+    /**
+     * Semantic IRIs of the named properties this property specializes (rdfs:subPropertyOf).
+     * Each must be a declared property of the same kind; a property cannot name itself, and the
+     * links cannot form a cycle.
+     */
+    superProperties?: string[];
     /**
      * Unit IRI or display symbol for a DATA property, retained as an annotation without
      * implying conversion.

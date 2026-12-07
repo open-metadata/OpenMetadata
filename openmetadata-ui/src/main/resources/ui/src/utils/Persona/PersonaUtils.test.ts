@@ -10,14 +10,42 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { AppLayout } from '@openmetadata/ui-core-components/icons';
+import {
+  AssetsOwned,
+  Building01,
+  Building02,
+  Dashboard,
+  Database,
+  DataProduct,
+  Globe01,
+  GridView,
+  Home02,
+  Menu03,
+  Stars01,
+} from '@openmetadata/ui-core-components/icons';
+import { ENTITY_ICON_MAPPER } from '../../constants/Assets.constants';
+import { EntityType } from '../../enums/entity.enum';
 import { PageType } from '../../generated/system/ui/uiCustomization';
 import {
   getCustomizePageCategories,
+  getCustomizePageCategoryCards,
   getCustomizePageOptions,
 } from './PersonaUtils';
 
 describe('PersonaUtils', () => {
+  describe('getCustomizePageCategoryCards', () => {
+    it('drops the AI sidebar card, which the Navigation card opens in AI mode', () => {
+      expect(getCustomizePageCategoryCards().map((c) => c.key)).toEqual(
+        getCustomizePageCategories()
+          .map((c) => c.key)
+          .filter((key) => key !== 'askCollateSidebar')
+      );
+      expect(getCustomizePageCategoryCards().map((c) => c.key)).not.toContain(
+        'askCollateSidebar'
+      );
+    });
+  });
+
   describe('getCustomizePageCategories', () => {
     it('should return the correct categories', () => {
       const categories = getCustomizePageCategories();
@@ -26,37 +54,37 @@ describe('PersonaUtils', () => {
         expect.objectContaining({
           key: 'navigation',
           label: 'label.navigation',
-          icon: 'svg-mock',
+          icon: Menu03,
         }),
         expect.objectContaining({
           key: 'app-layout',
           label: 'label.app-layout',
-          icon: AppLayout,
+          icon: GridView,
         }),
         expect.objectContaining({
           key: 'askCollateSidebar',
           label: 'label.app-mode-sidebar',
-          icon: 'svg-mock',
+          icon: Stars01,
         }),
         expect.objectContaining({
           key: PageType.LandingPage,
           label: 'label.home-page',
-          icon: 'svg-mock',
+          icon: Home02,
         }),
         expect.objectContaining({
           key: PageType.DataMarketplace,
           label: 'label.data-marketplace',
-          icon: 'svg-mock',
+          icon: Building02,
         }),
         expect.objectContaining({
           key: 'governance',
           label: 'label.governance',
-          icon: 'svg-mock',
+          icon: Building01,
         }),
         expect.objectContaining({
           key: 'data-assets',
           label: 'label.data-asset-plural',
-          icon: 'svg-mock',
+          icon: AssetsOwned,
         }),
       ]);
     });
@@ -71,22 +99,22 @@ describe('PersonaUtils', () => {
         expect.objectContaining({
           key: PageType.DataProduct,
           label: 'Data Product',
-          icon: 'svg-mock',
+          icon: DataProduct,
         }),
         expect.objectContaining({
           key: PageType.Domain,
           label: 'Domain',
-          icon: 'svg-mock',
+          icon: Globe01,
         }),
         expect.objectContaining({
           key: PageType.Glossary,
           label: 'Glossary',
-          icon: 'svg-mock',
+          icon: ENTITY_ICON_MAPPER[EntityType.GLOSSARY].icon,
         }),
         expect.objectContaining({
           key: PageType.GlossaryTerm,
           label: 'Glossary Term',
-          icon: 'svg-mock',
+          icon: ENTITY_ICON_MAPPER[EntityType.GLOSSARY_TERM].icon,
         }),
       ]);
     });
@@ -112,27 +140,30 @@ describe('PersonaUtils', () => {
           expect.objectContaining({
             key: PageType.Dashboard,
             label: 'Dashboard',
-            icon: 'svg-mock',
+            icon: Dashboard,
+            iconClassName: `${
+              ENTITY_ICON_MAPPER[EntityType.DASHBOARD].bgClass
+            } ${ENTITY_ICON_MAPPER[EntityType.DASHBOARD].iconClass}`,
           }),
           expect.objectContaining({
             key: PageType.Database,
             label: 'Database',
-            icon: 'svg-mock',
+            icon: Database,
           }),
           expect.objectContaining({
             key: PageType.Pipeline,
             label: 'Pipeline',
-            icon: 'svg-mock',
+            icon: ENTITY_ICON_MAPPER[EntityType.PIPELINE].icon,
           }),
           expect.objectContaining({
             key: PageType.Table,
             label: 'Table',
-            icon: 'svg-mock',
+            icon: ENTITY_ICON_MAPPER[EntityType.TABLE].icon,
           }),
           expect.objectContaining({
             key: PageType.Container,
             label: 'Container',
-            icon: 'svg-mock',
+            icon: ENTITY_ICON_MAPPER[EntityType.CONTAINER].icon,
           }),
         ])
       );

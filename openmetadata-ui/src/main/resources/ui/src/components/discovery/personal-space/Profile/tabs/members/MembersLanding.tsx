@@ -16,12 +16,12 @@ import { Users01 } from '@openmetadata/ui-core-components/icons';
 import { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { getLandingIconColor } from '../../../../../../constants/LandingIcon.constants';
 import { usePermissionProvider } from '../../../../../../context/PermissionProvider/PermissionProvider';
 import { useAuth } from '../../../../../../hooks/authHooks';
 import { EXTENSION_POINTS } from '../../../../../../utils/extensionPoints';
 import type { MembersSectionContribution } from '../../../../../../utils/ExtensionPointTypes';
 import { useApplicationsProvider } from '../../../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
-import { getLandingIconColor } from '../../components/LandingIcon.constants';
 import { LANDING_CARDS } from './Members.constants';
 import type { MembersLandingCard, MembersSubPanelProps } from './Members.types';
 import { getMembersAccess, isMembersCardAllowed } from './Members.utils';
@@ -67,7 +67,7 @@ const MembersLanding: FC<MembersSubPanelProps> = ({ onNavigate }) => {
             size="md"
             variant="muted"
             onClick={() => onNavigate(card.view)}>
-            <Card.Content>
+            <Card.Content className="tw:px-3">
               <Box
                 align="start"
                 data-testid={`members-card-${card.id}`}

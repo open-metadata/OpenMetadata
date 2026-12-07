@@ -424,10 +424,6 @@
 .ql-snow .ql-toolbar button:active:hover {
   outline: none;
 }
-.ql-snow.ql-toolbar input.ql-image[type='file'],
-.ql-snow .ql-toolbar input.ql-image[type='file'] {
-  display: none;
-}
 .ql-snow.ql-toolbar button:hover,
 .ql-snow .ql-toolbar button:hover,
 .ql-snow.ql-toolbar button:focus,
@@ -643,216 +639,7 @@
 .ql-snow .ql-editor img {
   max-width: 100%;
 }
-.ql-snow .ql-picker {
-  color: var(--tw-color-text-secondary);
-  display: inline-block;
-  font-size: var(--om-font-size-sm);
-  font-weight: var(--om-font-weight-medium);
-  height: 24px;
-  position: relative;
-  vertical-align: middle;
-}
-.ql-snow .ql-picker-label {
-  cursor: pointer;
-  display: inline-block;
-  height: 100%;
-  padding-left: var(--om-space-8);
-  padding-right: var(--om-space-2);
-  position: relative;
-  width: 100%;
-}
-.ql-snow .ql-picker-label::before {
-  display: inline-block;
-  line-height: 22px;
-}
-.ql-snow .ql-picker-options {
-  background-color: var(--om-color-white);
-  display: none;
-  min-width: 100%;
-  padding: var(--om-space-4) var(--om-space-8);
-  position: absolute;
-  white-space: nowrap;
-}
-.ql-snow .ql-picker-options .ql-picker-item {
-  cursor: pointer;
-  display: block;
-  padding-bottom: var(--om-space-5);
-  padding-top: var(--om-space-5);
-}
-.ql-snow .ql-picker.ql-expanded .ql-picker-label {
-  color: var(--om-legacy-color-cccccc);
-  z-index: var(--om-z-2);
-}
-.ql-snow .ql-picker.ql-expanded .ql-picker-label .ql-fill {
-  fill: var(--om-legacy-color-cccccc);
-}
-.ql-snow .ql-picker.ql-expanded .ql-picker-label .ql-stroke {
-  stroke: var(--om-legacy-color-cccccc);
-}
-.ql-snow .ql-picker.ql-expanded .ql-picker-options {
-  display: block;
-  margin-top: calc(-1 * var(--om-space-1));
-  top: 100%;
-  z-index: var(--om-z-1);
-}
-.ql-snow .ql-color-picker,
-.ql-snow .ql-icon-picker {
-  width: 28px;
-}
-.ql-snow .ql-color-picker .ql-picker-label,
-.ql-snow .ql-icon-picker .ql-picker-label {
-  padding: var(--om-space-2) var(--om-space-4);
-}
-.ql-snow .ql-color-picker .ql-picker-label svg,
-.ql-snow .ql-icon-picker .ql-picker-label svg {
-  right: 4px;
-}
-.ql-snow .ql-icon-picker .ql-picker-options {
-  padding: var(--om-space-4) 0;
-}
-.ql-snow .ql-icon-picker .ql-picker-item {
-  height: 24px;
-  width: 24px;
-  padding: var(--om-space-2) var(--om-space-4);
-}
-.ql-snow .ql-color-picker .ql-picker-options {
-  padding: var(--om-space-3) var(--om-space-5);
-  width: 152px;
-}
-.ql-snow .ql-color-picker .ql-picker-item {
-  border: 1px solid transparent;
-  float: left;
-  height: 16px;
-  margin: var(--om-space-2);
-  padding: 0;
-  width: 16px;
-}
-.ql-snow .ql-picker:not(.ql-color-picker):not(.ql-icon-picker) svg {
-  position: absolute;
-  margin-top: calc(-1 * var(--om-space-9));
-  right: 0;
-  top: 50%;
-  width: 18px;
-}
-.ql-snow
-  .ql-picker.ql-header
-  .ql-picker-label[data-label]:not([data-label=''])::before,
-.ql-snow
-  .ql-picker.ql-font
-  .ql-picker-label[data-label]:not([data-label=''])::before,
-.ql-snow
-  .ql-picker.ql-size
-  .ql-picker-label[data-label]:not([data-label=''])::before,
-.ql-snow
-  .ql-picker.ql-header
-  .ql-picker-item[data-label]:not([data-label=''])::before,
-.ql-snow
-  .ql-picker.ql-font
-  .ql-picker-item[data-label]:not([data-label=''])::before,
-.ql-snow
-  .ql-picker.ql-size
-  .ql-picker-item[data-label]:not([data-label=''])::before {
-  content: attr(data-label);
-}
-.ql-snow .ql-picker.ql-header {
-  width: 98px;
-}
-.ql-snow .ql-picker.ql-header .ql-picker-label::before,
-.ql-snow .ql-picker.ql-header .ql-picker-item::before {
-  content: 'Normal';
-}
-.ql-snow .ql-picker.ql-header .ql-picker-label[data-value='1']::before,
-.ql-snow .ql-picker.ql-header .ql-picker-item[data-value='1']::before {
-  content: 'Heading 1';
-}
-.ql-snow .ql-picker.ql-header .ql-picker-label[data-value='2']::before,
-.ql-snow .ql-picker.ql-header .ql-picker-item[data-value='2']::before {
-  content: 'Heading 2';
-}
-.ql-snow .ql-picker.ql-header .ql-picker-label[data-value='3']::before,
-.ql-snow .ql-picker.ql-header .ql-picker-item[data-value='3']::before {
-  content: 'Heading 3';
-}
-.ql-snow .ql-picker.ql-header .ql-picker-label[data-value='4']::before,
-.ql-snow .ql-picker.ql-header .ql-picker-item[data-value='4']::before {
-  content: 'Heading 4';
-}
-.ql-snow .ql-picker.ql-header .ql-picker-label[data-value='5']::before,
-.ql-snow .ql-picker.ql-header .ql-picker-item[data-value='5']::before {
-  content: 'Heading 5';
-}
-.ql-snow .ql-picker.ql-header .ql-picker-label[data-value='6']::before,
-.ql-snow .ql-picker.ql-header .ql-picker-item[data-value='6']::before {
-  content: 'Heading 6';
-}
-.ql-snow .ql-picker.ql-header .ql-picker-item[data-value='1']::before {
-  font-size: 2em;
-}
-.ql-snow .ql-picker.ql-header .ql-picker-item[data-value='2']::before {
-  font-size: 1.5em;
-}
-.ql-snow .ql-picker.ql-header .ql-picker-item[data-value='3']::before {
-  font-size: 1.17em;
-}
-.ql-snow .ql-picker.ql-header .ql-picker-item[data-value='4']::before {
-  font-size: 1em;
-}
-.ql-snow .ql-picker.ql-header .ql-picker-item[data-value='5']::before {
-  font-size: 0.83em;
-}
-.ql-snow .ql-picker.ql-header .ql-picker-item[data-value='6']::before {
-  font-size: 0.67em;
-}
-.ql-snow .ql-picker.ql-font {
-  width: 108px;
-}
-.ql-snow .ql-picker.ql-font .ql-picker-label::before,
-.ql-snow .ql-picker.ql-font .ql-picker-item::before {
-  content: 'Sans Serif';
-}
-.ql-snow .ql-picker.ql-font .ql-picker-label[data-value='serif']::before,
-.ql-snow .ql-picker.ql-font .ql-picker-item[data-value='serif']::before {
-  content: 'Serif';
-}
-.ql-snow .ql-picker.ql-font .ql-picker-label[data-value='monospace']::before,
-.ql-snow .ql-picker.ql-font .ql-picker-item[data-value='monospace']::before {
-  content: 'Monospace';
-}
 
-.ql-snow .ql-picker.ql-size {
-  width: 98px;
-}
-.ql-snow .ql-picker.ql-size .ql-picker-label::before,
-.ql-snow .ql-picker.ql-size .ql-picker-item::before {
-  content: 'Normal';
-}
-.ql-snow .ql-picker.ql-size .ql-picker-label[data-value='small']::before,
-.ql-snow .ql-picker.ql-size .ql-picker-item[data-value='small']::before {
-  content: 'Small';
-}
-.ql-snow .ql-picker.ql-size .ql-picker-label[data-value='large']::before,
-.ql-snow .ql-picker.ql-size .ql-picker-item[data-value='large']::before {
-  content: 'Large';
-}
-.ql-snow .ql-picker.ql-size .ql-picker-label[data-value='huge']::before,
-.ql-snow .ql-picker.ql-size .ql-picker-item[data-value='huge']::before {
-  content: 'Huge';
-}
-.ql-snow .ql-picker.ql-size .ql-picker-item[data-value='small']::before {
-  font-size: var(--om-font-size-10);
-}
-.ql-snow .ql-picker.ql-size .ql-picker-item[data-value='large']::before {
-  font-size: var(--om-font-size-lg);
-}
-.ql-snow .ql-picker.ql-size .ql-picker-item[data-value='huge']::before {
-  font-size: var(--om-font-size-32);
-}
-.ql-snow .ql-color-picker.ql-background .ql-picker-item {
-  background-color: var(--om-color-white);
-}
-.ql-snow .ql-color-picker.ql-color .ql-picker-item {
-  background-color: var(--om-color-black);
-}
 .ql-toolbar.ql-snow {
   border: 1px solid var(--om-legacy-color-cccccc);
   box-sizing: border-box;
@@ -860,23 +647,6 @@
 }
 .ql-toolbar.ql-snow .ql-formats {
   margin-right: var(--om-space-15);
-}
-.ql-toolbar.ql-snow .ql-picker-label {
-  border: 1px solid transparent;
-}
-.ql-toolbar.ql-snow .ql-picker-options {
-  border: 1px solid transparent;
-  box-shadow: var(--om-legacy-color-0-0-0-0-2) 0 2px 8px;
-}
-.ql-toolbar.ql-snow .ql-picker.ql-expanded .ql-picker-label {
-  border-color: var(--om-legacy-color-cccccc);
-}
-.ql-toolbar.ql-snow .ql-picker.ql-expanded .ql-picker-options {
-  border-color: var(--om-legacy-color-cccccc);
-}
-.ql-toolbar.ql-snow .ql-color-picker .ql-picker-item.ql-selected,
-.ql-toolbar.ql-snow .ql-color-picker .ql-picker-item:hover {
-  border-color: var(--om-color-black);
 }
 .ql-toolbar.ql-snow + .ql-container.ql-snow {
   border-top: 0px;
@@ -979,12 +749,6 @@
 .ql-snow .ql-tooltip[data-mode='link']::before {
   content: 'Enter Url:';
 }
-.ql-snow .ql-tooltip[data-mode='formula']::before {
-  content: 'Enter formula:';
-}
-.ql-snow .ql-tooltip[data-mode='video']::before {
-  content: 'Enter video:';
-}
 .ql-snow a {
   color: var(--om-legacy-color-0066cc);
 }
@@ -1046,6 +810,21 @@
 .ql-mention-list-item.selected {
   background-color: var(--theme-primary-1);
   text-decoration: none;
+}
+
+// Dark: the legacy white surface and light-blue selection above never flip, leaving
+// near-white names on white. Match the other floating menus (bg-raised). Light is unchanged.
+.dark-mode {
+  .ql-mention-list-container {
+    background-color: var(--tw-background-color-floating);
+    border-color: var(--tw-border-color-secondary_alt);
+  }
+  .ql-mention-list-item {
+    color: var(--tw-text-color-secondary);
+  }
+  .ql-mention-list-item.selected {
+    background-color: var(--tw-background-color-primary_hover);
+  }
 }
 
 .ql-snow.ql-toolbar .ql-formats:nth-child(5) {

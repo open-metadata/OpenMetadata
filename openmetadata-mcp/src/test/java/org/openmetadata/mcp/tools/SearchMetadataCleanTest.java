@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /** Contracts a caller relies on to know what it did and did not receive. */
@@ -50,6 +51,31 @@ class SearchMetadataCleanTest {
         0,
         cleaned.get("childrenCount"),
         "without the hierarchy an agent cannot tell a variant from its canonical metric");
+  }
+
+  @Test
+  void aTableHitSaysWhenItsDataLastChangedAtTheSource() {
+    Map<String, Object> updated =
+        Map.of(
+            "timestamp",
+            1763489941262L,
+            "accessedBy",
+            Map.of("type", "user", "id", "u-1", "fullyQualifiedName", "bob"));
+    Map<String, Object> cleaned =
+        hit(Map.of("entityType", "table", "lifeCycle", Map.of("updated", updated)));
+
+    assertEquals(
+        Map.of(
+            "updated",
+            Map.of(
+                "timestamp",
+                1763489941262L,
+                "utc",
+                "2025-11-18T18:19:01.262Z",
+                "accessedBy",
+                "bob")),
+        cleaned.get("lifeCycle"),
+        "an agent answers when the data last changed from this, and misreads raw epoch millis");
   }
 
   @Test
@@ -110,5 +136,75 @@ class SearchMetadataCleanTest {
     Map<String, Object> cleaned = hit(Map.of("entityType", "table", "name", "dim_address"));
 
     assertNull(cleaned.get("testCaseStatus"), "a table has no test status of its own");
+  }
+
+  @Test
+  void aRequestedUpstreamLineageKeepsOnlyTheEdgeEnds() {
+    Map<String, Object> edge =
+        Map.of(
+            "fromEntity",
+            Map.of(
+                "id", "0daeab77",
+                "fullyQualifiedName", "svc.db.shop.dim_customer",
+                "fqnHash", "57bce840",
+                "type", "table"),
+            // Indexed as the whole stored procedure entity, which has no type; the edge carries it.
+            "pipeline",
+            Map.of(
+                "id",
+                "9f1c",
+                "name",
+                "sp_load",
+                "fullyQualifiedName",
+                "svc.db.shop.sp_load",
+                "code",
+                "CREATE PROCEDURE sp_load AS INSERT INTO customers SELECT * FROM dim_customer"),
+            "pipelineEntityType",
+            "storedProcedure",
+            "columns",
+            List.of(
+                Map.of("fromColumns", List.of("svc.db.shop.dim_customer.id"), "toColumn", "id")),
+            "sqlQuery",
+            "INSERT INTO customers SELECT * FROM dim_customer",
+            "docId",
+            "svc.db.shop.dim_customer--->svc.db.sales.customers",
+            "createdBy",
+            "admin");
+
+    Map<String, Object> cleaned =
+        SearchMetadataTool.cleanSearchResult(
+            new HashMap<>(Map.of("entityType", "table", "upstreamLineage", List.of(edge))),
+            List.of("upstreamLineage"));
+
+    assertEquals(
+        List.of(
+            Map.of(
+                "fromEntity",
+                Map.of("fullyQualifiedName", "svc.db.shop.dim_customer", "type", "table"),
+                "pipeline",
+                Map.of("fullyQualifiedName", "svc.db.shop.sp_load", "type", "storedProcedure"))),
+        cleaned.get("upstreamLineage"),
+        "column mappings and SQL were most of each edge; get_entity_lineage returns them");
+  }
+
+  @Test
+  void upstreamLineageIsCappedLikeEveryBulkField() {
+    List<Map<String, Object>> edges =
+        IntStream.range(0, 61)
+            .mapToObj(
+                i ->
+                    Map.<String, Object>of(
+                        "fromEntity",
+                        Map.of("fullyQualifiedName", "svc.db.shop.source_" + i, "type", "table")))
+            .toList();
+
+    Map<String, Object> cleaned =
+        SearchMetadataTool.cleanSearchResult(
+            new HashMap<>(Map.of("entityType", "dashboard", "upstreamLineage", edges)),
+            List.of("upstreamLineage"));
+
+    assertEquals(60, ((List<?>) cleaned.get("upstreamLineage")).size());
+    assertEquals(61, cleaned.get("upstreamLineageTotal"));
+    assertEquals(Boolean.TRUE, cleaned.get("upstreamLineageTruncated"));
   }
 }

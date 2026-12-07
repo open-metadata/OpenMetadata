@@ -26,6 +26,7 @@ import { useEntityTypeCustomProperties } from '../../../hooks/useEntityTypeCusto
 import {
   getChangedEntityNewValue,
   getDiffByFieldName,
+  parseVersionDiffArray,
 } from '../../../utils/EntityDiffPureUtils';
 import { getUpdatedExtensionDiffFields } from '../../../utils/EntityDiffUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
@@ -131,11 +132,13 @@ export const CustomPropertyTable = <T extends ExtentionEntitiesKeys>({
       const newValues = getChangedEntityNewValue(extensionDiff);
 
       if (extensionDiff.added) {
-        const addedFields = JSON.parse(newValues ?? [])[0];
-        if (addedFields) {
+        // The server lists each added property as its own one-key object.
+        const addedFields =
+          parseVersionDiffArray<Record<string, unknown>>(newValues);
+        if (!isEmpty(addedFields)) {
           return {
             extensionObject: entityDetails?.extension,
-            addedKeysList: Object.keys(addedFields),
+            addedKeysList: addedFields.flatMap(Object.keys),
           };
         }
       }
@@ -259,8 +262,10 @@ export const CustomPropertyTable = <T extends ExtentionEntitiesKeys>({
 
     return (
       <CustomPropertiesRightPanel
+        addedKeys={extensionObject.addedKeysList}
         extension={extensionObject.extensionObject}
         hasEditPermissions={hasEditAccess}
+        isVersionView={isVersionView}
         properties={dataSource}
         viewAllPath={viewAllPath}
         widgetSettings={widgetSettings}

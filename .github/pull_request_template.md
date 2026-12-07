@@ -48,6 +48,14 @@ N/A — small change. <!-- Or fill in the design above -->
 #
 ### Tests:
 
+#### Which test layer and why
+<!--
+For each new or moved check, name its layer: Jest (pure logic, hooks, leaf components), browser test
+(`*.browser.test.tsx`: a page with its real children, network mocked), Java IT (what the API does) or
+Playwright (a journey across features against a real server). A new Playwright test says what it
+catches that no cheaper layer could. See `.claude/rules/frontend-browser-tests.md`.
+-->
+
 #### Use cases covered
 <!--
 List the user-visible scenarios this PR exercises. Example:
@@ -71,11 +79,13 @@ List the user-visible scenarios this PR exercises. Example:
 - Files added/updated:
 
 PR checks run only the Java unit tests; the integration tests run in the merge queue and JavaUIIT /
-search-it nightly. Before requesting review, run the Java tests this PR impacts (selected from
-`.github/java-tests/impact-map.json`):
+search-it nightly. For PR creation, record focused checks and list broader checks as pending. Merge readiness
+requires the full impacted plan. Tests are selected from
+`.github/java-tests/impact-map.json`:
 
-  make java_affected                            # list the impacted unit tests + ITs and the commands
-  make java_affected_run ARGS="--update-pr"     # run them, fill the block below, post the details as a comment
+  make java_affected ARGS="--scope focused"     # select focused checks; --scope full for merge readiness
+  make java_affected_run ARGS="--scope focused" # run once if no applicable evidence exists
+  make java_affected ARGS="--publish-results"   # publish saved results without rerunning
 
 Without `gh`, drop `--update-pr`, paste `target/java-tests/local-pr-results.md` between the markers,
 and post `target/java-tests/local-pr-results-details.md` as a PR comment.
@@ -136,7 +146,7 @@ Standalone fixes, refactors, styling, localization, docs, tests and backend-only
 #
 ### Checklist:
 <!-- add an x in [] if done, don't mark items that you didn't do !-->
-- [x] I have read the [**CONTRIBUTING**](https://docs.open-metadata.org/developers/contribute) document.
+- [x] I have read [**CONTRIBUTING.md**](https://github.com/open-metadata/OpenMetadata/blob/main/CONTRIBUTING.md) (the pre-review gate) and the [contributor docs](https://docs.open-metadata.org/developers/contribute).
 - [ ] My PR title is `Fixes <issue-number>: <short explanation>`
 - [ ] My PR is linked to a GitHub issue via `Fixes #<issue-number>` above.
 - [ ] I have commented on my code, particularly in hard-to-understand areas.

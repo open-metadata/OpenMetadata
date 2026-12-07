@@ -18,7 +18,6 @@ import { UIThemePreference } from '../generated/configuration/uiThemePreference'
 import { User } from '../generated/entity/teams/user';
 import { EntityReference } from '../generated/entity/type';
 import { AuthenticationConfigurationWithScope } from '../interface/auth.interface';
-import { EntityUnion } from '../interface/entity-union.interface';
 import { ApplicationStore } from '../interface/store.interface';
 import { authCoordinator } from '../utils/Auth/AuthCoordinator/AuthCoordinator';
 import { isReauthRequiredError } from '../utils/Auth/AuthCoordinator/ReauthRequiredError';
@@ -27,7 +26,7 @@ import {
   extractDetailsFromToken,
 } from '../utils/AuthProvider.util';
 import { isDomainRestrictedUser } from '../utils/DomainRestrictionUtils';
-import { getBasePath } from '../utils/HistoryUtils';
+import { stripBasePath } from '../utils/HistoryUtils';
 import {
   clearPersonaSession,
   readPersonaSession,
@@ -45,9 +44,7 @@ const LOGIN_CALLBACK_ROUTES: ReadonlySet<string> = new Set([
 ]);
 
 const isLoginCallbackRoute = (): boolean =>
-  LOGIN_CALLBACK_ROUTES.has(
-    globalThis.location.pathname.replace(getBasePath(), '')
-  );
+  LOGIN_CALLBACK_ROUTES.has(stripBasePath(globalThis.location.pathname));
 
 type AuthState = Pick<ApplicationStore, 'isAuthenticated' | 'isAuthenticating'>;
 
@@ -115,11 +112,10 @@ const syncDomainStoreForUser = (user?: User) => {
   // The selection persisted on the user (defaultDomain) is the source of truth: the server scopes
   // list views from it, so the navbar must show exactly that, including "no selection" when it was
   // cleared elsewhere (another session or the API) and this browser still caches an older pick.
-  domainStore.updateActiveDomain(user?.defaultDomain);
-
-  if (hasSingleDomain && !user?.defaultDomain) {
-    domainStore.updateActiveDomain(userDomains[0]);
-  }
+  // One write: other tabs reload when the stored pick changes, so no intermediate value is written.
+  domainStore.updateActiveDomain(
+    user?.defaultDomain ?? (hasSingleDomain ? userDomains[0] : undefined)
+  );
 };
 
 export const useApplicationStore = create<ApplicationStore>()((set, get) => ({
@@ -138,7 +134,6 @@ export const useApplicationStore = create<ApplicationStore>()((set, get) => ({
   jwtPrincipalClaims: [],
   jwtPrincipalClaimsMapping: [],
   userProfilePics: {},
-  cachedEntityData: {},
   selectedPersona: undefined,
   searchCriteria: '',
   inlineAlertDetails: undefined,
@@ -342,20 +337,6 @@ export const useApplicationStore = create<ApplicationStore>()((set, get) => ({
   updateUserProfilePics: ({ id, user }: { id: string; user: User }) => {
     set({
       userProfilePics: { ...get()?.userProfilePics, [id]: user },
-    });
-  },
-  updateCachedEntityData: ({
-    id,
-    entityDetails,
-  }: {
-    id: string;
-    entityDetails: EntityUnion;
-  }) => {
-    set({
-      cachedEntityData: {
-        ...get()?.cachedEntityData,
-        [id]: entityDetails,
-      },
     });
   },
   updateNewUser: (user) => {

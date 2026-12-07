@@ -11,14 +11,14 @@
  *  limitations under the License.
  */
 
-import { Box, Tabs } from '@openmetadata/ui-core-components';
+import { Box, ButtonUtility, Tabs } from '@openmetadata/ui-core-components';
+import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
 import { AxiosError } from 'axios';
 import { EntityTags } from 'Models';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityTabs, EntityType, FqnPart } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
@@ -28,8 +28,8 @@ import { PageType } from '../../../generated/system/ui/uiCustomization';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
-import { FeedCounts } from '../../../interface/feed.interface';
 import { restorePipeline } from '../../../rest/pipelineAPI';
 import connectionsRouterClassBase from '../../../utils/ConnectionsRouterClassBase';
 import {
@@ -39,11 +39,6 @@ import {
   getTabLabelMapFromTabs,
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
 import pipelineClassBase from '../../../utils/PipelineClassBase';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
@@ -56,7 +51,6 @@ import {
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import { withActivityFeed } from '../../AppRouter/withActivityFeed';
-import { AlignRightIconButton } from '../../common/IconButtons/EditIconButton';
 import Loader from '../../common/Loader/Loader';
 import { GenericProvider } from '../../Customization/GenericProvider/GenericProvider';
 import { DataAssetsHeader } from '../../DataAssets/DataAssetsHeader/DataAssetsHeader.component';
@@ -103,10 +97,6 @@ const PipelineDetails = ({
   // local state variables
   const { customizedPage, isLoading } = useCustomPages(PageType.Pipeline);
 
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
-
   // Single useEntityPermissions call, by id — no genuine cycle here (contrast
   // TableDetailsPageV1.tsx's two-call pattern): unlike a fetch-owning page, this
   // component already receives {@code pipelineDetails} (and therefore
@@ -138,28 +128,8 @@ const PipelineDetails = ({
     }
   }, [permissionsError]);
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () =>
-    getFeedCounts(EntityType.PIPELINE, pipelineFQN, handleFeedCount);
-
-  const fetchTaskCounts = useCallback(() => {
-    if (pipelineFQN) {
-      fetchEntityTaskCountsInto(pipelineFQN, setFeedCount);
-    }
-  }, [pipelineFQN]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (pipelineFQN) {
-      fetchEntityActivityCountInto(
-        EntityType.PIPELINE,
-        pipelineFQN,
-        setFeedCount
-      );
-    }
-  }, [pipelineFQN]);
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.PIPELINE, pipelineFQN);
 
   const isFollowing = useMemo(
     () => followers.some(({ id }: { id: string }) => id === userID),
@@ -272,11 +242,6 @@ const PipelineDetails = ({
     [pipelineFQN]
   );
 
-  useEffect(() => {
-    fetchTaskCounts();
-    fetchActivityCount();
-  }, [pipelineFQN]);
-
   const tabs = useMemo(() => {
     const tabLabelMap = getTabLabelMapFromTabs(customizedPage?.tabs);
 
@@ -303,6 +268,7 @@ const PipelineDetails = ({
       EntityTabs.TASKS
     );
   }, [
+    customizedPage?.tabs,
     description,
     feedCount.totalCount,
     deleted,
@@ -356,7 +322,7 @@ const PipelineDetails = ({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updatePipelineDetailsState}
+            afterEntityUpdateAction={updatePipelineDetailsState}
             dataAsset={pipelineDetails}
             entityType={EntityType.PIPELINE}
             openTaskCount={feedCount.openTaskCount}
@@ -387,9 +353,11 @@ const PipelineDetails = ({
               <Tabs.List
                 actions={
                   isExpandViewSupported && (
-                    <AlignRightIconButton
-                      className={isTabExpanded ? 'rotate-180' : ''}
-                      title={
+                    <ButtonUtility
+                      data-testid="tab-expand-button"
+                      icon={isTabExpanded ? Collapse : Expand}
+                      size="lg"
+                      tooltip={
                         isTabExpanded ? t('label.collapse') : t('label.expand')
                       }
                       onClick={toggleTabExpanded}

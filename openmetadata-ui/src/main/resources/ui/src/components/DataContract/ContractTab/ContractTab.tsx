@@ -21,18 +21,19 @@ import { EntityType, TabSpecificField } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { DataContract } from '../../../generated/entity/data/dataContract';
 import {
-  deleteContractById,
-  getContractByEntityId,
-  getContractById,
-} from '../../../rest/contractAPI';
+  isContractForbidden,
+  useEntityDataContract,
+} from '../../../hooks/governance/dataContract/useEntityDataContract';
+import { deleteContractById, getContractById } from '../../../rest/contractAPI';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import DeleteModal from '../../common/DeleteModal/DeleteModal';
+import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
+import SomethingWentWrongPlaceholder from '../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../common/Loader/Loader';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
-import './contract-tab.less';
 
 const AddDataContract = withSuspenseFallback(
   lazy(() => import('../AddDataContract/AddDataContract'))
@@ -54,20 +55,29 @@ export const ContractTab = () => {
   const [tabMode, setTabMode] = useState<DataContractTabMode>(
     DataContractTabMode.VIEW
   );
-  const [contract, setContract] = useState<DataContract>();
-  const [storedContract, setStoredContract] = useState<DataContract>();
   const [contractPermissions, setContractPermissions] =
     useState<OperationPermission>();
   const [dataContractResourcePermissions, setDataContractResourcePermissions] =
     useState<OperationPermission>();
-  const [isLoading, setIsLoading] = useState(true);
+  const [isPermissionLoading, setIsPermissionLoading] = useState(true);
   const [isDeleteModalVisible, setIsDeleteModalVisible] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  // The contract the editor opened with. The live one changes under a running
+  // contract's poll, and the editor resets its form whenever its contract changes.
+  const [editedContract, setEditedContract] = useState<DataContract>();
   const { entityType } = useRequiredParams<{ entityType: EntityType }>();
   const { id, name: entityName } = entityData ?? {};
-  // An inherited contract belongs to the schema or Data Product the asset inherits from.
-  const isInheritedContract = Boolean(contract?.inherited);
-  const currentEntityIdRef = useRef(id);
+  const {
+    data,
+    error,
+    isError,
+    isLoading: isContractLoading,
+    refetch,
+  } = useEntityDataContract(id, entityType);
+  const contract = data ?? undefined;
+  const contractId = contract?.id;
+  const entityIdRef = useRef(id);
+  entityIdRef.current = id;
 
   // Fetch mechanism (entity-level by id once a contract exists, else a resource-level
   // Create check) is unchanged — only the raw `.EditAll` read is routed through the
@@ -80,15 +90,21 @@ export const ContractTab = () => {
       )
     : Boolean(dataContractResourcePermissions?.Create);
 
+  // The id the latest permission read is for: a slower, older read must not overwrite it.
+  const permissionRequest = useRef<string>();
+
   const fetchContractPermissions = async (contractId: string) => {
+    let permissions: OperationPermission | undefined;
     try {
-      const permissions = await getEntityPermission(
+      permissions = await getEntityPermission(
         ResourceEntity.DATA_CONTRACT,
         contractId
       );
-      setContractPermissions(permissions);
     } catch {
-      setContractPermissions(undefined);
+      permissions = undefined;
+    }
+    if (permissionRequest.current === contractId) {
+      setContractPermissions(permissions);
     }
   };
 
@@ -103,49 +119,26 @@ export const ContractTab = () => {
     }
   };
 
-  const fetchContract = async () => {
-    try {
-      setIsLoading(true);
-      const fetchedContract = await getContractByEntityId(id, entityType, [
-        TabSpecificField.OWNERS,
-      ]);
-      setContract(fetchedContract);
-      if (fetchedContract?.id) {
-        await fetchContractPermissions(fetchedContract.id);
-      } else {
-        await fetchDataContractResourcePermissions();
-      }
-    } catch {
-      setContract(undefined);
+  // Only the first read shows the loader. A later one (a save that created the
+  // contract, a delete) updates the permissions in place: swapping the tab for
+  // the loader then would close a menu the user has already opened.
+  const fetchPermissions = async (contractId?: string) => {
+    // A new contract must not borrow the previous one's grants while its own
+    // read is in flight: the controls fail closed until it returns.
+    if (permissionRequest.current !== (contractId ?? '')) {
       setContractPermissions(undefined);
-      await fetchDataContractResourcePermissions();
-    } finally {
-      setIsLoading(false);
     }
+    permissionRequest.current = contractId ?? '';
+    if (contractId) {
+      await fetchContractPermissions(contractId);
+    } else {
+      await fetchDataContractResourcePermissions();
+    }
+    setIsPermissionLoading(false);
   };
 
-  // The tab shows the effective contract, whose status and description can come from the
-  // contract it inherits from. Edits are diffed against what is stored, or a patch would compare
-  // against values that were never saved.
-  const handleEdit = async () => {
-    if (contract?.id && !isInheritedContract) {
-      const requestedEntityId = id;
-      try {
-        const stored = await getContractById(contract.id, [
-          TabSpecificField.OWNERS,
-        ]);
-        // Drop a response that lands after the user moved to another asset.
-        if (currentEntityIdRef.current === requestedEntityId) {
-          setStoredContract(stored);
-          setTabMode(DataContractTabMode.EDIT);
-        }
-      } catch (error) {
-        showErrorToast(error as AxiosError);
-      }
-    } else {
-      // An inherited contract is not edited: saving creates this asset's own contract.
-      setTabMode(DataContractTabMode.ADD);
-    }
+  const fetchContract = async () => {
+    await refetch();
   };
 
   const handleDelete = () => {
@@ -176,10 +169,40 @@ export const ContractTab = () => {
     }
   };
 
+  // Keyed on the id, not the contract: polling a running contract must not refetch permissions.
   useEffect(() => {
-    currentEntityIdRef.current = id;
-    fetchContract();
-  }, [id]);
+    if (!isContractLoading) {
+      void fetchPermissions(contractId);
+    }
+  }, [isContractLoading, contractId]);
+
+  // Check if the contract is inherited from a Data Product
+  // If so, editing should create a NEW contract for this asset, not modify the parent's
+  const isInheritedContract = Boolean(contract?.inherited);
+
+  // The tab shows the effective contract, whose status and description can come from the
+  // contract it inherits from. Edits are diffed against what is stored, or a patch would compare
+  // against values that were never saved.
+  const handleEdit = async () => {
+    if (contract?.id && !isInheritedContract) {
+      const requestedEntityId = id;
+      try {
+        const stored = await getContractById(contract.id, [
+          TabSpecificField.OWNERS,
+        ]);
+        // Drop a response that lands after the user moved to another asset.
+        if (entityIdRef.current === requestedEntityId) {
+          setEditedContract(stored);
+          setTabMode(DataContractTabMode.EDIT);
+        }
+      } catch (error) {
+        showErrorToast(error as AxiosError);
+      }
+    } else {
+      // An inherited contract is not edited: saving creates this asset's own contract.
+      setTabMode(DataContractTabMode.ADD);
+    }
+  };
 
   const content = useMemo(() => {
     switch (tabMode) {
@@ -187,9 +210,12 @@ export const ContractTab = () => {
       case DataContractTabMode.EDIT:
         return (
           <AddDataContract
-            // EDIT changes the stored contract; ADD creates this asset's own contract
+            // Don't pass the inherited contract - we want to CREATE a new one for this asset
+            // Only pass the contract if it's a direct (non-inherited) contract being edited
             contract={
-              tabMode === DataContractTabMode.EDIT ? storedContract : undefined
+              tabMode === DataContractTabMode.EDIT && !isInheritedContract
+                ? editedContract
+                : undefined
             }
             onCancel={() => {
               setTabMode(DataContractTabMode.VIEW);
@@ -202,7 +228,23 @@ export const ContractTab = () => {
         );
 
       case DataContractTabMode.VIEW:
-        return (
+        // A failed load is not "no contract": offering to add one could create a second.
+        return isError && !contract ? (
+          <div
+            className="tw:relative tw:h-full tw:w-full tw:min-h-90 tw:rounded-xl tw:bg-surface"
+            data-testid="contract-load-error">
+            {isContractForbidden(error) ? (
+              <PermissionPlaceholder
+                data-testid="permission-error-placeholder"
+                permissionValue={t('label.view-entity', {
+                  entity: t('label.contract'),
+                })}
+              />
+            ) : (
+              <SomethingWentWrongPlaceholder onReload={fetchContract} />
+            )}
+          </div>
+        ) : (
           <ContractDetail
             contract={contract}
             entityId={id ?? ''}
@@ -216,15 +258,17 @@ export const ContractTab = () => {
         );
     }
   }, [
+    error,
+    isError,
     tabMode,
     contract,
-    storedContract,
+    editedContract,
     entityName,
     isInheritedContract,
     hasEditPermission,
   ]);
 
-  return isLoading ? (
+  return isContractLoading || isPermissionLoading ? (
     <Loader />
   ) : (
     <div className="contract-tab-container">

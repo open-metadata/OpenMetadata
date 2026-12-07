@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ReactNode } from 'react';
 import { EntityName } from '../../../components/Modals/EntityNameModal/EntityNameModal.interface';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { EntityType } from '../../../enums/entity.enum';
@@ -46,11 +45,13 @@ import { PipelineService } from '../../../generated/entity/services/pipelineServ
 import { SearchService } from '../../../generated/entity/services/searchService';
 import { StorageService } from '../../../generated/entity/services/storageService';
 import { EntityReference } from '../../../generated/entity/type';
+import { EntityHeader } from '../../../generated/system/ui/page';
 import { Style } from '../../../generated/type/schema';
 import { QueryVote } from '../../../interface/entity/vote.interface';
 import { ServicesType } from '../../../interface/service.interface';
 import { ManageButtonProps } from '../../common/EntityPageInfos/ManageButton/ManageButton.interface';
 import { TitleBreadcrumbProps } from '../../common/TitleBreadcrumb/TitleBreadcrumb.interface';
+import { HeaderProperty } from '../EntityHeaderProperties/EntityHeaderProperties.types';
 
 export type DataAssetsType =
   | Table
@@ -139,12 +140,17 @@ export type DataAssetsHeaderProps = {
   allowRename?: boolean;
   showDomain?: boolean;
   isRecursiveDelete?: boolean;
+  softDeleteMessagePostFix?: string;
+  hardDeleteMessagePostFix?: string;
   isDqAlertSupported?: boolean;
   badge?: React.ReactNode;
   /** Entity-specific primary actions, rendered ahead of the manage menu. */
   headerActions?: React.ReactNode;
-  afterDomainUpdateAction?: (asset: DataAssetWithDomains) => void;
+  /** Receives the entity after the header saves a domain or custom property change. */
+  afterEntityUpdateAction?: (asset: DataAssetWithDomains) => void;
   afterDeleteAction?: (isSoftDelete?: boolean, version?: number) => void;
+  /** Called when an async delete job reports failure, to undo optimistic UI. */
+  onDeleteFailure?: () => void;
   onTierUpdate: (tier?: Tag) => Promise<void>;
   onOwnerUpdate: (owner?: EntityReference[]) => Promise<void>;
   onVersionClick?: () => void;
@@ -164,6 +170,10 @@ export type DataAssetsHeaderProps = {
   onStyleUpdate?: (style: Style | null) => Promise<void>;
   disableRunAgentsButtonMessage?: string;
   breadcrumbData?: TitleBreadcrumbProps['titleLinks'];
+  /** The header being customized; only read when `isCustomizedView` is set. */
+  entityHeader?: EntityHeader;
+  personaName?: string;
+  onEntityHeaderChange?: (entityHeader?: EntityHeader) => void;
 } & (
   | DataAssetTable
   | DataAssetTopic
@@ -337,7 +347,8 @@ export interface DataAssetWorksheet {
   entityType: EntityType.WORKSHEET;
 }
 export interface DataAssetHeaderInfo {
-  extraInfo: ReactNode;
+  /** The entity type's read-only header properties, empty ones included. */
+  extraInfo: HeaderProperty[];
   breadcrumbs: TitleBreadcrumbProps['titleLinks'];
 }
 

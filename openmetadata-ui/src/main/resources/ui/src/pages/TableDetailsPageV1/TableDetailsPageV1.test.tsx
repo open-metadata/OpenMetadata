@@ -23,8 +23,13 @@ import { DetailPageWidgetKeys } from '../../enums/CustomizeDetailPage.enum';
 import { EntityTabs } from '../../enums/entity.enum';
 import { ResourceEntity } from '../../enums/permissions.enum';
 import { TableType } from '../../generated/entity/data/table';
+import {
+  Access,
+  Permission,
+} from '../../generated/entity/policies/accessControl/resourcePermission';
 import { getListTestCaseIncidentStatus } from '../../rest/incidentManagerAPI';
 import { getDataQualityLineage } from '../../rest/lineageAPI';
+import { getResourcePermission } from '../../rest/permissionAPI';
 import { getQueriesList } from '../../rest/queryAPI';
 import { getTableDetailsByFQN } from '../../rest/tableAPI';
 import { getListTestCaseBySearch } from '../../rest/testAPI';
@@ -83,6 +88,17 @@ const setMockPermissions = (
   });
 };
 
+// Raw backend answer for GET /permissions/query; decides whether the Queries tab exists.
+let mockQueryResourcePermissions: Permission[] = [
+  { operation: 'ViewBasic', access: Access.Allow } as Permission,
+];
+
+jest.mock('../../rest/permissionAPI', () => ({
+  getResourcePermission: jest.fn(() =>
+    Promise.resolve({ permissions: mockQueryResourcePermissions })
+  ),
+}));
+
 jest.mock('../../hooks/useEntityPermissions/useEntityPermissions', () => ({
   useEntityPermissions: (...args: unknown[]) =>
     mockUseEntityPermissions(...args),
@@ -136,10 +152,13 @@ jest.mock('../../utils/RecentActivityUtils', () => ({
   ...jest.requireActual('../../utils/RecentActivityUtils'),
   addToRecentViewed: jest.fn(),
 }));
-jest.mock('../../utils/FeedUtilsPure', () => ({
-  fetchEntityActivityCountInto: jest.fn(),
-  fetchEntityTaskCountsInto: jest.fn(),
-  getFeedCounts: jest.fn(),
+jest.mock('../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
 }));
 jest.mock('../../utils/FqnUtils', () => ({
   getPartialNameFromTableFQN: jest.fn().mockImplementation(() => 'fqn'),
@@ -499,6 +518,27 @@ describe('TestDetailsPageV1 component', () => {
     expect(screen.queryByText('testDataAssetsHeader')).not.toBeInTheDocument();
   });
 
+  it('renders the permission placeholder in place when the table fetch is forbidden', async () => {
+    setMockPermissions({ ViewBasic: true });
+    (getTableDetailsByFQN as jest.Mock).mockImplementationOnce(() =>
+      Promise.reject({ response: { status: 403 } })
+    );
+
+    await act(async () => {
+      renderWithQueryClient(
+        <MemoryRouter>
+          <TableDetailsPageV1 />
+        </MemoryRouter>
+      );
+    });
+
+    expect(
+      await screen.findByTestId('permission-error-placeholder')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('no-data-placeholder')).not.toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalledWith('/403', { replace: true });
+  });
+
   it('TableDetailsPageV1 should render page for ViewBasic permissions', async () => {
     setMockPermissions({ ViewBasic: true });
 
@@ -810,12 +850,17 @@ describe('TestDetailsPageV1 component', () => {
     const getQueriesTabProps = () =>
       (TabsLabel as unknown as jest.Mock).mock.calls
         .map(([props]) => props)
-        .filter((props) => props.id === EntityTabs.TABLE_QUERIES);
+        .filter((props) => props?.id === EntityTabs.TABLE_QUERIES);
 
     const getLatestQueriesTabProps = () => getQueriesTabProps().pop();
 
-    const renderOnSchemaTab = async () => {
-      setMockPermissions({ ViewBasic: true });
+    const renderOnSchemaTab = async (
+      tablePermissions: Partial<OperationPermission> = {
+        ViewBasic: true,
+        ViewQueries: true,
+      }
+    ) => {
+      setMockPermissions(tablePermissions);
 
       await act(async () => {
         renderWithQueryClient(
@@ -829,6 +874,74 @@ describe('TestDetailsPageV1 component', () => {
     beforeEach(() => {
       (TabsLabel as unknown as jest.Mock).mockClear();
       (getQueriesList as jest.Mock).mockClear();
+      mockQueryResourcePermissions = [
+        { operation: 'ViewBasic', access: Access.Allow } as Permission,
+      ];
+    });
+
+    const setQueryResourceAccess = (access: Record<string, Access>) => {
+      mockQueryResourcePermissions = Object.entries(access).map(
+        ([operation, value]) => ({ operation, access: value } as Permission)
+      );
+    };
+
+    it('should hold the page skeleton until the Query permission resolves', async () => {
+      (getResourcePermission as jest.Mock).mockImplementationOnce(
+        () => new Promise(() => undefined)
+      );
+
+      await renderOnSchemaTab();
+
+      expect(screen.getByText('testPermissionSkeleton')).toBeInTheDocument();
+      expect(getQueriesTabProps()).toHaveLength(0);
+      expect(getQueriesList).not.toHaveBeenCalled();
+    });
+
+    it('should hide the Queries tab and skip the count when the Query resource is denied', async () => {
+      setQueryResourceAccess({ ViewAll: Access.Allow, ViewBasic: Access.Deny });
+      (getQueriesList as jest.Mock).mockResolvedValue({ paging: { total: 7 } });
+
+      await renderOnSchemaTab();
+
+      expect(await screen.findByText('label.sample-data')).toBeInTheDocument();
+      expect(getQueriesList).not.toHaveBeenCalled();
+      expect(getQueriesTabProps()).toHaveLength(0);
+    });
+
+    it('should show the Queries tab when Query view access comes from ViewAll alone', async () => {
+      setQueryResourceAccess({ ViewAll: Access.Allow });
+      (getQueriesList as jest.Mock).mockResolvedValue({ paging: { total: 2 } });
+
+      await renderOnSchemaTab();
+
+      await waitFor(() =>
+        expect(getLatestQueriesTabProps()).toEqual(
+          expect.objectContaining({ count: 2, isLoading: false })
+        )
+      );
+    });
+
+    it('should show the Queries tab when Query view access is conditional', async () => {
+      setQueryResourceAccess({ ViewBasic: Access.ConditionalAllow });
+      (getQueriesList as jest.Mock).mockResolvedValue({ paging: { total: 3 } });
+
+      await renderOnSchemaTab();
+
+      await waitFor(() =>
+        expect(getLatestQueriesTabProps()).toEqual(
+          expect.objectContaining({ count: 3, isLoading: false })
+        )
+      );
+    });
+
+    it('should keep the Queries tab but skip the count without table ViewQueries', async () => {
+      (getQueriesList as jest.Mock).mockResolvedValue({ paging: { total: 7 } });
+
+      await renderOnSchemaTab({ ViewBasic: true, ViewQueries: false });
+
+      await waitFor(() => expect(getQueriesTabProps()).not.toHaveLength(0));
+
+      expect(getQueriesList).not.toHaveBeenCalled();
     });
 
     it('should fetch the count on mount without activating the Queries tab', async () => {
@@ -855,8 +968,9 @@ describe('TestDetailsPageV1 component', () => {
     });
 
     it('should render the skeleton instead of a count while the request is in flight', async () => {
-      let resolveCount: (value: { paging: { total: number } }) => void = () =>
-        undefined;
+      let resolveCount: (value: { paging: { total: number } }) => void = (
+        _value
+      ) => undefined;
       (getQueriesList as jest.Mock).mockImplementation(
         () =>
           new Promise((resolve) => {
@@ -876,7 +990,6 @@ describe('TestDetailsPageV1 component', () => {
       ).toBeTruthy();
 
       await act(async () => {
-        // eslint-disable-next-line sonarjs/no-extra-arguments -- deferred test resolver
         resolveCount({ paging: { total: 7 } });
       });
 
@@ -1055,6 +1168,64 @@ describe('TableDetailsPageV1 data quality indicator', () => {
     expect(useTestCaseStore.getState().dqLineageData).toEqual(lineage);
   });
 
+  // The page is not remounted between tables, so the next table's header renders while its
+  // own counts are still in flight.
+  it("does not show the previous table's indicator on the next table", async () => {
+    (getTableDetailsByFQN as jest.Mock).mockImplementation((fqn: string) =>
+      Promise.resolve({
+        name: fqn,
+        id: fqn,
+        columns: [],
+        fullyQualifiedName: fqn,
+      })
+    );
+    (getListTestCaseBySearch as jest.Mock)
+      .mockResolvedValueOnce({
+        data: [{ id: 'failing-1' }],
+        paging: { total: 1 },
+      })
+      .mockReturnValueOnce(new Promise(() => undefined));
+
+    try {
+      const { rerender } = renderWithQueryClient(
+        <MemoryRouter>
+          <TableDetailsPageV1 />
+        </MemoryRouter>
+      );
+
+      expect(await screen.findByTestId('dq-indicator')).toHaveAttribute(
+        'data-level',
+        'failing'
+      );
+
+      (useParams as jest.Mock).mockImplementation(() => ({
+        fqn: 'orders',
+        tab: 'schema',
+      }));
+      rerender(
+        <MemoryRouter>
+          <TableDetailsPageV1 />
+        </MemoryRouter>
+      );
+
+      await waitFor(() =>
+        expect(getListTestCaseBySearch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            entityLink: expect.stringContaining('orders'),
+          })
+        )
+      );
+
+      expect(screen.getByText('testDataAssetsHeader')).toBeInTheDocument();
+      expect(screen.queryByTestId('dq-indicator')).not.toBeInTheDocument();
+    } finally {
+      (useParams as jest.Mock).mockImplementation(() => ({
+        fqn: 'fqn',
+        tab: 'schema',
+      }));
+    }
+  });
+
   it('renders no indicator and skips the requests when alerts are disabled', async () => {
     alertGate.mockReturnValue(false);
     (getListTestCaseBySearch as jest.Mock).mockClear();
@@ -1064,5 +1235,94 @@ describe('TableDetailsPageV1 data quality indicator', () => {
     expect(await screen.findByText('testDataAssetsHeader')).toBeInTheDocument();
     expect(screen.queryByTestId('dq-indicator')).not.toBeInTheDocument();
     expect(getListTestCaseBySearch).not.toHaveBeenCalled();
+  });
+
+  // Regression: the page component instance persists across table navigation (the
+  // router has no key on TableDetailsPageV1), so dqIndicatorCounts state survives a
+  // route change. Without a reset on entity change the previous table's badge paints
+  // on the new table's header until the new table's three DQ API calls resolve.
+  it('resets the DQ badge on table change so the previous table counts do not bleed into the new table', async () => {
+    // Per-FQN table details so react-query fetches a distinct body for each table,
+    // each carrying its own fullyQualifiedName so loadedTableFqn changes on navigation.
+    (getTableDetailsByFQN as jest.Mock).mockImplementation((fqn: string) =>
+      Promise.resolve({
+        name: fqn,
+        id: fqn === 'table_a' ? 'id-a' : 'id-b',
+        columns: [],
+        fullyQualifiedName: fqn,
+      })
+    );
+
+    // Table A has 3 failing tests — badge paints red/failing.
+    (getListTestCaseBySearch as jest.Mock).mockResolvedValue({
+      data: [{ id: 'failing-1' }],
+      paging: { total: 3 },
+    });
+
+    (useParams as jest.Mock).mockImplementation(() => ({
+      fqn: 'table_a',
+      tab: 'schema',
+    }));
+
+    try {
+      const { rerender } = renderWithQueryClient(
+        <MemoryRouter>
+          <TableDetailsPageV1 />
+        </MemoryRouter>
+      );
+
+      // Table A badge is red/failing.
+      expect(await screen.findByTestId('dq-indicator')).toHaveAttribute(
+        'data-level',
+        'failing'
+      );
+
+      // Hold table B's failing-tests response in flight so the badge cannot
+      // repaint with table B's (all-zero) data before we assert.
+      let resolveTableBDq!: (value: {
+        data: unknown[];
+        paging: { total: number };
+      }) => void;
+      (getListTestCaseBySearch as jest.Mock).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveTableBDq = resolve;
+          })
+      );
+
+      // Navigate to table B — same component instance, no remount (matches the
+      // real router which has no key on TableDetailsPageV1).
+      (useParams as jest.Mock).mockImplementation(() => ({
+        fqn: 'table_b',
+        tab: 'schema',
+      }));
+
+      await act(async () => {
+        rerender(
+          <MemoryRouter>
+            <TableDetailsPageV1 />
+          </MemoryRouter>
+        );
+      });
+
+      // Table B's header has rendered (table details resolved), but the DQ badge
+      // must not show table A's stale failing counts while table B's fetch is in
+      // flight.
+      await screen.findByText('testDataAssetsHeader');
+
+      expect(screen.queryByTestId('dq-indicator')).not.toBeInTheDocument();
+
+      // Resolving table B's DQ data (all zero) keeps the badge hidden.
+      await act(async () => {
+        resolveTableBDq({ data: [], paging: { total: 0 } });
+      });
+
+      expect(screen.queryByTestId('dq-indicator')).not.toBeInTheDocument();
+    } finally {
+      (useParams as jest.Mock).mockImplementation(() => ({
+        fqn: 'fqn',
+        tab: 'schema',
+      }));
+    }
   });
 });

@@ -127,6 +127,10 @@
       "type": "boolean",
       "default": false
     },
+    "isDisplayName": {
+      "description": "Marks a DATA property as the one whose value names its class's instances. This annotation does not assert functionality or uniqueness. A class has at most one such property, and the field is absent when unset.",
+      "type": "boolean"
+    },
     "inverse": {
       "description": "Semantic IRI of the inverse object property.",
       "$ref": "../../type/ontologyIri.json"
@@ -149,6 +153,16 @@
     },
     "disjointWith": {
       "description": "Semantic IRIs of properties disjoint with this property.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/ontologyIri.json"
+      },
+      "uniqueItems": true,
+      "existingJavaType": "java.util.List<java.net.URI>",
+      "default": []
+    },
+    "superProperties": {
+      "description": "Semantic IRIs of the named properties this property specializes (rdfs:subPropertyOf). Each must be a declared property of the same kind; a property cannot name itself, and the links cannot form a cycle.",
       "type": "array",
       "items": {
         "$ref": "../../type/ontologyIri.json"

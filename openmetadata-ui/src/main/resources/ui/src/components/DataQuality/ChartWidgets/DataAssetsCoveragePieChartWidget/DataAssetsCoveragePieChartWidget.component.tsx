@@ -10,26 +10,32 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Card, Skeleton, Typography } from '@openmetadata/ui-core-components';
+import {
+  Card,
+  FeaturedIcon,
+  Skeleton,
+  Typography,
+} from '@openmetadata/ui-core-components';
+import { EntityReferenceType } from '@openmetadata/ui-core-components/icons';
 import { useQuery } from '@tanstack/react-query';
 import { parseInt } from 'lodash';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as DataAssetsCoverageIcon } from '../../../../assets/svg/ic-data-assets-coverage.svg';
-import { ROUTES } from '../../../../constants/constants';
 import { INITIAL_DATA_ASSETS_COVERAGE_STATES } from '../../../../constants/profiler.constant';
+import { ExplorePageTabs } from '../../../../enums/Explore.enum';
 import { DataQualityPageTabs } from '../../../../pages/DataQuality/DataQualityPage.interface';
 import {
   fetchEntityCoveredWithDQ,
   fetchTotalEntityCount,
 } from '../../../../rest/dataQualityDashboardAPI';
+import { getNotCoveredTablesQueryFilter } from '../../../../utils/DataQuality/DataQualityPureUtils';
 import { getPieChartLabel } from '../../../../utils/DataQuality/DataQualityUtils';
 import observabilityRouterClassBase from '../../../../utils/ObservabilityRouterClassBase';
+import { getExplorePath } from '../../../../utils/RouterUtils';
 import type { CustomPieChartData } from '../../../Visualisations/Chart/Chart.interface';
 import CustomPieChart from '../../../Visualisations/Chart/CustomPieChart.component';
 import { PieChartWidgetCommonProps } from '../../DataQuality.interface';
-import '../chart-widgets.less';
 
 const DataAssetsCoveragePieChartWidget = ({
   className = '',
@@ -74,10 +80,20 @@ const DataAssetsCoveragePieChartWidget = ({
           );
         navigate(redirectPath ?? testSuitesPath);
       } else if (index === 1) {
-        navigate(ROUTES.EXPLORE);
+        navigate(
+          getExplorePath({
+            tab: ExplorePageTabs.TABLES,
+            extraParameters: {
+              quickFilter: JSON.stringify(
+                getNotCoveredTablesQueryFilter(chartFilter)
+              ),
+            },
+            isPersistFilters: false,
+          })
+        );
       }
     },
-    [navigate, redirectPath]
+    [chartFilter, navigate, redirectPath]
   );
 
   const { data, chartLabel } = useMemo(
@@ -121,9 +137,12 @@ const DataAssetsCoveragePieChartWidget = ({
       <Card.Content>
         <div className="d-flex flex-column items-center">
           <div className="d-flex items-center gap-2">
-            <div className="custom-chart-icon-background data-assets-coverage-icon icon-container">
-              <DataAssetsCoverageIcon />
-            </div>
+            <FeaturedIcon
+              color="brand"
+              icon={EntityReferenceType}
+              size="sm"
+              theme="light"
+            />
             <Typography as="span" className="font-semibold text-sm">
               {t('label.data-asset-plural-coverage')}
             </Typography>

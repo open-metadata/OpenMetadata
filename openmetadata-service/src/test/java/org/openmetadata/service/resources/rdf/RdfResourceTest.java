@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -43,6 +44,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.api.configuration.rdf.CustomOntology;
 import org.openmetadata.schema.api.configuration.rdf.CustomOntologyClass;
@@ -60,6 +62,7 @@ import org.openmetadata.schema.api.rdf.RdfStatus;
 import org.openmetadata.schema.api.rdf.SparqlQuery;
 import org.openmetadata.schema.configuration.SparqlQuerySettings;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -67,6 +70,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.TableRepository;
+import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.rdf.RdfEntityDiffService;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.agent.AgentSparqlAudit;
@@ -75,9 +79,12 @@ import org.openmetadata.service.rdf.extension.CustomOntologyRepository;
 import org.openmetadata.service.rdf.inference.InferenceRuleService;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class RdfResourceTest {
 
@@ -114,7 +121,13 @@ class RdfResourceTest {
         BadRequestException.class,
         () ->
             rdfResource.exploreEntityGraph(
-                securityContext, UUID.randomUUID(), "table } UNION { ?s ?p ?o", 2, null, null));
+                null,
+                securityContext,
+                UUID.randomUUID(),
+                "table } UNION { ?s ?p ?o",
+                2,
+                null,
+                null));
   }
 
   @Test
@@ -193,10 +206,15 @@ class RdfResourceTest {
     RdfRepository repository = enabledRepository();
     Principal alice = () -> "alice";
     when(securityContext.getUserPrincipal()).thenReturn(alice);
-    when(repository.executeAssertedSparqlQuery(any(), eq("application/sparql-results+json")))
+    ArgumentCaptor<AccessScope> scope = ArgumentCaptor.forClass(AccessScope.class);
+    when(repository.executeAssertedSparqlQuery(
+            any(), eq("application/sparql-results+json"), scope.capture()))
         .thenReturn("{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}");
 
-    Response response = rdfResource.queryAgentSparql(securityContext, AGENT_QUERY_BODY);
+    Response response;
+    try (MockedStatic<DefaultAuthorizer> subjects = callerIs(securityContext, "alice")) {
+      response = rdfResource.queryAgentSparql(securityContext, AGENT_QUERY_BODY);
+    }
 
     AgentSparqlResponse body =
         JsonUtils.readValue(new String((byte[]) response.getEntity()), AgentSparqlResponse.class);
@@ -204,6 +222,8 @@ class RdfResourceTest {
     assertEquals(List.of("s"), body.getHead().getVars());
     assertEquals(
         AgentSparqlCompletenessStatus.COMPLETE, body.getMetadata().getCompleteness().getStatus());
+    assertEquals("alice", scope.getValue().subjectOrNull().user().getName());
+    assertTrue(scope.getValue().requiresUserPolicyPushdown());
   }
 
   @Test
@@ -213,14 +233,18 @@ class RdfResourceTest {
     CatalogSecurityContext impersonated =
         new CatalogSecurityContext(
             alice, "http", SecurityContext.DIGEST_AUTH, Set.of(), false, "bot", null);
-    when(repository.executeAssertedSparqlQuery(any(), eq("application/sparql-results+json")))
+    when(repository.executeAssertedSparqlQuery(
+            any(), eq("application/sparql-results+json"), any(AccessScope.class)))
         .thenReturn("{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}");
     Logger auditLogger = (Logger) org.slf4j.LoggerFactory.getLogger(AgentSparqlAudit.class);
     ListAppender<ILoggingEvent> appender = new ListAppender<>();
     appender.start();
     auditLogger.addAppender(appender);
     try {
-      Response response = rdfResource.queryAgentSparql(impersonated, AGENT_QUERY_BODY);
+      Response response;
+      try (MockedStatic<DefaultAuthorizer> subjects = callerIs(impersonated, "alice")) {
+        response = rdfResource.queryAgentSparql(impersonated, AGENT_QUERY_BODY);
+      }
 
       assertEquals(200, response.getStatus());
       String event =
@@ -242,6 +266,15 @@ class RdfResourceTest {
     assertTrue(RdfQueryResourceContext.INSTANCE.getTags().isEmpty());
     assertTrue(RdfQueryResourceContext.INSTANCE.getDomains().isEmpty());
     assertNull(RdfQueryResourceContext.INSTANCE.getEntity());
+  }
+
+  private static MockedStatic<DefaultAuthorizer> callerIs(
+      final SecurityContext context, final String userName) {
+    final MockedStatic<DefaultAuthorizer> subjects = Mockito.mockStatic(DefaultAuthorizer.class);
+    subjects
+        .when(() -> DefaultAuthorizer.getSubjectContext(context))
+        .thenReturn(new SubjectContext(new User().withName(userName), null, null));
+    return subjects;
   }
 
   private RdfRepository enabledRepository() {
@@ -355,9 +388,54 @@ class RdfResourceTest {
     Response response = rdfResource.getEntityRdfDiff(securityContext, "table", entityId, 0.1, 0.2);
 
     assertEquals(expected, response.getEntity());
-    verify(authorizer).authorize(eq(securityContext), any(), any());
-    verify(authorizer, never()).authorizeAdmin(securityContext);
     verify(diffService).diff("table", entityId, 0.1, 0.2);
+  }
+
+  /**
+   * The diff reads stored versions, past the redaction each entity's versions endpoint applies, so
+   * viewing the entity is not enough to read it.
+   */
+  @Test
+  void entityRdfDiffIsForAdministratorsOnly() {
+    RdfEntityDiffService diffService = Mockito.mock(RdfEntityDiffService.class);
+    UUID entityId = UUID.randomUUID();
+    Mockito.doThrow(new AuthorizationException("not an admin"))
+        .when(authorizer)
+        .authorizeAdmin(securityContext);
+    rdfResource = new RdfResource(authorizer, () -> null, diffService);
+
+    assertThrows(
+        AuthorizationException.class,
+        () -> rdfResource.getEntityRdfDiff(securityContext, "table", entityId, 0.1, 0.2));
+    verify(diffService, never()).diff(any(), any(), any(), any());
+  }
+
+  /** A user's graph node carries the email that the user endpoints mask for most callers. */
+  @Test
+  void aUsersRdfIsOnlyForCallersWhoMayReadItsEmail() throws IOException {
+    RdfRepository repository = Mockito.mock(RdfRepository.class);
+    UUID userId = UUID.randomUUID();
+    when(repository.isEnabled()).thenReturn(true);
+    when(repository.getEntityAsJsonLd(Entity.USER, userId)).thenReturn("{}");
+    rdfResource = new RdfResource(authorizer, () -> repository);
+
+    try (MockedStatic<Entity> entities = Mockito.mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entities.when(() -> Entity.hasEntityRepository(Entity.USER)).thenReturn(true);
+      entities
+          .when(() -> Entity.getEntityRepository(Entity.USER))
+          .thenReturn(Mockito.mock(UserRepository.class));
+
+      when(authorizer.authorizePII(securityContext, null)).thenReturn(false);
+      assertThrows(
+          AuthorizationException.class,
+          () -> rdfResource.getEntityAsRdf(securityContext, Entity.USER, userId, "jsonld"));
+      verify(repository, never()).getEntityAsJsonLd(any(), any());
+
+      when(authorizer.authorizePII(securityContext, null)).thenReturn(true);
+      Response response =
+          rdfResource.getEntityAsRdf(securityContext, Entity.USER, userId, "jsonld");
+      assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    }
   }
 
   @Test

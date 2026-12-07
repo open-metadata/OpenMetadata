@@ -14,19 +14,17 @@ import {
   Alert,
   Button,
   Dialog,
+  DialogTrigger,
   Input,
   Modal,
   ModalOverlay,
 } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
-import classNames from 'classnames';
 import { Duration } from 'luxon';
 import { FormEvent, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NO_DATA_PLACEHOLDER } from '../../../constants/constants';
 import { showErrorToast } from '../../../utils/ToastUtils';
-import { EditIconButton } from '../../common/IconButtons/EditIconButton';
-import './retention-period.less';
 import { RetentionPeriodProps } from './RetentionPeriod.interface';
 // Pluralize a duration component, e.g. pluralizeDurationUnit(2, 'year') => '2 years'
 const pluralizeDurationUnit = (value: number, unit: string): string => {
@@ -38,8 +36,28 @@ const pluralizeDurationUnit = (value: number, unit: string): string => {
 const ISO_DURATION_REGEX =
   /^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(\d+H)?(\d+M)?(\d+S)?)?$/;
 
+// Amounts in any locale's words, e.g. "1 year, 6 months", "1 Jahr und 6 Monate" or "30日、6ヶ月".
+const UNIT_WORD = '\\p{L}[\\p{L}\\p{M}]*';
+const DURATION_UNIT = `\\d+\\s*${UNIT_WORD}`;
+const DURATION_SEPARATOR = `[\\s,、，]+(${UNIT_WORD}\\s+)?`;
+const PLAIN_DURATION_REGEX = new RegExp(
+  `^${DURATION_UNIT}(${DURATION_SEPARATOR}${DURATION_UNIT})*$`,
+  'u'
+);
+
+/** Empty clears the period; anything else must read as a duration. */
+export const isValidRetentionPeriod = (value = '') => {
+  const trimmed = value.trim();
+
+  return (
+    trimmed === '' ||
+    ISO_DURATION_REGEX.test(trimmed) ||
+    PLAIN_DURATION_REGEX.test(trimmed)
+  );
+};
+
 // Helper function to detect and format ISO 8601 duration
-const formatRetentionPeriod = (retentionPeriod: string | undefined) => {
+export const formatRetentionPeriod = (retentionPeriod: string | undefined) => {
   if (!retentionPeriod) {
     return NO_DATA_PLACEHOLDER;
   }
@@ -68,28 +86,35 @@ const formatRetentionPeriod = (retentionPeriod: string | undefined) => {
 const RetentionPeriod = ({
   retentionPeriod,
   onUpdate,
-  hasPermission,
+  children,
 }: RetentionPeriodProps) => {
   const { t } = useTranslation();
   const [value, setValue] = useState(retentionPeriod);
   const [isLoading, setIsLoading] = useState(false);
   const [isEdit, setIsEdit] = useState(false);
+  const [isTouched, setIsTouched] = useState(false);
+  const isValid = isValidRetentionPeriod(value);
 
   const onCancel = useCallback(() => setIsEdit(false), []);
 
-  const onEdit = () => {
+  const handleOpenChange = (isOpen: boolean) => {
     setValue(retentionPeriod);
-    setIsEdit(true);
+    setIsTouched(false);
+    setIsEdit(isOpen);
   };
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setIsTouched(true);
+    if (!isValid) {
+      return;
+    }
     setIsLoading(true);
     try {
       // ponytail: an untouched empty field submits undefined, exactly as the
       // antd form did; drop the cast once DataAssetsHeader's
       // onUpdateRetentionPeriod accepts `value?: string` (the Table handler does).
-      await onUpdate(value as string);
+      await onUpdate(value?.trim() as string);
       onCancel();
     } catch (error) {
       showErrorToast(error as AxiosError);
@@ -103,89 +128,59 @@ const RetentionPeriod = ({
   });
 
   return (
-    <div className="d-flex items-start gap-1">
-      <div
-        className="d-flex retention-period-container align-start"
-        data-testid="retention-period-container">
-        <div className="text-sm d-flex flex-col gap-2 tw:text-primary">
-          <div className="d-flex items-center gap-1">
-            <span className="extra-info-label-heading tw:text-secondary">
-              {t('label.retention-period')}
-            </span>
-            {hasPermission && (
-              <EditIconButton
-                newLook
-                data-testid="edit-retention-period-button"
-                size="small"
-                title={editTitle}
-                onClick={onEdit}
-              />
-            )}
-          </div>
-
-          <span className="font-medium extra-info-value">
-            {formatRetentionPeriod(retentionPeriod)}
-          </span>
-        </div>
-      </div>
-
-      <ModalOverlay
-        isKeyboardDismissDisabled={isLoading}
-        isOpen={isEdit}
-        onOpenChange={(open) => !open && onCancel()}>
+    <DialogTrigger isOpen={isEdit} onOpenChange={handleOpenChange}>
+      {children}
+      <ModalOverlay isDismissable={!isLoading}>
         <Modal>
-          {/* Overrides reproduce the antd Modal (modal.less) this replaced. */}
           <Dialog
             data-testid="retention-period-modal"
-            panelClassName="tw:rounded-lg tw:shadow-[2px_4px_12px_var(--om-legacy-color-0-0-0-0-2)] tw:dark:shadow-overlay"
-            width={520}>
-            <Dialog.Header
-              className={classNames(
-                'tw:border-b tw:border-secondary tw:px-6 tw:py-4',
-                'tw:sm:px-6 tw:sm:pt-4 tw:*:font-medium! tw:*:leading-[22px]!',
-                'tw:*:text-black/85! tw:dark:border-subtle tw:dark:*:text-primary!'
-              )}
-              title={editTitle}
-            />
-            <form
-              data-testid="retention-period-form"
-              id="retention-period-form"
-              onSubmit={handleSubmit}>
-              <Dialog.Content className="tw:gap-3 tw:px-6 tw:pt-6 tw:pb-12 tw:sm:px-6">
+            width={520}
+            onClose={onCancel}>
+            <Dialog.Header title={editTitle} />
+            <Dialog.Content>
+              <form
+                className="tw:flex tw:flex-col tw:gap-4"
+                data-testid="retention-period-form"
+                id="retention-period-form"
+                onSubmit={handleSubmit}>
                 <Alert showIcon={false} variant="brand">
-                  <span className="tw:leading-[22px] tw:text-primary">
-                    {t('message.retention-period-description')}
-                  </span>
+                  {t('message.retention-period-description')}
                 </Alert>
                 <Input
+                  hint={t('message.retention-period-invalid')}
                   inputDataTestId="retention-period-input"
+                  isInvalid={isTouched && !isValid}
                   label={t('label.retention-period')}
                   value={value ?? ''}
+                  onBlur={() => setIsTouched(true)}
                   onChange={setValue}
                 />
-              </Dialog.Content>
-              <Dialog.Footer className="tw:mt-0 tw:border-secondary tw:sm:mt-0 tw:*:gap-[13px]! tw:*:px-[23px]! tw:*:py-4!">
-                <Button
-                  className="tw:h-10 tw:rounded-lg tw:px-[15px] tw:py-0 tw:font-normal tw:text-[var(--theme-primary-color)] tw:hover:bg-transparent tw:hover:text-[var(--theme-primary-color-hover)]"
-                  color="tertiary"
-                  data-testid="cancel-button"
-                  onPress={onCancel}>
-                  {t('label.cancel')}
-                </Button>
-                <Button
-                  className="tw:h-10 tw:rounded-lg tw:px-[15px] tw:py-0 tw:font-normal"
-                  color="primary"
-                  data-testid="save-button"
-                  isLoading={isLoading}
-                  type="submit">
-                  {t('label.save')}
-                </Button>
-              </Dialog.Footer>
-            </form>
+              </form>
+            </Dialog.Content>
+            <Dialog.Footer className="tw:mt-3 tw:sm:mt-3">
+              <Button
+                color="secondary"
+                data-testid="cancel-button"
+                isDisabled={isLoading}
+                size="md"
+                onPress={onCancel}>
+                {t('label.cancel')}
+              </Button>
+              <Button
+                color="primary"
+                data-testid="save-button"
+                form="retention-period-form"
+                isDisabled={!isValid}
+                isLoading={isLoading}
+                size="md"
+                type="submit">
+                {t('label.save')}
+              </Button>
+            </Dialog.Footer>
           </Dialog>
         </Modal>
       </ModalOverlay>
-    </div>
+    </DialogTrigger>
   );
 };
 

@@ -13,7 +13,7 @@
 
 import { AxiosError } from 'axios';
 import { Operation } from 'fast-json-patch';
-import { isEqual, orderBy } from 'lodash';
+import { isEqual, orderBy, uniqBy } from 'lodash';
 import { PagingResponse } from 'Models';
 import {
   createContext,
@@ -47,13 +47,8 @@ import { useDomainStore } from '../../../hooks/useDomainStore';
 import {
   addActivityReaction,
   createActivityReply,
-  getActivityEvents,
   getEntityActivityByFqn,
-  getFollowingActivityFeed,
-  getMyActivityFeed,
   getUserActivity,
-  ListActivityParams,
-  listActivityReplies,
   removeActivityReaction,
 } from '../../../rest/activityAPI';
 import {
@@ -63,7 +58,6 @@ import {
   deleteConversation,
   deleteConversationReply,
   getConversation,
-  listConversationReplies,
   listConversations,
   patchConversation,
   patchConversationReply,
@@ -84,6 +78,7 @@ import {
 } from '../../../rest/tasksAPI';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
+import { listAllThreadReplies } from '../../discovery/personal-space/InboxPage/useActivityReplies';
 import {
   getConversationsEntityLink,
   getConversationsFilterType,
@@ -168,7 +163,7 @@ const otherUserTaskParams = ({
  */
 const fetchTaskList = (
   scope: TaskListScope,
-  page: { after?: string; limit?: number; domain?: string }
+  page: { after?: string; limit?: number }
 ): Promise<PagingResponse<Task[]>> => {
   const common = { ...page, fields: TASK_LIST_FIELDS };
   const { feedFilterType, entityType, fqn, taskStatusGroup } = scope;
@@ -210,7 +205,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
   );
   const activityReplyRequest = useRef(0);
   const [isActivityLoading, setIsActivityLoading] = useState(false);
-  const activityRequestSeq = useRef(0);
   // getTaskData and getFeedData write the same `loading` and `entityPaging`, so a
   // single sequence guards both: an older request must not commit its rows, its
   // paging cursor, or clear the loader after a newer one has started.
@@ -223,7 +217,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
   const [selectedTask, setSelectedTask] = useState<Task>();
 
   const [entityPaging, setEntityPaging] = useState<Paging>({} as Paging);
-  const [focusReplyEditor, setFocusReplyEditor] = useState<boolean>(false);
   const [loading, setLoading] = useState(false);
   const [listError, setListError] = useState<AxiosError>();
   const [isPostsLoading, setIsPostsLoading] = useState(false);
@@ -237,22 +230,59 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
   const { currentUser } = useApplicationStore();
   const activeDomain = useDomainStore((state) => state.activeDomain);
 
-  const fetchTestCaseResolution = useCallback(async (id: string) => {
-    setIsTestCaseResolutionLoading(true);
-    try {
-      const { data } = await getListTestCaseIncidentByStateId(id, {
-        limit: PAGE_SIZE_LARGE,
-      });
+  const incidentRequestSeq = useRef(0);
+  const incidentScope = useRef<string>();
+  const incidentLoading = useRef(false);
+  const [incidentAfter, setIncidentAfter] = useState<string>();
 
-      setTestCaseResolutionStatus(
-        orderBy(data, (item) => item.timestamp, ['asc'])
-      );
-    } catch {
-      setTestCaseResolutionStatus([]);
-    } finally {
-      setIsTestCaseResolutionLoading(false);
+  const fetchTestCaseResolution = useCallback(
+    async (id: string, after?: string) => {
+      if (after && (incidentScope.current !== id || incidentLoading.current)) {
+        return;
+      }
+      const requestId = ++incidentRequestSeq.current;
+      incidentScope.current = id;
+      incidentLoading.current = true;
+      setIsTestCaseResolutionLoading(true);
+      if (!after) {
+        setTestCaseResolutionStatus([]);
+        setIncidentAfter(undefined);
+      }
+      try {
+        const { data, paging } = await getListTestCaseIncidentByStateId(id, {
+          limit: PAGE_SIZE_LARGE,
+          after,
+        });
+        if (requestId !== incidentRequestSeq.current) {
+          return;
+        }
+        setTestCaseResolutionStatus((previous) =>
+          orderBy(
+            uniqBy([...(after ? previous : []), ...data], 'id'),
+            ['timestamp', 'id'],
+            ['asc', 'asc']
+          )
+        );
+        setIncidentAfter(paging.after);
+      } catch (error) {
+        if (requestId === incidentRequestSeq.current) {
+          showErrorToast(error as AxiosError);
+        }
+      } finally {
+        if (requestId === incidentRequestSeq.current) {
+          incidentLoading.current = false;
+          setIsTestCaseResolutionLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  const loadMoreIncidentHistory = useCallback(async () => {
+    if (incidentScope.current && incidentAfter) {
+      await fetchTestCaseResolution(incidentScope.current, incidentAfter);
     }
-  }, []);
+  }, [fetchTestCaseResolution, incidentAfter]);
 
   const fetchPostsFeed = useCallback(async (active: Conversation) => {
     if (
@@ -261,11 +291,11 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     ) {
       setIsPostsLoading(true);
       try {
-        const { data } = await listConversationReplies(active.id, {
-          limit: 100,
+        const replies = await listAllThreadReplies({
+          conversationId: active.id,
         });
         setSelectedThread((pre) =>
-          pre?.id === active.id ? { ...active, replies: data } : pre
+          pre?.id === active.id ? { ...active, replies } : pre
         );
       } finally {
         setIsPostsLoading(false);
@@ -284,6 +314,12 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
   const setActiveTask = useCallback(
     (active?: Task) => {
       setSelectedTask(active);
+      ++incidentRequestSeq.current;
+      incidentScope.current = undefined;
+      incidentLoading.current = false;
+      setIncidentAfter(undefined);
+      setTestCaseResolutionStatus([]);
+      setIsTestCaseResolutionLoading(false);
 
       // Fetch TCRS records for this incident task to populate the timeline.
       // In task-first mode the task UUID equals the TCRS stateId (see
@@ -350,8 +386,8 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
           setTasks([]);
           setEntityPaging({} as Paging);
         }
-        const domain =
-          activeDomain !== DEFAULT_DOMAIN_VALUE ? activeDomain : undefined;
+        // No hand-rolled domain: the withDomainFilter interceptor scopes task lists to the
+        // pick, except a list about one asset (e.g. its Tasks tab), which shows all its tasks.
         const taskResponse = await fetchTaskList(
           {
             feedFilterType: filterType ?? FeedFilter.ALL,
@@ -360,7 +396,7 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
             currentUser,
             taskStatusGroup,
           },
-          { after, limit, domain }
+          { after, limit }
         );
 
         if (listRequestSeq.current !== requestId) {
@@ -494,18 +530,12 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     setEntityThread([...threads]);
   }, []);
 
-  const updateEntityThread = useCallback((thread: Conversation) => {
-    setEntityThread((prev) =>
-      prev.map((threadItem) =>
-        threadItem.id === thread.id ? thread : threadItem
-      )
-    );
-  }, []);
-
   const updateTask = useCallback((task: Task) => {
     setTasks((prev) =>
       prev.map((taskItem) => (taskItem.id === task.id ? task : taskItem))
     );
+    // The open drawer renders selectedTask, not the list row.
+    setSelectedTask((current) => (current?.id === task.id ? task : current));
   }, []);
 
   const deleteFeed = useCallback(
@@ -715,10 +745,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     [activityEvents, currentUser?.id]
   );
 
-  const updateEditorFocus = useCallback((isFocused: boolean) => {
-    setFocusReplyEditor(isFocused);
-  }, []);
-
   const showTaskDrawer = useCallback(
     (task: Task) => {
       setIsDrawerOpen(true);
@@ -743,13 +769,13 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
 
     setIsPostsLoading(true);
     try {
-      const response = await listActivityReplies(activity.id, { limit: 100 });
+      const replies = await listAllThreadReplies({ activityId: activity.id });
       if (activityReplyRequest.current === requestId) {
         setActivityReplies((current) => {
           const currentIds = new Set(current.map((reply) => reply.id));
 
           return [
-            ...response.data.filter((reply) => !currentIds.has(reply.id)),
+            ...replies.filter((reply) => !currentIds.has(reply.id)),
             ...current,
           ];
         });
@@ -804,13 +830,18 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
   // Leaves the selection alone: the entity Activity tab's side panel shows the
   // same thread or activity the drawer opened on.
   const hideDrawer = useCallback(() => {
-    setFocusReplyEditor(false);
     setIsDrawerOpen(false);
   }, []);
 
   const updateTestCaseIncidentStatus = useCallback(
     (status: TestCaseResolutionStatus[]) => {
-      setTestCaseResolutionStatus(status);
+      setTestCaseResolutionStatus((current) =>
+        orderBy(
+          uniqBy([...status].reverse().concat(current), 'id'),
+          ['timestamp', 'id'],
+          ['asc', 'asc']
+        )
+      );
 
       // After a header-driven transition the selected task's status/stage is
       // stale. Re-fetch it so the left-panel task card reflects the new state
@@ -828,59 +859,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     [selectedTask?.id]
   );
 
-  // Activity Events fetch methods.
-  // Every activity fetcher shares this runner so the sequence guard and the
-  // loading flag stay identical across all of them — a request that has been
-  // superseded must not commit its result, toast, or clear a loading flag that
-  // now belongs to a newer request.
-  //
-  // Domain scoping is deliberately absent: the `withDomainFilter` interceptor
-  // registered in AuthProvider appends `domain` to every GET, so resolving it
-  // here would duplicate that.
-  const runActivityRequest = useCallback(
-    async (request: () => Promise<{ data: ActivityEvent[] }>) => {
-      const seq = ++activityRequestSeq.current;
-      setIsActivityLoading(true);
-      try {
-        const { data } = await request();
-        if (seq !== activityRequestSeq.current) {
-          return;
-        }
-        setActivityEvents(data);
-      } catch (err) {
-        if (seq === activityRequestSeq.current) {
-          showErrorToast(err as AxiosError);
-        }
-      } finally {
-        if (seq === activityRequestSeq.current) {
-          setIsActivityLoading(false);
-        }
-      }
-    },
-    []
-  );
-
-  const fetchActivityEventsHandler = useCallback(
-    async (params?: ListActivityParams) => {
-      await runActivityRequest(() => getActivityEvents({ ...params }));
-    },
-    [runActivityRequest]
-  );
-
-  const fetchMyActivityFeedHandler = useCallback(
-    async (params?: { days?: number; limit?: number }) => {
-      await runActivityRequest(() => getMyActivityFeed({ ...params }));
-    },
-    [runActivityRequest]
-  );
-
-  const fetchFollowingActivityHandler = useCallback(
-    async (params?: { days?: number; limit?: number }) => {
-      await runActivityRequest(() => getFollowingActivityFeed({ ...params }));
-    },
-    [runActivityRequest]
-  );
-
   const fetchEntityActivityHandler = useCallback(
     async (
       entityType: string,
@@ -889,12 +867,8 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     ) => {
       setIsActivityLoading(true);
       try {
-        const domain =
-          activeDomain !== DEFAULT_DOMAIN_VALUE ? activeDomain : undefined;
-        const { data } = await getEntityActivityByFqn(entityType, fqn, {
-          ...params,
-          domain,
-        });
+        // An asset's own activity is not narrowed by the pick, like its tasks.
+        const { data } = await getEntityActivityByFqn(entityType, fqn, params);
         setActivityEvents(data);
       } catch (err) {
         showErrorToast(err as AxiosError);
@@ -902,7 +876,7 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
         setIsActivityLoading(false);
       }
     },
-    [activeDomain]
+    []
   );
 
   const fetchUserActivityHandler = useCallback(
@@ -934,7 +908,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       isActivityLoading,
       isPostsLoading,
       isTestCaseResolutionLoading,
-      focusReplyEditor,
       refreshActivityFeed,
       deleteFeed,
       postFeed,
@@ -947,23 +920,20 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       showTaskDrawer,
       showActivityDrawer,
       hideDrawer,
-      updateEditorFocus,
       setActiveThread,
       setActiveTask,
       setActiveActivity,
-      updateEntityThread,
       updateTask,
       entityPaging,
       userId: user ?? currentUser?.id ?? '',
       testCaseResolutionStatus,
+      incidentAfter,
+      loadMoreIncidentHistory,
       fetchUpdatedThread,
       updateTestCaseIncidentStatus,
       activityEvents,
       selectedActivity,
       activityReplies,
-      fetchActivityEvents: fetchActivityEventsHandler,
-      fetchMyActivityFeed: fetchMyActivityFeedHandler,
-      fetchFollowingActivity: fetchFollowingActivityHandler,
       fetchEntityActivity: fetchEntityActivityHandler,
       fetchUserActivity: fetchUserActivityHandler,
       updateActivityReaction,
@@ -979,7 +949,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     isActivityLoading,
     isPostsLoading,
     isTestCaseResolutionLoading,
-    focusReplyEditor,
     refreshActivityFeed,
     deleteFeed,
     postFeed,
@@ -992,24 +961,21 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     showTaskDrawer,
     showActivityDrawer,
     hideDrawer,
-    updateEditorFocus,
     setActiveThread,
     setActiveTask,
     setActiveActivity,
-    updateEntityThread,
     updateTask,
     entityPaging,
     user,
     currentUser,
     testCaseResolutionStatus,
+    incidentAfter,
+    loadMoreIncidentHistory,
     fetchUpdatedThread,
     updateTestCaseIncidentStatus,
     activityEvents,
     selectedActivity,
     activityReplies,
-    fetchActivityEventsHandler,
-    fetchMyActivityFeedHandler,
-    fetchFollowingActivityHandler,
     fetchEntityActivityHandler,
     fetchUserActivityHandler,
     updateActivityReaction,

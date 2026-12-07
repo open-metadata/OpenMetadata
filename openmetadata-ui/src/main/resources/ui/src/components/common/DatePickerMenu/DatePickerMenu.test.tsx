@@ -192,6 +192,12 @@ describe('DatePickerMenu', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('should show the placeholder, not a preset range, when no range is selected', () => {
+    render(<DatePickerMenu placeholder="Time" size="small" />);
+
+    expect(screen.getByTestId('date-picker-menu')).toHaveTextContent(/^Time$/);
+  });
+
   it('should not render the clear control by default', () => {
     render(
       <DatePickerMenu
@@ -221,9 +227,7 @@ describe('DatePickerMenu', () => {
     const clearButton = screen.getByTestId('clear-date-picker');
 
     expect(datePickerContainer).toHaveClass('tw:max-w-80', 'tw:relative');
-    expect(datePickerContainer).toHaveClass(
-      'tw:[&_[data-testid=date-picker-menu]>span:first-of-type]:pr-6'
-    );
+    expect(screen.getByText('Last 3 days')).toHaveClass('tw:pr-9');
     expect(clearButton).toHaveAccessibleName('label.clear');
 
     expect(clearButton.tagName).toBe('BUTTON');

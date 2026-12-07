@@ -52,7 +52,6 @@ from metadata.ingestion.source.database.starrocks.queries import (
     STARROCKS_TABLE_COMMENTS,
 )
 from metadata.utils.logger import ingestion_logger
-from metadata.utils.ssl_manager import SSLManager, check_ssl_and_init
 
 RELKIND_MAP = {
     "TABLE": TableType.Regular,
@@ -207,14 +206,6 @@ class StarRocksSource(CommonDbSourceService):
     Database metadata from StarRocks Source
     """
 
-    def __init__(self, config: WorkflowSource, metadata: OpenMetadata):
-        self.ssl_manager = None
-        service_connection = config.serviceConnection.root.config
-        self.ssl_manager: SSLManager = check_ssl_and_init(service_connection)
-        if self.ssl_manager:
-            service_connection = self.ssl_manager.setup_ssl(service_connection)
-        super().__init__(config, metadata)
-
     @classmethod
     def create(cls, config_dict, metadata: OpenMetadata, pipeline_name: str | None = None):
         """Create a StarRocksSource instance (factory method)"""
@@ -287,7 +278,10 @@ class StarRocksSource(CommonDbSourceService):
             return None
         return row[0] if row and row[0] else None
 
-    def _get_columns(self, table_name, schema=None):
+    def _quote(self, identifier: str) -> str:
+        return self.engine.dialect.identifier_preparer.quote_identifier(identifier)
+
+    def _get_columns(self, table_name: str, schema: str):
         """Get column information and primary key columns of the specified table"""
         table_columns = []
         primary_columns = []
@@ -298,7 +292,7 @@ class StarRocksSource(CommonDbSourceService):
         with self.engine.connect() as conn:
             try:
                 # Use format with positional parameters (matching {0} in the template)
-                query_str = STARROCKS_SHOW_FULL_COLUMNS.format(schema, table_name)
+                query_str = STARROCKS_SHOW_FULL_COLUMNS.format(self._quote(schema), self._quote(table_name))
                 query = sql.text(query_str)
                 result = conn.execute(query)
 
@@ -430,7 +424,7 @@ class StarRocksSource(CommonDbSourceService):
 
         with self.engine.connect() as conn:
             try:
-                query_str = STARROCKS_PARTITION_DETAILS.format(schema_name, table_name)
+                query_str = STARROCKS_PARTITION_DETAILS.format(self._quote(schema_name), self._quote(table_name))
                 query = sql.text(query_str)
                 result_row = conn.execute(query).first()
 

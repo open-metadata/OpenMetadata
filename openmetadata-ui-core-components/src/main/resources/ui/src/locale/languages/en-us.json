@@ -13,15 +13,17 @@
     "current-page": "Current page",
     "date-range-picker": "Date range picker",
     "delete": "Delete",
+    "deleted": "Deleted",
     "edit": "Edit",
     "edit-assignees": "Edit assignees",
     "expand-navigation-menu": "Expand navigation menu",
     "field-documentation": "Field documentation",
     "hidden-breadcrumbs": "Hidden breadcrumbs",
+    "inherited": "Inherited",
     "loading": "Loading…",
+    "next": "Next",
     "next-page": "Go to next page",
     "no-data-found": "No data found",
-    "no-owners": "No owners",
     "none-selected": "None selected",
     "ok": "OK",
     "open-menu": "Open menu",
@@ -29,6 +31,7 @@
     "page": "Page",
     "pagination": "Pagination",
     "pagination-navigation": "Pagination Navigation",
+    "previous": "Previous",
     "previous-page": "Go to previous page",
     "records": "Records",
     "remove": "Remove",
@@ -43,6 +46,10 @@
     "show-count-more": "Show {{count}} more",
     "show-hidden-breadcrumbs": "Show hidden breadcrumbs",
     "today": "Today",
-    "tree-select": "Tree select"
+    "tree-select": "Tree select",
+    "view-more": "View more"
+  },
+  "message": {
+    "no-access-to-asset": "You don't have access to this asset"
   }
 }

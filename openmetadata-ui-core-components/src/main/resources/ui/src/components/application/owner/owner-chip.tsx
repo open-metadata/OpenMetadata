@@ -17,6 +17,7 @@ import { Teams as TeamsIcon } from '../../../icons/Teams';
 import { cx } from '@/utils/cx';
 import { Avatar } from '../../base/avatar/avatar';
 import type { AvatarProps } from '../../base/avatar/avatar';
+import { OwnerInheritedBadge } from './owner-inherited-badge';
 import { getOwnerRenderer, resolveOwnerHref } from './owner-renderer';
 import type { OwnerChipProps } from './owner.types';
 
@@ -58,6 +59,7 @@ export const OwnerChip = ({
   isCompactView = true,
   ownerDisplayName,
   className,
+  interactive = true,
 }: OwnerChipProps) => {
   const resolvedSize = avatarSizeMap[avatarSize] ?? 'xs';
   const displayName =
@@ -81,6 +83,11 @@ export const OwnerChip = ({
   const avatar = (
     <Avatar
       alt={typeof displayName === 'string' ? displayName : owner.name}
+      badge={
+        owner.inherited ? (
+          <OwnerInheritedBadge size={resolvedSize} />
+        ) : undefined
+      }
       className={isTeam ? undefined : USER_AVATAR_CLASSES}
       contrastBorder={!isTeam}
       initials={
@@ -99,7 +106,7 @@ export const OwnerChip = ({
   // behaviour is identical across compact chips, avatar stacks and the overflow
   // popover — no `renderOwnerContent` prop is threaded through the call sites.
   const withRenderer = (chip: ReactElement): ReactNode => {
-    const render = getOwnerRenderer();
+    const render = interactive ? getOwnerRenderer() : undefined;
 
     return render ? render(owner, chip) : chip;
   };
@@ -115,7 +122,7 @@ export const OwnerChip = ({
     // Lineage/Impact-analysis owner-filter tests. The accessible name is carried
     // by the avatar's `alt` and the surrounding owner hover card.
     const nameNode = <span data-testid={nameStr}>{displayName}</span>;
-    const href = resolveOwnerHref(owner);
+    const href = interactive ? resolveOwnerHref(owner) : undefined;
 
     return withRenderer(
       <span

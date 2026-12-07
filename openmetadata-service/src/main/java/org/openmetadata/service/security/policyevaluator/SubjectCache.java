@@ -26,13 +26,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.policies.Policy;
-import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.cache.CacheBundle;
+import org.openmetadata.service.cache.CacheInvalidationPubSub;
 import org.openmetadata.service.cache.Invalidatable;
 import org.openmetadata.service.security.policyevaluator.SubjectContext.PolicyContext;
 import org.openmetadata.service.util.FreshReadScope;
@@ -48,16 +50,27 @@ public class SubjectCache {
   private static final String USER_CONTEXT_FIELDS =
       "roles,teams,isAdmin,profile,domains,personas,defaultPersona,defaultDomain";
 
+  /** Snapshot of one cached policy entry's load revision and expiry timestamp (nanos on the cache ticker). */
+  public record PolicyStamp(long revision, long expiresAtNanos) {
+    public static final PolicyStamp NONE = new PolicyStamp(-1L, Long.MAX_VALUE);
+  }
+
+  private static final AtomicLong POLICY_LOAD_REVISION = new AtomicLong();
+
   static class UserPoliciesContext {
     final List<PolicyContext> policies;
     final List<UUID> teamsVisited;
     final TeamHierarchySummary hierarchy;
+    final long revision;
+    final long expiresAtNanos;
 
     UserPoliciesContext(
         List<PolicyContext> policies, List<UUID> teamsVisited, TeamHierarchySummary hierarchy) {
       this.policies = policies;
       this.teamsVisited = teamsVisited;
       this.hierarchy = hierarchy;
+      this.revision = POLICY_LOAD_REVISION.incrementAndGet();
+      this.expiresAtNanos = policiesTicker.read() + POLICIES_TTL.toNanos();
     }
   }
 
@@ -105,7 +118,7 @@ public class SubjectCache {
   }
 
   private static final int DEFAULT_MAX_ENTRIES = 10000;
-  private static final Duration POLICIES_TTL = Duration.ofMinutes(2);
+  public static final Duration POLICIES_TTL = Duration.ofMinutes(2);
   private static final Duration USER_CONTEXT_TTL = Duration.ofMinutes(15);
 
   // Bumped whenever the compiled policy caches are dropped wholesale, which is what a policy-rule
@@ -113,17 +126,19 @@ public class SubjectCache {
   // role-policy change does. Downstream caches keyed only by user/role/team ids — the search RBAC
   // query cache — add this so a rule edit that leaves those ids unchanged still invalidates them.
   private static final AtomicLong POLICY_GENERATION = new AtomicLong();
+  private static final AtomicLong TEAM_MEMBERSHIP_GENERATION = new AtomicLong();
 
   public static long policyGeneration() {
     return POLICY_GENERATION.get();
   }
 
-  private static final RevocableLoadingCache<UserPoliciesContext> USER_POLICIES_CACHE =
-      new RevocableLoadingCache<>(
-          DEFAULT_MAX_ENTRIES,
-          POLICIES_TTL,
-          Ticker.systemTicker(),
-          SubjectCache::loadPoliciesFresh);
+  public static long membershipGeneration() {
+    return TEAM_MEMBERSHIP_GENERATION.get();
+  }
+
+  private static volatile Ticker policiesTicker = Ticker.systemTicker();
+  private static volatile RevocableLoadingCache<UserPoliciesContext> userPoliciesCache =
+      newPoliciesCache(DEFAULT_MAX_ENTRIES, policiesTicker);
 
   private static final RevocableLoadingCache<User> USER_CONTEXT_CACHE =
       new RevocableLoadingCache<>(
@@ -132,12 +147,67 @@ public class SubjectCache {
           Ticker.systemTicker(),
           SubjectCache::loadUserContextFresh);
 
+  private static RevocableLoadingCache<UserPoliciesContext> newPoliciesCache(
+      int maxEntries, Ticker ticker) {
+    return new RevocableLoadingCache<>(
+        maxEntries, POLICIES_TTL, ticker, SubjectCache::loadPoliciesFresh);
+  }
+
+  /**
+   * Returns the load revision and expiry deadline of the caller's currently cached policy entry
+   * without triggering a DB load, or {@link PolicyStamp#NONE} when absent or expired.
+   */
+  public static PolicyStamp cachedPolicyStamp(String userName) {
+    PolicyStamp stamp = PolicyStamp.NONE;
+    if (userName != null) {
+      UserPoliciesContext cached = userPoliciesCache.getIfPresent(userName);
+      if (cached != null) {
+        stamp = new PolicyStamp(cached.revision, cached.expiresAtNanos);
+      }
+    }
+    return stamp;
+  }
+
+  /**
+   * Monotonic invalidation counter for {@code userName}'s policy shard, bumped on every per-user or
+   * global policy cache invalidation.
+   */
+  public static long userPolicyShardGeneration(String userName) {
+    return userName == null ? 0L : userPoliciesCache.shardGeneration(userName);
+  }
+
+  /** Monotonic counter incremented every time any user's policy context is loaded. */
+  public static long policyLoadRevision() {
+    return POLICY_LOAD_REVISION.get();
+  }
+
+  /** Replaces the policies cache clock for deterministic expiry tests. */
+  public static void setPoliciesClockForTest(LongSupplier nanoClock) {
+    Ticker customTicker =
+        new Ticker() {
+          @Override
+          public long read() {
+            return nanoClock.getAsLong();
+          }
+        };
+    policiesTicker = customTicker;
+    userPoliciesCache = newPoliciesCache(DEFAULT_MAX_ENTRIES, customTicker);
+  }
+
+  /** Restores the system ticker on the policies cache after deterministic expiry tests. */
+  public static void resetPoliciesClockForTest() {
+    policiesTicker = Ticker.systemTicker();
+    userPoliciesCache = newPoliciesCache(DEFAULT_MAX_ENTRIES, policiesTicker);
+  }
+
   private static final Invalidatable INVALIDATOR =
       (type, id, fqn) -> {
         if (Entity.TEAM.equals(type) || Entity.ROLE.equals(type) || Entity.POLICY.equals(type)) {
           invalidateAll();
         } else if (Entity.PERSONA.equals(type)) {
           invalidateAllUserContexts();
+        } else if (CacheInvalidationPubSub.TYPE_TEAM_MEMBERSHIP.equals(type)) {
+          invalidateTeamMembership();
         } else if (Entity.USER.equals(type) && fqn != null) {
           invalidateUserByFqn(fqn);
         }
@@ -150,14 +220,14 @@ public class SubjectCache {
    * (2 min for policies, 15 min for user context) because they serve different freshness needs.
    */
   public static void initCaches(int maxEntries) {
-    USER_POLICIES_CACHE.resize(maxEntries);
+    userPoliciesCache.resize(maxEntries);
     USER_CONTEXT_CACHE.resize(maxEntries);
     LOG.info("Auth caches initialized: maxEntries={}", maxEntries);
   }
 
   public static List<PolicyContext> getPolicies(String userName) {
     try {
-      return USER_POLICIES_CACHE.get(userName).policies;
+      return userPoliciesCache.get(userName).policies;
     } catch (Exception e) {
       LOG.warn("Failed to load policies from cache for user {}", userName, e);
       return loadPoliciesFresh(userName).policies;
@@ -176,7 +246,7 @@ public class SubjectCache {
 
   private static TeamHierarchySummary hierarchyFor(String userName, List<EntityReference> teams) {
     try {
-      TeamHierarchySummary cached = USER_POLICIES_CACHE.get(userName).hierarchy;
+      TeamHierarchySummary cached = userPoliciesCache.get(userName).hierarchy;
       if (cached.covers(teams)) {
         return cached;
       }
@@ -188,7 +258,7 @@ public class SubjectCache {
 
   public static List<UUID> getVisitedTeams(String userName) {
     try {
-      return new ArrayList<>(USER_POLICIES_CACHE.get(userName).teamsVisited);
+      return new ArrayList<>(userPoliciesCache.get(userName).teamsVisited);
     } catch (Exception e) {
       LOG.warn("Failed to load visited teams from cache for user {}", userName, e);
       return new ArrayList<>();
@@ -197,8 +267,29 @@ public class SubjectCache {
 
   public static void invalidateUser(String userName) {
     LOG.debug("Invalidating policy cache for user: {}", userName);
-    USER_POLICIES_CACHE.invalidateUser(userName);
+    userPoliciesCache.invalidateUser(userName);
     USER_CONTEXT_CACHE.invalidateUser(userName);
+  }
+
+  /**
+   * Bumps the team-membership generation so caches holding expanded team member sets (such as
+   * {@code PolicyPushdownCache} and {@code TeamPolicySnapshot}) recompute on membership or user
+   * liveness changes without thrashing on logins or profile updates.
+   */
+  public static void invalidateTeamMembership() {
+    TEAM_MEMBERSHIP_GENERATION.incrementAndGet();
+  }
+
+  /** Announces a team-membership change to peer pods via Redis pub/sub when configured. */
+  public static void publishTeamMembershipInvalidation() {
+    try {
+      CacheInvalidationPubSub pubSub = CacheBundle.getCacheInvalidationPubSub();
+      if (pubSub != null) {
+        pubSub.publish(CacheInvalidationPubSub.TYPE_TEAM_MEMBERSHIP, null, null, "update");
+      }
+    } catch (RuntimeException failure) {
+      LOG.warn("Team membership invalidation was not announced to peer servers", failure);
+    }
   }
 
   public static void invalidateUserContext(String userName) {
@@ -267,7 +358,7 @@ public class SubjectCache {
       USER_CONTEXT_CACHE.invalidateUser(userName);
       // The policy entry holds this user's roles and their resolved team hierarchy, so a
       // membership or role change on a peer has to drop it too.
-      USER_POLICIES_CACHE.invalidateUser(userName);
+      userPoliciesCache.invalidateUser(userName);
     } catch (Exception e) {
       LOG.debug("Could not invalidate caches for user fqn {}", fqn, e);
     }
@@ -279,11 +370,12 @@ public class SubjectCache {
     // graph goes first: a load that starts once the caches are swapped must not read it stale and
     // publish the result into the new cache.
     TeamHierarchyResolver.invalidateAll();
-    USER_POLICIES_CACHE.invalidateAll();
+    userPoliciesCache.invalidateAll();
     USER_CONTEXT_CACHE.invalidateAll();
     // Bump last: a concurrent read that sees the new generation must do so only after the stale
     // policies are gone, so it recomputes from fresh state rather than re-caching the old rules.
     POLICY_GENERATION.incrementAndGet();
+    TEAM_MEMBERSHIP_GENERATION.incrementAndGet();
   }
 
   public static User getUserContext(String userName) {
@@ -298,7 +390,7 @@ public class SubjectCache {
   public static String getCacheStats() {
     return String.format(
         "PolicyCache: %s, UserContextCache: %s",
-        USER_POLICIES_CACHE.stats(), USER_CONTEXT_CACHE.stats());
+        userPoliciesCache.stats(), USER_CONTEXT_CACHE.stats());
   }
 
   /**
@@ -402,11 +494,8 @@ public class SubjectCache {
   private static PolicyContext loadPolicyContext(
       String entityType, String entityName, String roleName, EntityReference policyRef) {
     Policy policy = Entity.getEntity(Entity.POLICY, policyRef.getId(), "rules", NON_DELETED);
-    List<CompiledRule> rules = new ArrayList<>();
-    for (Rule r : listOrEmpty(policy.getRules())) {
-      rules.add(new CompiledRule(r));
-    }
-    return new PolicyContext(entityType, entityName, roleName, policyRef.getName(), rules);
+    return new PolicyContext(
+        entityType, entityName, roleName, policyRef.getName(), CompiledRule.enforcedRules(policy));
   }
 
   public static List<PolicyContext> getTeamPoliciesForResource(

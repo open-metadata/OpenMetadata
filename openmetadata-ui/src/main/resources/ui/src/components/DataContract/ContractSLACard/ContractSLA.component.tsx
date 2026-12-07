@@ -18,17 +18,23 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  FailedTests,
+  Inherit,
   MinusCircle,
   SuccessfulTests,
+  TotalOccurrences,
+  XCircle,
 } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, lowerCase } from 'lodash';
 import { ReactNode, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as InheritIcon } from '../../../assets/svg/ic-inherit.svg';
-import { ReactComponent as DefaultIcon } from '../../../assets/svg/ic-task.svg';
-import { DATA_CONTRACT_SLA } from '../../../constants/DataContract.constants';
-import { DataContract } from '../../../generated/entity/data/dataContract';
+import {
+  CONTRACT_CARD_HEADER_CONTAINER_CLASS,
+  DATA_CONTRACT_SLA,
+} from '../../../constants/DataContract.constants';
+import {
+  DataContract,
+  RefreshFrequencyUnit,
+} from '../../../generated/entity/data/dataContract';
 import { Table } from '../../../generated/entity/data/table';
 import {
   DataContractResult,
@@ -41,7 +47,6 @@ import { getEntityName } from '../../../utils/EntityNameUtils';
 import { Transi18next } from '../../../utils/i18next/LocalUtil';
 import StatusBadgeV2 from '../../common/StatusBadge/StatusBadgeV2.component';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
-import './contract-sla.less';
 
 const SLA_ICON_SIZE = 16;
 
@@ -67,7 +72,7 @@ const ContractSLA: React.FC<{
   latestContractResults?: DataContractResult;
   contractStatus?: string;
 }> = ({ contract, latestContractResults, contractStatus }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { data: tableData } = useGenericContext();
   const slaValidation = latestContractResults?.slaValidation;
 
@@ -96,18 +101,26 @@ const ContractSLA: React.FC<{
 
     const slaList = [];
 
-    if (contract.sla?.refreshFrequency) {
+    const frequency = contract.sla?.refreshFrequency;
+    if (frequency) {
+      const { interval, unit } = frequency;
+      const minuteLabel =
+        interval === 1 ? 'label.minute-lowercase' : 'label.minute-plural';
+      const description =
+        unit === RefreshFrequencyUnit.Minute
+          ? `${new Intl.NumberFormat(i18n.language).format(interval)} ${t(
+              minuteLabel
+            )}`
+          : `${interval} ${lowerCase(unit)}`;
       slaList.push({
         key: DATA_CONTRACT_SLA.REFRESH_FREQUENCY,
         label: (
           <Transi18next
             i18nKey="message.freshness-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.freshness'),
-              data: `${contract.sla?.refreshFrequency.interval} ${lowerCase(
-                contract.sla?.refreshFrequency.unit
-              )}`,
+              data: description,
             }}
           />
         ),
@@ -120,7 +133,7 @@ const ContractSLA: React.FC<{
         label: (
           <Transi18next
             i18nKey="message.completeness-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.completeness'),
               data: `${contract.sla?.availabilityTime}`,
@@ -136,7 +149,7 @@ const ContractSLA: React.FC<{
         label: (
           <Transi18next
             i18nKey="message.latency-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.latency'),
               data: `${contract.sla?.maxLatency?.value} ${lowerCase(
@@ -154,7 +167,7 @@ const ContractSLA: React.FC<{
         label: (
           <Transi18next
             i18nKey="message.retention-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.retention'),
               data: `${contract.sla?.retention?.period} ${lowerCase(
@@ -172,7 +185,7 @@ const ContractSLA: React.FC<{
         label: (
           <Transi18next
             i18nKey="message.column-name-sla-description"
-            renderElement={<strong />}
+            renderElement={<strong className="tw:text-primary" />}
             values={{
               label: t('label.column'),
               data: tableColumnNameMap?.get(contract.sla?.columnName ?? ''),
@@ -183,17 +196,15 @@ const ContractSLA: React.FC<{
     }
 
     return slaList;
-  }, [contract.sla, tableColumnNameMap]);
+  }, [contract.sla, i18n.language, t, tableColumnNameMap]);
 
   const renderOutcomeIcon = (key: string): ReactNode => {
     const outcomeOf = SLA_CHECK_OUTCOME[key];
     if (!slaValidation || !outcomeOf) {
       return (
-        <DefaultIcon
-          className="sla-icon"
-          fill="currentColor"
-          height="1em"
-          width="1em"
+        <TotalOccurrences
+          className="sla-icon tw:text-fg-quaternary"
+          size={SLA_ICON_SIZE}
         />
       );
     }
@@ -212,7 +223,7 @@ const ContractSLA: React.FC<{
     }
 
     return met === false ? (
-      <FailedTests
+      <XCircle
         aria-hidden={false}
         aria-label={t('label.failed')}
         className="sla-icon tw:text-fg-error-primary"
@@ -244,18 +255,24 @@ const ContractSLA: React.FC<{
         entity: t('label.service-level-agreement'),
       })}
       triggerClassName="tw:inline-flex">
-      <InheritIcon className="inherit-icon tw:cursor-pointer" width={14} />
+      <Inherit
+        className="inherit-icon tw:cursor-pointer tw:text-utility-blue-700"
+        size={14}
+      />
     </Tooltip>
   ) : null;
 
   return (
     <Grid.Item
-      className="layout-column contract-card-items"
+      className="layout-column contract-card-items tw:mb-8 tw:last:mb-0"
       data-testid="contract-sla-card"
       span={24}>
-      <div className="contract-card-header-container">
+      <div className={CONTRACT_CARD_HEADER_CONTAINER_CLASS}>
         <div className="d-flex items-center gap-1">
-          <Typography className="contract-card-header">
+          <Typography
+            className="contract-card-header tw:min-w-fit tw:whitespace-nowrap"
+            size="text-sm"
+            weight="semibold">
             {t('label.service-level-agreement')}
           </Typography>
           {inheritedIcon}
@@ -265,9 +282,13 @@ const ContractSLA: React.FC<{
 
       <div className="sla-item-container">
         {renderSLAData.map((item) => (
-          <div className="sla-item" key={item.key}>
+          <div
+            className="sla-item tw:mb-3 tw:flex tw:items-center tw:gap-2"
+            key={item.key}>
             {renderOutcomeIcon(item.key)}
-            <span className="sla-description">{item.label}</span>
+            <span className="sla-description tw:text-sm tw:text-tertiary">
+              {item.label}
+            </span>
           </div>
         ))}
       </div>

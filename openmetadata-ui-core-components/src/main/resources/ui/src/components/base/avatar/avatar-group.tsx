@@ -13,12 +13,14 @@
 import { Teams as TeamsIcon } from '../../../icons/Teams';
 import type { ReactNode } from 'react';
 import { Button as AriaButton, Link as AriaLink } from 'react-aria-components';
+import { useCoreTranslation } from '@/i18n/useCoreTranslation';
 import { cx } from '@/utils/cx';
 import { HoverCard } from '../../application/hover-card/hover-card';
 import {
   getOwnerRenderer,
   resolveOwnerHref,
 } from '../../application/owner/owner-renderer';
+import { OwnerInheritedBadge } from '../../application/owner/owner-inherited-badge';
 import { OwnerOverflowPopoverContent } from '../../application/owner/owner-overflow-popover-content';
 import type { AvatarSize, OwnerEntityReference } from '../../../types';
 import { getFirstAlphanumeric } from './utils';
@@ -53,6 +55,11 @@ export interface AvatarGroupProps {
   overflowUsersLabel?: string;
   /** Show the "N Owners"/group labels in the overflow popover (default true). */
   showOverflowHeadings?: boolean;
+  /**
+   * Set false for a read-only preview: avatars are not links, carry no owner
+   * hover card, and `+N` is a plain count instead of a list. @default true
+   */
+  interactive?: boolean;
 }
 
 export const AvatarGroup = ({
@@ -65,7 +72,9 @@ export const AvatarGroup = ({
   overflowTeamsLabel,
   overflowUsersLabel,
   showOverflowHeadings = true,
+  interactive = true,
 }: AvatarGroupProps) => {
+  const { t } = useCoreTranslation();
   const resolvedSize = groupAvatarSizeMap[avatarSize] ?? 'xs';
   const visibleOwners = owners.slice(0, maxCount);
   const overflowCount = Math.max(0, owners.length - maxCount);
@@ -89,6 +98,11 @@ export const AvatarGroup = ({
     const avatar = (
       <Avatar
         alt={nameStr}
+        badge={
+          owner.inherited ? (
+            <OwnerInheritedBadge size={resolvedSize} />
+          ) : undefined
+        }
         className={isTeam ? 'tw:bg-utility-gray-200' : undefined}
         contrastBorder={!isTeam}
         initials={
@@ -119,11 +133,15 @@ export const AvatarGroup = ({
     // strips any incoming href, so the profile link exists only in the
     // registered resolver -- reading `owner.href` here would never match and
     // every stacked owner would render unclickable.
-    const href = resolveOwnerHref(owner);
+    const href = interactive ? resolveOwnerHref(owner) : undefined;
 
     const chip = href ? (
       <AriaLink
-        aria-label={nameStr}
+        // The link's aria-label overrides the badge's own label, so the
+        // inherited state has to be part of it.
+        aria-label={
+          owner.inherited ? `${nameStr}, ${t('label.inherited')}` : nameStr
+        }
         className="tw:block"
         data-testid="owner-link"
         href={href}
@@ -138,10 +156,24 @@ export const AvatarGroup = ({
 
     // Wrap with the app-registered owner hover card so stacked avatars behave
     // like every other owner chip on hover.
-    const render = getOwnerRenderer();
+    const render = interactive ? getOwnerRenderer() : undefined;
 
     return render ? render(owner, chip) : chip;
   };
+
+  const overflowStyle = {
+    marginLeft: `-${overlapPx}px`,
+    zIndex: visibleOwners.length + 1,
+  };
+  const overflowAvatar = (
+    <Avatar
+      contrastBorder
+      className="tw:bg-secondary tw:text-secondary"
+      colorVariant="neutral"
+      initials={`+${overflowCount}`}
+      size={resolvedSize}
+    />
+  );
 
   return (
     <div className={cx('tw:flex tw:items-center', className)}>
@@ -160,44 +192,43 @@ export const AvatarGroup = ({
           {renderSingleAvatar(owner)}
         </span>
       ))}
-      {overflowCount > 0 && (
-        // A hover card, not a Tooltip: the list holds owner links, and a
-        // react-aria Link inside a TooltipTrigger takes over the trigger's ref,
-        // so the tooltip positioned itself against its own last link.
-        <HoverCard
-          className="tw:max-h-96 tw:w-72 tw:overflow-y-auto tw:p-0 tw:py-2"
-          content={
-            <OwnerOverflowPopoverContent
-              avatarSize={avatarSize}
-              overflowTeamsLabel={overflowTeamsLabel}
-              overflowTitleLabel={overflowTitleLabel}
-              overflowUsersLabel={overflowUsersLabel}
-              ownerDisplayName={ownerDisplayName}
-              owners={owners}
-              showHeadings={showOverflowHeadings}
-            />
-          }
-          placement="bottom start">
-          <AriaButton
-            aria-label={`+${overflowCount} more ${
-              overflowTitleLabel ?? 'owners'
-            }`}
-            className="tw:h-max tw:w-max tw:rounded-full tw:bg-transparent tw:p-0 tw:outline-hidden"
+      {overflowCount > 0 &&
+        (interactive ? (
+          // A hover card, not a Tooltip: the list holds owner links, and a
+          // react-aria Link inside a TooltipTrigger takes over the trigger's ref,
+          // so the tooltip positioned itself against its own last link.
+          <HoverCard
+            className="tw:max-h-96 tw:w-72 tw:overflow-y-auto tw:p-0 tw:py-2"
+            content={
+              <OwnerOverflowPopoverContent
+                avatarSize={avatarSize}
+                overflowTeamsLabel={overflowTeamsLabel}
+                overflowTitleLabel={overflowTitleLabel}
+                overflowUsersLabel={overflowUsersLabel}
+                ownerDisplayName={ownerDisplayName}
+                owners={owners}
+                showHeadings={showOverflowHeadings}
+              />
+            }
+            placement="bottom start">
+            <AriaButton
+              aria-label={`+${overflowCount} more ${
+                overflowTitleLabel ?? 'owners'
+              }`}
+              className="tw:h-max tw:w-max tw:rounded-full tw:bg-transparent tw:p-0 tw:outline-hidden"
+              data-testid="avatar-group-overflow"
+              style={overflowStyle}>
+              {overflowAvatar}
+            </AriaButton>
+          </HoverCard>
+        ) : (
+          <span
+            className="tw:block tw:rounded-full"
             data-testid="avatar-group-overflow"
-            style={{
-              marginLeft: `-${overlapPx}px`,
-              zIndex: visibleOwners.length + 1,
-            }}>
-            <Avatar
-              contrastBorder
-              className="tw:bg-secondary tw:text-secondary"
-              colorVariant="neutral"
-              initials={`+${overflowCount}`}
-              size={resolvedSize}
-            />
-          </AriaButton>
-        </HoverCard>
-      )}
+            style={overflowStyle}>
+            {overflowAvatar}
+          </span>
+        ))}
     </div>
   );
 };

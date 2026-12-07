@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,9 +39,15 @@ import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateDatabase;
+import org.openmetadata.schema.api.services.CreateDatabaseService;
+import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType;
+import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.services.connections.database.MysqlConnection;
+import org.openmetadata.schema.services.connections.database.common.basicAuth;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -64,6 +71,80 @@ public class AuditLogResourceIT {
   private static final Logger LOG = LoggerFactory.getLogger(AuditLogResourceIT.class);
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String AUDIT_LOGS_PATH = "/v1/audit/logs";
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @ExtendWith(TestNamespaceExtension.class)
+  void test_csvImportAuditLogMasksServiceConnection(boolean async, TestNamespace ns)
+      throws Exception {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final String password = "audit-import-password";
+    final String host = "warehouse.internal:3306";
+    final DatabaseService service =
+        ns.trackRoot(
+            Entity.DATABASE_SERVICE,
+            admin
+                .databaseServices()
+                .create(
+                    new CreateDatabaseService()
+                        .withName(ns.prefix("csv_audit_" + async))
+                        .withServiceType(DatabaseServiceType.Mysql)
+                        .withConnection(
+                            new DatabaseConnection()
+                                .withConfig(
+                                    new MysqlConnection()
+                                        .withHostPort(host)
+                                        .withUsername("etl")
+                                        .withAuthType(new basicAuth().withPassword(password))))));
+    for (String name : List.of("sales", "finance")) {
+      admin
+          .databases()
+          .create(
+              new CreateDatabase()
+                  .withName(name)
+                  .withService(service.getFullyQualifiedName())
+                  .withDescription("Before import"));
+    }
+    final String csv =
+        admin
+            .databaseServices()
+            .exportCsv(service.getFullyQualifiedName())
+            .replace("Before import", "After import");
+    if (async) {
+      admin.databaseServices().importCsvAsync(service.getFullyQualifiedName(), csv, false);
+    } else {
+      admin.databaseServices().importCsv(service.getFullyQualifiedName(), csv, false);
+    }
+
+    final Map<String, String> filters =
+        Map.of(
+            "entityType", Entity.DATABASE_SERVICE,
+            "entityFQN", service.getFullyQualifiedName(),
+            "eventType", EventType.ENTITY_UPDATED.value());
+    final JsonNode entries =
+        await()
+            .atMost(Duration.ofSeconds(60))
+            .until(
+                () ->
+                    MAPPER
+                        .readTree(executeGet(SdkClients.testUserClient(), AUDIT_LOGS_PATH, filters))
+                        .path("data"),
+                data -> data.size() == 1);
+    final JsonNode entry = entries.get(0);
+    assertFalse(entry.toString().contains(password));
+    assertFalse(entry.toString().contains("fernet:"));
+    assertFalse(entry.toString().contains(host));
+    for (JsonNode event :
+        List.of(entry.path("changeEvent"), MAPPER.readTree(entry.path("rawEventJson").asText()))) {
+      assertEquals(service.getId().toString(), event.path("entityId").asText());
+      assertEquals("bulkImport", event.at("/changeDescription/fieldsUpdated/0/name").asText());
+      assertTrue(event.path("entity").isTextual());
+      final JsonNode entity = MAPPER.readTree(event.path("entity").asText());
+      assertEquals(service.getName(), entity.path("name").asText());
+      assertTrue(entity.path("connection").isObject());
+      assertTrue(entity.at("/connection/config").isMissingNode());
+    }
+  }
 
   /**
    * Wait for the AuditLogConsumer to become active by creating a test entity and waiting for it to
@@ -1491,6 +1572,7 @@ public class AuditLogResourceIT {
     waitForAuditLogEntry(client, glossaryFqn, "glossary", "entityCreated");
 
     // Hard delete the glossary
+    long deleteRequestedAt = System.currentTimeMillis();
     client
         .getHttpClient()
         .executeForString(
@@ -1505,6 +1587,7 @@ public class AuditLogResourceIT {
     assertNotNull(auditEntry, "entityDeleted audit log entry should exist for: " + glossaryFqn);
     verifyAuditEntryHasValidUUIDs(auditEntry, glossaryId);
     assertEquals("entityDeleted", auditEntry.get("eventType"));
+    assertDatedAtDelete(auditEntry, deleteRequestedAt);
   }
 
   @Test
@@ -1615,6 +1698,7 @@ public class AuditLogResourceIT {
 
     waitForAuditLogEntry(client, glossaryFqn, "glossary", "entityCreated");
 
+    long deleteRequestedAt = System.currentTimeMillis();
     client
         .getHttpClient()
         .executeForString(
@@ -1630,6 +1714,18 @@ public class AuditLogResourceIT {
         "async hard delete should produce an entityDeleted audit log for " + glossaryFqn);
     verifyAuditEntryHasValidUUIDs(auditEntry, glossaryId);
     assertEquals("entityDeleted", auditEntry.get("eventType"));
+    assertDatedAtDelete(auditEntry, deleteRequestedAt);
+  }
+
+  private void assertDatedAtDelete(Map<String, Object> auditEntry, long deleteRequestedAt) {
+    long eventTs = ((Number) auditEntry.get("eventTs")).longValue();
+    assertTrue(
+        eventTs >= deleteRequestedAt,
+        "delete entry is dated "
+            + eventTs
+            + ", before the delete request at "
+            + deleteRequestedAt
+            + " (the entity's last edit time)");
   }
 
   @Test
@@ -2395,6 +2491,84 @@ public class AuditLogResourceIT {
     } finally {
       deleteGlossary(client, glossaryId);
     }
+  }
+
+  @Test
+  @ExtendWith(TestNamespaceExtension.class)
+  void test_search_byGlossaryName_findsAssetsTaggedWithItsTerms(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String glossaryName = "TagSearch" + java.util.UUID.randomUUID().toString().substring(0, 8);
+    Map<String, Object> glossary = createGlossary(client, glossaryName);
+    ns.trackRoot(Entity.GLOSSARY, java.util.UUID.fromString(glossary.get("id").toString()));
+    String termFqn =
+        createGlossaryTerm(client, glossaryName, "revenue").get("fullyQualifiedName").toString();
+
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    String tagJson =
+        String.format(
+            "[{\"op\": \"add\", \"path\": \"/tags/-\", \"value\": {\"tagFQN\": \"%s\","
+                + " \"source\": \"Glossary\", \"labelType\": \"Manual\", \"state\":"
+                + " \"Confirmed\"}}]",
+            termFqn);
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            "/v1/tables/" + table.getId(),
+            tagJson,
+            RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
+    waitForAuditLogEntryMultipleTypes(
+        client,
+        table.getFullyQualifiedName(),
+        Entity.TABLE,
+        java.util.List.of("entityUpdated", "entityFieldsChanged"));
+
+    Map<String, String> params = new HashMap<>();
+    params.put("q", glossaryName);
+    params.put("entityType", Entity.TABLE);
+    params.put("entityFQN", table.getFullyQualifiedName());
+    params.put("limit", "10");
+    JsonNode data = MAPPER.readTree(executeGet(client, AUDIT_LOGS_PATH, params)).path("data");
+
+    assertFalse(
+        data.isEmpty(),
+        "searching glossary '"
+            + glossaryName
+            + "' should find the table it tagged with "
+            + termFqn);
+  }
+
+  @Test
+  @ExtendWith(TestNamespaceExtension.class)
+  void test_search_byAssetName_findsItsSoftDeleteRow(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    // Short name: MySQL's full-text index skips words longer than innodb_ft_max_token_size (84)
+    String tableName = "orders_" + java.util.UUID.randomUUID().toString().substring(0, 8);
+    Table table =
+        TableTestFactory.createSimpleWithName(tableName, ns, schema.getFullyQualifiedName());
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.DELETE,
+            "/v1/tables/" + table.getId(),
+            null,
+            RequestOptions.builder().build());
+    waitForAuditLogEntry(client, table.getFullyQualifiedName(), Entity.TABLE, "entitySoftDeleted");
+
+    Map<String, String> params = new HashMap<>();
+    params.put("q", table.getName());
+    params.put("entityFQN", table.getFullyQualifiedName());
+    params.put("eventType", "entitySoftDeleted");
+    params.put("limit", "10");
+    JsonNode data = MAPPER.readTree(executeGet(client, AUDIT_LOGS_PATH, params)).path("data");
+
+    assertFalse(
+        data.isEmpty(),
+        "searching the table name '" + table.getName() + "' should find its soft-delete row");
   }
 
   @Test
