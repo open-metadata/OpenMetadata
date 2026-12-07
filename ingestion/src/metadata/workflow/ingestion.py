@@ -57,6 +57,7 @@ from metadata.utils.dependency_injector.dependency_injector import (
 from metadata.utils.importer import (
     DynamicImportException,
     MissingPluginException,
+    get_custom_source_python_class,
     import_from_module,
 )
 from metadata.utils.logger import ingestion_logger
@@ -269,7 +270,7 @@ class IngestionWorkflow(BaseWorkflow, ABC):
         source_type = self.config.source.type.lower()
         try:
             return (
-                import_from_module(self.config.source.serviceConnection.root.config.sourcePythonClass)  # pyright: ignore[reportAttributeAccessIssue]
+                import_from_module(get_custom_source_python_class(self.config.source.serviceConnection.root.config))
                 if source_type.startswith(CUSTOM_CONNECTOR_PREFIX)
                 else import_source_class(service_type=self.service_type, source_type=source_type)
             )
