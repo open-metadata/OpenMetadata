@@ -215,7 +215,7 @@ describe('service and hierarchy hover-card configs', () => {
       expect(view.status).toEqual({ status: 'deleted', time: TESTED_AT + 1 });
     });
 
-    it('with only a name: no status, no logo, a hidden Runner and an Owner row of "—"', () => {
+    it('with only a name: no status, no logo, a hidden Runner and an Owner row of "--"', () => {
       const view = DATABASE_SERVICE.toCard(
         { name: 'snowflake_prod' },
         'snowflake_prod',

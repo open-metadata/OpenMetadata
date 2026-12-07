@@ -164,7 +164,7 @@ describe('service and hierarchy hover cards', () => {
 
     await expect
       .element(page.getByTestId('context-card-row-owners'))
-      .toHaveTextContent('—');
+      .toHaveTextContent('--');
 
     expect(page.getByTestId('context-card-status').query()).toBeNull();
     expect(page.getByTestId('context-card-icon-logo').query()).toBeNull();
@@ -249,7 +249,7 @@ describe('service and hierarchy hover cards', () => {
 
     await expect
       .element(page.getByTestId('context-card-row-owners'))
-      .toHaveTextContent('—');
+      .toHaveTextContent('--');
 
     expect(
       counted.map((params) => [

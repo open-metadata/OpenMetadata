@@ -44,7 +44,7 @@ export type HoverCardRow =
       id: string;
       label: string;
       people: EntityReference[];
-      /** The owner row of a data asset stays and shows "—". */
+      /** The owner row of a data asset stays and shows "--". */
       showWhenEmpty?: boolean;
     }
   | {

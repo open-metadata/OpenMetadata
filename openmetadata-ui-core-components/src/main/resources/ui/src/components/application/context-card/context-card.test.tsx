@@ -908,7 +908,9 @@ describe('ContextCard edge cases', () => {
   it('no owner: the owner row stays with a dash', () => {
     tableCard(<ContextCard.Rows rows={[ownerRow(0)]} />);
 
-    expect(screen.getByTestId('context-card-row-owner')).toHaveTextContent('—');
+    expect(screen.getByTestId('context-card-row-owner')).toHaveTextContent(
+      '--'
+    );
   });
 
   it('many owners: three avatars then +N', () => {

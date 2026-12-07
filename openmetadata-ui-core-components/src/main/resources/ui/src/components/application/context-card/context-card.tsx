@@ -59,7 +59,6 @@ import type {
   ContextCardCodeProps,
 } from './context-card.types';
 import {
-  EMPTY_PEOPLE_VALUE,
   UNAVAILABLE_VALUE,
   collapsePath,
   formatCompactNumber,
@@ -599,7 +598,6 @@ const RowValue = ({ row }: { row: ContextCardRow }) => {
         isCompactView={false}
         maxVisibleOwners={3}
         owners={row.people}
-        placeHolder={EMPTY_PEOPLE_VALUE}
         showLabel={false}
       />
     );

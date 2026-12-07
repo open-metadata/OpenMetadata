@@ -111,7 +111,7 @@ export type ContextCardRow =
       id: string;
       label: string;
       people: OwnerDetails[];
-      /** The owner row of a data asset stays and shows "—" when empty. */
+      /** The owner row of a data asset stays and shows "--" when empty. */
       showWhenEmpty?: boolean;
     }
   | {
