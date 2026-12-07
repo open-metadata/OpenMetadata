@@ -51,13 +51,16 @@ const serveTaskForms = () => {
   const updated: TaskFormSchema[] = [];
   worker.use(
     // A schema may name a workflow this deployment does not seed: 404.
-    http.get('/api/v1/governance/workflowDefinitions/name/:name', ({ params }) => {
-      const workflow = WORKFLOWS.find((w) => w.name === params.name);
+    http.get(
+      '/api/v1/governance/workflowDefinitions/name/:name',
+      ({ params }) => {
+        const workflow = WORKFLOWS.find((w) => w.name === params.name);
 
-      return workflow
-        ? HttpResponse.json(workflow)
-        : HttpResponse.json({ code: 404 }, { status: 404 });
-    }),
+        return workflow
+          ? HttpResponse.json(workflow)
+          : HttpResponse.json({ code: 404 }, { status: 404 });
+      }
+    ),
     http.get('/api/v1/taskFormSchemas', () =>
       HttpResponse.json({
         data: [...store.values()],
@@ -79,7 +82,10 @@ const serveTaskForms = () => {
     http.put('/api/v1/taskFormSchemas', async ({ request }) => {
       const body = (await request.json()) as TaskFormSchema;
       updated.push(body);
-      store.set(body.id as string, { ...store.get(body.id as string), ...body });
+      store.set(body.id as string, {
+        ...store.get(body.id as string),
+        ...body,
+      });
 
       return HttpResponse.json(store.get(body.id as string));
     })
@@ -90,6 +96,7 @@ const serveTaskForms = () => {
 
 const openSettings = async () => {
   await renderWithToasts(ROUTE);
+
   await expect
     .element(page.getByTestId('task-form-settings-page'), {
       timeout: scaled(60_000),
@@ -99,7 +106,9 @@ const openSettings = async () => {
 
 const pick = async (testId: string, option: string) => {
   await userEvent.click(page.getByTestId(testId).getByRole('button'));
-  await userEvent.click(page.getByRole('option', { name: option, exact: true }));
+  await userEvent.click(
+    page.getByRole('option', { name: option, exact: true })
+  );
 };
 
 describe('Task form settings', suiteTimeout(150_000), () => {
@@ -107,7 +116,9 @@ describe('Task form settings', suiteTimeout(150_000), () => {
     serveTaskForms();
     await openSettings();
 
-    await userEvent.click(page.getByTestId('task-form-list-item-TagSuggestion'));
+    await userEvent.click(
+      page.getByTestId('task-form-list-item-TagSuggestion')
+    );
 
     await expect
       .element(page.getByTestId('task-form-name-input'))

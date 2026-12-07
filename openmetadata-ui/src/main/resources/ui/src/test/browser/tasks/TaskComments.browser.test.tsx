@@ -20,8 +20,8 @@
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { TaskComment } from '../../../generated/entity/tasks/task';
-import { ADMIN, Persona } from '../fixtures/personas';
 import { sentSearches, USERS } from '../entity-matrix/entityMatrix';
+import { ADMIN, Persona } from '../fixtures/personas';
 import { suiteTimeout } from '../timeouts';
 import { taskOf } from './taskServer';
 import {
@@ -95,6 +95,7 @@ describe('Comments in a task’s panel', suiteTimeout(300_000), () => {
     await userEvent.click(actionsOf('Mine to change'));
 
     const items = page.getByRole('menuitem');
+
     await expect.element(items.nth(1)).toBeVisible();
 
     expect(items.elements().map((item) => item.textContent?.trim())).toEqual([
@@ -106,6 +107,7 @@ describe('Comments in a task’s panel', suiteTimeout(300_000), () => {
   test('the comment actions work from the keyboard alone', async () => {
     await openPanelAs(ASSIGNEE, [commentBy(1, ASSIGNEE, 'Keyboard probe')]);
     const trigger = actionsOf('Keyboard probe');
+
     await expect.element(trigger).toBeVisible();
 
     (trigger.element() as HTMLElement).focus();
@@ -133,7 +135,9 @@ describe('Comments in a task’s panel', suiteTimeout(300_000), () => {
       .getByTestId('feed-reply-card')
       .getByTestId('editor-wrapper')
       .getByCSS('.ql-editor');
+
     await expect.element(editor).toHaveTextContent('Original comment');
+
     await userEvent.click(editor);
     await userEvent.keyboard(
       '{ControlOrMeta>}a{/ControlOrMeta}Updated comment text'
@@ -151,9 +155,7 @@ describe('Comments in a task’s panel', suiteTimeout(300_000), () => {
     expect(plain(server.editedComments[0].message)).toBe(
       'Updated comment text'
     );
-    await expect
-      .element(commentCard('Updated comment text'))
-      .toBeVisible();
+    await expect.element(commentCard('Updated comment text')).toBeVisible();
     await expect
       .element(commentCard('Original comment'))
       .not.toBeInTheDocument();
@@ -186,9 +188,7 @@ describe('Comments in a task’s panel', suiteTimeout(300_000), () => {
 
     // Their own comment's actions show the card's actions have rendered.
     await expect.element(actionsOf('My own comment')).toBeVisible();
-    await expect
-      .element(actionsOf('Not my comment'))
-      .not.toBeInTheDocument();
+    await expect.element(actionsOf('Not my comment')).not.toBeInTheDocument();
   });
 
   test('a long comment is trimmed with a View more / View less toggle', async () => {
@@ -199,6 +199,7 @@ describe('Comments in a task’s panel', suiteTimeout(300_000), () => {
     )}${tail}`;
     await openPanelAs(ASSIGNEE, [commentBy(1, ASSIGNEE, long)]);
     const card = commentCard(head);
+
     await expect.element(card).toBeVisible();
 
     await expect.element(card.getByText(tail)).not.toBeInTheDocument();
@@ -236,9 +237,7 @@ describe('Comments in a task’s panel', suiteTimeout(300_000), () => {
       await openCommentEditor();
 
       await userEvent.keyboard(`@${MENTIONED.name}`);
-      await userEvent.click(
-        page.getByCSS(`[data-value="@${MENTIONED.name}"]`)
-      );
+      await userEvent.click(page.getByCSS(`[data-value="@${MENTIONED.name}"]`));
       await userEvent.keyboard(' please review this task');
       await userEvent.click(taskPanel().getByTestId('send-button'));
 

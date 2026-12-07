@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 
-import { migratedTo } from '../../../constant/migration';
 import type { Locator, Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
@@ -88,102 +88,119 @@ test.describe('Task Comments - Add Comment', () => {
     }
   });
 
-  test('assignee should be able to add comment to task', migratedTo.split('src/test/browser/tasks/TaskComments.browser.test.tsx', 'TaskCommentsIT#test_addComment_success'), async ({ page }) => {
-    await assigneeUser.signIn(page);
-    await table.visitEntityPage(page);
+  test(
+    'assignee should be able to add comment to task',
+    migratedTo.split(
+      'src/test/browser/tasks/TaskComments.browser.test.tsx',
+      'TaskCommentsIT#test_addComment_success'
+    ),
+    async ({ page }) => {
+      await assigneeUser.signIn(page);
+      await table.visitEntityPage(page);
 
-    await openEntityTasksTab(page);
+      await openEntityTasksTab(page);
 
-    // Click on task to open detail drawer
-    await openTaskDetails(page, createdTask);
+      // Click on task to open detail drawer
+      await openTaskDetails(page, createdTask);
 
-    // Find comment input in drawer
-    const drawer = page.locator('#task-panel');
+      // Find comment input in drawer
+      const drawer = page.locator('#task-panel');
 
-    await expect(drawer).toBeVisible();
-    await addCommentToTask(page, 'This is a test comment from assignee');
+      await expect(drawer).toBeVisible();
+      await addCommentToTask(page, 'This is a test comment from assignee');
 
-    // Verify comment appears
-    await expect(
-      drawer.getByText('This is a test comment from assignee')
-    ).toBeVisible();
-  });
+      // Verify comment appears
+      await expect(
+        drawer.getByText('This is a test comment from assignee')
+      ).toBeVisible();
+    }
+  );
 
-  test('the comment actions are reachable and operable by keyboard alone', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({
-    page,
-  }) => {
-    await assigneeUser.signIn(page);
-    await table.visitEntityPage(page);
+  test(
+    'the comment actions are reachable and operable by keyboard alone',
+    migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'),
+    async ({ page }) => {
+      await assigneeUser.signIn(page);
+      await table.visitEntityPage(page);
 
-    await openEntityTasksTab(page);
+      await openEntityTasksTab(page);
 
-    await openTaskDetails(page, createdTask);
+      await openTaskDetails(page, createdTask);
 
-    const drawer = page.locator('#task-panel');
-    await expect(drawer).toBeVisible();
+      const drawer = page.locator('#task-panel');
+      await expect(drawer).toBeVisible();
 
-    const message = `Keyboard probe ${Date.now()}`;
-    await addCommentToTask(page, message);
+      const message = `Keyboard probe ${Date.now()}`;
+      await addCommentToTask(page, message);
 
-    const card = drawer
-      .locator('[data-testid="feed-reply-card"]')
-      .filter({ hasText: message });
-    await expect(card).toBeVisible();
+      const card = drawer
+        .locator('[data-testid="feed-reply-card"]')
+        .filter({ hasText: message });
+      await expect(card).toBeVisible();
 
-    const menuTrigger = card.getByTestId('conversation-actions');
+      const menuTrigger = card.getByTestId('conversation-actions');
 
-    // Regression coverage for the affordance being an `<Icon onClick>` span:
-    // it could not hold focus at all, so none of this was possible without a
-    // mouse.
-    await menuTrigger.focus();
+      // Regression coverage for the affordance being an `<Icon onClick>` span:
+      // it could not hold focus at all, so none of this was possible without a
+      // mouse.
+      await menuTrigger.focus();
 
-    await expect(menuTrigger).toBeFocused();
+      await expect(menuTrigger).toBeFocused();
 
-    // Enter opens the menu on its first item, as it would any menu button.
-    await page.keyboard.press('Enter');
+      // Enter opens the menu on its first item, as it would any menu button.
+      await page.keyboard.press('Enter');
 
-    await expect(page.getByRole('menuitem', { name: 'Edit' })).toBeFocused();
+      await expect(page.getByRole('menuitem', { name: 'Edit' })).toBeFocused();
 
-    await page.keyboard.press('ArrowDown');
-    await page.keyboard.press('Enter');
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
 
-    await expect(page.getByTestId('save-button')).toBeVisible();
-  });
+      await expect(page.getByTestId('save-button')).toBeVisible();
+    }
+  );
 
-  test('non-assignee should be able to add comment', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({ page }) => {
-    await commentingUser.signIn(page);
-    await table.visitEntityPage(page);
+  test(
+    'non-assignee should be able to add comment',
+    migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'),
+    async ({ page }) => {
+      await commentingUser.signIn(page);
+      await table.visitEntityPage(page);
 
-    await openEntityTasksTab(page);
+      await openEntityTasksTab(page);
 
-    await openTaskDetails(page, createdTask);
+      await openTaskDetails(page, createdTask);
 
-    const drawer = page.locator('#task-panel');
+      const drawer = page.locator('#task-panel');
 
-    await expect(drawer).toBeVisible();
-    await addCommentToTask(page, 'Comment from non-assignee user');
-    await waitForPageLoaded(page);
+      await expect(drawer).toBeVisible();
+      await addCommentToTask(page, 'Comment from non-assignee user');
+      await waitForPageLoaded(page);
 
-    // Comment should be added or access denied
-    // (depends on permission model)
-  });
+      // Comment should be added or access denied
+      // (depends on permission model)
+    }
+  );
 
-  test('admin should be able to add comment to any task', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({ page }) => {
-    await adminUser.signIn(page);
-    await table.visitEntityPage(page);
+  test(
+    'admin should be able to add comment to any task',
+    migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'),
+    async ({ page }) => {
+      await adminUser.signIn(page);
+      await table.visitEntityPage(page);
 
-    await openEntityTasksTab(page);
+      await openEntityTasksTab(page);
 
-    await openTaskDetails(page, createdTask);
+      await openTaskDetails(page, createdTask);
 
-    const drawer = page.locator('#task-panel');
+      const drawer = page.locator('#task-panel');
 
-    await expect(drawer).toBeVisible();
-    await addCommentToTask(page, 'Admin comment on task');
-    await waitForPageLoaded(page);
+      await expect(drawer).toBeVisible();
+      await addCommentToTask(page, 'Admin comment on task');
+      await waitForPageLoaded(page);
 
-    await expect(drawer.getByText('Admin comment on task')).toBeVisible();
-  });
+      await expect(drawer.getByText('Admin comment on task')).toBeVisible();
+    }
+  );
 });
 
 test.describe('Task Comments - @Mention', () => {
@@ -233,94 +250,103 @@ test.describe('Task Comments - @Mention', () => {
     }
   });
 
-  test('typing @ should show user suggestion dropdown', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({ page }) => {
-    await adminUser.signIn(page);
-    await table.visitEntityPage(page);
+  test(
+    'typing @ should show user suggestion dropdown',
+    migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'),
+    async ({ page }) => {
+      await adminUser.signIn(page);
+      await table.visitEntityPage(page);
 
-    await openEntityTasksTab(page);
+      await openEntityTasksTab(page);
 
-    await openTaskDetails(page, createdTask);
+      await openTaskDetails(page, createdTask);
 
-    const drawer = page.locator('#task-panel');
+      const drawer = page.locator('#task-panel');
 
-    await expect(drawer).toBeVisible();
-    const commentTrigger = drawer.getByTestId('comments-input-field');
+      await expect(drawer).toBeVisible();
+      const commentTrigger = drawer.getByTestId('comments-input-field');
 
-    await expect(commentTrigger).toBeVisible();
-    await commentTrigger.click();
+      await expect(commentTrigger).toBeVisible();
+      await commentTrigger.click();
 
-    const commentInput = drawer.locator(
-      '[data-testid="editor-wrapper"] .ql-editor'
-    );
+      const commentInput = drawer.locator(
+        '[data-testid="editor-wrapper"] .ql-editor'
+      );
 
-    await expect(commentInput).toBeVisible({ timeout: 15_000 });
-    await commentInput.click();
-    await page.keyboard.type('@');
-    await waitForPageLoaded(page);
+      await expect(commentInput).toBeVisible({ timeout: 15_000 });
+      await commentInput.click();
+      await page.keyboard.type('@');
+      await waitForPageLoaded(page);
 
-    // Should show mention dropdown
-    const mentionDropdown = page.locator(
-      '.mention-dropdown, .ql-mention-list-container, [data-testid="mention-suggestions"]'
-    );
+      // Should show mention dropdown
+      const mentionDropdown = page.locator(
+        '.mention-dropdown, .ql-mention-list-container, [data-testid="mention-suggestions"]'
+      );
 
-    // The suggestion list is populated asynchronously, so this needs a wait - but
-    // it must actually arrive. A swallowed waitFor left this test asserting
-    // nothing, so it passed whether or not the dropdown ever rendered.
-    await expect(mentionDropdown).toHaveCount(1, { timeout: 10_000 });
-    await expect(mentionDropdown).toBeVisible();
-  });
+      // The suggestion list is populated asynchronously, so this needs a wait - but
+      // it must actually arrive. A swallowed waitFor left this test asserting
+      // nothing, so it passed whether or not the dropdown ever rendered.
+      await expect(mentionDropdown).toHaveCount(1, { timeout: 10_000 });
+      await expect(mentionDropdown).toBeVisible();
+    }
+  );
 
-  test('selecting user from @ dropdown should add mention', migratedTo.split('src/test/browser/tasks/TaskComments.browser.test.tsx', 'TaskCommentsIT#test_commentWithMention_success'), async ({
-    page,
-  }) => {
-    await adminUser.signIn(page);
-    await table.visitEntityPage(page);
+  test(
+    'selecting user from @ dropdown should add mention',
+    migratedTo.split(
+      'src/test/browser/tasks/TaskComments.browser.test.tsx',
+      'TaskCommentsIT#test_commentWithMention_success'
+    ),
+    async ({ page }) => {
+      await adminUser.signIn(page);
+      await table.visitEntityPage(page);
 
-    await openEntityTasksTab(page);
+      await openEntityTasksTab(page);
 
-    await openTaskDetails(page, createdTask);
+      await openTaskDetails(page, createdTask);
 
-    const drawer = page.locator('#task-panel');
+      const drawer = page.locator('#task-panel');
 
-    await expect(drawer).toBeVisible();
-    const commentTrigger = drawer.getByTestId('comments-input-field');
+      await expect(drawer).toBeVisible();
+      const commentTrigger = drawer.getByTestId('comments-input-field');
 
-    await expect(commentTrigger).toBeVisible();
-    await commentTrigger.click();
+      await expect(commentTrigger).toBeVisible();
+      await commentTrigger.click();
 
-    const commentInput = drawer.locator(
-      '[data-testid="editor-wrapper"] .ql-editor'
-    );
+      const commentInput = drawer.locator(
+        '[data-testid="editor-wrapper"] .ql-editor'
+      );
 
-    await expect(commentInput).toBeVisible({ timeout: 15_000 });
-    await commentInput.click();
+      await expect(commentInput).toBeVisible({ timeout: 15_000 });
+      await commentInput.click();
 
-    // Mention the seeded `admin` account rather than a user created in this
-    // describe's beforeAll: the suggestion list is search-index backed, and a
-    // seconds-old user is not reliably queryable yet. What this test guards is
-    // that picking from the dropdown inserts a mention, which any indexed user
-    // exercises identically.
-    const mentionTarget = 'admin';
+      // Mention the seeded `admin` account rather than a user created in this
+      // describe's beforeAll: the suggestion list is search-index backed, and a
+      // seconds-old user is not reliably queryable yet. What this test guards is
+      // that picking from the dropdown inserts a mention, which any indexed user
+      // exercises identically.
+      const mentionTarget = 'admin';
 
-    // quill-mention only opens on a real keystroke - `fill()` sets the text in
-    // one shot and the module never sees the denotation char.
-    await commentInput.click();
-    await page.keyboard.type(`@${mentionTarget}`);
+      // quill-mention only opens on a real keystroke - `fill()` sets the text in
+      // one shot and the module never sees the denotation char.
+      await commentInput.click();
+      await page.keyboard.type(`@${mentionTarget}`);
 
-    const mentionItem = page.locator(`[data-value="@${mentionTarget}"]`);
+      const mentionItem = page.locator(`[data-value="@${mentionTarget}"]`);
 
-    await expect(mentionItem.filter({ visible: true })).not.toHaveCount(0, {
-      timeout: 15_000,
-    });
-    await mentionItem.first().click();
+      await expect(mentionItem.filter({ visible: true })).not.toHaveCount(0, {
+        timeout: 15_000,
+      });
+      await mentionItem.first().click();
 
-    await page.keyboard.type(' please review this task');
+      await page.keyboard.type(' please review this task');
 
-    const sendBtn = drawer.getByTestId('send-button');
-    await expect(sendBtn).toBeEnabled();
-    await sendBtn.click();
-    await waitForPageLoaded(page);
-  });
+      const sendBtn = drawer.getByTestId('send-button');
+      await expect(sendBtn).toBeEnabled();
+      await sendBtn.click();
+      await waitForPageLoaded(page);
+    }
+  );
 });
 
 test.describe('Task Comments - Edit/Delete', () => {
@@ -378,78 +404,89 @@ test.describe('Task Comments - Edit/Delete', () => {
     }
   });
 
-  test('comment author should see edit/delete options', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({ page }) => {
-    await adminUser.signIn(page);
-    await table.visitEntityPage(page);
+  test(
+    'comment author should see edit/delete options',
+    migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'),
+    async ({ page }) => {
+      await adminUser.signIn(page);
+      await table.visitEntityPage(page);
 
-    await openEntityTasksTab(page);
+      await openEntityTasksTab(page);
 
-    await openTaskDetails(page, createdTask);
+      await openTaskDetails(page, createdTask);
 
-    const drawer = page.locator('#task-panel');
+      const drawer = page.locator('#task-panel');
 
-    await expect(drawer).toBeVisible();
+      await expect(drawer).toBeVisible();
 
-    // Post a comment of our own so the card can be addressed by its text rather
-    // than by position - the drawer already holds comments from earlier tests in
-    // this serial describe.
-    const message = `Author actions ${Date.now()}`;
-    await addCommentToTask(page, message);
+      // Post a comment of our own so the card can be addressed by its text rather
+      // than by position - the drawer already holds comments from earlier tests in
+      // this serial describe.
+      const message = `Author actions ${Date.now()}`;
+      await addCommentToTask(page, message);
 
-    const comment = drawer
-      .locator('[data-testid="feed-reply-card"]')
-      .filter({ hasText: message });
-    await expect(comment).toHaveCount(1);
+      const comment = drawer
+        .locator('[data-testid="feed-reply-card"]')
+        .filter({ hasText: message });
+      await expect(comment).toHaveCount(1);
 
-    // The author may both edit and delete their own comment. The menu renders
-    // in a popover outside the card.
-    await comment.getByTestId('conversation-actions').click();
+      // The author may both edit and delete their own comment. The menu renders
+      // in a popover outside the card.
+      await comment.getByTestId('conversation-actions').click();
 
-    await expect(page.getByRole('menuitem')).toHaveText(['Edit', 'Delete']);
-  });
+      await expect(page.getByRole('menuitem')).toHaveText(['Edit', 'Delete']);
+    }
+  );
 
-  test('should be able to edit own comment', migratedTo.split('src/test/browser/tasks/TaskComments.browser.test.tsx', 'TaskCommentsIT#test_editOwnComment_success'), async ({ page }) => {
-    await adminUser.signIn(page);
-    await table.visitEntityPage(page);
+  test(
+    'should be able to edit own comment',
+    migratedTo.split(
+      'src/test/browser/tasks/TaskComments.browser.test.tsx',
+      'TaskCommentsIT#test_editOwnComment_success'
+    ),
+    async ({ page }) => {
+      await adminUser.signIn(page);
+      await table.visitEntityPage(page);
 
-    await openEntityTasksTab(page);
+      await openEntityTasksTab(page);
 
-    await openTaskDetails(page, createdTask);
+      await openTaskDetails(page, createdTask);
 
-    const drawer = page.locator('#task-panel');
+      const drawer = page.locator('#task-panel');
 
-    await expect(drawer).toBeVisible();
-    // Only the author may edit, so this test has to own the comment it edits
-    // rather than reaching for whatever card happens to be first.
-    const original = `Original comment ${Date.now()}`;
-    await addCommentToTask(page, original);
+      await expect(drawer).toBeVisible();
+      // Only the author may edit, so this test has to own the comment it edits
+      // rather than reaching for whatever card happens to be first.
+      const original = `Original comment ${Date.now()}`;
+      await addCommentToTask(page, original);
 
-    const comment = drawer
-      .locator('[data-testid="feed-reply-card"]')
-      .filter({ hasText: original });
+      const comment = drawer
+        .locator('[data-testid="feed-reply-card"]')
+        .filter({ hasText: original });
 
-    await expect(comment).toBeVisible();
-    await comment.getByTestId('conversation-actions').click();
-    await page.getByRole('menuitem', { name: 'Edit' }).click();
+      await expect(comment).toBeVisible();
+      await comment.getByTestId('conversation-actions').click();
+      await page.getByRole('menuitem', { name: 'Edit' }).click();
 
-    // Scoped to the editing card, not to `comment` - that locator filters on
-    // the original text, which stops matching the moment the editor is
-    // refilled. Qualifying with feed-reply-card keeps the panel's own comment
-    // composer, which is the same editor component, out of the match.
-    const editor = drawer.locator(
-      '[data-testid="feed-reply-card"] [data-testid="activity-feed-editor-new"]'
-    );
-    const editInput = editor.locator('.ql-editor');
+      // Scoped to the editing card, not to `comment` - that locator filters on
+      // the original text, which stops matching the moment the editor is
+      // refilled. Qualifying with feed-reply-card keeps the panel's own comment
+      // composer, which is the same editor component, out of the match.
+      const editor = drawer.locator(
+        '[data-testid="feed-reply-card"] [data-testid="activity-feed-editor-new"]'
+      );
+      const editInput = editor.locator('.ql-editor');
 
-    await expect(editInput).toBeVisible();
-    await editInput.fill('Updated comment text');
+      await expect(editInput).toBeVisible();
+      await editInput.fill('Updated comment text');
 
-    const saveBtn = editor.getByTestId('send-button');
-    await saveBtn.click();
-    await waitForPageLoaded(page);
+      const saveBtn = editor.getByTestId('send-button');
+      await saveBtn.click();
+      await waitForPageLoaded(page);
 
-    await expect(drawer.getByText('Updated comment text')).toBeVisible();
-  });
+      await expect(drawer.getByText('Updated comment text')).toBeVisible();
+    }
+  );
 
   /**
    * Shared by the two real delete tests below: opens the task's activity-feed
@@ -534,107 +571,124 @@ test.describe('Task Comments - Edit/Delete', () => {
     await expect(drawer.getByText(message)).not.toBeVisible();
   };
 
-  test('should be able to delete own comment', migratedTo.split('src/test/browser/tasks/TaskComments.browser.test.tsx', 'TaskCommentsIT#test_deleteOwnComment_success'), async ({ page }) => {
-    // assigneeUser is a regular (non-admin) user, so a successful delete here
-    // exercises the author-match branch of canDelete, not the admin override.
-    await assigneeUser.signIn(page);
+  test(
+    'should be able to delete own comment',
+    migratedTo.split(
+      'src/test/browser/tasks/TaskComments.browser.test.tsx',
+      'TaskCommentsIT#test_deleteOwnComment_success'
+    ),
+    async ({ page }) => {
+      // assigneeUser is a regular (non-admin) user, so a successful delete here
+      // exercises the author-match branch of canDelete, not the admin override.
+      await assigneeUser.signIn(page);
 
-    const message = `Author-deletable comment ${Date.now()}`;
-    const { drawer, taskCommentId } = await postCommentAsUser(page, message);
+      const message = `Author-deletable comment ${Date.now()}`;
+      const { drawer, taskCommentId } = await postCommentAsUser(page, message);
 
-    await deleteCommentViaUi(page, drawer, message, taskCommentId);
-  });
-
-  test('admin should be able to delete a comment they did not author', migratedTo.split('src/test/browser/tasks/TaskComments.browser.test.tsx', 'TaskCommentsIT#test_adminCanDeleteAnyComment_success'), async ({
-    page,
-    browser,
-  }) => {
-    // Post as the non-admin assignee first, in a separate browser context so
-    // this test doesn't depend on execution order relative to the one above.
-    const authorContext = await browser.newContext();
-    const authorPage = await authorContext.newPage();
-    await assigneeUser.signIn(authorPage);
-
-    const message = `Admin-deletable comment ${Date.now()}`;
-    const { taskCommentId } = await postCommentAsUser(authorPage, message);
-    await authorContext.close();
-
-    await adminUser.signIn(page);
-    const { drawer } = await postCommentAsUser(page, `unused-${Date.now()}`);
-    // postCommentAsUser leaves an extra comment behind as a side effect of
-    // reusing it purely for its navigation-to-the-open-drawer behavior; that
-    // extra comment isn't asserted on and is left for afterAll to clean up
-    // along with the rest of the table.
-
-    await deleteCommentViaUi(page, drawer, message, taskCommentId);
-  });
-
-  test('non-author, non-admin should not see the delete option', migratedTo.split('src/test/browser/tasks/TaskComments.browser.test.tsx', 'TaskCommentsIT#test_deleteOtherUserComment_forbidden'), async ({
-    page,
-    browser,
-  }) => {
-    const otherUser = new UserClass();
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    try {
-      await otherUser.create(apiContext);
-    } finally {
-      await afterAction();
+      await deleteCommentViaUi(page, drawer, message, taskCommentId);
     }
+  );
 
-    try {
+  test(
+    'admin should be able to delete a comment they did not author',
+    migratedTo.split(
+      'src/test/browser/tasks/TaskComments.browser.test.tsx',
+      'TaskCommentsIT#test_adminCanDeleteAnyComment_success'
+    ),
+    async ({ page, browser }) => {
+      // Post as the non-admin assignee first, in a separate browser context so
+      // this test doesn't depend on execution order relative to the one above.
       const authorContext = await browser.newContext();
       const authorPage = await authorContext.newPage();
       await assigneeUser.signIn(authorPage);
 
-      const message = `Not-my-comment ${Date.now()}`;
-      await postCommentAsUser(authorPage, message);
+      const message = `Admin-deletable comment ${Date.now()}`;
+      const { taskCommentId } = await postCommentAsUser(authorPage, message);
       await authorContext.close();
 
-      await otherUser.signIn(page);
-      const { drawer } = await postCommentAsUser(
-        page,
-        `viewer-comment-${Date.now()}`
-      );
+      await adminUser.signIn(page);
+      const { drawer } = await postCommentAsUser(page, `unused-${Date.now()}`);
+      // postCommentAsUser leaves an extra comment behind as a side effect of
+      // reusing it purely for its navigation-to-the-open-drawer behavior; that
+      // extra comment isn't asserted on and is left for afterAll to clean up
+      // along with the rest of the table.
 
-      const commentCard = drawer
-        .getByTestId('feed-reply-card')
-        .filter({ hasText: message });
-      await expect(commentCard).toBeVisible();
+      await deleteCommentViaUi(page, drawer, message, taskCommentId);
+    }
+  );
 
-      // Neither Edit nor Delete is theirs, so there is no menu at all.
-      await expect(commentCard.getByTestId('conversation-actions')).toHaveCount(
-        0
-      );
-    } finally {
+  test(
+    'non-author, non-admin should not see the delete option',
+    migratedTo.split(
+      'src/test/browser/tasks/TaskComments.browser.test.tsx',
+      'TaskCommentsIT#test_deleteOtherUserComment_forbidden'
+    ),
+    async ({ page, browser }) => {
+      const otherUser = new UserClass();
       const { apiContext, afterAction } = await performAdminLogin(browser);
       try {
-        await otherUser.delete(apiContext);
+        await otherUser.create(apiContext);
       } finally {
         await afterAction();
       }
+
+      try {
+        const authorContext = await browser.newContext();
+        const authorPage = await authorContext.newPage();
+        await assigneeUser.signIn(authorPage);
+
+        const message = `Not-my-comment ${Date.now()}`;
+        await postCommentAsUser(authorPage, message);
+        await authorContext.close();
+
+        await otherUser.signIn(page);
+        const { drawer } = await postCommentAsUser(
+          page,
+          `viewer-comment-${Date.now()}`
+        );
+
+        const commentCard = drawer
+          .getByTestId('feed-reply-card')
+          .filter({ hasText: message });
+        await expect(commentCard).toBeVisible();
+
+        // Neither Edit nor Delete is theirs, so there is no menu at all.
+        await expect(
+          commentCard.getByTestId('conversation-actions')
+        ).toHaveCount(0);
+      } finally {
+        const { apiContext, afterAction } = await performAdminLogin(browser);
+        try {
+          await otherUser.delete(apiContext);
+        } finally {
+          await afterAction();
+        }
+      }
     }
-  });
+  );
 
-  test('should be able to delete a comment from inside the activity-feed drawer', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({
-    page,
-  }) => {
-    // Regression coverage for the confirmation-modal/antd-Drawer z-index
-    // conflict: TaskTabNew (and so CommentCard's confirmation modal) is rendered
-    // inside an antd Drawer here, unlike the standalone task page used by the
-    // other delete tests above. If the confirmation dialog's overlay ever
-    // sits below the Drawer's own mask again, this click lands on the mask
-    // (which closes the drawer) instead of the dialog's confirm button, and
-    // this test will hang/time out waiting for the DELETE response instead
-    // of silently passing.
-    await assigneeUser.signIn(page);
+  test(
+    'should be able to delete a comment from inside the activity-feed drawer',
+    migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'),
+    async ({ page }) => {
+      // Regression coverage for the confirmation-modal/antd-Drawer z-index
+      // conflict: TaskTabNew (and so CommentCard's confirmation modal) is rendered
+      // inside an antd Drawer here, unlike the standalone task page used by the
+      // other delete tests above. If the confirmation dialog's overlay ever
+      // sits below the Drawer's own mask again, this click lands on the mask
+      // (which closes the drawer) instead of the dialog's confirm button, and
+      // this test will hang/time out waiting for the DELETE response instead
+      // of silently passing.
+      await assigneeUser.signIn(page);
 
-    const message = `Drawer-delete comment ${Date.now()}`;
-    const { drawer, taskCommentId } = await postCommentAsUser(page, message);
+      const message = `Drawer-delete comment ${Date.now()}`;
+      const { drawer, taskCommentId } = await postCommentAsUser(page, message);
 
-    await expect(page.locator('#task-panel')).toBeVisible();
+      await expect(page.locator('#task-panel')).toBeVisible();
 
-    await deleteCommentViaUi(page, drawer, message, taskCommentId);
-  });
+      await deleteCommentViaUi(page, drawer, message, taskCommentId);
+    }
+  );
 });
 
 test.describe('Task Comments - Long Comment Overflow', () => {
@@ -679,69 +733,73 @@ test.describe('Task Comments - Long Comment Overflow', () => {
     }
   });
 
-  test('a long comment shows a working View More / View Less toggle instead of being silently clamped', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({
-    page,
-  }) => {
-    // Regression coverage for the task tab's comment preview: comments longer
-    // than DESCRIPTION_MAX_PREVIEW_CHARACTERS are trimmed, so one that
-    // overflows needs the toggle rendered to stay readable. Covered end to end
-    // rather than in Jest because the value being guarded is that a real user
-    // can recover the full text, not that the previewer trims a string.
-    await assigneeUser.signIn(page);
-    await table.visitEntityPage(page);
+  test(
+    'a long comment shows a working View More / View Less toggle instead of being silently clamped',
+    migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'),
+    async ({ page }) => {
+      // Regression coverage for the task tab's comment preview: comments longer
+      // than DESCRIPTION_MAX_PREVIEW_CHARACTERS are trimmed, so one that
+      // overflows needs the toggle rendered to stay readable. Covered end to end
+      // rather than in Jest because the value being guarded is that a real user
+      // can recover the full text, not that the previewer trims a string.
+      await assigneeUser.signIn(page);
+      await table.visitEntityPage(page);
 
-    await openEntityTasksTab(page);
+      await openEntityTasksTab(page);
 
-    await openTaskDetails(page, createdTask);
+      await openTaskDetails(page, createdTask);
 
-    const drawer = page.locator('#task-panel');
-    await expect(drawer).toBeVisible();
+      const drawer = page.locator('#task-panel');
+      await expect(drawer).toBeVisible();
 
-    const runId = Date.now();
-    const headMarker = `overflow-head-${runId}`;
-    const tailMarker = `overflow-tail-${runId}`;
-    const longMessage = `${headMarker} ${'This comment is written to overflow the preview limit on the task comment body. '.repeat(
-      8
-    )}${tailMarker}`;
+      const runId = Date.now();
+      const headMarker = `overflow-head-${runId}`;
+      const tailMarker = `overflow-tail-${runId}`;
+      const longMessage = `${headMarker} ${'This comment is written to overflow the preview limit on the task comment body. '.repeat(
+        8
+      )}${tailMarker}`;
 
-    // The input is a trigger that opens the editor - it cannot be filled.
-    const commentInput = drawer.getByTestId('comments-input-field');
-    await expect(commentInput).toBeVisible();
-    await commentInput.click();
+      // The input is a trigger that opens the editor - it cannot be filled.
+      const commentInput = drawer.getByTestId('comments-input-field');
+      await expect(commentInput).toBeVisible();
+      await commentInput.click();
 
-    const editor = drawer.locator('[data-testid="editor-wrapper"] .ql-editor');
-    await expect(editor).toBeVisible({ timeout: 15_000 });
-    await editor.click();
-    await editor.type(longMessage);
+      const editor = drawer.locator(
+        '[data-testid="editor-wrapper"] .ql-editor'
+      );
+      await expect(editor).toBeVisible({ timeout: 15_000 });
+      await editor.click();
+      await editor.type(longMessage);
 
-    const sendBtn = drawer.getByTestId('send-button');
-    const commentResponsePromise = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/tasks/') &&
-        response.url().includes('/comments') &&
-        response.request().method() === 'POST'
-    );
-    await sendBtn.click();
-    await commentResponsePromise;
+      const sendBtn = drawer.getByTestId('send-button');
+      const commentResponsePromise = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/tasks/') &&
+          response.url().includes('/comments') &&
+          response.request().method() === 'POST'
+      );
+      await sendBtn.click();
+      await commentResponsePromise;
 
-    // Matched on the head marker, which survives the trim - the tail marker
-    // is cut out of the DOM entirely while the preview is collapsed.
-    const commentCard = drawer
-      .getByTestId('feed-reply-card')
-      .filter({ hasText: headMarker });
-    await expect(commentCard).toBeVisible();
+      // Matched on the head marker, which survives the trim - the tail marker
+      // is cut out of the DOM entirely while the preview is collapsed.
+      const commentCard = drawer
+        .getByTestId('feed-reply-card')
+        .filter({ hasText: headMarker });
+      await expect(commentCard).toBeVisible();
 
-    // The trim drops the end of the message rather than hiding it, so without
-    // a working toggle that text would be unreachable, not merely clipped.
-    await expect(commentCard.getByText(tailMarker)).toBeHidden();
+      // The trim drops the end of the message rather than hiding it, so without
+      // a working toggle that text would be unreachable, not merely clipped.
+      await expect(commentCard.getByText(tailMarker)).toBeHidden();
 
-    const readMoreButton = commentCard.getByTestId('read-more-button');
-    await expect(readMoreButton).toBeVisible();
-    await readMoreButton.click();
+      const readMoreButton = commentCard.getByTestId('read-more-button');
+      await expect(readMoreButton).toBeVisible();
+      await readMoreButton.click();
 
-    await expect(commentCard.getByTestId('read-less-button')).toBeVisible();
-    await expect(commentCard.getByText(tailMarker)).toBeVisible();
-  });
+      await expect(commentCard.getByTestId('read-less-button')).toBeVisible();
+      await expect(commentCard.getByText(tailMarker)).toBeVisible();
+    }
+  );
 });
 
 test.describe('Task Comments - API Validation', () => {
@@ -791,51 +849,57 @@ test.describe('Task Comments - API Validation', () => {
     }
   });
 
-  test('POST /tasks/{id}/comments should add comment', migratedTo.javaIT('TaskCommentsIT#test_addComment_success'), async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
+  test(
+    'POST /tasks/{id}/comments should add comment',
+    migratedTo.javaIT('TaskCommentsIT#test_addComment_success'),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
 
-    try {
-      const response = await apiContext.post(
-        `/api/v1/tasks/${taskId}/comments`,
-        {
-          data: {
-            message: 'API test comment',
-          },
-        }
-      );
+      try {
+        const response = await apiContext.post(
+          `/api/v1/tasks/${taskId}/comments`,
+          {
+            data: {
+              message: 'API test comment',
+            },
+          }
+        );
 
-      expect(response.ok()).toBe(true);
+        expect(response.ok()).toBe(true);
 
-      // Verify comment was added
-      const getResponse = await apiContext.get(
-        `/api/v1/tasks/${taskId}?fields=comments`
-      );
-      const task = await getResponse.json();
+        // Verify comment was added
+        const getResponse = await apiContext.get(
+          `/api/v1/tasks/${taskId}?fields=comments`
+        );
+        const task = await getResponse.json();
 
-      expect(task.comments).toBeDefined();
-      expect(task.comments.length).toBeGreaterThan(0);
-    } finally {
-      await afterAction();
+        expect(task.comments).toBeDefined();
+        expect(task.comments.length).toBeGreaterThan(0);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('GET /tasks/{id}?fields=comments should return comments', migratedTo.javaIT('TaskCommentsIT#test_getTaskWithComments_success'), async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
+  test(
+    'GET /tasks/{id}?fields=comments should return comments',
+    migratedTo.javaIT('TaskCommentsIT#test_getTaskWithComments_success'),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
 
-    try {
-      const response = await apiContext.get(
-        `/api/v1/tasks/${taskId}?fields=comments`
-      );
+      try {
+        const response = await apiContext.get(
+          `/api/v1/tasks/${taskId}?fields=comments`
+        );
 
-      expect(response.ok()).toBe(true);
-      const task = await response.json();
+        expect(response.ok()).toBe(true);
+        const task = await response.json();
 
-      expect(task).toHaveProperty('comments');
-      expect(Array.isArray(task.comments)).toBe(true);
-    } finally {
-      await afterAction();
+        expect(task).toHaveProperty('comments');
+        expect(Array.isArray(task.comments)).toBe(true);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 });

@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 
-import { migratedTo } from '../../../constant/migration';
 import { type Browser } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { VIEW_ONLY_RULE } from '../../../constant/permission';
 import { PolicyClass } from '../../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../../support/access-control/RolesClass';
@@ -140,141 +140,163 @@ test.describe('Task Permissions - Assignee Must Have Edit Permission', () => {
     }
   });
 
-  test('assignee WITHOUT EditDescription should NOT be able to resolve RequestDescription task', migratedTo.javaIT('TaskResourceIT#testAssigneeWithoutEditOnTheAssetCannotResolveItsDescriptionOrTagTask'), async ({
-    browser,
-  }) => {
-    const task = await createTaskAsAdmin(browser, {
-      about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
-      type: 'DescriptionUpdate',
-      category: 'MetadataUpdate',
-      assignees: [assigneeWithoutEdit.responseData.name],
-      payload: {
-        suggestedValue: 'Suggested description text',
-      },
-    });
-    const { apiContext, afterAction } = await getUserApiContext(
-      browser,
-      assigneeWithoutEdit
-    );
-
-    try {
-      const resolveResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/resolve`,
-        {
-          data: {
-            resolutionType: 'Approved',
-            newValue: 'Attempting to update description without permission',
-          },
-        }
+  test(
+    'assignee WITHOUT EditDescription should NOT be able to resolve RequestDescription task',
+    migratedTo.javaIT(
+      'TaskResourceIT#testAssigneeWithoutEditOnTheAssetCannotResolveItsDescriptionOrTagTask'
+    ),
+    async ({ browser }) => {
+      const task = await createTaskAsAdmin(browser, {
+        about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
+        type: 'DescriptionUpdate',
+        category: 'MetadataUpdate',
+        assignees: [assigneeWithoutEdit.responseData.name],
+        payload: {
+          suggestedValue: 'Suggested description text',
+        },
+      });
+      const { apiContext, afterAction } = await getUserApiContext(
+        browser,
+        assigneeWithoutEdit
       );
 
-      // Expected behavior: Backend should reject with 403
-      // If permission check not implemented, this will succeed (BUG)
-      const status = resolveResponse.status();
+      try {
+        const resolveResponse = await apiContext.post(
+          `/api/v1/tasks/${task.id}/resolve`,
+          {
+            data: {
+              resolutionType: 'Approved',
+              newValue: 'Attempting to update description without permission',
+            },
+          }
+        );
 
-      // Document expected vs actual
-      console.log(
-        `Resolution without EditDescription permission - Status: ${status}`
-      );
-      expect(status).toBe(403);
-    } finally {
-      await afterAction();
+        // Expected behavior: Backend should reject with 403
+        // If permission check not implemented, this will succeed (BUG)
+        const status = resolveResponse.status();
+
+        // Document expected vs actual
+        console.log(
+          `Resolution without EditDescription permission - Status: ${status}`
+        );
+        expect(status).toBe(403);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('owner (has EditDescription) CAN resolve task', migratedTo.javaIT('TaskResourceIT#testOwnerAssigneeResolvesDescriptionTask'), async ({ browser }) => {
-    const task = await createTaskAsAdmin(browser, {
-      about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
-      type: 'DescriptionUpdate',
-      category: 'MetadataUpdate',
-      assignees: [ownerUser.responseData.name],
-      payload: {
-        suggestedValue: 'Owner suggested description',
-      },
-    });
-    const { apiContext, afterAction } = await getUserApiContext(
-      browser,
-      ownerUser
-    );
-
-    try {
-      const resolveResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/resolve`,
-        {
-          data: {
-            resolutionType: 'Approved',
-            newValue: 'Description approved by owner',
-          },
-        }
+  test(
+    'owner (has EditDescription) CAN resolve task',
+    migratedTo.javaIT(
+      'TaskResourceIT#testOwnerAssigneeResolvesDescriptionTask'
+    ),
+    async ({ browser }) => {
+      const task = await createTaskAsAdmin(browser, {
+        about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
+        type: 'DescriptionUpdate',
+        category: 'MetadataUpdate',
+        assignees: [ownerUser.responseData.name],
+        payload: {
+          suggestedValue: 'Owner suggested description',
+        },
+      });
+      const { apiContext, afterAction } = await getUserApiContext(
+        browser,
+        ownerUser
       );
 
-      expect(resolveResponse.ok()).toBe(true);
-    } finally {
-      await afterAction();
+      try {
+        const resolveResponse = await apiContext.post(
+          `/api/v1/tasks/${task.id}/resolve`,
+          {
+            data: {
+              resolutionType: 'Approved',
+              newValue: 'Description approved by owner',
+            },
+          }
+        );
+
+        expect(resolveResponse.ok()).toBe(true);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('admin CAN resolve any task', migratedTo.javaIT('TaskResourceIT#testResolveDescriptionUpdateTaskAppliesDescription'), async ({ browser }) => {
-    const task = await createTaskAsAdmin(browser, {
-      about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
-      type: 'DescriptionUpdate',
-      category: 'MetadataUpdate',
-      assignees: [assigneeWithoutEdit.responseData.name],
-      payload: {
-        suggestedValue: 'Admin will resolve this',
-      },
-    });
-    const { apiContext, afterAction } = await performAdminLogin(browser);
+  test(
+    'admin CAN resolve any task',
+    migratedTo.javaIT(
+      'TaskResourceIT#testResolveDescriptionUpdateTaskAppliesDescription'
+    ),
+    async ({ browser }) => {
+      const task = await createTaskAsAdmin(browser, {
+        about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
+        type: 'DescriptionUpdate',
+        category: 'MetadataUpdate',
+        assignees: [assigneeWithoutEdit.responseData.name],
+        payload: {
+          suggestedValue: 'Admin will resolve this',
+        },
+      });
+      const { apiContext, afterAction } = await performAdminLogin(browser);
 
-    try {
-      const resolveResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/resolve`,
-        {
-          data: {
-            resolutionType: 'Approved',
-            newValue: 'Resolved by admin',
-          },
-        }
+      try {
+        const resolveResponse = await apiContext.post(
+          `/api/v1/tasks/${task.id}/resolve`,
+          {
+            data: {
+              resolutionType: 'Approved',
+              newValue: 'Resolved by admin',
+            },
+          }
+        );
+
+        expect(resolveResponse.ok()).toBe(true);
+      } finally {
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'assignee WITHOUT EditTags should NOT be able to resolve RequestTag task',
+    migratedTo.javaIT(
+      'TaskResourceIT#testAssigneeWithoutEditOnTheAssetCannotResolveItsDescriptionOrTagTask'
+    ),
+    async ({ browser }) => {
+      const task = await createTaskAsAdmin(browser, {
+        about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
+        type: 'TagUpdate',
+        category: 'MetadataUpdate',
+        assignees: [assigneeWithoutEdit.responseData.name],
+      });
+      const { apiContext, afterAction } = await getUserApiContext(
+        browser,
+        assigneeWithoutEdit
       );
 
-      expect(resolveResponse.ok()).toBe(true);
-    } finally {
-      await afterAction();
+      try {
+        const resolveResponse = await apiContext.post(
+          `/api/v1/tasks/${task.id}/resolve`,
+          {
+            data: {
+              resolutionType: 'Approved',
+              newValue: '["PII.Sensitive"]',
+            },
+          }
+        );
+
+        const status = resolveResponse.status();
+        console.log(
+          `RequestTag resolution without EditTags - Status: ${status}`
+        );
+        expect(status).toBe(403);
+      } finally {
+        await afterAction();
+      }
     }
-  });
-
-  test('assignee WITHOUT EditTags should NOT be able to resolve RequestTag task', migratedTo.javaIT('TaskResourceIT#testAssigneeWithoutEditOnTheAssetCannotResolveItsDescriptionOrTagTask'), async ({
-    browser,
-  }) => {
-    const task = await createTaskAsAdmin(browser, {
-      about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
-      type: 'TagUpdate',
-      category: 'MetadataUpdate',
-      assignees: [assigneeWithoutEdit.responseData.name],
-    });
-    const { apiContext, afterAction } = await getUserApiContext(
-      browser,
-      assigneeWithoutEdit
-    );
-
-    try {
-      const resolveResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/resolve`,
-        {
-          data: {
-            resolutionType: 'Approved',
-            newValue: '["PII.Sensitive"]',
-          },
-        }
-      );
-
-      const status = resolveResponse.status();
-      console.log(`RequestTag resolution without EditTags - Status: ${status}`);
-      expect(status).toBe(403);
-    } finally {
-      await afterAction();
-    }
-  });
+  );
 });
 
 test.describe('Task Permissions - UI Button Visibility', () => {
@@ -334,88 +356,102 @@ test.describe('Task Permissions - UI Button Visibility', () => {
     }
   });
 
-  test('assignee (owner) should see approve/reject buttons', migratedTo.browser('src/test/browser/tasks/TaskPermissions.browser.test.tsx'), async ({
-    page,
-  }) => {
-    await ownerUser.signIn(page);
-    await table.visitEntityPage(page);
+  test(
+    'assignee (owner) should see approve/reject buttons',
+    migratedTo.browser(
+      'src/test/browser/tasks/TaskPermissions.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await ownerUser.signIn(page);
+      await table.visitEntityPage(page);
 
-    await page.getByTestId('activity_feed').click();
-    await waitForPageLoaded(page);
-
-    const tasksTab = page
-      .getByTestId('global-setting-left-panel')
-      .getByRole('button', { name: /tasks/i });
-    if (await tasksTab.isVisible()) {
-      await tasksTab.click();
+      await page.getByTestId('activity_feed').click();
       await waitForPageLoaded(page);
+
+      const tasksTab = page
+        .getByTestId('global-setting-left-panel')
+        .getByRole('button', { name: /tasks/i });
+      if (await tasksTab.isVisible()) {
+        await tasksTab.click();
+        await waitForPageLoaded(page);
+      }
+
+      const taskCard = page.locator('[data-testid="task-feed-card"]').first();
+
+      if (await taskCard.isVisible()) {
+        const approveBtn = taskCard.getByTestId('approve-button');
+        const rejectBtn = taskCard.getByTestId('reject-button');
+
+        // Owner should see action buttons
+        await expect(approveBtn).toBeVisible();
+        await expect(rejectBtn).toBeVisible();
+      }
     }
+  );
 
-    const taskCard = page.locator('[data-testid="task-feed-card"]').first();
+  test(
+    'non-assignee without permissions should NOT see approve/reject buttons',
+    migratedTo.browser(
+      'src/test/browser/tasks/TaskPermissions.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await nonOwnerUser.signIn(page);
+      await table.visitEntityPage(page);
 
-    if (await taskCard.isVisible()) {
-      const approveBtn = taskCard.getByTestId('approve-button');
-      const rejectBtn = taskCard.getByTestId('reject-button');
-
-      // Owner should see action buttons
-      await expect(approveBtn).toBeVisible();
-      await expect(rejectBtn).toBeVisible();
-    }
-  });
-
-  test('non-assignee without permissions should NOT see approve/reject buttons', migratedTo.browser('src/test/browser/tasks/TaskPermissions.browser.test.tsx'), async ({
-    page,
-  }) => {
-    await nonOwnerUser.signIn(page);
-    await table.visitEntityPage(page);
-
-    await page.getByTestId('activity_feed').click();
-    await waitForPageLoaded(page);
-
-    const tasksTab = page
-      .getByTestId('global-setting-left-panel')
-      .getByRole('button', { name: /tasks/i });
-    if (await tasksTab.isVisible()) {
-      await tasksTab.click();
+      await page.getByTestId('activity_feed').click();
       await waitForPageLoaded(page);
+
+      const tasksTab = page
+        .getByTestId('global-setting-left-panel')
+        .getByRole('button', { name: /tasks/i });
+      if (await tasksTab.isVisible()) {
+        await tasksTab.click();
+        await waitForPageLoaded(page);
+      }
+
+      const taskCard = page.locator('[data-testid="task-feed-card"]').first();
+
+      if (await taskCard.isVisible()) {
+        const approveBtn = taskCard.getByTestId('approve-button');
+        const rejectBtn = taskCard.getByTestId('reject-button');
+
+        // Non-assignee should NOT see action buttons
+        await expect(approveBtn).not.toBeVisible();
+        await expect(rejectBtn).not.toBeVisible();
+      }
     }
+  );
 
-    const taskCard = page.locator('[data-testid="task-feed-card"]').first();
+  test(
+    'admin should always see approve/reject buttons',
+    migratedTo.browser(
+      'src/test/browser/tasks/TaskPermissions.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await adminUser.signIn(page);
+      await table.visitEntityPage(page);
 
-    if (await taskCard.isVisible()) {
-      const approveBtn = taskCard.getByTestId('approve-button');
-      const rejectBtn = taskCard.getByTestId('reject-button');
-
-      // Non-assignee should NOT see action buttons
-      await expect(approveBtn).not.toBeVisible();
-      await expect(rejectBtn).not.toBeVisible();
-    }
-  });
-
-  test('admin should always see approve/reject buttons', migratedTo.browser('src/test/browser/tasks/TaskPermissions.browser.test.tsx'), async ({ page }) => {
-    await adminUser.signIn(page);
-    await table.visitEntityPage(page);
-
-    await page.getByTestId('activity_feed').click();
-    await waitForPageLoaded(page);
-
-    const tasksTab = page
-      .getByTestId('global-setting-left-panel')
-      .getByRole('button', { name: /tasks/i });
-    if (await tasksTab.isVisible()) {
-      await tasksTab.click();
+      await page.getByTestId('activity_feed').click();
       await waitForPageLoaded(page);
+
+      const tasksTab = page
+        .getByTestId('global-setting-left-panel')
+        .getByRole('button', { name: /tasks/i });
+      if (await tasksTab.isVisible()) {
+        await tasksTab.click();
+        await waitForPageLoaded(page);
+      }
+
+      const taskCard = page.locator('[data-testid="task-feed-card"]').first();
+
+      if (await taskCard.isVisible()) {
+        const approveBtn = taskCard.getByTestId('approve-button');
+
+        // Admin should see approve button
+        await expect(approveBtn).toBeVisible();
+      }
     }
-
-    const taskCard = page.locator('[data-testid="task-feed-card"]').first();
-
-    if (await taskCard.isVisible()) {
-      const approveBtn = taskCard.getByTestId('approve-button');
-
-      // Admin should see approve button
-      await expect(approveBtn).toBeVisible();
-    }
-  });
+  );
 });
 
 test.describe('Task Permissions - Team Assignment', () => {
@@ -492,57 +528,68 @@ test.describe('Task Permissions - Team Assignment', () => {
     }
   });
 
-  test('team member CAN resolve task assigned to team (team owns entity)', migratedTo.split('src/test/browser/tasks/TaskPermissions.browser.test.tsx', 'TaskResourceIT#testTeamMemberCanResolveTask'), async ({
-    page,
-  }) => {
-    await teamMember.signIn(page);
-    await table.visitEntityPage(page);
+  test(
+    'team member CAN resolve task assigned to team (team owns entity)',
+    migratedTo.split(
+      'src/test/browser/tasks/TaskPermissions.browser.test.tsx',
+      'TaskResourceIT#testTeamMemberCanResolveTask'
+    ),
+    async ({ page }) => {
+      await teamMember.signIn(page);
+      await table.visitEntityPage(page);
 
-    await page.getByTestId('activity_feed').click();
-    await waitForPageLoaded(page);
-
-    const tasksTab = page
-      .getByTestId('global-setting-left-panel')
-      .getByRole('button', { name: /tasks/i });
-    if (await tasksTab.isVisible()) {
-      await tasksTab.click();
+      await page.getByTestId('activity_feed').click();
       await waitForPageLoaded(page);
+
+      const tasksTab = page
+        .getByTestId('global-setting-left-panel')
+        .getByRole('button', { name: /tasks/i });
+      if (await tasksTab.isVisible()) {
+        await tasksTab.click();
+        await waitForPageLoaded(page);
+      }
+
+      const taskCard = page.locator('[data-testid="task-feed-card"]').first();
+
+      if (await taskCard.isVisible()) {
+        const approveBtn = taskCard.getByTestId('approve-button');
+
+        // Team member should see approve (team owns entity = has edit)
+        await expect(approveBtn).toBeVisible();
+      }
     }
+  );
 
-    const taskCard = page.locator('[data-testid="task-feed-card"]').first();
+  test(
+    'non-team member should NOT see approve button',
+    migratedTo.browser(
+      'src/test/browser/tasks/TaskPermissions.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await nonTeamMember.signIn(page);
+      await table.visitEntityPage(page);
 
-    if (await taskCard.isVisible()) {
-      const approveBtn = taskCard.getByTestId('approve-button');
-
-      // Team member should see approve (team owns entity = has edit)
-      await expect(approveBtn).toBeVisible();
-    }
-  });
-
-  test('non-team member should NOT see approve button', migratedTo.browser('src/test/browser/tasks/TaskPermissions.browser.test.tsx'), async ({ page }) => {
-    await nonTeamMember.signIn(page);
-    await table.visitEntityPage(page);
-
-    await page.getByTestId('activity_feed').click();
-    await waitForPageLoaded(page);
-
-    const tasksTab = page
-      .getByTestId('global-setting-left-panel')
-      .getByRole('button', { name: /tasks/i });
-    if (await tasksTab.isVisible()) {
-      await tasksTab.click();
+      await page.getByTestId('activity_feed').click();
       await waitForPageLoaded(page);
+
+      const tasksTab = page
+        .getByTestId('global-setting-left-panel')
+        .getByRole('button', { name: /tasks/i });
+      if (await tasksTab.isVisible()) {
+        await tasksTab.click();
+        await waitForPageLoaded(page);
+      }
+
+      const taskCard = page.locator('[data-testid="task-feed-card"]').first();
+
+      if (await taskCard.isVisible()) {
+        const approveBtn = taskCard.getByTestId('approve-button');
+
+        // Non-team member should NOT see approve
+        await expect(approveBtn).not.toBeVisible();
+      }
     }
-
-    const taskCard = page.locator('[data-testid="task-feed-card"]').first();
-
-    if (await taskCard.isVisible()) {
-      const approveBtn = taskCard.getByTestId('approve-button');
-
-      // Non-team member should NOT see approve
-      await expect(approveBtn).not.toBeVisible();
-    }
-  });
+  );
 });
 
 test.describe('Task Permissions - Task Creator', () => {
@@ -589,11 +636,49 @@ test.describe('Task Permissions - Task Creator', () => {
     }
   });
 
-  test('task creator CAN close their own task', migratedTo.split('src/test/browser/tasks/TaskPermissions.browser.test.tsx', 'TaskResourceIT#testCreatorCanCloseTask'), async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
+  test(
+    'task creator CAN close their own task',
+    migratedTo.split(
+      'src/test/browser/tasks/TaskPermissions.browser.test.tsx',
+      'TaskResourceIT#testCreatorCanCloseTask'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
 
-    try {
-      // Create task as admin (simulating creator)
+      try {
+        // Create task as admin (simulating creator)
+        const taskResponse = await apiContext.post('/api/v1/tasks', {
+          data: {
+            about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
+            type: 'DescriptionUpdate',
+            category: 'MetadataUpdate',
+            assignees: [assigneeUser.responseData.name],
+          },
+        });
+        const task = await taskResponse.json();
+
+        // Creator closes task
+        const closeResponse = await apiContext.post(
+          `/api/v1/tasks/${task.id}/close?comment=Creator closing task`
+        );
+
+        expect(closeResponse.ok()).toBe(true);
+      } finally {
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'non-creator non-assignee CANNOT close task',
+    migratedTo.split(
+      'src/test/browser/tasks/TaskPermissions.browser.test.tsx',
+      'TaskResourceIT#testNonAssigneeCannotCloseTask'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+
+      // Create task as admin
       const taskResponse = await apiContext.post('/api/v1/tasks', {
         data: {
           about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
@@ -602,61 +687,37 @@ test.describe('Task Permissions - Task Creator', () => {
           assignees: [assigneeUser.responseData.name],
         },
       });
-      const task = await taskResponse.json();
-
-      // Creator closes task
-      const closeResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/close?comment=Creator closing task`
-      );
-
-      expect(closeResponse.ok()).toBe(true);
-    } finally {
+      expect(taskResponse.ok()).toBeTruthy();
       await afterAction();
-    }
-  });
 
-  test('non-creator non-assignee CANNOT close task', migratedTo.split('src/test/browser/tasks/TaskPermissions.browser.test.tsx', 'TaskResourceIT#testNonAssigneeCannotCloseTask'), async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
+      // Try to close as creator user (who did NOT create this task)
+      const page = await browser.newPage();
+      await creatorUser.signIn(page);
 
-    // Create task as admin
-    const taskResponse = await apiContext.post('/api/v1/tasks', {
-      data: {
-        about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
-        type: 'DescriptionUpdate',
-        category: 'MetadataUpdate',
-        assignees: [assigneeUser.responseData.name],
-      },
-    });
-    expect(taskResponse.ok()).toBeTruthy();
-    await afterAction();
-
-    // Try to close as creator user (who did NOT create this task)
-    const page = await browser.newPage();
-    await creatorUser.signIn(page);
-
-    // Navigate to task and try to close
-    await table.visitEntityPage(page);
-    await page.getByTestId('activity_feed').click();
-    await waitForPageLoaded(page);
-
-    const tasksTab = page
-      .getByTestId('global-setting-left-panel')
-      .getByRole('button', { name: /tasks/i });
-    if (await tasksTab.isVisible()) {
-      await tasksTab.click();
+      // Navigate to task and try to close
+      await table.visitEntityPage(page);
+      await page.getByTestId('activity_feed').click();
       await waitForPageLoaded(page);
+
+      const tasksTab = page
+        .getByTestId('global-setting-left-panel')
+        .getByRole('button', { name: /tasks/i });
+      if (await tasksTab.isVisible()) {
+        await tasksTab.click();
+        await waitForPageLoaded(page);
+      }
+
+      const taskCard = page.locator('[data-testid="task-feed-card"]').first();
+
+      if (await taskCard.isVisible()) {
+        // Non-creator should NOT see close button
+        const closeBtn = taskCard.getByTestId('close-task');
+        await expect(closeBtn).not.toBeVisible();
+      }
+
+      await page.close();
     }
-
-    const taskCard = page.locator('[data-testid="task-feed-card"]').first();
-
-    if (await taskCard.isVisible()) {
-      // Non-creator should NOT see close button
-      const closeBtn = taskCard.getByTestId('close-task');
-      await expect(closeBtn).not.toBeVisible();
-    }
-
-    await page.close();
-  });
+  );
 });
 
 test.describe('Task Permissions - Edge Cases', () => {
@@ -686,100 +747,108 @@ test.describe('Task Permissions - Edge Cases', () => {
     }
   });
 
-  test('resolving already closed task should preserve closed status', migratedTo.javaIT('TaskResourceIT#testResolvingAClosedTaskLeavesItCancelled'), async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
+  test(
+    'resolving already closed task should preserve closed status',
+    migratedTo.javaIT(
+      'TaskResourceIT#testResolvingAClosedTaskLeavesItCancelled'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
 
-    try {
-      // Create and close task
-      const taskResponse = await apiContext.post('/api/v1/tasks', {
-        data: {
-          about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
-          type: 'DescriptionUpdate',
-          category: 'MetadataUpdate',
-          assignees: [adminUser.responseData.name],
-        },
-      });
-      const task = await taskResponse.json();
-
-      // Close the task
-      const closeResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/close?comment=Closing for test`
-      );
-      expect(closeResponse.ok()).toBe(true);
-
-      // Verify task is now cancelled
-      const afterCloseResponse = await apiContext.get(
-        `/api/v1/tasks/${task.id}`
-      );
-      const closedTask = await afterCloseResponse.json();
-      expect(closedTask.status).toBe('Cancelled');
-
-      // Try to resolve closed task - should either fail or be ignored
-      const resolveResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/resolve`,
-        {
+      try {
+        // Create and close task
+        const taskResponse = await apiContext.post('/api/v1/tasks', {
           data: {
-            resolutionType: 'Approved',
-            newValue: 'Trying to resolve closed task',
+            about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
+            type: 'DescriptionUpdate',
+            category: 'MetadataUpdate',
+            assignees: [adminUser.responseData.name],
           },
-        }
-      );
+        });
+        const task = await taskResponse.json();
 
-      // Verify task status after resolve attempt - should not become Approved/Completed
-      if (resolveResponse.ok()) {
-        const afterResolveResponse = await apiContext.get(
+        // Close the task
+        const closeResponse = await apiContext.post(
+          `/api/v1/tasks/${task.id}/close?comment=Closing for test`
+        );
+        expect(closeResponse.ok()).toBe(true);
+
+        // Verify task is now cancelled
+        const afterCloseResponse = await apiContext.get(
           `/api/v1/tasks/${task.id}`
         );
-        const taskAfterResolve = await afterResolveResponse.json();
-        // Status should indicate task was not approved - either remains Cancelled or becomes Rejected
-        expect(['Cancelled', 'Rejected']).toContain(taskAfterResolve.status);
-        // Most importantly, it should NOT be Approved
-        expect(taskAfterResolve.status).not.toBe('Approved');
-      } else {
-        // If the backend rejects, that's also valid behavior
-        expect(resolveResponse.status()).toBeGreaterThanOrEqual(400);
-      }
-    } finally {
-      await afterAction();
-    }
-  });
+        const closedTask = await afterCloseResponse.json();
+        expect(closedTask.status).toBe('Cancelled');
 
-  test('task without assignees should still allow admin to resolve', migratedTo.javaIT('TaskResourceIT#testResolveDescriptionUpdateTaskAppliesDescription'), async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
+        // Try to resolve closed task - should either fail or be ignored
+        const resolveResponse = await apiContext.post(
+          `/api/v1/tasks/${task.id}/resolve`,
+          {
+            data: {
+              resolutionType: 'Approved',
+              newValue: 'Trying to resolve closed task',
+            },
+          }
+        );
 
-    try {
-      // Create task without assignees
-      const taskResponse = await apiContext.post('/api/v1/tasks', {
-        data: {
-          about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
-          type: 'DescriptionUpdate',
-          category: 'MetadataUpdate',
-          // No assignees specified
-          payload: {
-            suggestedValue: 'No assignee task',
-          },
-        },
-      });
-      const task = await taskResponse.json();
-
-      // Admin should be able to resolve
-      const resolveResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/resolve`,
-        {
-          data: {
-            resolutionType: 'Approved',
-            newValue: 'Admin resolving unassigned task',
-          },
+        // Verify task status after resolve attempt - should not become Approved/Completed
+        if (resolveResponse.ok()) {
+          const afterResolveResponse = await apiContext.get(
+            `/api/v1/tasks/${task.id}`
+          );
+          const taskAfterResolve = await afterResolveResponse.json();
+          // Status should indicate task was not approved - either remains Cancelled or becomes Rejected
+          expect(['Cancelled', 'Rejected']).toContain(taskAfterResolve.status);
+          // Most importantly, it should NOT be Approved
+          expect(taskAfterResolve.status).not.toBe('Approved');
+        } else {
+          // If the backend rejects, that's also valid behavior
+          expect(resolveResponse.status()).toBeGreaterThanOrEqual(400);
         }
-      );
-
-      expect(resolveResponse.ok()).toBe(true);
-    } finally {
-      await afterAction();
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
+
+  test(
+    'task without assignees should still allow admin to resolve',
+    migratedTo.javaIT(
+      'TaskResourceIT#testResolveDescriptionUpdateTaskAppliesDescription'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+
+      try {
+        // Create task without assignees
+        const taskResponse = await apiContext.post('/api/v1/tasks', {
+          data: {
+            about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
+            type: 'DescriptionUpdate',
+            category: 'MetadataUpdate',
+            // No assignees specified
+            payload: {
+              suggestedValue: 'No assignee task',
+            },
+          },
+        });
+        const task = await taskResponse.json();
+
+        // Admin should be able to resolve
+        const resolveResponse = await apiContext.post(
+          `/api/v1/tasks/${task.id}/resolve`,
+          {
+            data: {
+              resolutionType: 'Approved',
+              newValue: 'Admin resolving unassigned task',
+            },
+          }
+        );
+
+        expect(resolveResponse.ok()).toBe(true);
+      } finally {
+        await afterAction();
+      }
+    }
+  );
 });

@@ -89,9 +89,7 @@ export const openTasksTab = async (
   const tasksButton = page
     .getByTestId('global-setting-left-panel')
     .getByRole('button', { name: /tasks/i });
-  await expect
-    .element(tasksButton, { timeout: scaled(30_000) })
-    .toBeVisible();
+  await expect.element(tasksButton, { timeout: scaled(30_000) }).toBeVisible();
   await userEvent.click(tasksButton);
   await networkIdle();
 
@@ -111,6 +109,10 @@ export const openTask = async (task: Task) => {
   await expect.element(page.getByCSS('#task-panel')).toBeVisible();
   await networkIdle();
 };
+
+/** `text` with the editor's non-breaking spaces as plain ones. */
+export const plain = (text?: string | null) =>
+  (text ?? '').replace(/\u00a0/g, ' ');
 
 /** The side panel `openTask` opens. */
 export const taskPanel = () => page.getByCSS('#task-panel');
@@ -141,7 +143,3 @@ export const commentOnTask = async (server: TaskServer, message: string) => {
 /** The comment card in the open panel that shows `text`. */
 export const commentCard = (text: string) =>
   taskPanel().getByTestId('feed-reply-card').filter({ hasText: text });
-
-/** `text` with the editor's non-breaking spaces as plain ones. */
-export const plain = (text?: string | null) =>
-  (text ?? '').replace(/\u00a0/g, ' ');

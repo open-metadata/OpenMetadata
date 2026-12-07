@@ -10,8 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { migratedTo } from '../../constant/migration';
 import { APIRequestContext } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
 import { UserClass } from '../../support/user/UserClass';
@@ -117,175 +117,198 @@ test.describe('Task Comments - API Tests', () => {
     await afterAction();
   });
 
-  test('Add comment to a task', migratedTo.javaIT('TaskCommentsIT#test_addComment_success'), async () => {
-    const task = await createTaskViaAPI(
-      apiContext,
-      getTableFqn(table),
-      'table',
-      adminUser.responseData?.name ?? ''
-    );
-
-    try {
-      const commentMessage = 'This is a test comment on the task';
-      const response = await apiContext.post(
-        `/api/v1/tasks/${task.id}/comments`,
-        {
-          data: { message: commentMessage },
-        }
+  test(
+    'Add comment to a task',
+    migratedTo.javaIT('TaskCommentsIT#test_addComment_success'),
+    async () => {
+      const task = await createTaskViaAPI(
+        apiContext,
+        getTableFqn(table),
+        'table',
+        adminUser.responseData?.name ?? ''
       );
 
-      expect(response.ok()).toBeTruthy();
-      const updatedTask = await response.json();
-
-      expect(updatedTask.comments).toBeDefined();
-      expect(updatedTask.comments.length).toBeGreaterThan(0);
-      expect(updatedTask.comments[0].message).toBe(commentMessage);
-      expect(updatedTask.commentCount).toBe(1);
-    } finally {
-      await deleteTaskViaAPI(apiContext, task.id);
-    }
-  });
-
-  test('Add multiple comments to a task', migratedTo.javaIT('TaskCommentsIT#test_addMultipleComments_success'), async () => {
-    const task = await createTaskViaAPI(
-      apiContext,
-      getTableFqn(table),
-      'table',
-      adminUser.responseData?.name ?? ''
-    );
-
-    try {
-      const comments = [
-        'First comment',
-        'Second comment',
-        'Third comment with more details',
-      ];
-
-      for (const message of comments) {
+      try {
+        const commentMessage = 'This is a test comment on the task';
         const response = await apiContext.post(
           `/api/v1/tasks/${task.id}/comments`,
           {
-            data: { message },
+            data: { message: commentMessage },
           }
         );
+
         expect(response.ok()).toBeTruthy();
+        const updatedTask = await response.json();
+
+        expect(updatedTask.comments).toBeDefined();
+        expect(updatedTask.comments.length).toBeGreaterThan(0);
+        expect(updatedTask.comments[0].message).toBe(commentMessage);
+        expect(updatedTask.commentCount).toBe(1);
+      } finally {
+        await deleteTaskViaAPI(apiContext, task.id);
       }
-
-      const getResponse = await apiContext.get(
-        `/api/v1/tasks/${task.id}?fields=comments`
-      );
-      const taskWithComments = await getResponse.json();
-
-      expect(taskWithComments.comments.length).toBe(3);
-      expect(taskWithComments.commentCount).toBe(3);
-    } finally {
-      await deleteTaskViaAPI(apiContext, task.id);
     }
-  });
+  );
 
-  test('Edit own comment - author can edit', migratedTo.javaIT('TaskCommentsIT#test_editOwnComment_success'), async () => {
-    const task = await createTaskViaAPI(
-      apiContext,
-      getTableFqn(table),
-      'table',
-      adminUser.responseData?.name ?? ''
-    );
-
-    try {
-      const { commentId } = await addCommentViaAPI(
+  test(
+    'Add multiple comments to a task',
+    migratedTo.javaIT('TaskCommentsIT#test_addMultipleComments_success'),
+    async () => {
+      const task = await createTaskViaAPI(
         apiContext,
-        task.id,
-        'Original message'
+        getTableFqn(table),
+        'table',
+        adminUser.responseData?.name ?? ''
       );
 
-      const editResponse = await apiContext.patch(
-        `/api/v1/tasks/${task.id}/comments/${commentId}`,
-        {
-          data: { message: 'Edited message' },
+      try {
+        const comments = [
+          'First comment',
+          'Second comment',
+          'Third comment with more details',
+        ];
+
+        for (const message of comments) {
+          const response = await apiContext.post(
+            `/api/v1/tasks/${task.id}/comments`,
+            {
+              data: { message },
+            }
+          );
+          expect(response.ok()).toBeTruthy();
         }
-      );
 
-      expect(editResponse.ok()).toBeTruthy();
-      const updatedTask = await editResponse.json();
-      const editedComment = updatedTask.comments.find(
-        (c: { id: string }) => c.id === commentId
-      );
-      expect(editedComment.message).toBe('Edited message');
-    } finally {
-      await deleteTaskViaAPI(apiContext, task.id);
+        const getResponse = await apiContext.get(
+          `/api/v1/tasks/${task.id}?fields=comments`
+        );
+        const taskWithComments = await getResponse.json();
+
+        expect(taskWithComments.comments.length).toBe(3);
+        expect(taskWithComments.commentCount).toBe(3);
+      } finally {
+        await deleteTaskViaAPI(apiContext, task.id);
+      }
     }
-  });
+  );
 
-  test('Delete own comment - author can delete', migratedTo.javaIT('TaskCommentsIT#test_deleteOwnComment_success'), async () => {
-    const task = await createTaskViaAPI(
-      apiContext,
-      getTableFqn(table),
-      'table',
-      adminUser.responseData?.name ?? ''
-    );
-
-    try {
-      const { commentId } = await addCommentViaAPI(
+  test(
+    'Edit own comment - author can edit',
+    migratedTo.javaIT('TaskCommentsIT#test_editOwnComment_success'),
+    async () => {
+      const task = await createTaskViaAPI(
         apiContext,
-        task.id,
-        'Comment to be deleted'
+        getTableFqn(table),
+        'table',
+        adminUser.responseData?.name ?? ''
       );
 
-      const deleteResponse = await apiContext.delete(
-        `/api/v1/tasks/${task.id}/comments/${commentId}`
-      );
+      try {
+        const { commentId } = await addCommentViaAPI(
+          apiContext,
+          task.id,
+          'Original message'
+        );
 
-      expect(deleteResponse.ok()).toBeTruthy();
-      const updatedTask = await deleteResponse.json();
-      expect(updatedTask.comments.length).toBe(0);
-      expect(updatedTask.commentCount).toBe(0);
-    } finally {
-      await deleteTaskViaAPI(apiContext, task.id);
+        const editResponse = await apiContext.patch(
+          `/api/v1/tasks/${task.id}/comments/${commentId}`,
+          {
+            data: { message: 'Edited message' },
+          }
+        );
+
+        expect(editResponse.ok()).toBeTruthy();
+        const updatedTask = await editResponse.json();
+        const editedComment = updatedTask.comments.find(
+          (c: { id: string }) => c.id === commentId
+        );
+        expect(editedComment.message).toBe('Edited message');
+      } finally {
+        await deleteTaskViaAPI(apiContext, task.id);
+      }
     }
-  });
+  );
 
-  test('Admin can delete another user’s comment', migratedTo.javaIT('TaskCommentsIT#test_adminCanDeleteAnyComment_success'), async ({ browser }) => {
-    const task = await createTaskViaAPI(
-      apiContext,
-      getTableFqn(table),
-      'table',
-      adminUser.responseData?.name ?? ''
-    );
-
-    const commenter = await performUserLogin(browser, regularUser);
-    try {
-      const { commentId } = await addCommentViaAPI(
-        commenter.apiContext,
-        task.id,
-        'Comment by another user'
+  test(
+    'Delete own comment - author can delete',
+    migratedTo.javaIT('TaskCommentsIT#test_deleteOwnComment_success'),
+    async () => {
+      const task = await createTaskViaAPI(
+        apiContext,
+        getTableFqn(table),
+        'table',
+        adminUser.responseData?.name ?? ''
       );
 
-      const deleteResponse = await apiContext.delete(
-        `/api/v1/tasks/${task.id}/comments/${commentId}`
-      );
+      try {
+        const { commentId } = await addCommentViaAPI(
+          apiContext,
+          task.id,
+          'Comment to be deleted'
+        );
 
-      expect(deleteResponse.ok()).toBeTruthy();
-      const stored = await okJson<{ comments: unknown[] }>(
-        await apiContext.get(`/api/v1/tasks/${task.id}?fields=comments`),
-        'Verify admin comment deletion'
-      );
-      expect(stored.comments).toHaveLength(0);
-    } finally {
-      await commenter.afterAction();
-      await deleteTaskViaAPI(apiContext, task.id);
+        const deleteResponse = await apiContext.delete(
+          `/api/v1/tasks/${task.id}/comments/${commentId}`
+        );
+
+        expect(deleteResponse.ok()).toBeTruthy();
+        const updatedTask = await deleteResponse.json();
+        expect(updatedTask.comments.length).toBe(0);
+        expect(updatedTask.commentCount).toBe(0);
+      } finally {
+        await deleteTaskViaAPI(apiContext, task.id);
+      }
     }
-  });
+  );
 
-  test('Comment supports markdown formatting', migratedTo.javaIT('TaskCommentsIT#test_commentWithMarkdown_success'), async () => {
-    const task = await createTaskViaAPI(
-      apiContext,
-      getTableFqn(table),
-      'table',
-      adminUser.responseData?.name ?? ''
-    );
+  test(
+    'Admin can delete another user’s comment',
+    migratedTo.javaIT('TaskCommentsIT#test_adminCanDeleteAnyComment_success'),
+    async ({ browser }) => {
+      const task = await createTaskViaAPI(
+        apiContext,
+        getTableFqn(table),
+        'table',
+        adminUser.responseData?.name ?? ''
+      );
 
-    try {
-      const markdownMessage = `
+      const commenter = await performUserLogin(browser, regularUser);
+      try {
+        const { commentId } = await addCommentViaAPI(
+          commenter.apiContext,
+          task.id,
+          'Comment by another user'
+        );
+
+        const deleteResponse = await apiContext.delete(
+          `/api/v1/tasks/${task.id}/comments/${commentId}`
+        );
+
+        expect(deleteResponse.ok()).toBeTruthy();
+        const stored = await okJson<{ comments: unknown[] }>(
+          await apiContext.get(`/api/v1/tasks/${task.id}?fields=comments`),
+          'Verify admin comment deletion'
+        );
+        expect(stored.comments).toHaveLength(0);
+      } finally {
+        await commenter.afterAction();
+        await deleteTaskViaAPI(apiContext, task.id);
+      }
+    }
+  );
+
+  test(
+    'Comment supports markdown formatting',
+    migratedTo.javaIT('TaskCommentsIT#test_commentWithMarkdown_success'),
+    async () => {
+      const task = await createTaskViaAPI(
+        apiContext,
+        getTableFqn(table),
+        'table',
+        adminUser.responseData?.name ?? ''
+      );
+
+      try {
+        const markdownMessage = `
 # Header
 - Bullet point 1
 - Bullet point 2
@@ -298,46 +321,51 @@ def hello():
 \`\`\`
       `.trim();
 
-      const response = await apiContext.post(
-        `/api/v1/tasks/${task.id}/comments`,
-        {
-          data: { message: markdownMessage },
-        }
+        const response = await apiContext.post(
+          `/api/v1/tasks/${task.id}/comments`,
+          {
+            data: { message: markdownMessage },
+          }
+        );
+
+        expect(response.ok()).toBeTruthy();
+        const updatedTask = await response.json();
+        expect(updatedTask.comments[0].message).toBe(markdownMessage);
+      } finally {
+        await deleteTaskViaAPI(apiContext, task.id);
+      }
+    }
+  );
+
+  test(
+    'Comment with @mention syntax',
+    migratedTo.javaIT('TaskCommentsIT#test_commentWithMention_success'),
+    async () => {
+      const task = await createTaskViaAPI(
+        apiContext,
+        getTableFqn(table),
+        'table',
+        adminUser.responseData?.name ?? ''
       );
 
-      expect(response.ok()).toBeTruthy();
-      const updatedTask = await response.json();
-      expect(updatedTask.comments[0].message).toBe(markdownMessage);
-    } finally {
-      await deleteTaskViaAPI(apiContext, task.id);
+      try {
+        const mentionMessage = `Hey @${regularUser.responseData?.name}, please review this task.`;
+
+        const response = await apiContext.post(
+          `/api/v1/tasks/${task.id}/comments`,
+          {
+            data: { message: mentionMessage },
+          }
+        );
+
+        expect(response.ok()).toBeTruthy();
+        const updatedTask = await response.json();
+        expect(updatedTask.comments[0].message).toBe(mentionMessage);
+      } finally {
+        await deleteTaskViaAPI(apiContext, task.id);
+      }
     }
-  });
-
-  test('Comment with @mention syntax', migratedTo.javaIT('TaskCommentsIT#test_commentWithMention_success'), async () => {
-    const task = await createTaskViaAPI(
-      apiContext,
-      getTableFqn(table),
-      'table',
-      adminUser.responseData?.name ?? ''
-    );
-
-    try {
-      const mentionMessage = `Hey @${regularUser.responseData?.name}, please review this task.`;
-
-      const response = await apiContext.post(
-        `/api/v1/tasks/${task.id}/comments`,
-        {
-          data: { message: mentionMessage },
-        }
-      );
-
-      expect(response.ok()).toBeTruthy();
-      const updatedTask = await response.json();
-      expect(updatedTask.comments[0].message).toBe(mentionMessage);
-    } finally {
-      await deleteTaskViaAPI(apiContext, task.id);
-    }
-  });
+  );
 });
 
 test.describe('Task Comments - Permission Tests', () => {
@@ -387,104 +415,114 @@ test.describe('Task Comments - Permission Tests', () => {
     await context.close();
   });
 
-  test('Non-author cannot edit comment - returns 403', migratedTo.javaIT('TaskCommentsIT#test_editOtherUserComment_forbidden'), async ({ browser }) => {
-    const adminContext = await browser.newContext({ storageState: adminFile });
-    const adminPage = await adminContext.newPage();
-    await adminPage.goto('/', { waitUntil: 'domcontentloaded' });
-    await adminPage.waitForURL(
-      (url) => url.pathname === '/' || url.pathname === '/my-data',
-      { waitUntil: 'domcontentloaded' }
-    );
-    const { apiContext: adminApiContext, afterAction } = await getApiContext(
-      adminPage
-    );
+  test(
+    'Non-author cannot edit comment - returns 403',
+    migratedTo.javaIT('TaskCommentsIT#test_editOtherUserComment_forbidden'),
+    async ({ browser }) => {
+      const adminContext = await browser.newContext({
+        storageState: adminFile,
+      });
+      const adminPage = await adminContext.newPage();
+      await adminPage.goto('/', { waitUntil: 'domcontentloaded' });
+      await adminPage.waitForURL(
+        (url) => url.pathname === '/' || url.pathname === '/my-data',
+        { waitUntil: 'domcontentloaded' }
+      );
+      const { apiContext: adminApiContext, afterAction } = await getApiContext(
+        adminPage
+      );
 
-    const task = await createTaskViaAPI(
-      adminApiContext,
-      getTableFqn(table),
-      'table',
-      adminUser.responseData?.name ?? ''
-    );
-
-    let user1ApiContext;
-    let user1AfterAction;
-    try {
-      const { commentId } = await addCommentViaAPI(
+      const task = await createTaskViaAPI(
         adminApiContext,
-        task.id,
-        'Comment by admin'
+        getTableFqn(table),
+        'table',
+        adminUser.responseData?.name ?? ''
       );
 
-      // Authenticate user1 via browser-based login
-      const user1Auth = await performUserLogin(browser, regularUser1);
-      user1ApiContext = user1Auth.apiContext;
-      user1AfterAction = user1Auth.afterAction;
+      let user1ApiContext;
+      let user1AfterAction;
+      try {
+        const { commentId } = await addCommentViaAPI(
+          adminApiContext,
+          task.id,
+          'Comment by admin'
+        );
 
-      const editResponse = await user1ApiContext.patch(
-        `/api/v1/tasks/${task.id}/comments/${commentId}`,
-        {
-          data: { message: 'Trying to edit admin comment' },
-        }
-      );
+        // Authenticate user1 via browser-based login
+        const user1Auth = await performUserLogin(browser, regularUser1);
+        user1ApiContext = user1Auth.apiContext;
+        user1AfterAction = user1Auth.afterAction;
 
-      expect(editResponse.status()).toBe(403);
-    } finally {
-      await deleteTaskViaAPI(adminApiContext, task.id);
-      await afterAction();
-      if (user1AfterAction) await user1AfterAction();
-      await adminPage.close();
-      await adminContext.close();
+        const editResponse = await user1ApiContext.patch(
+          `/api/v1/tasks/${task.id}/comments/${commentId}`,
+          {
+            data: { message: 'Trying to edit admin comment' },
+          }
+        );
+
+        expect(editResponse.status()).toBe(403);
+      } finally {
+        await deleteTaskViaAPI(adminApiContext, task.id);
+        await afterAction();
+        if (user1AfterAction) await user1AfterAction();
+        await adminPage.close();
+        await adminContext.close();
+      }
     }
-  });
+  );
 
-  test('Non-author non-admin cannot delete comment - returns 403', migratedTo.javaIT('TaskCommentsIT#test_deleteOtherUserComment_forbidden'), async ({
-    browser,
-  }) => {
-    const adminContext = await browser.newContext({ storageState: adminFile });
-    const adminPage = await adminContext.newPage();
-    await adminPage.goto('/', { waitUntil: 'domcontentloaded' });
-    await adminPage.waitForURL(
-      (url) => url.pathname === '/' || url.pathname === '/my-data',
-      { waitUntil: 'domcontentloaded' }
-    );
-    const { apiContext: adminApiContext, afterAction } = await getApiContext(
-      adminPage
-    );
+  test(
+    'Non-author non-admin cannot delete comment - returns 403',
+    migratedTo.javaIT('TaskCommentsIT#test_deleteOtherUserComment_forbidden'),
+    async ({ browser }) => {
+      const adminContext = await browser.newContext({
+        storageState: adminFile,
+      });
+      const adminPage = await adminContext.newPage();
+      await adminPage.goto('/', { waitUntil: 'domcontentloaded' });
+      await adminPage.waitForURL(
+        (url) => url.pathname === '/' || url.pathname === '/my-data',
+        { waitUntil: 'domcontentloaded' }
+      );
+      const { apiContext: adminApiContext, afterAction } = await getApiContext(
+        adminPage
+      );
 
-    const task = await createTaskViaAPI(
-      adminApiContext,
-      getTableFqn(table),
-      'table',
-      adminUser.responseData?.name ?? ''
-    );
-
-    let user1ApiContext;
-    let user1AfterAction;
-    try {
-      const { commentId } = await addCommentViaAPI(
+      const task = await createTaskViaAPI(
         adminApiContext,
-        task.id,
-        'Comment by admin'
+        getTableFqn(table),
+        'table',
+        adminUser.responseData?.name ?? ''
       );
 
-      // Authenticate user1 via browser-based login
-      const user1Auth = await performUserLogin(browser, regularUser1);
-      user1ApiContext = user1Auth.apiContext;
-      user1AfterAction = user1Auth.afterAction;
+      let user1ApiContext;
+      let user1AfterAction;
+      try {
+        const { commentId } = await addCommentViaAPI(
+          adminApiContext,
+          task.id,
+          'Comment by admin'
+        );
 
-      const deleteResponse = await user1ApiContext.delete(
-        `/api/v1/tasks/${task.id}/comments/${commentId}`
-      );
+        // Authenticate user1 via browser-based login
+        const user1Auth = await performUserLogin(browser, regularUser1);
+        user1ApiContext = user1Auth.apiContext;
+        user1AfterAction = user1Auth.afterAction;
 
-      expect(deleteResponse.status()).toBe(403);
-    } finally {
-      await deleteTaskViaAPI(adminApiContext, task.id);
-      await afterAction();
-      if (user1AfterAction) await user1AfterAction();
-      await adminPage.close();
-      await adminContext.close();
+        const deleteResponse = await user1ApiContext.delete(
+          `/api/v1/tasks/${task.id}/comments/${commentId}`
+        );
+
+        expect(deleteResponse.status()).toBe(403);
+      } finally {
+        await deleteTaskViaAPI(adminApiContext, task.id);
+        await afterAction();
+        if (user1AfterAction) await user1AfterAction();
+        await adminPage.close();
+        await adminContext.close();
+      }
     }
-  });
+  );
 });
 
 test.describe('Task Comments - UI Tests', () => {
@@ -532,56 +570,60 @@ test.describe('Task Comments - UI Tests', () => {
     await redirectToHomePage(page);
   });
 
-  test('View comments on task in activity feed', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({ page, browser }) => {
-    const context = await browser.newContext({ storageState: adminFile });
-    const apiPage = await context.newPage();
-    await apiPage.goto('/', { waitUntil: 'domcontentloaded' });
-    await apiPage.waitForURL(
-      (url) => url.pathname === '/' || url.pathname === '/my-data',
-      { waitUntil: 'domcontentloaded' }
-    );
-    const { apiContext, afterAction } = await getApiContext(apiPage);
+  test(
+    'View comments on task in activity feed',
+    migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'),
+    async ({ page, browser }) => {
+      const context = await browser.newContext({ storageState: adminFile });
+      const apiPage = await context.newPage();
+      await apiPage.goto('/', { waitUntil: 'domcontentloaded' });
+      await apiPage.waitForURL(
+        (url) => url.pathname === '/' || url.pathname === '/my-data',
+        { waitUntil: 'domcontentloaded' }
+      );
+      const { apiContext, afterAction } = await getApiContext(apiPage);
 
-    const task = await createTaskViaAPI(
-      apiContext,
-      getTableFqn(table),
-      'table',
-      adminUser.responseData?.name ?? ''
-    );
-
-    try {
-      await addCommentViaAPI(
+      const task = await createTaskViaAPI(
         apiContext,
-        task.id,
-        'Test comment for UI display'
+        getTableFqn(table),
+        'table',
+        adminUser.responseData?.name ?? ''
       );
 
-      await table.visitEntityPage(page);
-      await waitForPageLoaded(page);
+      try {
+        await addCommentViaAPI(
+          apiContext,
+          task.id,
+          'Test comment for UI display'
+        );
 
-      await page.click('[data-testid="activity_feed"]');
+        await table.visitEntityPage(page);
+        await waitForPageLoaded(page);
 
-      const taskFeeds = page.waitForResponse('**/api/v1/tasks**');
-      await page
-        .getByTestId('global-setting-left-panel')
-        .getByText('Tasks')
-        .click();
-      await taskFeeds;
+        await page.click('[data-testid="activity_feed"]');
 
-      await getTaskCard(page, task.taskId).click();
-      // #33178 deleted TaskCommentCard from the entity task tab -- that testid
-      // now exists only on the Inbox page's TaskDetailPanel, so this assertion
-      // was waiting 15s for an element that is never rendered here. Assert the
-      // comment text inside the panel, which is how main's rewritten
-      // Features/Tasks/TaskComments.spec.ts reads a comment back.
-      await expect(
-        page.locator('#task-panel').getByText('Test comment for UI display')
-      ).toBeVisible();
-    } finally {
-      await deleteTaskViaAPI(apiContext, task.id);
-      await afterAction();
-      await apiPage.close();
-      await context.close();
+        const taskFeeds = page.waitForResponse('**/api/v1/tasks**');
+        await page
+          .getByTestId('global-setting-left-panel')
+          .getByText('Tasks')
+          .click();
+        await taskFeeds;
+
+        await getTaskCard(page, task.taskId).click();
+        // #33178 deleted TaskCommentCard from the entity task tab -- that testid
+        // now exists only on the Inbox page's TaskDetailPanel, so this assertion
+        // was waiting 15s for an element that is never rendered here. Assert the
+        // comment text inside the panel, which is how main's rewritten
+        // Features/Tasks/TaskComments.spec.ts reads a comment back.
+        await expect(
+          page.locator('#task-panel').getByText('Test comment for UI display')
+        ).toBeVisible();
+      } finally {
+        await deleteTaskViaAPI(apiContext, task.id);
+        await afterAction();
+        await apiPage.close();
+        await context.close();
+      }
     }
-  });
+  );
 });

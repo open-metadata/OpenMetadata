@@ -19,16 +19,20 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { EntityType } from '../../../enums/entity.enum';
 import {
   TaskCategory,
   TaskStatus,
   TaskType,
 } from '../../../generated/entity/tasks/task';
-import { serveLandingPage, widgetCell, openLandingPage } from '../landing-page/landingPage';
-import { EntityType } from '../../../enums/entity.enum';
 import { getEntityTasksPath } from '../../../utils/TaskNavigationUtils';
 import { uid } from '../fixtures/entities';
 import { ADMIN_USER } from '../fixtures/user';
+import {
+  openLandingPage,
+  serveLandingPage,
+  widgetCell,
+} from '../landing-page/landingPage';
 import { EMPTY_LIST, worker } from '../msw';
 import { currentUrl } from '../renderWithApp';
 import { suiteTimeout } from '../timeouts';
@@ -43,7 +47,10 @@ const approval = (i: number) =>
     category: TaskCategory.Approval,
     type: TaskType.RequestApproval,
     assignees: [userRef(ADMIN_USER)],
-    createdBy: userRef({ id: '0a8f0c1e-0000-4000-8000-0000000003a1', name: 'pw_requester' }),
+    createdBy: userRef({
+      id: '0a8f0c1e-0000-4000-8000-0000000003a1',
+      name: 'pw_requester',
+    }),
     payload: undefined,
   });
 
@@ -59,6 +66,7 @@ const openMyTasks = async (tasks = [approval(1)]) => {
   );
   await openLandingPage();
   const widget = widgetCell(MY_TASKS);
+
   await expect
     .element(widget.getByTestId(`my-task-row-${tasks[0].id}`))
     .toBeVisible();
@@ -129,9 +137,7 @@ describe('Landing page My Tasks', suiteTimeout(150_000), () => {
     const { widget } = await openMyTasks([task]);
 
     await userEvent.click(
-      widget
-        .getByTestId(`my-task-row-${task.id}`)
-        .getByTestId('my-task-title')
+      widget.getByTestId(`my-task-row-${task.id}`).getByTestId('my-task-title')
     );
 
     await expect

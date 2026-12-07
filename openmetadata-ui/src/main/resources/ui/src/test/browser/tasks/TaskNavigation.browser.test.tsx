@@ -22,17 +22,17 @@ import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import AuthenticatedAppRouter from '../../../components/AppRouter/AuthenticatedAppRouter';
 import NavBar from '../../../components/NavBar/NavBar';
+import { EntityType } from '../../../enums/entity.enum';
 import { Task, TaskType } from '../../../generated/entity/tasks/task';
 import { getEntityTasksPath } from '../../../utils/TaskNavigationUtils';
-import { EntityType } from '../../../enums/entity.enum';
 import { ADMIN, servePersona } from '../fixtures/personas';
+import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl, renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import { taskOf, userRef } from './taskServer';
 import { ABOUT, openTask, openTasksTab, taskCard, taskPanel } from './tasksTab';
-import { ADMIN_USER } from '../fixtures/user';
 
 const TASKS_TAB = getEntityTasksPath(
   EntityType.TABLE,
@@ -134,7 +134,9 @@ describe('Getting to a task', suiteTimeout(300_000), () => {
     const task = assignedToMe(1);
     const server = await openTasksTabWithBell([task]);
     await userEvent.click(page.getByTestId('schema'));
+
     await expect.poll(() => currentUrl().split('?')[0]).not.toBe(TASKS_TAB);
+
     const asked = server.lists.length;
 
     await openBell();
@@ -142,9 +144,7 @@ describe('Getting to a task', suiteTimeout(300_000), () => {
     await expect.element(notification(task.taskId)).toBeVisible();
 
     expect(
-      server.lists
-        .slice(asked)
-        .some((q) => q.get('status') === 'Open')
+      server.lists.slice(asked).some((q) => q.get('status') === 'Open')
     ).toBe(true);
 
     await userEvent.click(notification(task.taskId).getByRole('link').first());
@@ -154,16 +154,16 @@ describe('Getting to a task', suiteTimeout(300_000), () => {
 
   test('a notification clicked on the asset’s Tasks tab reloads its list', async () => {
     const server = await openTasksTabWithBell([assignedToMe(1)]);
+
     await expect.element(taskCard(assignedToMe(1))).toBeVisible();
+
     const filed = assignedToMe(2);
     server.add(filed);
     await networkIdle();
     const before = server.lists.length;
 
     await openBell();
-    await userEvent.click(
-      notification(filed.taskId).getByRole('link').first()
-    );
+    await userEvent.click(notification(filed.taskId).getByRole('link').first());
 
     await expect.element(taskCard(filed)).toBeVisible();
 

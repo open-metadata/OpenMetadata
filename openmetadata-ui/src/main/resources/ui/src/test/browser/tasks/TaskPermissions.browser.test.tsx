@@ -21,8 +21,8 @@ import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { TaskStatus } from '../../../generated/entity/tasks/task';
 import { ADMIN } from '../fixtures/personas';
-import { suiteTimeout } from '../timeouts';
 import { networkIdle } from '../network';
+import { suiteTimeout } from '../timeouts';
 import { taskOf } from './taskServer';
 import {
   ABOUT,
@@ -129,6 +129,7 @@ describe('Task actions on an asset’s Tasks tab', suiteTimeout(150_000), () => 
     await expect
       .element(page.getByText(/cannot be closed without a comment/i))
       .toBeVisible();
+
     await networkIdle();
 
     expect(server.closed).toEqual([]);

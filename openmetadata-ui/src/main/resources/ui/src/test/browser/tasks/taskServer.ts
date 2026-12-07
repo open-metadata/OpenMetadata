@@ -112,18 +112,16 @@ export const serveTasks = (
     patches: [],
     lists: [],
   };
-  const matches = (params: URLSearchParams) => (t: Task) => {
-    const group = params.get('statusGroup');
-    const about = params.get('aboutEntity');
-
-    return (
-      (!about || t.about?.fullyQualifiedName === about) &&
-      (!params.get('status') || t.status === params.get('status')) &&
-      (!params.get('type') || t.type === params.get('type')) &&
-      (!group ||
-        (group === 'closed') !== OPEN.includes(t.status as TaskStatus))
-    );
-  };
+  // An absent filter matches every task.
+  const is = (wanted: string | null, actual?: string) =>
+    !wanted || actual === wanted;
+  const inGroup = (group: string | null, t: Task) =>
+    !group || (group === 'closed') !== OPEN.includes(t.status as TaskStatus);
+  const matches = (params: URLSearchParams) => (t: Task) =>
+    is(params.get('aboutEntity'), t.about?.fullyQualifiedName) &&
+    is(params.get('status'), t.status) &&
+    is(params.get('type'), t.type) &&
+    inGroup(params.get('statusGroup'), t);
   const newestFirst = (a: Task, b: Task) =>
     (b.createdAt ?? 0) - (a.createdAt ?? 0);
   const page = (data: Task[]) =>
