@@ -301,7 +301,8 @@
   <build>
     <plugins>
       <!-- The parent's surefire includes cover org.openmetadata.service.* packages, where ITs that
-           need package-private access live; they run only in the failsafe lanes. -->
+           need package-private access live; they run only in the failsafe lanes. Surefire runs no
+           ITs here, so it must not boot the test stack. -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
@@ -309,6 +310,9 @@
           <excludes>
             <exclude>**/*IT.java</exclude>
           </excludes>
+          <systemPropertyVariables>
+            <skip.embedded.bootstrap>true</skip.embedded.bootstrap>
+          </systemPropertyVariables>
         </configuration>
       </plugin>
       <plugin>
