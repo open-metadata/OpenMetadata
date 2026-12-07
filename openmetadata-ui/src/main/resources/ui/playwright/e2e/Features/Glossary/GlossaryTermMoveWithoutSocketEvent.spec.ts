@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../../constant/migration';
 import { Glossary } from '../../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../../support/glossary/GlossaryTerm';
 import { performAdminLogin } from '../../../utils/admin';
@@ -49,89 +50,93 @@ test.describe(
       await afterAction();
     });
 
-    test('Change Parent completes when the move event never reaches the browser', async ({
-      page,
-    }) => {
-      const socket = createWebSocketMock();
+    test(
+      'Change Parent completes when the move event never reaches the browser',
+      migratedTo.browser(
+        'src/test/browser/glossary/GlossaryTermHeaderActions.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const socket = createWebSocketMock();
 
-      try {
-        await test.step('Connect a socket that never relays server events', async () => {
-          await socket.setup(page);
-          await redirectToHomePage(page);
-          await moved.visitEntityPage(page);
-        });
-
-        const modal = page.getByTestId('change-parent-hierarchy-modal');
-
-        await test.step('Move the term under another term', async () => {
-          await page.getByTestId('manage-button').click();
-          await page.getByTestId('change-parent-button').click();
-          await expect(modal).toBeVisible();
-
-          await pickGlossaryTermInField(
-            page,
-            modal.getByTestId('change-parent-select'),
-            {
-              name: target.data.name,
-              displayName: target.data.displayName,
-              fullyQualifiedName: target.responseData.fullyQualifiedName,
-            }
-          );
-
-          const moveResponse = waitForResponseWithStatus(
-            page,
-            (response) =>
-              response
-                .url()
-                .includes(
-                  `/api/v1/glossaryTerms/${moved.responseData.id}/moveAsync`
-                ) && response.request().method() === 'PUT',
-            202
-          );
-          await modal.getByTestId('save-button').click();
-          await moveResponse;
-        });
-
-        const movedFqn =
-          await test.step('The server has the term under its new parent', async () => {
-            const { apiContext, afterAction } = await getApiContext(page);
-            let fqn = '';
-            await expect
-              .poll(
-                async () => {
-                  const res = await apiContext.get(
-                    `/api/v1/glossaryTerms/${moved.responseData.id}`
-                  );
-                  expect(res.ok()).toBe(true);
-                  const term = await okJson<{
-                    fullyQualifiedName: string;
-                    parent?: { id: string };
-                  }>(res, 'term');
-                  fqn = term.fullyQualifiedName;
-
-                  return term.parent?.id;
-                },
-                { timeout: 15_000, intervals: [500, 1_000, 2_000] }
-              )
-              .toBe(target.responseData.id);
-            await afterAction();
-
-            return fqn;
+        try {
+          await test.step('Connect a socket that never relays server events', async () => {
+            await socket.setup(page);
+            await redirectToHomePage(page);
+            await moved.visitEntityPage(page);
           });
 
-        await test.step('The modal closes itself and opens the moved term', async () => {
-          await expect(page).toHaveURL(
-            (url) =>
-              decodeURIComponent(url.pathname) === `/glossary/${movedFqn}`
-          );
-          await expect(
-            page.getByTestId('entity-header-display-name')
-          ).toHaveText(moved.data.displayName);
-          await expect(modal).toBeHidden();
-        });
-      } finally {
-        socket.cleanup();
+          const modal = page.getByTestId('change-parent-hierarchy-modal');
+
+          await test.step('Move the term under another term', async () => {
+            await page.getByTestId('manage-button').click();
+            await page.getByTestId('change-parent-button').click();
+            await expect(modal).toBeVisible();
+
+            await pickGlossaryTermInField(
+              page,
+              modal.getByTestId('change-parent-select'),
+              {
+                name: target.data.name,
+                displayName: target.data.displayName,
+                fullyQualifiedName: target.responseData.fullyQualifiedName,
+              }
+            );
+
+            const moveResponse = waitForResponseWithStatus(
+              page,
+              (response) =>
+                response
+                  .url()
+                  .includes(
+                    `/api/v1/glossaryTerms/${moved.responseData.id}/moveAsync`
+                  ) && response.request().method() === 'PUT',
+              202
+            );
+            await modal.getByTestId('save-button').click();
+            await moveResponse;
+          });
+
+          const movedFqn =
+            await test.step('The server has the term under its new parent', async () => {
+              const { apiContext, afterAction } = await getApiContext(page);
+              let fqn = '';
+              await expect
+                .poll(
+                  async () => {
+                    const res = await apiContext.get(
+                      `/api/v1/glossaryTerms/${moved.responseData.id}`
+                    );
+                    expect(res.ok()).toBe(true);
+                    const term = await okJson<{
+                      fullyQualifiedName: string;
+                      parent?: { id: string };
+                    }>(res, 'term');
+                    fqn = term.fullyQualifiedName;
+
+                    return term.parent?.id;
+                  },
+                  { timeout: 15_000, intervals: [500, 1_000, 2_000] }
+                )
+                .toBe(target.responseData.id);
+              await afterAction();
+
+              return fqn;
+            });
+
+          await test.step('The modal closes itself and opens the moved term', async () => {
+            await expect(page).toHaveURL(
+              (url) =>
+                decodeURIComponent(url.pathname) === `/glossary/${movedFqn}`
+            );
+            await expect(
+              page.getByTestId('entity-header-display-name')
+            ).toHaveText(moved.data.displayName);
+            await expect(modal).toBeHidden();
+          });
+        } finally {
+          socket.cleanup();
+        }
       }
-    });
+    );
   }
 );

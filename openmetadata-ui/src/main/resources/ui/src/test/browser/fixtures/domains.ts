@@ -59,10 +59,10 @@ export const DATA_PRODUCTS = [
  * matching domains as a plain array (not ES hits). Data products are found
  * through the generic search; pass `DATA_PRODUCTS` to `serveSearch`.
  */
-export const serveDomains = () =>
+export const serveDomains = (domains: Domain[] = DOMAINS) =>
   worker.use(
     http.get('/api/v1/domains/hierarchy', () =>
-      HttpResponse.json({ data: DOMAINS, paging: { total: DOMAINS.length } })
+      HttpResponse.json({ data: domains, paging: { total: domains.length } })
     ),
     http.get('/api/v1/search/query', ({ request }) => {
       const params = new URL(request.url).searchParams;
@@ -75,7 +75,7 @@ export const serveDomains = () =>
       const term = (params.get('q') ?? '').replace(/\*/g, '').toLowerCase();
 
       return HttpResponse.json(
-        DOMAINS.filter((d) =>
+        domains.filter((d) =>
           [d.name, d.displayName ?? ''].some((v) =>
             v.toLowerCase().includes(term)
           )

@@ -71,7 +71,7 @@ class OpensearchHC5ReactorReproIT {
 
   @Container
   static OpenSearchContainer<?> opensearch =
-      new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.4.0"))
+      new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.10.1"))
           .withStartupTimeout(Duration.ofMinutes(5))
           .withEnv("discovery.type", "single-node")
           .withEnv("DISABLE_SECURITY_PLUGIN", "true")

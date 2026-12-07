@@ -138,10 +138,14 @@ UNITY_CATALOG_QUERY_HISTORY_JOIN = textwrap.dedent(
 UNITY_CATALOG_NATIVE_LINEAGE_TARGET_BY_PATH = "AND target_table_full_name IS NULL"
 
 
+def escape_string_literal(value: str) -> str:
+    """Make a value safe to interpolate between single quotes. Databricks escapes with a backslash, not ''."""
+    return value.replace("\\", "\\\\").replace("'", "\\'")
+
+
 def native_lineage_target_in_catalog(catalog: str) -> str:
     """Scope native lineage to the edges that end in one catalog."""
-    literal = catalog.replace("\\", "\\\\").replace("'", "\\'")
-    return f"AND target_table_catalog = '{literal}'"
+    return f"AND target_table_catalog = '{escape_string_literal(catalog)}'"
 
 
 def unity_catalog_native_lineage_query(

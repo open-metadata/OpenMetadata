@@ -10,14 +10,18 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { applyPatch, deepClone, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { expect } from 'vitest';
-import { page, userEvent } from 'vitest/browser';
+import { Locator, page, userEvent } from 'vitest/browser';
+import { CreateGlossaryTerm } from '../../../generated/api/data/createGlossaryTerm';
 import { Glossary } from '../../../generated/entity/data/glossary';
 import {
   EntityStatus,
   GlossaryTerm,
 } from '../../../generated/entity/data/glossaryTerm';
+// Registers the `getByCSS` locator.
+import '../entity-matrix/entityMatrix';
 import { uid } from '../fixtures/entities';
 import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
@@ -28,6 +32,8 @@ export interface TermNode {
   name: string;
   status?: EntityStatus;
   children?: TermNode[];
+  /** Terms it relates to, by FQN (any glossary served alongside), with the relation type. */
+  related?: { fqn: string; relationType?: string }[];
 }
 
 export const glossaryOf = (name: string, i: number): Glossary => ({
@@ -93,17 +99,23 @@ const page_ = <T>(
   });
 
 export interface TermRequest {
-  /** `list` (a level), `tree` (Expand All) or `search`. */
-  kind: 'list' | 'tree' | 'search';
+  /** `list` (a level), `tree` (Expand All), `search`, `patch` or `create`. */
+  kind: 'list' | 'tree' | 'search' | 'patch' | 'create';
   params: Record<string, string>;
+  /** A `patch`'s JSON-patch body. */
+  ops?: Operation[];
+  /** A `create`'s body. */
+  body?: CreateGlossaryTerm;
 }
 
 /**
  * The Glossary page against an in-memory glossary, answering the way
  * `GlossaryTermResource` does: a level by `directChildrenOf` (filtered by
  * `entityStatus` when sent), the whole tree by `glossary` / `parent` id
- * (Expand All), and `/glossaryTerms/search` matching every term under
- * `glossaryFqn` by name or display name, ignoring case, then by status.
+ * (Expand All), `/glossaryTerms/search` matching every term under
+ * `glossaryFqn` by name or display name, ignoring case, then by status, and
+ * a term PATCH applied to the stored term, and a created term stored under
+ * its parent; later reads return both.
  * Returns the term requests the page sent, in order.
  */
 export const serveGlossaryPage = (
@@ -111,10 +123,32 @@ export const serveGlossaryPage = (
 ) => {
   const requests: TermRequest[] = [];
   const terms = glossaries.flatMap(({ glossary, terms: roots }, i) =>
-    flatten(glossary, roots, `7c2e3f9b-000${i}`)
+    flatten(glossary, roots, `7c2e3f${(0xa0 + i).toString(16)}`)
   );
   const byFqn = (fqn: string) =>
     terms.find((t) => t.fullyQualifiedName === fqn);
+  const nodes = (roots: TermNode[], parentFqn: string): [TermNode, string][] =>
+    roots.flatMap((n) => [
+      [n, `${parentFqn}.${n.name}`] as [TermNode, string],
+      ...nodes(n.children ?? [], `${parentFqn}.${n.name}`),
+    ]);
+  // Relations are stored on both ends, as the server does.
+  glossaries.forEach(({ glossary, terms: roots }) =>
+    nodes(roots, glossary.fullyQualifiedName ?? '').forEach(([node, fqn]) =>
+      node.related?.forEach(({ fqn: other, relationType = 'relatedTo' }) => {
+        const from = byFqn(fqn) as GlossaryTerm;
+        const to = byFqn(other) as GlossaryTerm;
+        from.relatedTerms = [
+          ...(from.relatedTerms ?? []),
+          { relationType, term: ref(to, 'glossaryTerm') },
+        ];
+        to.relatedTerms = [
+          ...(to.relatedTerms ?? []),
+          { relationType, term: ref(from, 'glossaryTerm') },
+        ];
+      })
+    )
+  );
   const statusFilter = (csv: string | null) => (t: GlossaryTerm) =>
     !csv || csv.split(',').includes(t.entityStatus ?? '');
   const descendants = (fqn: string) =>
@@ -144,9 +178,56 @@ export const serveGlossaryPage = (
           ?.glossary
       )
     ),
+    http.get('/api/v1/glossaryTerms/byIds', ({ request }) => {
+      const ids = (new URL(request.url).searchParams.get('ids') ?? '').split(
+        ','
+      );
+
+      // A plain array, unlike the paged listings.
+      return HttpResponse.json(terms.filter((t) => ids.includes(t.id)));
+    }),
     http.get('/api/v1/glossaryTerms/name/:fqn', ({ params }) =>
       HttpResponse.json(byFqn(String(params.fqn)))
     ),
+    http.post('/api/v1/glossaryTerms', async ({ request }) => {
+      const body = (await request.json()) as CreateGlossaryTerm;
+      requests.push({ kind: 'create', params: {}, body });
+      const parent = body.parent ? byFqn(body.parent) : undefined;
+      const glossary = glossaries.find(
+        (g) => g.glossary.fullyQualifiedName === body.glossary
+      )?.glossary as Glossary;
+      const term: GlossaryTerm = {
+        id: uid('7c2e3f9c', terms.length + 1),
+        name: body.name,
+        displayName: body.displayName || body.name,
+        fullyQualifiedName: `${(parent ?? glossary).fullyQualifiedName}.${
+          body.name
+        }`,
+        description: body.description,
+        entityStatus: EntityStatus.Approved,
+        glossary: ref(glossary, 'glossary'),
+        parent: parent && ref(parent, 'glossaryTerm'),
+        childrenCount: 0,
+      };
+      terms.push(term);
+      if (parent) {
+        parent.childrenCount = (parent.childrenCount ?? 0) + 1;
+        parent.children = [
+          ...(parent.children ?? []),
+          ref(term, 'glossaryTerm'),
+        ];
+      }
+
+      return HttpResponse.json(term, { status: 201 });
+    }),
+    http.patch('/api/v1/glossaryTerms/:id', async ({ params, request }) => {
+      const ops = (await request.json()) as Operation[];
+      requests.push({ kind: 'patch', params: { id: String(params.id) }, ops });
+      const i = terms.findIndex((t) => t.id === params.id);
+      terms[i] = applyPatch(deepClone(terms[i]), ops).newDocument;
+
+      return HttpResponse.json(terms[i]);
+    }),
     // A term page's relation types and its asset count: none.
     http.get('/api/v1/relationshipTypes', () => HttpResponse.json(EMPTY_LIST)),
     http.get('/api/v1/search/query', ({ request }) =>
@@ -172,6 +253,12 @@ export const serveGlossaryPage = (
           offset,
         }
       );
+    }),
+    // A term by id, as the page polls it after a move; other paths fall through.
+    http.get('/api/v1/glossaryTerms/:id', ({ params }) => {
+      const term = terms.find((t) => t.id === params.id);
+
+      return term ? HttpResponse.json(term) : undefined;
     }),
     http.get('/api/v1/glossaryTerms', ({ request }) => {
       const parentFqn = new URL(request.url).searchParams.get(
@@ -282,3 +369,53 @@ export const sent = (
       r.kind === kind &&
       Object.entries(match).every(([key, value]) => r.params[key] === value)
   );
+
+// The Add / Edit drawers
+
+/** Opens a drawer from `button` once it has finished sliding in. */
+export const openDrawer = async (button: Locator, heading: string) => {
+  await expect.element(button, { timeout: scaled(60_000) }).toBeVisible();
+
+  await userEvent.click(button);
+
+  await expect
+    .element(page.getByTestId('form-heading'))
+    .toHaveTextContent(heading);
+  // A press while the drawer slides in lands on a moving button and is dropped.
+  await expect
+    .poll(() => document.querySelectorAll('[data-entering]').length)
+    .toBe(0);
+};
+
+export const fillName = (form: Locator, name: string) =>
+  userEvent.fill(form.getByCSS('[id="root/name"]'), name);
+
+export const fillDescription = async (form: Locator, text: string) => {
+  const editor = form.getByCSS('.om-block-editor[contenteditable="true"]');
+  await userEvent.click(editor);
+  await userEvent.keyboard(text);
+
+  await expect.poll(() => editor.element().textContent).toBe(text);
+};
+
+/**
+ * Searches a form's owners / reviewers / domains field for `name` and picks
+ * it, once the debounced search has landed (`other` has left the list).
+ */
+export const pickFormOption = async (
+  form: Locator,
+  field: string,
+  name: string,
+  other: string
+) => {
+  await userEvent.fill(form.getByTestId(field).getByRole('combobox'), name);
+  await expect
+    .element(page.getByRole('option', { name: other }))
+    .not.toBeInTheDocument();
+  await userEvent.click(page.getByRole('option', { name }));
+  // The list stays open after a pick and covers the next field.
+  await userEvent.keyboard('{Escape}');
+
+  await expect.element(page.getByRole('listbox')).not.toBeInTheDocument();
+  await expect.element(form.getByTestId(field)).toHaveTextContent(name);
+};

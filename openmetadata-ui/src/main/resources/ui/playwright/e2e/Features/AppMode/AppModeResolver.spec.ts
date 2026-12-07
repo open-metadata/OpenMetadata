@@ -12,6 +12,7 @@
  */
 
 import { Page, Response } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
 import {
   assertAppMode,
@@ -78,32 +79,36 @@ const simulateAllTabsClosed = (page: Page): Promise<void> =>
   );
 
 test.describe('AppMode — resolver behaviour', { tag: ['@Platform'] }, () => {
-  test('sidebar switcher switches Classic → AI and populates session + hint', async ({
-    page,
-  }) => {
-    await disableAiAppMode(page);
-    await page.goto('/my-data', { waitUntil: 'domcontentloaded' });
-    await waitForAllLoadersToDisappear(page);
+  test(
+    'sidebar switcher switches Classic → AI and populates session + hint',
+    migratedTo.browser(
+      'src/test/browser/app-mode/AppModeSwitcher.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await disableAiAppMode(page);
+      await page.goto('/my-data', { waitUntil: 'domcontentloaded' });
+      await waitForAllLoadersToDisappear(page);
 
-    await test.step('Sanity: starts in Classic', async () => {
-      await expect(page.getByTestId('left-sidebar')).toBeVisible();
-      await assertAppMode(page, 'default');
-    });
+      await test.step('Sanity: starts in Classic', async () => {
+        await expect(page.getByTestId('left-sidebar')).toBeVisible();
+        await assertAppMode(page, 'default');
+      });
 
-    await test.step('Toggle to AI via the sidebar switcher', async () => {
-      await switchToAiModeViaSidebarSwitcher(page);
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
-      await assertAppMode(page, 'ai');
-    });
+      await test.step('Toggle to AI via the sidebar switcher', async () => {
+        await switchToAiModeViaSidebarSwitcher(page);
+        await expect(page.getByTestId('ask-sidebar')).toBeVisible();
+        await assertAppMode(page, 'ai');
+      });
 
-    await test.step('Cross-tab hint is populated with AI', async () => {
-      const { hint } = await readAppModeStorage(page);
+      await test.step('Cross-tab hint is populated with AI', async () => {
+        const { hint } = await readAppModeStorage(page);
 
-      expect(hint?.mode).toBe('ai');
-      // Fresh — ts within the TTL window.
-      expect(Date.now() - (hint?.ts ?? 0)).toBeLessThan(APP_MODE_HINT_TTL_MS);
-    });
-  });
+        expect(hint?.mode).toBe('ai');
+        // Fresh — ts within the TTL window.
+        expect(Date.now() - (hint?.ts ?? 0)).toBeLessThan(APP_MODE_HINT_TTL_MS);
+      });
+    }
+  );
 
   test('refresh preserves AI mode via the session tuple', async ({ page }) => {
     await disableAiAppMode(page);

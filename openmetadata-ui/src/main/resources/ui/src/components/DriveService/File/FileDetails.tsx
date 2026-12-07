@@ -14,17 +14,9 @@ import { Box, ButtonUtility, Tabs } from '@openmetadata/ui-core-components';
 import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
 import { AxiosError } from 'axios';
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityTabs, EntityType, FqnPart } from '../../../enums/entity.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
 import { Tag } from '../../../generated/entity/classification/tag';
@@ -33,8 +25,8 @@ import { PageType } from '../../../generated/system/ui/page';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useFqn } from '../../../hooks/useFqn';
-import { FeedCounts } from '../../../interface/feed.interface';
 import { restoreDriveAsset } from '../../../rest/driveAPI';
 import connectionsRouterClassBase from '../../../utils/ConnectionsRouterClassBase';
 import {
@@ -44,11 +36,6 @@ import {
   getTabLabelMapFromTabs,
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import fileClassBase from '../../../utils/FileClassBase';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
@@ -98,10 +85,6 @@ function FileDetails({
   const [isTabExpanded, setIsTabExpanded] = useState(false);
 
   const { entityFqn: decodedFileFQN } = useFqn({ type: EntityType.FILE });
-
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
 
   const {
     owners,
@@ -190,28 +173,8 @@ function FileDetails({
     return onFileUpdate(updatedFileDetails, 'tags');
   };
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () =>
-    getFeedCounts(EntityType.FILE, decodedFileFQN, handleFeedCount);
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedFileFQN) {
-      fetchEntityTaskCountsInto(decodedFileFQN, setFeedCount);
-    }
-  }, [decodedFileFQN]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedFileFQN) {
-      fetchEntityActivityCountInto(
-        EntityType.FILE,
-        decodedFileFQN,
-        setFeedCount
-      );
-    }
-  }, [decodedFileFQN]);
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.FILE, decodedFileFQN);
 
   const afterDeleteAction = useCallback(
     (isSoftDelete?: boolean) =>
@@ -238,19 +201,12 @@ function FileDetails({
     [filePermissions, deleted]
   );
 
-  useEffect(() => {
-    fetchTaskCounts();
-    fetchActivityCount();
-  }, [filePermissions, decodedFileFQN]);
-
   const tabs = useMemo(() => {
     const tabLabelMap = getTabLabelMapFromTabs(customizedPage?.tabs);
 
     const tabs = fileClassBase.getFileDetailPageTabs({
       activityFeedTab: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.FILE}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}
@@ -288,6 +244,7 @@ function FileDetails({
       EntityTabs.CHILDREN
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     feedCount.totalCount,
     entityName,

@@ -12,6 +12,7 @@
  */
 
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { expect, test as base } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
@@ -123,57 +124,67 @@ test.afterAll('Cleanup', async ({ browser }) => {
   await afterAction();
 });
 
-test('Restricted user sees only their own domains in the navbar dropdown', async ({
-  restrictedUserPage,
-}) => {
-  test.slow(true);
+test(
+  'Restricted user sees only their own domains in the navbar dropdown',
+  migratedTo.split(
+    'src/test/browser/domains/NavbarDomainScope.browser.test.tsx',
+    'DomainIsolationIT#test_domainListing_restrictedUserSeesOnlyOwnDomains'
+  ),
+  async ({ restrictedUserPage }) => {
+    test.slow(true);
 
-  await openDomainDropdown(restrictedUserPage);
+    await openDomainDropdown(restrictedUserPage);
 
-  await expect(
-    restrictedUserPage.getByTestId('tree-node-All Domains')
-  ).toBeVisible();
-  await expect(
-    restrictedUserPage.getByTestId(
-      `tree-node-${ownedDomainA.responseData.fullyQualifiedName}`
-    )
-  ).toBeVisible();
-  await expect(
-    restrictedUserPage.getByTestId(
-      `tree-node-${ownedDomainB.responseData.fullyQualifiedName}`
-    )
-  ).toBeVisible();
-  await expect(
-    restrictedUserPage.getByTestId(
-      `tree-node-${foreignDomain.responseData.fullyQualifiedName}`
-    )
-  ).toHaveCount(0);
-});
+    await expect(
+      restrictedUserPage.getByTestId('tree-node-All Domains')
+    ).toBeVisible();
+    await expect(
+      restrictedUserPage.getByTestId(
+        `tree-node-${ownedDomainA.responseData.fullyQualifiedName}`
+      )
+    ).toBeVisible();
+    await expect(
+      restrictedUserPage.getByTestId(
+        `tree-node-${ownedDomainB.responseData.fullyQualifiedName}`
+      )
+    ).toBeVisible();
+    await expect(
+      restrictedUserPage.getByTestId(
+        `tree-node-${foreignDomain.responseData.fullyQualifiedName}`
+      )
+    ).toHaveCount(0);
+  }
+);
 
-test('Admin sees every domain and the All Domains option', async ({
-  adminPage,
-}) => {
-  test.slow(true);
+test(
+  'Admin sees every domain and the All Domains option',
+  migratedTo.split(
+    'src/test/browser/domains/NavbarDomainScope.browser.test.tsx',
+    'DomainIsolationIT#test_domainListing_restrictedUserSeesOnlyOwnDomains'
+  ),
+  async ({ adminPage }) => {
+    test.slow(true);
 
-  await openDomainDropdown(adminPage);
+    await openDomainDropdown(adminPage);
 
-  const allDomainsNode = adminPage.getByTestId('tree-node-All Domains');
+    const allDomainsNode = adminPage.getByTestId('tree-node-All Domains');
 
-  await expect(allDomainsNode).toBeVisible();
-  // Scope is All by default, so that row must read as the active one.
-  await expect(allDomainsNode).toHaveAttribute('data-selected', 'true');
+    await expect(allDomainsNode).toBeVisible();
+    // Scope is All by default, so that row must read as the active one.
+    await expect(allDomainsNode).toHaveAttribute('data-selected', 'true');
 
-  await searchDomainInDropdownTree(adminPage, ownedDomainA);
-  await expect(
-    adminPage.getByTestId(
-      `tree-node-${ownedDomainA.responseData.fullyQualifiedName}`
-    )
-  ).toBeVisible();
+    await searchDomainInDropdownTree(adminPage, ownedDomainA);
+    await expect(
+      adminPage.getByTestId(
+        `tree-node-${ownedDomainA.responseData.fullyQualifiedName}`
+      )
+    ).toBeVisible();
 
-  await searchDomainInDropdownTree(adminPage, foreignDomain);
-  await expect(
-    adminPage.getByTestId(
-      `tree-node-${foreignDomain.responseData.fullyQualifiedName}`
-    )
-  ).toBeVisible();
-});
+    await searchDomainInDropdownTree(adminPage, foreignDomain);
+    await expect(
+      adminPage.getByTestId(
+        `tree-node-${foreignDomain.responseData.fullyQualifiedName}`
+      )
+    ).toBeVisible();
+  }
+);
