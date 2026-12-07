@@ -170,7 +170,11 @@ const DocumentPreviewPanel: FC<DocumentPreviewPanelProps> = ({
           )}
         </Card>
 
-        <DocumentGovernanceCard file={file} onFileUpdated={onFileUpdated} />
+        <DocumentGovernanceCard
+          file={file}
+          onFileRefreshed={onFileRefreshed}
+          onFileUpdated={onFileUpdated}
+        />
 
         <ExtractedMemoriesCard
           sourceId={file.id}

@@ -840,30 +840,33 @@ describe('DocumentPreviewPanel — governance', () => {
     ]);
   });
 
-  it('replaces the tier and keeps the other tags after a tier change', () => {
-    mockPermissions(true);
-    const onFileUpdated = renderGoverned();
+  it.each([
+    ['tier', 'tier-section'],
+    ['domain', 'domains-section'],
+  ])(
+    'refreshes the document from the server after a %s change',
+    async (_, testId) => {
+      mockPermissions(true);
+      const stored = { ...governedFile, version: 0.2, updatedAt: 2 };
+      (getContextFileById as jest.Mock).mockResolvedValue(stored);
+      const onFileRefreshed = jest.fn();
+      const onFileUpdated = jest.fn();
+      renderWithQueryClient(
+        <DocumentPreviewPanel
+          file={governedFile}
+          url="http://x"
+          onClose={jest.fn()}
+          onFileRefreshed={onFileRefreshed}
+          onFileUpdated={onFileUpdated}
+        />
+      );
 
-    fireEvent.click(screen.getByTestId('tier-section'));
+      fireEvent.click(screen.getByTestId(testId));
 
-    expect(onFileUpdated).toHaveBeenCalledWith({
-      ...governedFile,
-      tags: [
-        glossaryTerm,
-        { tagFQN: 'Tier.Tier2', source: TagSource.Classification },
-      ],
-    });
-  });
+      await waitFor(() => expect(onFileRefreshed).toHaveBeenCalledWith(stored));
 
-  it('hands up the new domains after a domain change', () => {
-    mockPermissions(true);
-    const onFileUpdated = renderGoverned();
-
-    fireEvent.click(screen.getByTestId('domains-section'));
-
-    expect(onFileUpdated).toHaveBeenCalledWith({
-      ...governedFile,
-      domains: [{ id: 'domain-1', type: 'domain' }],
-    });
-  });
+      expect(getContextFileById).toHaveBeenCalledWith('file-1');
+      expect(onFileUpdated).not.toHaveBeenCalled();
+    }
+  );
 });

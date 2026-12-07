@@ -66,7 +66,10 @@ export interface DocumentPreviewPanelProps {
 
 export interface DocumentGovernanceCardProps {
   file: ContextFile;
+  /** Takes a PATCH response, which carries stored fields only. */
   onFileUpdated?: (file: ContextFile) => void;
+  /** Takes a full read of the file, which carries every field the Documents list reads. */
+  onFileRefreshed?: (file: ContextFile) => void;
 }
 
 export interface FolderPickerMenuProps {

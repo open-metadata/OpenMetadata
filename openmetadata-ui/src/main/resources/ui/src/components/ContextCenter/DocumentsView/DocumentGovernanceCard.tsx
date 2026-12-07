@@ -23,8 +23,8 @@ import { EntityReference } from '../../../generated/entity/type';
 import { TagLabel } from '../../../generated/type/tagLabel';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useEntityRules } from '../../../hooks/useEntityRules';
-import { updateContextFile } from '../../../rest/assetAPI';
-import { getTierTags, isTierTag } from '../../../utils/TablePureUtils';
+import { getContextFileById, updateContextFile } from '../../../rest/assetAPI';
+import { getTierTags } from '../../../utils/TablePureUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import DomainsSection from '../../common/DomainsSection/DomainsSection';
 import GlossaryTermsSection from '../../common/GlossaryTermsSection/GlossaryTermsSection';
@@ -37,6 +37,7 @@ import { DocumentGovernanceCardProps } from './DocumentsView.interface';
 const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
   file,
   onFileUpdated,
+  onFileRefreshed,
 }) => {
   const { t } = useTranslation();
   const { entityRules } = useEntityRules(EntityType.CONTEXT_FILE);
@@ -99,22 +100,15 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
     [patchFile, t]
   );
 
-  const handleTierUpdate = useCallback(
-    (newTier?: TagLabel) =>
-      onFileUpdated?.({
-        ...file,
-        tags: [
-          ...(file.tags ?? []).filter((tag) => !isTierTag(tag.tagFQN)),
-          ...(newTier ? [newTier] : []),
-        ],
-      }),
-    [file, onFileUpdated]
-  );
-
-  const handleDomainUpdate = useCallback(
-    (domains: EntityReference[]) => onFileUpdated?.({ ...file, domains }),
-    [file, onFileUpdated]
-  );
+  // TierSection and DomainsSection save on their own and hand up only the field, so re-read the
+  // file to keep its version, updatedAt and updatedBy in step with what the server stored.
+  const reloadFile = useCallback(async () => {
+    try {
+      onFileRefreshed?.(await getContextFileById(file.id));
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+    }
+  }, [file.id, onFileRefreshed]);
 
   return (
     <Card className="tw:shrink-0" data-testid="document-governance-card">
@@ -153,7 +147,7 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
           entityType={EntityType.CONTEXT_FILE}
           hasPermission={canEditDomains}
           key={`domains-${file.id}-${file.domains?.length ?? 0}`}
-          onDomainUpdate={handleDomainUpdate}
+          onDomainUpdate={reloadFile}
         />
         <TierSection
           entityId={file.id}
@@ -162,7 +156,7 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
           key={`tier-${file.id}-${tier?.tagFQN ?? 'no-tier'}`}
           tags={file.tags}
           tier={tier}
-          onTierUpdate={handleTierUpdate}
+          onTierUpdate={reloadFile}
         />
         <GlossaryTermsSection
           entityId={file.id}
