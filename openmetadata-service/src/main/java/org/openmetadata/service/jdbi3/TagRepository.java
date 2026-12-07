@@ -590,6 +590,7 @@ public class TagRepository extends EntityRepository<Tag> {
     daoCollection
         .tagUsageDAO()
         .deleteTagLabels(TagSource.CLASSIFICATION.ordinal(), entity.getFullyQualifiedName());
+    invalidateCachedTagsOfAssetsTaggedWith(entity.getFullyQualifiedName());
 
     // Remove this tag from policy rule conditions
     PolicyConditionUpdater.updateAllPolicyConditions(

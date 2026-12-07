@@ -2292,6 +2292,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     daoCollection
         .tagUsageDAO()
         .deleteTagLabels(TagSource.GLOSSARY.ordinal(), entity.getFullyQualifiedName());
+    invalidateCachedTagsOfAssetsTaggedWith(entity.getFullyQualifiedName());
 
     PolicyConditionUpdater.updateAllPolicyConditions(
         condition ->
