@@ -91,6 +91,7 @@ import org.openmetadata.service.resources.context.MemoryExtractionAccess;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.security.listaccess.CallerScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.EntityUtil;
@@ -261,13 +262,17 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     RestUtil.validateCursors(before, after);
     OperationContext operationContext = new OperationContext(entityType, getViewOperations(fields));
     ResourceContextInterface resourceContext = filter.getResourceContext(entityType);
-    authorizer.authorize(securityContext, operationContext, resourceContext);
+    // Scoped like an unordered listing: a check on the type alone refuses the whole list when a
+    // rule depends on the row, as "deny unless isOwner()" does
+    // (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read).
+    CallerScope scope = listScope(securityContext, fields);
+    authorizeListing(securityContext, operationContext, resourceContext, scope);
     EntityUtil.addDomainQueryParam(securityContext, filter, entityType);
     ResultList<ContextFile> resultList =
         repository.listByUpdatedAt(
             uriInfo,
             fields,
-            filter,
+            filter.withAccessScope(scope),
             limit,
             ListCursors.unseal(before),
             ListCursors.unseal(after),

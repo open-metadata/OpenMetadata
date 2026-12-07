@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.apache.http.client.HttpResponseException;
 import org.junit.jupiter.api.Test;
@@ -925,6 +926,63 @@ class ContextFileIT {
   }
 
   @Test
+  void testAnOwnerRuleLeavesOnlyOwnedDocumentsInEveryListing(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    User reader = userSeeingOnlyDocuments(ns, "OwnedDocs", "!isOwner()", List.of());
+    Table asset = createTable(ns);
+    ContextFile owned =
+        createFile(
+            admin,
+            uploadedFile(ns.prefix("owned-doc")).withOwners(List.of(reader.getEntityReference())));
+    ContextFile unowned = createFile(admin, uploadedFile(ns.prefix("unowned-doc")));
+    changeLinks(HttpMethod.PUT, owned.getId(), List.of(asset.getEntityReference()));
+    changeLinks(HttpMethod.PUT, unowned.getId(), List.of(asset.getEntityReference()));
+    RestClient readerRest = RestClient.forUser(reader.getEmail(), new String[] {});
+    String linkedToAsset = FILE_PATH + "?limit=100&relatedEntityId=" + asset.getId();
+
+    assertEquals(Set.of(owned.getId()), listedIds(readListing(readerRest, linkedToAsset)));
+    assertEquals(
+        Set.of(owned.getId()),
+        listedIds(readListing(readerRest, linkedToAsset + "&orderBy=DESC")),
+        "the ordered listing the Documents page and an asset page read is scoped the same way");
+    assertEquals(200, statusOf(readerRest, FILE_PATH + "/" + owned.getId()));
+    assertEquals(403, statusOf(readerRest, FILE_PATH + "/" + unowned.getId()));
+  }
+
+  @Test
+  void testADomainRuleLeavesOnlyDocumentsInTheCallersDomain(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    DomainService domains = new DomainService(SdkClients.adminClient().getHttpClient());
+    Domain mine = domains.create(aggregateDomain(ns.prefix("my-domain")));
+    Domain other = domains.create(aggregateDomain(ns.prefix("other-domain")));
+    User reader =
+        userSeeingOnlyDocuments(
+            ns, "DomainDocs", "!hasDomain()", List.of(mine.getFullyQualifiedName()));
+    Table asset = createTable(ns);
+    ContextFile inMine =
+        createFile(
+            admin,
+            uploadedFile(ns.prefix("mine-doc")).withDomains(List.of(mine.getFullyQualifiedName())));
+    ContextFile inOther =
+        createFile(
+            admin,
+            uploadedFile(ns.prefix("other-doc"))
+                .withDomains(List.of(other.getFullyQualifiedName())));
+    for (ContextFile file : List.of(inMine, inOther)) {
+      changeLinks(HttpMethod.PUT, file.getId(), List.of(asset.getEntityReference()));
+    }
+    RestClient readerRest = RestClient.forUser(reader.getEmail(), new String[] {});
+
+    assertEquals(
+        Set.of(inMine.getId()),
+        listedIds(
+            readListing(
+                readerRest,
+                FILE_PATH + "?limit=100&orderBy=DESC&relatedEntityId=" + asset.getId())));
+    assertEquals(403, statusOf(readerRest, FILE_PATH + "/" + inOther.getId()));
+  }
+
+  @Test
   void testRelatedEntitiesRejectKnowledgeEntities(TestNamespace ns) throws HttpResponseException {
     RestClient rest = RestClient.admin();
     ContextFile file = createFile(rest, uploadedFile(ns.prefix("knowledge-link")));
@@ -997,6 +1055,67 @@ class ContextFileIT {
 
   private static OpenMetadataClient userClient(User user) {
     return SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
+  }
+
+  /** A user denied every document the rule's condition refuses, as a row-level policy would. */
+  private static User userSeeingOnlyDocuments(
+      TestNamespace ns, String label, String denyCondition, List<String> domains) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(ns.prefix(label))
+                    .withDescription("Denies the documents " + denyCondition + " refuses")
+                    .withRules(
+                        List.of(
+                            new Rule()
+                                .withName(label + "Rule")
+                                .withResources(List.of(Entity.CONTEXT_FILE))
+                                .withOperations(
+                                    List.of(
+                                        MetadataOperation.VIEW_ALL,
+                                        MetadataOperation.VIEW_BASIC,
+                                        MetadataOperation.EDIT_ALL))
+                                .withEffect(Rule.Effect.DENY)
+                                .withCondition(denyCondition))));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(ns.prefix(label + "Role"))
+                    .withDescription("Role scoping documents by " + denyCondition)
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    String name = ("cf" + ns.uniqueShortId()).replaceAll("[^a-zA-Z0-9]", "").toLowerCase();
+    return admin
+        .users()
+        .create(
+            new CreateUser()
+                .withName(name)
+                .withEmail(name + "@test.openmetadata.org")
+                .withRoles(List.of(role.getId()))
+                .withDomains(domains));
+  }
+
+  private static CreateDomain aggregateDomain(String name) {
+    return new CreateDomain()
+        .withName(name)
+        .withDomainType(CreateDomain.DomainType.AGGREGATE)
+        .withDescription("Domain " + name);
+  }
+
+  private static Set<UUID> listedIds(JsonNode listing) {
+    return StreamSupport.stream(listing.get("data").spliterator(), false)
+        .map(row -> UUID.fromString(row.get("id").asText()))
+        .collect(Collectors.toSet());
+  }
+
+  private static int statusOf(RestClient rest, String path) {
+    try (Response response = rest.rawGet(path)) {
+      return response.getStatus();
+    }
   }
 
   /** A user who may not view a table it does not own, as a domain-only policy would hide it. */
