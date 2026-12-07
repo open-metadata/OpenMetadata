@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -628,9 +629,10 @@ public class LineageUtil {
   }
 
   /**
-   * The lineage root among the indexed documents sharing one FQN: the live one, or the deleted one
-   * when none is live (ADR:2026-12-07-search-lineage-roots-resolve-by-type-and-id). Two candidates
-   * left means two entity types share the FQN, so the caller has to name the type.
+   * The lineage root among the indexed documents sharing one FQN: a live one, or a deleted one when
+   * none is live (ADR:2026-12-07-search-lineage-roots-resolve-by-type-and-id). Candidates of two
+   * entity types mean the caller has to name the type; copies of one type (e.g. a document a failed
+   * delete left behind) resolve to the lowest id, so the pick does not depend on hit order.
    */
   public static Optional<Map<String, Object>> selectLineageRoot(
       List<Map<String, Object>> candidates) {
@@ -639,14 +641,16 @@ public class LineageUtil {
             .filter(doc -> !Boolean.TRUE.equals(doc.get(Entity.FIELD_DELETED)))
             .toList();
     List<Map<String, Object>> roots = live.isEmpty() ? candidates : live;
-    if (roots.size() > 1) {
+    List<Object> types =
+        roots.stream().map(doc -> doc.get(Entity.FIELD_ENTITY_TYPE)).distinct().toList();
+    if (types.size() > 1) {
       throw new IllegalArgumentException(
           String.format(
               "Lineage root '%s' matches entity types %s; specify its entity type",
-              roots.getFirst().get(Entity.FIELD_FULLY_QUALIFIED_NAME),
-              roots.stream().map(doc -> doc.get(Entity.FIELD_ENTITY_TYPE)).toList()));
+              roots.getFirst().get(Entity.FIELD_FULLY_QUALIFIED_NAME), types));
     }
-    return roots.stream().findFirst();
+    return roots.stream()
+        .min(Comparator.comparing(doc -> Objects.toString(doc.get(ROOT_ID_FIELD), "")));
   }
 
   private static EntityReference rootReference(Map<String, Object> doc) {

@@ -4,12 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.awaitility.core.ThrowingRunnable;
 import org.junit.jupiter.api.Test;
@@ -19,7 +22,9 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
+import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -37,6 +42,7 @@ import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchRepository;
 
 /**
  * Search lineage roots its graph on the entity the request names by type and FQN, so a chart and a
@@ -144,6 +150,76 @@ public class LineageRootTypeIT {
         chartBlind,
         "getLineageByEntityCount",
         typed(shared.chart(), "entityType", Map.of("direction", "Upstream", "nodeDepth", "1")));
+  }
+
+  @Test
+  void anOrphanDocumentSharingTheRootsTypeAndFqnDoesNotDisplaceTheRoot(TestNamespace ns) {
+    assumeTrue(!OssTestServer.isExternalMode(), "Writes a search document directly");
+    String schema = DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName();
+    Table root = TableTestFactory.createWithName(ns, schema, "orphaned_root");
+    Table downstream = TableTestFactory.createWithName(ns, schema, "orphaned_down");
+    addEdge(root.getEntityReference(), downstream.getEntityReference());
+    awaitIndexed(
+        () ->
+            assertTrue(
+                lineage(
+                        admin(),
+                        "getLineage/Downstream",
+                        Map.of(
+                            "fqn",
+                            root.getFullyQualifiedName(),
+                            "type",
+                            Entity.TABLE,
+                            "downstreamDepth",
+                            "1"))
+                    .path("nodes")
+                    .has(downstream.getFullyQualifiedName())));
+    String orphanPath = indexOrphanCopy(root);
+    try {
+      String fqn = root.getFullyQualifiedName();
+      Map<String, String> typed =
+          Map.of("fqn", fqn, "type", Entity.TABLE, "upstreamDepth", "0", "downstreamDepth", "1");
+      Map<String, String> untyped =
+          Map.of("fqn", fqn, "upstreamDepth", "0", "downstreamDepth", "1");
+      for (Map<String, String> query : List.of(typed, untyped)) {
+        JsonNode nodes = lineage(admin(), "getLineage", query).path("nodes");
+        assertEquals(
+            root.getId().toString(), nodes.path(fqn).at("/entity/id").asText(), "" + query);
+        assertTrue(nodes.has(downstream.getFullyQualifiedName()), "" + query);
+      }
+      JsonNode page =
+          lineage(
+                  admin(),
+                  "getLineageByEntityCount",
+                  Map.of(
+                      "fqn",
+                      fqn,
+                      "entityType",
+                      Entity.TABLE,
+                      "direction",
+                      "Downstream",
+                      "nodeDepth",
+                      "1"))
+              .path("nodes");
+      assertTrue(page.has(downstream.getFullyQualifiedName()));
+    } finally {
+      new SearchClient(OssTestServer.defaultHandle()).delete(orphanPath + "?refresh=true");
+    }
+  }
+
+  /** Indexes a copy of the table's document under a new id, as a failed delete leaves behind. */
+  private static String indexOrphanCopy(Table table) {
+    SearchRepository repository = Entity.getSearchRepository();
+    String alias =
+        repository.getIndexMapping(Entity.TABLE).getIndexName(repository.getClusterAlias());
+    SearchClient search = new SearchClient(OssTestServer.defaultHandle());
+    JsonNode doc = search.get("/" + alias + "/_doc/" + table.getId());
+    UUID orphanId = UUID.randomUUID();
+    ObjectNode source = (ObjectNode) doc.path("_source");
+    source.put("id", orphanId.toString());
+    String path = "/" + doc.path("_index").asText() + "/_doc/" + orphanId;
+    search.put(path + "?refresh=true", source.toString());
+    return path;
   }
 
   private static void assertOwnGraph(Root root, Root other) {

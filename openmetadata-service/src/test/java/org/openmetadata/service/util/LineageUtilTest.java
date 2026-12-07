@@ -979,6 +979,19 @@ class LineageUtilTest {
   }
 
   @Test
+  void lineageRootPicksOneOfTwoLiveDocumentsOfTheSameTypeWhateverTheirOrder() {
+    Map<String, Object> table = rootDoc("table", false);
+    Map<String, Object> orphanCopy = rootDoc("table", false);
+    Map<String, Object> expected =
+        table.get("id").toString().compareTo(orphanCopy.get("id").toString()) < 0
+            ? table
+            : orphanCopy;
+
+    assertEquals(Optional.of(expected), LineageUtil.selectLineageRoot(List.of(table, orphanCopy)));
+    assertEquals(Optional.of(expected), LineageUtil.selectLineageRoot(List.of(orphanCopy, table)));
+  }
+
+  @Test
   void entityTypeFilterTermsOnTheEntityType() {
     assertNull(LineageUtil.entityTypeFilter(null));
     assertEquals(

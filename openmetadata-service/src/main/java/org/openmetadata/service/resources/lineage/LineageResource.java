@@ -209,14 +209,26 @@ public class LineageResource {
     }
     EntityReference root =
         nullOrEmpty(entityType)
-            ? Entity.getSearchRepository()
-                .getLineageRoot(fqn)
-                .orElseThrow(() -> EntityNotFoundException.byName(fqn))
+            ? indexedLineageRoot(fqn)
             : Entity.getEntityReferenceByName(entityType, fqn, Include.ALL);
     if (!getSubjectContext(securityContext).isAdmin()) {
       authorizeLineageRootView(securityContext, root);
     }
     return root;
+  }
+
+  /**
+   * The index names the root's type; its id comes from the database, so a stale copy of the
+   * document (e.g. one a failed delete left behind) cannot stand in for the entity.
+   */
+  private static EntityReference indexedLineageRoot(String fqn) throws IOException {
+    EntityReference indexed =
+        Entity.getSearchRepository()
+            .getLineageRoot(fqn)
+            .orElseThrow(() -> EntityNotFoundException.byName(fqn));
+    return Entity.hasEntityRepository(indexed.getType())
+        ? Entity.getEntityReferenceByName(indexed.getType(), fqn, Include.ALL)
+        : indexed;
   }
 
   private void authorizeLineageRootView(SecurityContext securityContext, EntityReference root) {
