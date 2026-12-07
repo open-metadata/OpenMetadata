@@ -16,9 +16,11 @@ import {
   createContext,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Badge } from '@/components/base/badges/badges';
 import { Box } from '@/components/base/box/box';
 import { Card } from '@/components/base/card/card';
@@ -31,7 +33,13 @@ import { Typography } from '@/components/foundations/typography';
 import { useCoreTranslation } from '@/i18n/useCoreTranslation';
 import { cx, sortCx } from '@/utils/cx';
 import { isReactComponent } from '@/utils/is-react-component';
-import { ChevronLeft, ChevronRight, Clock, Lock01 } from '../../../icons';
+import {
+  Alert,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Lock01,
+} from '../../../icons';
 import { Owner } from '../owner/owner';
 import type {
   ContextCardDescriptionProps,
@@ -45,6 +53,7 @@ import type {
   ContextCardRowsProps,
   ContextCardStatusProps,
   ContextCardStatusType,
+  ContextCardStripProps,
   ContextCardTone,
   ContextCardVisualProps,
 } from './context-card.types';
@@ -152,6 +161,35 @@ const CardColorContext = createContext<CardColor>('blue');
 const resolveColor = (family: ContextCardFamily, tone?: ContextCardTone) =>
   tone ?? FAMILY_COLOR[family];
 
+// The strip sits below the card on a tinted frame, in the status colour.
+const STRIP_STYLES = sortCx({
+  error: {
+    frame: 'tw:bg-utility-error-100',
+    text: 'tw:text-error-primary',
+    icon: 'tw:text-fg-error-primary',
+  },
+  warning: {
+    frame: 'tw:bg-utility-warning-100',
+    text: 'tw:text-warning-primary',
+    icon: 'tw:text-fg-warning-primary',
+  },
+  success: {
+    frame: 'tw:bg-utility-success-100',
+    text: 'tw:text-success-primary',
+    icon: 'tw:text-fg-success-primary',
+  },
+});
+
+interface StripSlot {
+  node: HTMLDivElement | null;
+  setTone: (tone: ContextCardTone | null) => void;
+}
+
+const StripContext = createContext<StripSlot>({
+  node: null,
+  setTone: () => undefined,
+});
+
 const ContextCardRoot = ({
   family,
   tone,
@@ -160,31 +198,50 @@ const ContextCardRoot = ({
   ...props
 }: ContextCardProps) => {
   const color = resolveColor(family, tone);
+  const [stripNode, setStripNode] = useState<HTMLDivElement | null>(null);
+  const [stripTone, setStripTone] = useState<ContextCardTone | null>(null);
+  const strip = useMemo(
+    () => ({ node: stripNode, setTone: setStripTone }),
+    [stripNode]
+  );
 
   return (
     <CardColorContext.Provider value={color}>
-      <div
-        data-family={family}
-        data-testid="context-card"
-        data-tone={tone}
-        {...props}
-        className={cx(
-          // Fixed width, height from content, never scrolls: no max-height and no overflow.
-          'tw:box-border tw:flex tw:w-89 tw:flex-col tw:gap-3.5 tw:rounded-3xl tw:bg-surface tw:p-4.5 tw:text-primary tw:shadow-lg',
-          'tw:outline-1 tw:-outline-offset-1 tw:outline-secondary',
-          // A static preview: nothing inside reacts to the pointer (no chip,
-          // badge, avatar or caller-supplied node can open a popover, show a
-          // tooltip or navigate), except the card's own controls, which carry
-          // `data-card-control`. The surface itself keeps the pointer, so the
-          // hover card stays open while the pointer is over it.
-          // pointer-events is inherited, so a control must turn it back on, or
-          // it takes `none` from its parent.
-          'tw:[&_*:not([data-card-control])]:pointer-events-none tw:[&_[data-card-control]]:pointer-events-auto',
-          COLOR_STYLES[color].wash,
-          className
-        )}>
-        {children}
-      </div>
+      <StripContext.Provider value={strip}>
+        <div
+          className={cx(
+            // Fixed width, height from content, never scrolls: no max-height
+            // and no overflow. With a strip, the frame shows below the card in
+            // the strip's tone.
+            'tw:box-border tw:flex tw:w-89 tw:flex-col tw:rounded-3xl tw:shadow-lg',
+            stripTone && STRIP_STYLES[stripTone].frame
+          )}
+          data-strip={stripTone ?? undefined}
+          data-testid="context-card-frame">
+          <div
+            data-family={family}
+            data-testid="context-card"
+            data-tone={tone}
+            {...props}
+            className={cx(
+              'tw:box-border tw:flex tw:w-full tw:flex-col tw:gap-3.5 tw:rounded-3xl tw:bg-surface tw:p-4.5 tw:text-primary',
+              'tw:outline-1 tw:-outline-offset-1 tw:outline-secondary',
+              // A static preview: nothing inside reacts to the pointer (no chip,
+              // badge, avatar or caller-supplied node can open a popover, show a
+              // tooltip or navigate), except the card's own controls, which carry
+              // `data-card-control`. The surface itself keeps the pointer, so the
+              // hover card stays open while the pointer is over it.
+              // pointer-events is inherited, so a control must turn it back on, or
+              // it takes `none` from its parent.
+              'tw:[&_*:not([data-card-control])]:pointer-events-none tw:[&_[data-card-control]]:pointer-events-auto',
+              COLOR_STYLES[color].wash,
+              className
+            )}>
+            {children}
+          </div>
+          <div ref={setStripNode} />
+        </div>
+      </StripContext.Provider>
     </CardColorContext.Provider>
   );
 };
@@ -664,6 +721,48 @@ const ContextCardNoAccess = () => {
 };
 
 /**
+ * A one-line notice below the card, such as an open incident. It renders into
+ * the frame outside the card surface and tints the frame in its tone, so it
+ * can sit anywhere among the card's children.
+ */
+const ContextCardStrip = ({
+  tone = 'error',
+  children,
+}: ContextCardStripProps) => {
+  const { node, setTone } = useContext(StripContext);
+
+  useLayoutEffect(() => {
+    setTone(tone);
+
+    return () => setTone(null);
+  }, [setTone, tone]);
+
+  return node
+    ? createPortal(
+        <Box
+          align="center"
+          className="tw:gap-1.75 tw:px-4 tw:pt-2.25 tw:pb-2.5"
+          data-testid="context-card-strip"
+          justify="center">
+          <Alert
+            aria-hidden
+            className={cx('tw:shrink-0', STRIP_STYLES[tone].icon)}
+            size={14}
+          />
+          <Typography
+            ellipsis
+            className={STRIP_STYLES[tone].text}
+            size="text-xs"
+            weight="semibold">
+            {children}
+          </Typography>
+        </Box>,
+        node
+      )
+    : null;
+};
+
+/**
  * The entity hover card's face: a 356 px soft card with a family-colour wash.
  * It renders without a trigger; `ContextHoverCard` puts it in a `HoverCard`.
  * Each slot applies its own rule, so callers pass data, not layout.
@@ -677,4 +776,5 @@ export const ContextCard = Object.assign(ContextCardRoot, {
   Rows: ContextCardRows,
   Pager: ContextCardPager,
   NoAccess: ContextCardNoAccess,
+  Strip: ContextCardStrip,
 });

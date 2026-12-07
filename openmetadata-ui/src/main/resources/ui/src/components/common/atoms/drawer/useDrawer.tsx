@@ -32,6 +32,8 @@ export interface DrawerConfig {
   children?: ReactNode;
   defaultOpen?: boolean;
   testId?: string;
+  /** Accessible name of the drawer's dialog; a dialog without one is announced by role only. */
+  ariaLabel?: string;
   className?: string;
   /**
    * Animates width changes over the Form Hint column's 240ms collapse, so the
@@ -72,6 +74,7 @@ export const useDrawer = (config: DrawerConfig = {}) => {
   const drawer = useMemo(
     () => (
       <SlideoutMenu
+        aria-label={config.ariaLabel}
         className={({ isEntering, isExiting }) =>
           // Not while sliding in or out: `duration-*` also sets the slide
           // animation's duration.
@@ -96,6 +99,7 @@ export const useDrawer = (config: DrawerConfig = {}) => {
       open,
       config.children,
       config.testId,
+      config.ariaLabel,
       config.closeOnBackdrop,
       config.className,
       config.animateWidth,
