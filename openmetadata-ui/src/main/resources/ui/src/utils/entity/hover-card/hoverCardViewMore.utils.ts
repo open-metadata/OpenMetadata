@@ -10,7 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
+import entityUtilClassBase from '../../EntityUtilClassBase';
+import type { HoverCardConfig } from './hoverCard.types';
 
 /**
  * Where the card's View more leads.
@@ -23,9 +24,9 @@ import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
  */
 export const getHoverCardViewMoreHref = (
   entityType: string,
-  fqn: string
+  fqn: string,
+  config: HoverCardConfig | undefined
 ): string | undefined => {
-  const config = entityUtilClassBase.getHoverCardConfig(entityType);
   let href: string | undefined;
 
   if (config?.viewMoreHref) {
