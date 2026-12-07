@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../../constant/migration';
 import { Page } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../../constant/config';
 import { TaskClass } from '../../../support/entity/TaskClass';
@@ -79,7 +80,7 @@ const openMyTasks = async (page: Page) => {
 };
 
 test.describe('Landing page my tasks', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
-  test('lists the viewer’s task and counts the open total from the server', async ({
+  test('lists the viewer’s task and counts the open total from the server', migratedTo.browser('src/test/browser/tasks/LandingPageMyTasks.browser.test.tsx'), async ({
     page,
     approvalTask,
   }) => {
@@ -104,7 +105,7 @@ test.describe('Landing page my tasks', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
 
   // The row used to link to an entity sub-route the app never registered, so
   // it opened a blank page. A task about no asset opens the viewer's task list.
-  test('opens a task on a page that shows it', async ({
+  test('opens a task on a page that shows it', migratedTo.browser('src/test/browser/tasks/LandingPageMyTasks.browser.test.tsx'), async ({
     page,
     approvalTask,
   }) => {
@@ -129,7 +130,7 @@ test.describe('Landing page my tasks', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     ).toBeVisible();
   });
 
-  test('rejects a selected approval from the selection bar', async ({
+  test('rejects a selected approval from the selection bar', migratedTo.browser('src/test/browser/tasks/LandingPageMyTasks.browser.test.tsx'), async ({
     page,
     approvalTask,
   }) => {
@@ -161,7 +162,7 @@ test.describe('Landing page my tasks', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     await expect(bar).toHaveCount(0);
   });
 
-  test('sends the viewer to their tasks from the footer', async ({
+  test('sends the viewer to their tasks from the footer', migratedTo.browser('src/test/browser/tasks/LandingPageMyTasks.browser.test.tsx'), async ({
     page,
     approvalTask,
   }) => {
