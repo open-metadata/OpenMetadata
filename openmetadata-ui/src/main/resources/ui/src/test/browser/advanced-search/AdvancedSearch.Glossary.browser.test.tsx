@@ -1,5 +1,5 @@
 /*
- *  Copyright 2025 Collate.
+ *  Copyright 2026 Collate.
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
  *  You may obtain a copy of the License at
@@ -10,25 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-@import '../../../../styles/variables.less';
 
-.view-all-container {
-  margin-top: var(--om-space-8);
-  text-align: end;
-  width: 100%;
-  padding-right: var(--om-space-16);
-}
-.entity-summary-panel-tab-content .permission-error-placeholder {
-  height: auto;
-  border: none;
-}
-.empty-state {
-  margin-top: var(--om-space-60);
-}
-.entity-summary-panel-tab-content .entity-button:hover {
-  background-color: transparent;
-}
+import { describeAdvancedSearchField } from './advancedSearchField.contract';
 
-.table-col-min-width {
-  min-width: 80px;
-}
+describeAdvancedSearchField({
+  id: 'Glossary',
+  name: 'glossary.name.keyword',
+  suggestField: { index: 'glossary', field: 'displayName.keyword' },
+});

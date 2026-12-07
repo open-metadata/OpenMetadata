@@ -1,5 +1,5 @@
 /*
- *  Copyright 2023 Collate.
+ *  Copyright 2026 Collate.
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
  *  You may obtain a copy of the License at
@@ -11,17 +11,17 @@
  *  limitations under the License.
  */
 
-@import '../../../../styles/variables.less';
+import { describeAdvancedSearchField } from './advancedSearchField.contract';
 
-.summary-list-collapse {
-  .summary-list-collapse {
-    margin-bottom: 0;
-  }
-}
-
-.summary-list-item-container {
-  background-color: var(--tw-color-bg-primary);
-  margin-bottom: var(--om-space-16);
-  padding: var(--om-space-16);
-  border-radius: var(--om-radius-xl);
-}
+describeAdvancedSearchField({
+  id: 'Description',
+  name: 'description',
+  operators: ['Contains', 'Not Contains', 'Is null', 'Is not null'],
+  // A text field: its contains is a phrase match, not a wildcard.
+  clauses: {
+    Contains: (f, v) => ({ match_phrase: { [f]: v } }),
+    'Not Contains': (f, v) => ({
+      bool: { must_not: { match_phrase: { [f]: v } } },
+    }),
+  },
+});

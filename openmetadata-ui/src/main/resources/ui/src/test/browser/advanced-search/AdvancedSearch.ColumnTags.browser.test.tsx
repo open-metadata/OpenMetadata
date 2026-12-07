@@ -1,5 +1,5 @@
 /*
- *  Copyright 2022 Collate.
+ *  Copyright 2026 Collate.
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
  *  You may obtain a copy of the License at
@@ -11,10 +11,6 @@
  *  limitations under the License.
  */
 
-@import '../../../styles/variables.less';
+import { describeAdvancedSearchField } from './advancedSearchField.contract';
 
-.advanced-filter-text {
-  background: @grey-1;
-  border-radius: var(--om-radius-sm);
-  padding: var(--om-space-4) var(--om-space-8);
-}
+describeAdvancedSearchField({ id: 'Column Tags', name: 'columns.tags.tagFQN' });
