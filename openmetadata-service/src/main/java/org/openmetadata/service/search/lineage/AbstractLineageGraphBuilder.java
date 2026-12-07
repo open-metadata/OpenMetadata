@@ -17,6 +17,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -85,7 +86,17 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     return rootId == null
         ? buildDirectionToFqnSet(directionKeys, frontierHashes)
         : directionKeys.stream()
-            .collect(Collectors.toMap(ROOT_ID_KEYS::get, key -> Set.of(rootId.toString())));
+            .collect(
+                Collectors.toMap(
+                    AbstractLineageGraphBuilder::rootIdKey, key -> Set.of(rootId.toString())));
+  }
+
+  private static String rootIdKey(String directionKey) {
+    return Optional.ofNullable(ROOT_ID_KEYS.get(directionKey))
+        .orElseThrow(
+            () ->
+                new IllegalStateException(
+                    "No root id field for lineage traversal key " + directionKey));
   }
 
   /** Whether an upstream edge starts in the frontier: at the root by its id, later by FQN hash. */

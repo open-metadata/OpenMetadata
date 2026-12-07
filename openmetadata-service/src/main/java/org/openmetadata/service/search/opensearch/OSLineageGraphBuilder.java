@@ -39,6 +39,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LayerPaging;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.ColumnFilterMatcher;
 import org.openmetadata.service.search.ColumnMetadataCache;
 import org.openmetadata.service.search.LineagePathPreserver;
@@ -377,6 +378,9 @@ public class OSLineageGraphBuilder
       throws IOException {
     try {
       return buildLineageGraphWithStrategy(lineageRequest);
+    } catch (IllegalArgumentException | EntityNotFoundException e) {
+      // A request the legacy path would reject the same way, e.g. a root that is not indexed.
+      throw e;
     } catch (Exception e) {
       // Fallback to legacy implementation if strategy fails
       LOG.warn("Strategy-based lineage execution failed, falling back to legacy", e);
@@ -486,6 +490,9 @@ public class OSLineageGraphBuilder
       SearchLineageRequest lineageRequest) throws IOException {
     try {
       return buildLineageGraphWithStrategy(lineageRequest);
+    } catch (IllegalArgumentException | EntityNotFoundException e) {
+      // A request the legacy path would reject the same way, e.g. a root that is not indexed.
+      throw e;
     } catch (Exception e) {
       // Fallback to legacy implementation if strategy fails
       LOG.warn("Strategy-based lineage execution failed, falling back to legacy", e);

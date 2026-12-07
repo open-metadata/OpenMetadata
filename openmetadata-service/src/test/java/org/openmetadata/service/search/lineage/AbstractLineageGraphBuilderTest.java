@@ -1058,6 +1058,18 @@ class AbstractLineageGraphBuilderTest {
   }
 
   @Test
+  void firstHopFromAResolvedRootRejectsAKeyWithNoIdField() {
+    Set<String> keys = Set.of("upstreamEntityRelationship.entity.fqnHash.keyword");
+
+    IllegalStateException error =
+        assertThrows(
+            IllegalStateException.class,
+            () -> AbstractLineageGraphBuilder.hopTerms(keys, Set.of("h"), UUID.randomUUID()));
+
+    assertTrue(error.getMessage().contains("upstreamEntityRelationship.entity.fqnHash.keyword"));
+  }
+
+  @Test
   void edgeStartsInFrontierByRootIdWhenTheRootIsResolved() {
     UUID rootId = UUID.randomUUID();
     RelationshipRef sameFqnOtherEntity =

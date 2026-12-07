@@ -172,6 +172,30 @@ class ESLineageGraphBuilderTest {
     }
   }
 
+  @Test
+  void searchLineage_missingRootIsLookedUpOnceAndNotRetriedOnTheLegacyPath() throws IOException {
+    try (final MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      stubRootRepository(entity);
+      stubEsClientSearch();
+      when(hitsMetadata.hits()).thenReturn(List.of());
+
+      assertThrows(
+          EntityNotFoundException.class,
+          () ->
+              new ESLineageGraphBuilder(esClient)
+                  .searchLineage(
+                      new org.openmetadata.schema.api.lineage.SearchLineageRequest()
+                          .withFqn(ROOT_FQN)
+                          .withUpstreamDepth(0)
+                          .withDownstreamDepth(0)
+                          .withIncludeDeleted(false)
+                          .withIncludeSourceFields(Set.of())
+                          .withIsConnectedVia(false)));
+
+      verify(esClient, times(1)).search(any(SearchRequest.class), eq(JsonData.class));
+    }
+  }
+
   private static Hit<JsonData> sourceHit(Map<String, Object> doc) {
     JsonData json = Mockito.mock(JsonData.class);
     when(json.toJson())
