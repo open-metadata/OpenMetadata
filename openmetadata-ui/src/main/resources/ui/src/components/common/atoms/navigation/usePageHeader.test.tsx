@@ -31,11 +31,16 @@ jest.mock('../../../../hooks/useApplicationStore', () => ({
   })),
 }));
 
-jest.mock('../../../../utils/i18next/LocalUtil', () => ({
-  translateWithNestedKeys: jest.fn(
-    (key: string, params?: Record<string, string>) =>
-      params ? `${key}(${params.entity})` : key
-  ),
+const markTranslation = (key: string, params?: Record<string, string>) =>
+  params ? `${key}(${params.entity})` : `[${key}]`;
+
+jest.unmock('../../../../utils/i18next/LocalUtil');
+
+jest.mock('i18next', () => ({
+  __esModule: true,
+  default: jest.requireActual('i18next'),
+  t: (key: string, params?: Record<string, string>) =>
+    markTranslation(key, params),
 }));
 
 type HarnessProps = Parameters<typeof usePageHeader>[0];
@@ -52,10 +57,9 @@ const baseConfig: HarnessProps = {
 };
 
 describe('usePageHeader', () => {
-  it('passes the description and button keys, with their parameters, to translateWithNestedKeys', () => {
-    const { translateWithNestedKeys } = jest.requireMock(
-      '../../../../utils/i18next/LocalUtil'
-    );
+  it('translates each key once, its parameters included', () => {
+    const { useTranslation } = jest.requireMock('react-i18next');
+    useTranslation.mockReturnValueOnce({ t: markTranslation });
 
     render(
       <Harness
@@ -69,15 +73,14 @@ describe('usePageHeader', () => {
       />
     );
 
-    expect(translateWithNestedKeys).toHaveBeenCalledWith(
-      'message.define-custom-property-for-entity',
-      { entity: 'label.table-plural' }
-    );
-    expect(translateWithNestedKeys).toHaveBeenCalledWith('label.add-entity', {
-      entity: 'label.property',
-    });
+    expect(screen.getByText('[label.table-plural]')).toBeInTheDocument();
     expect(
-      screen.getByText('label.add-entity(label.property)')
+      screen.getByText(
+        'message.define-custom-property-for-entity([label.table-plural])'
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('label.add-entity([label.property])')
     ).toBeInTheDocument();
   });
 
@@ -86,7 +89,7 @@ describe('usePageHeader', () => {
 
     expect(screen.getByText('label.data-product-plural')).toBeInTheDocument();
     expect(
-      screen.getByText('message.data-product-description')
+      screen.getByText('[message.data-product-description]')
     ).toBeInTheDocument();
     expect(
       screen.queryByTestId('page-header-container')
