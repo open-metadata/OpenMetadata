@@ -149,6 +149,7 @@ jobs:
           mkdir -p "$diagnostics"
           maven_log="$diagnostics/maven.log"
           set +e
+          started="$(date +%s)"
           timeout --signal=TERM --kill-after=60s 65m \
             mvn --offline --no-snapshot-updates \
               verify -pl :openmetadata-integration-tests "-P${IT_MAVEN_PROFILE}" \
@@ -162,6 +163,7 @@ jobs:
           if (( exit_code == 0 && pipeline_status[1] != 0 )); then
             exit_code="${pipeline_status[1]}"
           fi
+          echo "wall_seconds=$(( $(date +%s) - started ))" >> "$GITHUB_OUTPUT"
           set -e
 
           max_log_bytes=20971520
@@ -216,8 +218,11 @@ jobs:
           TEST_EXIT_CODE: ${{ steps.integration-tests.outputs.exit_code }}
           TEST_PROFILE: ${{ inputs.profile_label }}
           TEST_LANE: ${{ matrix.lane }}
+          TEST_WALL_SECONDS: ${{ steps.integration-tests.outputs.wall_seconds }}
+          TEST_LIMIT_SECONDS: '3900'
         run: |
           python3 .github/scripts/classify_test_outcome.py \
+            --exclusive-source-root openmetadata-integration-tests/src/test/java \
             --step-outcome "$TEST_STEP_OUTCOME" \
             --exit-code "$TEST_EXIT_CODE" \
             --report-glob 'openmetadata-integration-tests/target/failsafe-reports/TEST-*.xml' \
