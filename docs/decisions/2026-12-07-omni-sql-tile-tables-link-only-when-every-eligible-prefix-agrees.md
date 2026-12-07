@@ -1,0 +1,34 @@
+# Omni SQL tiles link a warehouse table only when every eligible db service prefix agrees on it
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-07 (initial)
+- **Deciders:** Omni connector contributors, ingestion reviewers
+- **Guard:** `ingestion/tests/unit/topology/dashboard/test_omni.py` (`test_sql_tile_tables_*`, `test_lineage_reports_an_incomplete_sql_resolution_and_keeps_existing_edges_on_override`, `test_lineage_ignores_blank_and_wildcard_only_db_service_prefixes`)
+- **Related:** #38498, #38500
+
+## Context
+Omni tiles written in raw SQL name warehouse tables directly, with no connection binding that says which
+database service they read. The same `schema.table` often exists in several services (prod, staging, a
+replica), and the dashboard topology calls `yield_dashboard_lineage_details` once per `dbServicePrefixes`
+entry, so a per-call lookup either guesses or draws one edge per service. Catalog searches can also be
+truncated or fail, and an `overrideLineage` run deletes the stored edges of every dashboard it writes.
+
+## Decision
+- Only `dbServicePrefixes` entries with no blank or wildcard-only part are used for SQL-tile table lineage.
+  With none left, SQL tiles get lineage from the Omni views they reference only.
+- Omni dashboard lineage is computed once per document, on the first configured prefix's call, across every
+  usable prefix.
+- A prefix is eligible for a table reference when its database, schema and table filters admit it. A
+  reference is linked only when every eligible prefix was checked (its service read, its dialect's parse
+  produced the reference, its search answered completely) and together they hold exactly one table.
+  Several matches skip the reference.
+- A reference that an eligible prefix could not check is unresolved. The document then yields a
+  `StackTraceError`; with `overrideLineage` on it yields no lineage at all, so its stored edges stay.
+- Tile SQL reaches the lineage parser with comments removed and string and numeric literals masked. A
+  tile's dialect is the first usable prefix's service dialect; when that is unknown, `--`, `/* */` and
+  `//` comments are stripped and `#` is kept.
+
+## Consequences
+A table that also exists in an unchecked or failing service gets no edge until that service answers, and a
+tile that keeps failing to resolve keeps its dashboard's previous lineage on override runs. Revisit when Omni
+exposes a verified connection-to-service binding, which would replace prefix-wide uniqueness.
