@@ -138,7 +138,7 @@
     "analytics": "^0.8.1",
     "antlr4": "4.9.2",
     "autoprefixer": "^10.6.2",
-    "axios": "1.21.1",
+    "axios": "1.22.0",
     "classnames": "^2.3.1",
     "cookie-storage": "^6.1.0",
     "cron-parser": "^5.10.7",
