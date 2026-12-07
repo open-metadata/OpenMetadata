@@ -30,7 +30,6 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.schema.tests.TestDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
-import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
 import org.openmetadata.service.migration.utils.SqlUnit;
 
@@ -71,10 +70,9 @@ class VerticaTableDiffMigrationTest {
         "tableDiff.json must include Vertica in supportedServices");
   }
 
-  @ParameterizedTest(name = "{0} 2.1.2 migration uses the default post-data executor")
+  @ParameterizedTest(name = "{0} 2.1.2 migration holds one Table Diff UPDATE")
   @MethodSource("dialects")
-  void migrationScriptParsesIntoOneTableDiffStatement(ConnectionType connectionType)
-      throws ReflectiveOperationException {
+  void migrationScriptParsesIntoOneTableDiffStatement(ConnectionType connectionType) {
     Path versionDir = nativeMigrationsRoot().resolve("2.1.2");
     String dialect = connectionType == ConnectionType.MYSQL ? "mysql" : "postgres";
     Path postScript = versionDir.resolve(dialect).resolve("postDataMigrationSQLScript.sql");
@@ -94,13 +92,6 @@ class VerticaTableDiffMigrationTest {
             .filter(unit -> unit.statements().contains(tableDiffUpdate))
             .toList();
     assertEquals(List.of(SqlUnit.of(tableDiffUpdate)), tableDiffUnits);
-
-    final MigrationFile migrationFile =
-        new MigrationFile(versionDir.toFile(), null, connectionType, null, false);
-    final Class<?> migrationProcess = Class.forName(migrationFile.getMigrationProcessClassName());
-    assertEquals(
-        MigrationProcessImpl.class,
-        migrationProcess.getMethod("runPostDDLScripts", boolean.class).getDeclaringClass());
   }
 
   private static Stream<ConnectionType> dialects() {

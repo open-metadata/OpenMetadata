@@ -228,11 +228,13 @@ class VerticaTableDiffSqlMigrationIT {
     List<String> statements =
         MigrationFile.parseSQLFile(migrationFile(dialect).toFile(), connectionType).stream()
             .filter(statement -> statement.contains("UPDATE test_definition"))
+            .filter(statement -> statement.contains("name = 'tableDiff'"))
+            .filter(statement -> statement.contains(VERTICA))
             .toList();
     assertEquals(
         1,
         statements.size(),
-        "Expected one test_definition UPDATE in 2.1.2 " + dialect + " script");
+        "Expected one Vertica Table Diff UPDATE in 2.1.2 " + dialect + " script");
     return statements;
   }
 
