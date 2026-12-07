@@ -320,6 +320,7 @@ const MetricDetails: React.FC<MetricDetailsProps> = ({
       EntityTabs.OVERVIEW
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     feedCount.totalCount,
     metricDetails,

@@ -41,6 +41,9 @@
     },
     "approvalRule": {
       "$ref": "../../entity/data/ontology.json#/properties/approvalRule"
+    },
+    "mappingSource": {
+      "$ref": "../../entity/data/ontology.json#/properties/mappingSource"
     }
   },
   "required": [

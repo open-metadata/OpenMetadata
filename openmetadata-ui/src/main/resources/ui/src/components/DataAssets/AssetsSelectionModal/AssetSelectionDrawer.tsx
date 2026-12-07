@@ -66,6 +66,9 @@ export const AssetSelectionDrawer = ({
 
   return (
     <SlideoutMenu
+      aria-label={
+        title ?? t('label.add-entity', { entity: t('label.asset-plural') })
+      }
       data-testid="asset-selection-modal"
       isOpen={open}
       width={670}
