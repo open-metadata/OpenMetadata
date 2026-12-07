@@ -28,10 +28,7 @@ import Reactions from '../../../../../components/ActivityFeed/Reactions/Reaction
 import DeleteModal from '../../../../../components/common/DeleteModal/DeleteModal';
 import ProfilePicture from '../../../../../components/common/ProfilePicture/ProfilePicture';
 import RichTextEditorPreviewerV1 from '../../../../../components/common/RichTextEditor/RichTextEditorPreviewerV1';
-import {
-  ReactionOperation,
-  ReactionsVariant,
-} from '../../../../../enums/reactions.enum';
+import { ReactionOperation } from '../../../../../enums/reactions.enum';
 import { ConversationReply } from '../../../../../generated/entity/feed/conversation';
 import { Access } from '../../../../../generated/entity/policies/accessControl/resourcePermission';
 import { Reaction, ReactionType } from '../../../../../generated/type/reaction';
@@ -87,7 +84,6 @@ const ReplyReactions = ({
     )}>
     <Reactions
       reactions={reactions ?? []}
-      variant={ReactionsVariant.Pill}
       onReactionSelect={onReactionSelect}
     />
   </Box>

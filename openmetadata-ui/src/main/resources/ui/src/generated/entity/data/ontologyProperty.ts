@@ -56,6 +56,12 @@ export interface OntologyProperty {
      */
     iri: string;
     /**
+     * Marks a DATA property as the one whose value names its class's instances. This annotation
+     * does not assert functionality or uniqueness. A class has at most one such property, and
+     * the field is absent when unset.
+     */
+    isDisplayName?: boolean;
+    /**
      * Identifier intent for a DATA property. This annotation does not assert functionality, an
      * OWL key, or uniqueness in source data.
      */
