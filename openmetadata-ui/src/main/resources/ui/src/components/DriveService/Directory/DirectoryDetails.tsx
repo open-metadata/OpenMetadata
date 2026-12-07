@@ -369,6 +369,7 @@ function DirectoryDetails({
       EntityTabs.CHILDREN
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     feedCount.totalCount,
     directoryTags,
