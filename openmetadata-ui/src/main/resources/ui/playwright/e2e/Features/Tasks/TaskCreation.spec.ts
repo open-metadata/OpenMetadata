@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
@@ -72,7 +73,8 @@ test.describe('Task Creation - Request Description', () => {
     await adminUser.signIn(page);
   });
 
-  test('should create request description task for table', async ({ page }) => {
+  test('should create request description task for table',
+migratedTo.browser('src/test/browser/tasks/TaskCreation.browser.test.tsx'), async ({ page }) => {
     await tableWithOwner.visitEntityPage(page);
 
     // Find and click request description button
@@ -114,7 +116,8 @@ test.describe('Task Creation - Request Description', () => {
     });
   });
 
-  test('should create request description task for column', async ({
+  test('should create request description task for column',
+migratedTo.browser('src/test/browser/tasks/TaskCreation.browser.test.tsx'), async ({
     page,
   }) => {
     await tableWithOwner.visitEntityPage(page);
@@ -162,7 +165,8 @@ test.describe('Task Creation - Request Description', () => {
     }
   });
 
-  test('should allow manual assignee selection when entity has no owner', async ({
+  test('should allow manual assignee selection when entity has no owner',
+migratedTo.browser('src/test/browser/tasks/TaskCreation.browser.test.tsx'), async ({
     page,
   }) => {
     await tableWithoutOwner.visitEntityPage(page);
@@ -209,7 +213,8 @@ test.describe('Task Creation - Request Description', () => {
     });
   });
 
-  test('should prevent task creation without assignee', async ({ page }) => {
+  test('should prevent task creation without assignee',
+migratedTo.browser('src/test/browser/tasks/TaskCreation.browser.test.tsx'), async ({ page }) => {
     await tableWithoutOwner.visitEntityPage(page);
 
     const requestDescBtn = page.getByTestId('request-description');
@@ -267,7 +272,8 @@ test.describe('Task Creation - Request Tags', () => {
     await adminUser.signIn(page);
   });
 
-  test('should create request tags task for table', async ({ page }) => {
+  test('should create request tags task for table',
+migratedTo.browser('src/test/browser/tasks/TaskCreation.browser.test.tsx'), async ({ page }) => {
     await table.visitEntityPage(page);
 
     // Find request tags button (request-entity-tags is the actual test ID)
@@ -338,7 +344,8 @@ test.describe('Task Creation - Suggest Description', () => {
     await adminUser.signIn(page);
   });
 
-  test('should create suggest description task with suggested value', async ({
+  test('should create suggest description task with suggested value',
+migratedTo.browser('src/test/browser/tasks/TaskCreation.browser.test.tsx'), async ({
     page,
   }) => {
     await table.visitEntityPage(page);
@@ -413,7 +420,8 @@ test.describe('Task Creation - Suggest Tags', () => {
     await adminUser.signIn(page);
   });
 
-  test('should create suggest tags task with suggested tags', async ({
+  test('should create suggest tags task with suggested tags',
+migratedTo.browser('src/test/browser/tasks/TaskCreation.browser.test.tsx'), async ({
     page,
   }) => {
     await table.visitEntityPage(page);

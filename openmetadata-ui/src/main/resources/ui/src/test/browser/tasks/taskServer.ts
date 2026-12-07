@@ -48,6 +48,21 @@ export const tableRef = (fqn: string, id: string): EntityReference => ({
   fullyQualifiedName: fqn,
 });
 
+/**
+ * The entity a new task is about, from its `<#E::type::fqn>` link, as the
+ * server resolves it.
+ */
+const aboutRef = (about: string | undefined, i: number): EntityReference => {
+  const [type, fqn] = String(about).replace(/^<#E::|>$/g, '').split('::');
+
+  return {
+    id: uid('7d3e4f5e', i),
+    type,
+    name: fqn?.split('.').pop(),
+    fullyQualifiedName: fqn,
+  };
+};
+
 /** A task as the server returns it, filed by `createdBy` about `about`. */
 export const taskOf = (
   i: number,
@@ -193,7 +208,7 @@ export const serveTasks = (
       const body = (await request.json()) as CreateTask;
       server.created.push(body);
       next += 1;
-      const task = taskOf(next, body.about as unknown as EntityReference, {
+      const task = taskOf(next, aboutRef(body.about, next), {
         name: body.name,
         type: body.type as unknown as TaskType,
         category: body.category as unknown as TaskCategory,
