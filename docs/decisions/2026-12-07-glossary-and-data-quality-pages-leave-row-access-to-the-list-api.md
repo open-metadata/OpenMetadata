@@ -25,6 +25,9 @@ backend serves exactly that user's rows.
   not the forbidden page. A test case or test case version page reads the entity-level
   `/permissions/testCase/name/{fqn}` answer and shows `PermissionPlaceholder` when refused. Refused
   data is never shown.
+- Scope: the pages routed by `GlossaryRouter` and `AuthenticatedAppRouter`. The Data Quality and
+  Incident Manager pages under `components/observability/**` (the `/observability/*` routes) are not
+  covered by this record and still gate on `/permissions`.
 - `resourceLevelConditionalAllow` stays `'strict'`. Create, edit and delete affordances and the
   Settings menu cards keep their permission checks.
 

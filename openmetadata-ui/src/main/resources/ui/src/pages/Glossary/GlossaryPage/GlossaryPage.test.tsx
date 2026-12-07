@@ -555,6 +555,8 @@ describe('GlossaryPage without a resource-level glossary view grant', () => {
       renderWithQueryClient(<GlossaryPage {...mockProps} />);
     });
 
+    expect(getGlossariesList).toHaveBeenCalled();
+    expect(mockSetGlossaries).not.toHaveBeenCalled();
     expect(
       screen.getByText('message.build-your-business-dictionary')
     ).toBeInTheDocument();
