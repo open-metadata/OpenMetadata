@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-07 (initial)
 - **Deciders:** Rohit0301
-- **Guard:** `AuthenticatedAppRouter.test.tsx` ("renders %s without a resource-level view grant"), `GlossaryRouter.test.tsx`, `GlossaryPage.test.tsx` ("GlossaryPage without a resource-level glossary view grant", "GlossaryPage refused entity"), `GlossaryHeaderActions.browser.test.tsx` ("a %s the reader may not see shows the empty state…"), `DataQualityPage.test.tsx` ("without a resource-level test suite view grant"), `TestSuites.test.tsx`, `TestCases.test.tsx`, `IncidentManager.test.tsx` (the "refuses the caller" cases); `AuthenticatedAppRouter.test.tsx` ("keeps the view check on %s, which is not a list")
+- **Guard:** `AuthenticatedAppRouter.test.tsx` ("renders %s without a resource-level view grant"), `GlossaryRouter.test.tsx`, `GlossaryPage.test.tsx` ("GlossaryPage without a resource-level glossary view grant", "GlossaryPage refused entity"), `GlossaryHeaderActions.browser.test.tsx` ("a %s the reader may not see shows the empty state…"), `DataQualityPage.test.tsx` ("without a resource-level test suite view grant"), `TestSuites.test.tsx`, `TestCases.test.tsx`, `IncidentManager.test.tsx` (the "refuses the caller" cases)
 - **Related:** #33834; #31783; #39936; ADR:2026-12-04-services-settings-list-leaves-row-access-to-the-list-api
 
 ## Context
@@ -23,8 +23,12 @@ backend serves exactly that user's rows.
   toast (GET 403 toasts are suppressed in `ToastUtils`).
 - A glossary or term whose GET is refused stays on its URL and shows the page's empty state
   (`NoDataPlaceholder`), not the forbidden page. Refused data is never shown.
-- Everything that is not a list keeps its resource-level view check: the Data Quality Dashboard tab
-  and summary cards (aggregates), and the test case detail and version routes.
+- The test case detail and version routes drop the type-wide route check too, so a row opened from
+  a list is not refused before the page asks about it. The page reads the entity-level
+  `/permissions/testCase/name/{fqn}` answer and shows `PermissionPlaceholder` when that test case is
+  refused; its data is never fetched.
+- The Data Quality Dashboard tab and summary cards keep their resource-level view check: they show
+  aggregates, not a list the API filters per row.
 - Scope: the pages routed by `GlossaryRouter` and `AuthenticatedAppRouter`. The Data Quality and
   Incident Manager pages under `components/observability/**` (the `/observability/*` routes) are not
   covered by this record and still gate on `/permissions`.

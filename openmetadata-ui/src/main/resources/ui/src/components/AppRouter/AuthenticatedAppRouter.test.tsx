@@ -63,6 +63,8 @@ describe('AuthenticatedAppRouter', () => {
     ['/data-quality', 'DataQualityPage'],
     ['/data-quality/test-cases', 'DataQualityPage'],
     ['/incident-manager', 'IncidentManagerPage'],
+    ['/test-case/svc.db.schema.table.test', 'IncidentManagerDetailPage'],
+    ['/test-case/svc.db.schema.table.test/versions/0.2', 'TestCaseVersionPage'],
   ])('renders %s without a resource-level view grant', async (path, page) => {
     renderAt(path);
 
@@ -70,17 +72,5 @@ describe('AuthenticatedAppRouter', () => {
     expect(
       screen.queryByTestId('permission-error-placeholder')
     ).not.toBeInTheDocument();
-  });
-
-  it.each([
-    ['/test-case/svc.db.schema.table.test', 'IncidentManagerDetailPage'],
-    ['/test-case/svc.db.schema.table.test/versions/0.2', 'TestCaseVersionPage'],
-  ])('keeps the view check on %s, which is not a list', async (path, page) => {
-    renderAt(path);
-
-    expect(
-      await screen.findByTestId('permission-error-placeholder')
-    ).toBeInTheDocument();
-    expect(screen.queryByText(page)).not.toBeInTheDocument();
   });
 });
