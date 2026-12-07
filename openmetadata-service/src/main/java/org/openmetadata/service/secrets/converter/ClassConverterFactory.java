@@ -129,6 +129,7 @@ import org.openmetadata.schema.services.connections.pipeline.openlineage.NatsBro
 import org.openmetadata.schema.services.connections.search.ElasticSearchConnection;
 import org.openmetadata.schema.services.connections.search.OpenSearchConnection;
 import org.openmetadata.schema.services.connections.security.RangerConnection;
+import org.openmetadata.schema.services.connections.storage.ADLSConnection;
 import org.openmetadata.schema.services.connections.storage.GCSConnection;
 import org.openmetadata.schema.services.connections.storage.S3Connection;
 
@@ -230,6 +231,13 @@ public final class ClassConverterFactory {
                   Map.of(
                       "consumerConfigSSL", List.of(ValidateSSLClientConfig.class),
                       "schemaRegistrySSL", List.of(ValidateSSLClientConfig.class)))),
+          Map.entry(
+              LobsterConnection.class,
+              new NestedConfigClassConverter(
+                  LobsterConnection.class,
+                  Map.of(
+                      "exportConnection",
+                      List.of(S3Connection.class, ADLSConnection.class, String.class)))),
           Map.entry(
               MatillionETLAuth.class,
               new NestedConfigClassConverter(
@@ -427,7 +435,6 @@ public final class ClassConverterFactory {
                 Map.entry(UnityCatalogConnection.class, new UnityCatalogConnectionClassConverter()),
                 Map.entry(CassandraConnection.class, new CassandraConnectionClassConverter()),
                 Map.entry(SSISConnection.class, new SsisConnectionClassConverter()),
-                Map.entry(LobsterConnection.class, new LobsterConnectionClassConverter()),
                 Map.entry(WherescapeConnection.class, new WherescapeConnectionClassConverter()),
                 Map.entry(TimescaleConnection.class, new TimescaleConnectionClassConverter())),
             NESTED_CONFIG_CONVERTERS);

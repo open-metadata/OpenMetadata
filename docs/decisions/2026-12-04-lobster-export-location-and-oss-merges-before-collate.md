@@ -26,9 +26,9 @@ other file-based connectors (Datalake, S3, ADLS) also only list in their test co
 
 ## Decision
 
-Lobster `exportConnection` is `oneOf` `s3Connection | adlsConnection | localExportPath`, and
-`LobsterConnectionClassConverter` lists `S3Connection`, `ADLSConnection` and `String` so a nested
-secret is typed, masked and encrypted.
+Lobster `exportConnection` is `oneOf` `s3Connection | adlsConnection | localExportPath`, and the
+`LobsterConnection` entry in `ClassConverterFactory.NESTED_CONFIG_CONVERTERS` lists `S3Connection`,
+`ADLSConnection` and `String` for it, so a nested secret is typed, masked and encrypted.
 
 `testConnections/pipeline/lobster.json` declares one step, `CheckAccess`. It lists the location
 (every configured S3 bucket) and fails when the location cannot be listed or holds no `.xml` file
