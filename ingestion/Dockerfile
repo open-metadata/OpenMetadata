@@ -36,8 +36,17 @@ RUN --mount=type=bind,source=ingestion/scripts/patch_python_seeds.py,target=/tmp
 
 # Install Dependencies (listed in alphabetical order)
 ENV DEBIAN_FRONTEND=noninteractive
+# The Airflow 3.4.0 base installed Docker Hardened Images packages under DHI's older version
+# suffix (`+dhiN`). dhi.io now serves rebuilds of the same Debian versions as `+deb13uX+dhiN`,
+# which sort lower, and the base pins dhi.io at 999, which never downgrades. -dev packages that
+# need their library's exact version (libsasl2-dev; nettle-dev through librdkafka-dev) then
+# cannot be installed. Pinning just those old-suffix packages to dhi.io at 1001, for this step
+# only, lets apt move them to the builds the repo serves. The base's MariaDB and PGDG pins
+# still win for every other package.
 RUN apt-get -qq update \
-  && apt-get -qq install -y \
+  && dhi_old="$(dpkg-query -W -f '${Package} ${Version}\n' | awk '$2 ~ /[+]dhi[0-9]+$/ && $2 !~ /[+]deb[0-9]+u[0-9]+[+]dhi[0-9]+$/ {print $1}' | xargs)" \
+  && if [ -n "$dhi_old" ]; then printf 'Package: %s\nPin: origin "dhi.io"\nPin-Priority: 1001\n' "$dhi_old" > /etc/apt/preferences.d/zz-dhi-resync; fi \
+  && apt-get -qq install -y --allow-downgrades \
   build-essential \
   default-libmysqlclient-dev \
   freetds-dev \
@@ -66,14 +75,14 @@ RUN apt-get -qq update \
   git \
   wget --no-install-recommends \
   # Accept MSSQL ODBC License
-  && ACCEPT_EULA=Y apt-get install -y msodbcsql18 \
+  && ACCEPT_EULA=Y apt-get install -y --allow-downgrades msodbcsql18 \
   # Pull trixie-security fixes newer than the base image for packages we or our
   # dependencies pull in. linux-libc-dev (source pkg "linux") holds the kernel headers
   # libc6-dev pulls in for build-essential; a container runs the host kernel, so the
   # kernel CVEs scanners report against them are not reachable at runtime. Debian 13
   # ships Perl 5.40, so perl-modules-5.36/libperl5.36 do not exist.
   # --only-upgrade is a no-op for packages not present in the base image.
-  && apt-get -qq install -y --only-upgrade \
+  && apt-get -qq install -y --allow-downgrades --only-upgrade \
        libgnutls30 libcap2 libcap2-bin openssh-client rsync sudo \
        libpam0g libpam-modules libpam-modules-bin libpam-runtime \
        curl libcurl4 libcurl3-gnutls libmariadb3 wget \
@@ -86,6 +95,7 @@ RUN apt-get -qq update \
   && apt-get -qq purge -y \
        'imagemagick*' 'libmagick*' 'graphicsmagick*' docker-ce-cli \
   && apt-get -qq autoremove -y --purge \
+  && rm -f /etc/apt/preferences.d/zz-dhi-resync \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=mysql /usr/bin/mysqldump /usr/bin/mysqldump
 
