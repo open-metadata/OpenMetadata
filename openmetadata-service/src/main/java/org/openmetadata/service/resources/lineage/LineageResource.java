@@ -677,11 +677,16 @@ public class LineageResource {
           @QueryParam("includeDeleted")
           boolean deleted)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
 
     return Entity.getSearchRepository()
         .searchDataQualityLineage(
-            fqn, upstreamDepth + 1, queryFilter, deleted, getSubjectContext(securityContext));
+            fqn,
+            root.getId(),
+            upstreamDepth + 1,
+            queryFilter,
+            deleted,
+            getSubjectContext(securityContext));
   }
 
   @GET

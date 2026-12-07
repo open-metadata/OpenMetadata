@@ -495,9 +495,15 @@ public class ElasticSearchClient implements SearchClient {
 
   @Override
   public Response searchDataQualityLineage(
-      String fqn, int upstreamDepth, String queryFilter, boolean deleted, AccessScope scope)
+      String fqn,
+      UUID rootId,
+      int upstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
-    return searchManager.searchDataQualityLineage(fqn, upstreamDepth, queryFilter, deleted, scope);
+    return searchManager.searchDataQualityLineage(
+        fqn, rootId, upstreamDepth, queryFilter, deleted, scope);
   }
 
   @Override

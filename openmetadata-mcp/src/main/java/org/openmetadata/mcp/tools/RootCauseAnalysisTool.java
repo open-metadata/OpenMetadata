@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
@@ -27,6 +28,7 @@ import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.tests.type.TestCaseResult;
 import org.openmetadata.schema.type.EntityLineage;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
@@ -129,6 +131,13 @@ public class RootCauseAnalysisTool implements McpTool {
       Authorizer authorizer,
       LineagePermissionFilter lineagePermissionFilter) {}
 
+  /** The analysed entity's id, so the walk starts at it and not at another type sharing its FQN. */
+  private static UUID rootId(RcaRequest request) {
+    return Entity.hasEntityRepository(request.entityType())
+        ? Entity.getEntityReferenceByName(request.entityType(), request.fqn(), Include.ALL).getId()
+        : null;
+  }
+
   private Map<String, Object> analyze(RcaRequest request) throws IOException {
     Map<String, Object> result = new HashMap<>();
     result.put("fqn", request.fqn());
@@ -139,6 +148,7 @@ public class RootCauseAnalysisTool implements McpTool {
         Entity.getSearchRepository()
             .searchDataQualityLineage(
                 request.fqn(),
+                rootId(request),
                 request.upstreamDepth(),
                 request.queryFilter(),
                 request.includeDeleted(),

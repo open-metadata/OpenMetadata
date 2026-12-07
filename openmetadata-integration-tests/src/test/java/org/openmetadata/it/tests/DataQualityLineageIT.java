@@ -26,14 +26,18 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDashboard;
+import org.openmetadata.schema.api.data.CreateStoredProcedure;
+import org.openmetadata.schema.api.data.StoredProcedureCode;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.tests.CreateTestCaseResult;
 import org.openmetadata.schema.entity.data.Dashboard;
+import org.openmetadata.schema.entity.data.StoredProcedure;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.StoredProcedureLanguage;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
@@ -175,6 +179,33 @@ class DataQualityLineageIT {
     Set<String> expected = fqns(Set.of(upstream));
     awaitFailingNodes(dashboard.getFullyQualifiedName(), Entity.DASHBOARD, expected);
     awaitFailingNodes(dashboard.getFullyQualifiedName(), null, expected);
+  }
+
+  @Test
+  void aStoredProcedureSharingTheTablesFqnKeepsItsOwnUpstream(TestNamespace ns) {
+    Table table = ShortStackFactory.table(ns);
+    StoredProcedure procedure =
+        client
+            .storedProcedures()
+            .create(
+                new CreateStoredProcedure()
+                    .withName(table.getName())
+                    .withDatabaseSchema(table.getDatabaseSchema().getFullyQualifiedName())
+                    .withStoredProcedureCode(
+                        new StoredProcedureCode()
+                            .withCode("SELECT 1")
+                            .withLanguage(StoredProcedureLanguage.SQL)));
+    assertEquals(table.getFullyQualifiedName(), procedure.getFullyQualifiedName());
+    Table feedsTable = ShortStackFactory.table(ns);
+    Table feedsProcedure = ShortStackFactory.table(ns);
+    addLineage(feedsTable.getEntityReference(), table.getEntityReference());
+    addLineage(feedsProcedure.getEntityReference(), procedure.getEntityReference());
+    postResult(tableTest(ns, feedsTable, "feeds_table"), now(), TestCaseStatus.Failed);
+    postResult(tableTest(ns, feedsProcedure, "feeds_procedure"), now(), TestCaseStatus.Failed);
+
+    awaitFailingNodes(table.getFullyQualifiedName(), Entity.TABLE, fqns(Set.of(feedsTable)));
+    awaitFailingNodes(
+        procedure.getFullyQualifiedName(), Entity.STORED_PROCEDURE, fqns(Set.of(feedsProcedure)));
   }
 
   private void awaitFailingNodes(String fqn, String entityType, Set<String> expectedFailing) {

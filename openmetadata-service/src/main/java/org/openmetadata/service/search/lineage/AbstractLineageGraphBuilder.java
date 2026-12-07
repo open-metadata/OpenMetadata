@@ -81,7 +81,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
    * entity sharing its FQN never joins the graph
    * (ADR:2026-12-07-search-lineage-roots-resolve-by-type-and-id); later hops match FQN hashes.
    */
-  protected static Map<String, Set<String>> hopTerms(
+  public static Map<String, Set<String>> hopTerms(
       Set<String> directionKeys, Set<String> frontierHashes, UUID rootId) {
     return rootId == null
         ? buildDirectionToFqnSet(directionKeys, frontierHashes)

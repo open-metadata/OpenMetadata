@@ -2,6 +2,7 @@ package org.openmetadata.service.search;
 
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
+import java.util.UUID;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.service.security.listaccess.AccessScope;
 
@@ -33,7 +34,13 @@ public interface SearchManagementClient {
       String fqn, int upstreamDepth, int downstreamDepth, String queryFilter, boolean deleted)
       throws IOException;
 
+  /** {@code rootId} is the root the caller resolved; null finds it by FQN. */
   Response searchDataQualityLineage(
-      String fqn, int upstreamDepth, String queryFilter, boolean deleted, AccessScope scope)
+      String fqn,
+      UUID rootId,
+      int upstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      AccessScope scope)
       throws IOException;
 }
