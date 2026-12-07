@@ -406,6 +406,7 @@ export { KeyboardCommand } from './KeyboardCommand';
 export { KeyboardControl } from './KeyboardControl';
 export { KeyboardK } from './KeyboardK';
 export { KeyboardOption } from './KeyboardOption';
+export { KeyboardSlash } from './KeyboardSlash';
 export { KnowledgePanels } from './KnowledgePanels';
 export { Kpi } from './Kpi';
 export { Language } from './Language';
