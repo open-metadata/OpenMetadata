@@ -216,7 +216,7 @@ const WorkflowHistory = memo(
                   {t(message.key, { user: message.users })}
                 </Typography>
               )}
-              <div className="stage-time tw:text-xs tw:text-quaternary">
+              <div className="stage-time tw:text-[10px] tw:text-quaternary">
                 {getShortRelativeTime(item.timestamp)}
               </div>
             </div>

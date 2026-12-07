@@ -876,7 +876,10 @@ const DataQualityTab: React.FC<DataQualityTabProps> = ({
   }
 
   return (
-    <div className="data-quality-tab-container">
+    // The profiler's data-quality-tab.less styles the same class (kept as a
+    // test hook) with a border once loaded; the ! keeps this panel borderless
+    // against that unlayered rule.
+    <div className="data-quality-tab-container tw:border-0!">
       <Tabs
         className="data-quality-tabs"
         selectedKey={activeTab}
