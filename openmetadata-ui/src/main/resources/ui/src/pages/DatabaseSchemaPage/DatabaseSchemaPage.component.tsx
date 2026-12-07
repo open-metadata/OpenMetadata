@@ -48,7 +48,6 @@ import {
   INITIAL_TABLE_FILTERS,
   ROUTES,
 } from '../../constants/constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../constants/entity.constants';
 import { GlobalSettingOptions } from '../../constants/GlobalSettings.constants';
 import { ClientErrors } from '../../enums/Axios.enum';
 import {
@@ -64,11 +63,11 @@ import { PageType } from '../../generated/system/ui/page';
 import { Include } from '../../generated/type/include';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useCustomPages } from '../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../hooks/useFqn';
 import { useTableFilters } from '../../hooks/useTableFilters';
 import { QueryVote } from '../../interface/entity/vote.interface';
-import { FeedCounts } from '../../interface/feed.interface';
 import {
   addFollowers,
   patchDatabaseSchemaDetails,
@@ -94,11 +93,6 @@ import databaseSchemaClassBase from '../../utils/DatabaseSchemaClassBase';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import { getEntityDetailsPath, getVersionPath } from '../../utils/RouterUtils';
 import {
@@ -123,9 +117,6 @@ const DatabaseSchemaPage: FunctionComponent = () => {
   const navigate = useNavigate();
   const { showModal } = useEntityExportModalProvider();
 
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
   const [isTabExpanded, setIsTabExpanded] = useState(false);
   const { customizedPage } = useCustomPages(PageType.DatabaseSchema);
   const [storedProcedureCount, setStoredProcedureCount] = useState(0);
@@ -300,33 +291,10 @@ const DatabaseSchemaPage: FunctionComponent = () => {
     [databaseSchema]
   );
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = useCallback(() => {
-    getFeedCounts(
-      EntityType.DATABASE_SCHEMA,
-      decodedDatabaseSchemaFQN,
-      handleFeedCount
-    );
-  }, [decodedDatabaseSchemaFQN, handleFeedCount]);
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedDatabaseSchemaFQN) {
-      fetchEntityTaskCountsInto(decodedDatabaseSchemaFQN, setFeedCount);
-    }
-  }, [decodedDatabaseSchemaFQN]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedDatabaseSchemaFQN) {
-      fetchEntityActivityCountInto(
-        EntityType.DATABASE_SCHEMA,
-        decodedDatabaseSchemaFQN,
-        setFeedCount
-      );
-    }
-  }, [decodedDatabaseSchemaFQN]);
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.DATABASE_SCHEMA, decodedDatabaseSchemaFQN, {
+      enabled: viewDatabaseSchemaPermission,
+    });
 
   const saveUpdatedDatabaseSchemaData = useCallback(
     (updatedData: DatabaseSchema) => {
@@ -543,15 +511,8 @@ const DatabaseSchemaPage: FunctionComponent = () => {
   useEffect(() => {
     if (viewDatabaseSchemaPermission) {
       fetchStoreProcedureCount();
-      fetchTaskCounts();
-      fetchActivityCount();
     }
-  }, [
-    viewDatabaseSchemaPermission,
-    fetchStoreProcedureCount,
-    fetchTaskCounts,
-    fetchActivityCount,
-  ]);
+  }, [viewDatabaseSchemaPermission, fetchStoreProcedureCount]);
 
   useEffect(() => {
     fetchTableCount();
