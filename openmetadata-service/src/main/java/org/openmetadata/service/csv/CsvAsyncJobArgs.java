@@ -78,6 +78,7 @@ public class CsvAsyncJobArgs {
     private Integer upstreamDepth;
     private Integer downstreamDepth;
     // Entity-count-bounded traversal
+    private String columnFilter;
     private LineageDirection direction;
     private Integer from;
     private Integer size;

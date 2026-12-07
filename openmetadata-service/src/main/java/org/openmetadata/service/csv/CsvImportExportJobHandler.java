@@ -255,7 +255,7 @@ public class CsvImportExportJobHandler implements JobHandler {
     try {
       csvData =
           Boolean.TRUE.equals(args.getByEntityCount())
-              ? exportLineageByEntityCount(lineageRepository, args, subjectContext)
+              ? lineageRepository.exportByEntityCountCsvAsync(args, subjectContext)
               : lineageRepository.exportCsvAsync(
                   args.getFqn(),
                   args.getUpstreamDepth(),
@@ -272,26 +272,6 @@ public class CsvImportExportJobHandler implements JobHandler {
     int rows = countRows(csvData);
     jobManager.completeExportJob(jobId, job.getCreatedBy(), csvData, rows, rows);
     sendExportMessage(job.getCreatedBy(), new CSVExportMessage(jobId, "COMPLETED", null, null));
-  }
-
-  private String exportLineageByEntityCount(
-      LineageRepository lineageRepository,
-      CsvAsyncJobArgs.LineageExportArgs args,
-      SubjectContext subjectContext) {
-    return lineageRepository.exportByEntityCountCsvAsync(
-        args.getFqn(),
-        args.getDirection(),
-        args.getFrom(),
-        args.getSize(),
-        args.getNodeDepth(),
-        args.getMaxDepth(),
-        args.getQueryFilter(),
-        Boolean.TRUE.equals(args.getDeleted()),
-        args.getEntityType(),
-        args.getIncludeSourceFields(),
-        args.getStartTime(),
-        args.getEndTime(),
-        subjectContext);
   }
 
   // Audit exports produce JSON rather than CSV, but ride the same job row so the

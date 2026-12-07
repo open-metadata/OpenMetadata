@@ -15,10 +15,7 @@ import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
 
-/**
- * Runs the lineage CSV export the lineage page runs ({@code /lineage/exportAsync}, one hop
- * downstream) and returns the rows for one edge.
- */
+/** Runs lineage CSV export jobs and reads their results. */
 public final class LineageCsvExport {
   private static final String EXPORT_PATH = "/v1/lineage/exportAsync";
   private static final String COMPLETED = "COMPLETED";
@@ -30,7 +27,13 @@ public final class LineageCsvExport {
 
   public static List<CSVRecord> edgeRows(
       final String fromEntityType, final String fromFqn, final String toFqn) throws IOException {
-    return downstreamRows(fromEntityType, fromFqn).stream()
+    final String path =
+        EXPORT_PATH
+            + "?type="
+            + fromEntityType
+            + "&upstreamDepth=0&downstreamDepth=1&fqn="
+            + URLEncoder.encode(fromFqn, StandardCharsets.UTF_8);
+    return rows(path).stream()
         .filter(
             row -> fromFqn.equals(row.get("fromEntityFQN")) && toFqn.equals(row.get("toEntityFQN")))
         .toList();
@@ -41,13 +44,12 @@ public final class LineageCsvExport {
    * concurrent admin exports a finished job's result can be gone (404) before it is downloaded.
    * Such an export is run again.
    */
-  private static List<CSVRecord> downstreamRows(final String entityType, final String fqn)
-      throws IOException {
+  public static List<CSVRecord> rows(final String path) throws IOException {
     final String csv =
-        Awaitility.await("lineage export of " + fqn)
+        Awaitility.await("lineage export " + path)
             .atMost(EXPORT_TIMEOUT)
             .pollInterval(Duration.ofSeconds(1))
-            .until(() -> exportOnce(entityType, fqn), Optional::isPresent)
+            .until(() -> exportOnce(path), Optional::isPresent)
             .orElseThrow();
     try (CSVParser parser =
         CSVFormat.DEFAULT
@@ -60,23 +62,17 @@ public final class LineageCsvExport {
     }
   }
 
-  private static Optional<String> exportOnce(final String entityType, final String fqn)
+  private static Optional<String> exportOnce(final String path)
       throws IOException, InterruptedException {
     final CsvJobClient jobs = CsvJobClient.onDefaultServer();
-    final String jobId =
-        jobs.startExport(
-            EXPORT_PATH
-                + "?type="
-                + entityType
-                + "&upstreamDepth=0&downstreamDepth=1&fqn="
-                + URLEncoder.encode(fqn, StandardCharsets.UTF_8));
+    final String jobId = jobs.startExport(path);
     jobs.awaitJobStatus(jobId, COMPLETED);
     final HttpResponse<String> result = jobs.downloadResult(jobId);
     // Only a released result (404) is retried; any other failure fails the test.
     if (result.statusCode() == HTTP_RELEASED) {
       return Optional.empty();
     }
-    assertEquals(HTTP_OK, result.statusCode(), "lineage export download of " + fqn);
+    assertEquals(HTTP_OK, result.statusCode(), "lineage export download of " + path);
     return Optional.of(result.body());
   }
 }

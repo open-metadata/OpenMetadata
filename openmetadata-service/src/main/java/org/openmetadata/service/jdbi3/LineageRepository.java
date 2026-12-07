@@ -92,6 +92,7 @@ import org.openmetadata.sdk.exception.CSVExportException;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.EntityCacheBypass;
+import org.openmetadata.service.csv.CsvAsyncJobArgs.LineageExportArgs;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.lineage.LineageEdgePipeline;
@@ -1102,9 +1103,9 @@ public class LineageRepository {
       csvWriter.writeNext(headers);
 
       JsonNode upstreamEdges = rootNode.path("upstreamEdges");
-      writeEdge(csvWriter, entityMap, upstreamEdges);
+      writeEdge(csvWriter, entityMap, upstreamEdges, false);
       JsonNode downstreamEdges = rootNode.path("downstreamEdges");
-      writeEdge(csvWriter, entityMap, downstreamEdges);
+      writeEdge(csvWriter, entityMap, downstreamEdges, false);
       csvWriter.close();
       return csvContent.toString();
     } catch (IOException e) {
@@ -1112,8 +1113,17 @@ public class LineageRepository {
     }
   }
 
-  private void writeEdge(CSVWriter csvWriter, Map<String, JsonNode> entityMap, JsonNode edges) {
+  private void writeEdge(
+      CSVWriter csvWriter,
+      Map<String, JsonNode> entityMap,
+      JsonNode edges,
+      boolean columnMappingsOnly) {
     for (JsonNode edge : edges) {
+      JsonNode columns = edge.path("columns");
+      // Column filtering can retain an edge to connect a matching descendant to the root.
+      if (columnMappingsOnly && columns.isEmpty()) {
+        continue;
+      }
       String fromEntityId = edge.path("fromEntity").path("id").asText();
       String toEntityId = edge.path("toEntity").path("id").asText();
 
@@ -1139,7 +1149,6 @@ public class LineageRepository {
       baseRow.put("toOwners", getOwners(toEntity.path(FIELD_OWNERS)));
       baseRow.put("toDomain", getDomainFQN(toEntity.path(FIELD_DOMAINS)));
 
-      JsonNode columns = edge.path("columns");
       JsonNode pipeline = edge.path("pipeline");
 
       if (columns.isArray() && !columns.isEmpty()) {
@@ -2157,21 +2166,42 @@ public class LineageRepository {
       Long startTime,
       Long endTime,
       SubjectContext subjectContext) {
+    return exportByEntityCountCsvAsync(
+        new LineageExportArgs()
+            .setFqn(fqn)
+            .setDirection(direction)
+            .setFrom(from)
+            .setSize(size)
+            .setNodeDepth(nodeDepth)
+            .setMaxDepth(maxDepth)
+            .setQueryFilter(queryFilter)
+            .setDeleted(deleted)
+            .setEntityType(entityType)
+            .setIncludeSourceFields(includeSourceFields)
+            .setStartTime(startTime)
+            .setEndTime(endTime),
+        subjectContext);
+  }
+
+  public final String exportByEntityCountCsvAsync(
+      LineageExportArgs args, SubjectContext subjectContext) {
     try {
       EntityCountLineageRequest request =
           new EntityCountLineageRequest()
-              .withFqn(fqn)
-              .withDirection(direction)
-              .withFrom(from)
-              .withSize(size)
-              .withNodeDepth(nodeDepth)
-              .withMaxDepth(maxDepth)
-              .withQueryFilter(queryFilter)
-              .withIncludeDeleted(deleted)
-              .withIsConnectedVia(isConnectedVia(entityType))
-              .withStartTime(startTime)
-              .withEndTime(endTime)
-              .withIncludeSourceFields(SearchUtils.getRequiredLineageFields(includeSourceFields));
+              .withFqn(args.getFqn())
+              .withDirection(args.getDirection())
+              .withFrom(args.getFrom())
+              .withSize(args.getSize())
+              .withNodeDepth(args.getNodeDepth())
+              .withMaxDepth(args.getMaxDepth())
+              .withQueryFilter(args.getQueryFilter())
+              .withColumnFilter(args.getColumnFilter())
+              .withIncludeDeleted(Boolean.TRUE.equals(args.getDeleted()))
+              .withIsConnectedVia(isConnectedVia(args.getEntityType()))
+              .withStartTime(args.getStartTime())
+              .withEndTime(args.getEndTime())
+              .withIncludeSourceFields(
+                  SearchUtils.getRequiredLineageFields(args.getIncludeSourceFields()));
       SearchLineageResult response =
           SearchLineagePermissionFilter.filterPageFor(
               subjectContext,
@@ -2215,10 +2245,12 @@ public class LineageRepository {
       csvWriter.writeNext(headers);
 
       JsonNode upstreamEdges = rootNode.path("upstreamEdges");
-      writeEdge(csvWriter, entityMap, upstreamEdges);
+      boolean columnMappingsOnly =
+          args.getColumnFilter() != null && !args.getColumnFilter().isBlank();
+      writeEdge(csvWriter, entityMap, upstreamEdges, columnMappingsOnly);
 
       JsonNode downstreamEdges = rootNode.path("downstreamEdges");
-      writeEdge(csvWriter, entityMap, downstreamEdges);
+      writeEdge(csvWriter, entityMap, downstreamEdges, columnMappingsOnly);
       csvWriter.close();
       return csvContent.toString();
     } catch (IOException e) {

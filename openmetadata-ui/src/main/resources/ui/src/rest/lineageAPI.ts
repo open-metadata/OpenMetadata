@@ -279,6 +279,7 @@ export const exportLineageByEntityCountAsync = async (params: {
   from?: number;
   size?: number;
   query_filter?: string;
+  column_filter?: string;
   startTime?: number;
   endTime?: number;
 }) => {

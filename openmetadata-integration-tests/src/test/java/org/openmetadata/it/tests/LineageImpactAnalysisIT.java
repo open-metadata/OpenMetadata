@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -7,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -23,6 +26,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.LineageCsvExport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -564,6 +568,19 @@ public class LineageImpactAnalysisIT {
   // ── COLUMN VIEW: Downstream filters ───────────────────────────────────
 
   @Test
+  void testColumnExportContainsOnlyTheMatchingMapping() throws Exception {
+    assertEquals(List.of(columnPair(stgA, "email", intA, "email")), exportColumnPairs("email", 1));
+  }
+
+  @Test
+  void testColumnExportOmitsConnectingEdgesWithoutMatchingColumns() throws Exception {
+    assertThat(exportColumnPairs("churn_score", 2))
+        .containsExactlyInAnyOrder(
+            columnPair(intA, "churn_score", rptA, "churn_score"),
+            columnPair(intA, "churn_score", rptB, "churn_score"));
+  }
+
+  @Test
   void testColumnView_downstream_colEmail() throws Exception {
     JsonNode result = getColumnViewResult(stgA, "Downstream", 3, null, "columnName:email");
     assertNotNull(result);
@@ -954,6 +971,22 @@ public class LineageImpactAnalysisIT {
     return new ColumnLineage()
         .withFromColumns(List.of(from.getFullyQualifiedName() + "." + fromCol))
         .withToColumn(to.getFullyQualifiedName() + "." + toCol);
+  }
+
+  private List<String> exportColumnPairs(String column, int depth) throws Exception {
+    String path =
+        "/v1/lineage/exportByEntityCountAsync?entityType=table&direction=Downstream"
+            + "&nodeDepth="
+            + depth
+            + "&maxDepth="
+            + depth
+            + "&column_filter=columnName:"
+            + column
+            + "&fqn="
+            + URLEncoder.encode(stgA.getFullyQualifiedName(), StandardCharsets.UTF_8);
+    return LineageCsvExport.rows(path).stream()
+        .map(row -> row.get("fromChildEntityFQN") + "->" + row.get("toChildEntityFQN"))
+        .toList();
   }
 
   private String columnPair(Table from, String fromCol, Table to, String toCol) {

@@ -462,14 +462,17 @@ export const serveLineage = ({
         : HttpResponse.json({ code: 404 }, { status: 404 });
     }),
     // The CSV export starts a job; its result arrives over the websocket.
-    http.get('/api/v1/lineage/exportAsync', ({ request }) => {
-      calls.exports.push(new URL(request.url));
+    http.get(
+      /\/api\/v1\/lineage\/(?:exportAsync|exportByEntityCountAsync)$/,
+      ({ request }) => {
+        calls.exports.push(new URL(request.url));
 
-      return HttpResponse.json({
-        jobId: `export-job-${calls.exports.length}`,
-        message: 'Export initiated successfully.',
-      });
-    }),
+        return HttpResponse.json({
+          jobId: `export-job-${calls.exports.length}`,
+          message: 'Export initiated successfully.',
+        });
+      }
+    ),
     // A node's drawer is the entity summary panel: its lineage section, and
     // for a table its queries and data quality, here none.
     http.get('/api/v1/lineage/getPaginationInfo', () =>

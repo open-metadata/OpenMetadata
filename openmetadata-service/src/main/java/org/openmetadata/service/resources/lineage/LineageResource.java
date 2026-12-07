@@ -895,6 +895,9 @@ public class LineageResource {
                   "Elasticsearch query that will be combined with the query_string query generator from the `query` argument")
           @QueryParam("query_filter")
           String queryFilter,
+      @Parameter(description = "Filter column lineage by column name, tag, or glossary term")
+          @QueryParam("column_filter")
+          String columnFilter,
       @Parameter(description = "Filter documents by deleted param. By default deleted is false")
           @QueryParam("includeDeleted")
           @DefaultValue("false")
@@ -923,6 +926,7 @@ public class LineageResource {
             .setFqn(fqn)
             .setEntityType(entityType)
             .setQueryFilter(queryFilter)
+            .setColumnFilter(columnFilter)
             .setDeleted(deleted)
             .setStartTime(startTime)
             .setEndTime(endTime)

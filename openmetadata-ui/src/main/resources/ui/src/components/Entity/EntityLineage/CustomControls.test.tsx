@@ -388,6 +388,34 @@ describe('CustomControls', () => {
     });
   });
 
+  it('exports a column-name search as a column filter', async () => {
+    const { exportLineageByEntityCountAsync } = jest.requireMock(
+      '../../../rest/lineageAPI'
+    );
+
+    (useCustomLocation as jest.Mock).mockReturnValue({
+      search: '?mode=impact_analysis&depth=1&dir=Downstream',
+    });
+    render(
+      <CustomControlsComponent
+        {...defaultProps}
+        exportColumnFilter="columnName:customer_id"
+        impactLevel={EImpactLevel.ColumnLevel}
+        searchValue="customer_id"
+      />,
+      { wrapper: Wrapper }
+    );
+    fireEvent.click(screen.getByLabelText('label.export-as-type'));
+    await mockOnExportClick.mock.calls[0][1]();
+
+    expect(exportLineageByEntityCountAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        column_filter: 'columnName:customer_id',
+        query_filter: undefined,
+      })
+    );
+  });
+
   it('opens lineage config modal when settings button is clicked', () => {
     render(<CustomControlsComponent {...defaultProps} />, {
       wrapper: Wrapper,

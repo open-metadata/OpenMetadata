@@ -28,6 +28,7 @@ import {
 } from '../../test/browser/fixtures/lineage';
 import { renderApp } from '../../test/browser/renderWithApp';
 import { scaled } from '../../test/browser/timeouts';
+import { EntityExportModalProvider } from '../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
 
 const ORDERS = lineageTable(1, 'orders_mart', {
   domains: [
@@ -301,7 +302,7 @@ describe('Impact analysis', () => {
   test(
     'at column level the Column filter is sent as column_filter, not query_filter',
     async () => {
-      const { directional } = serveLineage({
+      const { directional, exports } = serveLineage({
         downstream: DOWNSTREAM,
         facets: FACETS,
         columnEdges: [
@@ -312,7 +313,15 @@ describe('Impact analysis', () => {
           columnEdge(CUSTOMERS, [['customer_id', 'id']]),
         ],
       });
-      await open();
+      await renderApp(
+        lineageImpactUrl('dir=Downstream&depth=2&pageSize=15'),
+        undefined,
+        {
+          wrap: (app) => (
+            <EntityExportModalProvider>{app}</EntityExportModalProvider>
+          ),
+        }
+      );
 
       await userEvent.click(page.getByTestId('impact-on-dropdown'));
       await userEvent.click(
@@ -342,6 +351,17 @@ describe('Impact analysis', () => {
         'columnName:customer_id'
       );
       expect(lastParam(directional, 'query_filter')).toBeNull();
+
+      await userEvent.click(page.getByTestId('export-button'));
+
+      await expect.poll(() => exports.length).toBe(1);
+      expect(exports[0].pathname).toBe(
+        '/api/v1/lineage/exportByEntityCountAsync'
+      );
+      expect(lastParam(exports, 'column_filter')).toBe(
+        'columnName:customer_id'
+      );
+      expect(lastParam(exports, 'query_filter')).toBeNull();
     },
     scaled(90_000)
   );

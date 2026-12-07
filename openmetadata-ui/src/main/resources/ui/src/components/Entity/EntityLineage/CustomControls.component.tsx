@@ -56,10 +56,7 @@ import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocatio
 import { useFqn } from '../../../hooks/useFqn';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { LineageConfig } from '../../../interface/lineage.interface';
-import { QueryFieldInterface } from '../../../interface/queryFilter.interface';
 import { exportLineageByEntityCountAsync } from '../../../rest/lineageAPI';
-import { getQuickFilterQuery } from '../../../utils/ExplorePureUtils';
-import { getSearchNameEsQuery } from '../../../utils/Lineage/LineagePureUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import Searchbar from '../../common/SearchBarComponent/SearchBar.component';
 import { ExploreQuickFilterField } from '../../Explore/ExplorePage.interface';
@@ -76,6 +73,8 @@ type LineageFilterNodeData = {
 };
 
 const CustomControls: FC<{
+  exportColumnFilter?: string;
+  exportQueryFilter?: string;
   nodeDepthOptions?: number[];
   onSearchValueChange?: (value: string) => void;
   searchValue?: string;
@@ -86,6 +85,8 @@ const CustomControls: FC<{
   // pagination (e.g. the lineage graph view) simply omit the prop.
   onPageReset?: () => void;
 }> = ({
+  exportColumnFilter,
+  exportQueryFilter,
   nodeDepthOptions,
   onSearchValueChange,
   searchValue,
@@ -144,30 +145,6 @@ const CustomControls: FC<{
       },
     };
   }, [nodes, queryFilterNodeIds]);
-
-  // Query filter for table data & search values
-  const quickFilters = useMemo(() => {
-    const quickFilterQuery = getQuickFilterQuery(selectedQuickFilters);
-    const mustClauses: QueryFieldInterface[] = [];
-
-    // Add quick filter conditions (e.g., service field conditions)
-    if (quickFilterQuery?.query?.bool?.must) {
-      mustClauses.push(...quickFilterQuery.query.bool.must);
-    }
-
-    // Add search value conditions for name and displayName using wildcard
-    if (searchValue) {
-      mustClauses.push(getSearchNameEsQuery(searchValue));
-    }
-
-    // Build final query only if we have conditions
-    const query =
-      mustClauses.length > 0
-        ? { query: { bool: { must: mustClauses } } }
-        : undefined;
-
-    return JSON.stringify(query);
-  }, [selectedQuickFilters, searchValue]);
 
   const handleQuickFiltersValueSelect = useCallback(
     (field: ExploreQuickFilterField) => {
@@ -327,7 +304,8 @@ const CustomControls: FC<{
         direction: lineageDirection,
         nodeDepth: nodeDepth,
         maxDepth: nodeDepth,
-        query_filter: quickFilters,
+        query_filter: exportQueryFilter,
+        column_filter: exportColumnFilter,
         startTime: timeFilter?.startTime,
         endTime: timeFilter?.endTime,
       }),
@@ -336,7 +314,8 @@ const CustomControls: FC<{
       entityType,
       lineageDirection,
       nodeDepth,
-      quickFilters,
+      exportQueryFilter,
+      exportColumnFilter,
       timeFilter?.startTime,
       timeFilter?.endTime,
     ]
