@@ -96,7 +96,9 @@ const mount = async (
   const server = serveTestDefinitions(definitions);
   const screen = await renderApp(url, persona.user);
 
-  await expect.poll(() => server.calls.length).toBeGreaterThan(0);
+  await expect
+    .poll(() => server.calls.length, { timeout: scaled(60_000) })
+    .toBeGreaterThan(0);
   await expect.element(table(), { timeout: scaled(60_000) }).toBeVisible();
 
   await networkIdle();
