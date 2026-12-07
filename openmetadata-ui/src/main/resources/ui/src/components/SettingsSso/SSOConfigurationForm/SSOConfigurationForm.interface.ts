@@ -24,6 +24,8 @@ export interface UISchemaField {
   'ui:widget'?: string;
   'ui:hideError'?: boolean;
   'ui:options'?: Record<string, unknown>;
+  'ui:disabled'?: boolean;
+  'ui:help'?: string;
 }
 
 export interface UISchemaObject {

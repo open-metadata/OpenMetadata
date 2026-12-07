@@ -20,7 +20,9 @@ const mockAddReplyReaction = jest.fn();
 const mockRemoveReplyReaction = jest.fn();
 const mockShowErrorToast = jest.fn();
 let mockDeleteAccess: string | undefined;
-let mockCurrentUser: { name?: string; isAdmin?: boolean } = { name: 'bob' };
+let mockCurrentUser: { id?: string; name?: string; isAdmin?: boolean } = {
+  name: 'bob',
+};
 
 jest.mock('rest/conversationsAPI', () => ({
   patchConversationReply: (...a: unknown[]) => mockPatchReply(...a),
@@ -51,6 +53,8 @@ jest.mock('utils/ToastUtils', () => ({
 }));
 
 jest.mock('utils/FeedUtilsPure', () => ({
+  canDeleteFeedPost: jest.requireActual('utils/FeedUtilsPure')
+    .canDeleteFeedPost,
   getFrontEndFormat: (m: string) => m,
   MarkdownToHTMLConverter: { makeHtml: (m: string) => m },
 }));
@@ -223,7 +227,7 @@ const renderThread = (
 describe('ActivityThread', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockCurrentUser = { name: 'bob' };
+    mockCurrentUser = { id: 'bob', name: 'bob' };
     mockDeleteAccess = 'conditionalAllow';
   });
 
@@ -341,7 +345,7 @@ describe('ActivityThread', () => {
       ['anyone while access is unknown', 'alice', undefined, {}, false],
     ])('offers delete to %s: %s', (_, author, access, user, isShown) => {
       mockDeleteAccess = access;
-      mockCurrentUser = { name: 'bob', ...user };
+      mockCurrentUser = { id: 'bob', name: 'bob', ...user };
       renderThread([reply(author)]);
 
       expect(screen.queryAllByTestId('delete-message')).toHaveLength(
