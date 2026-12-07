@@ -93,7 +93,7 @@ const isColumn = (item: ColumnOrTask | null): item is Column => {
 };
 
 const DATA_TYPE_CHIP_CLASS =
-  'data-type-chip tw:flex tw:h-5 tw:w-fit tw:items-center tw:rounded-2xl tw:border tw:border-utility-blue-200 tw:bg-utility-blue-50 tw:px-2 tw:py-1 tw:text-xs tw:text-secondary';
+  'data-type-chip tw:flex tw:h-5 tw:w-fit tw:items-center tw:rounded-2xl tw:border tw:border-utility-blue-200 tw:bg-utility-blue-50 tw:px-2 tw:py-1 tw:text-[10px] tw:text-secondary';
 
 interface ColumnEditPermissionFlags {
   tags: boolean;
