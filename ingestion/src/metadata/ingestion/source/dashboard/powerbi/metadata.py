@@ -1787,7 +1787,9 @@ class PowerbiSource(DashboardServiceSource):
                     )
                     if isinstance(table_entity, list):
                         if len(table_entity) > 1:
-                            logger.debug(f"Skipping lineage for {fqn_search_string}: {len(table_entity)} tables match")
+                            logger.debug(
+                                "Skipping lineage for %s: %d tables match", fqn_search_string, len(table_entity)
+                            )
                             continue
                         table_entity = table_entity[0]
                     if table_entity and datamodel_entity:
