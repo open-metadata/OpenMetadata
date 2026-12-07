@@ -11,7 +11,6 @@
 """S3 object store extraction metadata"""
 
 import json
-import secrets
 import traceback
 from collections.abc import Iterable
 from copy import deepcopy
@@ -75,7 +74,7 @@ from metadata.readers.file.config_source_factory import get_reader
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_container
 from metadata.utils.logger import ingestion_logger
-from metadata.utils.path_pattern import sample_key_candidates
+from metadata.utils.path_pattern import pick_sample_keys, sample_key_candidates
 from metadata.utils.s3_utils import list_s3_objects
 from metadata.utils.schema_inference import InferenceReport
 from metadata.utils.storage_utils import COLD_STORAGE_CLASSES, is_excluded_artifact
@@ -376,13 +375,12 @@ class S3Source(StorageServiceSource):
         if not metadata_entry.structureFormat:
             return None
 
-        sample_key = self._get_sample_file_path(bucket_name=bucket_name, metadata_entry=metadata_entry)
-        # if we have a sample file to fetch a schema from
-        if sample_key:
+        sample_keys = self._get_sample_file_paths(bucket_name=bucket_name, metadata_entry=metadata_entry)
+        if sample_keys:
             try:
-                columns = self._get_columns(
+                columns = self._get_columns_from_samples(
                     container_name=bucket_name,
-                    sample_key=sample_key,
+                    sample_keys=sample_keys,
                     metadata_entry=metadata_entry,
                     config_source=S3Config(securityConfig=self.service_connection.awsConfig),
                     client=self.s3_client,
@@ -391,8 +389,8 @@ class S3Source(StorageServiceSource):
             except Exception as err:
                 self.status.failed(
                     error=StackTraceError(
-                        name=f"{bucket_name}/{sample_key}",
-                        error=f"Error extracting columns from [{bucket_name}/{sample_key}] due to: [{err}]",
+                        name=f"{bucket_name}/{metadata_entry.dataPath}",
+                        error=f"Error extracting columns from [{bucket_name}] files {sample_keys} due to: [{err}]",
                         stackTrace=traceback.format_exc(),
                     )
                 )
@@ -765,10 +763,10 @@ class S3Source(StorageServiceSource):
 
         return full_path
 
-    def _get_sample_file_path(self, bucket_name: str, metadata_entry: MetadataEntry) -> str | None:
+    def _get_sample_file_paths(self, bucket_name: str, metadata_entry: MetadataEntry) -> list[str]:
         """
-        Given a bucket and a metadata entry, returns the full path key to a
-        file which can then be used to infer schema, or None if no suitable
+        Given a bucket and a metadata entry, returns a few random non-empty
+        file keys to infer the schema from, or an empty list if no suitable
         file exists.
 
         Spark/Delta artifacts (``_SUCCESS``, ``_SUCCESS.crc``,
@@ -783,7 +781,7 @@ class S3Source(StorageServiceSource):
         """
         prefix = self._get_sample_file_prefix(metadata_entry=metadata_entry)
         if not prefix:
-            return None
+            return []
 
         # this will look only in the first 1000 files under that path
         # (default for list_objects_v2). Pagination would incur unwanted costs.
@@ -794,22 +792,23 @@ class S3Source(StorageServiceSource):
                 for entry in response.get(S3_CLIENT_ROOT_RESPONSE, []) or []
                 if entry
                 and entry.get("Key")
+                and entry.get("Size") != 0
                 and not entry.get("Key").endswith("/")
                 and not is_excluded_artifact(entry.get("Key"))
             ]
             candidate_keys = sample_key_candidates(all_keys, metadata_entry.structureFormat)
 
             if candidate_keys:
-                result_key = secrets.choice(candidate_keys)
-                logger.info(f"File {result_key} was picked to infer data structure from.")
-                return result_key
+                result_keys = pick_sample_keys(candidate_keys)
+                logger.info(f"Files {result_keys} were picked to infer data structure from.")
+                return result_keys
             logger.warning(f"No sample files found in {prefix} with {metadata_entry.structureFormat} extension")
-            return None  # noqa: TRY300
+            return []  # noqa: TRY300
         except Exception:
             logger.debug(traceback.format_exc())
             self._listing_incomplete = True
             logger.warning(f"Error when trying to list objects in S3 bucket {bucket_name} at prefix {prefix}")
-            return None
+            return []
 
     def get_aws_bucket_region(self, bucket_name: str) -> str:
         """

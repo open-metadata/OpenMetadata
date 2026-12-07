@@ -11,7 +11,6 @@
 """GCS object store extraction metadata"""
 
 import json
-import secrets
 import traceback
 from collections.abc import Iterable
 from copy import deepcopy
@@ -71,7 +70,7 @@ from metadata.readers.file.config_source_factory import get_reader
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_container
 from metadata.utils.logger import ingestion_logger
-from metadata.utils.path_pattern import sample_key_candidates
+from metadata.utils.path_pattern import pick_sample_keys, sample_key_candidates
 from metadata.utils.schema_inference import InferenceReport
 from metadata.utils.storage_utils import is_excluded_artifact
 
@@ -324,12 +323,11 @@ class GcsSource(StorageServiceSource):
         if not metadata_entry.structureFormat:
             return None
 
-        sample_key = self._get_sample_file_path(bucket=bucket_response, metadata_entry=metadata_entry)
-        # if we have a sample file to fetch a schema from
-        if sample_key:
-            columns = self._get_columns(
+        sample_keys = self._get_sample_file_paths(bucket=bucket_response, metadata_entry=metadata_entry)
+        if sample_keys:
+            columns = self._get_columns_from_samples(
                 container_name=bucket_name,
-                sample_key=sample_key,
+                sample_keys=sample_keys,
                 metadata_entry=metadata_entry,
                 config_source=GCSConfig(securityConfig=self.service_connection.credentials),
                 client=self.gcs_clients.storage_client.clients[bucket_response.project_id],
@@ -539,10 +537,10 @@ class GcsSource(StorageServiceSource):
 
         return full_path
 
-    def _get_sample_file_path(self, bucket: GCSBucketResponse, metadata_entry: MetadataEntry) -> str | None:
+    def _get_sample_file_paths(self, bucket: GCSBucketResponse, metadata_entry: MetadataEntry) -> list[str]:
         """
-        Given a bucket and a metadata entry, returns the full path key to a file which can then be used to infer schema
-        or None in the case of a non-structured metadata entry, or if no such keys can be found
+        Given a bucket and a metadata entry, returns a few random non-empty file keys to infer the schema from,
+        or an empty list for a non-structured metadata entry or when no such keys can be found
         """
         prefix = self._get_sample_file_prefix(metadata_entry=metadata_entry)
         try:
@@ -556,21 +554,23 @@ class GcsSource(StorageServiceSource):
                 all_keys = [
                     entry.name
                     for entry in response
-                    if entry.name and not entry.name.endswith(KEY_SEPARATOR) and not is_excluded_artifact(entry.name)
+                    if entry.name
+                    and entry.size != 0
+                    and not entry.name.endswith(KEY_SEPARATOR)
+                    and not is_excluded_artifact(entry.name)
                 ]
                 candidate_keys = sample_key_candidates(all_keys, metadata_entry.structureFormat)
-                # pick a random key out of the candidates if any were returned
                 if candidate_keys:
-                    result_key = secrets.choice(candidate_keys)
-                    logger.info(f"File {result_key} was picked to infer data structure from.")
-                    return result_key
+                    result_keys = pick_sample_keys(candidate_keys)
+                    logger.info(f"Files {result_keys} were picked to infer data structure from.")
+                    return result_keys
                 logger.warning(f"No sample files found in {prefix} with {metadata_entry.structureFormat} extension")
-            return None  # noqa: TRY300
+            return []  # noqa: TRY300
         except Exception:
             logger.debug(traceback.format_exc())
             self._listing_incomplete = True
             logger.warning(f"Error when trying to list objects in GCS bucket {bucket.name} at prefix {prefix}")
-            return None
+            return []
 
     def _get_bucket_source_url(self, bucket: GCSBucketResponse) -> str | None:
         """
