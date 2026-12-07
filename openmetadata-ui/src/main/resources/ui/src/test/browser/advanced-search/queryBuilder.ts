@@ -53,13 +53,16 @@ const isOpen = (input: Locator) =>
 const modalTitle = () =>
   modal().getByRole('heading', { includeHidden: true }).first();
 
-/** One attempt of `pickOption`: choose `label`, then leave the box. */
+/**
+ * One attempt of `pickOption`: choose `label`, then leave the box. Returns
+ * false when the popup never opened, so nothing was picked.
+ */
 const chooseOption = async (
   control: Locator,
   label: string,
   filter: boolean,
   leave: () => Locator
-) => {
+): Promise<boolean> => {
   const input = control.getByRole('combobox');
 
   if (filter) {
@@ -71,12 +74,15 @@ const chooseOption = async (
   // open; unlike the "Show options" toggle it can never close it.
   await userEvent.keyboard('{ArrowDown}');
 
-  // A popup that never opens is a missed pick like any other: report it, so
-  // pickOption makes its next attempt instead of failing the test here.
+  // A popup that never opens is a missed pick: report it, so pickOption
+  // retries instead of failing here. Leave the box first so it reverts to its
+  // committed value; typed filter text is not a pick.
   try {
     await expect.poll(() => isOpen(input)).toBe(true);
   } catch {
-    return;
+    await userEvent.click(leave());
+
+    return false;
   }
 
   // Resolved at click time, so a popup that re-opens mid-click is followed.
@@ -88,6 +94,8 @@ const chooseOption = async (
   await userEvent.click(leave());
 
   await expect.poll(() => isOpen(input)).toBe(false);
+
+  return true;
 };
 
 /**
@@ -116,8 +124,8 @@ export const pickOption = async (
   const input = control.getByRole('combobox');
 
   for (let attempt = 1; attempt <= 3; attempt++) {
-    await chooseOption(control, label, filter, leave);
-    if ((input.element() as HTMLInputElement).value === label) {
+    const picked = await chooseOption(control, label, filter, leave);
+    if (picked && (input.element() as HTMLInputElement).value === label) {
       break;
     }
   }
