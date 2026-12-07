@@ -54,7 +54,6 @@ from metadata.readers.file.base import FileMissingException, ReadException
 from metadata.readers.file.config_source_factory import get_reader
 
 MockBucketResponse = namedtuple("MockBucketResponse", ["name", "time_created"])
-MockObjectFilePath = namedtuple("MockObjectFilePath", ["name"])
 MockBlob = namedtuple("MockBlob", ["name", "size"])
 
 MOCK_OBJECT_STORE_CONFIG = {
@@ -131,8 +130,8 @@ EXPECTED_BUCKETS: List[GCSBucketResponse] = [  # noqa: UP006
     ),
 ]
 MOCK_OBJECT_FILE_PATHS = [
-    MockObjectFilePath(name="transactions/transactions_1.csv"),
-    MockObjectFilePath(name="transactions/transactions_2.csv"),
+    MockBlob(name="transactions/transactions_1.csv", size=10),
+    MockBlob(name="transactions/transactions_2.csv", size=10),
 ]
 
 
@@ -304,7 +303,7 @@ class StorageUnitTest(TestCase):
         )
 
     def test_generate_structured_container(self):
-        self.object_store_source._get_sample_file_path = lambda bucket, metadata_entry: "transactions/file_1.csv"
+        self.object_store_source._get_sample_file_paths = lambda bucket, metadata_entry: ["transactions/file_1.csv"]
         self.object_store_source._fetch_metric = lambda bucket, metric: 100.0
         columns: List[Column] = [  # noqa: UP006
             Column(
@@ -360,7 +359,7 @@ class StorageUnitTest(TestCase):
         with patch.object(
             client,
             "list_blobs",
-            return_value=[MockObjectFilePath(name="transactions/child/file.csv")],
+            return_value=[MockBlob(name="transactions/child/file.csv", size=10)],
         ):
             children = list(
                 self.object_store_source._generate_structured_containers(
@@ -492,7 +491,7 @@ class StorageUnitTest(TestCase):
         client = self.object_store_source.gcs_clients.storage_client.clients["my-gcp-project"]
 
         with patch.object(client, "list_blobs", return_value=[]) as list_blobs:
-            result = self.object_store_source._get_sample_file_path(
+            result = self.object_store_source._get_sample_file_paths(
                 bucket=GCSBucketResponse(
                     name="test_bucket",
                     project_id="my-gcp-project",
@@ -505,7 +504,7 @@ class StorageUnitTest(TestCase):
                 ),
             )
 
-        self.assertIsNone(result)
+        self.assertEqual(result, [])
         list_blobs.assert_called_once_with(
             "test_bucket",
             prefix="/transactions",
@@ -518,7 +517,7 @@ class StorageUnitTest(TestCase):
             lambda bucket, prefix, max_results: MOCK_OBJECT_FILE_PATHS
         )
 
-        candidate = self.object_store_source._get_sample_file_path(
+        candidate = self.object_store_source._get_sample_file_paths(
             bucket=GCSBucketResponse(
                 name="test_bucket",
                 project_id="my-gcp-project",
@@ -530,13 +529,9 @@ class StorageUnitTest(TestCase):
                 isPartitioned=False,
             ),
         )
-        self.assertTrue(
-            candidate
-            in [
-                "transactions/transactions_1.csv",
-                "transactions/transactions_2.csv",
-                "transactions/",
-            ]
+        self.assertEqual(
+            sorted(candidate),
+            ["transactions/transactions_1.csv", "transactions/transactions_2.csv"],
         )
 
     def _ingest_bucket(self, blob_names, default_manifest=None, bucket_manifest=None, read_error=None):
@@ -570,7 +565,7 @@ class StorageUnitTest(TestCase):
             ),
             patch.object(
                 source,
-                "_get_columns",
+                "_get_columns_from_samples",
                 return_value=[Column(name=ColumnName("id"), dataType=DataType.INT)],
             ),
         ):
@@ -611,23 +606,22 @@ class StorageUnitTest(TestCase):
 
         self.assertListEqual(sorted(containers), ["lake", "transactions"])
 
-    def test_get_sample_file_path_skips_artifacts_and_prefers_same_format_compressed_file(self):
+    def test_get_sample_file_path_skips_artifacts_empty_files_and_prefers_same_format_compressed_file(self):
         client = self.object_store_source.gcs_clients.storage_client.clients["my-gcp-project"]
-        blobs = [MockBlob("dim/_SUCCESS", 0), MockBlob("dim/2026/a.csv.gz", 10), MockBlob("dim/2026/d.json.gz", 10)]
+        blobs = [
+            MockBlob("dim/_SUCCESS", 0),
+            MockBlob("dim/2026/a.csv.gz", 10),
+            MockBlob("dim/2026/empty.json.gz", 0),
+            MockBlob("dim/2026/d.json.gz", 10),
+        ]
 
-        with (
-            patch.object(client, "list_blobs", return_value=blobs),
-            patch(
-                "metadata.ingestion.source.storage.gcs.metadata.secrets.choice",
-                side_effect=lambda keys: keys[0],
-            ),
-        ):
-            result = self.object_store_source._get_sample_file_path(
+        with patch.object(client, "list_blobs", return_value=blobs):
+            result = self.object_store_source._get_sample_file_paths(
                 bucket=GCSBucketResponse(name="lake", project_id="my-gcp-project"),
                 metadata_entry=MetadataEntry(dataPath="dim", structureFormat="json"),
             )
 
-        self.assertEqual(result, "dim/2026/d.json.gz")
+        self.assertEqual(result, ["dim/2026/d.json.gz"])
 
     def test_get_containers_without_any_manifest_yields_only_the_bucket(self):
         self.assertListEqual(list(self._ingest_bucket(["dim_branch/2026/d.json.gz"])), ["lake"])
@@ -671,12 +665,12 @@ class StorageUnitTest(TestCase):
         client = self.object_store_source.gcs_clients.storage_client.clients["my-gcp-project"]
 
         with patch.object(client, "list_blobs", side_effect=NotFound("sample listing failed")):
-            result = self.object_store_source._get_sample_file_path(
+            result = self.object_store_source._get_sample_file_paths(
                 bucket=GCSBucketResponse(name="lake", project_id="my-gcp-project"),
                 metadata_entry=MetadataEntry(dataPath="dim_branch/2026", structureFormat="json"),
             )
 
-        self.assertIsNone(result)
+        self.assertEqual(result, [])
         self.assertTrue(self.object_store_source._listing_incomplete)
 
     def test_bucket_failing_mid_processing_marks_listing_incomplete(self):

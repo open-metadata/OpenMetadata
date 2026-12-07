@@ -17,12 +17,15 @@ All functions are cloud-agnostic — they operate on path strings only.
 """
 
 import re
+import secrets
 from typing import Dict, List, Optional, Tuple  # noqa: UP035
 
 from metadata.generated.schema.entity.data.table import Column, DataType
 from metadata.utils.logger import ingestion_logger
 
 logger = ingestion_logger()
+
+MAX_SAMPLE_FILES = 3
 
 HIVE_PARTITION_PATTERN = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_]*)=(.+)$")
 # Non-Hive partition-like segments: pure digits (20230412), dates (2024-01-15),
@@ -74,6 +77,12 @@ def sample_key_candidates(keys: list[str], structure_format: str | None) -> list
     exact = [key for key in keys if key.lower().endswith(f".{fmt}")]
     same_format = [key for key in keys if infer_structure_format(key) == fmt]
     return exact or same_format or keys
+
+
+def pick_sample_keys(keys: list[str]) -> list[str]:
+    """Up to MAX_SAMPLE_FILES random keys: a folder of exports can hold empty or unreadable
+    files, so the schema is read from the first of several that yields columns."""
+    return secrets.SystemRandom().sample(keys, min(MAX_SAMPLE_FILES, len(keys)))
 
 
 def extract_static_prefix(pattern: str) -> str:

@@ -13,6 +13,7 @@ Base class for ingesting Object Storage services
 """
 
 import json
+import traceback
 from abc import ABC, abstractmethod
 from typing import Any, Iterable, List, Optional, Set, Tuple, cast  # noqa: UP035
 
@@ -484,17 +485,53 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         client: Any,
         session: Any = None,
     ) -> Optional[List[Column]]:  # noqa: UP006, UP045
-        """Get the columns from the file and partition information"""
-        extracted_cols = self.extract_column_definitions(
-            container_name,
-            sample_key,
-            config_source,
-            client,
-            metadata_entry,
-            session,
+        """Single-sample entry point, still called by the Collate ADLS connector"""
+        return self._get_columns_from_samples(
+            container_name, [sample_key], metadata_entry, config_source, client, session
         )
+
+    def _get_columns_from_samples(
+        self,
+        container_name: str,
+        sample_keys: list[str],
+        metadata_entry: MetadataEntry,
+        config_source: ConfigSource,
+        client: Any,
+        session: Any = None,
+    ) -> Optional[List[Column]]:  # noqa: UP006, UP045
+        """Partition columns plus the columns of the first sample file that yields any"""
+        extracted_cols = []
+        read_errors: list[Exception] = []
+        for sample_key in sample_keys:
+            try:
+                extracted_cols = (
+                    self.extract_column_definitions(
+                        container_name,
+                        sample_key,
+                        config_source,
+                        client,
+                        metadata_entry,
+                        session,
+                    )
+                    or []
+                )
+            except Exception as exc:
+                logger.debug(traceback.format_exc())
+                logger.warning("Could not infer columns from [%s/%s]: %s", container_name, sample_key, exc)
+                read_errors.append(exc)
+                extracted_cols = []
+            if extracted_cols:
+                break
+        if read_errors and len(read_errors) == len(sample_keys):
+            # every sample failed to parse: surface it the way a single-file read failure always was
+            raise read_errors[-1]
+        if not extracted_cols:
+            self.status.warning(
+                f"{container_name}/{metadata_entry.dataPath.strip(KEY_SEPARATOR)}",
+                f"No columns could be inferred from the sampled files {sample_keys}; they may be empty",
+            )
         partition_cols = self._partition_columns_to_table_columns(metadata_entry.partitionColumns)
-        return partition_cols + (extracted_cols or [])
+        return partition_cols + extracted_cols
 
     def list_keys(self, bucket_name: str, prefix: str) -> Iterable[Tuple[str, int]]:  # noqa: UP006
         """List (key, size_bytes) pairs for files under prefix.
