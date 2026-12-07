@@ -62,7 +62,6 @@ from metadata.ingestion.source.connections import (
     run_test_connection,
     test_connection_common,
 )
-from metadata.ingestion.source.database.glue.models import Column
 from metadata.readers.dataframe.models import DatalakeTableSchemaWrapper
 from metadata.readers.dataframe.reader_factory import SupportedTypes
 from metadata.readers.models import ConfigSource
@@ -434,7 +433,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         client: Any,
         metadata_entry: MetadataEntry,
         session: Any = None,
-    ) -> List[Column]:  # noqa: UP006
+    ) -> List[TableColumn]:  # noqa: UP006
         """Extract Column related metadata from s3"""
         data_structure_details, raw_data = fetch_dataframe_first_chunk(
             config_source=config_source,
@@ -484,7 +483,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         config_source: ConfigSource,
         client: Any,
         session: Any = None,
-    ) -> Optional[List[Column]]:  # noqa: UP006, UP045
+    ) -> Optional[List[TableColumn]]:  # noqa: UP006, UP045
         """Single-sample entry point, still called by the Collate ADLS connector"""
         return self._get_columns_from_samples(
             container_name, [sample_key], metadata_entry, config_source, client, session
@@ -498,7 +497,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         config_source: ConfigSource,
         client: Any,
         session: Any = None,
-    ) -> Optional[List[Column]]:  # noqa: UP006, UP045
+    ) -> Optional[List[TableColumn]]:  # noqa: UP006, UP045
         """Partition columns plus the columns of the first sample file that yields any"""
         extracted_cols = []
         read_errors: list[Exception] = []
