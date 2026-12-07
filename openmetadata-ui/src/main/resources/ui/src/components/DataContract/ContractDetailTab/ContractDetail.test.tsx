@@ -259,9 +259,6 @@ jest.mock('../../../utils/DataContract/DataContractUtils', () => ({
   downloadContractYamlFile: jest.fn(),
   getConstraintStatus: jest.fn(),
   getDataContractStatusIcon: jest.fn().mockReturnValue(null),
-  isInheritedContractView: jest.requireActual(
-    '../../../utils/DataContract/DataContractUtils'
-  ).isInheritedContractView,
 }));
 
 jest.mock('../../../utils/BlockEditorUtils', () => ({
@@ -731,45 +728,6 @@ describe('ContractDetail', () => {
       expect(
         screen.getByTestId('import-modal-existing-contract')
       ).toHaveTextContent('none');
-    });
-
-    it('should keep the inherited icon on an own contract that only holds results', () => {
-      render(
-        <ContractDetail
-          hasEditPermission
-          contract={{
-            id: 'results-contract',
-            name: 'Schema contract - table',
-            entity: { id: 'table-1', type: 'table' },
-            semantics: [{ name: 'Has owner', rule: '{}', inherited: true }],
-          }}
-          entityId="test-entity-id"
-          entityType="table"
-          onDelete={mockOnDelete}
-          onEdit={mockOnEdit}
-        />,
-        { wrapper: MemoryRouter }
-      );
-
-      expect(screen.getByTestId('inherited-contract-icon')).toBeInTheDocument();
-    });
-
-    it('should not show the inherited icon on an own contract', () => {
-      render(
-        <ContractDetail
-          hasEditPermission
-          contract={mockContract}
-          entityId="test-entity-id"
-          entityType="table"
-          onDelete={mockOnDelete}
-          onEdit={mockOnEdit}
-        />,
-        { wrapper: MemoryRouter }
-      );
-
-      expect(
-        screen.queryByTestId('inherited-contract-icon')
-      ).not.toBeInTheDocument();
     });
 
     it('should not disable delete button for non-inherited contracts', () => {

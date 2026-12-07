@@ -327,31 +327,3 @@ export const getDataContractTabByEntity = (entityType: EntityType) => {
       ];
   }
 };
-
-type InheritablePart = { inherited?: boolean } | undefined;
-
-const contractParts = (contract: DataContract): InheritablePart[] => [
-  contract.termsOfUse,
-  contract.security,
-  contract.sla,
-  ...(contract.semantics ?? []),
-];
-
-const hasOwnRulesOrTerms = (contract: DataContract): boolean =>
-  !isEmpty(contract.schema) ||
-  !isEmpty(contract.qualityExpectations) ||
-  !isEmpty(contract.odcsQualityRules) ||
-  contractParts(contract).some((part) => part && !part.inherited);
-
-/**
- * A contract reads as inherited when it is the parent's copy, or when the asset's own contract only
- * holds results: every part it shows comes from the parent and it adds none of its own. Validating
- * an asset that inherits a contract stores such a contract.
- */
-export const isInheritedContractView = (contract?: DataContract): boolean =>
-  Boolean(
-    contract &&
-      (contract.inherited ||
-        (contractParts(contract).some((part) => part?.inherited) &&
-          !hasOwnRulesOrTerms(contract)))
-  );

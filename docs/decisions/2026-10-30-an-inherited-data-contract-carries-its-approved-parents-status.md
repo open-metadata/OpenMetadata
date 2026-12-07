@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-30 (initial)
 - **Deciders:** Governance (OpenMetadata)
-- **Guard:** `DataContractResourceIT.testTableInheritsApprovedSchemaContract`, `DataContractResourceIT.testTableKeepsSchemaContractStatusAfterValidationGivesItAnEmptyContract`, `DataContractResourceIT.testTableKeepsRejectedStatusOfItsEmptyContractOverSchemaContract`, `DataContractValidationAppIT.assetsInheritTheApprovedStatusOfTheDataProductContract`, `DataContractValidationAppIT.tablesInheritingASchemaContractAreValidatedIntoOneStoredContract`, `DataContractValidationAppIT.laterRunsStillApplyTheInheritedRules`, `DataContractResourceIT.testRunNowOnASchemaContractValidatesEveryTableItGoverns`, `ContractTab.test.tsx`, `ContractDetail.test.tsx`, `DataContractUtils.test.ts`
+- **Guard:** `DataContractResourceIT.testTableInheritsApprovedSchemaContract`, `DataContractResourceIT.testTableKeepsSchemaContractStatusAfterValidationGivesItAnEmptyContract`, `DataContractResourceIT.testTableKeepsRejectedStatusOfItsEmptyContractOverSchemaContract`, `DataContractValidationAppIT.assetsInheritTheApprovedStatusOfTheDataProductContract`, `DataContractValidationAppIT.tablesInheritingASchemaContractAreValidatedIntoOneStoredContract`, `DataContractValidationAppIT.laterRunsStillApplyTheInheritedRules`, `DataContractResourceIT.testRunNowOnASchemaContractValidatesEveryTableItGoverns`, `ContractTab.test.tsx`, `ContractDetail.test.tsx`
 - **Related:** #36658, supersedes ADR:2026-10-19-a-table-inherits-its-schemas-approved-data-contract
 
 ## Context
@@ -28,9 +28,9 @@ database schema's contract when it is **Approved**. The two are never merged wit
   description of its own it reads with the parent's.
 - `GET /v1/dataContracts/entity` is a read-only view. Writes diff against the stored contract
   (`GET /v1/dataContracts/{id}`): the UI's edit form and merge import load it first.
-- The UI shows the inherited icon when the view is the parent's copy, or when every part it shows
-  is flagged `inherited` and the contract adds no rules or terms of its own. No new field carries
-  the parent.
+- The header shows the inherited icon only on the parent's copy (`inherited`). An own contract that
+  only holds results shows the icon on each inherited part (terms, SLA, security, each rule), not
+  in the header: the view cannot tell it from an own contract the user created without rules.
 - A schema contract governs the tables it is inherited by, and is validated on them: the Data
   Contract Validation app validates every such table on each run, and Run now on an approved
   schema contract validates them in the background after the schema itself. A table with no

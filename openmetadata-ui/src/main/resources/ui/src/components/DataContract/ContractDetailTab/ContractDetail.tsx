@@ -60,7 +60,6 @@ import {
   downloadContractYamlFile,
   getConstraintStatus,
   getDataContractStatusIcon,
-  isInheritedContractView,
 } from '../../../utils/DataContract/DataContractUtils';
 import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
@@ -351,10 +350,10 @@ const ContractDetail: React.FC<{
                   {getEntityName(contract)}
                 </Typography>
               </div>
-              {isInheritedContractView(contract) && (
+              {(contract as ContractWithInheritance & { inherited?: boolean })
+                .inherited && (
                 <ButtonUtility
                   className="inherit-icon"
-                  data-testid="inherited-contract-icon"
                   icon={Inherit}
                   tooltip={t('label.inherited-entity', {
                     entity: t('label.contract'),
