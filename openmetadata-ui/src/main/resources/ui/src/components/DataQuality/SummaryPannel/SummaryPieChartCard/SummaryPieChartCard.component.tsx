@@ -24,7 +24,6 @@ import classNames from 'classnames';
 import { formatNumberWithComma } from '../../../../utils/NumberUtils';
 import { SummaryDonut } from '../SummaryDonut.component';
 import { SummaryPieChartCardProps } from '../SummaryPanel.interface';
-import './summary-pie-chart-card.style.less';
 
 const SummaryPieChartCard = ({
   title,
@@ -39,67 +38,81 @@ const SummaryPieChartCard = ({
   const palette = useChartPalette();
   if (isLoading) {
     return (
-      <Card className="pie-chart-summary-panel h-full">
-        <Skeleton height={88} width="100%" />
+      <Card className="pie-chart-summary-panel tw:@container tw:h-full tw:min-w-0">
+        <Card.Content>
+          <Skeleton height={88} width="100%" />
+        </Card.Content>
       </Card>
     );
   }
 
   return (
-    <Card className="pie-chart-summary-panel h-full">
-      <Box align="center" gap={4} justify="between">
-        <Box direction="col" gap={2}>
-          <div className="summary-title-row">
-            {iconData && (
-              <div className={classNames('icon-container', iconData.className)}>
-                {iconData.icon}
-              </div>
-            )}
-            <Typography
-              className="tw:whitespace-nowrap tw:text-secondary"
-              size="text-md"
-              weight="medium">
-              {title}
+    <Card className="pie-chart-summary-panel tw:@container tw:h-full tw:min-w-0">
+      <Card.Content>
+        <Box align="center" gap={4} justify="between">
+          <Box direction="col" gap={2}>
+            <div className="summary-title-row tw:mr-2 tw:flex tw:items-center tw:gap-2 tw:@max-md:flex-col tw:@max-md:items-start">
+              {iconData && (
+                <div
+                  className={classNames(
+                    'icon-container tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:bg-utility-gray-100 tw:*:size-5',
+                    iconData.className
+                  )}>
+                  {iconData.icon}
+                </div>
+              )}
+              <Typography
+                className="tw:whitespace-nowrap tw:text-secondary"
+                size="text-md"
+                weight="medium">
+                {title}
+              </Typography>
+            </div>
+            <Typography size="text-xl" weight="semibold">
+              {formatNumberWithComma(value)}
             </Typography>
-          </div>
-          <Typography size="text-xl" weight="semibold">
-            {formatNumberWithComma(value)}
-          </Typography>
-        </Box>
+          </Box>
 
-        <Box align="center" gap={4}>
-          {showLegends && (
-            <Box direction="col" gap={1}>
-              {chartData.map((item, index) => (
-                <Box align="center" gap={2} key={item.name}>
-                  <span
-                    className="legend-dot"
-                    style={{
-                      backgroundColor: chartColor(palette, index, item.status),
-                    }}
-                  />
-                  <Typography
-                    className="tw:whitespace-nowrap tw:text-tertiary"
-                    size="text-sm"
-                    weight="medium">
-                    {item.name}{' '}
-                    <span className="tw:font-semibold tw:text-primary">
-                      {formatNumberWithComma(item.value)}
-                    </span>
-                  </Typography>
-                </Box>
-              ))}
-            </Box>
-          )}
+          <Box align="center" gap={4}>
+            {showLegends && (
+              <Box direction="col" gap={1}>
+                {chartData.map((item, index) => {
+                  const backgroundColor = chartColor(
+                    palette,
+                    index,
+                    item.status
+                  );
 
-          <SummaryDonut
-            ariaLabel={title}
-            chartData={chartData}
-            paddingAngle={paddingAngle}
-            percentage={percentage}
-          />
+                  return (
+                    <Box align="center" gap={2} key={item.name}>
+                      <span
+                        className="legend-dot tw:size-2.5 tw:shrink-0 tw:rounded-full"
+                        style={{ backgroundColor }} // style-guard-allow: per-series chart palette colour
+                      />
+                      <Typography
+                        className="tw:whitespace-nowrap tw:text-tertiary"
+                        size="text-sm"
+                        weight="medium">
+                        {item.name}{' '}
+                        <span className="tw:font-semibold tw:text-primary">
+                          {formatNumberWithComma(item.value)}
+                        </span>
+                      </Typography>
+                    </Box>
+                  );
+                })}
+              </Box>
+            )}
+
+            <SummaryDonut
+              ariaLabel={title}
+              chartData={chartData}
+              paddingAngle={paddingAngle}
+              percentage={percentage}
+            />
+          </Box>
         </Box>
-      </Box>
+      </Card.Content>
     </Card>
   );
 };

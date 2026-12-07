@@ -303,6 +303,27 @@ jest.mock('../../../hoc/LimitWrapper', () => {
 });
 
 describe('Services', () => {
+  it('shows the empty state when the list API refuses the caller', async () => {
+    (getServices as jest.Mock).mockImplementationOnce(() =>
+      Promise.reject({
+        isAxiosError: true,
+        config: { method: 'get' },
+        response: { status: 403, data: { message: 'forbidden' } },
+      })
+    );
+
+    await act(async () => {
+      render(<Services serviceName={ServiceCategory.DATABASE_SERVICES} />);
+    });
+
+    const { tableProps } = (ListView as jest.Mock).mock.lastCall[0];
+
+    expect(tableProps.dataSource).toEqual([]);
+    expect(tableProps.locale.emptyText.props['data-testid']).toBe(
+      'services-empty-placeholder'
+    );
+  });
+
   it('shows the pager when there are services, even a single page of them', async () => {
     (getServices as jest.Mock).mockImplementationOnce(() =>
       Promise.resolve({ data: mockGetServicesData, paging: { total: 1 } })

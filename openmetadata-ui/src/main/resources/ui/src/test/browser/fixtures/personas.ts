@@ -34,7 +34,8 @@ export interface Persona {
   ifOwner?: Operation[];
   /** Allow rules with a `noOwner()` condition, by the resource they name. */
   ifNoOwnerOn?: Record<string, Operation[]>;
-  /** Unconditional deny rules on every resource; a deny beats any allow. */
+  /** Unconditional deny rules on every resource; a deny beats any allow and
+   *  covers what it subsumes (EditAll denies EditTier). */
   denied?: Operation[];
   /** Unconditional deny rules that name one resource (e.g. `ingestionPipeline`). */
   deniedOn?: Record<string, Operation[]>;
@@ -167,11 +168,8 @@ const EXPLICIT_ONLY = [Operation.Impersonate, Operation.ExecuteSparqlQuery];
  * every View* and `EditAll` every Edit* one. Unmatched operations come back
  * `notAllow`, not `deny`; `deny` only results from an explicit deny rule.
  */
-const grantedBy = (operation: Operation): Operation[] => {
-  if (EXPLICIT_ONLY.includes(operation)) {
-    return [operation];
-  }
-
+/** The rules that match `operation` by subsumption: All, ViewAll for View*, EditAll for Edit*. */
+const subsumersOf = (operation: Operation): Operation[] => {
   if (operation.startsWith('View')) {
     return [Operation.All, Operation.ViewAll, operation];
   }
@@ -183,8 +181,22 @@ const grantedBy = (operation: Operation): Operation[] => {
   return [Operation.All, operation];
 };
 
+const grantedBy = (operation: Operation): Operation[] =>
+  EXPLICIT_ONLY.includes(operation) ? [operation] : subsumersOf(operation);
+
+/**
+ * Deny rules subsume too, and only Impersonate is exempt
+ * (EXPLICIT_GRANT_ONLY_OPERATIONS): a deny on All still denies
+ * ExecuteSparqlQuery, which an allow on All does not grant.
+ */
+const deniedBy = (operation: Operation): Operation[] =>
+  operation === Operation.Impersonate ? [operation] : subsumersOf(operation);
+
 const isAllowed = (allowed: Operation[], operation: Operation) =>
   grantedBy(operation).some((grant) => allowed.includes(grant));
+
+const isDenied = (denied: Operation[], operation: Operation) =>
+  deniedBy(operation).some((deny) => denied.includes(deny));
 
 /**
  * The entity a lookup is about. Without one (the resource-level lookups) the
@@ -230,8 +242,10 @@ const accessFor = (
     return 'allow';
   }
   if (
-    persona.denied?.includes(operation) ||
-    persona.deniedOn?.[resource]?.includes(operation)
+    isDenied(
+      [...(persona.denied ?? []), ...(persona.deniedOn?.[resource] ?? [])],
+      operation
+    )
   ) {
     return 'deny';
   }
@@ -250,7 +264,8 @@ const accessFor = (
   return 'notAllow';
 };
 
-const permissionsFor = (
+/** What the server answers for one resource, or one entity of it. */
+export const permissionsFor = (
   persona: Persona,
   resource: string,
   entity?: Owned
@@ -313,4 +328,46 @@ export const servePersona = (
       HttpResponse.json(permissionsFor(persona, String(params.resource)))
     )
   );
+};
+
+/**
+ * The operations playwright/e2e/Features/Permissions/EntityPermissions.spec.ts
+ * allows or denies in one rule, next to a ViewAll allow.
+ */
+export const ENTITY_OPERATIONS = [
+  Operation.EditDescription,
+  Operation.EditOwners,
+  Operation.EditTier,
+  Operation.EditDisplayName,
+  Operation.EditTags,
+  Operation.EditGlossaryTerms,
+  Operation.EditCustomFields,
+  Operation.Delete,
+  Operation.ViewQueries,
+  Operation.ViewSampleData,
+  Operation.ViewDataProfile,
+  Operation.ViewTests,
+  Operation.ViewUsage,
+  Operation.EditQueries,
+  Operation.EditDataProfile,
+  Operation.EditSampleData,
+  Operation.EditTests,
+  Operation.EditStatus,
+  Operation.EditLineage,
+];
+
+/** A user whose only role allows ViewAll and every entity operation. */
+export const ALLOWED_EVERY_OPERATION: Persona = {
+  user: DATA_CONSUMER.user,
+  allowed: [Operation.ViewAll, ...ENTITY_OPERATIONS],
+};
+
+/**
+ * A user whose only role allows ViewAll and denies every entity operation;
+ * the deny beats ViewAll, so the View* operations in the list are closed too.
+ */
+export const DENIED_EVERY_OPERATION: Persona = {
+  user: DATA_CONSUMER.user,
+  allowed: [Operation.ViewAll],
+  denied: ENTITY_OPERATIONS,
 };

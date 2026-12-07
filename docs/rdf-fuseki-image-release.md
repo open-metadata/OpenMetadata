@@ -25,9 +25,9 @@ The fork's workflow tests the extension, smoke-tests the image, and publishes `l
 | `<version>-<commit>`, e.g. `6.3.0-9e53975` | Never | Everything OpenMetadata ships or tests |
 | `<version>`, e.g. `6.3.0` | On every publish from the release branch | Trying the image by hand only |
 
-OpenMetadata pins **`openmetadata/fuseki:6.3.0-9e53975`** (index digest
-`sha256:5dc75363b982428a8d27085f158a786d31b5a74a1b091d74fe95e53e1c8876c8`, built from
-`release/6.3.0` at `9e53975c`). The pin lives in
+OpenMetadata pins **`openmetadata/fuseki:6.3.0-bae34d7`** (index digest
+`sha256:ae4dd49d90b007c1f3e9663d57665f45221b823c0f23b49f81f14d1764e700e7`, built from
+`release/6.3.0` at `bae34d78`, which adds the Policy AST `AuthIndex` plugin). The pin lives in
 [FusekiTestImage](../openmetadata-integration-tests/src/test/java/org/openmetadata/it/bootstrap/FusekiTestImage.java),
 the Compose files under `docker/`, and
 [fuseki-deployment.yaml](../docker/rdf-store/kubernetes/fuseki-deployment.yaml). Moving it is a
@@ -151,7 +151,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: fuseki
-          image: openmetadata/fuseki:6.3.0-9e53975
+          image: openmetadata/fuseki:6.3.0-bae34d7
           ports:
             - containerPort: 3030
           env:
@@ -236,7 +236,9 @@ Every `6.2.0-<commit>` tag ships the same Fuseki 6.2.0. TDB2 written and compact
 previous pin, `6.2.0-91a23ac`, opens under `6.3.0-9e53975`, and TDB2 written and compacted under
 `6.3.0-9e53975` opens again under `6.2.0-91a23ac`, so rolling back needs no restore. That was
 checked on 2026-11-26 with typed and language-tagged literals and the union default graph, in both
-directions; `6.2.0-f88e5ad` gave the same result.
+directions; `6.2.0-f88e5ad` gave the same result. `6.3.0-bae34d7` ships the same Fuseki 6.3.0 as
+`6.3.0-9e53975`; TDB2 written and compacted under either opens under the other, checked the same
+way on 2026-12-04.
 
 **From the retired in-repo image (`openmetadata-fuseki:6.2.0` built from `docker/rdf-store/`).** That
 image kept TDB2 at `/fuseki-data/<dataset>` and Lucene indexes at `/fuseki-data/lucene*`; the
@@ -248,7 +250,7 @@ volume and run `RdfIndexApp` with `recreateIndex: true`) or, with Fuseki stopped
 
 ```bash
 docker run --rm --user 0 --entrypoint sh \
-  -v <old-volume>:/old:ro -v <new-volume>:/fuseki openmetadata/fuseki:6.3.0-9e53975 \
+  -v <old-volume>:/old:ro -v <new-volume>:/fuseki openmetadata/fuseki:6.3.0-bae34d7 \
   -c 'mkdir -p /fuseki/databases \
       && cp -a /old/openmetadata /old/openmetadata_a /old/openmetadata_b /fuseki/databases/ \
       && chown -R 1000:0 /fuseki'

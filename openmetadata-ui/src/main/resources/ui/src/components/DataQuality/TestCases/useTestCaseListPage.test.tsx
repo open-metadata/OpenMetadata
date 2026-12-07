@@ -213,14 +213,14 @@ describe('useTestCaseListPage', () => {
     );
   });
 
-  it('should not fetch test cases and should stop loading when the view permission is missing', async () => {
+  it('should fetch test cases without a resource-level view grant', async () => {
     mockPermissions.testCase = { ViewAll: false, ViewBasic: false };
 
     const { result } = renderHook(() => useTestCaseListPage());
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    expect(getListTestCaseBySearch).not.toHaveBeenCalled();
+    expect(getListTestCaseBySearch).toHaveBeenCalledTimes(1);
   });
 
   it('should write the filter value to the URL when handleSearchParam is called', async () => {
