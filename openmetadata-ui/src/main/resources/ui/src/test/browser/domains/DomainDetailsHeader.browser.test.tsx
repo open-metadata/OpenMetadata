@@ -134,7 +134,7 @@ describe('Domain details header', suiteTimeout(150_000), () => {
     // BlockEditor applies the current description on a timer after it mounts.
     // A fill that selects the still-empty editor first ends up typing after
     // it ("Domain 1test description") once the timer fires.
-    await expect.element(editor).toHaveTextContent(owned.description ?? '');
+    await expect.element(editor).toHaveTextContent(owned.description);
 
     await userEvent.fill(editor, 'test description');
     await userEvent.click(page.getByTestId('save'));
