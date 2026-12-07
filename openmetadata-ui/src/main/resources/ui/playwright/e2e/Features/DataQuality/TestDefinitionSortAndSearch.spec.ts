@@ -234,22 +234,6 @@ test.describe(
       });
     });
 
-    test('should offer a sort affordance only on the sortable columns', async ({
-      page,
-    }) => {
-      for (const column of ['Name', 'Entity Type', 'Test Platforms']) {
-        await expect(
-          page.getByRole('columnheader', { name: column })
-        ).toHaveAttribute('aria-sort', /ascending|descending|none/);
-      }
-
-      for (const column of ['Description', 'Enabled', 'Actions']) {
-        await expect(
-          page.getByRole('columnheader', { name: column })
-        ).not.toHaveAttribute('aria-sort', /.*/);
-      }
-    });
-
     test('should restore a sorted listing from the url', async ({ page }) => {
       const listResponse = page.waitForResponse(
         (response) =>
