@@ -139,6 +139,32 @@ describe('HoverCard', () => {
     expect(open(true)).toBe(true);
   });
 
+  it('draws its own surface by default and drops it when unstyled', () => {
+    const surfaceOf = (unstyled?: boolean) => {
+      const { unmount } = renderCard({ openDelay: 0, unstyled });
+      fireEvent.mouseEnter(
+        screen.getByText('Jane').parentElement as HTMLElement,
+        { pointerType: 'mouse' }
+      );
+      advance(0);
+      const className = (
+        screen.getByText('Profile').parentElement as HTMLElement
+      ).className;
+      unmount();
+
+      return className;
+    };
+
+    expect(surfaceOf()).toContain('tw:bg-floating');
+    expect(surfaceOf()).toContain('tw:p-4');
+
+    const unstyled = surfaceOf(true);
+
+    expect(unstyled).not.toMatch(
+      /bg-floating|tw:p-4|outline|shadow-raised|rounded-xl/
+    );
+  });
+
   it('places the card offset px away from the trigger', () => {
     const openLeft = (offset?: number) => {
       const { unmount } = renderCard({

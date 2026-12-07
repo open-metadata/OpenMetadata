@@ -31,6 +31,7 @@ import org.mockito.MockedStatic;
 import org.openmetadata.schema.governance.workflows.elements.triggers.PeriodicBatchEntityTriggerDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.WorkflowInstanceListener;
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchResultListMapper;
@@ -96,6 +97,26 @@ class FetchEntitiesImplTest {
     assertEquals(Boolean.TRUE, variables.get("hasFinished"));
     assertEquals(List.of(), variables.get("entityList"));
     assertEquals(0, variables.get("numberOfEntities"));
+    verify(search, never())
+        .listWithDeepPagination(any(), any(), any(), any(), any(), anyInt(), any());
+  }
+
+  @Test
+  void aRunThatStartedWhileItsWorkflowWasSuspendedFetchesNothingAfterAResume() throws Exception {
+    Map<String, Object> variables = new HashMap<>();
+    variables.put(WorkflowInstanceListener.SUSPENDED_START_VARIABLE, true);
+    DelegateExecution execution = executionBackedBy(variables);
+    FetchEntitiesImpl fetch = fetchWithBatchSize("100");
+    fetch.isStopRequested = businessKey -> false;
+    SearchRepository search = pagedSearch(List.of("svc.db.sch.t1"));
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(search);
+      fetch.execute(execution);
+    }
+
+    assertEquals(Boolean.TRUE, variables.get("hasFinished"));
+    assertEquals(List.of(), variables.get("entityList"));
     verify(search, never())
         .listWithDeepPagination(any(), any(), any(), any(), any(), anyInt(), any());
   }

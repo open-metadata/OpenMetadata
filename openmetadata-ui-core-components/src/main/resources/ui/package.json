@@ -183,7 +183,7 @@
     "tailwindcss": "^4.1.18",
     "tailwindcss-animate": "^1.0.7",
     "tailwindcss-react-aria-components": "^2.0.1",
-    "terser": "^5.0.0",
+    "terser": "^5.51.3",
     "tsrs": "0.18.0-ts7.1.0-dev.20260929",
     "typescript": "5.9.3",
     "typescript-eslint": "^8.73.0",
@@ -193,11 +193,13 @@
     "vitest": "^4.1.12"
   },
   "resolutions": {
-    "@microsoft/api-extractor/minimatch": "11.0.9",
-    "@vue/language-core/minimatch": "11.0.9",
+    "@microsoft/api-extractor/minimatch": "11.0.10",
+    "@vue/language-core/minimatch": "11.0.10",
     "@joshwooding/vite-plugin-react-docgen-typescript/glob": "14.0.6",
+    "i18next-json-sync/glob": "14.0.6",
     "postcss-selector-parser": "7.1.7",
-    "uuid": "^14.0.0"
+    "uuid": "^14.0.0",
+    "tar": "^8.1.2"
   },
   "publishConfig": {
     "access": "restricted",

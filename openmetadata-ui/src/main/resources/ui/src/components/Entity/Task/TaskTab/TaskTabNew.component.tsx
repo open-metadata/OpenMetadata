@@ -110,6 +110,7 @@ import {
   getProposedChangeText,
   getProposedFieldLeaf,
   isPlainRecord,
+  type ProposedChanges,
 } from '../../../../utils/ProposedChangesUtils';
 import {
   getClassificationTagPath,
@@ -137,9 +138,12 @@ import {
   getResolvedTaskFormSchema,
   getTaskFormHandlerConfig,
   getTaskResolutionNewValue,
+  getTaskResolvePayload,
   getTaskTransitionFormSchema,
   getTaskTransitionUiSchema,
   hasTaskFormFields,
+  isTransitionCommentMissing,
+  isTransitionCommentRequired,
   shouldRequireTaskResolutionValue,
 } from '../../../../utils/TaskFormSchemaUtils';
 import {
@@ -201,6 +205,8 @@ const MetadataCompletionTask = withSuspenseFallback(
   lazy(() => import('../MetadataCompletionTask/MetadataCompletionTask'))
 );
 
+const NO_PROPOSED_CHANGES: ProposedChanges = {};
+
 const FIELD_ROUTE_MAP: Record<string, (fqn: string) => string> = {
   tags: (fqn) => getClassificationTagPath(fqn),
   tier: (fqn) => getClassificationTagPath(fqn),
@@ -212,6 +218,11 @@ const FIELD_ROUTE_MAP: Record<string, (fqn: string) => string> = {
 // Free-text fields: a replaced value arrives whole on both sides, so it is shown as a word diff.
 // Every other field (owners, reviewers, synonyms) is a set of identifiers and stays as chips.
 const TEXT_DIFF_FIELDS = new Set(['description', 'displayName']);
+
+// A preview that could not read the whole approval cycle says so, so a reviewer does not take the
+// changes it lists for everything they approve.
+const isProposedChangesIncomplete = (payload: unknown): boolean =>
+  isPlainRecord(payload) && payload.proposedChangesIncomplete === true;
 
 // A task that reviews a change request names it in its payload.
 const changeRequestIdOf = (payload: unknown): string | undefined =>
@@ -450,6 +461,8 @@ export const TaskTabNew = ({
     () => (isTaskApprovalRequest ? extractProposedChanges(task.payload) : null),
     [isTaskApprovalRequest, task.payload]
   );
+  const proposedChangesIncomplete =
+    isTaskApprovalRequest && isProposedChangesIncomplete(task.payload);
   // A lifecycle approval gates a stage move, so it shows the move instead of field edits.
   const lifecycleMove = isTaskApprovalRequest
     ? getLifecycleMove(task.payload)
@@ -764,7 +777,7 @@ export const TaskTabNew = ({
       const taskRemainsOpen = isTaskPendingFurtherApproval(updatedTask);
       showSuccessToast(
         taskRemainsOpen
-          ? 'Vote recorded.'
+          ? t('message.vote-recorded-waiting-for-other-approvers')
           : t('server.task-resolved-successfully')
       );
 
@@ -843,7 +856,12 @@ export const TaskTabNew = ({
             payload,
             transitionUiSchema
           ),
-          payload,
+          payload: getTaskResolvePayload(
+            task,
+            payload,
+            taskFormSchema,
+            transition
+          ),
           comment: commentText,
         },
         getTransitionResolutionType(transition),
@@ -915,7 +933,11 @@ export const TaskTabNew = ({
     updateTaskData(
       {
         newValue: isApprovalWorkflowTask ? taskHandler.approvedValue : newValue,
-        payload: initialTaskPayload,
+        payload: getTaskResolvePayload(
+          task,
+          initialTaskPayload,
+          taskFormSchema
+        ),
       },
       TaskResolutionType.Approved
     );
@@ -938,6 +960,17 @@ export const TaskTabNew = ({
 
         return;
       }
+      if (
+        isTransitionCommentMissing(taskFormSchema, selectedTransition, payload)
+      ) {
+        showErrorToast(
+          t('message.field-text-is-required', {
+            fieldText: t('label.comment'),
+          })
+        );
+
+        return;
+      }
       runWorkflowTransition(selectedTransition, payload);
 
       return;
@@ -950,7 +983,7 @@ export const TaskTabNew = ({
           payload,
           taskFormSchema?.uiSchema
         ),
-        payload,
+        payload: getTaskResolvePayload(task, payload, taskFormSchema),
       },
       TaskResolutionType.Approved
     );
@@ -988,6 +1021,18 @@ export const TaskTabNew = ({
     );
 
     if (!task?.id) {
+      return;
+    }
+
+    // A reject that needs a reason opens its form, as picking it does.
+    const needsComment =
+      isWorkflowDrivenTask &&
+      rejectedTransition !== undefined &&
+      isTransitionCommentRequired(taskFormSchema, rejectedTransition);
+    if (needsComment) {
+      setSelectedTransitionId(rejectedTransition.id);
+      setShowEditTaskModel(true);
+
       return;
     }
 
@@ -1698,10 +1743,20 @@ export const TaskTabNew = ({
     setShowFeedEditor(false);
   }, []);
 
-  const showRejectInEditModal = useMemo(
-    () => !isTaskTestCaseResult && !showAddSuggestionButton,
-    [isTaskTestCaseResult, showAddSuggestionButton]
-  );
+  const showRejectInEditModal = useMemo(() => {
+    // On the reject transition's own form, OK is the reject.
+    const isRejectForm =
+      isWorkflowDrivenTask &&
+      selectedTransition !== undefined &&
+      isRejectTransition(selectedTransition);
+
+    return !isTaskTestCaseResult && !showAddSuggestionButton && !isRejectForm;
+  }, [
+    isTaskTestCaseResult,
+    showAddSuggestionButton,
+    isWorkflowDrivenTask,
+    selectedTransition,
+  ]);
 
   const closeEditTaskModal = () => {
     setEditablePayload(initialTaskPayload);
@@ -1820,7 +1875,10 @@ export const TaskTabNew = ({
         </div>
       );
     }
-    if (isOntologyReviewTask(task) || proposedChanges === null) {
+    if (
+      isOntologyReviewTask(task) ||
+      (proposedChanges === null && !proposedChangesIncomplete)
+    ) {
       return null;
     }
 
@@ -1830,8 +1888,17 @@ export const TaskTabNew = ({
           <Typography className="task-proposed-changes-title">
             {t('label.proposed-change-plural')}
           </Typography>
+          {proposedChangesIncomplete && (
+            <Typography
+              className="tw:mb-2 tw:block"
+              color="warning"
+              data-testid="proposed-changes-incomplete"
+              size="text-xs">
+              {t('message.proposed-changes-incomplete')}
+            </Typography>
+          )}
           <div className="task-proposed-changes-fields">
-            {Object.entries(proposedChanges).map(
+            {Object.entries(proposedChanges ?? NO_PROPOSED_CHANGES).map(
               ([field, { added, removed }]) => {
                 const getUrl = FIELD_ROUTE_MAP[field];
                 const isTextEdit =

@@ -13,7 +13,7 @@
 import { Typography } from '@openmetadata/ui-core-components';
 import { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { getFileIcon } from '../../../../../utils/BlockEditorUtils';
+import { getFileIcon } from '../../../../../utils/BlockEditorFileUtils';
 import { FileType } from '../../../BlockEditor.interface';
 
 interface AttachmentPlaceholderProps {

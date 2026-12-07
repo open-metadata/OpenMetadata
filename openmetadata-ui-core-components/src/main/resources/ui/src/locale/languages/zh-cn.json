@@ -13,6 +13,7 @@
     "current-page": "当前页",
     "date-range-picker": "日期范围选择器",
     "delete": "删除",
+    "deleted": "已删除",
     "edit": "编辑",
     "edit-assignees": "编辑被分配者",
     "expand-navigation-menu": "展开导航菜单",
@@ -20,6 +21,7 @@
     "hidden-breadcrumbs": "隐藏的面包屑",
     "inherited": "已继承",
     "loading": "加载中…",
+    "next": "下一个",
     "next-page": "转到下一页",
     "no-data-found": "未找到数据",
     "none-selected": "未选择",
@@ -29,6 +31,7 @@
     "page": "页",
     "pagination": "分页",
     "pagination-navigation": "分页导航",
+    "previous": "上一个",
     "previous-page": "转到上一页",
     "records": "记录",
     "remove": "删除",
@@ -43,6 +46,10 @@
     "show-count-more": "显示另外 {{count}} 项",
     "show-hidden-breadcrumbs": "显示隐藏的面包屑",
     "today": "今天",
-    "tree-select": "树形选择"
+    "tree-select": "树形选择",
+    "view-more": "查看更多"
+  },
+  "message": {
+    "no-access-to-asset": "您无权访问此资产"
   }
 }

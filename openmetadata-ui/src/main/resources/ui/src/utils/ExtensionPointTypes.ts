@@ -12,6 +12,7 @@
  */
 
 import { ComponentType, FC, ReactElement, ReactNode } from 'react';
+import type { NavigateFunction } from 'react-router-dom';
 import type { PagingHandlerParams } from '../components/common/NextPrevious/NextPrevious.interface';
 import {
   TaskDetailDescriptor,
@@ -30,6 +31,7 @@ import { Task } from '../generated/entity/tasks/task';
 import { User } from '../generated/entity/teams/user';
 import { EntityReference } from '../generated/entity/type';
 import type { UsePagingInterface } from '../hooks/paging/usePaging';
+import type { AuthenticationConfigurationWithScope } from '../interface/auth.interface';
 import { ServicesType } from '../interface/service.interface';
 import type { CollateAgentAutomation } from '../rest/applicationAPI';
 
@@ -294,6 +296,46 @@ export interface MembersSectionContribution {
   descriptionKey?: string;
 }
 
+/** What a contributed SECURITY row knows about the profile it renders on. */
+export interface ProfileSecurityRowProps {
+  /** The user whose profile is shown. */
+  user: User;
+  /** True on your own profile. */
+  isSelf: boolean;
+  /** Authentication setup of the instance. */
+  authConfig?: AuthenticationConfigurationWithScope;
+}
+
+/**
+ * Profile SECURITY row contribution
+ *
+ * A downstream build contributes a row that renders in the profile's SECURITY
+ * section under the built-in Change Password row. The section shows whenever a
+ * row applies, even when the password cannot be changed.
+ *
+ * @example
+ * ```typescript
+ * registry.contribute<ProfileSecurityRowContribution>({
+ *   extensionPointId: EXTENSION_POINTS.PROFILE_SECURITY_ROWS,
+ *   data: {
+ *     key: 'active-sessions',
+ *     component: ActiveSessionsRow,
+ *     condition: ({ isSelf }) => isSelf,
+ *   },
+ * });
+ * ```
+ */
+export interface ProfileSecurityRowContribution {
+  /** Unique key for the row. */
+  key: string;
+
+  /** The row, rendered inside the SECURITY card. */
+  component: ComponentType<ProfileSecurityRowProps>;
+
+  /** Whether the row applies to this profile; shown everywhere when absent. */
+  condition?: (props: ProfileSecurityRowProps) => boolean;
+}
+
 /**
  * Generic action button contribution
  *
@@ -486,6 +528,20 @@ export interface AppModeSlotContribution {
   key: string;
   /** Rendered with no props at the slot location. */
   component: ComponentType;
+}
+
+/**
+ * Row a plugin adds to the AI-mode profile menu (`app-mode.userMenu.items`).
+ * The menu draws the row itself, so contributed rows match the built-in ones.
+ */
+export interface AppModeUserMenuItemContribution {
+  /** Stable key, unique within the menu; also forms the row's test id. */
+  key: string;
+  /** i18n key of the row label. */
+  label: string;
+  icon: FC<{ className?: string }>;
+  /** Runs when the row is chosen; receives the router's navigate so the row can change the URL. */
+  onAction: (navigate: NavigateFunction) => void;
 }
 
 /**

@@ -87,6 +87,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -109,6 +110,7 @@ import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.teams.UserPreferences;
 import org.openmetadata.schema.api.teams.preferences.AppModePreference;
+import org.openmetadata.schema.auth.ActiveSession;
 import org.openmetadata.schema.auth.BasicAuthMechanism;
 import org.openmetadata.schema.auth.ChangePasswordRequest;
 import org.openmetadata.schema.auth.CreatePersonalToken;
@@ -175,6 +177,7 @@ import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.security.saml.JwtTokenCacheManager;
+import org.openmetadata.service.security.session.SessionCookieUtil;
 import org.openmetadata.service.security.session.SessionService;
 import org.openmetadata.service.util.CSVExportResponse;
 import org.openmetadata.service.util.EntityUtil;
@@ -317,6 +320,10 @@ public class UserResource extends EntityResource<User, UserRepository> {
   }
 
   public static class PersonalAccessTokenList extends ResultList<PersonalAccessToken> {
+    /* Required for serde */
+  }
+
+  public static class ActiveSessionList extends ResultList<ActiveSession> {
     /* Required for serde */
   }
 
@@ -2232,6 +2239,141 @@ public class UserResource extends EntityResource<User, UserRepository> {
     List<TokenInterface> tokens =
         tokenRepository.findByUserIdAndType(user.getId(), TokenType.PERSONAL_ACCESS_TOKEN.value());
     return Response.status(Response.Status.OK).entity(new ResultList<>(tokens)).build();
+  }
+
+  @GET
+  @Path("/security/sessions")
+  @IdentityEndpoint
+  @Operation(
+      operationId = "listActiveSessions",
+      summary = "List the current user's active sessions",
+      description =
+          "List the signed-in sessions of the calling user with device and location details. "
+              + "Only logins that create a server-side session (basic, LDAP, SAML and confidential "
+              + "OIDC) are listed.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Active sessions",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = ActiveSessionList.class)))
+      })
+  public Response listActiveSessions(
+      @Context SecurityContext securityContext, @Context HttpServletRequest httpServletRequest) {
+    return Response.ok(activeSessionsOf(securityContext, httpServletRequest)).build();
+  }
+
+  @DELETE
+  @Path("/security/sessions/{handle}")
+  @IdentityEndpoint
+  @Operation(
+      operationId = "revokeActiveSession",
+      summary = "Revoke one of the current user's sessions",
+      description = "Sign out one session of the calling user. Returns the remaining sessions.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Remaining active sessions",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = ActiveSessionList.class))),
+        @ApiResponse(responseCode = "404", description = "Session not found")
+      })
+  public Response revokeActiveSession(
+      @Context SecurityContext securityContext,
+      @Context HttpServletRequest httpServletRequest,
+      @Parameter(description = "Id of the session to revoke, as listed") @PathParam("handle")
+          String handle) {
+    SessionService sessionService = sessionServiceOf(httpServletRequest);
+    boolean isRevoked =
+        sessionService != null
+            && sessionService.revokeUserSession(currentUserId(securityContext), handle);
+    if (!isRevoked) {
+      throw EntityNotFoundException.byMessage("Session not found");
+    }
+    return Response.ok(activeSessionsOf(securityContext, httpServletRequest)).build();
+  }
+
+  @DELETE
+  @Path("/security/sessions")
+  @IdentityEndpoint
+  @Operation(
+      operationId = "revokeActiveSessions",
+      summary = "Sign out the current user's other sessions",
+      description =
+          "Sign out every session of the calling user, keeping the session that made this "
+              + "request unless `exceptCurrent` is false. A caller with no session (a personal "
+              + "access token, a bot token, or a public-client OIDC token) has nothing to keep, "
+              + "so every session is signed out. Returns the remaining sessions.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Remaining active sessions",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = ActiveSessionList.class)))
+      })
+  public Response revokeActiveSessions(
+      @Context SecurityContext securityContext,
+      @Context HttpServletRequest httpServletRequest,
+      @Parameter(description = "Keep the session that made this request. (Default = `true`)")
+          @QueryParam("exceptCurrent")
+          @DefaultValue("true")
+          boolean exceptCurrent) {
+    SessionService sessionService = sessionServiceOf(httpServletRequest);
+    if (sessionService != null) {
+      String keepSessionId = exceptCurrent ? currentSessionIdOf(httpServletRequest) : null;
+      sessionService.revokeOtherSessions(currentUserId(securityContext), keepSessionId);
+    }
+    return Response.ok(activeSessionsOf(securityContext, httpServletRequest)).build();
+  }
+
+  private ResultList<ActiveSession> activeSessionsOf(
+      SecurityContext securityContext, HttpServletRequest httpServletRequest) {
+    SessionService sessionService = sessionServiceOf(httpServletRequest);
+    String currentSessionId = currentSessionIdOf(httpServletRequest);
+    List<ActiveSession> sessions =
+        sessionService == null
+            ? List.of()
+            : sessionService.listActiveSessions(currentUserId(securityContext)).stream()
+                .map(session -> session.toActiveSession(currentSessionId))
+                .sorted(Comparator.comparing(ActiveSession::getCurrent).reversed())
+                .toList();
+    return new ResultList<>(sessions);
+  }
+
+  private String currentUserId(SecurityContext securityContext) {
+    String userName = securityContext.getUserPrincipal().getName();
+    return repository
+        .getByName(null, userName, getFields("id"), Include.NON_DELETED, true)
+        .getId()
+        .toString();
+  }
+
+  private static SessionService sessionServiceOf(HttpServletRequest httpServletRequest) {
+    return AuthServeletHandlerRegistry.getSessionService(httpServletRequest.getServletContext());
+  }
+
+  /**
+   * The session the verified bearer token is bound to, which is what JwtFilter authenticated; the
+   * cookie is only a fallback, so a stale cookie from another session can never make the caller sign
+   * out its own session.
+   */
+  private static String currentSessionIdOf(HttpServletRequest httpServletRequest) {
+    return Optional.ofNullable(sessionIdOfBearerToken(httpServletRequest))
+        .or(() -> SessionCookieUtil.getSessionId(httpServletRequest))
+        .orElse(null);
+  }
+
+  private static String sessionIdOfBearerToken(HttpServletRequest httpServletRequest) {
+    String authorization = httpServletRequest.getHeader(JwtFilter.AUTHORIZATION_HEADER);
+    return CommonUtil.nullOrEmpty(authorization)
+        ? null
+        : JWTTokenGenerator.sessionIdOf(JwtFilter.extractToken(authorization));
   }
 
   @PUT
