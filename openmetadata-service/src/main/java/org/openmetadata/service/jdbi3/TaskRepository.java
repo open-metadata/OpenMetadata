@@ -29,6 +29,9 @@ import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,6 +39,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Jdbi;
 import org.openmetadata.schema.EntityInterface;
@@ -76,6 +81,7 @@ import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TaskCloseRequest;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipObject;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.FieldRelationshipDAO.FieldRelationship;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
@@ -90,6 +96,7 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.security.policyevaluator.TaskResourceContext;
 import org.openmetadata.service.security.policyevaluator.TestCaseResourceContext;
 import org.openmetadata.service.tasks.IncidentWorkflowStages;
+import org.openmetadata.service.tasks.TableConstraintSuggestion;
 import org.openmetadata.service.tasks.TaskFieldTarget;
 import org.openmetadata.service.tasks.TaskFieldValidator;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver;
@@ -99,6 +106,7 @@ import org.openmetadata.service.tasks.TaskTargetOperations;
 import org.openmetadata.service.tasks.TaskWorkflowHandler;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
+import org.openmetadata.service.tasks.TestCaseSuggestion;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
@@ -113,6 +121,9 @@ public class TaskRepository extends EntityRepository<Task> {
   public static final String COLLECTION_PATH = "/v1/tasks";
   private static final String NO_MATCH_DOMAIN_ID = "'00000000-0000-0000-0000-000000000000'";
   public static final String FIELD_ASSIGNEES = "assignees";
+  public static final Comparator<EntityReference> ASSIGNEE_ORDER =
+      Comparator.comparing(EntityReference::getName, Comparator.nullsLast(String::compareTo))
+          .thenComparing(EntityUtil.compareEntityReferenceById);
 
   public static final String FIELD_REVIEWERS = "reviewers";
   public static final String FIELD_REVIEW_VOTES = "reviewVotes";
@@ -350,17 +361,105 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   @Override
-  public void setFieldsInBulk(Fields fields, java.util.List<Task> entities) {
+  public void setFieldsInBulk(Fields fields, List<Task> entities) {
     if (entities == null || entities.isEmpty()) {
       return;
     }
-    fetchAndSetFields(entities, fields);
+    fetchAndSetFields(entities, withoutBatched(fields));
+    setDomainsAndReviewers(entities, fields);
     setInheritedFields(entities, fields);
     RelationIncludes defaultIncludes = RelationIncludes.fromInclude(NON_DELETED);
+    final Fields perTask = withoutBatched(fields);
     for (Task entity : entities) {
-      setFields(entity, fields, defaultIncludes);
+      setFields(entity, perTask, defaultIncludes);
       clearFieldsInternal(entity, fields);
     }
+  }
+
+  /**
+   * Reads the domains and the reviewers of all the tasks in one statement, and gives each task what
+   * a GET of it gives. A GET returns reviewers that were soft deleted, which the batched read of
+   * the base class leaves out.
+   */
+  private void setDomainsAndReviewers(final List<Task> tasks, final Fields fields) {
+    final boolean domains = fields.contains(FIELD_DOMAINS);
+    final boolean reviewers = fields.contains(FIELD_REVIEWERS);
+    if (!domains && !reviewers) {
+      return;
+    }
+    final List<Integer> relations = new ArrayList<>();
+    if (domains) {
+      relations.add(Relationship.HAS.ordinal());
+    }
+    if (reviewers) {
+      relations.add(Relationship.REVIEWS.ordinal());
+    }
+    final List<EntityRelationshipObject> records =
+        daoCollection
+            .relationshipDAO()
+            .findFromBatchWithRelations(
+                entityListToStrings(tasks), Entity.TASK, relations, Include.ALL)
+            .stream()
+            .filter(
+                record ->
+                    record.getRelation() == Relationship.REVIEWS.ordinal()
+                        || DOMAIN.equals(record.getFromEntity()))
+            .toList();
+    final Map<UUID, EntityReference> references = referencesOf(records);
+    final Map<UUID, List<EntityReference>> domainsOf = new HashMap<>();
+    final Map<UUID, List<EntityReference>> reviewersOf = new HashMap<>();
+    for (EntityRelationshipObject record : records) {
+      final EntityReference source = references.get(UUID.fromString(record.getFromId()));
+      if (source == null) {
+        continue;
+      }
+      final UUID taskId = UUID.fromString(record.getToId());
+      if (record.getRelation() == Relationship.REVIEWS.ordinal()) {
+        reviewersOf.computeIfAbsent(taskId, id -> new ArrayList<>()).add(source);
+      } else if (DOMAIN.equals(record.getFromEntity())) {
+        domainsOf.computeIfAbsent(taskId, id -> new ArrayList<>()).add(source);
+      }
+    }
+    for (Task task : tasks) {
+      if (domains) {
+        task.setDomains(
+            domainsOf.getOrDefault(task.getId(), List.of()).stream()
+                .sorted(EntityUtil.compareEntityReference)
+                .collect(Collectors.toList()));
+      }
+      if (reviewers) {
+        task.setReviewers(
+            reviewersOf.getOrDefault(task.getId(), List.of()).stream()
+                .sorted(EntityUtil.compareEntityReference)
+                .collect(Collectors.toList()));
+      }
+    }
+  }
+
+  /** A domain is looked up as the base class does, a reviewer as a GET does: deleted included. */
+  private static Map<UUID, EntityReference> referencesOf(
+      final List<EntityRelationshipObject> records) {
+    final Map<String, List<UUID>> idsByType = new LinkedHashMap<>();
+    for (EntityRelationshipObject record : records) {
+      idsByType
+          .computeIfAbsent(record.getFromEntity(), type -> new ArrayList<>())
+          .add(UUID.fromString(record.getFromId()));
+    }
+    final Map<UUID, EntityReference> references = new HashMap<>();
+    idsByType.forEach(
+        (type, ids) ->
+            Entity.getEntityReferencesByIds(
+                    type, ids, DOMAIN.equals(type) ? NON_DELETED : Include.ALL)
+                .forEach(reference -> references.put(reference.getId(), reference)));
+    return references;
+  }
+
+  /** The fields that {@link #setDomainsAndReviewers} sets for the whole list in one read. */
+  private static Fields withoutBatched(final Fields fields) {
+    final Set<String> rest = new HashSet<>(fields.getFieldList());
+    rest.remove(Entity.FIELD_DOMAINS);
+    rest.remove(Entity.FIELD_REVIEWERS);
+    return new Fields(rest);
   }
 
   @Override
@@ -417,6 +516,8 @@ public class TaskRepository extends EntityRepository<Task> {
       TaskFieldValidator.validateDataAccessRequestExpiry(task);
       TaskFieldTarget.fillDefault(task);
       TaskFieldTarget.require(task);
+      TableConstraintSuggestion.require(task);
+      TestCaseSuggestion.require(task);
     }
     validateNoDuplicateActiveDataAccessRequest(task);
 
@@ -751,8 +852,46 @@ public class TaskRepository extends EntityRepository<Task> {
     }
   }
 
+  /**
+   * When set, assignee hydration ({@link #getAssignees}) reads the {@code ASSIGNED_TO} edges with a
+   * locking current read ({@link #getLockedAssignees}) instead of the plain
+   * consistent read. This makes the cleanup's locked read-modify-write see the latest committed
+   * edges rather than the transaction's REPEATABLE READ snapshot, which a {@code FOR UPDATE} lock on
+   * the task row neither creates nor refreshes (see {@code TaskAssigneeCleanup}). Scoped to the
+   * cleanup path because every other reader is either outside a locking window or already on a fresh
+   * snapshot.
+   */
+  private static final ThreadLocal<Boolean> LOCKING_ASSIGNEE_READ = new ThreadLocal<>();
+
+  /**
+   * Runs {@code action} with {@link #LOCKING_ASSIGNEE_READ} active, so every assignee hydration on
+   * this thread &mdash; including {@link EntityRepository#setFieldsInternal}'s re-hydration of the
+   * baseline inside {@code update} &mdash; reads committed {@code ASSIGNED_TO} edges under the task
+   * row lock. Nesting restores the prior state.
+   */
+  public <R> R runWithLockingAssigneeRead(Supplier<R> action) {
+    Boolean previous = LOCKING_ASSIGNEE_READ.get();
+    LOCKING_ASSIGNEE_READ.set(Boolean.TRUE);
+    try {
+      return action.get();
+    } finally {
+      if (Boolean.TRUE.equals(previous)) {
+        LOCKING_ASSIGNEE_READ.set(previous);
+      } else {
+        LOCKING_ASSIGNEE_READ.remove();
+      }
+    }
+  }
+
+  /** Visible for tests: whether assignee hydration on this thread uses locking reads. */
+  public static boolean isLockingAssigneeReadActive() {
+    return Boolean.TRUE.equals(LOCKING_ASSIGNEE_READ.get());
+  }
+
   private List<EntityReference> getAssignees(Task task) {
-    return findFromRecordsByRelationship(task.getId(), Entity.TASK, Relationship.ASSIGNED_TO);
+    return isLockingAssigneeReadActive()
+        ? getLockedAssignees(task.getId())
+        : findFromRecordsByRelationship(task.getId(), Entity.TASK, Relationship.ASSIGNED_TO);
   }
 
   private List<EntityReference> getTaskReviewers(Task task) {
@@ -1467,6 +1606,15 @@ public class TaskRepository extends EntityRepository<Task> {
       return null;
     }
 
+    // No task form lowers the right to add a table constraint: whatever form the task's category
+    // matches, approving needs EditAll on the table.
+    if (TableConstraintSuggestion.isTableConstraint(task)) {
+      return MetadataOperation.EDIT_ALL;
+    }
+    if (TestCaseSuggestion.isTestCase(task)) {
+      return MetadataOperation.CREATE_TESTS;
+    }
+
     MetadataOperation schemaBoundOperation =
         TaskFormExecutionResolver.resolve(task).permissionOperation();
     if (schemaBoundOperation != null) {
@@ -1517,6 +1665,9 @@ public class TaskRepository extends EntityRepository<Task> {
       case TIER -> MetadataOperation.EDIT_TIER;
       case DOMAIN -> MetadataOperation.EDIT_ALL;
       case CUSTOM_PROPERTY -> MetadataOperation.EDIT_CUSTOM_FIELDS;
+        // No narrower operation covers tableConstraints: a PATCH of that field needs EditAll.
+      case TABLE_CONSTRAINT -> MetadataOperation.EDIT_ALL;
+      case TEST_CASE -> MetadataOperation.CREATE_TESTS;
     };
   }
 
@@ -1711,6 +1862,28 @@ public class TaskRepository extends EntityRepository<Task> {
       UUID toId, String toEntity, Relationship relationship) {
     return EntityUtil.getEntityReferences(
         daoCollection.relationshipDAO().findFrom(toId, toEntity, relationship.ordinal()));
+  }
+
+  private List<EntityReference> getLockedAssignees(UUID taskId) {
+    final var edges =
+        daoCollection
+            .relationshipDAO()
+            .findFromForUpdate(taskId, Entity.TASK, Relationship.ASSIGNED_TO.ordinal());
+    List<EntityReference> assignees = EntityUtil.getEntityReferences(edges);
+    if (assignees.size() < edges.size()) {
+      // The reference lookup can miss a newly created principal in the older snapshot.
+      // The locked edge still establishes the assignment.
+      final Set<UUID> hydratedIds = new HashSet<>();
+      assignees.forEach(assignee -> hydratedIds.add(assignee.getId()));
+      assignees = new ArrayList<>(assignees);
+      for (var edge : edges) {
+        if (hydratedIds.add(edge.getId())) {
+          assignees.add(new EntityReference().withId(edge.getId()).withType(edge.getType()));
+        }
+      }
+      assignees.sort(ASSIGNEE_ORDER);
+    }
+    return assignees;
   }
 
   /**
@@ -2126,8 +2299,8 @@ public class TaskRepository extends EntityRepository<Task> {
         updatedAssignees = new ArrayList<>(origAssignees);
       }
 
-      origAssignees.sort(EntityUtil.compareEntityReference);
-      updatedAssignees.sort(EntityUtil.compareEntityReference);
+      origAssignees.sort(ASSIGNEE_ORDER);
+      updatedAssignees.sort(ASSIGNEE_ORDER);
 
       List<EntityReference> added = new ArrayList<>(updatedAssignees);
       List<EntityReference> removed = new ArrayList<>(origAssignees);

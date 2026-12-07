@@ -364,6 +364,7 @@ function SearchIndexDetailsPage() {
       EntityTabs.FIELDS
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     searchIndexDetails,
     feedCount.conversationCount,
@@ -640,7 +641,7 @@ function SearchIndexDetailsPage() {
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={afterDomainUpdateAction}
+            afterEntityUpdateAction={afterDomainUpdateAction}
             dataAsset={searchIndexDetails}
             entityType={EntityType.SEARCH_INDEX}
             openTaskCount={feedCount.openTaskCount}

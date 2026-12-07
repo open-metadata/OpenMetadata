@@ -317,8 +317,6 @@ function WorksheetDetails({
     const tabs = worksheetClassBase.getWorksheetDetailPageTabs({
       activityFeedTab: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.WORKSHEET}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}
@@ -355,6 +353,7 @@ function WorksheetDetails({
       EntityTabs.CHILDREN
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     feedCount.totalCount,
     worksheetTags,
@@ -410,7 +409,7 @@ function WorksheetDetails({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateWorksheetDetailsState}
+            afterEntityUpdateAction={updateWorksheetDetailsState}
             dataAsset={worksheetDetails}
             entityType={EntityType.WORKSHEET}
             openTaskCount={feedCount.openTaskCount}

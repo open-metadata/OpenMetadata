@@ -277,6 +277,7 @@ const DashboardDetails = ({
       EntityTabs.DETAILS
     );
   }, [
+    customizedPage?.tabs,
     feedCount.totalCount,
     activeTab,
     dashboardDetails,
@@ -324,7 +325,7 @@ const DashboardDetails = ({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateDashboardDetailsState}
+            afterEntityUpdateAction={updateDashboardDetailsState}
             dataAsset={dashboardDetails}
             entityType={EntityType.DASHBOARD}
             openTaskCount={feedCount.openTaskCount}

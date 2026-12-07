@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { initCoreI18n } from '@openmetadata/ui-core-components';
+import { initCoreI18n, toastQueue } from '@openmetadata/ui-core-components';
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { usePersistentStorage } from '../../hooks/currentUserStore/useCurrentUserStore';
@@ -19,6 +19,7 @@ import { useAppModeStore } from '../../hooks/useAppMode';
 import { useDomainStore } from '../../hooks/useDomainStore';
 import { useExploreCache } from '../../hooks/useExploreCache';
 import { useSearchStore } from '../../hooks/useSearchStore';
+import { queryClient } from '../../queryClient';
 import '../../styles/globalStyles';
 import i18next from '../../utils/i18next/LocalUtil';
 import { recordImpact } from './impact';
@@ -88,6 +89,12 @@ afterEach(async () => {
     // Explore keeps search results for 30 s across mounts (as across a user's
     // tab switches); a later test would render this test's results first.
     useExploreCache.getState().clearCache();
+    // The app's singleton query client caches permissions under
+    // permissionQueryKeys; a test signed in as another persona would read them.
+    queryClient.clear();
+    // Toasts queue as module state whether or not a ToastProvider is mounted;
+    // left over, they show in the next test that mounts one, over its rows.
+    toastQueue.clear();
 
     expect(unhandled, 'API calls without an MSW handler').toEqual([]);
   }

@@ -47,12 +47,8 @@ import { useDomainStore } from '../../../hooks/useDomainStore';
 import {
   addActivityReaction,
   createActivityReply,
-  getActivityEvents,
   getEntityActivityByFqn,
-  getFollowingActivityFeed,
-  getMyActivityFeed,
   getUserActivity,
-  ListActivityParams,
   listActivityReplies,
   removeActivityReaction,
 } from '../../../rest/activityAPI';
@@ -210,7 +206,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
   );
   const activityReplyRequest = useRef(0);
   const [isActivityLoading, setIsActivityLoading] = useState(false);
-  const activityRequestSeq = useRef(0);
   // getTaskData and getFeedData write the same `loading` and `entityPaging`, so a
   // single sequence guards both: an older request must not commit its rows, its
   // paging cursor, or clear the loader after a newer one has started.
@@ -223,7 +218,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
   const [selectedTask, setSelectedTask] = useState<Task>();
 
   const [entityPaging, setEntityPaging] = useState<Paging>({} as Paging);
-  const [focusReplyEditor, setFocusReplyEditor] = useState<boolean>(false);
   const [loading, setLoading] = useState(false);
   const [listError, setListError] = useState<AxiosError>();
   const [isPostsLoading, setIsPostsLoading] = useState(false);
@@ -537,14 +531,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     setEntityThread([...threads]);
   }, []);
 
-  const updateEntityThread = useCallback((thread: Conversation) => {
-    setEntityThread((prev) =>
-      prev.map((threadItem) =>
-        threadItem.id === thread.id ? thread : threadItem
-      )
-    );
-  }, []);
-
   const updateTask = useCallback((task: Task) => {
     setTasks((prev) =>
       prev.map((taskItem) => (taskItem.id === task.id ? task : taskItem))
@@ -760,10 +746,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     [activityEvents, currentUser?.id]
   );
 
-  const updateEditorFocus = useCallback((isFocused: boolean) => {
-    setFocusReplyEditor(isFocused);
-  }, []);
-
   const showTaskDrawer = useCallback(
     (task: Task) => {
       setIsDrawerOpen(true);
@@ -849,7 +831,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
   // Leaves the selection alone: the entity Activity tab's side panel shows the
   // same thread or activity the drawer opened on.
   const hideDrawer = useCallback(() => {
-    setFocusReplyEditor(false);
     setIsDrawerOpen(false);
   }, []);
 
@@ -877,59 +858,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       }
     },
     [selectedTask?.id]
-  );
-
-  // Activity Events fetch methods.
-  // Every activity fetcher shares this runner so the sequence guard and the
-  // loading flag stay identical across all of them — a request that has been
-  // superseded must not commit its result, toast, or clear a loading flag that
-  // now belongs to a newer request.
-  //
-  // Domain scoping is deliberately absent: the `withDomainFilter` interceptor
-  // registered in AuthProvider appends `domain` to every GET, so resolving it
-  // here would duplicate that.
-  const runActivityRequest = useCallback(
-    async (request: () => Promise<{ data: ActivityEvent[] }>) => {
-      const seq = ++activityRequestSeq.current;
-      setIsActivityLoading(true);
-      try {
-        const { data } = await request();
-        if (seq !== activityRequestSeq.current) {
-          return;
-        }
-        setActivityEvents(data);
-      } catch (err) {
-        if (seq === activityRequestSeq.current) {
-          showErrorToast(err as AxiosError);
-        }
-      } finally {
-        if (seq === activityRequestSeq.current) {
-          setIsActivityLoading(false);
-        }
-      }
-    },
-    []
-  );
-
-  const fetchActivityEventsHandler = useCallback(
-    async (params?: ListActivityParams) => {
-      await runActivityRequest(() => getActivityEvents({ ...params }));
-    },
-    [runActivityRequest]
-  );
-
-  const fetchMyActivityFeedHandler = useCallback(
-    async (params?: { days?: number; limit?: number }) => {
-      await runActivityRequest(() => getMyActivityFeed({ ...params }));
-    },
-    [runActivityRequest]
-  );
-
-  const fetchFollowingActivityHandler = useCallback(
-    async (params?: { days?: number; limit?: number }) => {
-      await runActivityRequest(() => getFollowingActivityFeed({ ...params }));
-    },
-    [runActivityRequest]
   );
 
   const fetchEntityActivityHandler = useCallback(
@@ -981,7 +909,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       isActivityLoading,
       isPostsLoading,
       isTestCaseResolutionLoading,
-      focusReplyEditor,
       refreshActivityFeed,
       deleteFeed,
       postFeed,
@@ -994,11 +921,9 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       showTaskDrawer,
       showActivityDrawer,
       hideDrawer,
-      updateEditorFocus,
       setActiveThread,
       setActiveTask,
       setActiveActivity,
-      updateEntityThread,
       updateTask,
       entityPaging,
       userId: user ?? currentUser?.id ?? '',
@@ -1010,9 +935,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       activityEvents,
       selectedActivity,
       activityReplies,
-      fetchActivityEvents: fetchActivityEventsHandler,
-      fetchMyActivityFeed: fetchMyActivityFeedHandler,
-      fetchFollowingActivity: fetchFollowingActivityHandler,
       fetchEntityActivity: fetchEntityActivityHandler,
       fetchUserActivity: fetchUserActivityHandler,
       updateActivityReaction,
@@ -1028,7 +950,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     isActivityLoading,
     isPostsLoading,
     isTestCaseResolutionLoading,
-    focusReplyEditor,
     refreshActivityFeed,
     deleteFeed,
     postFeed,
@@ -1041,11 +962,9 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     showTaskDrawer,
     showActivityDrawer,
     hideDrawer,
-    updateEditorFocus,
     setActiveThread,
     setActiveTask,
     setActiveActivity,
-    updateEntityThread,
     updateTask,
     entityPaging,
     user,
@@ -1058,9 +977,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     activityEvents,
     selectedActivity,
     activityReplies,
-    fetchActivityEventsHandler,
-    fetchMyActivityFeedHandler,
-    fetchFollowingActivityHandler,
     fetchEntityActivityHandler,
     fetchUserActivityHandler,
     updateActivityReaction,

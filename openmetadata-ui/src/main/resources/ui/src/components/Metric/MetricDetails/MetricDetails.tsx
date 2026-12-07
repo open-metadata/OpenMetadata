@@ -320,6 +320,7 @@ const MetricDetails: React.FC<MetricDetailsProps> = ({
       EntityTabs.OVERVIEW
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     feedCount.totalCount,
     metricDetails,
@@ -363,7 +364,7 @@ const MetricDetails: React.FC<MetricDetailsProps> = ({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={onUpdateMetricDetails}
+            afterEntityUpdateAction={onUpdateMetricDetails}
             dataAsset={metricDetails}
             entityType={EntityType.METRIC}
             hardDeleteMessagePostFix={` ${t(

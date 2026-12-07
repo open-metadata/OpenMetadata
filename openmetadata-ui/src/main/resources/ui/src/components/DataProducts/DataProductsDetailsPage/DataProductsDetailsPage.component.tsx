@@ -38,14 +38,9 @@ import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { LEARNING_PAGE_IDS } from '../../../constants/Learning.constants';
 import { AssetsOfEntity } from '../../../enums/Assets.enum';
-import {
-  EntityTabs,
-  EntityType,
-  TabSpecificField,
-} from '../../../enums/entity.enum';
+import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { SearchIndex } from '../../../enums/search.enum';
-import { DataContract } from '../../../generated/entity/data/dataContract';
 import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
 import {
   ChangeDescription,
@@ -54,6 +49,8 @@ import {
 import { PageType } from '../../../generated/system/ui/page';
 import { ContractExecutionStatus } from '../../../generated/type/contractExecutionStatus';
 import { Style } from '../../../generated/type/tagLabel';
+import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
+import { useActiveAnnouncements } from '../../../hooks/useActiveAnnouncements';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
@@ -65,11 +62,6 @@ import {
   VotingDataProps,
 } from '../../../interface/entity/vote.interface';
 import { FeedCounts } from '../../../interface/feed.interface';
-import {
-  AnnouncementEntity,
-  getActiveAnnouncements,
-} from '../../../rest/announcementsAPI';
-import { getContractByEntityId } from '../../../rest/contractAPI';
 import {
   exportDataProductToODPSYaml,
   getDataProductPortsView,
@@ -84,7 +76,6 @@ import {
 import dataProductClassBase from '../../../utils/DataProduct/DataProductClassBase';
 import { getQueryFilterToIncludeDomain } from '../../../utils/DomainFilterUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getEntityVersionByField } from '../../../utils/EntityVersionUtilsPure';
 import { getEntityVoteStatus } from '../../../utils/EntityVoteUtils';
@@ -528,10 +519,17 @@ const DataProductsDetailsPage = ({
   );
   const [isAnnouncementDrawerOpen, setIsAnnouncementDrawerOpen] =
     useState<boolean>(false);
-  const [activeAnnouncements, setActiveAnnouncements] = useState<
-    AnnouncementEntity[]
-  >([]);
-  const [dataContract, setDataContract] = useState<DataContract>();
+  const {
+    announcements: activeAnnouncements,
+    refetch: refetchActiveAnnouncements,
+  } = useActiveAnnouncements(
+    EntityType.DATA_PRODUCT,
+    dataProduct.fullyQualifiedName
+  );
+  const { data: dataContract } = useEntityDataContract(
+    dataProduct.id,
+    EntityType.DATA_PRODUCT
+  );
   const [inputPortsCount, setInputPortsCount] = useState(0);
   const [outputPortsCount, setOutputPortsCount] = useState(0);
   const handleFeedCount = useCallback((data: FeedCounts) => {
@@ -568,40 +566,13 @@ const DataProductsDetailsPage = ({
     setIsAssetDrawerOpen(false);
   }, []);
 
-  const fetchActiveAnnouncement = async () => {
-    try {
-      const announcements = await getActiveAnnouncements(
-        getEntityFeedLink(
-          EntityType.DATA_PRODUCT,
-          dataProduct.fullyQualifiedName ?? ''
-        )
-      );
-      setActiveAnnouncements(announcements.data ?? []);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    }
-  };
-
-  const fetchDataProductContract = async () => {
-    try {
-      const contract = await getContractByEntityId(
-        dataProduct.id,
-        EntityType.DATA_PRODUCT,
-        [TabSpecificField.OWNERS]
-      );
-      setDataContract(contract);
-    } catch {
-      setDataContract(undefined);
-    }
-  };
-
   const handleOpenAnnouncementDrawer = () => {
     setIsAnnouncementDrawerOpen(true);
   };
 
   const handleCloseAnnouncementDrawer = () => {
     setIsAnnouncementDrawerOpen(false);
-    fetchActiveAnnouncement();
+    void refetchActiveAnnouncements();
   };
 
   const breadcrumbItems = useMemo(() => {
@@ -928,8 +899,6 @@ const DataProductsDetailsPage = ({
     fetchDataProductAssets();
     fetchTaskCounts();
     fetchActivityCount();
-    fetchActiveAnnouncement();
-    fetchDataProductContract();
     fetchPortCounts();
   }, [dataProductFqn, fetchPortCounts]);
 

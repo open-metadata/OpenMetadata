@@ -628,6 +628,7 @@ const DatabaseSchemaPage: FunctionComponent = () => {
       EntityTabs.TABLE
     );
   }, [
+    customizedPage?.tabs,
     feedCount,
     activeTab,
     databaseSchema,
@@ -848,7 +849,7 @@ const DatabaseSchemaPage: FunctionComponent = () => {
               <DataAssetsHeader
                 isRecursiveDelete
                 afterDeleteAction={afterDeleteAction}
-                afterDomainUpdateAction={afterDomainUpdateAction}
+                afterEntityUpdateAction={afterDomainUpdateAction}
                 dataAsset={databaseSchema}
                 entityType={EntityType.DATABASE_SCHEMA}
                 extraDropdownContent={extraDropdownContent}

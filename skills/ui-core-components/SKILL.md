@@ -84,6 +84,8 @@ prop in core (own PR) — never a feature-local copy or a wrapper that only forw
   opened by `DialogTrigger` — any modal. `SimpleModal` — title + body + OK/Cancel only.
 - `SlideoutMenu` (`.Header`, `.Content`, `.Footer`) — side drawer.
 - `Popover` — floating panel on a trigger. `HoverCard` — rich preview on hover.
+- `ContextCard` (`.Status`, `.Header`, `.Description`, `.Pills`, `.Visual`, `.Rows`, `.Pager`,
+  `.NoAccess`, `.Strip`) — the entity hover card's face, slot rules built in; `ContextHoverCard` opens it on a trigger.
 - `Tooltip` — hover/focus hint on anything (never a raw `title=`).
 - `showToast` / `toast` + one `ToastProvider` — notifications.
 
@@ -99,8 +101,11 @@ prop in core (own PR) — never a feature-local copy or a wrapper that only forw
 - `Tag`/`TagGroup` — removable or selectable tags. Entity chips: `ClassificationTag`, `GlossaryTag`,
   `DomainTag`, `DataProductTag`, `MetricTag`, `AutoClassificationTag`.
 - `Avatar`, `AvatarStack`, `AvatarLabelGroup`; `Owner`, `OwnerChip`, `OwnerAvatarStack` — people/owners.
+- `UserBadge` (sm/md/lg), `UserAvatar` (20/24/32) — a person, agent or deactivated account: initials or agent icon in one of 8 shared colours; the badge opens the user card when given `user` (`{ id, name }`).
 - `Skeleton`/`SkeletonParagraph` — loading that keeps layout. `ProgressBar`, `ProgressBarCircle`,
   `RunHistoryBar` — progress and run status.
+- `StatCard` — metric tile: label, prominent value, optional icon, trend pill and description.
+- `Sparkline` — compact SVG trend line (no axes/tooltip; cheap per table row — heavier trends use the charts package).
 - `EmptyPlaceholder` — empty/error/no-access state; in `openmetadata-ui` use the
   `src/components/common/EmptyPlaceholder/` wrappers.
 

@@ -2156,6 +2156,31 @@
           "field": "fileExtension",
           "boost": 2.0,
           "matchType": "standard"
+        },
+        {
+          "field": "columns.name.keyword",
+          "boost": 2.0,
+          "matchType": "exact"
+        },
+        {
+          "field": "columns.name",
+          "boost": 2.0,
+          "matchType": "standard"
+        },
+        {
+          "field": "columns.displayName",
+          "boost": 2.0,
+          "matchType": "standard"
+        },
+        {
+          "field": "columns.description",
+          "boost": 1.0,
+          "matchType": "standard"
+        },
+        {
+          "field": "columnNamesFuzzy",
+          "boost": 1.5,
+          "matchType": "standard"
         }
       ],
       "aggregations": [
@@ -4315,6 +4340,30 @@
         {
           "name": "path",
           "description": "Exact match on the file path within the drive service."
+        },
+        {
+          "name": "columns.name.keyword",
+          "description": "Exact match on column names within the file."
+        },
+        {
+          "name": "columns.name",
+          "description": "Full-text search on column names within the file."
+        },
+        {
+          "name": "columns.displayName",
+          "description": "Full-text search on column display names within the file."
+        },
+        {
+          "name": "columns.description",
+          "description": "Full-text search on column descriptions within the file."
+        },
+        {
+          "name": "columnNames",
+          "description": "Search on indexed column names for finding files with specific columns."
+        },
+        {
+          "name": "columnNamesFuzzy",
+          "description": "Fuzzy match across the names of columns contained in the asset."
         },
         {
           "name": "directory.displayName.keyword",

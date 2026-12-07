@@ -13,10 +13,15 @@ import static org.openmetadata.it.bootstrap.SharedEntities.*;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
+import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -131,6 +136,41 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         .withName(name)
         .withDescription("Test data product")
         .withDomains(List.of(domain.getFullyQualifiedName()));
+  }
+
+  @Test
+  void post_dataProductWithTheMarketplaceDrawerPayload_201(TestNamespace ns) throws Exception {
+    // The exact body the marketplace's add-data-product drawer posts, empty collections included.
+    Domain domain = getOrCreateDomain(ns);
+    String name = ns.prefix("marketplace_dp");
+    Map<String, Object> drawerPayload =
+        Map.of(
+            "name", name,
+            "displayName", name,
+            "description", "<p>Marketplace data product</p>",
+            "extension", Map.of(),
+            "experts", List.of(),
+            "owners", List.of(),
+            "style", Map.of(),
+            "tags", List.of(),
+            "domains", List.of(domain.getFullyQualifiedName()));
+
+    HttpResponse<String> response =
+        ChangeRequestITSupport.sendAsAdmin(
+            "POST", "/v1/dataProducts", "application/json", JsonUtils.pojoToJson(drawerPayload));
+    assertEquals(201, response.statusCode());
+    DataProduct created = JsonUtils.readValue(response.body(), DataProduct.class);
+
+    assertEquals(name, created.getName());
+    assertEquals(
+        List.of(domain.getId()),
+        SdkClients.adminClient()
+            .dataProducts()
+            .get(created.getId().toString(), "domains")
+            .getDomains()
+            .stream()
+            .map(EntityReference::getId)
+            .toList());
   }
 
   @Test
@@ -4372,6 +4412,77 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     assertEquals(1, inputPorts.getPaging().getTotal());
   }
 
+  /**
+   * The output port picker lists data assets with the query filter
+   * getQueryFilterForDataProductPorts builds: the data product's assets, minus its input ports
+   * by id. That only works once adding an asset has written the data product into its search
+   * document.
+   */
+  @Test
+  void test_outputPortPickerSearchListsOnlyDataProductAssets(TestNamespace ns) throws Exception {
+    Domain domain = getOrCreateDomain(ns);
+    DataProduct dataProduct =
+        createEntity(
+            new CreateDataProduct()
+                .withName(ns.prefix("dp_output_picker"))
+                .withDescription("Data product for the output port picker search")
+                .withDomains(List.of(domain.getFullyQualifiedName())));
+    Table member = createTestTable(ns, "picker_member", domain);
+    Table inputPort = createTestTable(ns, "picker_input_port", domain);
+    // In the same domain, but not in the data product.
+    createTestTable(ns, "picker_outsider", domain);
+
+    bulkAddAssets(
+        dataProduct.getFullyQualifiedName(),
+        new BulkAssets()
+            .withAssets(List.of(member.getEntityReference(), inputPort.getEntityReference())));
+    bulkAddInputPorts(
+        dataProduct.getFullyQualifiedName(),
+        new BulkAssets().withAssets(List.of(inputPort.getEntityReference())));
+
+    String queryFilter =
+        JsonUtils.pojoToJson(
+            Map.of(
+                "query",
+                Map.of(
+                    "bool",
+                    Map.of(
+                        "must",
+                        List.of(
+                            Map.of(
+                                "term",
+                                Map.of(
+                                    "dataProducts.fullyQualifiedName",
+                                    dataProduct.getFullyQualifiedName()))),
+                        "must_not",
+                        List.of(
+                            Map.of("ids", Map.of("values", List.of(inputPort.getId().toString()))),
+                            Map.of("term", Map.of("entityType", "tableColumn")))))));
+
+    Awaitility.await("Output port picker lists the data product's assets")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              String response =
+                  SdkClients.adminClient()
+                      .search()
+                      .query("*")
+                      .index("dataAsset")
+                      .queryFilter(queryFilter)
+                      .size(50)
+                      .execute();
+              Set<String> ids = new HashSet<>();
+              JsonUtils.readTree(response)
+                  .path("hits")
+                  .path("hits")
+                  .forEach(hit -> ids.add(hit.path("_source").path("id").asText()));
+              // Neither the input port nor the asset outside the data product is offered.
+              assertEquals(Set.of(member.getId().toString()), ids);
+            });
+  }
+
   @Test
   void concurrentPortAddsKeepBothEditsAndVersions(final TestNamespace ns) throws Exception {
     final Domain domain = getOrCreateDomain(ns);
@@ -4880,6 +4991,67 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         created.getId(),
         reimported.getId(),
         "re-import of a non-slug productID must update the existing product, not create a duplicate");
+  }
+
+  @Test
+  void exportToODPS_defaultsMissingTypeToDataset(TestNamespace ns) throws Exception {
+    DataProduct untyped = createEntity(createRequest(ns.prefix("odps_untyped"), ns));
+    String basePath = "/v1/dataProducts/%s/odps".formatted(untyped.getId());
+
+    ODPSDataProduct fromJson =
+        JsonUtils.readValue(getOdps(basePath, "application/json"), ODPSDataProduct.class);
+    ODPSDataProduct fromYaml =
+        new YAMLMapper()
+            .readValue(
+                getOdps("%s/yaml".formatted(basePath), "application/yaml"), ODPSDataProduct.class);
+
+    assertEquals(ODPSProductDetails.OdpsType.DATASET, odpsType(fromJson));
+    assertEquals(ODPSProductDetails.OdpsType.DATASET, odpsType(fromYaml));
+  }
+
+  @Test
+  void exportToODPSYaml_writesTheDataProductType(TestNamespace ns) throws Exception {
+    DataProduct typed =
+        createEntity(
+            createRequest(ns.prefix("odps_typed"), ns)
+                .withDataProductType(CreateDataProduct.DataProductType.REPORTS));
+
+    String yaml =
+        getOdps("/v1/dataProducts/%s/odps/yaml".formatted(typed.getId()), "application/yaml");
+
+    assertEquals(
+        ODPSProductDetails.OdpsType.REPORTS,
+        odpsType(new YAMLMapper().readValue(yaml, ODPSDataProduct.class)));
+  }
+
+  @Test
+  void exportToODPSYaml_writesUpdatedAsIsoString(TestNamespace ns) throws Exception {
+    DataProduct dataProduct = createEntity(createRequest(ns.prefix("odps_dates"), ns));
+
+    JsonNode updated =
+        new YAMLMapper()
+            .readTree(
+                getOdps(
+                    "/v1/dataProducts/%s/odps/yaml".formatted(dataProduct.getId()),
+                    "application/yaml"))
+            .at("/product/details/en/updated");
+
+    assertTrue(
+        updated.isTextual(), "ODPS requires updated as a string, got: %s".formatted(updated));
+    assertEquals(
+        dataProduct.getUpdatedAt(),
+        OffsetDateTime.parse(updated.asText()).toInstant().toEpochMilli());
+  }
+
+  private static ODPSProductDetails.OdpsType odpsType(ODPSDataProduct odps) {
+    return odps.getProduct().getDetails().getAdditionalProperties().get("en").getType();
+  }
+
+  private String getOdps(String path, String accept) {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.GET, path, null, RequestOptions.builder().header("Accept", accept).build());
   }
 
   private DataProduct putOdps(String domainFqn, ODPSDataProduct odps) {
