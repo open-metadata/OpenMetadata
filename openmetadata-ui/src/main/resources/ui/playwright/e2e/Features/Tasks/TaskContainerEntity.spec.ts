@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { ContainerClass } from '../../../support/entity/ContainerClass';
 import { expect, test } from '../../../support/fixtures/base';
@@ -77,7 +78,8 @@ test.describe('Task Creation and Resolution - Container Entity', () => {
     }
   });
 
-  test('should create OwnershipUpdate task for Container', async ({
+  test('should create OwnershipUpdate task for Container',
+migratedTo.javaIT('TaskEntityTypeResolutionIT#approvedMetadataTaskAppliesToEntity'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -131,7 +133,8 @@ test.describe('Task Creation and Resolution - Container Entity', () => {
     }
   });
 
-  test('should create TierUpdate task for Container', async ({ browser }) => {
+  test('should create TierUpdate task for Container',
+migratedTo.javaIT('TaskEntityTypeResolutionIT#approvedMetadataTaskAppliesToEntity'), async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {
@@ -182,7 +185,8 @@ test.describe('Task Creation and Resolution - Container Entity', () => {
     }
   });
 
-  test('should create DomainUpdate task for Container', async ({ browser }) => {
+  test('should create DomainUpdate task for Container',
+migratedTo.javaIT('TaskEntityTypeResolutionIT#approvedMetadataTaskAppliesToEntity'), async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {

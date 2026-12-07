@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { DashboardClass } from '../../../support/entity/DashboardClass';
 import { expect, test } from '../../../support/fixtures/base';
@@ -78,7 +79,8 @@ test.describe('Task Creation and Resolution - Dashboard Entity', () => {
     }
   });
 
-  test('should create and approve entity-level description task for Dashboard', async ({
+  test('should create and approve entity-level description task for Dashboard',
+migratedTo.javaIT('TaskResourceIT#testResolveDashboardDescriptionUpdateTask'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -126,7 +128,8 @@ test.describe('Task Creation and Resolution - Dashboard Entity', () => {
     }
   });
 
-  test('should create and approve TagUpdate task for Dashboard', async ({
+  test('should create and approve TagUpdate task for Dashboard',
+migratedTo.javaIT('TaskResourceIT#testResolveDashboardTagUpdateTask'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -178,7 +181,8 @@ test.describe('Task Creation and Resolution - Dashboard Entity', () => {
     }
   });
 
-  test('rejected task should NOT apply changes', async ({ browser }) => {
+  test('rejected task should NOT apply changes',
+migratedTo.javaIT('TaskResourceIT#testRejectDescriptionUpdateTaskDoesNotApplyChanges'), async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     const originalDescription = 'Original description for rejection test';

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { TopicClass } from '../../../support/entity/TopicClass';
 import { expect, test } from '../../../support/fixtures/base';
@@ -74,7 +75,8 @@ test.describe('Task Creation and Resolution - Topic Entity', () => {
     }
   });
 
-  test('should create OwnershipUpdate task for Topic', async ({ browser }) => {
+  test('should create OwnershipUpdate task for Topic',
+migratedTo.javaIT('TaskEntityTypeResolutionIT#approvedMetadataTaskAppliesToEntity'), async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {
@@ -126,7 +128,8 @@ test.describe('Task Creation and Resolution - Topic Entity', () => {
     }
   });
 
-  test('should create TierUpdate task for Topic', async ({ browser }) => {
+  test('should create TierUpdate task for Topic',
+migratedTo.javaIT('TaskEntityTypeResolutionIT#approvedMetadataTaskAppliesToEntity'), async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {
@@ -177,7 +180,8 @@ test.describe('Task Creation and Resolution - Topic Entity', () => {
     }
   });
 
-  test('should create DomainUpdate task for Topic', async ({ browser }) => {
+  test('should create DomainUpdate task for Topic',
+migratedTo.javaIT('TaskEntityTypeResolutionIT#approvedMetadataTaskAppliesToEntity'), async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {

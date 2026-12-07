@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
@@ -57,7 +58,8 @@ test.describe('Task Resolution - TierUpdate', () => {
     }
   });
 
-  test('rejected TierUpdate should NOT apply tier', async ({ browser }) => {
+  test('rejected TierUpdate should NOT apply tier',
+migratedTo.javaIT('TaskResourceIT#testRejectTierUpdateTaskDoesNotApplyTier'), async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {

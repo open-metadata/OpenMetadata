@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
@@ -66,7 +67,8 @@ test.describe('Task Suggestion APIs', () => {
     }
   });
 
-  test('should reject non-suggestion task via apply endpoint', async ({
+  test('should reject non-suggestion task via apply endpoint',
+migratedTo.javaIT('TaskResourceIT#testApplySuggestionEndpointRefusesANonSuggestionTask'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -98,7 +100,8 @@ test.describe('Task Suggestion APIs', () => {
     }
   });
 
-  test('should perform bulk assign operation', async ({ browser }) => {
+  test('should perform bulk assign operation',
+migratedTo.javaIT('TaskResourceIT#testBulkAssignReplacesTheAssignees'), async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {
@@ -155,7 +158,8 @@ test.describe('Task Suggestion APIs', () => {
     }
   });
 
-  test('should handle partial failures in bulk operations', async ({
+  test('should handle partial failures in bulk operations',
+migratedTo.javaIT('TaskResourceIT#testBulkOperationReportsEachTasksOutcome'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
