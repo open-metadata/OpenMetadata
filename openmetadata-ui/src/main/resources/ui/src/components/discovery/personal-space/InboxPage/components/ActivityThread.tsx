@@ -41,7 +41,10 @@ import {
   removeConversationReplyReaction,
 } from '../../../../../rest/conversationsAPI';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
-import { getFrontEndFormat } from '../../../../../utils/FeedUtilsPure';
+import {
+  canDeleteFeedPost,
+  getFrontEndFormat,
+} from '../../../../../utils/FeedUtilsPure';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
 import CommentComposer, {
   CommentEditForm,
@@ -49,19 +52,6 @@ import CommentComposer, {
 import { formatActivityTime, INBOX_MESSAGE_CLASS } from '../inbox.utils';
 import { useFeedDeleteAccess } from '../useFeedDeleteAccess';
 import AuthorPopover from './AuthorPopover';
-
-// Admins bypass policy evaluation server-side. ConditionalAllow → author
-// only: exact for the default isOwner() rule; an approximation for other
-// conditional rules, since the blanket permissions endpoint never evaluates
-// conditions (see useFeedDeleteAccess). The backend re-authorizes on click.
-const canDeleteReply = (
-  isAdmin: boolean,
-  deleteAccess: Access | undefined,
-  isAuthor: boolean
-) =>
-  isAdmin ||
-  deleteAccess === Access.Allow ||
-  (deleteAccess === Access.ConditionalAllow && isAuthor);
 
 interface ReplyReactionsProps {
   reactions?: Reaction[];
@@ -116,11 +106,7 @@ const ReplyRow = ({
     getEntityName(user) || reply.author?.displayName || authorLogin;
   const isAuthor =
     Boolean(currentUser?.name) && authorLogin === currentUser?.name;
-  const canDelete = canDeleteReply(
-    Boolean(currentUser?.isAdmin),
-    deleteAccess,
-    isAuthor
-  );
+  const canDelete = canDeleteFeedPost(currentUser, deleteAccess, reply.author);
 
   const [isEditing, setIsEditing] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);

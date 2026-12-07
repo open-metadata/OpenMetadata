@@ -17,6 +17,7 @@ import type {
 } from '@react-awesome-query-builder/ui';
 import type { FC } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { QUERY_BUILDER_POPOVER_CLASS } from '../queryBuilder/types';
 
 const toSelectItems = (
@@ -52,6 +53,7 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
   showSearch,
   field,
 }) => {
+  const { t } = useTranslation();
   const staticItems = toSelectItems(listValues);
   const isAsync = Boolean(useAsyncSearch && asyncFetch);
   const [searchText, setSearchText] = useState('');
@@ -123,6 +125,7 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
           // without this flag React Aria closes the popup at that moment and it stays closed when the real results
           // arrive.
           allowsEmptyCollection
+          aria-label={t('label.value')}
           isDisabled={readonly}
           items={isAsync ? items : filteredItems}
           placeholder={placeholder}
@@ -177,6 +180,7 @@ const OMSelectWidget: FC<SelectWidgetProps> = ({
       className={VALUE_TEST_ID_WRAPPER}
       data-testid="advanced-search-value-select">
       <Select
+        aria-label={t('label.value')}
         isDisabled={readonly}
         items={items}
         placeholder={placeholder}
