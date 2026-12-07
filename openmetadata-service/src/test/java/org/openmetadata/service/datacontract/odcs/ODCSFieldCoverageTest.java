@@ -14,10 +14,14 @@
 package org.openmetadata.service.datacontract.odcs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -187,6 +191,30 @@ class ODCSFieldCoverageTest {
     assertTrue(!fields.contains("maxLength"));
     assertTrue(!fields.contains("physicalType"));
     assertTrue(!fields.contains("username"));
+  }
+
+  @Test
+  void domainAndDataProductAreReportedAsNotImportedAndAreNotPreserved()
+      throws JsonProcessingException {
+    ObjectNode source = (ObjectNode) YAML.readTree(DOCUMENT);
+    source.put("domain", "svc.db");
+    source.put("dataProduct", "svc.db.schema.accounts");
+    ODCSImportIssues issues = new ODCSImportIssues();
+
+    ODCSFieldCoverage.report(source, "ACCOUNTS", issues);
+    JsonNode preserved =
+        ODCSPreservedFields.capture(source, JsonNodeFactory.instance.objectNode(), "ACCOUNTS");
+
+    for (String field : List.of("domain", "dataProduct")) {
+      ODCSImportIssue issue =
+          issues.toList().stream()
+              .filter(candidate -> field.equals(candidate.getField()))
+              .findFirst()
+              .orElseThrow(() -> new AssertionError("No issue for " + field));
+      assertEquals(ODCSImportIssueSeverity.WARNING, issue.getSeverity(), field);
+      assertTrue(issue.getMessage().contains("is not imported"), issue.getMessage());
+      assertFalse(preserved.path("document").asText().contains(field), field);
+    }
   }
 
   private static ODCSImportIssue issueFor(String field) throws JsonProcessingException {
