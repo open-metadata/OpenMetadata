@@ -56,6 +56,11 @@ export interface ContextCardStatusProps {
 export interface ContextCardHeaderProps {
   /** An entity glyph drawn in the family tile, or a node (an `Avatar`) drawn as is. */
   icon?: FC<{ className?: string }> | ReactNode;
+  /**
+   * A logo drawn in the family tile in place of the glyph, such as a service's
+   * connector logo. The glyph `icon` stays the fallback if the image fails.
+   */
+  iconSrc?: string;
   /** The entity type, read out for the icon tile. */
   typeLabel?: string;
   /** displayName, else name. */
