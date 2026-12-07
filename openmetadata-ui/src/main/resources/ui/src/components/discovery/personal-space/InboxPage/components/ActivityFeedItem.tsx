@@ -186,11 +186,10 @@ const getThreadButtonLabel = (
   count: number,
   isCountKnown: boolean,
   t: TFunction
-): string => {
-  return isOpen && (count || !isCountKnown)
+): string =>
+  isOpen && (count || !isCountKnown)
     ? t('label.hide-reply-plural')
     : getReplyCountLabel(count, t);
-};
 
 // The footer's text buttons: the 18px icon frame of the reaction smiley between
 // them, and tighter padding, which alone spaces the row.
