@@ -158,7 +158,7 @@
     "eventemitter3": "^5.0.1",
     "fast-json-patch": "^3.1.2",
     "focus-trap": "^8.2.6",
-    "html-react-parser": "^3.0.16",
+    "html-react-parser": "^6.0.0",
     "html-to-image": "1.11.13",
     "https-browserify": "^1.0.0",
     "i18next": "^27.2.10",
