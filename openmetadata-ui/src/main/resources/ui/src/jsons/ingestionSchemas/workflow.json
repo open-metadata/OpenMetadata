@@ -16193,7 +16193,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/60/definitions/neptuneType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/61/definitions/neptuneType",
                           "default": "Neptune"
                         },
                         "awsConfig": {
