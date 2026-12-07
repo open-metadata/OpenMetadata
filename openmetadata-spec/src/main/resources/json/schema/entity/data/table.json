@@ -547,6 +547,10 @@
           "description": "Missing count is calculated by subtracting valuesCount - validCount.",
           "type": "number"
         },
+        "nullMissingCount": {
+          "description": "No. of null and empty string values in a column.",
+          "type": "number"
+        },
         "uniqueCount": {
           "description": "No. of unique values in the column.",
           "type": "number"
