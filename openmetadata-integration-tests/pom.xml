@@ -738,7 +738,7 @@
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
-                    <searchImage>opensearchproject/opensearch:3.4.0</searchImage>
+                    <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
 
                     <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>
                     <junit.jupiter.execution.parallel.enabled>false</junit.jupiter.execution.parallel.enabled>
@@ -837,7 +837,7 @@
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
-                    <searchImage>opensearchproject/opensearch:3.4.0</searchImage>
+                    <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
 
                     <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>
                     <junit.jupiter.execution.parallel.enabled>true</junit.jupiter.execution.parallel.enabled>
@@ -946,7 +946,7 @@
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
-                    <searchImage>opensearchproject/opensearch:3.4.0</searchImage>
+                    <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
                     <cacheProvider>redis</cacheProvider>
                     <redisImage>redis:7-alpine</redisImage>
 
@@ -1046,7 +1046,7 @@
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
-                    <searchImage>opensearchproject/opensearch:3.4.0</searchImage>
+                    <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
                     <cacheProvider>redis</cacheProvider>
                     <redisImage>redis:7-alpine</redisImage>
 
@@ -1362,7 +1362,7 @@
                   <systemPropertyVariables>
                     <databaseType>mysql</databaseType>
                     <searchType>opensearch</searchType>
-                    <searchImage>opensearchproject/opensearch:3.4.0</searchImage>
+                    <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
 
                     <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>
                     <junit.jupiter.execution.parallel.enabled>false</junit.jupiter.execution.parallel.enabled>
@@ -1461,7 +1461,7 @@
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
                     <searchType>opensearch</searchType>
-                    <searchImage>opensearchproject/opensearch:3.4.0</searchImage>
+                    <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
 
                     <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>
                     <junit.jupiter.execution.parallel.enabled>true</junit.jupiter.execution.parallel.enabled>

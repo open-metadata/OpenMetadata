@@ -367,25 +367,14 @@ describe('TestCases component', () => {
   });
 
   describe('Permission Handling', () => {
-    it('should show error placeholder when user has no view permissions', async () => {
+    it('should render the list and fetch rows without a resource-level view grant', async () => {
       usePermissionProvider.mockReturnValue({
         permissions: {
           testCase: mockNoViewPermission,
         },
       });
-
-      render(<TestCases />);
-
-      expect(
-        await screen.findByTestId('permission-error-placeholder')
-      ).toBeInTheDocument();
-    });
-
-    it('should render component when user has ViewBasic permission', async () => {
-      usePermissionProvider.mockReturnValue({
-        permissions: {
-          testCase: { ...mockNoViewPermission, ViewBasic: true },
-        },
+      (getListTestCaseBySearch as jest.Mock).mockRejectedValueOnce({
+        response: { status: 403 },
       });
 
       render(<TestCases />);
@@ -393,20 +382,10 @@ describe('TestCases component', () => {
       expect(
         await screen.findByTestId('test-case-container')
       ).toBeInTheDocument();
-    });
-
-    it('should render component when user has ViewAll permission', async () => {
-      usePermissionProvider.mockReturnValue({
-        permissions: {
-          testCase: { ...mockNoViewPermission, ViewAll: true },
-        },
-      });
-
-      render(<TestCases />);
-
+      expect(getListTestCaseBySearch).toHaveBeenCalled();
       expect(
-        await screen.findByTestId('test-case-container')
-      ).toBeInTheDocument();
+        screen.queryByTestId('permission-error-placeholder')
+      ).not.toBeInTheDocument();
     });
   });
 
