@@ -4143,7 +4143,7 @@ om:hasDataProduct a rdf:Property ;
     rdfs:label "hasDataProduct" ;
     rdfs:comment "A data product the entity is part of (its dataProducts field). Walk it backwards from an om:DataProduct to list the product's assets." ;
     schema:domainIncludes om:AIApplication, om:APICollection, om:APIEndpoint, om:APIService,
-        om:Chart, om:Container, om:Dashboard, om:DashboardDataModel,
+        om:Chart, om:Container, om:ContextFile, om:Dashboard, om:DashboardDataModel,
         om:DashboardService, om:Database, om:DatabaseSchema, om:DatabaseService,
         om:Directory, om:DriveService, om:File, om:Glossary,
         om:GlossaryTerm, om:LLMModel, om:LLMService, om:MLModel,
@@ -5552,8 +5552,8 @@ om:regulatoryCompliance a rdf:Property ;
 om:relatedEntities a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "relatedEntities" ;
-    rdfs:comment "Its meaning depends on the entity type. On om:ContextMemory: Additional related entities this memory applies to. On om:Page: Related Entities for the Knowledge Page. The value is the JSON of the referenced entities as a string, not a graph edge." ;
-    schema:domainIncludes om:ContextMemory, om:Page ;
+    rdfs:comment "Its meaning depends on the entity type. On om:ContextFile: Data assets this file is about. Lists the file on those assets' pages. On om:ContextMemory: Additional related entities this memory applies to. On om:Page: Related Entities for the Knowledge Page. The value is the JSON of the referenced entities as a string, not a graph edge." ;
+    schema:domainIncludes om:ContextFile, om:ContextMemory, om:Page ;
     rdfs:range xsd:string .
 
 om:relationshipType a rdf:Property ;
