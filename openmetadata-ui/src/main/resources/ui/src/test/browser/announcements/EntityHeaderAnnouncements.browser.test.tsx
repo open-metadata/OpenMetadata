@@ -29,7 +29,8 @@ import { ADMIN } from '../fixtures/personas';
 import { suiteTimeout } from '../timeouts';
 
 const TABLE = entityConfig('Table');
-const entityLink = `<#E::table::${TABLE.make().fullyQualifiedName}>`;
+const { fullyQualifiedName } = TABLE.make() as { fullyQualifiedName?: string };
+const entityLink = `<#E::table::${fullyQualifiedName}>`;
 const DAY = 24 * 60 * 60 * 1000;
 
 const announcement = (i: number, title: string): Announcement => ({

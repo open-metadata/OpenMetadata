@@ -29,7 +29,7 @@ import { scaled } from '../timeouts';
 import { serveTasks, tableRef, TaskServer, userRef } from './taskServer';
 
 const TABLE = entityConfig('Table');
-const base = TABLE.make();
+const base = TABLE.make() as EntityLike & { fullyQualifiedName?: string };
 
 /** The table every task here is about. */
 export const ABOUT: EntityReference = tableRef(

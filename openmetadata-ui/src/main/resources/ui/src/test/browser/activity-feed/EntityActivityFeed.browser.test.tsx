@@ -27,7 +27,11 @@ import {
   ActivityEventType,
 } from '../../../generated/entity/activity/activityEvent';
 import { TaskType } from '../../../generated/entity/tasks/task';
-import { entityConfig, mountEntityPage } from '../entity-matrix/entityMatrix';
+import {
+  entityConfig,
+  EntityLike,
+  mountEntityPage,
+} from '../entity-matrix/entityMatrix';
 import { uid } from '../fixtures/entities';
 import { ADMIN } from '../fixtures/personas';
 import { worker } from '../msw';
@@ -206,7 +210,9 @@ describe('An asset’s Activity Feeds & Tasks tab', suiteTimeout(150_000), () =>
 
   test('a dashboard’s Tasks panel lists the task filed about it', async () => {
     const DASHBOARD = entityConfig('Dashboard');
-    const dashboard = DASHBOARD.make();
+    const dashboard = DASHBOARD.make() as EntityLike & {
+      fullyQualifiedName?: string;
+    };
     const task = taskOf(1, {
       id: dashboard.id,
       type: 'dashboard',

@@ -34,7 +34,7 @@ import { scaled, suiteTimeout } from '../timeouts';
 import { serveTasks, TaskServer, userRef } from './taskServer';
 
 const TABLE = entityConfig('Table');
-const base = TABLE.make();
+const base = TABLE.make() as EntityLike & { fullyQualifiedName?: string };
 const OWNER = USERS[0];
 const ABOUT = `<#E::table::${base.fullyQualifiedName}>`;
 
@@ -101,11 +101,9 @@ describe('Task creation from a table', suiteTimeout(150_000), () => {
     const server = await openTable([userRef(OWNER)]);
     const column = base.columns?.[0].name ?? '';
     // The column has a description, so its task suggests an update.
-    const row = page
-      .getByRole('row')
-      .filter({
-        has: page.getByTestId('column-name').getByText(column, { exact: true }),
-      });
+    const row = page.getByRole('row').filter({
+      has: page.getByTestId('column-name').getByText(column, { exact: true }),
+    });
 
     await userEvent.hover(row);
     await userEvent.click(
