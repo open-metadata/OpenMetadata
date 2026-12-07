@@ -83,6 +83,26 @@ test.describe(
     });
 
     test(
+      'should navigate to Test Library page',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        // Navigate directly to Test Library
+        await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
+
+        // Wait for page to load
+        await page.getByTestId('test-definition-table').waitFor({
+          state: 'visible',
+          timeout: ACTION_TIMEOUT,
+        });
+
+        // Verify URL
+        await expect(page).toHaveURL(/.*\/test-library/);
+      }
+    );
+
+    test(
       'should open a test definition from its name and list its test cases',
       migratedTo.split(
         'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx',

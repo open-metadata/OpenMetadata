@@ -245,6 +245,39 @@ test.describe(
 );
 
 test.describe(
+  'Test Definition Permissions - Data Consumer',
+  { tag: `${DOMAIN_TAGS.OBSERVABILITY}:Rules_Library` },
+  () => {
+    test(
+      'should allow viewing test definitions but not create, edit, or delete',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx'
+      ),
+      async ({ dataConsumerPage }) => {
+        await redirectToHomePage(dataConsumerPage);
+
+        // Navigate to Test Library
+        await dataConsumerPage.goto('/test-library', {
+          waitUntil: 'domcontentloaded',
+        });
+
+        // Wait for table to load
+        await dataConsumerPage
+          .getByTestId('test-definition-table')
+          .waitFor({ state: 'visible' });
+
+        // Verify user can view the table
+        await expect(
+          dataConsumerPage.getByTestId('test-definition-table')
+        ).toBeVisible();
+
+        await actionNotAllowed(dataConsumerPage);
+      }
+    );
+  }
+);
+
+test.describe(
   'Test Definition Permissions - Data Steward',
   { tag: `${DOMAIN_TAGS.OBSERVABILITY}:Rules_Library` },
   () => {
