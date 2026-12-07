@@ -65,4 +65,6 @@ v2 (2026-12-07):
 - `/getPaginationInfo` and the CSV exports take the resolved root's type and id instead of looking
   it up again. Async exports re-resolve the id from the queued type when the job runs, rather than
   carrying it in the job arguments, which servers of the previous version parse strictly.
+- An untyped pipeline or stored procedure root traverses pipeline edges, as a typed one does,
+  because the edge mode comes from the resolved type.
 - The Java SDK has typed overloads of `searchLineageWithDirection` and `getLineageByEntityCount`.

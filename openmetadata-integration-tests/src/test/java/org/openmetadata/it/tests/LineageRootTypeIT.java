@@ -10,8 +10,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.awaitility.core.ThrowingRunnable;
@@ -21,6 +23,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
@@ -30,11 +33,14 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateChart;
 import org.openmetadata.schema.api.data.CreateDashboard;
+import org.openmetadata.schema.api.data.CreatePipeline;
 import org.openmetadata.schema.api.lineage.AddLineage;
+import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DashboardService;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -150,6 +156,54 @@ public class LineageRootTypeIT {
         chartBlind,
         "getLineageByEntityCount",
         typed(shared.chart(), "entityType", Map.of("direction", "Upstream", "nodeDepth", "1")));
+  }
+
+  @Test
+  void untypedPipelineRootReturnsTheTypedGraph(TestNamespace ns) {
+    String schema = DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName();
+    Table source = TableTestFactory.createWithName(ns, schema, "piped_src");
+    Table target = TableTestFactory.createWithName(ns, schema, "piped_tgt");
+    Pipeline pipeline =
+        admin()
+            .pipelines()
+            .create(
+                new CreatePipeline()
+                    .withName(ns.prefix("pipe"))
+                    .withService(
+                        PipelineServiceTestFactory.createAirflow(ns).getFullyQualifiedName()));
+    admin()
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(source.getEntityReference())
+                        .withToEntity(target.getEntityReference())
+                        .withLineageDetails(
+                            new LineageDetails().withPipeline(pipeline.getEntityReference()))));
+    Map<String, String> untyped =
+        Map.of(
+            "fqn", pipeline.getFullyQualifiedName(), "upstreamDepth", "1", "downstreamDepth", "1");
+    Map<String, String> typed = new HashMap<>(untyped);
+    typed.put("type", Entity.PIPELINE);
+    awaitIndexed(
+        () ->
+            assertTrue(
+                lineage(admin(), "getLineage", typed)
+                    .path("nodes")
+                    .has(source.getFullyQualifiedName())));
+    for (String endpoint : List.of("getLineage", "getLineage/Upstream")) {
+      assertEquals(
+          nodeNames(lineage(admin(), endpoint, typed)),
+          nodeNames(lineage(admin(), endpoint, untyped)),
+          endpoint);
+    }
+  }
+
+  private static Set<String> nodeNames(JsonNode graph) {
+    Set<String> names = new HashSet<>();
+    graph.path("nodes").fieldNames().forEachRemaining(names::add);
+    return names;
   }
 
   @Test
