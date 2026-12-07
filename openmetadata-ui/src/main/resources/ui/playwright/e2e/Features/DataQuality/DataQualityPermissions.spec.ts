@@ -12,7 +12,6 @@
  */
 import { Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
-import { migratedTo } from '../../../constant/migration';
 import {
   CREATE_TEST_CASE_POLICY,
   DELETE_TEST_CASE_POLICY,
@@ -25,6 +24,7 @@ import {
   TEST_SUITE_POLICY,
   VIEW_ALL_TEST_CASE_POLICY,
 } from '../../../constant/dataQualityPermissions';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test as base } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
@@ -352,6 +352,30 @@ test.describe(
       );
 
       test(
+        'Data Consumer can VIEW test cases but sees no edit controls in UI',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ consumerPage }) => {
+          await visitProfilerPage(consumerPage);
+          const testCaseName = table.testCasesResponseData[0].name;
+
+          await expect(consumerPage.getByTestId(testCaseName)).toBeVisible();
+
+          await expect(
+            consumerPage.getByTestId('profiler-add-table-test-btn')
+          ).toBeHidden();
+
+          const actionDropdown = consumerPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+
+          await expect(actionDropdown).toBeVisible();
+          await expect(actionDropdown).toBeDisabled();
+        }
+      );
+
+      test(
         'Data Steward cannot create or delete test cases (default)',
         migratedTo.browser(
           'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
@@ -385,6 +409,24 @@ test.describe(
           await expect(
             consumerPage.getByTestId('add-test-suite-btn')
           ).toBeHidden();
+        }
+      );
+
+      test(
+        'Data Consumer cannot edit test case',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ consumerPage }) => {
+          await visitProfilerPage(consumerPage);
+          const testCaseName = table.testCasesResponseData[0].name;
+          const actionDropdown = consumerPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+
+          await expect(actionDropdown).toBeVisible();
+          await expect(actionDropdown).toBeDisabled();
+          await consumerPage.keyboard.press('Escape');
         }
       );
     });
@@ -592,6 +634,23 @@ test.describe(
           await tableEditPage.keyboard.press('Escape');
         }
       );
+
+      test(
+        'User with VIEW_BASIC cannot see edit action in UI',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ viewBasicPage }) => {
+          await visitProfilerPage(viewBasicPage);
+          const testCaseName = table.testCasesResponseData[0].name;
+
+          const actionDropdown = viewBasicPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+          await expect(actionDropdown).toBeVisible();
+          await expect(actionDropdown).toBeDisabled();
+        }
+      );
     });
 
     test.describe('Granular Permissions - TestCase GET Endpoints', () => {
@@ -672,6 +731,21 @@ test.describe(
           await expect(
             suitePage.getByTestId('table-suite-radio-btn')
           ).toBeAttached();
+        }
+      );
+
+      test(
+        'User with TEST_SUITE.VIEW_ALL can view test suite CONTENT but cannot add test case',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ viewBasicPage }) => {
+          await visitTestSuiteDetailsPage(viewBasicPage, logicalTestSuiteFqn);
+          await waitForAllLoadersToDisappear(viewBasicPage);
+
+          await expect(
+            viewBasicPage.getByTestId('add-test-case-btn')
+          ).toBeHidden();
         }
       );
 

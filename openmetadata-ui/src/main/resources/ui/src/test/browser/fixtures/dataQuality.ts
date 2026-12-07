@@ -33,7 +33,7 @@ import { EntityReference } from '../../../generated/type/entityReference';
 import { EMPTY_LIST, worker } from '../msw';
 import { named, uid } from './entities';
 import { isListPage, offsetPage } from './paging';
-import { Persona, permissionsFor } from './personas';
+import { permissionsFor, Persona } from './personas';
 import { makeTable, TABLE_FQN } from './table';
 
 /**

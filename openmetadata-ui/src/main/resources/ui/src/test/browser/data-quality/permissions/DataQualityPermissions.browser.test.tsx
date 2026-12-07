@@ -22,12 +22,16 @@ import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { Operation } from '../../../../generated/entity/policies/policy';
 import { queryClient } from '../../../../queryClient';
 import {
+  entityConfig,
+  mountEntityPage,
+} from '../../entity-matrix/entityMatrix';
+import {
   makeBasicTestSuite,
   makeLogicalTestSuite,
   makeTestCase,
   serveDataQualityReport,
-  serveTestCases,
   serveTableProfile,
+  serveTestCases,
   serveTestSuites,
   TABLE_TESTS_CREATOR,
   TABLE_TESTS_EDITOR,
@@ -47,10 +51,6 @@ import {
   servePersona,
 } from '../../fixtures/personas';
 import { makeTable } from '../../fixtures/table';
-import {
-  entityConfig,
-  mountEntityPage,
-} from '../../entity-matrix/entityMatrix';
 import { networkIdle } from '../../network';
 import { renderApp } from '../../renderWithApp';
 import { scaled, suiteTimeout } from '../../timeouts';
