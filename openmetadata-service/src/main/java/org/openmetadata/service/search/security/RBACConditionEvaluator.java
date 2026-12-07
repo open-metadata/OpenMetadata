@@ -21,10 +21,12 @@ import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.listaccess.Caller;
 import org.openmetadata.service.security.listaccess.ListAccess;
 import org.openmetadata.service.security.listaccess.PolicyPushdown;
+import org.openmetadata.service.security.listaccess.PolicyPushdownCache;
 import org.openmetadata.service.security.listaccess.PolicyRules;
 import org.openmetadata.service.security.listaccess.PushdownPlan;
 import org.openmetadata.service.security.listaccess.RowFilter;
 import org.openmetadata.service.security.listaccess.RowFilterCompiler;
+import org.openmetadata.service.security.listaccess.RowPredicate;
 import org.openmetadata.service.security.listaccess.TeamDenies;
 import org.openmetadata.service.security.listaccess.TeamTree;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
@@ -104,6 +106,28 @@ public class RBACConditionEvaluator {
     this.includeReviewerOverride = includeReviewerOverride;
     this.teamTreeSupplier = teamTreeSupplier;
     this.teamDeniesSupplier = teamDeniesSupplier;
+  }
+
+  /** Compiled RBAC row predicate and whether its search pushdown is exact. */
+  public record CompiledPredicate(RowPredicate predicate, boolean exact) {}
+
+  public CompiledPredicate compileCachedPredicate(SubjectContext subjectContext) {
+    String cacheScope = "rbac-predicate:" + System.identityHashCode(this);
+    return PolicyPushdownCache.get(
+        cacheScope,
+        subjectContext,
+        () -> {
+          RowFilter filter = compileFilter(subjectContext);
+          return switch (filter) {
+            case RowFilter.AllRows ignored -> new CompiledPredicate(RowPredicate.TRUE, true);
+            case RowFilter.NoRows ignored -> new CompiledPredicate(RowPredicate.FALSE, true);
+            case RowFilter.Where where -> {
+              PushdownPlan<OMQueryBuilder> rendered =
+                  searchPushdown.render(where.predicate(), PolicyPushdown.Bound.LOWER_BOUND);
+              yield new CompiledPredicate(where.predicate(), rendered.exact());
+            }
+          };
+        });
   }
 
   public OMQueryBuilder evaluateConditions(SubjectContext subjectContext) {

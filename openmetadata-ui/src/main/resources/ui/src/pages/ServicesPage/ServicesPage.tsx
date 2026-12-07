@@ -12,7 +12,7 @@
  */
 
 import { Box, Tabs } from '@openmetadata/ui-core-components';
-import { capitalize, isEmpty, startCase } from 'lodash';
+import { capitalize, startCase } from 'lodash';
 import qs from 'qs';
 import { lazy, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -20,7 +20,6 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import withSuspenseFallback, {
   TAB_CONTENT_FALLBACK,
 } from '../../components/AppRouter/withSuspenseFallback';
-import PermissionPlaceholder from '../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { TitleBreadcrumbProps } from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.interface';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
@@ -31,14 +30,11 @@ import {
   GlobalSettingsMenuCategory,
 } from '../../constants/GlobalSettings.constants';
 import { SERVICE_CATEGORY } from '../../constants/Services.constant';
-import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
 import { ServiceCategory } from '../../enums/service.enum';
 import { useAuth } from '../../hooks/authHooks';
 import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
 import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getSettingPageEntityBreadCrumb } from '../../utils/GlobalSettingsUtils';
-import { userPermissions } from '../../utils/PermissionsUtils';
-import { getResourceEntityFromServiceCategory } from '../../utils/ServicePureUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 
 const IngestionPipelineList = withSuspenseFallback(
@@ -97,18 +93,6 @@ const ServicesPage = () => {
 
     return ServiceCategory.DATABASE_SERVICES;
   }, [tab, serviceCategoryValues]);
-
-  const { permissions } = usePermissionProvider();
-
-  const viewAllPermission = useMemo(() => {
-    return (
-      !isEmpty(permissions) &&
-      userPermissions.hasViewPermissions(
-        getResourceEntityFromServiceCategory(tab),
-        permissions
-      )
-    );
-  }, [permissions]);
 
   const isEmbedded = location.pathname.startsWith('/askCollate');
 
@@ -180,7 +164,7 @@ const ServicesPage = () => {
     return <Navigate replace to={ROUTES.NOT_FOUND} />;
   }
 
-  return viewAllPermission ? (
+  return (
     <PageLayoutV1 pageTitle={startCase(serviceName)}>
       {isEmbedded && <div className="tw:h-4" />}
       <Box direction="col" gap={isEmbedded ? 2 : 4}>
@@ -209,17 +193,6 @@ const ServicesPage = () => {
         </Tabs>
       </Box>
     </PageLayoutV1>
-  ) : (
-    <div>
-      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
-        <PermissionPlaceholder
-          data-testid="permission-error-placeholder"
-          permissionValue={t('label.view-entity', {
-            entity: startCase(serviceName),
-          })}
-        />
-      </div>
-    </div>
   );
 };
 

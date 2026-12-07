@@ -92,7 +92,7 @@ services:
     container_name: openmetadata_fuseki
     # The published OpenMetadata Fuseki image (built in open-metadata/jena), pinned to its
     # immutable <version>-<commit> tag. See docs/rdf-fuseki-image-release.md.
-    image: openmetadata/fuseki:6.3.0-9e53975
+    image: openmetadata/fuseki:6.3.0-bae34d7
     restart: always
     environment:
       # The image's environment contract, set as OpenMetadata needs it: the serving dataset and

@@ -93,7 +93,9 @@ describe('useFormDrawerWithHook', () => {
 
   it('animates the drawer width with the hint column, and only with formHint', async () => {
     const getPanel = () =>
-      screen.getByLabelText('name').closest('[style*="max-width"]');
+      screen
+        .getByLabelText('name')
+        .closest<HTMLElement>('[style*="--slideout-width"]');
     const getAnimated = () =>
       document.querySelectorAll(String.raw`.tw\:transition-\[max-width\]`);
 
@@ -105,6 +107,7 @@ describe('useFormDrawerWithHook', () => {
     });
 
     expect(getPanel()).toHaveClass('tw:transition-[max-width]');
+    expect(getPanel()?.style.getPropertyValue('--slideout-width')).toBe('80vw');
     expect([...getAnimated()]).toContain(getPanel());
 
     unmount();
@@ -115,8 +118,10 @@ describe('useFormDrawerWithHook', () => {
       jest.runAllTimers();
     });
 
-    // No formHint means no width to animate: no max-width style either.
-    expect(getPanel()).toBeNull();
+    // No formHint means no width to animate: the guide's 560px default applies.
+    expect(getPanel()?.style.getPropertyValue('--slideout-width')).toBe(
+      '560px'
+    );
     expect(getAnimated()).toHaveLength(0);
   });
 
