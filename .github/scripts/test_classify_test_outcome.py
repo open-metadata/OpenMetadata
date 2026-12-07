@@ -226,3 +226,157 @@ def test_cli_fails_closed_when_a_successful_step_has_no_results(tmp_path: Path) 
     result = json.loads(output.read_text(encoding="utf-8"))
     assert completed.returncode == 1
     assert result["classification"] == "missing_results"
+
+
+def write_suite(directory: Path, class_name: str, seconds: float) -> Path:
+    return write_report(
+        directory / f"TEST-{class_name}.xml",
+        f'<testsuite name="{class_name}" time="{seconds}" tests="1" failures="0" '
+        f'errors="0" skipped="0"><testcase classname="{class_name}" name="runs"/>'
+        "</testsuite>",
+    )
+
+
+def write_source(root: Path, class_name: str, annotations: str) -> None:
+    source = root.joinpath(*class_name.split(".")).with_suffix(".java")
+    source.parent.mkdir(parents=True, exist_ok=True)
+    simple_name = class_name.rsplit(".", 1)[-1]
+    source.write_text(
+        f"package {class_name.rsplit('.', 1)[0]};\n\n"
+        f"/** Mentions @Isolated in prose only. */\n{annotations}\n"
+        f"class {simple_name} {{}}\n",
+        encoding="utf-8",
+    )
+
+
+def test_finished_lane_reports_slowest_and_exclusive_classes(tmp_path: Path) -> None:
+    source_root = tmp_path / "src"
+    write_source(source_root, "it.tests.AloneIT", "@Isolated")
+    write_source(source_root, "it.tests.SerialTaggedIT", "@Tag(TestTags.SERIAL)")
+    write_source(
+        source_root,
+        "it.tests.GlobalLockIT",
+        "class Holder {\n  @Test\n  @ResourceLock(value = Resources.GLOBAL, mode = READ_WRITE)\n"
+        "  void runsAlone() {}\n}",
+    )
+    write_source(source_root, "it.tests.SharedIT", "")
+    reports = [
+        write_suite(tmp_path, "it.tests.AloneIT", 120),
+        write_suite(tmp_path, "it.tests.SerialTaggedIT", 60),
+        write_suite(tmp_path, "it.tests.GlobalLockIT$Nested", 30),
+        write_suite(tmp_path, "it.tests.SharedIT", 700),
+    ]
+
+    durations = CLASSIFIER.lane_durations(
+        reports,
+        1200,
+        3900,
+        CLASSIFIER._exclusive_classes(source_root),
+        "parallel",
+    )
+
+    assert durations["exclusiveSeconds"] == 210
+    assert durations["exclusiveClassCount"] == 3
+    assert durations["slowestClasses"][0] == {
+        "className": "it.tests.SharedIT",
+        "seconds": 700,
+    }
+    assert [entry["className"] for entry in durations["slowClasses"]] == [
+        "it.tests.SharedIT"
+    ]
+    assert len(durations["warnings"]) == 2
+    assert "concurrent lane parallel" in durations["warnings"][0]
+    assert "it.tests.SharedIT ran 11.7 min" in durations["warnings"][1]
+
+
+def test_exclusive_time_in_the_serial_lane_is_not_a_warning(tmp_path: Path) -> None:
+    reports = [write_suite(tmp_path, "it.tests.AloneIT", 120)]
+
+    durations = CLASSIFIER.lane_durations(
+        reports, 600, 3900, {"it.tests.AloneIT"}, "global-state"
+    )
+
+    assert durations["exclusiveSeconds"] == 120
+    assert durations["warnings"] == []
+
+
+def test_killed_lane_warns_on_wall_time_with_partial_reports(tmp_path: Path) -> None:
+    complete = write_suite(tmp_path, "it.tests.FinishedIT", 300)
+    partial = write_report(tmp_path / "TEST-it.tests.KilledIT.xml", "<testsuite")
+    environment = os.environ | {
+        "TEST_PROFILE": "forced-profile",
+        "TEST_LANE": "parallel",
+        "TEST_WALL_SECONDS": "3900",
+        "TEST_LIMIT_SECONDS": "3900",
+    }
+    output = tmp_path / "outcome.json"
+    summary = tmp_path / "summary.md"
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--step-outcome",
+            "failure",
+            "--exit-code",
+            "124",
+            "--report-glob",
+            str(complete),
+            "--report-glob",
+            str(partial),
+            "--output",
+            str(output),
+            "--summary",
+            str(summary),
+        ],
+        check=False,
+        capture_output=True,
+        env=environment,
+        text=True,
+    )
+
+    result = json.loads(output.read_text(encoding="utf-8"))
+    summary_text = summary.read_text(encoding="utf-8")
+    assert completed.returncode == 0
+    assert result["classification"] == "hung_test"
+    assert result["durations"]["wallSeconds"] == 3900
+    assert result["durations"]["classSeconds"] == 300
+    assert "::warning title=Integration lane duration::Lane wall time 65.0 min is 100%" in (
+        completed.stdout
+    )
+    assert "### Lane duration" in summary_text
+    assert "65.0 min of the 65.0 min limit (100%)" in summary_text
+    assert "| `it.tests.FinishedIT` | 5.0 |" in summary_text
+
+
+def test_summary_has_no_duration_block_without_wall_time(tmp_path: Path) -> None:
+    report = write_suite(tmp_path, "it.tests.FinishedIT", 30)
+    output = tmp_path / "outcome.json"
+    summary = tmp_path / "summary.md"
+    environment = {
+        key: value for key, value in os.environ.items() if key != "TEST_WALL_SECONDS"
+    }
+
+    subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--step-outcome",
+            "success",
+            "--exit-code",
+            "0",
+            "--report-glob",
+            str(report),
+            "--output",
+            str(output),
+            "--summary",
+            str(summary),
+        ],
+        check=False,
+        capture_output=True,
+        env=environment,
+        text=True,
+    )
+
+    assert "durations" not in json.loads(output.read_text(encoding="utf-8"))
+    assert "Lane duration" not in summary.read_text(encoding="utf-8")
