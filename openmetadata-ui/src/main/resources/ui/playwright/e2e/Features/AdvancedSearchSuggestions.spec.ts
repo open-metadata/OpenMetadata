@@ -51,7 +51,7 @@ test.describe('Advanced Search Suggestions', () => {
       `Verify suggestions for ${field.label} field`,
       migratedTo.split(
         field.browserTest,
-        'SearchResourceIT#testAggregateQueryWithQueryText'
+        'AdvancedSearchSuggestionIT#suggestsTheSeededValue'
       ),
       async ({ page }) => {
         await redirectToHomePage(page);
