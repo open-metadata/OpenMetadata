@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-04 (initial)
 - **Deciders:** Rohit0301
 - **Guard:** `ServicesPage.test.tsx` ("renders the services list without a resource-level view grant"), `Services.test.tsx` ("shows the empty state when the list API refuses the caller")
-- **Related:** #31783; ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies; ADR:2026-11-09-table-queries-tab-follows-query-resource-view-access
+- **Related:** #31783; ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read; ADR:2026-11-09-table-queries-tab-follows-query-resource-view-access
 
 ## Context
 Settings → Services gated the whole page on the resource-level `/permissions` answer. For a
