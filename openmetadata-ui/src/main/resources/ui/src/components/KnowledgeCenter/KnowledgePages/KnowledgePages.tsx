@@ -10,30 +10,16 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-
-import {
-  ButtonUtility,
-  Grid,
-  TreeSelect,
-  TreeSelectDataFetcher,
-  TreeSelectNode,
-  Typography,
-} from '@openmetadata/ui-core-components';
-import { getLayoutGutter } from '../../../utils/common/layout.utils';
-
+import { ButtonUtility } from '@openmetadata/ui-core-components';
 import {
   ArrowUpRight,
   Article,
-  Edit01,
-  Plus,
+  File04,
   QuickLink as QuickLinkIcon,
 } from '@openmetadata/ui-core-components/icons';
-import axios, { AxiosError } from 'axios';
-import classNames from 'classnames';
 import { isEmpty, map } from 'lodash';
 import { FC, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
 import Loader from '../../../components/common/Loader/Loader';
 import WidgetCard from '../../../components/common/WidgetCard/WidgetCard';
 import { useGenericContext } from '../../../components/Customization/GenericProvider/GenericContext';
@@ -42,6 +28,7 @@ import { usePermissionProvider } from '../../../context/PermissionProvider/Permi
 import { ResourceEntity } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { DetailPageWidgetKeys } from '../../../enums/CustomizeDetailPage.enum';
 import { SearchIndex } from '../../../enums/search.enum';
+import { ContextFile } from '../../../generated/entity/data/contextFile';
 import { Paging } from '../../../generated/type/paging';
 import {
   KnowledgePage,
@@ -49,26 +36,108 @@ import {
   QuickLink,
 } from '../../../interface/knowledge-center.interface';
 import {
+  addContextFileRelatedEntities,
+  listContextFiles,
+  removeContextFileRelatedEntities,
+} from '../../../rest/assetAPI';
+import {
   addKnowledgePageUsage,
   getListKnowledgePages,
   removeKnowledgePageUsage,
 } from '../../../rest/knowledgeCenterAPI';
-import { searchQuery } from '../../../rest/searchAPI';
 import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import {
-  escapeESReservedCharacters,
-  getSafeHttpUrl,
-} from '../../../utils/StringUtils';
+import { getSafeHttpUrl } from '../../../utils/StringUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
-import { canLinkArticlesToEntity } from './KnowledgePages.utils';
+import ContextLinkPicker from './ContextLinkPicker';
+import ContextEntryRow from './ContextEntryRow';
+import {
+  canLinkContextToEntity,
+  canLinkDocumentsToEntity,
+  getLinkChanges,
+} from './KnowledgePages.utils';
+
+const getPageIcon = (pageType?: PageType) =>
+  pageType === PageType.QUICK_LINK ? (
+    <QuickLinkIcon size={16} />
+  ) : (
+    <Article size={16} />
+  );
+
+const DOCUMENT_ENTRY_ICON = (
+  <File04
+    data-testid="document-icon"
+    size={16}
+    style={{ verticalAlign: 'middle' }}
+  />
+);
+
+const getPageEntryIcon = (pageType?: PageType) =>
+  pageType === PageType.QUICK_LINK ? (
+    <QuickLinkIcon
+      data-testid="link-icon"
+      size={16}
+      style={{ verticalAlign: 'middle' }}
+    />
+  ) : (
+    <Article
+      data-testid="article-icon"
+      size={16}
+      style={{ verticalAlign: 'middle' }}
+    />
+  );
+
+// A quick link opens its URL in a new tab; an article opens in place.
+const getPageEntryLink = (page: KnowledgePage) =>
+  page.pageType === PageType.QUICK_LINK
+    ? {
+        to: getSafeHttpUrl((page.page as QuickLink).url) ?? '#',
+        target: '_blank',
+      }
+    : {
+        to: {
+          pathname: contextCenterClassBase.getArticlePath(
+            page.fullyQualifiedName
+          ),
+        },
+      };
+
+const toArticleNode = (page: KnowledgePage) => ({
+  id: page.id,
+  label: getEntityName(page),
+  value: page.id,
+  data: page,
+  isLeaf: true,
+  icon: getPageIcon(page.pageType),
+});
+
+const toDocumentNode = (file: ContextFile) => ({
+  id: file.id,
+  label: getEntityName(file),
+  value: file.id,
+  data: file,
+  isLeaf: true,
+  icon: <File04 size={16} />,
+});
+
+/** Rejected link requests are reported one by one; the rest still apply. */
+const settleLinkRequests = async (requests: Promise<unknown>[]) => {
+  const results = await Promise.allSettled(requests);
+  results.forEach((result) => {
+    if (result.status === 'rejected') {
+      showErrorToast(result.reason);
+    }
+  });
+};
 
 const KnowledgePages: FC = () => {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [knowledgePages, setKnowledgePages] = useState<KnowledgePage[]>([]);
+  const [documents, setDocuments] = useState<ContextFile[]>([]);
   const [paging, setPaging] = useState<Paging>({ total: 0 });
   const [hasLoadError, setHasLoadError] = useState(false);
+  const [hasDocumentLoadError, setHasDocumentLoadError] = useState(false);
   const {
     data: { id: entityId = '', deleted } = {},
     type: entityType,
@@ -76,174 +145,123 @@ const KnowledgePages: FC = () => {
     permissions,
   } = useGenericContext<{ id: string; deleted?: boolean }>();
   const { permissions: resourcePermissions } = usePermissionProvider();
-  const canLinkArticles = canLinkArticlesToEntity({
+  const canLinkArticles = canLinkContextToEntity({
     entityType,
     entityPermissions: permissions,
-    articlePermissions: resourcePermissions?.[ResourceEntity.KNOWLEDGE_PAGE],
+    contextPermissions: resourcePermissions?.[ResourceEntity.KNOWLEDGE_PAGE],
     deleted,
+  });
+  // No picker over a list that failed to load: diffing against it would relink what is there.
+  const canLinkDocuments = canLinkDocumentsToEntity({
+    entityType,
+    entityPermissions: permissions,
+    contextPermissions: resourcePermissions?.[ResourceEntity.CONTEXT_FILE],
+    deleted,
+    hasLoadError: hasDocumentLoadError,
   });
 
   // A refresh after linking updates the card in place instead of swapping it for the loader.
-  const fetchKnowledgePages = async (showLoader = true) => {
+  const fetchLinkedItems = async (showLoader = true) => {
     setIsLoading(showLoader);
-    try {
-      const { data, paging } = await getListKnowledgePages({
-        entityId,
-        entityType,
-      });
-      setKnowledgePages(data);
-      setPaging(paging);
-      setHasLoadError(false);
-    } catch {
-      // No toast: the widget hides itself instead of offering links over an unknown list.
-      setHasLoadError(true);
-    } finally {
-      setIsLoading(false);
+    const [pagesResult, documentsResult] = await Promise.allSettled([
+      getListKnowledgePages({ entityId, entityType }),
+      listContextFiles({ relatedEntityId: entityId, limit: PAGE_SIZE }),
+    ]);
+    // No toast: the widget hides what failed instead of offering links over an unknown list.
+    if (pagesResult.status === 'fulfilled') {
+      setKnowledgePages(pagesResult.value.data);
+      setPaging(pagesResult.value.paging);
     }
+    setHasLoadError(pagesResult.status === 'rejected');
+    setDocuments(
+      documentsResult.status === 'fulfilled' ? documentsResult.value.data : []
+    );
+    setHasDocumentLoadError(documentsResult.status === 'rejected');
+    setIsLoading(false);
   };
 
   useEffect(() => {
     if (entityId && entityType) {
-      fetchKnowledgePages();
+      fetchLinkedItems();
     } else {
       setIsLoading(false);
     }
   }, [entityId, entityType]);
 
-  const getPageIcon = (pageType?: PageType) =>
-    pageType === PageType.QUICK_LINK ? (
-      <QuickLinkIcon size={16} />
-    ) : (
-      <Article size={16} />
-    );
-
-  const toArticleNode = (
-    page: KnowledgePage
-  ): TreeSelectNode<KnowledgePage> => ({
-    id: page.id,
-    label: getEntityName(page),
-    value: page.id,
-    data: page,
-    isLeaf: true,
-    icon: getPageIcon(page.pageType),
-  });
-
-  const fetchArticleOptions: TreeSelectDataFetcher<KnowledgePage> = useCallback(
-    async ({ searchTerm, after }) => {
-      // The search API pages by number, so the cursor is the next page number.
-      const pageNumber = Number(after ?? 1);
-      try {
-        const response = await searchQuery({
-          query: searchTerm
-            ? `*${escapeESReservedCharacters(searchTerm)}*`
-            : '*',
-          pageNumber,
-          pageSize: PAGE_SIZE,
-          searchIndex: SearchIndex.KNOWLEDGE_PAGE_INDEX,
-        });
-        const total = response.hits.total.value;
-        const hits = response.hits.hits;
-        const hasMore = (pageNumber - 1) * PAGE_SIZE + hits.length < total;
-
-        return {
-          nodes: hits.map(({ _source }) => toArticleNode(_source)),
-          hasMore,
-          total,
-          nextCursor: hasMore ? String(pageNumber + 1) : undefined,
-        };
-      } catch (error) {
-        if (axios.isCancel(error)) {
-          throw error;
-        }
-        showErrorToast(error as AxiosError);
-
-        return { nodes: [] };
-      }
-    },
-    []
+  const entityRef = useMemo(
+    () => ({ id: entityId, type: entityType }),
+    [entityId, entityType]
   );
 
-  const selectedNodes = useMemo(
+  // Diff only against the listed items: links beyond the first page are never touched.
+  const handleArticleLinkUpdate = useCallback(
+    async (selectedIds: Set<string>) => {
+      const { toLink, toUnlink } = getLinkChanges(
+        knowledgePages.map((page) => page.id),
+        selectedIds
+      );
+      await settleLinkRequests([
+        ...toLink.map((id) => addKnowledgePageUsage(id, [entityRef])),
+        ...toUnlink.map((id) => removeKnowledgePageUsage(id, [entityRef])),
+      ]);
+      await fetchLinkedItems(false);
+    },
+    [knowledgePages, entityRef]
+  );
+
+  const handleDocumentLinkUpdate = useCallback(
+    async (selectedIds: Set<string>) => {
+      const { toLink, toUnlink } = getLinkChanges(
+        documents.map((file) => file.id),
+        selectedIds
+      );
+      await settleLinkRequests([
+        ...toLink.map((id) => addContextFileRelatedEntities(id, [entityRef])),
+        ...toUnlink.map((id) =>
+          removeContextFileRelatedEntities(id, [entityRef])
+        ),
+      ]);
+      await fetchLinkedItems(false);
+    },
+    [documents, entityRef]
+  );
+
+  const articleNodes = useMemo(
     () => knowledgePages.map(toArticleNode),
     [knowledgePages]
   );
+  const documentNodes = useMemo(
+    () => documents.map(toDocumentNode),
+    [documents]
+  );
 
-  const handleLinkUpdate = async (
-    value:
-      | TreeSelectNode<KnowledgePage>[]
-      | TreeSelectNode<KnowledgePage>
-      | null
-  ) => {
-    const selectedIds = new Set(value ? [value].flat().map((n) => n.id) : []);
-    const currentIds = new Set(knowledgePages.map((p) => p.id));
-    const entityRef = { id: entityId, type: entityType };
-
-    // Diff only against the listed pages: links beyond the first page are never touched.
-    const linkRequests = [...selectedIds].reduce<Promise<KnowledgePage>[]>(
-      (requests, id) => {
-        if (!currentIds.has(id)) {
-          requests.push(addKnowledgePageUsage(id, [entityRef]));
-        }
-
-        return requests;
-      },
-      []
-    );
-    const unlinkRequests = knowledgePages.reduce<Promise<KnowledgePage>[]>(
-      (requests, { id }) => {
-        if (!selectedIds.has(id)) {
-          requests.push(removeKnowledgePageUsage(id, [entityRef]));
-        }
-
-        return requests;
-      },
-      []
-    );
-
-    const results = await Promise.allSettled([
-      ...linkRequests,
-      ...unlinkRequests,
-    ]);
-    results.forEach((result) => {
-      if (result.status === 'rejected') {
-        showErrorToast(result.reason);
-      }
-    });
-    await fetchKnowledgePages(false);
-  };
-
-  const [editIcon, editTooltipKey] = isEmpty(knowledgePages)
-    ? [Plus, 'label.add-entity']
-    : [Edit01, 'label.edit-entity'];
-
-  const articlePicker = canLinkArticles && (
-    <TreeSelect<KnowledgePage>
-      multiple
-      searchable
-      commitMode="staged"
-      data-testid="article-picker"
-      fetchData={fetchArticleOptions}
-      // The server already filtered; local re-filtering would hide matches.
-      filterNode={() => true}
-      noDataMessage={t('label.no-entity-available', {
-        entity: t('label.article-plural'),
-      })}
-      popoverClassName="article-picker-popover"
-      renderTrigger={({ toggle }) => (
-        <ButtonUtility
-          data-testid="edit-linked-articles"
-          icon={editIcon}
-          tooltip={t(editTooltipKey, { entity: t('label.article-plural') })}
-          onClick={toggle}
+  const pickers = (
+    <>
+      {canLinkArticles && (
+        <ContextLinkPicker<KnowledgePage>
+          dataTestId="article-picker"
+          entityLabel={t('label.article-plural')}
+          popoverClassName="article-picker-popover"
+          searchIndex={SearchIndex.KNOWLEDGE_PAGE_INDEX}
+          toNode={toArticleNode}
+          triggerDataTestId="edit-linked-articles"
+          value={articleNodes}
+          onChange={handleArticleLinkUpdate}
         />
       )}
-      searchPlaceholder={t('label.search-entity', {
-        entity: t('label.article-plural'),
-      })}
-      showExpandIcon={false}
-      value={selectedNodes}
-      onChange={handleLinkUpdate}
-    />
+      {canLinkDocuments && (
+        <ContextLinkPicker<ContextFile>
+          dataTestId="document-picker"
+          entityLabel={t('label.document-plural')}
+          popoverClassName="document-picker-popover"
+          searchIndex={SearchIndex.DRIVE_FILE}
+          toNode={toDocumentNode}
+          triggerDataTestId="edit-linked-documents"
+          value={documentNodes}
+          onChange={handleDocumentLinkUpdate}
+        />
+      )}
+    </>
   );
 
   // Same right-aligned icon action the Custom Properties widget uses, so the title keeps its room.
@@ -257,71 +275,40 @@ const KnowledgePages: FC = () => {
     />
   );
 
+  const linkedCount = knowledgePages.length + documents.length;
+
   const content = (
     <div
       className="entity-list-body article-list"
       data-testid="knowledge-pages">
-      {map(knowledgePages, (knowledgePage, index) => {
-        const isQuickLink = knowledgePage.pageType === PageType.QUICK_LINK;
-        const quickLink = knowledgePage.page as QuickLink;
-
-        return (
-          <Grid
-            className={`layout-row layout-grid ${classNames({
-              'm-b-sm': knowledgePages.length - 1 !== index,
-            })}`}
-            data-testid="article-entry"
-            key={knowledgePage.id}
-            style={{ ...getLayoutGutter(0, 4) }}>
-            <Grid.Item
-              className="layout-column d-flex items-center gap-2"
-              span={24}>
-              <span>
-                {isQuickLink ? (
-                  <QuickLinkIcon
-                    data-testid="link-icon"
-                    size={16}
-                    style={{ verticalAlign: 'middle' }}
-                  />
-                ) : (
-                  <Article
-                    data-testid="article-icon"
-                    size={16}
-                    style={{ verticalAlign: 'middle' }}
-                  />
-                )}
-              </span>
-              <Link
-                className="no-underline w-max-95 truncate"
-                data-testid="page-link"
-                target={isQuickLink ? '_blank' : '_self'}
-                to={
-                  isQuickLink
-                    ? getSafeHttpUrl(quickLink.url) ?? '#'
-                    : {
-                        pathname: contextCenterClassBase.getArticlePath(
-                          knowledgePage.fullyQualifiedName
-                        ),
-                      }
-                }>
-                <Typography
-                  className="article-header"
-                  ellipsis={{
-                    tooltip: true,
-                    excludeTriggerFromTabOrder: true,
-                  }}>
-                  {getEntityName(knowledgePage)}
-                </Typography>
-              </Link>
-            </Grid.Item>
-          </Grid>
-        );
-      })}
+      {map(knowledgePages, (knowledgePage, index) => (
+        <ContextEntryRow
+          dataTestId="article-entry"
+          icon={getPageEntryIcon(knowledgePage.pageType)}
+          isLast={linkedCount - 1 === index}
+          key={knowledgePage.id}
+          label={getEntityName(knowledgePage)}
+          linkDataTestId="page-link"
+          {...getPageEntryLink(knowledgePage)}
+        />
+      ))}
+      {map(documents, (file, index) => (
+        <ContextEntryRow
+          dataTestId="document-entry"
+          icon={DOCUMENT_ENTRY_ICON}
+          isLast={linkedCount - 1 === knowledgePages.length + index}
+          key={file.id}
+          label={getEntityName(file)}
+          linkDataTestId="document-link"
+          to={contextCenterClassBase.getDocumentPath(file.id)}
+        />
+      ))}
     </div>
   );
 
   const hideWidget =
-    hasLoadError || (isEmpty(knowledgePages) && !canLinkArticles);
+    hasLoadError ||
+    (linkedCount === 0 && !canLinkArticles && !canLinkDocuments);
 
   useEffect(() => {
     if (!isLoading && hideWidget) {
@@ -341,8 +328,8 @@ const KnowledgePages: FC = () => {
     <WidgetCard
       dataTestId="knowledge-center"
       headerActions={viewAllAction}
-      headerExtra={articlePicker}
-      isExpandDisabled={isEmpty(knowledgePages)}
+      headerExtra={pickers}
+      isExpandDisabled={isEmpty(knowledgePages) && isEmpty(documents)}
       title={t('label.context-center')}>
       {content}
     </WidgetCard>

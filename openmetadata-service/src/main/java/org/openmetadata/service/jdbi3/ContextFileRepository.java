@@ -1,5 +1,6 @@
 package org.openmetadata.service.jdbi3;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 import static org.openmetadata.service.context.center.MemoryExtractionState.NEVER_EXTRACTED;
 import static org.openmetadata.service.jdbi3.FolderRepository.FOLDER_ENTITY;
@@ -13,12 +14,15 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
@@ -45,6 +49,7 @@ import org.openmetadata.service.context.center.MemorySourceLifecycle;
 import org.openmetadata.service.context.center.MemorySourceSharing;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO.OrderBy;
 import org.openmetadata.service.jdbi3.KnowledgeAssetDAOs.ContextFileDAO.FolderCount;
 import org.openmetadata.service.jdbi3.KnowledgeAssetDAOs.ContextFileDAO.FolderFile;
@@ -63,8 +68,24 @@ import org.openmetadata.service.util.RestUtil;
 @Repository(name = "ContextFileRepository")
 public class ContextFileRepository extends EntityRepository<ContextFile> {
   public static final String CONTEXT_FILE_ENTITY = "contextFile";
-  // The folder is kept out of the stored JSON, so a patch loads it to derive the file's FQN.
-  private static final String PATCH_FIELDS = "folder";
+
+  /**
+   * The data assets a file is about, stored as asset --RELATED_TO--> file
+   * (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
+   */
+  public static final String FIELD_RELATED_ENTITIES = "relatedEntities";
+
+  // The folder is kept out of the stored JSON, so a patch loads it to derive the file's FQN; the
+  // linked assets live only as relationships, so a patch loads them to diff against. A PUT body
+  // never carries them, so a PUT does not load them and leaves them as they are.
+  private static final String PATCH_FIELDS = "folder," + FIELD_RELATED_ENTITIES;
+
+  /** Linking one of these would say who or what owns the file, which other fields already say. */
+  private static final Set<String> NON_ASSET_TYPES =
+      Set.of(Entity.USER, Entity.TEAM, Entity.DOMAIN, Entity.DATA_PRODUCT, CONTEXT_FILE_ENTITY);
+
+  private static final String NOT_AN_ASSET_MESSAGE =
+      "A document's relatedEntities can only be data assets, not %s.";
   private static final String DUPLICATE_FILE_NAME_MESSAGE =
       "A file named '%s' already exists in this folder.";
   private static final String ARCHIVED_FILE_NAME_MESSAGE =
@@ -92,6 +113,7 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     this.contentRepository = new ContextFileContentRepository(jdbi);
     this.contextFileDAO = (CollectionDAO.ContextFileDAO) getDao();
     fieldFetchers.put(NEVER_EXTRACTED, this::fetchAndSetNeverExtracted);
+    fieldFetchers.put(FIELD_RELATED_ENTITIES, this::fetchAndSetRelatedEntities);
   }
 
   public AssetRepository getAssetRepository() {
@@ -120,12 +142,18 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
                   Entity.CONTEXT_MEMORY)
               .size());
     }
+    file.setRelatedEntities(
+        fields.contains(FIELD_RELATED_ENTITIES)
+            ? findFrom(file.getId(), CONTEXT_FILE_ENTITY, Relationship.RELATED_TO, null)
+            : file.getRelatedEntities());
     fetchAndSetNeverExtracted(List.of(file), fields);
   }
 
   @Override
   public void clearFields(ContextFile file, EntityUtil.Fields fields) {
     file.setFolder(fields.contains("folder") ? file.getFolder() : null);
+    file.setRelatedEntities(
+        fields.contains(FIELD_RELATED_ENTITIES) ? file.getRelatedEntities() : null);
     if (!fields.contains("memoryCount")) {
       file.setMemoryCount(null);
     }
@@ -140,10 +168,60 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     }
   }
 
-  /** neverExtracted is derived from the file's own state on every read that asks for it. */
+  private void fetchAndSetRelatedEntities(List<ContextFile> files, EntityUtil.Fields fields) {
+    if (fields.contains(FIELD_RELATED_ENTITIES)) {
+      Map<String, List<EntityReference>> assetsByFileId = relatedEntitiesByFileId(files);
+      files.forEach(
+          file ->
+              file.setRelatedEntities(
+                  assetsByFileId.getOrDefault(file.getId().toString(), List.of())));
+    }
+  }
+
+  private Map<String, List<EntityReference>> relatedEntitiesByFileId(List<ContextFile> files) {
+    List<CollectionDAO.EntityRelationshipObject> edges =
+        daoCollection
+            .relationshipDAO()
+            .findFromBatch(
+                entityListToStrings(files), Relationship.RELATED_TO.ordinal(), Include.NON_DELETED);
+    Map<UUID, EntityReference> assetsById = liveAssetsById(edges);
+    Map<String, List<EntityReference>> assetsByFileId = new HashMap<>();
+    edges.stream()
+        .filter(edge -> assetsById.containsKey(UUID.fromString(edge.getFromId())))
+        .forEach(
+            edge ->
+                assetsByFileId
+                    .computeIfAbsent(edge.getToId(), fileId -> new ArrayList<>())
+                    .add(assetsById.get(UUID.fromString(edge.getFromId()))));
+    assetsByFileId.values().forEach(assets -> assets.sort(EntityUtil.compareEntityReference));
+    return assetsByFileId;
+  }
+
+  private static Map<UUID, EntityReference> liveAssetsById(
+      List<CollectionDAO.EntityRelationshipObject> edges) {
+    List<EntityRelationshipRecord> assets =
+        edges.stream()
+            .map(
+                edge ->
+                    EntityRelationshipRecord.builder()
+                        .id(UUID.fromString(edge.getFromId()))
+                        .type(edge.getFromEntity())
+                        .build())
+            .toList();
+    return Entity.getEntityRelationshipRepository()
+        .getEntityReferences(assets, Include.NON_DELETED)
+        .stream()
+        .collect(
+            Collectors.toMap(EntityReference::getId, Function.identity(), (first, same) -> first));
+  }
+
+  /**
+   * neverExtracted is derived from the file's own state on every read that asks for it, and the
+   * linked assets are relationships.
+   */
   @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
-    return List.of(NEVER_EXTRACTED);
+    return List.of(NEVER_EXTRACTED, FIELD_RELATED_ENTITIES);
   }
 
   @Override
@@ -379,6 +457,60 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     if (!update) {
       validateNoDuplicateFileName(file.getName(), file.getFolder(), null);
     }
+    file.setRelatedEntities(
+        distinctById(
+            EntityUtil.populateEntityReferences(requireAssets(file.getRelatedEntities()))));
+  }
+
+  /** {@code refs}, when every one names a data asset; anything else is refused. */
+  static List<EntityReference> requireAssets(List<EntityReference> refs) {
+    List<String> nonAssetTypes =
+        listOrEmpty(refs).stream()
+            .map(EntityReference::getType)
+            .filter(type -> type == null || NON_ASSET_TYPES.contains(type))
+            .map(String::valueOf)
+            .distinct()
+            .toList();
+    if (!nonAssetTypes.isEmpty()) {
+      throw new BadRequestException(
+          String.format(NOT_AN_ASSET_MESSAGE, String.join(", ", nonAssetTypes)));
+    }
+    return refs;
+  }
+
+  /** {@code refs} with each entity once, in the order first given. */
+  static List<EntityReference> distinctById(List<EntityReference> refs) {
+    return refs == null
+        ? null
+        : List.copyOf(
+            refs.stream()
+                .collect(
+                    Collectors.toMap(
+                        EntityReference::getId,
+                        Function.identity(),
+                        (first, same) -> first,
+                        LinkedHashMap::new))
+                .values());
+  }
+
+  /** {@code linked} with {@code assets} added; an asset already linked changes nothing. */
+  public static List<EntityReference> withRelatedEntities(
+      List<EntityReference> linked, List<EntityReference> assets) {
+    Set<UUID> linkedIds =
+        listOrEmpty(linked).stream().map(EntityReference::getId).collect(Collectors.toSet());
+    List<EntityReference> all = new ArrayList<>(listOrEmpty(linked));
+    listOrEmpty(assets).stream()
+        .filter(asset -> asset.getId() == null || !linkedIds.contains(asset.getId()))
+        .forEach(all::add);
+    return all;
+  }
+
+  /** {@code linked} without {@code assets}; an asset that is not linked changes nothing. */
+  public static List<EntityReference> withoutRelatedEntities(
+      List<EntityReference> linked, List<EntityReference> assets) {
+    Set<UUID> removed =
+        listOrEmpty(assets).stream().map(EntityReference::getId).collect(Collectors.toSet());
+    return listOrEmpty(linked).stream().filter(ref -> !removed.contains(ref.getId())).toList();
   }
 
   @Override
@@ -590,6 +722,22 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
       recordChange("shareConfig", original.getShareConfig(), updated.getShareConfig(), true);
       followSharing();
       updateFolder();
+      updateRelatedEntities();
+    }
+
+    private void updateRelatedEntities() {
+      // A PUT body (CreateContextFile) has no links, so a PUT that leaves them out keeps them.
+      if (operation == Operation.PUT && updated.getRelatedEntities() == null) {
+        updated.setRelatedEntities(original.getRelatedEntities());
+      }
+      updateFromRelationships(
+          FIELD_RELATED_ENTITIES,
+          CONTEXT_FILE_ENTITY,
+          listOrEmpty(original.getRelatedEntities()),
+          listOrEmpty(updated.getRelatedEntities()),
+          Relationship.RELATED_TO,
+          CONTEXT_FILE_ENTITY,
+          original.getId());
     }
 
     /**

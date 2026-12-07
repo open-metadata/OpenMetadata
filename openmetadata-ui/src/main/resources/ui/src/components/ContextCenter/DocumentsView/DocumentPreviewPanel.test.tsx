@@ -46,6 +46,7 @@ jest.mock('../../../rest/assetAPI', () => ({
 }));
 
 let mockOwnerUpdateResult: Promise<unknown> | undefined;
+let mockRelatedAssetsResult: Promise<unknown> | undefined;
 
 jest.mock('../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
@@ -150,6 +151,34 @@ jest.mock('../../common/DataProductsSection/DataProductsSection', () =>
         data-testid="data-products-section"
         onClick={() => onDataProductsUpdate([{ id: 'dp-1' }])}>
         data products
+      </button>
+    )
+  )
+);
+
+jest.mock('../../KnowledgeCenter/RelatedDataAssets/RelatedDataAssets', () =>
+  jest.fn(
+    ({
+      hasPermission,
+      relatedDataAssets,
+      onRelatedDataAssetsUpdate,
+    }: {
+      hasPermission: boolean;
+      relatedDataAssets?: { id: string }[];
+      onRelatedDataAssetsUpdate: (
+        assets: { id: string; type: string }[]
+      ) => Promise<void>;
+    }) => (
+      <button
+        data-can-edit={String(hasPermission)}
+        data-ids={relatedDataAssets?.map((asset) => asset.id).join(',')}
+        data-testid="related-data-assets"
+        onClick={() => {
+          mockRelatedAssetsResult = onRelatedDataAssetsUpdate([
+            { id: 'table-1', type: 'table' },
+          ]);
+        }}>
+        data assets
       </button>
     )
   )
@@ -836,6 +865,40 @@ describe('DocumentPreviewPanel — governance', () => {
     );
 
     expect(screen.getByTestId('edit-owners')).toBeInTheDocument();
+  });
+
+  it('links data assets to the document through a patch and settles cleanly on failure', async () => {
+    mockPermissions(true);
+    const updated = {
+      ...governedFile,
+      relatedEntities: [{ id: 'table-1', type: 'table' }],
+    };
+    (updateContextFile as jest.Mock).mockResolvedValueOnce(updated);
+    const onFileUpdated = renderGoverned();
+
+    expect(screen.getByTestId('related-data-assets')).toHaveAttribute(
+      'data-can-edit',
+      'true'
+    );
+
+    fireEvent.click(screen.getByTestId('related-data-assets'));
+
+    await waitFor(() => expect(onFileUpdated).toHaveBeenCalledWith(updated));
+
+    expect(updateContextFile).toHaveBeenCalledWith('file-1', [
+      {
+        op: 'add',
+        path: '/relatedEntities',
+        value: [{ id: 'table-1', type: 'table' }],
+      },
+    ]);
+
+    (updateContextFile as jest.Mock).mockRejectedValueOnce(
+      new AxiosError('denied')
+    );
+    fireEvent.click(screen.getByTestId('related-data-assets'));
+
+    await expect(mockRelatedAssetsResult).resolves.toBeUndefined();
   });
 
   it('lets data products be edited only with EditAll, as on articles', () => {

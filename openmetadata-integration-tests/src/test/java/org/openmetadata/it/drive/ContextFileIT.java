@@ -42,16 +42,27 @@ import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.ContextFileSourceType;
 import org.openmetadata.schema.entity.data.ContextFileType;
+import org.openmetadata.schema.entity.data.Database;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Folder;
 import org.openmetadata.schema.entity.data.ProcessingStatus;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.fluent.DatabaseSchemas;
+import org.openmetadata.sdk.fluent.DatabaseServices;
+import org.openmetadata.sdk.fluent.Databases;
+import org.openmetadata.sdk.fluent.Tables;
+import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.services.domains.DataProductService;
 import org.openmetadata.sdk.services.domains.DomainService;
 import org.openmetadata.sdk.test.util.RestClient;
@@ -743,6 +754,135 @@ class ContextFileIT {
     ContextFile fetched = getFile(rest, file.getId(), "domains,dataProducts");
     assertEquals(1, fetched.getDataProducts().size());
     assertEquals(dataProduct.getId(), fetched.getDataProducts().get(0).getId());
+  }
+
+  @Test
+  void testRelatedEntitiesLinkAFileToAnAsset(TestNamespace ns) throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    Table table = createTable(ns);
+    ContextFile linked = createFile(rest, uploadedFile(ns.prefix("linked")));
+    ContextFile unlinked = createFile(rest, uploadedFile(ns.prefix("unlinked")));
+
+    String original = JsonUtils.pojoToJson(linked);
+    linked.setRelatedEntities(List.of(table.getEntityReference()));
+    rest.patch(FILE_PATH, linked.getId(), original, linked, ContextFile.class);
+
+    ContextFile fetched = getFile(rest, linked.getId(), "relatedEntities");
+    assertEquals(
+        List.of(table.getId()),
+        fetched.getRelatedEntities().stream().map(EntityReference::getId).toList());
+    assertTrue(fetched.getVersion() > linked.getVersion(), "a link is a versioned change");
+    String byAsset = FILE_PATH + "?limit=100&relatedEntityId=" + table.getId();
+    List<String> expected = List.of(linked.getId().toString());
+    assertEquals(expected, listFileIds(rest, byAsset), "default listing");
+    assertEquals(expected, listFileIds(rest, byAsset + "&orderBy=DESC"), "updatedAt listing");
+    assertFalse(listFileIds(rest, byAsset).contains(unlinked.getId().toString()));
+  }
+
+  @Test
+  void testAnAssetListsOnlyTheLinkedFilesTheCallerMaySee(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    User owner = DriveTestUsers.createUser(ns, "o-linked");
+    User reader = DriveTestUsers.createUser(ns, "r-linked");
+    Table table = createTable(ns);
+    ContextFile privateFile =
+        createFile(
+            admin,
+            uploadedFile(ns.prefix("private-linked"))
+                .withOwners(List.of(owner.getEntityReference())));
+    String original = JsonUtils.pojoToJson(privateFile);
+    privateFile
+        .withShareConfig(new MemoryShareConfig().withVisibility(MemoryVisibility.PRIVATE))
+        .withRelatedEntities(List.of(table.getEntityReference()));
+    admin.patch(FILE_PATH, privateFile.getId(), original, privateFile, ContextFile.class);
+
+    String byAsset = FILE_PATH + "?limit=100&relatedEntityId=" + table.getId();
+    RestClient readerRest = RestClient.forUser(reader.getEmail(), new String[] {});
+    assertEquals(List.of(), listFileIds(readerRest, byAsset), "default listing");
+    assertEquals(List.of(), listFileIds(readerRest, byAsset + "&orderBy=DESC"), "ordered listing");
+    RestClient ownerRest = RestClient.forUser(owner.getEmail(), new String[] {});
+    assertEquals(List.of(privateFile.getId().toString()), listFileIds(ownerRest, byAsset));
+  }
+
+  @Test
+  void testRelatedEntitiesEndpointsAddAndRemoveIdempotently(TestNamespace ns)
+      throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    Table table = createTable(ns);
+    ContextFile file = createFile(rest, uploadedFile(ns.prefix("link-endpoints")));
+    List<EntityReference> assets = List.of(table.getEntityReference());
+
+    ContextFile added = changeLinks(HttpMethod.PUT, file.getId(), assets);
+    ContextFile addedAgain = changeLinks(HttpMethod.PUT, file.getId(), assets);
+    assertEquals(1, added.getRelatedEntities().size());
+    assertEquals(table.getId(), added.getRelatedEntities().getFirst().getId());
+    assertEquals(added.getRelatedEntities().size(), addedAgain.getRelatedEntities().size());
+    assertEquals(added.getVersion(), addedAgain.getVersion(), "linking twice changes nothing");
+    assertNotNull(added.getOwners(), "the response carries the list row's fields");
+
+    ContextFile removed = changeLinks(HttpMethod.DELETE, file.getId(), assets);
+    ContextFile removedAgain = changeLinks(HttpMethod.DELETE, file.getId(), assets);
+    assertTrue(removed.getRelatedEntities().isEmpty());
+    assertTrue(removedAgain.getRelatedEntities().isEmpty());
+    assertEquals(
+        removed.getVersion(), removedAgain.getVersion(), "unlinking twice changes nothing");
+    assertTrue(getFile(rest, file.getId(), "relatedEntities").getRelatedEntities().isEmpty());
+  }
+
+  @Test
+  void testRelatedEntitiesRejectAUser(TestNamespace ns) throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    User user = DriveTestUsers.createUser(ns, "not-an-asset");
+    ContextFile file = createFile(rest, uploadedFile(ns.prefix("user-link")));
+    String original = JsonUtils.pojoToJson(file);
+    file.setRelatedEntities(List.of(user.getEntityReference()));
+
+    HttpResponseException patched =
+        assertThrows(
+            HttpResponseException.class,
+            () -> rest.patch(FILE_PATH, file.getId(), original, file, ContextFile.class));
+    assertEquals(400, patched.getStatusCode());
+    try (Response linked =
+        rest.rawPut(
+            FILE_PATH + "/" + file.getId() + "/relatedEntities",
+            List.of(user.getEntityReference()))) {
+      assertEquals(400, linked.getStatus());
+    }
+  }
+
+  /** A table to link, under short names: ShortStackFactory takes the other TestNamespace. */
+  private static Table createTable(TestNamespace ns) {
+    String tag = ns.uniqueShortId();
+    DatabaseService service =
+        DatabaseServices.builder()
+            .name("svc_" + tag)
+            .connection(
+                DatabaseServices.postgresConnection()
+                    .hostPort("localhost:5432")
+                    .username("test")
+                    .build())
+            .create();
+    Database database =
+        Databases.create().name("db_" + tag).in(service.getFullyQualifiedName()).execute();
+    DatabaseSchema schema =
+        DatabaseSchemas.create().name("sch_" + tag).in(database.getFullyQualifiedName()).execute();
+    return Tables.create()
+        .name("tbl_" + tag)
+        .inSchema(schema.getFullyQualifiedName())
+        .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.STRING)))
+        .execute();
+  }
+
+  private static CreateContextFile uploadedFile(String name) {
+    return new CreateContextFile().withName(name).withProcessingStatus(ProcessingStatus.Uploaded);
+  }
+
+  private static ContextFile changeLinks(
+      HttpMethod method, UUID fileId, List<EntityReference> assets) {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            method, "/" + FILE_PATH + "/" + fileId + "/relatedEntities", assets, ContextFile.class);
   }
 
   @Test

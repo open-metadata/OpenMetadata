@@ -15,27 +15,49 @@ import { EntityType } from '../../../enums/entity.enum';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 
-// The usage endpoints drop domain and data-product references, so linking there would silently no-op.
-const ENTITY_TYPES_WITHOUT_ARTICLE_LINKS = new Set<string>([
+// Articles' usage endpoints drop domain and data-product references and documents' link endpoints
+// refuse them, so linking there would silently no-op or fail.
+const ENTITY_TYPES_WITHOUT_CONTEXT_LINKS = new Set<string>([
   EntityType.DOMAIN,
   EntityType.DATA_PRODUCT,
 ]);
 
 /**
- * Linking edits the entity's article list but writes to each article, which the
- * server authorizes as EditAll on the article — so both grants are required.
+ * Linking edits the entity's list but writes to each linked article or document, which the server
+ * authorizes as EditAll on that item — so both grants are required.
  */
-export const canLinkArticlesToEntity = ({
+export const canLinkContextToEntity = ({
   entityType,
   entityPermissions,
-  articlePermissions = DEFAULT_ENTITY_PERMISSION,
+  contextPermissions = DEFAULT_ENTITY_PERMISSION,
   deleted,
 }: {
   entityType: string;
   entityPermissions: OperationPermission;
-  articlePermissions?: OperationPermission;
+  contextPermissions?: OperationPermission;
   deleted?: boolean;
 }): boolean =>
-  !ENTITY_TYPES_WITHOUT_ARTICLE_LINKS.has(entityType) &&
+  !ENTITY_TYPES_WITHOUT_CONTEXT_LINKS.has(entityType) &&
   getDerivedPermissionFlags(entityPermissions, deleted).canEditAll &&
-  getDerivedPermissionFlags(articlePermissions).canEditAll;
+  getDerivedPermissionFlags(contextPermissions).canEditAll;
+
+/** As {@link canLinkContextToEntity}, and never over a document list that failed to load. */
+export const canLinkDocumentsToEntity = ({
+  hasLoadError,
+  ...rest
+}: Parameters<typeof canLinkContextToEntity>[0] & {
+  hasLoadError: boolean;
+}): boolean => !hasLoadError && canLinkContextToEntity(rest);
+
+/** What to link and unlink to move from the listed items to the picked ones. */
+export const getLinkChanges = (
+  currentIds: string[],
+  selectedIds: Set<string>
+): { toLink: string[]; toUnlink: string[] } => {
+  const current = new Set(currentIds);
+
+  return {
+    toLink: [...selectedIds].filter((id) => !current.has(id)),
+    toUnlink: currentIds.filter((id) => !selectedIds.has(id)),
+  };
+};

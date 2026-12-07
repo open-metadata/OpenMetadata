@@ -171,6 +171,28 @@ class ListFilterTest {
   }
 
   @Test
+  void relatedEntityIdKeepsOnlyFilesLinkedToThatAsset() {
+    String assetId = UUID.randomUUID().toString();
+    ListFilter filter = new ListFilter(Include.NON_DELETED);
+    assertEquals("", filter.getRelatedEntityCondition());
+
+    filter.addQueryParam("relatedEntityId", assetId);
+    String condition = filter.getCondition("context_file");
+
+    assertTrue(
+        condition.contains(
+            "(id IN (SELECT entity_relationship.toId FROM entity_relationship "
+                + "WHERE entity_relationship.fromId = :relatedEntityIdParam "
+                + "AND entity_relationship.toEntity = 'contextFile' "
+                + "AND entity_relationship.relation = "
+                + Relationship.RELATED_TO.ordinal()
+                + "))"),
+        condition);
+    assertFalse(condition.contains(assetId), "the id is bound, never inlined: " + condition);
+    assertEquals(assetId, filter.getQueryParam("relatedEntityIdParam"));
+  }
+
+  @Test
   void test_escapeApostrophe() {
     assertEquals("abcd", ListFilter.escape("abcd"));
     assertEquals("a''bcd", ListFilter.escape("a'bcd"));

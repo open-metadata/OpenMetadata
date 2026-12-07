@@ -130,6 +130,24 @@ class OpenSearchAggregationRbacTest {
         "the subject's own domain id must reach the query: " + json);
   }
 
+  /**
+   * The quick filters of the Documents page read their options here, so a Private file's owners
+   * and tags must not reach a bucket for a caller who cannot see the file.
+   */
+  @Test
+  void nonAdminAggregationAppliesTheCallersFileVisibility() throws Exception {
+    OpenSearchAggregationManager manager = new OpenSearchAggregationManager(client, evaluator);
+    SubjectContext subject = domainScopedSubject(false);
+    aggregate(manager, evaluator, subject);
+    String query = json(sent.getFirst()).path("query").toString();
+    assertTrue(
+        query.contains(Entity.CONTEXT_FILE),
+        "files must be scoped by their own visibility clause: " + query);
+    assertTrue(
+        query.contains(subject.user().getId().toString()),
+        "the clause must admit the caller's own files by their id: " + query);
+  }
+
   @Test
   void adminSubjectIsNotRbacFiltered() throws Exception {
     OpenSearchAggregationManager manager = new OpenSearchAggregationManager(client, evaluator);

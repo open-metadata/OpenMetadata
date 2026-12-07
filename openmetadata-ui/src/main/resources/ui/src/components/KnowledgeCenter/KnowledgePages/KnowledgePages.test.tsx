@@ -15,6 +15,11 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { act } from 'react-test-renderer';
 import {
+  addContextFileRelatedEntities,
+  listContextFiles,
+  removeContextFileRelatedEntities,
+} from '../../../rest/assetAPI';
+import {
   addKnowledgePageUsage,
   getListKnowledgePages,
   removeKnowledgePageUsage,
@@ -30,14 +35,31 @@ const mockProps = {
 const mockFilterWidgets = jest.fn();
 const mockPermissions = { EditAll: false };
 const mockArticlePermissions = { EditAll: true };
+const mockDocumentPermissions = { EditAll: false };
 
 jest.mock('context/PermissionProvider/PermissionProvider', () => ({
   usePermissionProvider: () => ({
-    permissions: { page: mockArticlePermissions },
+    permissions: {
+      page: mockArticlePermissions,
+      contextFile: mockDocumentPermissions,
+    },
   }),
 }));
 
 jest.mock('rest/knowledgeCenterAPI');
+
+jest.mock('rest/assetAPI', () => ({
+  listContextFiles: jest.fn(() =>
+    Promise.resolve({ data: [], paging: { total: 0 } })
+  ),
+  addContextFileRelatedEntities: jest.fn(),
+  removeContextFileRelatedEntities: jest.fn(),
+}));
+
+const MOCK_DOCUMENTS = [
+  { id: 'doc-1', name: 'runbook.md', displayName: 'Runbook' },
+  { id: 'doc-2', name: 'glossary.md', displayName: 'Glossary notes' },
+];
 
 jest.mock('@openmetadata/ui-core-components', () => ({
   ...jest.requireActual('@openmetadata/ui-core-components'),
@@ -45,16 +67,18 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     value = [],
     onChange,
     renderTrigger,
+    'data-testid': testId,
   }: {
     value?: TreeSelectNode[];
     onChange: (nodes: TreeSelectNode[]) => void;
     renderTrigger: (props: { toggle: () => void }) => React.ReactNode;
+    'data-testid': string;
   }) => (
     <>
       {renderTrigger({ toggle: jest.fn() })}
       <button
         aria-label="apply"
-        data-testid="apply-article-picker"
+        data-testid={`apply-${testId}`}
         onClick={() =>
           // keep the second listed page, drop the first, add a new one
           onChange([
@@ -394,6 +418,124 @@ describe('KnowledgePages', () => {
 
       expect(getListKnowledgePages).toHaveBeenCalledTimes(2);
       expect(screen.getByTestId('knowledge-pages')).toBeInTheDocument();
+    });
+  });
+
+  describe('linked documents', () => {
+    beforeEach(() => {
+      mockPermissions.EditAll = true;
+      mockDocumentPermissions.EditAll = true;
+      mockProps.entityType = 'table';
+      (getListKnowledgePages as jest.Mock).mockResolvedValue({
+        data: [],
+        paging: { total: 0 },
+      });
+    });
+
+    afterEach(() => {
+      mockPermissions.EditAll = false;
+      mockDocumentPermissions.EditAll = false;
+      (listContextFiles as jest.Mock).mockResolvedValue({
+        data: [],
+        paging: { total: 0 },
+      });
+    });
+
+    it('lists the documents linked to the asset with links to them', async () => {
+      (listContextFiles as jest.Mock).mockResolvedValue({
+        data: MOCK_DOCUMENTS,
+        paging: { total: 2 },
+      });
+      await act(async () => {
+        render(<KnowledgePages />, { wrapper: MemoryRouter });
+      });
+
+      expect(listContextFiles).toHaveBeenCalledWith({
+        relatedEntityId: mockProps.entityId,
+        limit: 10,
+      });
+      expect(screen.getAllByTestId('document-entry')).toHaveLength(2);
+      expect(screen.getAllByTestId('document-link')[0]).toHaveAttribute(
+        'href',
+        '/context-center/documents?document=doc-1'
+      );
+      expect(screen.getByText('Runbook')).toBeInTheDocument();
+    });
+
+    it('links added and unlinks removed documents on save', async () => {
+      (listContextFiles as jest.Mock).mockResolvedValue({
+        data: MOCK_DOCUMENTS,
+        paging: { total: 2 },
+      });
+      (addContextFileRelatedEntities as jest.Mock).mockResolvedValue({});
+      (removeContextFileRelatedEntities as jest.Mock).mockResolvedValue({});
+      await act(async () => {
+        render(<KnowledgePages />, { wrapper: MemoryRouter });
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('apply-document-picker'));
+      });
+
+      const entityRef = { id: mockProps.entityId, type: 'table' };
+
+      expect(addContextFileRelatedEntities).toHaveBeenCalledWith(
+        'new-page-id',
+        [entityRef]
+      );
+      expect(removeContextFileRelatedEntities).toHaveBeenCalledWith('doc-1', [
+        entityRef,
+      ]);
+      expect(addKnowledgePageUsage).not.toHaveBeenCalled();
+    });
+
+    it('offers no document picker without edit rights on documents', async () => {
+      mockDocumentPermissions.EditAll = false;
+      (listContextFiles as jest.Mock).mockResolvedValue({
+        data: MOCK_DOCUMENTS,
+        paging: { total: 2 },
+      });
+      await act(async () => {
+        render(<KnowledgePages />, { wrapper: MemoryRouter });
+      });
+
+      expect(screen.getAllByTestId('document-entry')).toHaveLength(2);
+      expect(
+        screen.queryByTestId('edit-linked-documents')
+      ).not.toBeInTheDocument();
+    });
+
+    it('keeps the articles and drops the document picker when documents fail to load', async () => {
+      (getListKnowledgePages as jest.Mock).mockResolvedValue({
+        data: [...MOCK_KNOWLEDGE_PAGES],
+        paging: { total: 2 },
+      });
+      (listContextFiles as jest.Mock).mockRejectedValue(new Error('boom'));
+      await act(async () => {
+        render(<KnowledgePages />, { wrapper: MemoryRouter });
+      });
+
+      expect(screen.getAllByTestId('article-entry')).toHaveLength(2);
+      expect(screen.queryByTestId('document-entry')).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId('edit-linked-documents')
+      ).not.toBeInTheDocument();
+    });
+
+    it('shows the card for a user who can only link documents', async () => {
+      mockArticlePermissions.EditAll = false;
+      mockFilterWidgets.mockClear();
+      await act(async () => {
+        render(<KnowledgePages />, { wrapper: MemoryRouter });
+      });
+
+      expect(screen.getByTestId('edit-linked-documents')).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('edit-linked-articles')
+      ).not.toBeInTheDocument();
+      expect(mockFilterWidgets).not.toHaveBeenCalled();
+
+      mockArticlePermissions.EditAll = true;
     });
   });
 });

@@ -231,6 +231,10 @@
       "description": "Data products this file is part of.",
       "$ref": "../../type/entityReferenceList.json"
     },
+    "relatedEntities": {
+      "description": "Data assets this file is about. Lists the file on those assets' pages.",
+      "$ref": "../../type/entityReferenceList.json"
+    },
     "followers": {
       "description": "Followers of this file.",
       "$ref": "../../type/entityReferenceList.json"

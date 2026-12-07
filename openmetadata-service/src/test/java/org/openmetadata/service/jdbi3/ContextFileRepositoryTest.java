@@ -26,11 +26,13 @@ import org.openmetadata.schema.attachments.Asset;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.ExtractionStats;
 import org.openmetadata.schema.entity.data.ProcessingStatus;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.attachments.AssetService;
 import org.openmetadata.service.attachments.AssetServiceFactory;
+import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository.Operation;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -192,6 +194,72 @@ class ContextFileRepositoryTest {
     assertFalse(
         JsonUtils.readTree(repository.serializeForVersionHistory(file)).has(NEVER_EXTRACTED));
     assertTrue(repository.storageJsonNode(file).has("headContentId"));
+  }
+
+  @Test
+  void linkedAssetsAreKeptOutOfTheStoredRow() {
+    ContextFile file = storedFile().withRelatedEntities(List.of(asset(Entity.TABLE)));
+
+    assertFalse(repository.storageJsonNode(file).has(ContextFileRepository.FIELD_RELATED_ENTITIES));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        Entity.USER,
+        Entity.TEAM,
+        Entity.DOMAIN,
+        Entity.DATA_PRODUCT,
+        ContextFileRepository.CONTEXT_FILE_ENTITY
+      })
+  void onlyDataAssetsCanBeLinked(String type) {
+    List<EntityReference> refs = List.of(asset(Entity.TABLE), asset(type));
+
+    BadRequestException refused =
+        assertThrows(BadRequestException.class, () -> ContextFileRepository.requireAssets(refs));
+
+    assertEquals(
+        "A document's relatedEntities can only be data assets, not " + type + ".",
+        refused.getMessage());
+  }
+
+  @Test
+  void assetsAndNoLinksPassTheAssetCheck() {
+    List<EntityReference> assets = List.of(asset(Entity.TABLE), asset(Entity.DASHBOARD));
+
+    assertEquals(assets, ContextFileRepository.requireAssets(assets));
+    assertNull(ContextFileRepository.requireAssets(null));
+  }
+
+  @Test
+  void linkingAndUnlinkingTwiceChangesNothing() {
+    EntityReference table = asset(Entity.TABLE);
+    EntityReference dashboard = asset(Entity.DASHBOARD);
+
+    List<EntityReference> linked =
+        ContextFileRepository.withRelatedEntities(List.of(table), List.of(table, dashboard));
+    List<EntityReference> unlinked =
+        ContextFileRepository.withoutRelatedEntities(linked, List.of(table));
+
+    assertEquals(List.of(table, dashboard), linked);
+    assertEquals(linked, ContextFileRepository.withRelatedEntities(linked, List.of(dashboard)));
+    assertEquals(List.of(dashboard), unlinked);
+    assertEquals(unlinked, ContextFileRepository.withoutRelatedEntities(unlinked, List.of(table)));
+  }
+
+  @Test
+  void anAssetNamedTwiceIsLinkedOnce() {
+    EntityReference table = asset(Entity.TABLE);
+    EntityReference dashboard = asset(Entity.DASHBOARD);
+
+    assertEquals(
+        List.of(table, dashboard),
+        ContextFileRepository.distinctById(List.of(table, dashboard, table)));
+    assertNull(ContextFileRepository.distinctById(null));
+  }
+
+  private static EntityReference asset(String type) {
+    return new EntityReference().withId(UUID.randomUUID()).withType(type);
   }
 
   private void read(ContextFile file, Fields fields) {

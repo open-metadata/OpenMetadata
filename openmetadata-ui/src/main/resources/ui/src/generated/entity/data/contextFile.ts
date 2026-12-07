@@ -125,6 +125,10 @@ export interface ContextFile {
      */
     processingStatus?: ProcessingStatus;
     /**
+     * Data assets this file is about. Lists the file on those assets' pages.
+     */
+    relatedEntities?: EntityReference[];
+    /**
      * Who can see this file, beyond its owners. Absent means the file follows ordinary policy,
      * which is how every file added before this field behaved; Private restricts it to its
      * owners and the principals it names. A file uploaded to a chat is created Private, because

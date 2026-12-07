@@ -29,7 +29,7 @@ export const CONTEXT_FILE_ENTITY_TYPE = 'contextFile';
  * (ADR:2026-11-09-a-documents-owner-or-an-admin-starts-or-retries-its-extraction).
  */
 export const CONTEXT_FILE_FIELDS =
-  'owners,tags,domains,dataProducts,folder,memoryCount,neverExtracted';
+  'owners,tags,domains,dataProducts,relatedEntities,folder,memoryCount,neverExtracted';
 
 /** What a document's owners and admins can do about its memories, by the document's state. */
 export enum MemoryExtractionAction {
@@ -70,6 +70,12 @@ export const ARTICLE_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
   { label: 'label.owner-plural', key: EntityFields.OWNERS },
   { label: 'label.tag', key: EntityFields.TAG },
   { label: 'label.tier', key: EntityFields.TIER },
+];
+
+// Options come from the `contextFile` search-index aggregations.
+export const DOCUMENT_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
+  ...ARTICLE_QUICK_FILTER_FIELDS,
+  { label: 'label.data-product-plural', key: EntityFields.DATA_PRODUCT },
 ];
 
 export interface ArticleSortOption {

@@ -20,6 +20,7 @@ import {
 import { Asset, AssetType } from '../generated/attachments/asset';
 import { ContextFile } from '../generated/entity/data/contextFile';
 import { Folder } from '../generated/entity/data/folder';
+import { EntityReference } from '../generated/entity/type';
 import { BulkOperationResult } from '../generated/type/bulkOperationResult';
 import { Include } from '../generated/type/include';
 import { ListParams } from '../interface/API.interface';
@@ -118,6 +119,8 @@ export const deleteFolder = async (
 type ListContextFilesParams = ListParams & {
   folderId?: string;
   assetId?: string;
+  /** Only files linked to this data asset. */
+  relatedEntityId?: string;
 };
 
 export const listContextFiles = async (params: ListContextFilesParams = {}) => {
@@ -155,6 +158,31 @@ export const getContextFileByFqn = async (
   const response = await APIClient.get<ContextFile>(
     `/contextCenter/drive/files/name/${getEncodedFqn(fqn)}`,
     { params: { fields: CONTEXT_FILE_FIELDS, ...params } }
+  );
+
+  return response.data;
+};
+
+/** Links data assets to a file, as an asset page does; already linked assets are left as they are. */
+export const addContextFileRelatedEntities = async (
+  id: string,
+  entities: EntityReference[]
+): Promise<ContextFile> => {
+  const response = await APIClient.put<
+    EntityReference[],
+    AxiosResponse<ContextFile>
+  >(`/contextCenter/drive/files/${id}/relatedEntities`, entities);
+
+  return response.data;
+};
+
+export const removeContextFileRelatedEntities = async (
+  id: string,
+  entities: EntityReference[]
+): Promise<ContextFile> => {
+  const response = await APIClient.delete<ContextFile>(
+    `/contextCenter/drive/files/${id}/relatedEntities`,
+    { data: entities }
   );
 
   return response.data;

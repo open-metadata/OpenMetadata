@@ -32,9 +32,13 @@ import GlossaryTermsSection from '../../common/GlossaryTermsSection/GlossaryTerm
 import TagsSection from '../../common/TagsSection/TagsSection';
 import TierSection from '../../common/TierSection/TierSection';
 import { UserTeamSelectableList } from '../../common/UserTeamSelectableList/UserTeamSelectableList.component';
+import RelatedDataAssets from '../../KnowledgeCenter/RelatedDataAssets/RelatedDataAssets';
 import { DocumentGovernanceCardProps } from './DocumentsView.interface';
 
-/** Owners, domains, data products, tier, glossary terms and tags of a document, as on every other entity. */
+/**
+ * Owners, domains, data products, tier, glossary terms, tags and linked data assets of a document,
+ * as on every other entity.
+ */
 const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
   file,
   onFileUpdated,
@@ -58,15 +62,18 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
   const tier = useMemo(() => getTierTags(file.tags ?? []), [file.tags]);
 
   const patchFile = useCallback(
-    async <K extends 'owners' | 'tags'>(
+    async <K extends 'owners' | 'tags' | 'relatedEntities'>(
       field: K,
       value: ContextFile[K],
       entityLabel: string
     ) => {
       try {
+        // An unset field must diff as a whole-field add: a replace of a missing path is rejected.
+        const current =
+          file[field] === undefined ? {} : { [field]: file[field] };
         const updated = await updateContextFile(
           file.id,
-          compare({ [field]: file[field] }, { [field]: value })
+          compare(current, { [field]: value })
         );
         onFileUpdated?.(updated);
         showSuccessToast(
@@ -106,6 +113,18 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
     [patchFile, t]
   );
 
+  // RelatedDataAssets shows its own toast on a rethrow; patchFile has already shown the error.
+  const handleRelatedEntitiesUpdate = useCallback(
+    async (relatedEntities?: EntityReference[]) => {
+      await patchFile(
+        'relatedEntities',
+        relatedEntities ?? [],
+        t('label.data-asset-plural')
+      ).catch(() => undefined);
+    },
+    [patchFile, t]
+  );
+
   // TierSection, DomainsSection and DataProductsSection save on their own and hand up only the
   // field, so re-read the file to keep its version, updatedAt and updatedBy in step with the server.
   const reloadFile = useCallback(async () => {
@@ -117,80 +136,87 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
   }, [file.id, onFileRefreshed]);
 
   return (
-    <Card className="tw:shrink-0" data-testid="document-governance-card">
-      <Box className="tw:py-4" direction="col" gap={4}>
-        <div className="owners-section">
-          <div className="owners-header">
-            <Typography size="text-xs" weight="semibold">
-              {t('label.owner-plural')}
-            </Typography>
-            {canEditOwners && (
-              <UserTeamSelectableList
+    <>
+      <Card className="tw:shrink-0" data-testid="document-governance-card">
+        <Box className="tw:py-4" direction="col" gap={4}>
+          <div className="owners-section">
+            <div className="owners-header">
+              <Typography size="text-xs" weight="semibold">
+                {t('label.owner-plural')}
+              </Typography>
+              {canEditOwners && (
+                <UserTeamSelectableList
+                  hasPermission={canEditOwners}
+                  multiple={{
+                    team: entityRules.canAddMultipleTeamOwner,
+                    user: entityRules.canAddMultipleUserOwners,
+                  }}
+                  owner={file.owners}
+                  triggerDataTestId="edit-owners"
+                  onUpdate={handleOwnersUpdate}
+                />
+              )}
+            </div>
+            <div className="owners-content">
+              <Owner
                 hasPermission={canEditOwners}
-                multiple={{
-                  team: entityRules.canAddMultipleTeamOwner,
-                  user: entityRules.canAddMultipleUserOwners,
-                }}
-                owner={file.owners}
-                triggerDataTestId="edit-owners"
-                onUpdate={handleOwnersUpdate}
+                isCompactView={false}
+                owners={file.owners}
+                showLabel={false}
               />
-            )}
+            </div>
           </div>
-          <div className="owners-content">
-            <Owner
-              hasPermission={canEditOwners}
-              isCompactView={false}
-              owners={file.owners}
-              showLabel={false}
-            />
-          </div>
-        </div>
-        <DomainsSection
-          domains={file.domains}
-          entityFqn={file.fullyQualifiedName}
-          entityId={file.id}
-          entityType={EntityType.CONTEXT_FILE}
-          hasPermission={canEditDomains}
-          key={`domains-${file.id}-${file.domains?.length ?? 0}`}
-          onDomainUpdate={reloadFile}
-        />
-        <TierSection
-          entityId={file.id}
-          entityType={EntityType.CONTEXT_FILE}
-          hasPermission={canEditTier}
-          key={`tier-${file.id}-${tier?.tagFQN ?? 'no-tier'}`}
-          tags={file.tags}
-          tier={tier}
-          onTierUpdate={reloadFile}
-        />
-        <GlossaryTermsSection
-          entityId={file.id}
-          entityType={EntityType.CONTEXT_FILE}
-          hasPermission={canEditGlossaryTerms}
-          key={`glossary-terms-${file.id}-${file.tags?.length ?? 0}`}
-          tags={file.tags}
-          onGlossaryTermsUpdate={handleGlossaryTermsUpdate}
-        />
-        <TagsSection
-          entityId={file.id}
-          entityType={EntityType.CONTEXT_FILE}
-          hasPermission={canEditTags}
-          key={`tags-${file.id}-${file.tags?.length ?? 0}`}
-          tags={file.tags}
-          onTagsUpdate={handleTagsUpdate}
-        />
-        <DataProductsSection
-          activeDomains={file.domains}
-          dataProducts={file.dataProducts}
-          entityId={file.id}
-          entityType={EntityType.CONTEXT_FILE}
-          hasPermission={canEditAll}
-          key={`data-products-${file.id}-${file.dataProducts?.length ?? 0}`}
-          onDataProductsUpdate={reloadFile}
-        />
-      </Box>
-    </Card>
+          <DomainsSection
+            domains={file.domains}
+            entityFqn={file.fullyQualifiedName}
+            entityId={file.id}
+            entityType={EntityType.CONTEXT_FILE}
+            hasPermission={canEditDomains}
+            key={`domains-${file.id}-${file.domains?.length ?? 0}`}
+            onDomainUpdate={reloadFile}
+          />
+          <TierSection
+            entityId={file.id}
+            entityType={EntityType.CONTEXT_FILE}
+            hasPermission={canEditTier}
+            key={`tier-${file.id}-${tier?.tagFQN ?? 'no-tier'}`}
+            tags={file.tags}
+            tier={tier}
+            onTierUpdate={reloadFile}
+          />
+          <GlossaryTermsSection
+            entityId={file.id}
+            entityType={EntityType.CONTEXT_FILE}
+            hasPermission={canEditGlossaryTerms}
+            key={`glossary-terms-${file.id}-${file.tags?.length ?? 0}`}
+            tags={file.tags}
+            onGlossaryTermsUpdate={handleGlossaryTermsUpdate}
+          />
+          <TagsSection
+            entityId={file.id}
+            entityType={EntityType.CONTEXT_FILE}
+            hasPermission={canEditTags}
+            key={`tags-${file.id}-${file.tags?.length ?? 0}`}
+            tags={file.tags}
+            onTagsUpdate={handleTagsUpdate}
+          />
+          <DataProductsSection
+            activeDomains={file.domains}
+            dataProducts={file.dataProducts}
+            entityId={file.id}
+            entityType={EntityType.CONTEXT_FILE}
+            hasPermission={canEditAll}
+            key={`data-products-${file.id}-${file.dataProducts?.length ?? 0}`}
+            onDataProductsUpdate={reloadFile}
+          />
+        </Box>
+      </Card>
+      <RelatedDataAssets
+        hasPermission={canEditAll}
+        relatedDataAssets={file.relatedEntities}
+        onRelatedDataAssetsUpdate={handleRelatedEntitiesUpdate}
+      />
+    </>
   );
 };
 

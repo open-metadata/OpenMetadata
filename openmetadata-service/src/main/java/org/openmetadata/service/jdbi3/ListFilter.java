@@ -215,6 +215,7 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getSourceEntityCondition());
     conditions.add(getPrimaryEntityCondition());
     conditions.add(getFolderCondition());
+    conditions.add(getRelatedEntityCondition());
     conditions.add(getAssetCondition());
     conditions.add(getOntologyIdCondition(tableName));
     conditions.add(getOntologyChangeSetStateCondition(tableName));
@@ -427,6 +428,27 @@ public class ListFilter extends Filter<ListFilter> {
             + "AND entity_relationship.toEntity = 'contextFile' "
             + "AND entity_relationship.relation = %d))",
         Relationship.CONTAINS.ordinal());
+  }
+
+  /**
+   * Documents linked to one data asset (asset --RELATED_TO--> contextFile). Named relatedEntityId,
+   * not entityId, because entityId makes a listing authorize against that entity as its parent
+   * (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
+   */
+  public String getRelatedEntityCondition() {
+    String relatedEntityId = queryParams.get("relatedEntityId");
+    String condition = "";
+    if (!nullOrEmpty(relatedEntityId)) {
+      queryParams.put("relatedEntityIdParam", relatedEntityId);
+      condition =
+          String.format(
+              "(id IN (SELECT entity_relationship.toId FROM entity_relationship "
+                  + "WHERE entity_relationship.fromId = :relatedEntityIdParam "
+                  + "AND entity_relationship.toEntity = 'contextFile' "
+                  + "AND entity_relationship.relation = %d))",
+              Relationship.RELATED_TO.ordinal());
+    }
+    return condition;
   }
 
   private String getAssignee() {
