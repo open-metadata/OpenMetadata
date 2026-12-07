@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-07 (initial)
 - **Deciders:** Rohit0301
-- **Guard:** `AuthenticatedAppRouter.test.tsx` ("renders %s without a resource-level view grant"), `GlossaryRouter.test.tsx`, `GlossaryPage.test.tsx` ("GlossaryPage without a resource-level glossary view grant", "GlossaryPage refused entity"), `GlossaryHeaderActions.browser.test.tsx` ("a %s the reader may not see shows the empty state…"), `DataQualityProvider.test.tsx`, `TestSuites.test.tsx`, `TestCases.test.tsx`, `IncidentManager.test.tsx` (the "refuses the caller" cases)
+- **Guard:** `AuthenticatedAppRouter.test.tsx` ("renders %s without a resource-level view grant"), `GlossaryRouter.test.tsx`, `GlossaryPage.test.tsx` ("GlossaryPage without a resource-level glossary view grant", "GlossaryPage refused entity"), `GlossaryHeaderActions.browser.test.tsx` ("a %s the reader may not see shows the empty state…"), `DataQualityPage.test.tsx` ("without a resource-level test suite view grant"), `TestSuites.test.tsx`, `TestCases.test.tsx`, `IncidentManager.test.tsx` (the "refuses the caller" cases); `AuthenticatedAppRouter.test.tsx` ("keeps the view check on %s, which is not a list")
 - **Related:** #33834; #31783; #39936; ADR:2026-12-04-services-settings-list-leaves-row-access-to-the-list-api
 
 ## Context
@@ -14,17 +14,17 @@ denied, so a domain-scoped user saw "Access Denied" and no list request was sent
 backend serves exactly that user's rows.
 
 ## Decision
-- These pages do not check `/permissions` before reading. Routes render, list and summary requests
-  always go out, and the API decides which rows come back. This is the Services rule
-  (ADR:2026-12-04-services-settings-list-leaves-row-access-to-the-list-api) applied to these pages.
+- Only list reads drop the `/permissions` pre-check: the glossary list and glossary/term pages, the
+  Data Quality Test Cases and Test Suites lists, and the Incident Manager list. Their routes render,
+  the list requests always go out, and the API decides which rows come back. This is the Services
+  rule (ADR:2026-12-04-services-settings-list-leaves-row-access-to-the-list-api) applied to these
+  lists.
 - A 403 from a list API renders the page's normal empty state, not `PermissionPlaceholder`, and no
-  toast. GET 403 toasts are suppressed in `ToastUtils`; the Data Quality summary is a `POST`
-  (`dataQualityReport/batch`), so `DataQualityProvider` skips the toast for its 403 itself.
-- A detail page relies on its entity, which the backend evaluates against that entity. A glossary or
-  term whose GET is refused stays on its URL and shows the page's empty state (`NoDataPlaceholder`),
-  not the forbidden page. A test case or test case version page reads the entity-level
-  `/permissions/testCase/name/{fqn}` answer and shows `PermissionPlaceholder` when refused. Refused
-  data is never shown.
+  toast (GET 403 toasts are suppressed in `ToastUtils`).
+- A glossary or term whose GET is refused stays on its URL and shows the page's empty state
+  (`NoDataPlaceholder`), not the forbidden page. Refused data is never shown.
+- Everything that is not a list keeps its resource-level view check: the Data Quality Dashboard tab
+  and summary cards (aggregates), and the test case detail and version routes.
 - Scope: the pages routed by `GlossaryRouter` and `AuthenticatedAppRouter`. The Data Quality and
   Incident Manager pages under `components/observability/**` (the `/observability/*` routes) are not
   covered by this record and still gate on `/permissions`.
@@ -39,10 +39,9 @@ backend serves exactly that user's rows.
   is `isOwner()` or `matchAnyTag()` still gets 403 and sees the empty state, until the backend
   authorizes these list endpoints per row.
 - Test suite and test case pages are then filtered on the server row by row
-  (`retainReadableRows`), so a page can come back short. Incident rows and the Data Quality summary
-  counts (`dataQualityReport`) are filtered only by the policy clause added to the search query,
-  which happens only when "Enable Roles & Policies in Search" is on (off by default). With it off,
-  a caller who passes the type-level check sees every incident and unfiltered counts, the exposure
-  tracked in #39936.
+  (`retainReadableRows`), so a page can come back short. Incident rows are filtered only by the
+  policy clause added to the search query, which happens only when "Enable Roles & Policies in
+  Search" is on (off by default). With it off, a caller who passes the type-level check sees every
+  incident, the exposure tracked in #39936.
 - A caller with no view grant costs one list request answered with 403.
 - A caller who may create but not view sees the first-run empty state with its create action.

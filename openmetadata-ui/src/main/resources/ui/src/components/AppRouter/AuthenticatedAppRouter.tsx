@@ -620,19 +620,43 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
         ROUTES.TEST_CASE_DIMENSIONS_WITH_TAB,
       ].map((route) => (
         <Route
-          element={<IncidentManagerDetailPage />}
+          element={
+            <AdminProtectedRoute
+              hasPermission={userPermissions.hasViewPermissions(
+                ResourceEntity.TEST_CASE,
+                permissions
+              )}>
+              <IncidentManagerDetailPage />
+            </AdminProtectedRoute>
+          }
           key={route}
           path={route}
         />
       ))}
 
       <Route
-        element={<TestCaseVersionPage />}
+        element={
+          <AdminProtectedRoute
+            hasPermission={userPermissions.hasViewPermissions(
+              ResourceEntity.TEST_CASE,
+              permissions
+            )}>
+            <TestCaseVersionPage />
+          </AdminProtectedRoute>
+        }
         path={ROUTES.TEST_CASE_VERSION}
       />
 
       <Route
-        element={<TestCaseVersionPage />}
+        element={
+          <AdminProtectedRoute
+            hasPermission={userPermissions.hasViewPermissions(
+              ResourceEntity.TEST_CASE,
+              permissions
+            )}>
+            <TestCaseVersionPage />
+          </AdminProtectedRoute>
+        }
         path={ROUTES.TEST_CASE_DETAILS_WITH_TAB_VERSION}
       />
       <Route

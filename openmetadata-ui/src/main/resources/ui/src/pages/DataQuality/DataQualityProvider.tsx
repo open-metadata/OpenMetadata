@@ -16,7 +16,7 @@ import QueryString from 'qs';
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { DataQualityPageParams } from '../../components/DataQuality/DataQuality.interface';
 import { INITIAL_TEST_SUMMARY } from '../../constants/TestSuite.constant';
-import { ClientErrors } from '../../enums/Axios.enum';
+import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
 import { TestSummary } from '../../generated/tests/testCase';
 import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
 import {
@@ -25,6 +25,7 @@ import {
   fetchTotalEntityCount,
 } from '../../rest/dataQualityDashboardAPI';
 import { transformToTestCaseStatusObject } from '../../utils/DataQuality/DataQualityPureUtils';
+import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
 import { showErrorToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import {
@@ -89,6 +90,9 @@ const DataQualityProvider = ({
     useState<TestSummary>(INITIAL_TEST_SUMMARY);
   const [isTestCaseSummaryLoading, setIsTestCaseSummaryLoading] =
     useState(true);
+
+  const { permissions } = usePermissionProvider();
+  const { testCase: testCasePermission } = permissions;
 
   const dataQualityContextValue = useMemo(() => {
     return {
@@ -157,11 +161,7 @@ const DataQualityProvider = ({
         });
       }
     } catch (error) {
-      // The summary is a POST, which ToastUtils does not silence on 403; a refused
-      // summary just leaves the counts empty, like a refused list.
-      const isRefused =
-        (error as AxiosError).response?.status === ClientErrors.FORBIDDEN;
-      if (!shouldIgnore() && !isRefused) {
+      if (!shouldIgnore()) {
         showErrorToast(error as AxiosError);
       }
     } finally {
@@ -183,8 +183,11 @@ const DataQualityProvider = ({
       return;
     }
 
-    // No /permissions pre-check: the summary API decides which test cases it counts.
-    fetchTestSummary(filterParams, () => ignore);
+    if (getDerivedPermissionFlags(testCasePermission).canViewBasic) {
+      fetchTestSummary(filterParams, () => ignore);
+    } else {
+      setIsTestCaseSummaryLoading(false);
+    }
 
     return () => {
       ignore = true;
