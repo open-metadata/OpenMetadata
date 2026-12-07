@@ -303,6 +303,7 @@ const PipelineDetails = ({
       EntityTabs.TASKS
     );
   }, [
+    customizedPage?.tabs,
     description,
     feedCount.totalCount,
     deleted,

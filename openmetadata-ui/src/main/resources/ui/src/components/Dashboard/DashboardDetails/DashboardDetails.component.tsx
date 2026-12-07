@@ -277,6 +277,7 @@ const DashboardDetails = ({
       EntityTabs.DETAILS
     );
   }, [
+    customizedPage?.tabs,
     feedCount.totalCount,
     activeTab,
     dashboardDetails,

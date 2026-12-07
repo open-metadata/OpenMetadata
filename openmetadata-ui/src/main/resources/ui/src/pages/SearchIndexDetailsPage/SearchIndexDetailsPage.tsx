@@ -364,6 +364,7 @@ function SearchIndexDetailsPage() {
       EntityTabs.FIELDS
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     searchIndexDetails,
     feedCount.conversationCount,
