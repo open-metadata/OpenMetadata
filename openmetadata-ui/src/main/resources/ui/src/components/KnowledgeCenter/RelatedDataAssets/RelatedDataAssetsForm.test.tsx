@@ -13,6 +13,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { DataAssetOption } from '../../../components/DataAssets/DataAssetAsyncSelectList/DataAssetAsyncSelectList.interface';
+import DataAssetSelectList from '../../../components/DataAssets/DataAssetSelectList/DataAssetSelectList';
 import { RelatedDataAssetsForm } from './RelatedDataAssetsForm';
 jest.mock(
   '../../../components/DataAssets/DataAssetSelectList/DataAssetSelectList',
@@ -23,7 +24,42 @@ const mockCancel = jest.fn();
 const mockSubmit = jest.fn();
 const mockInitialOptions: DataAssetOption[] = [];
 
+const pickerQueryFilter = () =>
+  (DataAssetSelectList as unknown as jest.Mock).mock.calls.at(-1)?.[0]
+    .queryFilter;
+
 describe('RelatedDataAssetsForm', () => {
+  it('searches with the filter it is given', () => {
+    const queryFilter = { query: { bool: { must: [{ term: { a: 1 } }] } } };
+    render(
+      <RelatedDataAssetsForm
+        initialOptions={mockInitialOptions}
+        queryFilter={queryFilter}
+        onCancel={mockCancel}
+        onSubmit={mockSubmit}
+      />
+    );
+
+    expect(pickerQueryFilter()).toBe(queryFilter);
+  });
+
+  it("keeps the article picker's exclusions when no filter is given", () => {
+    render(
+      <RelatedDataAssetsForm
+        initialOptions={mockInitialOptions}
+        onCancel={mockCancel}
+        onSubmit={mockSubmit}
+      />
+    );
+
+    expect(pickerQueryFilter().query.bool.must_not).toEqual(
+      expect.arrayContaining([
+        { term: { entityType: 'dataProduct' } },
+        { term: { entityType: 'domain' } },
+      ])
+    );
+  });
+
   it('should render', () => {
     render(
       <RelatedDataAssetsForm
