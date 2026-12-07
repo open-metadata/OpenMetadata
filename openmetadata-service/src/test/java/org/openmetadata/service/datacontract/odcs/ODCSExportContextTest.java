@@ -134,11 +134,11 @@ class ODCSExportContextTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"v3.1.0", "v3.0.2", "v2.2.2"})
-  void exportWritesGovernanceMetadataAndInheritedPartsAcrossVersions(String version) {
-    DataContract effective =
+  void exportWritesGovernanceLabelsAcrossVersions(String version) {
+    DataContract contract =
         new DataContract()
             .withId(UUID.randomUUID())
-            .withName("sales_dp_contract - orders")
+            .withName("orders_contract")
             .withEntityStatus(EntityStatus.DRAFT)
             .withEntity(
                 new EntityReference()
@@ -148,24 +148,22 @@ class ODCSExportContextTest {
                     .withFullyQualifiedName("my_service.my_db.my_schema.orders"))
             .withSla(
                 new ContractSLA()
-                    .withInherited(true)
                     .withRefreshFrequency(
                         new RefreshFrequency()
                             .withInterval(24)
                             .withUnit(RefreshFrequency.Unit.HOUR)))
             .withSecurity(
                 new ContractSecurity()
-                    .withInherited(true)
                     .withDataClassification("Confidential")
                     .withPolicies(
                         List.of(
                             new Policy()
                                 .withAccessPolicy("analyst")
                                 .withIdentities(List.of("alice")))))
-            .withTermsOfUse(new TermsOfUse().withInherited(true).withContent("Internal only"));
+            .withTermsOfUse(new TermsOfUse().withContent("Internal only"));
 
     ODCSExportContext context = new ODCSExportContext("Sales", "Marketing");
-    JsonNode exported = exporter.export(effective, version, context).requireValid();
+    JsonNode exported = exporter.export(contract, version, context).requireValid();
 
     if (version.startsWith("v2")) {
       assertEquals("Sales", exported.path("quantumName").asText());

@@ -166,8 +166,7 @@ public final class ODCSV31Mapper implements ODCSVersionAdapter {
 
   private static void applyGovernanceMetadata(
       OdcsContract document, DataContract contract, ODCSExportContext context) {
-    ODCSExportContext effectiveContext = context == null ? ODCSExportContext.EMPTY : context;
-    String dataProduct = effectiveContext.dataProduct();
+    String dataProduct = context.dataProduct();
     if (nullOrEmpty(dataProduct)
         && contract.getEntity() != null
         && Entity.DATA_PRODUCT.equals(contract.getEntity().getType())) {
@@ -176,8 +175,8 @@ public final class ODCSV31Mapper implements ODCSVersionAdapter {
     if (!nullOrEmpty(dataProduct)) {
       document.setDataProduct(dataProduct);
     }
-    if (!nullOrEmpty(effectiveContext.domain())) {
-      document.setDomain(effectiveContext.domain());
+    if (!nullOrEmpty(context.domain())) {
+      document.setDomain(context.domain());
     }
   }
 
