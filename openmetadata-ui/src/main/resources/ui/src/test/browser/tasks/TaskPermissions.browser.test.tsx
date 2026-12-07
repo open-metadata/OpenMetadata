@@ -22,14 +22,18 @@ import { page, userEvent } from 'vitest/browser';
 import { TaskStatus } from '../../../generated/entity/tasks/task';
 import { ADMIN } from '../fixtures/personas';
 import { suiteTimeout } from '../timeouts';
+import { networkIdle } from '../network';
 import { taskOf } from './taskServer';
 import {
   ABOUT,
+  commentOnTask,
   openTask,
   openTasksTab,
   personaOf,
+  plain,
   refOf,
   taskCard,
+  taskPanel,
 } from './tasksTab';
 
 const OWNER = personaOf('pw_task_owner', 1);
@@ -92,7 +96,27 @@ describe('Task actions on an asset’s Tasks tab', suiteTimeout(150_000), () => 
       .toBe(TaskStatus.Approved);
   });
 
-  test('the filer closes their own task from the panel', async () => {
+  test('the filer closes their own task from the panel once they have commented', async () => {
+    const filed = taskOf(1, ABOUT, {
+      createdBy: refOf(OUTSIDER),
+      assignees: [refOf(OWNER)],
+    });
+    const server = await openTasksTab(OUTSIDER, [filed], [refOf(OWNER)]);
+    await openTask(filed);
+    await commentOnTask(server, 'No longer needed');
+
+    await userEvent.click(taskPanel().getByTestId('close-button'));
+
+    await expect.poll(() => server.closed).toHaveLength(1);
+
+    expect(server.closed[0].id).toBe(filed.id);
+    expect(plain(server.closed[0].comment)).toContain('No longer needed');
+    await expect
+      .poll(() => server.current(filed.id).status)
+      .toBe(TaskStatus.Cancelled);
+  });
+
+  test('closing without a comment asks for one and leaves the task open', async () => {
     const filed = taskOf(1, ABOUT, {
       createdBy: refOf(OUTSIDER),
       assignees: [refOf(OWNER)],
@@ -100,16 +124,15 @@ describe('Task actions on an asset’s Tasks tab', suiteTimeout(150_000), () => 
     const server = await openTasksTab(OUTSIDER, [filed], [refOf(OWNER)]);
     await openTask(filed);
 
-    await userEvent.click(
-      page.getByCSS('#task-panel').getByTestId('close-button')
-    );
+    await userEvent.click(taskPanel().getByTestId('close-button'));
 
-    await expect.poll(() => server.closed).toEqual([
-      { id: filed.id, comment: null },
-    ]);
     await expect
-      .poll(() => server.current(filed.id).status)
-      .toBe(TaskStatus.Cancelled);
+      .element(page.getByText(/cannot be closed without a comment/i))
+      .toBeVisible();
+    await networkIdle();
+
+    expect(server.closed).toEqual([]);
+    expect(server.current(filed.id).status).toBe(TaskStatus.Open);
   });
 
   test('someone who neither filed nor is assigned the task cannot close it', async () => {
@@ -117,13 +140,15 @@ describe('Task actions on an asset’s Tasks tab', suiteTimeout(150_000), () => 
     await openTasksTab(OUTSIDER, [filed], [refOf(OWNER)]);
     await openTask(filed);
 
+    // The comment box renders once the panel holds the open task.
     await expect
-      .element(page.getByCSS('#task-panel').getByTestId('close-button'))
+      .element(taskPanel().getByTestId('comments-input-field'))
+      .toBeVisible();
+    await expect
+      .element(taskPanel().getByTestId('close-button'))
       .not.toBeInTheDocument();
     await expect
-      .element(
-        page.getByCSS('#task-panel').getByTestId('add-close-task-dropdown')
-      )
+      .element(taskPanel().getByTestId('add-close-task-dropdown'))
       .not.toBeInTheDocument();
   });
 });

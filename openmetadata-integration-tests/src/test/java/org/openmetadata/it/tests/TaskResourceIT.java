@@ -705,6 +705,259 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     assertEquals(createdTask.getTaskId(), fetchedTask.getTaskId());
   }
 
+  @Test
+  void testEveryBuiltInCategoryCreatesAnOpenTask(TestNamespace ns) {
+    record Kind(TaskCategory category, TaskEntityType type, Object payload) {}
+    DataAccessRequestPayload darPayload =
+        new DataAccessRequestPayload()
+            .withAccessType(DataAccessType.FullAccess)
+            .withReason("integration-test")
+            .withExpirationDate(System.currentTimeMillis() + 14L * 24 * 60 * 60 * 1000);
+    List<Kind> kinds =
+        List.of(
+            new Kind(TaskCategory.Approval, TaskEntityType.GlossaryApproval, null),
+            new Kind(TaskCategory.DataAccess, TaskEntityType.DataAccessRequest, darPayload),
+            new Kind(TaskCategory.MetadataUpdate, TaskEntityType.DescriptionUpdate, null),
+            new Kind(TaskCategory.Incident, TaskEntityType.IncidentResolution, null),
+            new Kind(TaskCategory.Review, TaskEntityType.DataQualityReview, null));
+
+    for (Kind kind : kinds) {
+      Task task =
+          createEntity(
+              new CreateTask()
+                  .withName(ns.prefix("category-" + kind.category().value()))
+                  .withCategory(kind.category())
+                  .withType(kind.type())
+                  .withPayload(kind.payload()));
+
+      assertEquals(kind.category(), task.getCategory());
+      assertEquals(kind.type(), task.getType());
+      assertEquals(TaskEntityStatus.Open, task.getStatus());
+      assertTrue(task.getTaskId().matches("TASK-\\d+"), task.getTaskId());
+    }
+  }
+
+  @Test
+  void testEveryPriorityLevelIsKept(TestNamespace ns) {
+    for (TaskPriority priority : TaskPriority.values()) {
+      Task task =
+          createEntity(
+              new CreateTask()
+                  .withName(ns.prefix("priority-" + priority.value()))
+                  .withCategory(TaskCategory.MetadataUpdate)
+                  .withType(TaskEntityType.TierUpdate)
+                  .withPriority(priority));
+
+      assertEquals(priority, task.getPriority());
+      assertEquals(priority, getEntity(task.getId().toString()).getPriority());
+    }
+  }
+
+  @Test
+  void testTaskIdsIncreaseInCreationOrder(TestNamespace ns) {
+    Task first =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("sequence-1"))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.TagUpdate));
+    Task second =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("sequence-2"))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.TagUpdate));
+
+    assertTrue(
+        Long.parseLong(second.getTaskId().substring(5))
+            > Long.parseLong(first.getTaskId().substring(5)),
+        first.getTaskId() + " then " + second.getTaskId());
+  }
+
+  @Test
+  void testRejectingADataAccessRequestMarksItRejected(TestNamespace ns) {
+    Task task =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("dar-reject"))
+                .withCategory(TaskCategory.DataAccess)
+                .withType(TaskEntityType.DataAccessRequest)
+                .withPayload(
+                    new DataAccessRequestPayload()
+                        .withAccessType(DataAccessType.FullAccess)
+                        .withReason("integration-test")
+                        .withExpirationDate(
+                            System.currentTimeMillis() + 14L * 24 * 60 * 60 * 1000)));
+
+    Task rejected =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Rejected)
+                    .withComment("Insufficient justification provided"));
+
+    assertEquals(TaskEntityStatus.Rejected, rejected.getStatus());
+    assertEquals(
+        TaskEntityStatus.Rejected,
+        SdkClients.adminClient().tasks().get(task.getId().toString()).getStatus());
+  }
+
+  @Test
+  void testIncidentTaskIsReadByIdAndTaskIdUntilDeleted(TestNamespace ns) {
+    Task task =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("incident-crud"))
+                .withDescription("Initial description")
+                .withCategory(TaskCategory.Incident)
+                .withType(TaskEntityType.IncidentResolution)
+                .withPriority(TaskPriority.Low));
+    String id = task.getId().toString();
+
+    assertEquals("Initial description", task.getDescription());
+    assertEquals(task.getId(), getEntity(id).getId());
+    assertEquals(task.getId(), getEntityByName(task.getTaskId()).getId());
+
+    SdkClients.adminClient().tasks().delete(id);
+
+    assertThrows(ApiException.class, () -> getEntity(id));
+  }
+
+  @Test
+  void testResolvingAClosedTaskLeavesItCancelled(TestNamespace ns) {
+    Table table = createTableWithDomainAndOwners(ns, null, List.of());
+    Task task =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("closed-then-resolved"))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.DescriptionUpdate)
+                .withAbout(entityLink("table", table.getFullyQualifiedName()))
+                .withPayload(
+                    new DescriptionUpdatePayload()
+                        .withFieldPath("description")
+                        .withCurrentDescription(table.getDescription())
+                        .withNewDescription("Trying to resolve closed task")));
+    String id = task.getId().toString();
+    assertEquals(
+        TaskEntityStatus.Cancelled,
+        SdkClients.adminClient().tasks().close(id, "Closing for test").getStatus());
+
+    try {
+      SdkClients.adminClient()
+          .tasks()
+          .resolve(
+              id,
+              new ResolveTask()
+                  .withResolutionType(TaskResolutionType.Approved)
+                  .withNewValue("Trying to resolve closed task"));
+    } catch (ApiException refused) {
+      // Refusing the resolve is as good as ignoring it; what matters is the state below.
+    }
+
+    assertEquals(TaskEntityStatus.Cancelled, getEntity(id).getStatus());
+    assertNotEquals(
+        "Trying to resolve closed task",
+        SdkClients.adminClient().tables().get(table.getId().toString()).getDescription());
+  }
+
+  @Test
+  void testOwnerAssigneeResolvesDescriptionTask(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    Table table = createTableWithDomainAndOwners(ns, null, List.of(shared.USER1_REF));
+    Task task =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("owner-resolves"))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.DescriptionUpdate)
+                .withAbout(entityLink("table", table.getFullyQualifiedName()))
+                .withAssignees(List.of(shared.USER1.getFullyQualifiedName()))
+                .withPayload(
+                    new DescriptionUpdatePayload()
+                        .withFieldPath("description")
+                        .withCurrentDescription(table.getDescription())
+                        .withNewDescription("Description approved by owner")));
+
+    Task resolved =
+        SdkClients.user1Client()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Approved)
+                    .withNewValue("Description approved by owner"));
+
+    assertEquals(TaskEntityStatus.Approved, resolved.getStatus());
+    assertEquals(
+        "Description approved by owner",
+        SdkClients.adminClient().tables().get(table.getId().toString()).getDescription());
+  }
+
+  @Test
+  void testAssigneeWithoutEditOnTheAssetCannotResolveItsDescriptionOrTagTask(TestNamespace ns) {
+    Table table = createTableWithDomainAndOwners(ns, null, List.of());
+    User assignee =
+        createUserDenied(
+            "noedit",
+            List.of(
+                org.openmetadata.schema.type.MetadataOperation.EDIT_ALL,
+                org.openmetadata.schema.type.MetadataOperation.EDIT_DESCRIPTION,
+                org.openmetadata.schema.type.MetadataOperation.EDIT_TAGS));
+    OpenMetadataClient client =
+        SdkClients.createClient(assignee.getEmail(), assignee.getEmail(), new String[] {});
+    String about = entityLink("table", table.getFullyQualifiedName());
+    Task descriptionTask =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("noedit-description"))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.DescriptionUpdate)
+                .withAbout(about)
+                .withAssignees(List.of(assignee.getName()))
+                .withPayload(
+                    new DescriptionUpdatePayload()
+                        .withFieldPath("description")
+                        .withCurrentDescription(table.getDescription())
+                        .withNewDescription("Suggested description text")));
+    Task tagTask =
+        createEntity(
+            new CreateTask()
+                .withName(ns.prefix("noedit-tags"))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.TagUpdate)
+                .withAbout(about)
+                .withAssignees(List.of(assignee.getName()))
+                .withPayload(
+                    Map.of(
+                        "tagsToAdd",
+                        List.of(
+                            new TagLabel()
+                                .withTagFQN("PII.Sensitive")
+                                .withSource(TagLabel.TagSource.CLASSIFICATION)
+                                .withLabelType(TagLabel.LabelType.MANUAL)
+                                .withState(TagLabel.State.CONFIRMED)),
+                        "operation",
+                        "Add",
+                        "currentTags",
+                        List.of())));
+
+    for (Task task : List.of(descriptionTask, tagTask)) {
+      assertThrows(
+          ForbiddenException.class,
+          () ->
+              client
+                  .tasks()
+                  .resolve(
+                      task.getId().toString(),
+                      new ResolveTask().withResolutionType(TaskResolutionType.Approved)),
+          task.getType() + " task");
+      assertEquals(TaskEntityStatus.Open, getEntity(task.getId().toString()).getStatus());
+    }
+  }
+
   // ==================== Permission Tests ====================
 
   @Test
@@ -5982,6 +6235,14 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   private OpenMetadataClient createUserWithDenyCreateTask(String label) {
+    User user =
+        createUserDenied(
+            label, List.of(org.openmetadata.schema.type.MetadataOperation.CREATE_TASK));
+    return SdkClients.createClient(user.getEmail(), user.getEmail(), new String[] {});
+  }
+
+  private User createUserDenied(
+      String label, List<org.openmetadata.schema.type.MetadataOperation> operations) {
     OpenMetadataClient admin = SdkClients.adminClient();
     String shortId = UUID.randomUUID().toString().substring(0, 8);
     String prefix = label + "_" + shortId;
@@ -5990,13 +6251,13 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
         new org.openmetadata.schema.entity.policies.accessControl.Rule();
     denyRule.setName(prefix + "_deny");
     denyRule.setResources(List.of("All"));
-    denyRule.setOperations(List.of(org.openmetadata.schema.type.MetadataOperation.CREATE_TASK));
+    denyRule.setOperations(operations);
     denyRule.setEffect(org.openmetadata.schema.entity.policies.accessControl.Rule.Effect.DENY);
 
     org.openmetadata.schema.api.policies.CreatePolicy createPolicy =
         new org.openmetadata.schema.api.policies.CreatePolicy()
             .withName(prefix + "_policy")
-            .withDescription("Deny CreateTask for PUT-create IT")
+            .withDescription("Deny " + operations + " for task IT")
             .withRules(List.of(denyRule));
     org.openmetadata.schema.entity.policies.Policy policy = admin.policies().create(createPolicy);
 
@@ -6019,9 +6280,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     createUser.setName(userName);
     createUser.setEmail(userEmail);
     createUser.setTeams(List.of(team.getId()));
-    admin.users().create(createUser);
-
-    return SdkClients.createClient(userEmail, userEmail, new String[] {});
+    return admin.users().create(createUser);
   }
 
   // An approved task's change is the changed entity's own change event, recorded once and by the

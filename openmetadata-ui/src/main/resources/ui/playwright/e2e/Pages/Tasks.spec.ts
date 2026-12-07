@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../fixtures/testNamespace';
 import { TaskClass } from '../../support/entity/TaskClass';
 import { UserClass } from '../../support/user/UserClass';
@@ -34,7 +35,7 @@ test.describe('Task Entity API Tests', () => {
     await user2.delete(adminApiContext);
   });
 
-  test('Create task with different built-in categories', async ({
+  test('Create task with different built-in categories', migratedTo.javaIT('TaskResourceIT#testEveryBuiltInCategoryCreatesAnOpenTask'), async ({
     adminApiContext,
   }) => {
     await test.step('Create MetadataUpdate task', async () => {
@@ -83,7 +84,7 @@ test.describe('Task Entity API Tests', () => {
     });
   });
 
-  test('Task ID sequence is unique', async ({ adminApiContext }) => {
+  test('Task ID sequence is unique', migratedTo.javaIT('TaskResourceIT#testTaskIdsIncreaseInCreationOrder'), async ({ adminApiContext }) => {
     const taskA = new TaskClass({
       category: 'MetadataUpdate',
       type: 'TagUpdate',
@@ -106,7 +107,7 @@ test.describe('Task Entity API Tests', () => {
     await taskB.delete(adminApiContext);
   });
 
-  test('Resolve task with rejection', async ({ adminApiContext }) => {
+  test('Resolve task with rejection', migratedTo.javaIT('TaskResourceIT#testRejectingADataAccessRequestMarksItRejected'), async ({ adminApiContext }) => {
     const task = new TaskClass({
       category: 'DataAccess',
       type: 'DataAccessRequest',
@@ -137,7 +138,7 @@ test.describe('Task Entity API Tests', () => {
     });
   });
 
-  test('Task CRUD operations', async ({ adminApiContext }) => {
+  test('Task CRUD operations', migratedTo.javaIT('TaskResourceIT#testIncidentTaskIsReadByIdAndTaskIdUntilDeleted'), async ({ adminApiContext }) => {
     const task = new TaskClass({
       category: 'Incident',
       type: 'IncidentResolution',
@@ -173,7 +174,7 @@ test.describe('Task Entity API Tests', () => {
     });
   });
 
-  test('All built-in task categories can be created', async ({
+  test('All built-in task categories can be created', migratedTo.javaIT('TaskResourceIT#testEveryBuiltInCategoryCreatesAnOpenTask'), async ({
     adminApiContext,
   }) => {
     const categories = [
@@ -208,7 +209,7 @@ test.describe('Task Entity API Tests', () => {
     }
   });
 
-  test('Task priority levels', async ({ adminApiContext }) => {
+  test('Task priority levels', migratedTo.javaIT('TaskResourceIT#testEveryPriorityLevelIsKept'), async ({ adminApiContext }) => {
     const priorities = ['Critical', 'High', 'Medium', 'Low'];
     const createdTasks: TaskClass[] = [];
 

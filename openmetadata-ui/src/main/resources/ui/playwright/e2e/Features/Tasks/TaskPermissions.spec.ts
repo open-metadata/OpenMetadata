@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { type Browser } from '@playwright/test';
 import { VIEW_ONLY_RULE } from '../../../constant/permission';
 import { PolicyClass } from '../../../support/access-control/PoliciesClass';
@@ -139,7 +140,7 @@ test.describe('Task Permissions - Assignee Must Have Edit Permission', () => {
     }
   });
 
-  test('assignee WITHOUT EditDescription should NOT be able to resolve RequestDescription task', async ({
+  test('assignee WITHOUT EditDescription should NOT be able to resolve RequestDescription task', migratedTo.javaIT('TaskResourceIT#testAssigneeWithoutEditOnTheAssetCannotResolveItsDescriptionOrTagTask'), async ({
     browser,
   }) => {
     const task = await createTaskAsAdmin(browser, {
@@ -181,7 +182,7 @@ test.describe('Task Permissions - Assignee Must Have Edit Permission', () => {
     }
   });
 
-  test('owner (has EditDescription) CAN resolve task', async ({ browser }) => {
+  test('owner (has EditDescription) CAN resolve task', migratedTo.javaIT('TaskResourceIT#testOwnerAssigneeResolvesDescriptionTask'), async ({ browser }) => {
     const task = await createTaskAsAdmin(browser, {
       about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
       type: 'DescriptionUpdate',
@@ -213,7 +214,7 @@ test.describe('Task Permissions - Assignee Must Have Edit Permission', () => {
     }
   });
 
-  test('admin CAN resolve any task', async ({ browser }) => {
+  test('admin CAN resolve any task', migratedTo.javaIT('TaskResourceIT#testResolveDescriptionUpdateTaskAppliesDescription'), async ({ browser }) => {
     const task = await createTaskAsAdmin(browser, {
       about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
       type: 'DescriptionUpdate',
@@ -242,7 +243,7 @@ test.describe('Task Permissions - Assignee Must Have Edit Permission', () => {
     }
   });
 
-  test('assignee WITHOUT EditTags should NOT be able to resolve RequestTag task', async ({
+  test('assignee WITHOUT EditTags should NOT be able to resolve RequestTag task', migratedTo.javaIT('TaskResourceIT#testAssigneeWithoutEditOnTheAssetCannotResolveItsDescriptionOrTagTask'), async ({
     browser,
   }) => {
     const task = await createTaskAsAdmin(browser, {
@@ -333,7 +334,7 @@ test.describe('Task Permissions - UI Button Visibility', () => {
     }
   });
 
-  test('assignee (owner) should see approve/reject buttons', async ({
+  test('assignee (owner) should see approve/reject buttons', migratedTo.browser('src/test/browser/tasks/TaskPermissions.browser.test.tsx'), async ({
     page,
   }) => {
     await ownerUser.signIn(page);
@@ -362,7 +363,7 @@ test.describe('Task Permissions - UI Button Visibility', () => {
     }
   });
 
-  test('non-assignee without permissions should NOT see approve/reject buttons', async ({
+  test('non-assignee without permissions should NOT see approve/reject buttons', migratedTo.browser('src/test/browser/tasks/TaskPermissions.browser.test.tsx'), async ({
     page,
   }) => {
     await nonOwnerUser.signIn(page);
@@ -391,7 +392,7 @@ test.describe('Task Permissions - UI Button Visibility', () => {
     }
   });
 
-  test('admin should always see approve/reject buttons', async ({ page }) => {
+  test('admin should always see approve/reject buttons', migratedTo.browser('src/test/browser/tasks/TaskPermissions.browser.test.tsx'), async ({ page }) => {
     await adminUser.signIn(page);
     await table.visitEntityPage(page);
 
@@ -491,7 +492,7 @@ test.describe('Task Permissions - Team Assignment', () => {
     }
   });
 
-  test('team member CAN resolve task assigned to team (team owns entity)', async ({
+  test('team member CAN resolve task assigned to team (team owns entity)', migratedTo.split('src/test/browser/tasks/TaskPermissions.browser.test.tsx', 'TaskResourceIT#testTeamMemberCanResolveTask'), async ({
     page,
   }) => {
     await teamMember.signIn(page);
@@ -518,7 +519,7 @@ test.describe('Task Permissions - Team Assignment', () => {
     }
   });
 
-  test('non-team member should NOT see approve button', async ({ page }) => {
+  test('non-team member should NOT see approve button', migratedTo.browser('src/test/browser/tasks/TaskPermissions.browser.test.tsx'), async ({ page }) => {
     await nonTeamMember.signIn(page);
     await table.visitEntityPage(page);
 
@@ -588,7 +589,7 @@ test.describe('Task Permissions - Task Creator', () => {
     }
   });
 
-  test('task creator CAN close their own task', async ({ browser }) => {
+  test('task creator CAN close their own task', migratedTo.split('src/test/browser/tasks/TaskPermissions.browser.test.tsx', 'TaskResourceIT#testCreatorCanCloseTask'), async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {
@@ -614,7 +615,7 @@ test.describe('Task Permissions - Task Creator', () => {
     }
   });
 
-  test('non-creator non-assignee CANNOT close task', async ({ browser }) => {
+  test('non-creator non-assignee CANNOT close task', migratedTo.split('src/test/browser/tasks/TaskPermissions.browser.test.tsx', 'TaskResourceIT#testNonAssigneeCannotCloseTask'), async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     // Create task as admin
@@ -685,7 +686,7 @@ test.describe('Task Permissions - Edge Cases', () => {
     }
   });
 
-  test('resolving already closed task should preserve closed status', async ({
+  test('resolving already closed task should preserve closed status', migratedTo.javaIT('TaskResourceIT#testResolvingAClosedTaskLeavesItCancelled'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -745,7 +746,7 @@ test.describe('Task Permissions - Edge Cases', () => {
     }
   });
 
-  test('task without assignees should still allow admin to resolve', async ({
+  test('task without assignees should still allow admin to resolve', migratedTo.javaIT('TaskResourceIT#testResolveDescriptionUpdateTaskAppliesDescription'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);

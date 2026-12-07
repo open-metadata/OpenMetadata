@@ -10,6 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { ToastProvider } from '@openmetadata/ui-core-components';
+import { createElement, Fragment } from 'react';
 import { expect } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { Task } from '../../../generated/entity/tasks/task';
@@ -73,7 +75,9 @@ export const openTasksTab = async (
   const tasksServer = serveTasks(tasks, refOf(persona));
   await mountEntityPage(
     { ...TABLE, make: () => ({ ...base, owners } as EntityLike) },
-    persona
+    persona,
+    // The app's toast host, for the panel's success and error messages.
+    { wrap: (app) => createElement(Fragment, null, createElement(ToastProvider), app) }
   );
   await userEvent.click(page.getByTestId('activity_feed'));
   const tasksButton = page
@@ -101,3 +105,37 @@ export const openTask = async (task: Task) => {
   await expect.element(page.getByCSS('#task-panel')).toBeVisible();
   await networkIdle();
 };
+
+/** The side panel `openTask` opens. */
+export const taskPanel = () => page.getByCSS('#task-panel');
+
+/** The panel's comment editor, opened from its placeholder input. */
+export const openCommentEditor = async () => {
+  await userEvent.click(taskPanel().getByTestId('comments-input-field'));
+  const editor = taskPanel()
+    .getByTestId('editor-wrapper')
+    .getByCSS('.ql-editor');
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+
+  return editor;
+};
+
+/** Posts `message` from the open panel and waits for the server to store it. */
+export const commentOnTask = async (server: TaskServer, message: string) => {
+  const posted = server.comments.length;
+  await openCommentEditor();
+  await userEvent.keyboard(message);
+  await userEvent.click(taskPanel().getByTestId('send-button'));
+
+  await expect.poll(() => server.comments.length).toBe(posted + 1);
+  expect(plain(server.comments.at(-1)?.message)).toContain(message);
+};
+
+/** The comment card in the open panel that shows `text`. */
+export const commentCard = (text: string) =>
+  taskPanel().getByTestId('feed-reply-card').filter({ hasText: text });
+
+/** `text` with the editor's non-breaking spaces as plain ones. */
+export const plain = (text?: string | null) =>
+  (text ?? '').replace(/\u00a0/g, ' ');
