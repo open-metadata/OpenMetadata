@@ -137,3 +137,10 @@ export interface ContextCardVisualProps {
   /** `row` wraps badges (data type, HTTP method); `col` stacks full-width bars and steps. @default 'row' */
   direction?: 'row' | 'col';
 }
+
+export interface ContextCardStripProps {
+  /** @default 'error' */
+  tone?: ContextCardTone;
+  /** One line, e.g. "Incident · Assigned · Severity 3 · Aaron Johnson". */
+  children: ReactNode;
+}
