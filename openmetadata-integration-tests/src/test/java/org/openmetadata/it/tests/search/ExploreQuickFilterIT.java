@@ -14,7 +14,6 @@ import static org.openmetadata.it.tests.search.SearchAssetFixtures.createOwner;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.displayNameOp;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.domainOp;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.label;
-import static org.openmetadata.it.tests.search.SearchAssetFixtures.mixedCase;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.must;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.ownerOp;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.patched;
@@ -245,6 +244,28 @@ class ExploreQuickFilterIT {
     awaitResult(asset + " sorted by name A to Z", () -> rankedHits(filter), expected::equals);
   }
 
+  /**
+   * Explore's Column leg of the Name sort: column docs have generated ids, so they are pinned by
+   * their FQNs rather than {@code ids}, and compared by display name alone.
+   */
+  @Test
+  void nameSortOrdersColumnsByDisplayName(TestNamespace ns) {
+    String token = SearchAssetFixtures.uniqueName("colsort");
+    List<String> displayNames = List.of("Charlie" + token, "alpha" + token, "Bravo" + token);
+    Table table = client().tables().create(columnsTableRequest(ns, displayNames));
+    List<Map<String, Object>> columns =
+        table.getColumns().stream()
+            .map(column -> term(FQN_FIELD, lower(column.getFullyQualifiedName())))
+            .toList();
+    Map<String, Object> filter =
+        Map.of(
+            "query", must(List.of(anyOf(ENTITY_TYPE_FIELD, Entity.TABLE_COLUMN), should(columns))));
+    List<String> expected = displayNames.stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+
+    awaitResult(
+        "columns sorted by name A to Z", () -> rankedDisplayNames(filter), expected::equals);
+  }
+
   @Test
   void metricNameMatchIsHighlighted(TestNamespace ns) {
     String name = SearchAssetFixtures.uniqueName("zephyrmetric");
@@ -355,7 +376,7 @@ class ExploreQuickFilterIT {
     User owner = createOwner(ns);
     String tagFqn = SearchAssetFixtures.createTag(ns, "MixedCaseTag").getFullyQualifiedName();
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    String serviceName = mixedCase("BucketService");
+    String serviceName = SearchAssetFixtures.uniqueName("BucketService");
     patched("services/databaseServices", service, displayNameOp(serviceName));
     String schemaFqn = DatabaseSchemaTestFactory.createSimple(ns, service).getFullyQualifiedName();
     String tableId =
@@ -443,6 +464,15 @@ class ExploreQuickFilterIT {
     return hits;
   }
 
+  private static List<String> rankedDisplayNames(Map<String, Object> filter) {
+    List<String> names = new ArrayList<>();
+    SearchAssetFixtures.search(DATA_ASSET_INDEX, "", JsonUtils.pojoToJson(filter), NAME_SORT)
+        .path("hits")
+        .path("hits")
+        .forEach(hit -> names.add(displayNameOf(hit)));
+    return names;
+  }
+
   private static String displayNameOf(JsonNode hit) {
     return hit.at("/_source/displayName").asText();
   }
@@ -520,6 +550,19 @@ class ExploreQuickFilterIT {
         .withName(ns.prefix(name))
         .withDatabaseSchema(SearchAssetFixtures.createSchema(ns).getFullyQualifiedName())
         .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)));
+  }
+
+  private static CreateTable columnsTableRequest(TestNamespace ns, List<String> displayNames) {
+    return tableRequest(ns, SearchAssetFixtures.uniqueName("columns"))
+        .withColumns(
+            displayNames.stream()
+                .map(
+                    name ->
+                        new Column()
+                            .withName(name)
+                            .withDisplayName(name)
+                            .withDataType(ColumnDataType.BIGINT))
+                .toList());
   }
 
   private static String idOf(EntityInterface<?> entity) {

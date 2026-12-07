@@ -12,11 +12,10 @@
  */
 
 /**
- * playwright/e2e/Pages/ExploreTree.spec.ts, the copy field link tests (L547,
- * L564, L581, L623): a SearchIndex or APIEndpoint field's copy button puts
- * the field's URL (`/<type>/<field FQN>`) on the clipboard; opening that URL
- * shows the field's detail panel, and closing the panel takes the URL back to
- * the entity's.
+ * playwright/e2e/Pages/ExploreTree.spec.ts, the copy field link tests: a
+ * SearchIndex or APIEndpoint field's copy button puts the field's URL
+ * (`/<type>/<field FQN>`) on the clipboard; opening that URL shows the field's
+ * detail panel, and closing the panel takes the URL back to the entity's.
  *
  * The clipboard is read through a spy on `navigator.clipboard.writeText`, as
  * `entityAdmin.contract.tsx` does: the browser API the app calls, not our

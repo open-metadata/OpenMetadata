@@ -436,7 +436,8 @@ test.describe('Explore page', () => {
 
   test(
     'Check the listing of tags',
-    migratedTo.javaIT(
+    migratedTo.split(
+      TREE_TEST,
       'ExploreQuickFilterIT#exploreAliasesBucketEveryEntityType'
     ),
     async ({ page }) => {

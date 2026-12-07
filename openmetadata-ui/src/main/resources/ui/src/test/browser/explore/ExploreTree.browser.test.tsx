@@ -20,11 +20,11 @@
  * chips and `browsePath`, the service-type drill-down, the selection kept
  * across selects, chip removals and reloads, and the Governance leaves.
  *
- * playwright/e2e/Pages/ExploreTree.spec.ts: "Explore Tree" (L90), "Verify
- * Database and Database Schema available in explore tree" (L283), "Verify
- * charts are visible in explore tree" (L468), "Verify columns are visible in
- * explore tree hierarchy" (L665) and "Clicking Columns node filters search
- * results to show only columns" (L699).
+ * playwright/e2e/Pages/ExploreTree.spec.ts: "Explore Tree", "Verify
+ * Database and Database Schema available in explore tree", "Verify
+ * charts are visible in explore tree", "Verify columns are visible in
+ * explore tree hierarchy" and "Clicking Columns node filters search
+ * results to show only columns".
  *
  * Real page; only the network is mocked. The tree's aggregations are answered
  * from a small asset list filtered by each request's own filter, so a count

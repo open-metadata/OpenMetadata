@@ -421,7 +421,7 @@ public final class SearchAssetFixtures {
             .create(
                 new CreateDomain()
                     .withName(ns.prefix(uniqueName("domain")))
-                    .withDisplayName(mixedCase(displayName))
+                    .withDisplayName(uniqueName(displayName))
                     .withDomainType(CreateDomain.DomainType.AGGREGATE)
                     .withDescription(DESCRIPTION)));
   }
@@ -432,7 +432,7 @@ public final class SearchAssetFixtures {
         .create(
             new CreateDataProduct()
                 .withName(ns.prefix(uniqueName("product")))
-                .withDisplayName(mixedCase("ExploreProduct"))
+                .withDisplayName(uniqueName("ExploreProduct"))
                 .withDomains(List.of(domain.getFullyQualifiedName()))
                 .withDescription(DESCRIPTION));
   }
@@ -457,12 +457,7 @@ public final class SearchAssetFixtures {
                 new CreateUser()
                     .withName(name)
                     .withEmail(name + "@test.om.org")
-                    .withDisplayName(mixedCase("ExploreOwner"))));
-  }
-
-  /** A unique value that keeps the capitals of {@code base}, so lowercasing it changes it. */
-  static String mixedCase(String base) {
-    return uniqueName(base);
+                    .withDisplayName(uniqueName("ExploreOwner"))));
   }
 
   static OpenMetadataClient client() {

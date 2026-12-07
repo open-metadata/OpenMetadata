@@ -18,7 +18,7 @@
  * cannot hold it, an impossible deep-linked filter shows the empty state and
  * Clear All recovers it, and a tree click keeps the paging params. Real page;
  * only the network is mocked. Which documents a filter matches is the search
- * server's concern (SearchResourceIT).
+ * server's concern (ExploreQuickFilterIT).
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
@@ -88,6 +88,11 @@ const urlParam = (key: string) =>
 const pickQuickFilter = async (label: string, option: string) => {
   await userEvent.click(page.getByTestId(`search-dropdown-${label}`));
   await userEvent.click(menu().getByTestId(option));
+
+  await expect
+    .element(menu().getByTestId(option))
+    .toHaveAttribute('aria-checked', 'true');
+
   await userEvent.keyboard('{Escape}');
 
   await expect.element(menu()).not.toBeInTheDocument();

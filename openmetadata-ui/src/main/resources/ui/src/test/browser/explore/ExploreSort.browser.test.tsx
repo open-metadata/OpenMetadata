@@ -19,7 +19,9 @@
  * tab replaces the default sort it cannot offer with its own, and keeps a
  * valid one from the URL, in the request and in the label alike. Real page;
  * only the network is mocked. That the server sorts by `displayName.keyword`
- * is the search server's concern (SearchResourceIT).
+ * is the search server's concern (ExploreQuickFilterIT
+ * nameSortOrdersEachDataAssetTypeByDisplayName and
+ * nameSortOrdersColumnsByDisplayName).
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';

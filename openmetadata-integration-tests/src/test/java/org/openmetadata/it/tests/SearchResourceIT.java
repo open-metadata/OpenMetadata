@@ -906,6 +906,7 @@ public class SearchResourceIT {
 
   private static final String DELETED_PARAM = "deleted";
   private static final String SCHEMA_AGGREGATION_FIELD = "databaseSchema.displayName.keyword";
+  private static final String TREE_SCHEMA_AGGREGATION = "databaseSchema.displayName";
   private static final String OWNER_FIELD = "ownerDisplayName";
   private static final String DOMAIN_FIELD = "domains.displayName.keyword";
   private static final String LONG_DESCRIPTION =
@@ -1795,11 +1796,11 @@ public class SearchResourceIT {
             createTableIn(ns, keptSchema, "kept_one"),
             createTableIn(ns, keptSchema, "kept_two"),
             createTableIn(ns, otherSchema, "other_one"));
+    // The filter field is lowercase-normalised; the tree's bucket keys are the labels it shows.
     String keptKey = keptName.toLowerCase(Locale.ROOT);
-    String otherKey = otherName.toLowerCase(Locale.ROOT);
 
-    awaitSchemaBuckets(schemaFilter(ids, List.of()), Map.of(keptKey, 2, otherKey, 1));
-    awaitSchemaBuckets(schemaFilter(ids, List.of(keptKey)), Map.of(keptKey, 2));
+    awaitSchemaBuckets(schemaFilter(ids, List.of()), Map.of(keptName, 2, otherName, 1));
+    awaitSchemaBuckets(schemaFilter(ids, List.of(keptKey)), Map.of(keptName, 2));
   }
 
   private static String createAggregationSchema(String databaseFqn, String name) {
@@ -1834,11 +1835,16 @@ public class SearchResourceIT {
         expected::equals);
   }
 
+  /**
+   * The schema level of Explore's tree: its count request searches {@code dataAsset} and reads the
+   * global {@code databaseSchema.displayName} aggregation, not the table index's own.
+   */
   private static Map<String, Integer> schemaBucketCounts(String queryFilter) {
     Map<String, Integer> counts = new HashMap<>();
-    SearchAssetFixtures.search(TABLE_INDEX, "", queryFilter, Map.of(DELETED_PARAM, "false"))
+    SearchAssetFixtures.search(
+            SearchAssetFixtures.DATA_ASSET_INDEX, "", queryFilter, Map.of(DELETED_PARAM, "false"))
         .path("aggregations")
-        .path("sterms#" + SCHEMA_AGGREGATION_FIELD)
+        .path("sterms#" + TREE_SCHEMA_AGGREGATION)
         .path("buckets")
         .forEach(
             bucket -> counts.put(bucket.path("key").asText(), bucket.path("doc_count").asInt()));

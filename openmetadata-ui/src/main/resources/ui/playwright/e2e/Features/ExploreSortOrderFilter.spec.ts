@@ -29,7 +29,7 @@ import { sidebarClick } from '../../utils/sidebar';
 // Every type's leg now has a browser test and a Java IT, so the describe carries the tags.
 const MIGRATED = migratedTo.split(
   'src/test/browser/explore/ExploreSort.browser.test.tsx',
-  'ExploreQuickFilterIT#nameSortOrdersEachDataAssetTypeByDisplayName'
+  'ExploreQuickFilterIT#nameSortOrdersEachDataAssetTypeByDisplayName, ExploreQuickFilterIT#nameSortOrdersColumnsByDisplayName'
 );
 
 test.describe(
