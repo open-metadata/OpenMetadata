@@ -168,11 +168,8 @@ const EXPLICIT_ONLY = [Operation.Impersonate, Operation.ExecuteSparqlQuery];
  * every View* and `EditAll` every Edit* one. Unmatched operations come back
  * `notAllow`, not `deny`; `deny` only results from an explicit deny rule.
  */
-const grantedBy = (operation: Operation): Operation[] => {
-  if (EXPLICIT_ONLY.includes(operation)) {
-    return [operation];
-  }
-
+/** The rules that match `operation` by subsumption: All, ViewAll for View*, EditAll for Edit*. */
+const subsumersOf = (operation: Operation): Operation[] => {
   if (operation.startsWith('View')) {
     return [Operation.All, Operation.ViewAll, operation];
   }
@@ -184,8 +181,22 @@ const grantedBy = (operation: Operation): Operation[] => {
   return [Operation.All, operation];
 };
 
+const grantedBy = (operation: Operation): Operation[] =>
+  EXPLICIT_ONLY.includes(operation) ? [operation] : subsumersOf(operation);
+
+/**
+ * Deny rules subsume too, and only Impersonate is exempt
+ * (EXPLICIT_GRANT_ONLY_OPERATIONS): a deny on All still denies
+ * ExecuteSparqlQuery, which an allow on All does not grant.
+ */
+const deniedBy = (operation: Operation): Operation[] =>
+  operation === Operation.Impersonate ? [operation] : subsumersOf(operation);
+
 const isAllowed = (allowed: Operation[], operation: Operation) =>
   grantedBy(operation).some((grant) => allowed.includes(grant));
+
+const isDenied = (denied: Operation[], operation: Operation) =>
+  deniedBy(operation).some((deny) => denied.includes(deny));
 
 /**
  * The entity a lookup is about. Without one (the resource-level lookups) the
@@ -230,10 +241,8 @@ const accessFor = (
   if (persona.user.isAdmin) {
     return 'allow';
   }
-  // A deny on All, ViewAll or EditAll denies the operations it covers, as
-  // CompiledRule.matchesBySubsumption does for deny rules.
   if (
-    isAllowed(
+    isDenied(
       [...(persona.denied ?? []), ...(persona.deniedOn?.[resource] ?? [])],
       operation
     )

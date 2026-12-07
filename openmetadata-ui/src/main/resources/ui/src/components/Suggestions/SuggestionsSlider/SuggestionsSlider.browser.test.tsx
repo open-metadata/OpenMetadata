@@ -129,7 +129,7 @@ const rejectAll = () => page.getByTestId('reject-all-suggestions');
 
 describe('Suggestions slider bulk actions', suiteTimeout(90_000), () => {
   test(
-    'an admin accepts or rejects every suggestion type in bulk',
+    'an admin is offered bulk accept and reject for every suggestion type',
     async () => {
       await openSuggestions(ADMIN, [DESCRIPTION, TAG]);
 
