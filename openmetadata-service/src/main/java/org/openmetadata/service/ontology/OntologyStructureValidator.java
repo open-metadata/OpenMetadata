@@ -23,6 +23,7 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyRelease;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.OntologyAxiomType;
 import org.openmetadata.schema.type.OntologyProfileViolation;
@@ -35,6 +36,7 @@ import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.schema.type.OntologyReleaseStructureIssue;
 import org.openmetadata.service.exception.OntologyValidationException;
 import org.openmetadata.service.rdf.OwlEntityDeclarations;
+import org.openmetadata.service.rdf.OwlEntityDeclarations.EntityKind;
 
 /** Structural and OWL 2 DL checks for the supported authoring model; no logical reasoning. */
 public final class OntologyStructureValidator {
@@ -199,6 +201,7 @@ public final class OntologyStructureValidator {
                                   case OntologyConcept concept -> MemberKind.CONCEPT;
                                   case OntologyProperty property -> MemberKind.PROPERTY;
                                   case OntologyAxiom axiom -> MemberKind.AXIOM;
+                                  case OntologyShape shape -> MemberKind.SHAPE;
                                   default -> throw new IllegalArgumentException(
                                       "Unsupported ontology definition");
                                 }),
@@ -268,6 +271,12 @@ public final class OntologyStructureValidator {
             blockers.add(other.getEntityReference());
           }
         }
+        case OntologyShape shape -> {
+          if (OntologyReferences.collect(shape).stream()
+              .anyMatch(reference -> reference.getIri().toString().equals(iri))) {
+            blockers.add(shape.getEntityReference());
+          }
+        }
         default -> {}
       }
     }
@@ -307,6 +316,7 @@ public final class OntologyStructureValidator {
             OntologyProfileViolationCode.UNDECLARED_PROPERTY);
       }
       case OntologyAxiom axiom -> validateAxiom(definition.member(), axiom);
+      case OntologyShape shape -> validateShape(definition.member(), shape);
       default -> {}
     }
   }
@@ -341,6 +351,41 @@ public final class OntologyStructureValidator {
     }
   }
 
+  /**
+   * A shape holds up only if the class it targets and every class and property it names exist in
+   * the same release, and its constraints can be satisfied at all.
+   */
+  private void validateShape(final OntologyReleaseMember member, final OntologyShape shape) {
+    OntologyShapeRules.validate(shape).forEach(violation -> add(member, violation));
+    requireClass(member, shape.getTargetConcept(), "/targetConcept");
+    final var constraints = listOrEmpty(shape.getConstraints());
+    for (int index = 0; index < constraints.size(); index++) {
+      final var constraint = constraints.get(index);
+      if (constraint == null) {
+        continue;
+      }
+      final String path = "/constraints/" + index;
+      if (constraint.getPath() != null) {
+        requireProperty(member, constraint.getPath(), null, path + "/path");
+      }
+      if (constraint.getClassIri() != null) {
+        requireClass(member, constraint.getClassIri(), path + "/classIri");
+      }
+    }
+  }
+
+  private void requireClass(final OntologyReleaseMember member, final URI iri, final String path) {
+    if (iri != null
+        && !concepts.contains(iri.toString())
+        && OwlEntityDeclarations.vocabularyKind(iri.toString()) != EntityKind.CLASS) {
+      add(
+          member,
+          OntologyProfileViolationCode.UNDECLARED_CLASS,
+          path,
+          "Declare or import the referenced class: " + iri);
+    }
+  }
+
   private static boolean isIdentityAssertion(final OntologyAxiom axiom) {
     return axiom.getAxiomType() == OntologyAxiomType.OBJECT_PROPERTY_ASSERTION
         && axiom.getPropertyIri() != null
@@ -371,6 +416,7 @@ public final class OntologyStructureValidator {
           "/kind",
           "The closure declares incompatible property kinds for " + property.getIri());
     }
+    validateDisplayName(member, property);
     if (property.getInverse() != null) {
       requireProperty(member, property.getInverse(), OntologyPropertyKind.OBJECT, "/inverse");
     }
@@ -399,6 +445,38 @@ public final class OntologyStructureValidator {
               : "/propertyChain",
           "Property chains, inverses and superproperties do not admit a regular property order");
     }
+  }
+
+  /** A class has at most one data property that names its instances. */
+  private void validateDisplayName(
+      final OntologyReleaseMember member, final OntologyProperty property) {
+    if (!Boolean.TRUE.equals(property.getIsDisplayName())) {
+      return;
+    }
+    final Set<String> domain =
+        listOrEmpty(property.getDomain()).stream().map(URI::toString).collect(Collectors.toSet());
+    properties.values().stream()
+        .flatMap(List::stream)
+        .filter(other -> !other.getId().equals(property.getId()))
+        .filter(other -> Boolean.TRUE.equals(other.getIsDisplayName()))
+        .filter(other -> !Boolean.TRUE.equals(other.getDeleted()))
+        .filter(
+            other ->
+                listOrEmpty(other.getDomain()).stream()
+                    .map(URI::toString)
+                    .anyMatch(domain::contains))
+        .findFirst()
+        .ifPresent(
+            other ->
+                add(
+                    member,
+                    OntologyProfileViolationCode.DUPLICATE_DISPLAY_NAME,
+                    "/isDisplayName",
+                    "A class has at most one display-name property, but "
+                        + property.getIri()
+                        + " and "
+                        + other.getIri()
+                        + " both name the same class"));
   }
 
   private void validateSimplePropertyUse(

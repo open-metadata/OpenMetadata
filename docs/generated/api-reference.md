@@ -1379,6 +1379,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `POST` | `/v1/ontologies/{id}/library/{packId}/preview` | Preview verified library modules as native ontology draft operations |
 | `POST` | `/v1/ontologies/{id}/library/{packId}/review` | Review verified library modules item by item before they install |
 | `POST` | `/v1/ontologies/{id}/library/{packId}/summary` | Review verified library modules without returning draft operations |
+| `GET` | `/v1/ontologies/{id}/mappingHealth` | List what the table bindings of an ontology's classes still need before their rows can be read as records, from catalog metadata alone |
 | `GET` | `/v1/ontologies/{id}/references` | Find working definitions that reference an exact IRI in this ontology |
 | `GET` | `/v1/ontologies/{id}/releases` | List this ontology's sealed releases, newest first |
 | `POST` | `/v1/ontologies/{id}/releases` | Capture immutable ontology release content |
