@@ -16,6 +16,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 
 from metadata.generated.schema.api.services.createDatabaseService import CreateDatabaseServiceRequest
 from metadata.generated.schema.entity.data.table import CompressionStrategy, ConstraintType, Table, TableType
@@ -23,11 +24,21 @@ from metadata.generated.schema.entity.services.connections.testConnectionDefinit
     TestConnectionDefinition,
 )
 from metadata.generated.schema.entity.services.connections.testConnectionResult import StatusType
-from metadata.generated.schema.entity.services.databaseService import DatabaseService, DatabaseServiceType
+from metadata.generated.schema.entity.services.databaseService import (
+    DatabaseConnection,
+    DatabaseService,
+    DatabaseServiceType,
+)
 from metadata.generated.schema.entity.services.serviceType import ServiceType
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.source.connections import create_connection
 from metadata.ingestion.source.database.cloudberry.lineage import CloudberryLineageSource
-from metadata.ingestion.source.database.cloudberry.metadata import CloudberrySource
+from metadata.ingestion.source.database.cloudberry.metadata import (
+    GET_COMPRESSION,
+    GET_DISTRIBUTION_KEYS,
+    GET_PARTITION_KEYS,
+    CloudberrySource,
+)
 from metadata.ingestion.source.models import TableView
 from metadata.utils.service_spec.service_spec import import_source_class
 from metadata.workflow.metadata import MetadataWorkflow
@@ -56,6 +67,122 @@ def metadata_client():
         definition if entity is TestConnectionDefinition and fqn == "Cloudberry.testConnectionDefinition" else None
     )
     return client
+
+
+@pytest.fixture
+def cloudberry_source(source_config, metadata_client):
+    source = CloudberrySource.create(source_config, metadata_client)
+    source.context.get().upsert("database_service", "cloudberry_test")
+    source.context.get().upsert("database", "om_cloudberry")
+    source.context.get().upsert("database_schema", "warehouse")
+    try:
+        yield source
+    finally:
+        source.close()
+
+
+@pytest.mark.parametrize("failed_query", [GET_DISTRIBUTION_KEYS, GET_PARTITION_KEYS])
+def test_catalog_failure_preserves_discovered_table(cloudberry_source, monkeypatch, failed_query):
+    source = cloudberry_source
+    execute = source.connection.execute
+
+    def fail_catalog_read(statement, *args, **kwargs):
+        if statement is failed_query:
+            raise SQLAlchemyError("catalog unavailable")
+        return execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(source.connection, "execute", fail_catalog_read)
+    [result] = list(source.yield_table(("base", TableType.Regular)))
+    assert result.left is not None
+    assert "cloudberry_test.om_cloudberry.warehouse.base" in source.database_source_state
+
+
+def test_catalog_includes_database_without_connect_permission(cloudberry_source):
+    cloudberry_source.service_connection.ingestAllDatabases = True
+    assert "om_cloudberry_no_connect" in cloudberry_source.get_database_names_raw()
+    assert "om_cloudberry_no_connect" not in cloudberry_source.get_database_names()
+
+
+@pytest.mark.parametrize("database", ["om_cloudberry", "om_cloudberry_second"])
+def test_driver_options_cannot_change_selected_database(cloudberry_connection, database):
+    config = DatabaseConnection.model_validate(
+        {
+            "config": {
+                **cloudberry_connection.config.model_dump(),
+                "database": database,
+                "connectionOptions": {"dbname": "postgres"},
+                "connectionArguments": {"database": "postgres"},
+            }
+        }
+    ).config
+    with create_connection(config) as owner, owner.client.connect() as connection:
+        assert connection.exec_driver_sql("SELECT current_database()").scalar_one() == database
+
+
+@pytest.mark.parametrize("table", ["expression_partition", "mixed_partition"])
+def test_expression_partition_does_not_publish_partial_keys(cloudberry_source, table):
+    assert cloudberry_source.get_table_partition_details(table, "physical_metadata", cloudberry_source.inspector) == (
+        True,
+        None,
+    )
+
+
+@pytest.fixture
+def compression_source(cloudberry_source, metadata_client):
+    source = cloudberry_source
+    source.schema_entity_source_state.add("cloudberry_test.om_cloudberry.physical_metadata")
+    tables = {
+        f"cloudberry_test.om_cloudberry.physical_metadata.{name}": Table(
+            id=uuid4(),
+            name=name,
+            fullyQualifiedName=f"cloudberry_test.om_cloudberry.physical_metadata.{name}",
+            columns=[],
+        )
+        for name, _, _ in source.connection.execute(GET_COMPRESSION, {"schema": "physical_metadata"})
+    }
+    source.database_source_state.update(tables)
+    metadata_client.get_by_name.side_effect = lambda *, entity, fqn: tables[fqn]
+    metadata_client.patch.side_effect = lambda **kwargs: tables.update(
+        {kwargs["destination"].fullyQualifiedName.root: kwargs["destination"]}
+    )
+    return source, tables
+
+
+@pytest.mark.parametrize("operation", ["get_by_name", "patch", "missing"])
+def test_compression_table_failure_does_not_stop_remaining_tables(compression_source, metadata_client, operation):
+    source, tables = compression_source
+    first, *remaining = tables
+    method = getattr(metadata_client, "get_by_name" if operation == "missing" else operation)
+    original = method.side_effect
+
+    def fail_first(**kwargs):
+        table_fqn = kwargs["source"].fullyQualifiedName.root if operation == "patch" else kwargs["fqn"]
+        if table_fqn == first:
+            if operation == "missing":
+                return None
+            raise RuntimeError("table unavailable")
+        return original(**kwargs)
+
+    method.side_effect = fail_first
+    errors = [result.left for result in source.yield_table_compression() if result.left]
+    assert [error.name for error in errors] == [first]
+    assert all(tables[name].compressionEnabled is not None for name in remaining)
+
+
+def test_compression_schema_failure_does_not_stop_other_schemas(compression_source, monkeypatch):
+    source, tables = compression_source
+    source.schema_entity_source_state.add("cloudberry_test.om_cloudberry.unreadable_schema")
+    execute = source.connection.execute
+
+    def fail_schema(statement, params=None, **kwargs):
+        if statement is GET_COMPRESSION and params["schema"] == "unreadable_schema":
+            raise SQLAlchemyError("schema unavailable")
+        return execute(statement, params, **kwargs)
+
+    monkeypatch.setattr(source.connection, "execute", fail_schema)
+    errors = [result.left for result in source.yield_table_compression() if result.left]
+    assert len(errors) == 1 and "unreadable_schema" in errors[0].name
+    assert all(table.compressionEnabled is not None for table in tables.values())
 
 
 def test_cloudberry_reflects_the_catalog(source_config, metadata_client):

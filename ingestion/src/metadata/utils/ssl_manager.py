@@ -599,6 +599,9 @@ def _(connection):
 
 
 def get_ssl_connection(service_config):
+    if isinstance(service_config, CloudberryConnection):
+        # Its connection owner must propagate TLS errors instead of falling back to an unconfigured engine.
+        return get_connection(service_config)
     try:
         # To be cleaned up as part of https://github.com/open-metadata/OpenMetadata/issues/15913
         ssl_manager: SSLManager = check_ssl_and_init(service_config)

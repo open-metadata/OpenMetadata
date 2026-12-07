@@ -67,7 +67,7 @@ const row = (i: number) =>
 const openList = async (url: string, persona: Persona = ADMIN) => {
   queryClient.clear();
   servePersona(persona);
-  const calls = serveTestCases(testCases);
+  const calls = serveTestCases(testCases, persona);
   await renderApp(url, persona.user);
   await networkIdle();
 

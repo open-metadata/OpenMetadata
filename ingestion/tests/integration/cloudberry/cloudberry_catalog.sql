@@ -22,6 +22,8 @@ CREATE FOREIGN TABLE warehouse.foreign_events (id int) SERVER om_files
 GRANT USAGE ON SCHEMA warehouse TO om_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA warehouse TO om_reader;
 CREATE DATABASE om_cloudberry_second;
+CREATE DATABASE om_cloudberry_no_connect;
+REVOKE CONNECT ON DATABASE om_cloudberry_no_connect FROM PUBLIC;
 
 CREATE SCHEMA physical_metadata;
 CREATE TABLE physical_metadata.composite_distribution (
@@ -35,6 +37,10 @@ CREATE TABLE physical_metadata.compressed_column (id int, payload text)
     USING ao_column WITH (compresstype=zstd, compresslevel=19) DISTRIBUTED BY (id);
 CREATE TABLE physical_metadata.uncompressed (id int, payload text)
     USING ao_column WITH (compresstype=none) DISTRIBUTED RANDOMLY;
+CREATE TABLE physical_metadata.expression_partition (id int)
+    DISTRIBUTED BY (id) PARTITION BY RANGE ((id + 1));
+CREATE TABLE physical_metadata.mixed_partition (id int)
+    DISTRIBUTED BY (id) PARTITION BY RANGE (id, (id + 1));
 GRANT USAGE ON SCHEMA physical_metadata TO om_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA physical_metadata TO om_reader;
 

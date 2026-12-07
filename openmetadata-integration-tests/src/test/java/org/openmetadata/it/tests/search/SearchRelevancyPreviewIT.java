@@ -21,11 +21,14 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.search.FieldBoost;
 import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.search.PreviewSearchRequest;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 
 /**
  * Relevancy coverage driven through {@code POST /v1/search/preview}: each test indexes a small,
@@ -43,6 +46,7 @@ import org.openmetadata.schema.search.PreviewSearchRequest;
 class SearchRelevancyPreviewIT {
 
   private static final String TABLE_INDEX = "table";
+  private static final String COLUMN_INDEX = "tableColumn";
   private static final String TIER_FIELD = "tier.tagFQN";
   private static final String TIER_1 = "Tier.Tier1";
   private static final String TIER_2 = "Tier.Tier2";
@@ -296,6 +300,43 @@ class SearchRelevancyPreviewIT {
         .as("an explicit deleted=true must preview the soft-deleted entity instead")
         .contains(softDeletedId)
         .doesNotContain(liveId);
+  }
+
+  /** Settings &gt; Search &gt; Column previews against the {@code tableColumn} asset type. */
+  @Test
+  void previewSearchesTheColumnIndex(final TestNamespace ns) {
+    final String columnName = RelevancyFixtures.uniqueToken("col");
+    final DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    final Table table =
+        SdkClients.adminClient()
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.prefix("preview_columns"))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withColumns(
+                        List.of(
+                            new Column().withName(columnName).withDataType(ColumnDataType.INT))));
+    final String columnFqn = table.getFullyQualifiedName() + "." + columnName;
+    final PreviewSearchRequest request =
+        SearchSettingsTestHelper.previewRequest(columnName, COLUMN_INDEX, currentSettings(), 10)
+            .withFetchSource(true);
+
+    Awaitility.await("column preview returns " + columnFqn)
+        .atMost(INDEXED_TIMEOUT)
+        .pollInterval(RANK_POLL)
+        .pollDelay(Duration.ZERO)
+        .ignoreExceptions()
+        .untilAsserted(() -> assertThat(previewFqns(request)).contains(columnFqn));
+  }
+
+  private static List<String> previewFqns(final PreviewSearchRequest request) {
+    final List<String> fqns = new ArrayList<>();
+    SearchSettingsTestHelper.preview(server, request)
+        .path("hits")
+        .path("hits")
+        .forEach(hit -> fqns.add(hit.path("_source").path("fullyQualifiedName").asText()));
+    return fqns;
   }
 
   private static SearchSettings boostTier(final SearchSettings base, final String tierFqn) {

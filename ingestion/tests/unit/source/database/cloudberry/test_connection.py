@@ -10,6 +10,9 @@
 #  limitations under the License.
 """Tests for Cloudberry connection discovery."""
 
+from pathlib import Path
+
+import psycopg2
 import pytest
 
 from metadata.generated.schema.entity.services.connections.database.cloudberryConnection import (
@@ -18,7 +21,97 @@ from metadata.generated.schema.entity.services.connections.database.cloudberryCo
 from metadata.generated.schema.entity.services.databaseService import DatabaseConnection
 from metadata.ingestion.source.connections import create_connection
 from metadata.utils.filters import filter_by_schema
-from metadata.utils.ssl_manager import check_ssl_and_init
+from metadata.utils.ssl_manager import check_ssl_and_init, get_ssl_connection
+
+
+@pytest.fixture
+def cloudberry_config():
+    return CloudberryConnection.model_validate(
+        {
+            "username": "catalog",
+            "authType": {"password": "test-password"},
+            "hostPort": "localhost:5432",
+            "database": "analytics",
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "database", ["analytics?application_name=other", "analytics/name", "dbname=other", "analytics #1"]
+)
+def test_selected_database_is_a_literal_driver_value(cloudberry_config, monkeypatch, database):
+    config = CloudberryConnection.model_validate(
+        {
+            **cloudberry_config.model_dump(),
+            "database": database,
+            "connectionOptions": {"dbname": "other"},
+            "connectionArguments": {"database": "other"},
+        }
+    )
+    captured = {}
+
+    def connect(*args, **kwargs):
+        captured.update(kwargs)
+        raise RuntimeError("driver reached")
+
+    monkeypatch.setattr(psycopg2, "connect", connect)
+    with create_connection(config) as owner, pytest.raises(RuntimeError, match="driver reached"):
+        owner.client.connect()
+    assert captured["dbname"] == database
+    assert "database" not in captured
+    assert "application_name" not in captured
+
+
+@pytest.mark.parametrize("field", ["caCertificate", "sslCertificate", "sslKey"])
+def test_tls_materialization_failure_prevents_connection(cloudberry_config, monkeypatch, field):
+    config = CloudberryConnection.model_validate(
+        {**cloudberry_config.model_dump(), "sslMode": "require", "sslConfig": {field: "certificate"}}
+    )
+
+    def cannot_write(*args, **kwargs):
+        raise OSError("certificate could not be written")
+
+    monkeypatch.setattr("metadata.utils.secure_tempfile.tempfile.mkstemp", cannot_write)
+    with pytest.raises(OSError, match="certificate could not be written"):
+        get_ssl_connection(config)
+
+
+def test_verify_full_without_ca_prevents_connection(cloudberry_config):
+    config = CloudberryConnection.model_validate({**cloudberry_config.model_dump(), "sslMode": "verify-full"})
+    with pytest.raises(ValueError, match="CA certificate is required"):
+        get_ssl_connection(config)
+
+
+@pytest.mark.parametrize("mode", [None, "disable"])
+def test_certificate_requires_enabled_tls(cloudberry_config, mode):
+    config = CloudberryConnection.model_validate(
+        {**cloudberry_config.model_dump(), "sslMode": mode, "sslConfig": {"caCertificate": "certificate"}}
+    )
+    with pytest.raises(ValueError, match="requires an enabled sslMode"):
+        get_ssl_connection(config)
+
+
+def test_connection_applies_tls_before_reaching_driver(cloudberry_config, monkeypatch):
+    config = CloudberryConnection.model_validate(
+        {**cloudberry_config.model_dump(), "sslMode": "verify-full", "sslConfig": {"caCertificate": "certificate"}}
+    )
+    captured = {}
+
+    def connect(*args, **kwargs):
+        captured.update(kwargs)
+        assert Path(kwargs["sslrootcert"]).read_text() == "certificate"
+        raise RuntimeError("driver reached")
+
+    monkeypatch.setattr(psycopg2, "connect", connect)
+    engine = get_ssl_connection(config)
+    try:
+        with pytest.raises(RuntimeError, match="driver reached"):
+            engine.connect()
+    finally:
+        engine.dispose()
+    assert captured["sslmode"] == "verify-full"
+    assert not Path(captured["sslrootcert"]).exists()
+    assert config.connectionArguments is None
 
 
 @pytest.mark.parametrize(

@@ -906,6 +906,10 @@ export interface ColumnProfile {
      */
     nullCount?: number;
     /**
+     * No. of null and empty string values in a column.
+     */
+    nullMissingCount?: number;
+    /**
      * No.of null value proportion in columns.
      */
     nullProportion?: number;
@@ -1405,6 +1409,7 @@ export enum DatabaseServiceType {
     Doris = "Doris",
     Dremio = "Dremio",
     Druid = "Druid",
+    DuckDB = "DuckDB",
     DynamoDB = "DynamoDB",
     Epic = "Epic",
     Exasol = "Exasol",

@@ -13,6 +13,7 @@
 
 import { APIRequestContext, Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { performAdminLogin } from '../../../utils/admin';
 import { getApiContext, redirectToHomePage, uuid } from '../../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
@@ -169,67 +170,75 @@ test.describe(
   'Git sink token mask round trip',
   { tag: `${DOMAIN_TAGS.GOVERNANCE}:Workflows` },
   () => {
-    test('saving the sink without typing a token keeps the stored token', async ({
-      page,
-      workflowName,
-    }) => {
-      await redirectToHomePage(page);
-      const { sidebar, tokenInput } = await openSinkTokenInput(
-        page,
-        workflowName
-      );
+    test(
+      'saving the sink without typing a token keeps the stored token',
+      migratedTo.split(
+        'src/test/browser/workflows/WorkflowBuilder.browser.test.tsx',
+        'WorkflowDefinitionResourceIT#test_sinkTaskCredentialsAreMaskedInResponses'
+      ),
+      async ({ page, workflowName }) => {
+        await redirectToHomePage(page);
+        const { sidebar, tokenInput } = await openSinkTokenInput(
+          page,
+          workflowName
+        );
 
-      await expect(tokenInput).toHaveValue(SECRET_MASK);
+        await expect(tokenInput).toHaveValue(SECRET_MASK);
 
-      await tokenInput.focus();
+        await tokenInput.focus();
 
-      await expect(tokenInput).toHaveValue('');
+        await expect(tokenInput).toHaveValue('');
 
-      // The sidebar keeps focus inside itself, so leave the field for another
-      // field of the sidebar, as a user does.
-      await sidebar.getByTestId('base-path-input').locator('input').focus();
+        // The sidebar keeps focus inside itself, so leave the field for another
+        // field of the sidebar, as a user does.
+        await sidebar.getByTestId('base-path-input').locator('input').focus();
 
-      await expect(tokenInput).toHaveValue(SECRET_MASK);
+        await expect(tokenInput).toHaveValue(SECRET_MASK);
 
-      const { sentToken, returnedToken } = await saveSinkAndWorkflow(page);
+        const { sentToken, returnedToken } = await saveSinkAndWorkflow(page);
 
-      expect(sentToken).toBe(SECRET_MASK);
-      expect(returnedToken).toBe(SECRET_MASK);
+        expect(sentToken).toBe(SECRET_MASK);
+        expect(returnedToken).toBe(SECRET_MASK);
 
-      const { apiContext, afterAction } = await getApiContext(page);
+        const { apiContext, afterAction } = await getApiContext(page);
 
-      expect(await getStoredSinkToken(apiContext, workflowName)).toBe(
-        SECRET_MASK
-      );
+        expect(await getStoredSinkToken(apiContext, workflowName)).toBe(
+          SECRET_MASK
+        );
 
-      await afterAction();
-    });
+        await afterAction();
+      }
+    );
 
-    test('a token typed over the mask is saved verbatim', async ({
-      page,
-      workflowName,
-    }) => {
-      await redirectToHomePage(page);
-      const { tokenInput } = await openSinkTokenInput(page, workflowName);
+    test(
+      'a token typed over the mask is saved verbatim',
+      migratedTo.split(
+        'src/test/browser/workflows/WorkflowBuilder.browser.test.tsx',
+        'WorkflowDefinitionResourceIT#test_sinkTaskCredentialsAreMaskedInResponses'
+      ),
+      async ({ page, workflowName }) => {
+        await redirectToHomePage(page);
+        const { tokenInput } = await openSinkTokenInput(page, workflowName);
 
-      await expect(tokenInput).toHaveValue(SECRET_MASK);
+        await expect(tokenInput).toHaveValue(SECRET_MASK);
 
-      await tokenInput.fill(REPLACEMENT_TOKEN);
+        await tokenInput.fill(REPLACEMENT_TOKEN);
 
-      await expect(tokenInput).toHaveValue(REPLACEMENT_TOKEN);
+        await expect(tokenInput).toHaveValue(REPLACEMENT_TOKEN);
 
-      const { sentToken, returnedToken } = await saveSinkAndWorkflow(page);
+        const { sentToken, returnedToken } = await saveSinkAndWorkflow(page);
 
-      expect(sentToken).toBe(REPLACEMENT_TOKEN);
-      expect(returnedToken).toBe(SECRET_MASK);
+        expect(sentToken).toBe(REPLACEMENT_TOKEN);
+        expect(returnedToken).toBe(SECRET_MASK);
 
-      const { apiContext, afterAction } = await getApiContext(page);
+        const { apiContext, afterAction } = await getApiContext(page);
 
-      expect(await getStoredSinkToken(apiContext, workflowName)).toBe(
-        SECRET_MASK
-      );
+        expect(await getStoredSinkToken(apiContext, workflowName)).toBe(
+          SECRET_MASK
+        );
 
-      await afterAction();
-    });
+        await afterAction();
+      }
+    );
   }
 );

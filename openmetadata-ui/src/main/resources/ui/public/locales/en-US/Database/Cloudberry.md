@@ -96,7 +96,7 @@ $$
 $$section
 ### Database Filter Pattern $(id="databaseFilterPattern")
 
-Include or exclude database names with regular expressions. Template databases are excluded by default. These filters narrow the initial database or, when Ingest All Databases is enabled, the discovered databases.
+Include or exclude database names with regular expressions when **Ingest All Databases** is enabled. Template databases are excluded by default. In single-database mode, the connector always scans the configured database.
 $$
 
 $$section

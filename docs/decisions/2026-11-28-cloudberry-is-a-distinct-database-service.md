@@ -1,7 +1,7 @@
 # Cloudberry has a distinct database service type and catalog adapter
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-28 (initial)
+- **Revisions:** v1 2026-11-28 (initial); v2 2026-12-07 (catalog existence, database selection, and TLS failures)
 - **Deciders:** gpby
 - **Guard:** `ingestion/tests/unit/source/database/cloudberry/test_connection.py`, `ingestion/tests/integration/cloudberry/test_catalog.py`, `test_profiler.py`, and `test_data_quality.py` in the same integration directory; cross-language registration is guarded by reviewer
 - **Related:** [#38743](https://github.com/open-metadata/OpenMetadata/issues/38743), [PR #38744](https://github.com/open-metadata/OpenMetadata/pull/38744)
@@ -41,13 +41,21 @@ service specification. Java connection conversion, Python source discovery, and 
 must use the same service identity.
 
 - Always use the `postgresql+psycopg2` connection scheme and password authentication exposed by
-  the Cloudberry connection schema. Reuse `BasicAuthStrategy`, PostgreSQL TLS handling, and
-  `PostgresChecks`, extended with the Cloudberry system schemas above.
+  the Cloudberry connection schema. Reuse the common SQLAlchemy builders, PostgreSQL TLS handling,
+  and `PostgresChecks`, extended with the Cloudberry system schemas above. Build the URL with a
+  literal database name and make the selected database authoritative over connection options and
+  arguments. The connection owner configures TLS before exposing an engine; certificate or key
+  setup failures propagate to metadata, profiler, sampler, and Data Quality callers.
 - Keep Cloudberry catalog SQL in
   [`cloudberry/metadata.py`](../../ingestion/src/metadata/ingestion/source/database/cloudberry/metadata.py).
   Reuse `CommonDbSourceService` and the shared PostgreSQL relation mappings and materialized-view
   support. Do not route Cloudberry through the legacy Greenplum partition queries or add
   Cloudberry branches to the generic PostgreSQL connector.
+- Determine database existence from the catalog independently of `CONNECT` permissions; only
+  connectable databases are scanned. Register a discovered table before reading its physical
+  metadata so a failed lookup cannot make cleanup treat an existing table as deleted. For
+  partition keys containing expressions, preserve the partitioned table type and omit key details
+  rather than publishing an incomplete column list.
 - Use the `POSTGRES` lineage dialect and PostgreSQL-qualified view definitions. Reuse the shared
   SQLAlchemy profiler, sampler, and `SQATestSuiteInterface` for Data Quality. Resolve the database
   from each tested table, including when the connection ingests multiple databases. View lineage
@@ -60,6 +68,7 @@ must use the same service identity.
   `databaseSchema.post_process` on the main thread after all schema workers finish, and limit it
   to the schemas scanned in the current database so the barrier completes before reading tables
   to patch, including when `threads > 1`.
+  Report compression failures per table or schema and continue with the remaining entities.
 
 ## Consequences
 

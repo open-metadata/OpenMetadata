@@ -11,6 +11,7 @@
 
 """Metadata ingestion for Apache Cloudberry."""
 
+import traceback
 from collections.abc import Iterable
 from typing import Any
 
@@ -18,6 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.exc import SQLAlchemyError
 
+from metadata.generated.schema.api.data.createTable import CreateTableRequest
 from metadata.generated.schema.entity.data.table import (
     Column,
     CompressionStrategy,
@@ -33,6 +35,7 @@ from metadata.generated.schema.entity.data.table import (
 from metadata.generated.schema.entity.services.connections.database.cloudberryConnection import (
     CloudberryConnection,
 )
+from metadata.generated.schema.entity.services.ingestionPipelines.status import StackTraceError
 from metadata.generated.schema.metadataIngestion.workflow import Source as WorkflowSource
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
@@ -57,6 +60,13 @@ logger = ingestion_logger()
 GET_DATABASES = text("""
     SELECT datname
     FROM pg_catalog.pg_database
+    WHERE NOT datistemplate
+    ORDER BY datname
+""")
+
+GET_CONNECTABLE_DATABASES = text("""
+    SELECT datname
+    FROM pg_catalog.pg_database
     WHERE datallowconn AND NOT datistemplate
       AND pg_catalog.has_database_privilege(oid, 'CONNECT')
     ORDER BY datname
@@ -79,8 +89,9 @@ GET_PARTITION_KEYS = text("""
     JOIN pg_catalog.pg_class c ON c.oid = p.partrelid
     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
     CROSS JOIN LATERAL unnest(p.partattrs) WITH ORDINALITY AS k(attnum, position)
-    JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
-    WHERE n.nspname = :schema AND c.relname = :table AND NOT a.attisdropped
+    LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
+      AND NOT a.attisdropped
+    WHERE n.nspname = :schema AND c.relname = :table
     ORDER BY k.position
 """)
 
@@ -145,7 +156,11 @@ class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
         if not self.service_connection.ingestAllDatabases:
             yield self.service_connection.database
             return
+        connectable = set(self.connection.execute(GET_CONNECTABLE_DATABASES).scalars())
         for database in self._get_filtered_database_names():
+            if database not in connectable:
+                logger.warning("Skipping Cloudberry database %s without CONNECT access", database)
+                continue
             try:
                 self.set_inspector(database)
                 _ = self.inspector
@@ -164,6 +179,22 @@ class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
     def query_table_names_and_types(self, schema_name: str) -> Iterable[TableNameAndType]:
         for name, kind, external in self.connection.execute(GET_TABLES, {"schema": schema_name}):
             yield TableNameAndType(name=name, type_=TableType.External if external else RELKIND_MAP[kind])
+
+    def yield_table(self, table_name_and_type: tuple[str, TableType]) -> Iterable[Either[CreateTableRequest]]:
+        table_name, _ = table_name_and_type
+        context = vars(self.context.get())
+        table_fqn = fqn.build(
+            self.metadata,
+            entity_type=Table,
+            service_name=context["database_service"],
+            database_name=context["database"],
+            schema_name=context["database_schema"],
+            table_name=table_name,
+            skip_es_search=True,
+        )
+        # A failed physical-metadata lookup does not mean the discovered table was dropped.
+        self.database_source_state.add(table_fqn)
+        yield from super().yield_table(table_name_and_type)
 
     def update_table_constraints(
         self,
@@ -189,9 +220,19 @@ class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
         for schema_fqn in self.schema_entity_source_state:
             service, database, schema = map(fqn.unquote_name, fqn.split(schema_fqn))
             if (service, database) == (context["database_service"], context["database"]):
-                self._patch_schema_compression(schema)
+                try:
+                    yield from self._patch_schema_compression(schema)
+                except Exception as exc:
+                    yield Either(
+                        left=StackTraceError(
+                            name=schema_fqn,
+                            error=f"Could not read Cloudberry schema compression: {exc}",
+                            stackTrace=traceback.format_exc(),
+                        ),
+                        right=None,
+                    )
 
-    def _patch_schema_compression(self, schema_name: str) -> None:
+    def _patch_schema_compression(self, schema_name: str) -> Iterable[Either[Barrier]]:
         context = vars(self.context.get())
         for name, codec, level in self.connection.execute(GET_COMPRESSION, {"schema": schema_name}):
             table_fqn = fqn.build(
@@ -205,28 +246,45 @@ class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
             )
             if not table_fqn or table_fqn not in self.database_source_state:
                 continue
-            table = self.metadata.get_by_name(entity=Table, fqn=table_fqn)
-            if table is None:
-                raise ValueError(f"Cloudberry table {table_fqn} was not persisted before compression metadata")
-            updated = table.model_copy(deep=True)
-            updated.compressionEnabled = bool(codec and codec != "none")
-            updated.compressionCodec = codec if updated.compressionEnabled else None
-            updated.compressionStrategy = (
-                CompressionStrategy(
-                    compressionType=CompressionType.MANUAL,
-                    # Cloudberry permits ZSTD levels up to 19; OpenMetadata represents only 1-9.
-                    compressionLevel=level if level is not None and 1 <= level <= 9 else None,
+            try:
+                table = self.metadata.get_by_name(entity=Table, fqn=table_fqn)
+                if table is None:
+                    yield Either(
+                        left=StackTraceError(
+                            name=table_fqn,
+                            error=f"Cloudberry table {table_fqn} was not persisted before compression metadata",
+                        ),
+                        right=None,
+                    )
+                    continue
+                updated = table.model_copy(deep=True)
+                updated.compressionEnabled = bool(codec and codec != "none")
+                updated.compressionCodec = codec if updated.compressionEnabled else None
+                updated.compressionStrategy = (
+                    CompressionStrategy(
+                        compressionType=CompressionType.MANUAL,
+                        # Cloudberry permits ZSTD levels up to 19; OpenMetadata represents only 1-9.
+                        compressionLevel=level if level is not None and 1 <= level <= 9 else None,
+                    )
+                    if updated.compressionEnabled
+                    else None
                 )
-                if updated.compressionEnabled
-                else None
-            )
-            self.metadata.patch(
-                entity=Table,
-                source=table,
-                destination=updated,
-                allowed_fields=COMPRESSION_FIELDS,
-                skip_on_failure=False,
-            )
+                self.metadata.patch(
+                    entity=Table,
+                    source=table,
+                    destination=updated,
+                    allowed_fields=COMPRESSION_FIELDS,
+                    skip_on_failure=False,
+                )
+            except Exception as exc:
+                yield Either(
+                    left=StackTraceError(
+                        name=table_fqn,
+                        error=f"Could not update Cloudberry table compression: {exc}",
+                        stackTrace=traceback.format_exc(),
+                    ),
+                    right=None,
+                )
 
     def get_table_partition_details(
         self, table_name: str, schema_name: str, inspector: Inspector
@@ -234,6 +292,8 @@ class CloudberrySource(PgMatviewMixin, CommonDbSourceService):
         keys = self.connection.execute(GET_PARTITION_KEYS, {"schema": schema_name, "table": table_name}).all()
         if not keys:
             return False, None
+        if any(column is None for _, column in keys):
+            return True, None
         columns = [
             PartitionColumnDetails(
                 columnName=column,

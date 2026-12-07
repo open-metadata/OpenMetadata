@@ -75,8 +75,11 @@ export interface ContextCardDescriptionProps {
 export interface ContextCardPill {
   id?: string;
   label: string;
-  /** Numbers are shown compact with the exact value on hover. */
-  value?: ReactNode | number;
+  /**
+   * Numbers are shown compact. A `Date` is shown like the status time: relative
+   * under 7 days ("3 days ago"), a date after that.
+   */
+  value?: ReactNode | number | Date;
   /** Colours the value when it needs attention. */
   tone?: ContextCardTone;
   /** The fact needs another request: shows a skeleton. */
@@ -136,4 +139,16 @@ export interface ContextCardVisualProps {
   children?: ReactNode;
   /** `row` wraps badges (data type, HTTP method); `col` stacks full-width bars and steps. @default 'row' */
   direction?: 'row' | 'col';
+}
+
+/** A one-line preview of code, such as a query's SQL; the rest ellipsizes. */
+export interface ContextCardCodeProps {
+  children?: string;
+}
+
+export interface ContextCardStripProps {
+  /** @default 'error' */
+  tone?: ContextCardTone;
+  /** One line, e.g. "Incident · Assigned · Severity 3 · Aaron Johnson". */
+  children: ReactNode;
 }
