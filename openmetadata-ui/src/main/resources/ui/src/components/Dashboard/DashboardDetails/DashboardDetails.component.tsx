@@ -18,7 +18,6 @@ import { AxiosError } from 'axios';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityTabs, EntityType, FqnPart } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
@@ -28,9 +27,9 @@ import { PageType } from '../../../generated/system/ui/uiCustomization';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../../hooks/useFqn';
-import { FeedCounts } from '../../../interface/feed.interface';
 import { restoreDashboard } from '../../../rest/dashboardAPI';
 import connectionsRouterClassBase from '../../../utils/ConnectionsRouterClassBase';
 import {
@@ -41,11 +40,6 @@ import {
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import dashboardDetailsClassBase from '../../../utils/DashboardDetailsClassBase';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
 import {
@@ -83,9 +77,8 @@ const DashboardDetails = ({
   const { entityFqn: decodedDashboardFQN } = useFqn({
     type: EntityType.DASHBOARD,
   });
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.DASHBOARD, decodedDashboardFQN);
   const [isTabExpanded, setIsTabExpanded] = useState(false);
 
   const {
@@ -132,34 +125,6 @@ const DashboardDetails = ({
       );
     }
   }, [permissionsError]);
-
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () =>
-    getFeedCounts(EntityType.DASHBOARD, decodedDashboardFQN, handleFeedCount);
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedDashboardFQN) {
-      fetchEntityTaskCountsInto(decodedDashboardFQN, setFeedCount);
-    }
-  }, [decodedDashboardFQN]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedDashboardFQN) {
-      fetchEntityActivityCountInto(
-        EntityType.DASHBOARD,
-        decodedDashboardFQN,
-        setFeedCount
-      );
-    }
-  }, [decodedDashboardFQN]);
-
-  useEffect(() => {
-    fetchTaskCounts();
-    fetchActivityCount();
-  }, [decodedDashboardFQN]);
 
   const handleTabChange = (activeKey: string) => {
     if (activeKey !== activeTab) {

@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { performAdminLogin } from '../../../utils/admin';
 import { getApiContext, redirectToHomePage } from '../../../utils/common';
@@ -78,78 +79,85 @@ test.describe('Tag suggestion task', () => {
     }
   });
 
-  test('shows the suggested tags as tags and applies them on accept', async ({
-    page,
-  }) => {
-    test.slow();
+  test(
+    'shows the suggested tags as tags and applies them on accept',
+    migratedTo.split(
+      'src/test/browser/tasks/TaskPanel.browser.test.tsx',
+      'TaskResourceIT#testApprovingAColumnTagSuggestionTagsTheColumn'
+    ),
+    async ({ page }) => {
+      test.slow();
 
-    if (!task) {
-      throw new Error('beforeAll did not create the tag suggestion task');
+      if (!task) {
+        throw new Error('beforeAll did not create the tag suggestion task');
+      }
+      const { id: taskEntityId, taskId } = task;
+
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
+      const tableFqn = table.entityResponseData.fullyQualifiedName ?? '';
+
+      try {
+        await test.step('The task card shows the tag, not raw JSON', async () => {
+          await page.goto(
+            `/table/${encodeURIComponent(tableFqn)}/activity_feed/tasks`
+          );
+          await waitForAllLoadersToDisappear(page);
+
+          const taskCard = getTaskCard(page, taskId);
+          await expect(taskCard).toBeVisible();
+          await taskCard.click();
+
+          // Exact text: "PII.Sensitive" is also a substring of the raw JSON.
+          await expect(
+            taskCard
+              .getByTestId('diff-added')
+              .getByText(suggestedTag.tagFQN, { exact: true })
+          ).toBeVisible();
+          await expect(taskCard).not.toContainText('"tagFQN"');
+        });
+
+        await test.step('The task panel shows tags, not a description', async () => {
+          const taskPanel = page.getByTestId('task-tab');
+
+          await expect(
+            taskPanel
+              .getByTestId('task-payload-details')
+              .getByText(suggestedTag.tagFQN, { exact: true })
+          ).toBeVisible();
+          await expect(taskPanel).not.toContainText('Suggested Description');
+          await expect(taskPanel).not.toContainText('"tagFQN"');
+        });
+
+        await test.step('Accepting applies the tag to the column', async () => {
+          const resolveResponse = waitForResponseWithStatus(
+            page,
+            (response) =>
+              response
+                .url()
+                .includes(`/api/v1/tasks/${taskEntityId}/resolve`) &&
+              response.request().method() === 'POST',
+            200
+          );
+          await getTaskCard(page, taskId).getByTestId('approve-button').click();
+          await resolveResponse;
+
+          await expect
+            .poll(async () => {
+              const tableResponse = await apiContext.get(
+                `/api/v1/tables/${table.entityResponseData.id}?fields=columns,tags`
+              );
+              const { columns } = await tableResponse.json();
+
+              return columns
+                .find((column: { name: string }) => column.name === columnName)
+                ?.tags?.map((tag: { tagFQN: string }) => tag.tagFQN);
+            })
+            .toContain(suggestedTag.tagFQN);
+        });
+      } finally {
+        await afterAction();
+      }
     }
-    const { id: taskEntityId, taskId } = task;
-
-    await redirectToHomePage(page);
-    const { apiContext, afterAction } = await getApiContext(page);
-    const tableFqn = table.entityResponseData.fullyQualifiedName ?? '';
-
-    try {
-      await test.step('The task card shows the tag, not raw JSON', async () => {
-        await page.goto(
-          `/table/${encodeURIComponent(tableFqn)}/activity_feed/tasks`
-        );
-        await waitForAllLoadersToDisappear(page);
-
-        const taskCard = getTaskCard(page, taskId);
-        await expect(taskCard).toBeVisible();
-        await taskCard.click();
-
-        // Exact text: "PII.Sensitive" is also a substring of the raw JSON.
-        await expect(
-          taskCard
-            .getByTestId('diff-added')
-            .getByText(suggestedTag.tagFQN, { exact: true })
-        ).toBeVisible();
-        await expect(taskCard).not.toContainText('"tagFQN"');
-      });
-
-      await test.step('The task panel shows tags, not a description', async () => {
-        const taskPanel = page.getByTestId('task-tab');
-
-        await expect(
-          taskPanel
-            .getByTestId('task-payload-details')
-            .getByText(suggestedTag.tagFQN, { exact: true })
-        ).toBeVisible();
-        await expect(taskPanel).not.toContainText('Suggested Description');
-        await expect(taskPanel).not.toContainText('"tagFQN"');
-      });
-
-      await test.step('Accepting applies the tag to the column', async () => {
-        const resolveResponse = waitForResponseWithStatus(
-          page,
-          (response) =>
-            response.url().includes(`/api/v1/tasks/${taskEntityId}/resolve`) &&
-            response.request().method() === 'POST',
-          200
-        );
-        await getTaskCard(page, taskId).getByTestId('approve-button').click();
-        await resolveResponse;
-
-        await expect
-          .poll(async () => {
-            const tableResponse = await apiContext.get(
-              `/api/v1/tables/${table.entityResponseData.id}?fields=columns,tags`
-            );
-            const { columns } = await tableResponse.json();
-
-            return columns
-              .find((column: { name: string }) => column.name === columnName)
-              ?.tags?.map((tag: { tagFQN: string }) => tag.tagFQN);
-          })
-          .toContain(suggestedTag.tagFQN);
-      });
-    } finally {
-      await afterAction();
-    }
-  });
+  );
 });
