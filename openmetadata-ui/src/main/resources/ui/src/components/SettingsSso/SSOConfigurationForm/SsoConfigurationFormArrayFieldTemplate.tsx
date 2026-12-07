@@ -17,7 +17,7 @@ import {
   Grid,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { FieldProps } from '@rjsf/utils';
+import { FieldProps, getUiOptions } from '@rjsf/utils';
 import classNames from 'classnames';
 import { isArray, isEmpty, isObject, startCase } from 'lodash';
 import { Key, KeyboardEvent, useCallback, useMemo } from 'react';
@@ -209,6 +209,12 @@ const SsoConfigurationFormArrayFieldTemplate = (props: FieldProps) => {
     [props.schema.deprecated, props.name]
   );
 
+  // Same title the other fields and the docs panel use, so "scope" reads "OIDC Request Scopes".
+  const fieldLabel =
+    getUiOptions(props.uiSchema).title ??
+    props.schema.title ??
+    startCase(props.name);
+
   return (
     <Grid
       className={`layout-row layout-grid ${classNames('field-error', {
@@ -221,7 +227,7 @@ const SsoConfigurationFormArrayFieldTemplate = (props: FieldProps) => {
             'required-field': props.required,
             'sso-deprecated-field-label': isDeprecated,
           })}>
-          {startCase(props.name)}
+          {fieldLabel}
           {isDeprecated && (
             <Badge className="sso-deprecated-tag" color="warning" size="sm">
               {t('label.deprecated')}
@@ -233,7 +239,7 @@ const SsoConfigurationFormArrayFieldTemplate = (props: FieldProps) => {
         <Autocomplete
           multiple
           allowsCreation={!options}
-          aria-label={startCase(props.name)}
+          aria-label={fieldLabel}
           data-testid={`sso-configuration-form-array-field-template-${props.name}`}
           hideDropdown={!options}
           hint={hasInvalidUrls ? t('message.valid-urls-required') : undefined}
