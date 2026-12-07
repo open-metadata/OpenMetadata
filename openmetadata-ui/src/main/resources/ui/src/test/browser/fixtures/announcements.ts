@@ -41,10 +41,13 @@ const statusOf = ({ startTime, endTime }: Announcement) => {
 /**
  * Serves `/api/v1/announcements` as the server does: list filtered by
  * `entityLink`, `active` and `status`; create, patch and delete by id.
+ * `seed` is what the server already holds, in the list's order.
  */
-export const serveAnnouncements = (): AnnouncementServer => {
-  let stored: Announcement[] = [];
-  let next = 0;
+export const serveAnnouncements = (
+  seed: Announcement[] = []
+): AnnouncementServer => {
+  let stored: Announcement[] = [...seed];
+  let next = seed.length;
   const server: AnnouncementServer = {
     current: () => stored,
     created: [],

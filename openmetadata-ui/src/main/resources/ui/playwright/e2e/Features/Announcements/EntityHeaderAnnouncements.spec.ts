@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import test, { expect } from '@playwright/test';
 import { TableClass } from '../../../support/entity/TableClass';
 import { getApiContext, redirectToHomePage } from '../../../utils/common';
@@ -22,7 +23,8 @@ const tableEntityLink = (table: TableClass) =>
   `<#E::table::${table.entityResponseData.fullyQualifiedName}>`;
 
 test.describe('Entity header announcements (data asset)', () => {
-  test('shows announcements one at a time and pages through them with the counter', async ({
+  test('shows announcements one at a time and pages through them with the counter',
+migratedTo.browser('src/test/browser/announcements/EntityHeaderAnnouncements.browser.test.tsx'), async ({
     page,
   }) => {
     test.setTimeout(150000);
@@ -104,7 +106,8 @@ test.describe('Entity header announcements (data asset)', () => {
     }
   });
 
-  test('hides the counter when a single announcement is active', async ({
+  test('hides the counter when a single announcement is active',
+migratedTo.browser('src/test/browser/announcements/EntityHeaderAnnouncements.browser.test.tsx'), async ({
     page,
   }) => {
     test.setTimeout(150000);
@@ -135,7 +138,8 @@ test.describe('Entity header announcements (data asset)', () => {
     }
   });
 
-  test('opens the announcement drawer from the banner title', async ({
+  test('opens the announcement drawer from the banner title',
+migratedTo.browser('src/test/browser/announcements/EntityHeaderAnnouncements.browser.test.tsx'), async ({
     page,
   }) => {
     test.setTimeout(150000);

@@ -23,6 +23,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import test, { Page } from '@playwright/test';
 import { EXTENDED_TEST_TIMEOUT } from '../../../constant/common';
 import { SidebarItem } from '../../../constant/sidebar';
@@ -70,7 +71,8 @@ const visitDomainPage = async (page: Page, domain: Domain) => {
 };
 
 test.describe.serial('Announcement Entity Lifecycle', () => {
-  test('creates an announcement on a domain', async ({ page }) => {
+  test('creates an announcement on a domain',
+migratedTo.browser('src/test/browser/domains/DomainAnnouncements.browser.test.tsx'), async ({ page }) => {
     test.setTimeout(EXTENDED_TEST_TIMEOUT);
     const domain = new Domain();
     await redirectToHomePage(page);
@@ -94,7 +96,8 @@ test.describe.serial('Announcement Entity Lifecycle', () => {
     }
   });
 
-  test('edits an existing announcement on a domain', async ({ page }) => {
+  test('edits an existing announcement on a domain',
+migratedTo.browser('src/test/browser/domains/DomainAnnouncements.browser.test.tsx'), async ({ page }) => {
     test.setTimeout(EXTENDED_TEST_TIMEOUT);
     const domain = new Domain();
     await redirectToHomePage(page);
@@ -120,7 +123,8 @@ test.describe.serial('Announcement Entity Lifecycle', () => {
     }
   });
 
-  test('deletes an existing announcement on a domain', async ({ page }) => {
+  test('deletes an existing announcement on a domain',
+migratedTo.browser('src/test/browser/domains/DomainAnnouncements.browser.test.tsx'), async ({ page }) => {
     test.setTimeout(EXTENDED_TEST_TIMEOUT);
     const domain = new Domain();
     await redirectToHomePage(page);
