@@ -23,6 +23,7 @@ import {
   PipelineState,
 } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import type { EntityReference } from '../../../generated/entity/type';
+import { Include } from '../../../generated/type/include';
 import {
   getDatabaseDetailsByFQN,
   getDatabaseSchemaDetailsByFQN,
@@ -230,8 +231,10 @@ export const DATABASE_HOVER_CARD_CONFIG: HoverCardConfig<Database> = {
 export const DATABASE_SCHEMA_HOVER_CARD_CONFIG: HoverCardConfig<DatabaseSchema> =
   {
     fields: OWNER_AND_TIER_FIELDS,
-    // The shared schema fetcher asks for owners only.
-    fetch: (fqn, fields) => getDatabaseSchemaDetailsByFQN(fqn, { fields }),
+    // The shared schema fetcher asks for owners only. A soft-deleted schema
+    // still loads, so the card shows it as Deleted rather than unavailable.
+    fetch: (fqn, fields) =>
+      getDatabaseSchemaDetailsByFQN(fqn, { fields, include: Include.All }),
     toCard: (schema, fqn, t) =>
       getDataAssetHoverCardView(schema, EntityType.DATABASE_SCHEMA, fqn, t),
     liveFacts: [

@@ -370,7 +370,7 @@ describe('service and hierarchy hover-card configs', () => {
       });
       expect(getDatabaseSchemaDetailsByFQN).toHaveBeenCalledWith(
         'svc.db.schema',
-        { fields: 'owners,tags' }
+        { fields: 'owners,tags', include: 'all' }
       );
     });
   });

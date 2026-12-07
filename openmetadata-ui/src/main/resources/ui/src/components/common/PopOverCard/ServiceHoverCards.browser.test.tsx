@@ -259,6 +259,26 @@ describe('service and hierarchy hover cards', () => {
     ).toEqual([['snowflake_prod.ecommerce_db.shopify', '0']]);
   });
 
+  test('a soft-deleted schema shows as Deleted, not as unavailable', async () => {
+    const requested = serve('/api/v1/databaseSchemas/name/:fqn', {
+      id: ID,
+      name: 'shopify',
+      deleted: true,
+      updatedAt: Date.now(),
+    });
+    serve('/api/v1/tables', { data: [], paging: { total: 0 } });
+    await openCard(
+      EntityType.DATABASE_SCHEMA,
+      'snowflake_prod.ecommerce_db.shopify'
+    );
+
+    await expect
+      .element(page.getByTestId('context-card-status'))
+      .toHaveTextContent('Deleted');
+
+    expect(requested.map((params) => params.get('include'))).toEqual(['all']);
+  });
+
   test('an ingestion pipeline shows its last run, schedule, state, runner and service', async () => {
     const requested = serve('/api/v1/services/ingestionPipelines/name/:fqn', {
       id: ID,

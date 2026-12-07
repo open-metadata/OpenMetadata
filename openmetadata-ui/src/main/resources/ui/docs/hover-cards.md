@@ -54,8 +54,9 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
   endpoint's method and path; `code` draws a one-line preview such as a query's SQL.
 - `iconSrc` puts a logo in the icon tile in place of the type glyph (a service's connector logo
   from `serviceUtilClassBase.getServiceLogo`); the glyph stays the fallback if the image fails.
-- A count of children (schemas, tables, pipelines) is a live fact reading the list endpoint's
-  `paging.total` with `limit=0`, never a `fields` array that would list every child.
+- A count of children is a live fact reading the list endpoint's `paging.total`, never a `fields`
+  array that would list every child: schemas and tables ask with `limit=0`; a service's pipeline
+  count comes from the same request as its last run (see the cache record's v2 amendment).
 - Pass a timestamp as a `Date` pill value; the card shows it like the status time. A count of an
   array the request asked for is shown even when it is 0; a missing value hides the pill.
 - The card applies the slot limits itself (4 pills, 2 rows, 2 chips then `+N`), so list rows in
