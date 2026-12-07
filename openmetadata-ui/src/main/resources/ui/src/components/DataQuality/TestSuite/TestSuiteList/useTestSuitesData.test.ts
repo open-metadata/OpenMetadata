@@ -12,7 +12,6 @@
  */
 import { renderHook, waitFor } from '@testing-library/react';
 import { act } from 'react';
-import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { TestSuite } from '../../../../generated/tests/testCase';
 import { DataQualitySubTabs } from '../../../../pages/DataQuality/DataQualityPage.interface';
 import { getListTestSuitesBySearch } from '../../../../rest/testAPI';
@@ -46,10 +45,6 @@ const createDeferred = () => {
 const suite = (name: string): TestSuite =>
   ({ id: name, name, fullyQualifiedName: name } as unknown as TestSuite);
 
-const testSuitePermission = {
-  ViewAll: true,
-  ViewBasic: true,
-} as OperationPermission;
 const handlePageChange = jest.fn();
 const handlePageSizeChange = jest.fn();
 const handlePagingChange = jest.fn();
@@ -61,7 +56,6 @@ const buildProps = (
   owner: '',
   ownerFilterValue: undefined,
   subTab: DataQualitySubTabs.TABLE_SUITES,
-  testSuitePermission,
   currentPage: 1,
   pageSize: 10,
   handlePageChange,
@@ -131,26 +125,24 @@ describe('useTestSuitesData', () => {
     expect(result.current.isLoading).toBe(false);
   });
 
-  it('should not fetch and should stop loading when the injected view permission is absent', async () => {
-    const { result } = renderData(
-      buildProps({ testSuitePermission: {} as OperationPermission })
-    );
+  it('should fetch without consulting a resource-level view permission', async () => {
+    const { result } = renderData();
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    expect(mockGetListTestSuitesBySearch).not.toHaveBeenCalled();
+    expect(mockGetListTestSuitesBySearch).toHaveBeenCalledTimes(1);
   });
 
-  it('should gate the fetch on the injected testSuite permission for ViewBasic', async () => {
-    renderData(
-      buildProps({
-        testSuitePermission: { ViewBasic: true } as OperationPermission,
-      })
-    );
+  it('should leave the list empty and stop loading when the list API refuses the caller', async () => {
+    mockGetListTestSuitesBySearch.mockRejectedValueOnce({
+      response: { status: 403 },
+    });
 
-    await waitFor(() =>
-      expect(mockGetListTestSuitesBySearch).toHaveBeenCalled()
-    );
+    const { result } = renderData();
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.testSuites).toEqual([]);
   });
 
   it('should compute the fetch offset as (currentPage - 1) * pageSize', async () => {

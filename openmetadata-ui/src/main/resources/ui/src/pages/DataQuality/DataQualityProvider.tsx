@@ -16,7 +16,6 @@ import QueryString from 'qs';
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { DataQualityPageParams } from '../../components/DataQuality/DataQuality.interface';
 import { INITIAL_TEST_SUMMARY } from '../../constants/TestSuite.constant';
-import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
 import { TestSummary } from '../../generated/tests/testCase';
 import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
 import {
@@ -25,7 +24,6 @@ import {
   fetchTotalEntityCount,
 } from '../../rest/dataQualityDashboardAPI';
 import { transformToTestCaseStatusObject } from '../../utils/DataQuality/DataQualityPureUtils';
-import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
 import { showErrorToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import {
@@ -90,9 +88,6 @@ const DataQualityProvider = ({
     useState<TestSummary>(INITIAL_TEST_SUMMARY);
   const [isTestCaseSummaryLoading, setIsTestCaseSummaryLoading] =
     useState(true);
-
-  const { permissions } = usePermissionProvider();
-  const { testCase: testCasePermission } = permissions;
 
   const dataQualityContextValue = useMemo(() => {
     return {
@@ -183,11 +178,8 @@ const DataQualityProvider = ({
       return;
     }
 
-    if (getDerivedPermissionFlags(testCasePermission).canViewBasic) {
-      fetchTestSummary(filterParams, () => ignore);
-    } else {
-      setIsTestCaseSummaryLoading(false);
-    }
+    // No /permissions pre-check: the summary API decides which test cases it counts.
+    fetchTestSummary(filterParams, () => ignore);
 
     return () => {
       ignore = true;

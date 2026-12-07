@@ -22,14 +22,6 @@ import DataQualityProvider, {
   useDataQualityProvider,
 } from './DataQualityProvider';
 
-const mockPermissionsData = {
-  permissions: {
-    testCase: {
-      ViewAll: true,
-      ViewBasic: true,
-    },
-  },
-};
 const mockUseParam = { tab: DataQualityPageTabs.TEST_CASES } as {
   tab?: DataQualityPageTabs;
 };
@@ -37,9 +29,6 @@ const mockUseParam = { tab: DataQualityPageTabs.TEST_CASES } as {
 const mockLocation = {
   search: '',
 };
-jest.mock('../../context/PermissionProvider/PermissionProvider', () => ({
-  usePermissionProvider: () => mockPermissionsData,
-}));
 jest.mock('react-router-dom', () => {
   return {
     // useParams: jest.fn().mockImplementation(() => mockUseParam),
@@ -104,6 +93,21 @@ describe('DataQualityProvider', () => {
     jest.clearAllMocks();
     mockUseParam.tab = DataQualityPageTabs.TEST_CASES;
     mockLocation.search = '';
+  });
+
+  it('fetches the summary without a permission pre-check and stops loading on a 403', async () => {
+    (fetchTestCaseSummary as jest.Mock).mockRejectedValueOnce({
+      response: { status: 403 },
+    });
+
+    render(
+      <DataQualityProvider>
+        <MockComponent />
+      </DataQualityProvider>
+    );
+
+    expect(await screen.findByText('test-cases component')).toBeInTheDocument();
+    expect(fetchTestCaseSummary).toHaveBeenCalledTimes(1);
   });
 
   it('renders children without crashing', async () => {

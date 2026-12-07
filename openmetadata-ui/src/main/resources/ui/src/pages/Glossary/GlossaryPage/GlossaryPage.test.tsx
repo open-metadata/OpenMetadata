@@ -14,6 +14,7 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import ResizableLeftPanels from '../../../components/common/ResizablePanels/ResizableLeftPanels';
 import * as useGlossaryStoreModule from '../../../components/Glossary/useGlossary.store';
+import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { Glossary } from '../../../generated/entity/data/glossary';
 import { useFqn } from '../../../hooks/useFqn';
 import { MOCK_GLOSSARY } from '../../../mocks/Glossary.mock';
@@ -514,5 +515,51 @@ describe('GlossaryPage term view refetch', () => {
     expect(screen.queryByTestId('loader')).not.toBeInTheDocument();
 
     await act(async () => resolveRefetch?.({ data: MOCK_GLOSSARY }));
+  });
+});
+
+describe('GlossaryPage without a resource-level glossary view grant', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (useFqn as jest.Mock).mockReturnValue({ fqn: '' });
+    (usePermissionProvider as jest.Mock).mockReturnValue({ permissions: {} });
+  });
+
+  it('fetches the glossary list and renders it', async () => {
+    await act(async () => {
+      renderWithQueryClient(<GlossaryPage {...mockProps} />);
+    });
+
+    expect(getGlossariesList).toHaveBeenCalled();
+    expect(screen.getByText(/Glossary.component/i)).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('permission-error-placeholder')
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the empty state when the list API refuses the caller', async () => {
+    (getGlossariesList as jest.Mock).mockRejectedValueOnce({
+      response: { status: 403 },
+    });
+    (
+      useGlossaryStoreModule.useGlossaryStore as unknown as jest.Mock
+    ).mockImplementation(() => ({
+      glossaries: [],
+      setGlossaries: mockSetGlossaries,
+      activeGlossary: undefined,
+      setActiveGlossary: mockSetActiveGlossary,
+      updateActiveGlossary: mockUpdateActiveGlossary,
+    }));
+
+    await act(async () => {
+      renderWithQueryClient(<GlossaryPage {...mockProps} />);
+    });
+
+    expect(
+      screen.getByText('message.build-your-business-dictionary')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('permission-error-placeholder')
+    ).not.toBeInTheDocument();
   });
 });

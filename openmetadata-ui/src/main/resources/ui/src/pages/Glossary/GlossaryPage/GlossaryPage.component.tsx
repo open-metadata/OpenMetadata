@@ -28,7 +28,6 @@ import { useNavigate } from 'react-router-dom';
 import { DeleteType } from '../../../components/common/DeleteWidget/DeleteWidget.interface';
 import FeaturesPlaceholder from '../../../components/common/EmptyPlaceholder/FeaturesPlaceholder';
 import NoDataPlaceholder from '../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
-import PermissionPlaceholder from '../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import Loader from '../../../components/common/Loader/Loader';
 import ResizableLeftPanels from '../../../components/common/ResizablePanels/ResizableLeftPanels';
 import { EntityDetailsObjectInterface } from '../../../components/Explore/ExplorePage.interface';
@@ -141,33 +140,17 @@ const GlossaryPage = () => {
     return true;
   }, [glossaryFqn]);
 
-  const {
-    createGlossaryPermission,
-    viewBasicGlossaryPermission,
-    viewAllGlossaryPermission,
-  } = useMemo(() => {
-    const resourceType = isGlossaryActive
-      ? ResourceEntity.GLOSSARY
-      : ResourceEntity.GLOSSARY_TERM;
-
-    return {
-      createGlossaryPermission: checkPermission(
+  const createGlossaryPermission = useMemo(
+    () =>
+      checkPermission(
         Operation.Create,
-        resourceType,
+        isGlossaryActive
+          ? ResourceEntity.GLOSSARY
+          : ResourceEntity.GLOSSARY_TERM,
         permissions
       ),
-      viewBasicGlossaryPermission: checkPermission(
-        Operation.ViewBasic,
-        resourceType,
-        permissions
-      ),
-      viewAllGlossaryPermission: checkPermission(
-        Operation.ViewAll,
-        resourceType,
-        permissions
-      ),
-    };
-  }, [permissions, isGlossaryActive]);
+    [permissions, isGlossaryActive]
+  );
 
   const fetchGlossaryList = useCallback(
     async (startAfter?: string, targetFqn?: string) => {
@@ -597,21 +580,6 @@ const GlossaryPage = () => {
 
   if (showFullPageLoader) {
     return <Loader />;
-  }
-
-  if (!(viewBasicGlossaryPermission || viewAllGlossaryPermission)) {
-    return (
-      <div className="d-flex justify-center items-center">
-        <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
-          <PermissionPlaceholder
-            data-testid="permission-error-placeholder"
-            permissionValue={t('label.view-entity', {
-              entity: t('label.glossary'),
-            })}
-          />
-        </div>
-      </div>
-    );
   }
 
   const renderEmptyStateFooter = () => {
