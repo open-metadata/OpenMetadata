@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../constant/migration';
 import { Domain } from '../../support/domain/Domain';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/userPages';
@@ -106,201 +107,241 @@ test.describe('Glossary Term Assets Tab - Right Panel', () => {
     }
   });
 
-  test('Should open right panel when clicking asset in glossary term assets tab', async ({
-    adminPage,
-  }) => {
-    test.slow();
-    const fqn = getEntityFqn(tableEntity);
-    await navigateToGlossaryTermAssetsAndOpenPanel(
-      adminPage,
-      testGlossaryTerm,
-      fqn!
-    );
-    const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
-    await rightPanel.waitForPanelLoaded();
+  test(
+    'Should open right panel when clicking asset in glossary term assets tab',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermRightPanel.browser.test.tsx'
+    ),
+    async ({ adminPage }) => {
+      test.slow();
+      const fqn = getEntityFqn(tableEntity);
+      await navigateToGlossaryTermAssetsAndOpenPanel(
+        adminPage,
+        testGlossaryTerm,
+        fqn!
+      );
+      const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
+      await rightPanel.waitForPanelLoaded();
 
-    await expect(rightPanel.getSummaryPanel()).toBeVisible();
-  });
+      await expect(rightPanel.getSummaryPanel()).toBeVisible();
+    }
+  );
 
-  test('Should display correct tabs for table entity in glossary term assets context', async ({
-    adminPage,
-  }) => {
-    test.slow();
-    const fqn = getEntityFqn(tableEntity);
-    await navigateToGlossaryTermAssetsAndOpenPanel(
-      adminPage,
-      testGlossaryTerm,
-      fqn!
-    );
-    const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
-    rightPanel.setEntityConfig(tableEntity);
-    await rightPanel.waitForPanelLoaded();
+  test(
+    'Should display correct tabs for table entity in glossary term assets context',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermRightPanel.browser.test.tsx'
+    ),
+    async ({ adminPage }) => {
+      test.slow();
+      const fqn = getEntityFqn(tableEntity);
+      await navigateToGlossaryTermAssetsAndOpenPanel(
+        adminPage,
+        testGlossaryTerm,
+        fqn!
+      );
+      const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
+      rightPanel.setEntityConfig(tableEntity);
+      await rightPanel.waitForPanelLoaded();
 
-    const expectedTabs = rightPanel.getExpectedTabsForEntityType('Table');
-    await rightPanel.assertExpectedTabsVisible(expectedTabs);
-  });
+      const expectedTabs = rightPanel.getExpectedTabsForEntityType('Table');
+      await rightPanel.assertExpectedTabsVisible(expectedTabs);
+    }
+  );
 
-  test('Should edit description from glossary term assets context', async ({
-    adminPage,
-  }) => {
-    test.slow();
-    const fqn = getEntityFqn(tableEntity);
-    await navigateToGlossaryTermAssetsAndOpenPanel(
-      adminPage,
-      testGlossaryTerm,
-      fqn!
-    );
-    const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
-    const overview = new OverviewPageObject(rightPanel);
-    await rightPanel.waitForPanelLoaded();
+  test(
+    'Should edit description from glossary term assets context',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermRightPanel.browser.test.tsx'
+    ),
+    async ({ adminPage }) => {
+      test.slow();
+      const fqn = getEntityFqn(tableEntity);
+      await navigateToGlossaryTermAssetsAndOpenPanel(
+        adminPage,
+        testGlossaryTerm,
+        fqn!
+      );
+      const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
+      const overview = new OverviewPageObject(rightPanel);
+      await rightPanel.waitForPanelLoaded();
 
-    await overview.navigateToOverviewTab();
-    await overview.shouldShowDescriptionSection();
+      await overview.navigateToOverviewTab();
+      await overview.shouldShowDescriptionSection();
 
-    const description = `Glossary term asset description - ${uuid()}`;
-    await overview.editDescription(description);
-    await overview.shouldShowDescriptionWithText(description);
-  });
+      const description = `Glossary term asset description - ${uuid()}`;
+      await overview.editDescription(description);
+      await overview.shouldShowDescriptionWithText(description);
+    }
+  );
 
-  test('Should display entity name link in panel header in glossary term assets context', async ({
-    adminPage,
-  }) => {
-    test.slow();
-    const fqn = getEntityFqn(tableEntity);
-    await navigateToGlossaryTermAssetsAndOpenPanel(
-      adminPage,
-      testGlossaryTerm,
-      fqn!
-    );
-    const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
-    await rightPanel.waitForPanelLoaded();
+  test(
+    'Should display entity name link in panel header in glossary term assets context',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermRightPanel.browser.test.tsx'
+    ),
+    async ({ adminPage }) => {
+      test.slow();
+      const fqn = getEntityFqn(tableEntity);
+      await navigateToGlossaryTermAssetsAndOpenPanel(
+        adminPage,
+        testGlossaryTerm,
+        fqn!
+      );
+      const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
+      await rightPanel.waitForPanelLoaded();
 
-    await expect(
-      rightPanel
-        .getSummaryPanel()
-        .getByTestId('entity-link')
-        .filter({ visible: true })
-    ).not.toHaveCount(0);
-  });
+      await expect(
+        rightPanel
+          .getSummaryPanel()
+          .getByTestId('entity-link')
+          .filter({ visible: true })
+      ).not.toHaveCount(0);
+    }
+  );
 
-  test('Should display overview tab content in glossary term assets context', async ({
-    adminPage,
-  }) => {
-    test.slow();
-    const fqn = getEntityFqn(tableEntity);
-    await navigateToGlossaryTermAssetsAndOpenPanel(
-      adminPage,
-      testGlossaryTerm,
-      fqn!
-    );
-    const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
-    const overview = new OverviewPageObject(rightPanel);
-    await rightPanel.waitForPanelLoaded();
+  test(
+    'Should display overview tab content in glossary term assets context',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermRightPanel.browser.test.tsx'
+    ),
+    async ({ adminPage }) => {
+      test.slow();
+      const fqn = getEntityFqn(tableEntity);
+      await navigateToGlossaryTermAssetsAndOpenPanel(
+        adminPage,
+        testGlossaryTerm,
+        fqn!
+      );
+      const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
+      const overview = new OverviewPageObject(rightPanel);
+      await rightPanel.waitForPanelLoaded();
 
-    await overview.navigateToOverviewTab();
-    await overview.shouldBeVisible();
-    await overview.shouldShowDescriptionSection();
-  });
+      await overview.navigateToOverviewTab();
+      await overview.shouldBeVisible();
+      await overview.shouldShowDescriptionSection();
+    }
+  );
 
-  test('Should edit tags from glossary term assets context', async ({
-    adminPage,
-  }) => {
-    test.slow();
-    const fqn = getEntityFqn(tableEntity);
-    await navigateToGlossaryTermAssetsAndOpenPanel(
-      adminPage,
-      testGlossaryTerm,
-      fqn!
-    );
-    const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
-    const overview = new OverviewPageObject(rightPanel);
-    await rightPanel.waitForPanelLoaded();
+  test(
+    'Should edit tags from glossary term assets context',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermRightPanel.browser.test.tsx'
+    ),
+    async ({ adminPage }) => {
+      test.slow();
+      const fqn = getEntityFqn(tableEntity);
+      await navigateToGlossaryTermAssetsAndOpenPanel(
+        adminPage,
+        testGlossaryTerm,
+        fqn!
+      );
+      const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
+      const overview = new OverviewPageObject(rightPanel);
+      await rightPanel.waitForPanelLoaded();
 
-    await overview.navigateToOverviewTab();
-    const tagDisplayName =
-      testTag.responseData?.displayName ?? testTag.data.displayName;
-    await overview.editTags(tagDisplayName);
-    await overview.shouldShowTag(tagDisplayName);
-  });
+      await overview.navigateToOverviewTab();
+      const tagDisplayName =
+        testTag.responseData?.displayName ?? testTag.data.displayName;
+      await overview.editTags(tagDisplayName);
+      await overview.shouldShowTag(tagDisplayName);
+    }
+  );
 
-  test('Should assign tier from glossary term assets context', async ({
-    adminPage,
-  }) => {
-    test.slow();
-    const fqn = getEntityFqn(tableEntity);
-    await navigateToGlossaryTermAssetsAndOpenPanel(
-      adminPage,
-      testGlossaryTerm,
-      fqn!
-    );
-    const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
-    const overview = new OverviewPageObject(rightPanel);
-    await rightPanel.waitForPanelLoaded();
+  test(
+    'Should assign tier from glossary term assets context',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermRightPanel.browser.test.tsx'
+    ),
+    async ({ adminPage }) => {
+      test.slow();
+      const fqn = getEntityFqn(tableEntity);
+      await navigateToGlossaryTermAssetsAndOpenPanel(
+        adminPage,
+        testGlossaryTerm,
+        fqn!
+      );
+      const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
+      const overview = new OverviewPageObject(rightPanel);
+      await rightPanel.waitForPanelLoaded();
 
-    await overview.navigateToOverviewTab();
-    await overview.assignTier('Tier1');
-    await overview.shouldShowTier('Tier1');
-  });
+      await overview.navigateToOverviewTab();
+      await overview.assignTier('Tier1');
+      await overview.shouldShowTier('Tier1');
+    }
+  );
 
-  test('Should edit owners from glossary term assets context', async ({
-    adminPage,
-  }) => {
-    test.slow();
-    const fqn = getEntityFqn(tableEntity);
-    await navigateToGlossaryTermAssetsAndOpenPanel(
-      adminPage,
-      testGlossaryTerm,
-      fqn!
-    );
-    const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
-    const overview = new OverviewPageObject(rightPanel);
-    await rightPanel.waitForPanelLoaded();
+  test(
+    'Should edit owners from glossary term assets context',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermRightPanel.browser.test.tsx'
+    ),
+    async ({ adminPage }) => {
+      test.slow();
+      const fqn = getEntityFqn(tableEntity);
+      await navigateToGlossaryTermAssetsAndOpenPanel(
+        adminPage,
+        testGlossaryTerm,
+        fqn!
+      );
+      const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
+      const overview = new OverviewPageObject(rightPanel);
+      await rightPanel.waitForPanelLoaded();
 
-    await overview.navigateToOverviewTab();
-    await overview.addOwnerWithoutValidation(ownerUser.getUserDisplayName());
-    await overview.shouldShowOwner(ownerUser.getUserDisplayName());
-  });
+      await overview.navigateToOverviewTab();
+      await overview.addOwnerWithoutValidation(ownerUser.getUserDisplayName());
+      await overview.shouldShowOwner(ownerUser.getUserDisplayName());
+    }
+  );
 
-  test('Should edit domain from glossary term assets context', async ({
-    adminPage,
-  }) => {
-    test.slow();
-    const fqn = getEntityFqn(tableEntity);
-    await navigateToGlossaryTermAssetsAndOpenPanel(
-      adminPage,
-      testGlossaryTerm,
-      fqn!
-    );
-    const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
-    const overview = new OverviewPageObject(rightPanel);
-    await rightPanel.waitForPanelLoaded();
+  test(
+    'Should edit domain from glossary term assets context',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermRightPanel.browser.test.tsx'
+    ),
+    async ({ adminPage }) => {
+      test.slow();
+      const fqn = getEntityFqn(tableEntity);
+      await navigateToGlossaryTermAssetsAndOpenPanel(
+        adminPage,
+        testGlossaryTerm,
+        fqn!
+      );
+      const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
+      const overview = new OverviewPageObject(rightPanel);
+      await rightPanel.waitForPanelLoaded();
 
-    await overview.navigateToOverviewTab();
-    const domainDisplayName =
-      domainEntity.responseData?.displayName ?? domainEntity.data.displayName;
-    await overview.editDomain(domainDisplayName);
-    await overview.shouldShowDomain(domainDisplayName);
-  });
+      await overview.navigateToOverviewTab();
+      const domainDisplayName =
+        domainEntity.responseData?.displayName ?? domainEntity.data.displayName;
+      await overview.editDomain(domainDisplayName);
+      await overview.shouldShowDomain(domainDisplayName);
+    }
+  );
 
-  test('Should edit glossary terms from glossary term assets context', async ({
-    adminPage,
-  }) => {
-    test.slow();
-    const fqn = getEntityFqn(tableEntity);
-    await navigateToGlossaryTermAssetsAndOpenPanel(
-      adminPage,
-      testGlossaryTerm,
-      fqn!
-    );
-    const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
-    const overview = new OverviewPageObject(rightPanel);
-    await rightPanel.waitForPanelLoaded();
+  test(
+    'Should edit glossary terms from glossary term assets context',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermRightPanel.browser.test.tsx'
+    ),
+    async ({ adminPage }) => {
+      test.slow();
+      const fqn = getEntityFqn(tableEntity);
+      await navigateToGlossaryTermAssetsAndOpenPanel(
+        adminPage,
+        testGlossaryTerm,
+        fqn!
+      );
+      const rightPanel = new RightPanelPageObject(adminPage, tableEntity);
+      const overview = new OverviewPageObject(rightPanel);
+      await rightPanel.waitForPanelLoaded();
 
-    await overview.navigateToOverviewTab();
-    const termDisplayName =
-      testGlossaryTerm.responseData?.displayName ??
-      testGlossaryTerm.data.displayName;
-    await overview.editGlossaryTerms(termDisplayName);
-    await overview.shouldShowGlossaryTermsSection();
-  });
+      await overview.navigateToOverviewTab();
+      const termDisplayName =
+        testGlossaryTerm.responseData?.displayName ??
+        testGlossaryTerm.data.displayName;
+      await overview.editGlossaryTerms(termDisplayName);
+      await overview.shouldShowGlossaryTermsSection();
+    }
+  );
 });
