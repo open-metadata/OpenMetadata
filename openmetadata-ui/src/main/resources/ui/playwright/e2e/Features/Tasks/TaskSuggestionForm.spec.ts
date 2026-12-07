@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../../constant/migration';
 import { APIRequestContext } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
 import { TableClass } from '../../../support/entity/TableClass';
@@ -104,7 +105,8 @@ test.describe('Suggestion task form', { tag: [DOMAIN_TAGS.GOVERNANCE] }, () => {
     }
   });
 
-  test('a tag suggestion shows the suggested tags, not a description field', async ({
+  test('a tag suggestion shows the suggested tags, not a description field',
+migratedTo.browser('src/test/browser/tasks/TaskPanel.browser.test.tsx'), async ({
     page,
   }) => {
     await tagTable.visitEntityPage(page);
@@ -119,7 +121,8 @@ test.describe('Suggestion task form', { tag: [DOMAIN_TAGS.GOVERNANCE] }, () => {
     await expect(payloadDetails).not.toContainText('Suggested Description');
   });
 
-  test('a description suggestion shows the suggested description', async ({
+  test('a description suggestion shows the suggested description',
+migratedTo.browser('src/test/browser/tasks/TaskPanel.browser.test.tsx'), async ({
     page,
   }) => {
     await descriptionTable.visitEntityPage(page);

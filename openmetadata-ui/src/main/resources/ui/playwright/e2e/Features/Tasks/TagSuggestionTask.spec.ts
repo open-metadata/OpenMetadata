@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { performAdminLogin } from '../../../utils/admin';
 import { getApiContext, redirectToHomePage } from '../../../utils/common';
@@ -78,7 +79,8 @@ test.describe('Tag suggestion task', () => {
     }
   });
 
-  test('shows the suggested tags as tags and applies them on accept', async ({
+  test('shows the suggested tags as tags and applies them on accept',
+migratedTo.split('src/test/browser/tasks/TaskPanel.browser.test.tsx', 'TaskResourceIT#testApprovingAColumnTagSuggestionTagsTheColumn'), async ({
     page,
   }) => {
     test.slow();

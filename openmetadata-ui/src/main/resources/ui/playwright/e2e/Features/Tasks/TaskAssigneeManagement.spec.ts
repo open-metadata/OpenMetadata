@@ -24,6 +24,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { TaskClass } from '../../../support/entity/TaskClass';
 import { expect, test } from '../../../support/fixtures/base';
@@ -76,7 +77,8 @@ test.describe('Task Assignee Management', () => {
     }
   });
 
-  test('admin can reassign an existing metadata task from the task details page', async ({
+  test('admin can reassign an existing metadata task from the task details page',
+migratedTo.split('src/test/browser/tasks/TaskPanel.browser.test.tsx', 'TaskResourceIT#testPatchAssigneesWithMinimalReferences'), async ({
     page,
   }) => {
     await adminUser.signIn(page);

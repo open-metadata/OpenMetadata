@@ -5584,6 +5584,55 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
+  void testApprovingAColumnTagSuggestionTagsTheColumn(TestNamespace ns) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    String column = table.getColumns().get(0).getName();
+
+    Task task =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                "/v1/tasks",
+                Map.of(
+                    "name", ns.prefix("column-tag-suggestion"),
+                    "category", TaskCategory.MetadataUpdate.value(),
+                    "type", TaskEntityType.Suggestion.value(),
+                    "about", entityLink("table", table.getFullyQualifiedName()),
+                    "payload",
+                        Map.of(
+                            "source",
+                            "Agent",
+                            "suggestionType",
+                            "Tag",
+                            "fieldPath",
+                            "columns." + column + ".tags",
+                            "suggestedValue",
+                            "[{\"tagFQN\":\"PII.Sensitive\",\"source\":\"Classification\","
+                                + "\"labelType\":\"Generated\",\"state\":\"Suggested\"}]")),
+                Task.class);
+    awaitTaskReadyForWorkflowResolution(task.getId());
+
+    Task resolved =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+    assertEquals(TaskEntityStatus.Approved, resolved.getStatus());
+    Table updated =
+        SdkClients.adminClient().tables().getByName(table.getFullyQualifiedName(), "columns,tags");
+    assertEquals(
+        List.of("PII.Sensitive"),
+        listOrEmpty(updated.getColumns().get(0).getTags()).stream()
+            .map(TagLabel::getTagFQN)
+            .toList());
+  }
+
+  @Test
   void testApplySuggestionEndpointRefusesANonSuggestionTask(TestNamespace ns) {
     Task task = createDescriptionUpdateTask(ns, "apply-non-suggestion");
 

@@ -21,10 +21,21 @@ import {
   TaskStatus,
   TaskType,
 } from '../../../generated/entity/tasks/task';
+import { TaskFormSchema } from '../../../generated/entity/feed/taskFormSchema';
 import { EntityReference } from '../../../generated/type/entityReference';
 import { uid } from '../fixtures/entities';
 import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
+
+/** The task form schemas the server seeds (`json/data/taskFormSchemas`), by name. */
+const SEEDED_FORMS: Record<string, TaskFormSchema> = Object.fromEntries(
+  Object.values(
+    import.meta.glob<TaskFormSchema>(
+      '../../../../../../../../../openmetadata-service/src/main/resources/json/data/taskFormSchemas/*.json',
+      { eager: true, import: 'default' }
+    )
+  ).map((form) => [form.name, form])
+);
 
 /** The statuses `statusGroup=open` lists; every other status is closed. */
 const OPEN = [TaskStatus.Open, TaskStatus.InProgress, TaskStatus.Pending];
@@ -175,6 +186,14 @@ export const serveTasks = (
     http.get('/api/v1/taskFormSchemas', () =>
       HttpResponse.json({ data: [], paging: { total: 0 } })
     ),
+    // The forms the server seeds, by name: what a task's panel renders from.
+    http.get('/api/v1/taskFormSchemas/name/:name', ({ params }) => {
+      const seeded = SEEDED_FORMS[String(params.name)];
+
+      return seeded
+        ? HttpResponse.json(seeded)
+        : HttpResponse.json({ code: 404 }, { status: 404 });
+    }),
     http.get('/api/v1/tasks/count', ({ request }) => {
       const params = new URL(request.url).searchParams;
       const all = [...store.values()].filter(matches(params));
