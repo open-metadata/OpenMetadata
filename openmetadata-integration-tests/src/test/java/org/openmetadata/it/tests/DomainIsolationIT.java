@@ -751,6 +751,57 @@ public class DomainIsolationIT {
     }
   }
 
+  /**
+   * With search access control on, each DomainOnlyAccessRole user finds their own domain's table
+   * and a domainless one, never the other tenant's; an admin finds both tenants' tables.
+   */
+  @Test
+  void test_assetSearch_restrictedUsersFindOwnAndDomainlessTablesOnly(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain tenantA = createDomain(admin, p + "_tenantA", cleanup);
+      Domain tenantB = createDomain(admin, p + "_tenantB", cleanup);
+      DatabaseSchema schema = createSchema(ns, cleanup);
+      String tableA =
+          createTable(admin, p + "_ta", schema, tenantA, cleanup).getFullyQualifiedName();
+      String tableB =
+          createTable(admin, p + "_tb", schema, tenantB, cleanup).getFullyQualifiedName();
+      String domainless =
+          createTable(admin, p + "_tnone", schema, null, cleanup).getFullyQualifiedName();
+      OpenMetadataClient userA = createRestrictedUserClient(admin, p + "a", tenantA, cleanup);
+      OpenMetadataClient userB = createRestrictedUserClient(admin, p + "b", tenantB, cleanup);
+
+      boolean originalAccessControl = enableSearchAccessControl(admin);
+      cleanup.push(() -> restoreSearchAccessControl(admin, originalAccessControl));
+
+      Awaitility.await()
+          .atMost(Duration.ofSeconds(60))
+          .pollInterval(Duration.ofSeconds(2))
+          .untilAsserted(
+              () -> {
+                Set<String> adminTables = tableSearchFqns(admin, p);
+                assertTrue(
+                    adminTables.containsAll(List.of(tableA, tableB, domainless)),
+                    "Admin finds both tenants' tables. Saw: " + adminTables);
+                Set<String> seenByA = tableSearchFqns(userA, p);
+                assertTrue(
+                    seenByA.containsAll(List.of(tableA, domainless)),
+                    "userA finds tenantA and domainless tables. Saw: " + seenByA);
+                assertFalse(seenByA.contains(tableB), "userA must not find tenantB's table");
+                Set<String> seenByB = tableSearchFqns(userB, p);
+                assertTrue(
+                    seenByB.containsAll(List.of(tableB, domainless)),
+                    "userB finds tenantB and domainless tables. Saw: " + seenByB);
+                assertFalse(seenByB.contains(tableA), "userB must not find tenantA's table");
+              });
+    } finally {
+      drain(cleanup);
+    }
+  }
+
   /** The ingestion bot reads assets moved into a domain, and their service once it joins too. */
   @Test
   void test_ingestionBot_readsDomainAssetsAndServices(final TestNamespace ns) throws Exception {

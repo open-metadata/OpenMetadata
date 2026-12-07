@@ -307,6 +307,22 @@ describe('AlertEditModal', () => {
     );
   });
 
+  it('uses the floating creation drawer with the close button after the Show Hint toggle', () => {
+    render(<AlertEditModal isOpen onClose={jest.fn()} onSaved={jest.fn()} />);
+
+    const toggle = screen.getByRole('switch', { name: 'label.show-hint' });
+    const close = screen.getByRole('button', { name: 'label.close' });
+
+    expect(screen.getByRole('dialog')).toHaveAttribute(
+      'data-variant',
+      'floating'
+    );
+    expect(screen.getByRole('banner')).toHaveClass('tw:flex', 'tw:min-h-18');
+    expect(
+      toggle.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
   it('keeps the Show Hint toggle and the AI form on the same show hint state', async () => {
     render(<AlertEditModal isOpen onClose={jest.fn()} onSaved={jest.fn()} />);
 

@@ -13,9 +13,11 @@ import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.security.listaccess.RowPredicate.And;
 import org.openmetadata.service.security.listaccess.RowPredicate.AnyTeamOwner;
 import org.openmetadata.service.security.listaccess.RowPredicate.Approx;
+import org.openmetadata.service.security.listaccess.RowPredicate.AuditReportVisibleTo;
 import org.openmetadata.service.security.listaccess.RowPredicate.CertifiedAny;
 import org.openmetadata.service.security.listaccess.RowPredicate.Cond;
 import org.openmetadata.service.security.listaccess.RowPredicate.Const;
+import org.openmetadata.service.security.listaccess.RowPredicate.ContextMemoryVisibleTo;
 import org.openmetadata.service.security.listaccess.RowPredicate.ExactDomains;
 import org.openmetadata.service.security.listaccess.RowPredicate.InDomains;
 import org.openmetadata.service.security.listaccess.RowPredicate.InResources;
@@ -134,6 +136,8 @@ final class SqlRowFilterRenderer {
       case InResources ignored -> throw notComputed("resources", row);
       case IsAdminUser ignored -> isAdminUser(row);
       case IsBotUser ignored -> isBotUser(row);
+      case AuditReportVisibleTo ignored -> throw notComputed("audit report visibility", row);
+      case ContextMemoryVisibleTo ignored -> throw notComputed("context memory visibility", row);
     };
   }
 
