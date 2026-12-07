@@ -377,9 +377,22 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
     return nullOrEmpty(maxAge) || forcesReauthentication ? null : maxAge;
   }
 
+  /**
+   * A configured prompt=none makes every sign-in silent: a user without a live provider session
+   * gets login_required, is sent back to the sign-in page, and auto-redirect starts the same request
+   * again, so they can never reach the provider's login form. Silent re-authentication is already
+   * requested per login when it can succeed, so treat it as unset.
+   * ADR:2026-12-07-sign-in-ignores-a-configured-oidc-prompt-none-and-max-age-0
+   */
   static String normalizePrompt(String configuredPrompt) {
     String prompt = configuredPrompt == null ? null : configuredPrompt.trim();
-    return nullOrEmpty(prompt) ? null : prompt;
+    boolean forcesSilentLogin = SILENT_PROMPT.equalsIgnoreCase(prompt);
+    if (forcesSilentLogin) {
+      LOG.warn(
+          "Ignoring OIDC prompt=none: users without an identity provider session could never sign "
+              + "in. Leave the prompt empty; OpenMetadata asks for silent sign-in when it can work.");
+    }
+    return nullOrEmpty(prompt) || forcesSilentLogin ? null : prompt;
   }
 
   static OidcClient buildOidcClient(OidcClientConfig clientConfig) {
@@ -572,15 +585,13 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
    * prompt=none asks the IdP to authenticate only if it can do so with no user interaction. The
    * browser requests it for a single login when it re-authenticates a user whose OpenMetadata
    * session ended while the IdP session may still be alive, unless the admin configured
-   * prompt=login. It is self-defeating on the MCP path: an
-   * MCP client has just opened a fresh browser context precisely so the user can log in, so forcing
-   * silent auth there can only come back as login_required (#32671). Every other prompt value
-   * (login, consent, select_account) is deliberate admin policy and still applies to MCP.
+   * prompt=login. An MCP client never gets it: it has just opened a fresh browser context precisely
+   * so the user can log in, so silent auth there can only come back as login_required (#32671). The
+   * configured prompt (login, consent, select_account) is deliberate admin policy and applies to
+   * both; a configured prompt=none never reaches here, see {@link #normalizePrompt}.
    */
   private String resolvePrompt(String requestedPrompt, boolean isMcpFlow) {
-    String prompt = isMcpFlow ? promptType : requestedPromptOrConfigured(requestedPrompt);
-    boolean dropsSilentPrompt = isMcpFlow && SILENT_PROMPT.equalsIgnoreCase(prompt);
-    return dropsSilentPrompt ? null : prompt;
+    return isMcpFlow ? promptType : requestedPromptOrConfigured(requestedPrompt);
   }
 
   private String requestedPromptOrConfigured(String requestedPrompt) {
