@@ -45,7 +45,8 @@ export const exportLineageAsync = async (
   config?: LineageConfig,
   queryFilter?: string,
   startTime?: number,
-  endTime?: number
+  endTime?: number,
+  columnOptions?: { direction: LineageDirection; columnFilter?: string }
 ) => {
   const { upstreamDepth = 1, downstreamDepth = 1 } = config ?? {};
   const response = await APIClient.get<CSVExportResponse>(
@@ -60,6 +61,10 @@ export const exportLineageAsync = async (
         includeDeleted: false,
         startTime,
         endTime,
+        ...(columnOptions && {
+          direction: columnOptions.direction,
+          column_filter: columnOptions.columnFilter,
+        }),
       },
     }
   );

@@ -388,6 +388,29 @@ describe('CustomControls', () => {
     });
   });
 
+  it('passes the column-specific export to the modal in column impact mode', () => {
+    (useCustomLocation as jest.Mock).mockImplementation(() => ({
+      search: '?mode=impact_analysis',
+    }));
+    const onColumnImpactExport = jest.fn();
+
+    render(
+      <CustomControlsComponent
+        {...defaultProps}
+        impactLevel={EImpactLevel.ColumnLevel}
+        onColumnImpactExport={onColumnImpactExport}
+      />,
+      { wrapper: Wrapper }
+    );
+
+    fireEvent.click(screen.getByLabelText('label.export-as-type'));
+
+    expect(mockOnExportClick).toHaveBeenCalledWith(
+      ['CSV'],
+      onColumnImpactExport
+    );
+  });
+
   it('opens lineage config modal when settings button is clicked', () => {
     render(<CustomControlsComponent {...defaultProps} />, {
       wrapper: Wrapper,

@@ -13,6 +13,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.LineageCsvExport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -568,6 +570,25 @@ public class LineageImpactAnalysisIT {
     JsonNode result = getColumnViewResult(stgA, "Downstream", 3, null, "columnName:email");
     assertNotNull(result);
     assertTrue(getColumnCount(result) > 0);
+  }
+
+  @Test
+  void testColumnView_csvExportsOnlyMatchingColumn() throws Exception {
+    String filter = "columnName:email";
+    assertColumnPairsExactly(
+        getColumnViewResult(stgA, "Downstream", 1, null, filter),
+        columnPair(stgA, "email", intA, "email"));
+
+    List<CSVRecord> rows =
+        LineageCsvExport.downstreamColumnRows(Entity.TABLE, stgA.getFullyQualifiedName(), filter);
+    assertEquals(1, rows.size());
+    assertEquals(
+        stgA.getFullyQualifiedName() + ".email", rows.getFirst().get("fromChildEntityFQN"));
+    assertEquals(intA.getFullyQualifiedName() + ".email", rows.getFirst().get("toChildEntityFQN"));
+    assertTrue(
+        LineageCsvExport.downstreamColumnRows(
+                Entity.TABLE, stgA.getFullyQualifiedName(), "columnName:no_matching_column")
+            .isEmpty());
   }
 
   @Test

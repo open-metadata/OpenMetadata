@@ -21,6 +21,7 @@ import { useFqn } from '../../hooks/useFqn';
 import { useLineageStore } from '../../hooks/useLineageStore';
 import { LineageConfig } from '../../interface/lineage.interface';
 import {
+  exportLineageAsync,
   getLineageByEntityCount,
   getLineageDataByFQN,
   getLineagePagingData,
@@ -724,6 +725,33 @@ describe('LineageTable', () => {
           queryFilter: undefined,
         });
       });
+    });
+
+    it('exports column impact with the same filter and scope as the table', async () => {
+      mockUseLineageTableState.mockReturnValue({
+        ...defaultMockState,
+        impactLevel: EImpactLevel.ColumnLevel,
+        searchValue: 'email',
+      });
+
+      render(<LineageTable entity={mockEntity} />, { wrapper: MemoryRouter });
+
+      const controls = jest.mocked(CustomControlsComponent);
+      const props = controls.mock.lastCall?.[0];
+      await props?.onColumnImpactExport?.();
+
+      expect(exportLineageAsync).toHaveBeenCalledWith(
+        'test.table',
+        EntityType.TABLE,
+        { upstreamDepth: 0, downstreamDepth: 2 },
+        undefined,
+        undefined,
+        undefined,
+        {
+          direction: LineageDirection.Downstream,
+          columnFilter: 'columnName:email',
+        }
+      );
     });
 
     it('should forward the selected time range to the column-level fetch', async () => {

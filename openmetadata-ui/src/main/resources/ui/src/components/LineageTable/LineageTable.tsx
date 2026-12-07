@@ -55,6 +55,7 @@ import { useLineageStore } from '../../hooks/useLineageStore';
 import { EdgeFromToData } from '../../interface/lineage.interface';
 import { QueryFieldInterface } from '../../interface/queryFilter.interface';
 import {
+  exportLineageAsync,
   getLineageByEntityCount,
   getLineageDataByFQN,
 } from '../../rest/lineageAPI';
@@ -551,17 +552,46 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     t,
   ]);
 
+  const columnLevelConfig = useMemo(
+    () => ({
+      ...lineageConfig,
+      upstreamDepth:
+        lineageDirection === LineageDirection.Upstream ? nodeDepth : 0,
+      downstreamDepth:
+        lineageDirection === LineageDirection.Downstream ? nodeDepth : 0,
+    }),
+    [lineageConfig, lineageDirection, nodeDepth]
+  );
+
+  const exportColumnImpact = useCallback(
+    () =>
+      exportLineageAsync(
+        fqn,
+        entityType,
+        columnLevelConfig,
+        queryFilter,
+        startTime,
+        endTime,
+        {
+          direction: lineageDirection,
+          columnFilter: columnFilterValue,
+        }
+      ),
+    [
+      fqn,
+      entityType,
+      columnLevelConfig,
+      queryFilter,
+      startTime,
+      endTime,
+      lineageDirection,
+      columnFilterValue,
+    ]
+  );
+
   // Function to fetch nodes based on current filters and pagination
   const fetchNodes = useCallback(async () => {
     const fetchColumnLevelNodes = async () => {
-      const columnLevelConfig = {
-        ...lineageConfig,
-        upstreamDepth:
-          lineageDirection === LineageDirection.Upstream ? nodeDepth : 0,
-        downstreamDepth:
-          lineageDirection === LineageDirection.Downstream ? nodeDepth : 0,
-      };
-
       const res = await getLineageDataByFQN({
         fqn,
         entityType,
@@ -680,6 +710,7 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     entityType,
     queryFilter,
     columnFilterValue,
+    columnLevelConfig,
     setColumnLineageNodes,
     handlePagingChange,
     currentPage,
@@ -754,6 +785,7 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         nodeDepthOptions={nodeDepthOptions}
         queryFilterNodeIds={filterNodeIds}
         searchValue={searchValue}
+        onColumnImpactExport={exportColumnImpact}
         onPageReset={handlePageReset}
         onSearchValueChange={handleSearchValueChange}
       />
@@ -761,6 +793,7 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
   }, [
     searchValue,
     nodeDepthOptions,
+    exportColumnImpact,
     filterNodeIds,
     impactLevel,
     handleSearchValueChange,

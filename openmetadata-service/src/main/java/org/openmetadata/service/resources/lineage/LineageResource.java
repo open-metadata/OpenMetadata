@@ -734,21 +734,29 @@ public class LineageResource {
           int downstreamDepth,
       @Parameter(
               description =
-                  "Elasticsearch query that will be combined with the query_string query generator from the `query` argument")
+                  "Elasticsearch query that will be combined with the query_string query generator"
+                      + " from the `query` argument")
           @QueryParam("query_filter")
           String queryFilter,
+      @Parameter(description = "Direction for column-level impact export") @QueryParam("direction")
+          LineageDirection direction,
+      @Parameter(description = "Column filter used by the impact analysis table")
+          @QueryParam("column_filter")
+          String columnFilter,
       @Parameter(description = "Filter documents by deleted param. By default deleted is false")
           @QueryParam("includeDeleted")
           boolean deleted,
       @Parameter(description = "entity type") @QueryParam("type") String entityType,
       @Parameter(
               description =
-                  "Filter lineage edges by observed time window (epoch millis). Inclusive lower bound; matched via range overlap on edge createdAt/updatedAt.")
+                  "Filter lineage edges by observed time window (epoch millis). Inclusive lower"
+                      + " bound; matched via range overlap on edge createdAt/updatedAt.")
           @QueryParam("startTime")
           Long startTime,
       @Parameter(
               description =
-                  "Filter lineage edges by observed time window (epoch millis). Inclusive upper bound; matched via range overlap on edge createdAt/updatedAt.")
+                  "Filter lineage edges by observed time window (epoch millis). Inclusive upper"
+                      + " bound; matched via range overlap on edge createdAt/updatedAt.")
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
@@ -760,6 +768,8 @@ public class LineageResource {
             .setFqn(fqn)
             .setEntityType(entityType)
             .setQueryFilter(queryFilter)
+            .setDirection(direction)
+            .setColumnFilter(columnFilter)
             .setDeleted(deleted)
             .setStartTime(startTime)
             .setEndTime(endTime)

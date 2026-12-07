@@ -55,6 +55,7 @@ import type { LineageTimeRange } from '../../../hooks/lineage/types';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
 import { useFqn } from '../../../hooks/useFqn';
 import { useLineageStore } from '../../../hooks/useLineageStore';
+import { CSVExportResponse } from '../../../interface/entity/csv.interface';
 import { LineageConfig } from '../../../interface/lineage.interface';
 import { QueryFieldInterface } from '../../../interface/queryFilter.interface';
 import { exportLineageByEntityCountAsync } from '../../../rest/lineageAPI';
@@ -81,6 +82,7 @@ const CustomControls: FC<{
   searchValue?: string;
   queryFilterNodeIds?: string[];
   impactLevel?: EImpactLevel;
+  onColumnImpactExport?: () => Promise<CSVExportResponse>;
   // Reset the host's pagination to page 1 when the user narrows the result set
   // via a quick-filter value change or "Clear all". Hosts that have no
   // pagination (e.g. the lineage graph view) simply omit the prop.
@@ -91,6 +93,7 @@ const CustomControls: FC<{
   searchValue,
   queryFilterNodeIds,
   impactLevel,
+  onColumnImpactExport,
   onPageReset,
 }) => {
   const { t } = useTranslation();
@@ -344,11 +347,22 @@ const CustomControls: FC<{
 
   const handleExportClick = useCallback(() => {
     if (activeTab === 'impact_analysis') {
-      onExportClick([ExportTypes.CSV], handleImpactAnalysisExport);
+      onExportClick(
+        [ExportTypes.CSV],
+        impactLevel === EImpactLevel.ColumnLevel
+          ? onColumnImpactExport ?? handleImpactAnalysisExport
+          : handleImpactAnalysisExport
+      );
     } else {
       onExportClick([ExportTypes.CSV, ExportTypes.PNG]);
     }
-  }, [activeTab, handleImpactAnalysisExport, onExportClick]);
+  }, [
+    activeTab,
+    handleImpactAnalysisExport,
+    impactLevel,
+    onColumnImpactExport,
+    onExportClick,
+  ]);
 
   const handleDialogSave = (newConfig: LineageConfig) => {
     // An unchanged config would still refetch; the dialog may only have changed

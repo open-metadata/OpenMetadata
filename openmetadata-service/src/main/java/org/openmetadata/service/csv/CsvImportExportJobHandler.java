@@ -265,7 +265,9 @@ public class CsvImportExportJobHandler implements JobHandler {
                   Boolean.TRUE.equals(args.getDeleted()),
                   args.getStartTime(),
                   args.getEndTime(),
-                  subjectContext);
+                  subjectContext,
+                  args.getDirection(),
+                  args.getColumnFilter());
     } finally {
       ImpersonationContext.clear();
     }

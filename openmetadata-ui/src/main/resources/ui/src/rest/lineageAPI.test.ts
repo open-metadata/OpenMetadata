@@ -20,6 +20,7 @@ import { LineageDirection } from '../generated/api/lineage/searchLineageRequest'
 import { PipelineViewMode } from '../generated/configuration/lineageSettings';
 import APIClient from './axiosClient';
 import {
+  exportLineageAsync,
   exportLineageByEntityCountAsync,
   getLineageByEntityCount,
   getLineageDataByFQN,
@@ -67,6 +68,36 @@ describe('lineageAPI', () => {
         query_filter: 'name:orders',
         include_pagination_info: true,
         type: undefined,
+      },
+    });
+  });
+
+  it('sends direction and the column filter for column impact CSV', async () => {
+    await exportLineageAsync(
+      'service.db.schema.table',
+      EntityType.TABLE,
+      { upstreamDepth: 0, downstreamDepth: 2 },
+      undefined,
+      100,
+      200,
+      {
+        direction: LineageDirection.Downstream,
+        columnFilter: 'columnName:email',
+      }
+    );
+
+    expect(mockGet).toHaveBeenCalledWith('/lineage/exportAsync', {
+      params: {
+        fqn: 'service.db.schema.table',
+        type: EntityType.TABLE,
+        direction: LineageDirection.Downstream,
+        upstreamDepth: 0,
+        downstreamDepth: 2,
+        query_filter: undefined,
+        includeDeleted: false,
+        startTime: 100,
+        endTime: 200,
+        column_filter: 'columnName:email',
       },
     });
   });

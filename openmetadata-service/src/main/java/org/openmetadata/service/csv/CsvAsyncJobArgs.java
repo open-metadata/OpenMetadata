@@ -74,11 +74,12 @@ public class CsvAsyncJobArgs {
     private Boolean deleted;
     private Long startTime;
     private Long endTime;
+    private LineageDirection direction;
     // Depth-bounded traversal
+    private String columnFilter;
     private Integer upstreamDepth;
     private Integer downstreamDepth;
     // Entity-count-bounded traversal
-    private LineageDirection direction;
     private Integer from;
     private Integer size;
     private Integer nodeDepth;
