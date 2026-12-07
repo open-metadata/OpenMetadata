@@ -443,8 +443,9 @@ export interface ColumnBinding {
  * Required when the property is an OBJECT property, and not allowed otherwise.
  *
  * How a column bound to an OBJECT property reaches the table that holds the related
- * records. It carries no status. A join that a change set writes is stored as `inferred`,
- * and only a write through the bindings API confirms one.
+ * records. It carries no status. A join that a change set writes is stored as `confirmed`
+ * when the bound table declares a foreign key onto the target table on exactly these column
+ * pairs, in any order, and as `inferred` otherwise. The change set cannot ask for either.
  */
 export interface Join {
     on: JoinColumnPair[];
