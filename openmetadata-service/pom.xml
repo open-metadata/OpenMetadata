@@ -21,7 +21,7 @@
     <java.saml>2.9.0</java.saml>
     <xmlsec.version>2.3.4</xmlsec.version>
     <quartz.version>2.5.2</quartz.version>
-    <pac4j.version>6.6.1</pac4j.version>
+    <pac4j.version>6.7.0</pac4j.version>
     <socket.io-client.version>2.1.2</socket.io-client.version>
     <!-- 2.6.1 clears CVE-2026-113602 (strict-mode trailing data check). -->
     <json-smart.version>2.6.1</json-smart.version>
@@ -108,7 +108,7 @@
     <dependency>
       <groupId>com.nimbusds</groupId>
       <artifactId>nimbus-jose-jwt</artifactId>
-      <version>10.10</version>
+      <version>10.11</version>
     </dependency>
     <dependency>
       <groupId>org.pac4j</groupId>
@@ -134,7 +134,7 @@
     <dependency>
       <groupId>com.google.api-client</groupId>
       <artifactId>google-api-client</artifactId>
-      <version>2.9.2</version>
+      <version>2.9.3</version>
     </dependency>
     <dependency>
       <groupId>com.google.oauth-client</groupId>
@@ -935,13 +935,13 @@
     <dependency>
       <groupId>com.slack.api</groupId>
       <artifactId>bolt-servlet</artifactId>
-      <version>1.56.0</version>
+      <version>1.57.0</version>
       <scope>compile</scope>
     </dependency>
     <dependency>
       <groupId>com.slack.api</groupId>
       <artifactId>slack-api-client</artifactId>
-      <version>1.56.0</version>
+      <version>1.57.0</version>
     </dependency>
     <dependency>
       <groupId>com.sun.activation</groupId>

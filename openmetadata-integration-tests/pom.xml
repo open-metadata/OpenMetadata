@@ -201,7 +201,7 @@
     <dependency>
       <groupId>com.microsoft.playwright</groupId>
       <artifactId>playwright</artifactId>
-      <version>1.65.1</version>
+      <version>1.65.2</version>
       <scope>test</scope>
     </dependency>
     <!--
