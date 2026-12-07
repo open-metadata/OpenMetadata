@@ -33,7 +33,7 @@ import { EntityReference } from '../../../generated/type/entityReference';
 import { EMPTY_LIST, worker } from '../msw';
 import { named, uid } from './entities';
 import { isListPage, offsetPage } from './paging';
-import { permissionsFor, Persona } from './personas';
+import { ADMIN, permissionsFor, Persona } from './personas';
 import { makeTable, TABLE_FQN } from './table';
 
 /**
@@ -166,7 +166,10 @@ const nameMatches = (
  * EntityResource.addPermissions answers.
  * Records page requests only (`limit=0` count requests are skipped).
  */
-export const serveTestCases = (testCases: TestCase[], persona: Persona) => {
+export const serveTestCases = (
+  testCases: TestCase[],
+  persona: Persona = ADMIN
+) => {
   const calls: URL[] = [];
   worker.use(
     http.get('/api/v1/dataQuality/testCases/search/list', ({ request }) => {
@@ -430,12 +433,14 @@ export const TABLE_TESTS_VIEWER = persona('table_tests_viewer', 12, {
   [ResourceEntity.TEST_SUITE]: [Operation.ViewBasic],
 });
 
+/** Manages test suites, and views test cases so the server lists a suite's rows. */
 export const TEST_SUITE_MANAGER = persona('test_suite_manager', 13, {
   [ResourceEntity.TEST_SUITE]: [
     Operation.Create,
     Operation.EditAll,
     Operation.ViewAll,
   ],
+  [ResourceEntity.TEST_CASE]: [Operation.ViewBasic],
 });
 
 /** Edits test suites but cannot delete them. */
