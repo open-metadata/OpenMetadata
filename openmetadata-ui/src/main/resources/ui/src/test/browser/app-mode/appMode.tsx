@@ -62,6 +62,15 @@ export const serveShellChrome = () =>
     http.get('/api/v1/domains/assets/counts', () => HttpResponse.json({})),
     http.get('/api/v1/dataProducts/assets/counts', () => HttpResponse.json({})),
     http.get('/api/v1/kpi', () => HttpResponse.json(EMPTY_LIST)),
+    http.get('/api/v1/services/overview', () =>
+      HttpResponse.json({
+        counts: {},
+        data: [],
+        healthCounts: {},
+        paging: { total: 0 },
+        total: 0,
+      })
+    ),
     http.get('/api/v1/analytics/dataInsights/system/charts/listChartData', () =>
       HttpResponse.json({ results: {} })
     ),

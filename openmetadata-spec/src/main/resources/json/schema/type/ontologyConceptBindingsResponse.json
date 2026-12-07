@@ -33,7 +33,15 @@
           "enum": ["resolved", "unresolved"]
         },
         "property": { "$ref": "entityReference.json" },
-        "column": { "$ref": "#/definitions/column" }
+        "column": { "$ref": "#/definitions/column" },
+        "join": {
+          "description": "The join as stored, so a client can send the binding back unchanged.",
+          "$ref": "ontologyConceptBindings.json#/definitions/columnJoin"
+        },
+        "joinTarget": {
+          "description": "The join's target table. Absent when the column has no join, or when the table is deleted or hidden from the reader.",
+          "$ref": "entityReference.json"
+        }
       },
       "required": ["propertyId", "columnPath", "state"],
       "additionalProperties": false
@@ -49,6 +57,24 @@
           "description": "Service type of the asset, for asset types that record one.",
           "type": "string"
         },
+        "rowCount": {
+          "description": "Row count of the table's latest stored profile, always measured on the whole table. Filled only on pages of the graph page endpoint, never on this response from the concept's bindings endpoint. Present only for a table the caller may view the data profile of, whose latest profile records a row count.",
+          "type": "integer",
+          "existingJavaType": "java.lang.Long",
+          "format": "int64",
+          "minimum": 0
+        },
+        "profiledAt": {
+          "description": "Time the table's latest stored profile was taken. Filled only on pages of the graph page endpoint. Present only for a table the caller may view the data profile of that has a stored profile.",
+          "$ref": "basic.json#/definitions/timestamp"
+        },
+        "sampled": {
+          "description": "True when that profile's column metrics were computed on a sample, as the profile itself records through its profileSample and profileSampleType. Nothing else is read, so a profile computed on a partition or a custom query reports false. Filled only on pages of the graph page endpoint. Present exactly when profiledAt is.",
+          "type": "boolean"
+        },
+        "role": { "$ref": "ontologyConceptBindings.json#/definitions/role" },
+        "subjectKey": { "$ref": "ontologyConceptBindings.json#/definitions/subjectKey" },
+        "rowFilter": { "$ref": "ontologyConceptBindings.json#/definitions/rowFilter" },
         "columns": {
           "type": "array",
           "items": { "$ref": "#/definitions/columnBinding" },

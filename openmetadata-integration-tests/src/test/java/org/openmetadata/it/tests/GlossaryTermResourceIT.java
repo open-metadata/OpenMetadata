@@ -1453,6 +1453,26 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Test
+  void test_createGlossaryTermWithReferences(TestNamespace ns) {
+    Glossary glossary = getOrCreateGlossary(ns);
+    List<TermReference> references =
+        List.of(
+            new TermReference().withName("Ref1").withEndpoint(URI.create("https://example.com/1")),
+            new TermReference().withName("Ref2").withEndpoint(URI.create("https://example.com/2")));
+
+    GlossaryTerm created =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName(ns.prefix("term_create_refs"))
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Term created with references")
+                .withReferences(references));
+
+    assertEquals(references, created.getReferences());
+    assertEquals(references, getEntity(created.getId().toString()).getReferences());
+  }
+
+  @Test
   void patch_glossaryTermDescription(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = getOrCreateGlossary(ns);
@@ -2266,6 +2286,38 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     // FQN should have changed to include parent
     assertNotEquals(originalFqn, movedTerm.getFullyQualifiedName());
     assertTrue(movedTerm.getFullyQualifiedName().contains(parent.getName()));
+  }
+
+  /** The UI's change-parent dialog moves a term to the root of another glossary. */
+  @Test
+  void test_moveTermToAnotherGlossaryRoot(TestNamespace ns) throws Exception {
+    Glossary source = createGlossary(ns, "mvSrcGls");
+    Glossary target = createGlossary(ns, "mvDstGls");
+    GlossaryTerm term = createChildTerm(source, null, "moved");
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/glossaryTerms/%s/moveAsync".formatted(term.getId()),
+            new MoveGlossaryTermRequest()
+                .withParent(new EntityReference().withId(target.getId()).withType("glossary")),
+            RequestOptions.builder().build());
+
+    String movedFqn = target.getFullyQualifiedName() + "." + term.getName();
+    Awaitility.await("term moves to the other glossary")
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    movedFqn,
+                    SdkClients.adminClient()
+                        .glossaryTerms()
+                        .get(term.getId().toString(), "")
+                        .getFullyQualifiedName()));
+    GlossaryTerm moved = SdkClients.adminClient().glossaryTerms().getByName(movedFqn);
+    assertEquals(target.getId(), moved.getGlossary().getId());
+    assertNull(moved.getParent());
   }
 
   @Test

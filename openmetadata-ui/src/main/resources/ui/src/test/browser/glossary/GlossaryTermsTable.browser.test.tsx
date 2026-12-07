@@ -21,13 +21,16 @@ import { describe, expect, test } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 // Registers the `getByCSS` locator.
+import { Glossary } from '../../../generated/entity/data/glossary';
 import '../entity-matrix/entityMatrix';
+import { servePickers, USERS } from '../entity-matrix/entityMatrix';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
   glossaryOf,
+  pickFormOption,
   searchTerms,
   sent,
   serveGlossaryPage,
@@ -45,8 +48,11 @@ const NESTED: TermNode[] = [
   },
 ];
 
-const openGlossary = async (terms: TermNode[] = NESTED) => {
-  const requests = serveGlossaryPage([{ glossary: GLOSSARY, terms }]);
+const openGlossary = async (
+  terms: TermNode[] = NESTED,
+  glossary: Glossary = GLOSSARY
+) => {
+  const requests = serveGlossaryPage([{ glossary, terms }]);
   // The edit drawer's extras: no intake form, no custom properties.
   worker.use(
     http.get(
@@ -57,7 +63,7 @@ const openGlossary = async (terms: TermNode[] = NESTED) => {
       HttpResponse.json([])
     )
   );
-  await renderApp(`/glossary/${GLOSSARY.fullyQualifiedName}`);
+  await renderApp(`/glossary/${glossary.fullyQualifiedName}`);
   await waitForTerms(terms[0].name);
 
   return requests;
@@ -306,5 +312,144 @@ describe('Glossary terms table', suiteTimeout(150_000), () => {
     );
 
     await expect.poll(rowKeys).toEqual([parent, child]);
+  });
+
+  test('owners and reviewers set from a row’s edit form are sent and listed in the row', async () => {
+    servePickers();
+    const requests = await openGlossary([{ name: 'PW_Owned_Term' }]);
+    const fqn = `${GLOSSARY.fullyQualifiedName}.PW_Owned_Term`;
+    const row = termsTable().getByCSS(`[data-row-key="${fqn}"]`);
+
+    await userEvent.hover(row);
+    await userEvent.click(row.getByTestId('edit-button'));
+    const form = page.getByTestId('add-glossary-term-form');
+    await pickFormOption(
+      form,
+      'owners',
+      USERS[0].displayName ?? '',
+      USERS[1].displayName ?? ''
+    );
+    await pickFormOption(
+      form,
+      'reviewers',
+      USERS[2].displayName ?? '',
+      USERS[1].displayName ?? ''
+    );
+    await userEvent.click(page.getByTestId('save-glossary-term'));
+
+    await expect.element(form).not.toBeInTheDocument();
+
+    expect(sent(requests, 'patch')[0].ops?.map((op) => op.path)).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^\/owners/),
+        expect.stringMatching(/^\/reviewers/),
+      ])
+    );
+
+    await toggleColumns(['reviewers']);
+
+    await expect
+      .element(row.getByTestId(USERS[2].displayName ?? ''))
+      .toBeVisible();
+    await expect
+      .element(row.getByTestId(USERS[0].displayName ?? ''))
+      .toBeVisible();
+  });
+
+  describe('dragging a term', () => {
+    const rowOf = (name: string) =>
+      termsTable()
+        .getByRole('row')
+        .filter({ has: page.getByTestId(name) });
+
+    const drag = async (from: string, to: 'header' | string) => {
+      await userEvent.dragAndDrop(
+        rowOf(from),
+        to === 'header'
+          ? termsTable().getByRole('columnheader', { name: 'Terms' })
+          : rowOf(to)
+      );
+    };
+
+    const move = async (message: string) => {
+      const modal = page.getByTestId('confirmation-modal');
+
+      await expect.element(modal).toHaveTextContent(message);
+
+      await userEvent.click(modal.getByRole('button', { name: 'Move' }));
+
+      await expect.element(modal).not.toBeInTheDocument();
+
+      await networkIdle();
+    };
+
+    test('onto another term asks to confirm, then sends that term as its parent', async () => {
+      const requests = await openGlossary([
+        { name: 'PW_Drag_Me' },
+        { name: 'PW_Drop_Here' },
+      ]);
+
+      await drag('PW_Drag_Me', 'PW_Drop_Here');
+      await move(
+        'Click on Confirm if you’d like to move PW_Drag_Me term under PW_Drop_Here term.'
+      );
+
+      expect(sent(requests, 'patch')[0].ops).toContainEqual(
+        expect.objectContaining({
+          path: '/parent',
+          value: {
+            fullyQualifiedName: `${GLOSSARY.fullyQualifiedName}.PW_Drop_Here`,
+          },
+        })
+      );
+    });
+
+    test('a nested term onto the header moves it to the top level', async () => {
+      const requests = await openGlossary([
+        { name: 'PW_Parent', children: [{ name: 'PW_Child' }] },
+      ]);
+      await expandAll();
+
+      await expect.element(termLink('PW_Child')).toBeVisible();
+
+      await drag('PW_Child', 'header');
+      await move(
+        `Click on Confirm if you’d like to move PW_Child under ${GLOSSARY.displayName} .`
+      );
+
+      expect(sent(requests, 'patch')[0].ops).toContainEqual(
+        expect.objectContaining({ path: '/parent', value: null })
+      );
+    });
+
+    test('in a glossary with reviewers the move waits for the status to be confirmed', async () => {
+      const reviewed: Glossary = {
+        ...GLOSSARY,
+        reviewers: [
+          {
+            id: '0a8f0c1e-0000-4000-8000-000000000901',
+            type: 'user',
+            name: 'pw_reviewer',
+          },
+        ],
+      };
+      const requests = await openGlossary(
+        [{ name: 'PW_Drag_Me' }, { name: 'PW_Drop_Here' }],
+        reviewed
+      );
+
+      await drag('PW_Drag_Me', 'PW_Drop_Here');
+      const modal = page.getByTestId('confirmation-modal');
+      const confirm = modal.getByRole('button', { name: 'Move' });
+
+      await expect.element(confirm).toBeDisabled();
+
+      await userEvent.click(modal.getByTestId('confirm-status-checkbox'));
+      await move(
+        'Click on Confirm if you’d like to move PW_Drag_Me term under PW_Drop_Here term.'
+      );
+
+      expect(sent(requests, 'patch')).toHaveLength(1);
+    });
   });
 });

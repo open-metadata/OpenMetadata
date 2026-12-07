@@ -19,9 +19,11 @@ import org.openmetadata.service.security.listaccess.RowPredicate;
 import org.openmetadata.service.security.listaccess.RowPredicate.And;
 import org.openmetadata.service.security.listaccess.RowPredicate.AnyTeamOwner;
 import org.openmetadata.service.security.listaccess.RowPredicate.Approx;
+import org.openmetadata.service.security.listaccess.RowPredicate.AuditReportVisibleTo;
 import org.openmetadata.service.security.listaccess.RowPredicate.CertifiedAny;
 import org.openmetadata.service.security.listaccess.RowPredicate.Cond;
 import org.openmetadata.service.security.listaccess.RowPredicate.Const;
+import org.openmetadata.service.security.listaccess.RowPredicate.ContextMemoryVisibleTo;
 import org.openmetadata.service.security.listaccess.RowPredicate.ExactDomains;
 import org.openmetadata.service.security.listaccess.RowPredicate.InDomains;
 import org.openmetadata.service.security.listaccess.RowPredicate.InResources;
@@ -218,7 +220,44 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
       case InResources inResources -> renderInResources(inResources.resources());
       case IsAdminUser ignored -> renderUserFlag(IS_ADMIN_FIELD);
       case IsBotUser ignored -> renderUserFlag(IS_BOT_FIELD);
+      case AuditReportVisibleTo report -> renderAuditReportVisibility(report);
+      case ContextMemoryVisibleTo memory -> renderContextMemoryVisibility(memory);
     };
+  }
+
+  private OMQueryBuilder renderAuditReportVisibility(AuditReportVisibleTo report) {
+    OMQueryBuilder query;
+    if (report.admin()) {
+      query = queryBuilderFactory.matchAllQuery();
+    } else {
+      OMQueryBuilder auditReport =
+          queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.AUDIT_REPORT);
+      OMQueryBuilder otherEntities = queryBuilderFactory.boolQuery().mustNot(List.of(auditReport));
+      if (report.requesterId() == null) {
+        query = otherEntities;
+      } else {
+        OMQueryBuilder ownReport =
+            queryBuilderFactory
+                .boolQuery()
+                .must(
+                    List.of(
+                        auditReport,
+                        queryBuilderFactory.termQuery(
+                            "requestedBy.id.keyword", report.requesterId().toString())));
+        query = queryBuilderFactory.boolQuery().should(List.of(otherEntities, ownReport));
+      }
+    }
+    return query;
+  }
+
+  private OMQueryBuilder renderContextMemoryVisibility(ContextMemoryVisibleTo memory) {
+    ContextMemorySearchVisibility visibility =
+        new ContextMemorySearchVisibility(queryBuilderFactory);
+    return memory.listingAnchors() != null
+        ? visibility.buildListingVisibilityFilter(
+            memory.subject(), memory.statuses(), memory.listingAnchors())
+        : visibility.buildVisibilityFilter(
+            memory.subject(), memory.statuses(), memory.pinnedAnchors());
   }
 
   /**

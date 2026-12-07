@@ -292,8 +292,22 @@ public interface ActivityAuditDAOs {
         @BindList("domainIds") List<String> domainIds,
         @Bind("after") long after);
 
-    @SqlUpdate("DELETE FROM activity_stream WHERE timestamp < :cutoff")
-    int deleteOlderThan(@Bind("cutoff") long cutoffTimestamp);
+    @ConnectionAwareSqlUpdate(
+        value =
+            "DELETE FROM activity_stream WHERE timestamp < :cutoff "
+                + "AND NOT EXISTS (SELECT 1 FROM conversation_entity c "
+                + "WHERE c.activityEventId = activity_stream.id) "
+                + "ORDER BY timestamp LIMIT :limit",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "DELETE FROM activity_stream WHERE (id, timestamp) IN ("
+                + "SELECT a.id, a.timestamp FROM activity_stream a WHERE a.timestamp < :cutoff "
+                + "AND NOT EXISTS (SELECT 1 FROM conversation_entity c "
+                + "WHERE c.activityEventId = a.id) "
+                + "ORDER BY a.timestamp LIMIT :limit)",
+        connectionType = POSTGRES)
+    int deleteOlderThan(@Bind("cutoff") long cutoffTimestamp, @Bind("limit") int limit);
 
     @ConnectionAwareSqlUpdate(
         value =

@@ -12,10 +12,11 @@
  */
 
 /**
- * The glossary and term page headers: renaming from the manage menu,
- * cancelling a delete, a page whose description was removed, and a page the
- * reader may not see. That the server applies the rename, or refuses the
- * read, is GlossaryResourceIT's and GlossaryTermResourceIT's job.
+ * The glossary and term page headers: renaming and changing a term's parent
+ * from the manage menu, cancelling a delete, a page whose description was
+ * removed, and a page the reader may not see. That the server applies the
+ * rename or the move, or refuses the read, is GlossaryResourceIT's and
+ * GlossaryTermResourceIT's job.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
@@ -200,6 +201,110 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
         .toBeVisible();
 
       expect(currentUrl()).toBe('/403');
+    }
+  );
+
+  test.each([
+    ['another term', 'term'],
+    ['another glossary', 'glossary'],
+  ] as const)(
+    'changing a term’s parent to %s sends it as the new parent',
+    async (_, target) => {
+      const OTHER = glossaryOf('PW_Other_Glossary', 13);
+      serveGlossaryPage([
+        {
+          glossary: GLOSSARY,
+          terms: [{ name: 'PW_Header_Term' }, { name: 'PW_New_Parent' }],
+        },
+        { glossary: OTHER, terms: [] },
+      ]);
+      const parentFqn = `${GLOSSARY.fullyQualifiedName}.PW_New_Parent`;
+      const parent = (await (
+        await fetch(`/api/v1/glossaryTerms/name/${parentFqn}`)
+      ).json()) as GlossaryTerm;
+      const fqn = `${GLOSSARY.fullyQualifiedName}.PW_Header_Term`;
+      const term = (await (
+        await fetch(`/api/v1/glossaryTerms/name/${fqn}`)
+      ).json()) as GlossaryTerm;
+      const moves: unknown[] = [];
+      worker.use(
+        // The dialog polls the term until it sits under the new parent. No
+        // FQN, so the dialog closes in place instead of routing to a new page.
+        http.get('/api/v1/glossaryTerms/:id', ({ params }) => {
+          if (params.id !== term.id || moves.length === 0) {
+            return undefined;
+          }
+
+          return HttpResponse.json({
+            ...term,
+            fullyQualifiedName: undefined,
+            ...(target === 'term'
+              ? { parent: { id: parent.id, type: 'glossaryTerm' } }
+              : {
+                  parent: undefined,
+                  glossary: { id: OTHER.id, type: 'glossary' },
+                }),
+          });
+        }),
+        // The picker's term search: matching terms nested under their glossary.
+        http.get('/api/v1/search/query', ({ request }) => {
+          const params = new URL(request.url).searchParams;
+          if (params.get('getHierarchy') !== 'true') {
+            return undefined;
+          }
+
+          return HttpResponse.json([
+            { ...GLOSSARY, children: [{ ...parent, children: [] }] },
+          ]);
+        }),
+        http.put('/api/v1/glossaryTerms/:id/moveAsync', async ({ request }) => {
+          moves.push(await request.json());
+
+          return HttpResponse.json({
+            jobId: 'move-job-1',
+            message: 'Move operation initiated',
+          });
+        })
+      );
+      await renderApp(`/glossary/${fqn}`);
+
+      await expect
+        .element(page.getByTestId('entity-header-display-name'), {
+          timeout: scaled(60_000),
+        })
+        .toHaveTextContent('PW_Header_Term');
+
+      await networkIdle();
+
+      await openManageMenu('change-parent-button');
+      const modal = page.getByTestId('change-parent-hierarchy-modal');
+      await userEvent.click(modal.getByTestId('change-parent-select'));
+      const node =
+        target === 'term'
+          ? page.getByTestId(`tree-node-${parentFqn}`)
+          : page.getByTestId(`tree-node-${OTHER.name}`);
+      if (target === 'term') {
+        await userEvent.fill(
+          page.getByPlaceholder('Search Glossary Terms'),
+          'PW_New_Parent'
+        );
+      }
+      await userEvent.click(node);
+      await userEvent.click(modal.getByRole('button', { name: 'Save' }));
+
+      await expect
+        .element(modal, { timeout: scaled(15_000) })
+        .not.toBeInTheDocument();
+
+      expect(moves).toEqual([
+        {
+          parent: expect.objectContaining(
+            target === 'term'
+              ? { id: parent.id, type: 'glossaryTerm' }
+              : { id: OTHER.id, type: 'glossary' }
+          ),
+        },
+      ]);
     }
   );
 });
