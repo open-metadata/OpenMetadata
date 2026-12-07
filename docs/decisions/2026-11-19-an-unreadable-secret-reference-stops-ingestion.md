@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-19 (initial) · v2 2026-12-07 (the reference is shown only when it is a server-made path)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `TestUnresolvableSecretReference`, `test_only_a_server_made_secret_id_is_shown`, `TestSecretPrefixUnderDbProvider`, `TestNullSecretResolution`, the secret tests in `tests/unit/source/messaging/kafka/test_connection.py`
+- **Guard:** `TestUnresolvableSecretReference`, `test_only_a_server_made_reference_is_shown`, `TestSecretPrefixUnderDbProvider`, `TestNullSecretResolution`, the secret tests in `tests/unit/source/messaging/kafka/test_connection.py`
 - **Related:** ADR:2026-10-30-password-format-on-additionalproperties-makes-a-map-of-secrets
 
 ## Context
@@ -42,10 +42,10 @@ apart again. Using a reference as a fallback credential would need a reversal of
 A user can type the credential itself after `secret:`. The error above, and the managers' own log
 lines, then printed it in full: a private key reached a run log this way. So in logs and errors the
 id is shown only when it has the shape the server gives it: `/<part>/<part>/<part>...`, three or
-more parts of `[A-Za-z0-9_.-]`, at most 512 characters (`loggable_secret_id` in
+more parts of `[A-Za-z0-9_.-]`, at most 512 characters (`loggable_reference` in
 `metadata/utils/secrets/secrets_manager.py`). Anything else reads `secret:[hidden]`. The manager's error then
 keeps only its type and any HTTP status or AWS error code (`describe_error`), and its traceback is
-left out (`scrub_secret_id`): either can repeat the id in forms no replace would catch, such as
+left out (`scrub_for_reference`): either can repeat the id in forms no replace would catch, such as
 percent-encoded in a URL. For a hidden id the
 `SecretReferenceError` carries no cause (`from None`), since a traceback would print the manager's
 error whole; a server-made path keeps the manager's error as its cause, as before.

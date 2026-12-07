@@ -40,9 +40,9 @@ from metadata.utils.secrets.external_secrets_manager import (
 )
 from metadata.utils.secrets.secrets_manager import (
     describe_error,
-    is_secret_id_hidden,
-    loggable_secret_id,
-    scrub_secret_id,
+    is_reference_hidden,
+    loggable_reference,
+    scrub_for_reference,
 )
 
 logger = utils_logger()
@@ -144,27 +144,27 @@ class KubernetesSecretsManager(ExternalSecretsManager, ABC):
         except ApiException as exc:
             if exc.status == 404:
                 raise ValueError(
-                    f"Secret [{loggable_secret_id(secret_id)}] not found in namespace [{self.namespace}]."
-                ) from (None if is_secret_id_hidden(secret_id) else exc)
-            logger.debug(scrub_secret_id(traceback.format_exc(), secret_id))
+                    f"Secret [{loggable_reference(secret_id)}] not found in namespace [{self.namespace}]."
+                ) from (None if is_reference_hidden(secret_id) else exc)
+            logger.debug(scrub_for_reference(traceback.format_exc(), secret_id))
             logger.error(
-                f"Could not get the secret value of {loggable_secret_id(secret_id)} due to [{describe_error(exc, secret_id)}]"
+                f"Could not get the secret value of {loggable_reference(secret_id)} due to [{describe_error(exc, secret_id)}]"
             )
             raise exc  # noqa: TRY201
         except Exception as exc:
-            logger.debug(scrub_secret_id(traceback.format_exc(), secret_id))
+            logger.debug(scrub_for_reference(traceback.format_exc(), secret_id))
             logger.error(
-                f"Could not get the secret value of {loggable_secret_id(secret_id)} due to [{describe_error(exc, secret_id)}]"
+                f"Could not get the secret value of {loggable_reference(secret_id)} due to [{describe_error(exc, secret_id)}]"
             )
             raise exc  # noqa: TRY201
 
         # Kubernetes stores secret data as base64 encoded
         if not secret.data or "value" not in secret.data:
             raise ValueError(
-                f"Secret [{loggable_secret_id(secret_id)}] in namespace [{self.namespace}] has no 'value' key."
+                f"Secret [{loggable_reference(secret_id)}] in namespace [{self.namespace}] has no 'value' key."
             )
         secret_value = base64.b64decode(secret.data["value"]).decode("utf-8")
-        logger.debug("Got value for secret %s", loggable_secret_id(secret_id))
+        logger.debug("Got value for secret %s", loggable_reference(secret_id))
         return secret_value
 
     def load_credentials(self) -> dict | None:

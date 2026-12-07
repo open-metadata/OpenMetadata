@@ -34,7 +34,7 @@ from metadata.utils.secrets.external_secrets_manager import (
     ExternalSecretsManager,
     SecretsManagerConfigException,
 )
-from metadata.utils.secrets.secrets_manager import describe_error, loggable_secret_id, scrub_secret_id
+from metadata.utils.secrets.secrets_manager import describe_error, loggable_reference, scrub_for_reference
 
 logger = utils_logger()
 
@@ -108,12 +108,12 @@ class AzureKVSecretsManager(ExternalSecretsManager, ABC):
         """
         try:
             secret: KeyVaultSecret = self.client.get_secret(secret_id)
-            logger.debug(f"Got value for secret {loggable_secret_id(secret_id)}")
+            logger.debug(f"Got value for secret {loggable_reference(secret_id)}")
             return secret.value  # noqa: TRY300
         except Exception as exc:
-            logger.debug(scrub_secret_id(traceback.format_exc(), secret_id))
+            logger.debug(scrub_for_reference(traceback.format_exc(), secret_id))
             logger.error(
-                f"Could not get the secret value of {loggable_secret_id(secret_id)} due to [{describe_error(exc, secret_id)}]"
+                f"Could not get the secret value of {loggable_reference(secret_id)} due to [{describe_error(exc, secret_id)}]"
             )
             raise exc  # noqa: TRY201
 

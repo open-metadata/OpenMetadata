@@ -56,9 +56,9 @@ from metadata.ingestion.models.custom_pydantic import (
     SecretReferenceError,
 )
 from metadata.utils.secrets.secrets_manager import (
-    HIDDEN_SECRET_ID,
+    HIDDEN_REFERENCE,
     SecretsManager,
-    loggable_secret_id,
+    loggable_reference,
 )
 from metadata.utils.secrets.secrets_manager_factory import SecretsManagerFactory
 from metadata.utils.singleton import Singleton
@@ -1044,7 +1044,7 @@ class TestUnresolvableSecretReference:
 
         assert "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" not in str(error.value)
         assert "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" not in caplog.text
-        assert f"[secret:{HIDDEN_SECRET_ID}]" in str(error.value)
+        assert f"[secret:{HIDDEN_REFERENCE}]" in str(error.value)
 
     def test_a_kubernetes_error_with_the_id_in_its_url_stays_out_of_logs_and_the_error(self, caplog):
         key_body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
@@ -1095,7 +1095,7 @@ class TestUnresolvableSecretReference:
             with pytest.raises(SecretReferenceError) as error:
                 CustomSecretStr(reference).get_secret_value()
 
-        assert f"[secret:{HIDDEN_SECRET_ID}]" in str(error.value)
+        assert f"[secret:{HIDDEN_REFERENCE}]" in str(error.value)
         assert "db-password" not in str(error.value)
         assert "(ValueError, 404)" in str(error.value)
         assert f"[{SecretsManagerProvider.kubernetes.value}]" in str(error.value)
@@ -1486,5 +1486,5 @@ class DashboardDataModelTransformationTest(TestCase):
         (None, False),
     ],
 )
-def test_only_a_server_made_secret_id_is_shown(secret_id, shown):
-    assert loggable_secret_id(secret_id) == (secret_id if shown else HIDDEN_SECRET_ID)
+def test_only_a_server_made_reference_is_shown(secret_id, shown):
+    assert loggable_reference(secret_id) == (secret_id if shown else HIDDEN_REFERENCE)
