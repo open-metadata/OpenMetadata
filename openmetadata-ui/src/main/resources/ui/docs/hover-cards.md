@@ -63,7 +63,9 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
   count comes from the same request as its last run (see the cache record's v2 amendment). A
   count the entity carries (`termCount`, `usageCount`) is asked for in `fields`; a domain's
   sub-domains and a domain's or data product's assets are counted by search, as on their pages
-  (v3 amendment).
+  (v3 amendment). The one exception is an ontology concept's hierarchy: its API has no count
+  endpoint, so the card lists `superClasses`/`subClasses`, and re-fetches without them when the
+  server refuses a hierarchy past its 10,000-axiom cap.
 - Pass a timestamp as a `Date` pill value; the card shows it like the status time. A count of an
   array the request asked for is shown even when it is 0; a missing value hides the pill.
 - The card applies the slot limits itself (4 pills, 2 rows, 2 chips then `+N`), so list rows in

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import type { ContextCardPill } from '@openmetadata/ui-core-components';
+import { isAxiosError } from 'axios';
 import type { TFunction } from 'i18next';
 import { startCase } from 'lodash';
 import { EntityType } from '../../../enums/entity.enum';
@@ -634,9 +635,16 @@ const ONTOLOGY_CONCEPT_STATUS: Record<
 export const ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG: HoverCardConfig<OntologyConcept> =
   {
     // The status and the hierarchy are worked out on the server, and only
-    // when asked for.
+    // when asked for. The concept API has no count endpoint, so the hierarchy
+    // is listed; past 10,000 axioms the server refuses it with a 400, and the
+    // card shows the concept without it.
     fields: 'lifecycleStatus,superClasses,subClasses',
-    fetch: (fqn, fields) => getOntologyConceptByName(fqn, { fields }),
+    fetch: (fqn, fields) =>
+      getOntologyConceptByName(fqn, { fields }).catch((error: unknown) =>
+        isAxiosError(error) && error.response?.status === 400
+          ? getOntologyConceptByName(fqn, { fields: 'lifecycleStatus' })
+          : Promise.reject(error)
+      ),
     // Concepts have no page in OpenMetadata yet; a build that routes them
     // overrides `hasEntityLink` as well as `getEntityLink`.
     viewMoreHref: (fqn) =>

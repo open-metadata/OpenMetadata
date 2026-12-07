@@ -72,5 +72,9 @@ The governance cards (open-metadata/openmetadata-collate#9186) count in two more
 - **A domain's or data product's assets** have no list endpoint, so they are counted the way their
   pages count them: one search over every index with the page's own filter and `pageSize: 0`,
   reading `hits.total.value`. A domain's direct sub-domains are counted the same way, over the
-  domain index with its page's `parent.fullyQualifiedName` filter. Like any live fact it shows a skeleton while it loads and `--` if the
-  search fails.
+  domain index with its page's `parent.fullyQualifiedName` filter. Like any live fact each shows a
+  skeleton while it loads and `--` if the search fails.
+- **An ontology concept's hierarchy** is the one count read from listed `fields`
+  (`superClasses`, `subClasses`): the concept API has no count endpoint. The server refuses a
+  hierarchy past 10,000 axioms with a 400; the card then re-fetches with `lifecycleStatus` alone
+  and shows the concept without its Hierarchy pill.

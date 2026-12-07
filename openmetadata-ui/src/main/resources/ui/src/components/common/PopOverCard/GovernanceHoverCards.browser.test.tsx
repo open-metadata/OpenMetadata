@@ -530,6 +530,49 @@ describe('governance hover cards', () => {
     ).toEqual([['lifecycleStatus,superClasses,subClasses', 'all']]);
   });
 
+  test('an ontology concept whose hierarchy the server refuses still shows, without it', async () => {
+    const requested: Array<string | null> = [];
+    worker.use(
+      http.get('/api/v1/ontologyConcepts/name/:fqn', ({ request }) => {
+        const fields = new URL(request.url).searchParams.get('fields');
+        requested.push(fields);
+
+        return fields?.includes('subClasses')
+          ? HttpResponse.json(
+              {
+                code: 400,
+                message:
+                  'Concept hierarchy lookup exceeds the 10000 axiom limit',
+              },
+              { status: 400 }
+            )
+          : HttpResponse.json({
+              id: ID,
+              name: 'Thing',
+              lifecycleStatus: 'Approved',
+              synonyms: ['Entity'],
+            });
+      })
+    );
+    await openCard(EntityType.ONTOLOGY_CONCEPT, 'Commerce.Thing');
+
+    await expectTitle('Thing');
+
+    await expect
+      .element(page.getByTestId('context-card-status'))
+      .toHaveTextContent('Published');
+
+    await expectPills(['Synonyms:Entity']);
+
+    expect(
+      page.getByTestId('context-card-pills').element()
+    ).not.toHaveTextContent('Hierarchy');
+    expect(requested).toEqual([
+      'lifecycleStatus,superClasses,subClasses',
+      'lifecycleStatus',
+    ]);
+  });
+
   test('an ontology concept with only a name shows its name and nothing else', async () => {
     serve('/api/v1/ontologyConcepts/name/:fqn', { id: ID, name: 'Thing' });
     await openCard(EntityType.ONTOLOGY_CONCEPT, 'Commerce.Thing');

@@ -674,6 +674,7 @@ describe('governance hover-card configs', () => {
         'Commerce.Customer',
         t
       );
+      (getOntologyConceptByName as jest.Mock).mockResolvedValueOnce({});
       await ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG.fetch?.(
         'Commerce.Customer',
         ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG.fields
@@ -693,6 +694,43 @@ describe('governance hover-card configs', () => {
         'Commerce.Customer',
         { fields: 'lifecycleStatus,superClasses,subClasses' }
       );
+    });
+
+    it('re-fetches without the hierarchy when the server refuses it', async () => {
+      const refused = Object.assign(new Error('axiom limit'), {
+        isAxiosError: true,
+        response: { status: 400 },
+      });
+      (getOntologyConceptByName as jest.Mock)
+        .mockRejectedValueOnce(refused)
+        .mockResolvedValueOnce({ name: 'Thing' });
+
+      const concept = await ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG.fetch?.(
+        'Commerce.Thing',
+        ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG.fields
+      );
+
+      expect(concept).toEqual({ name: 'Thing' });
+      expect(getOntologyConceptByName).toHaveBeenLastCalledWith(
+        'Commerce.Thing',
+        { fields: 'lifecycleStatus' }
+      );
+    });
+
+    it('any other failure is the card failing', async () => {
+      const denied = Object.assign(new Error('forbidden'), {
+        isAxiosError: true,
+        response: { status: 403 },
+      });
+      (getOntologyConceptByName as jest.Mock).mockRejectedValueOnce(denied);
+
+      await expect(
+        ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG.fetch?.(
+          'Commerce.Thing',
+          ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG.fields
+        )
+      ).rejects.toBe(denied);
+      expect(getOntologyConceptByName).toHaveBeenCalledTimes(1);
     });
 
     it('deprecated wins over its review state', () => {
