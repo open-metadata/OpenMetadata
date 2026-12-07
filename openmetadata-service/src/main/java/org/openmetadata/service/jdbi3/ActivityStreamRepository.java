@@ -668,9 +668,13 @@ public class ActivityStreamRepository {
         entityType, entityId.toString(), domainJson, domainIdStrings, afterTimestamp);
   }
 
-  /** Delete events older than the cutoff timestamp. */
-  public int deleteOlderThan(long cutoffTimestamp) {
-    return activityStreamDAO.deleteOlderThan(cutoffTimestamp);
+  /**
+   * Delete up to {@code limit} events older than the cutoff, oldest first. An event that owns a
+   * comment thread is kept: comments are retained until their own retention policy removes them,
+   * and deleting the event would leave them without the activity they reply to.
+   */
+  public int deleteOlderThan(long cutoffTimestamp, int limit) {
+    return activityStreamDAO.deleteOlderThan(cutoffTimestamp, limit);
   }
 
   /**
