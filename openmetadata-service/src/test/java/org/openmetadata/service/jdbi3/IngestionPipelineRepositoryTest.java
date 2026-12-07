@@ -78,6 +78,7 @@ import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.logstorage.LogStorageInterface;
 import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
+import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 import org.slf4j.LoggerFactory;
 
@@ -750,6 +751,26 @@ class IngestionPipelineRepositoryTest {
         CURRENT_BOT_TOKEN, listed, () -> agents.redeployDeployedPipelinesOfBotUser(usageBotUser));
 
     assertEquals(List.of("usage-agent=" + CURRENT_BOT_TOKEN), redeployed);
+  }
+
+  // Counted like every other bounded async DB task, so a long fan-out shows in the metrics
+  @Test
+  void theRedeployOfABotsAgentsRunsAsACountedDatabaseTask() {
+    IngestionPipelineRepository agents =
+        repositoryWithClient(mock(PipelineServiceClientInterface.class));
+    AsyncService async = mock(AsyncService.class);
+    UUID botUser = UUID.randomUUID();
+
+    try (MockedStatic<AsyncService> asyncService = Mockito.mockStatic(AsyncService.class)) {
+      asyncService.when(AsyncService::getInstance).thenReturn(async);
+      agents.redeployPipelinesOfBotUser(botUser);
+    }
+
+    verify(async)
+        .executeDatabaseTask(
+            eq(AsyncService.DatabaseOperation.PIPELINE_REDEPLOY),
+            eq(botUser.toString()),
+            any(Runnable.class));
   }
 
   private static final String USAGE_BOT_NAME = "usage-bot";

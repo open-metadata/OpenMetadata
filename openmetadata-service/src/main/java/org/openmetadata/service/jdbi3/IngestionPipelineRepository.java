@@ -1172,8 +1172,10 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       PostCommitActionQueue.runOrDefer(
           () ->
               AsyncService.getInstance()
-                  .getDatabaseExecutorService()
-                  .execute(() -> redeployDeployedPipelinesOfBotUser(botUserId)));
+                  .executeDatabaseTask(
+                      AsyncService.DatabaseOperation.PIPELINE_REDEPLOY,
+                      botUserId.toString(),
+                      () -> redeployDeployedPipelinesOfBotUser(botUserId)));
     }
   }
 
