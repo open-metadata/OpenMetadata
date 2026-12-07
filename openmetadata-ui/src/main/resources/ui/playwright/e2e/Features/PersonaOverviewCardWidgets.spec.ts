@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { Locator, mergeTests, Page } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { DataProduct } from '../../support/domain/DataProduct';
@@ -183,6 +184,7 @@ test.describe('Persona Overview card', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     await afterAction();
   });
 
+  // Stays in Playwright: pointer drag-and-drop at measured positions on the grid canvas, then checked as a second signed-in persona user on the entity page
   test('moves a side widget into the Overview card and back out', async ({
     adminPage,
     freshUserPage,
@@ -353,6 +355,7 @@ test.describe('Persona Overview card', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     });
   });
 
+  // Stays in Playwright: pointer resize by measured pixel offsets on the grid canvas, checked again after a whole-page reload
   test('resizes a widget in the Overview card between half and full width', async ({
     adminPage,
   }) => {
@@ -411,6 +414,7 @@ test.describe('Persona Overview card', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     });
   });
 
+  // Stays in Playwright: pointer drag-and-drop at measured positions on the grid canvas, checked again after a whole-page reload
   test('moves a side widget into the Glossary Term Overview card and back out', async ({
     adminPage,
   }) => {
@@ -486,39 +490,43 @@ test.describe('Persona Overview card', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     });
   });
 
-  test('keeps the Overview card widgets inside the card, above the add-widget slot', async ({
-    adminPage,
-  }) => {
-    await openCustomizePage(adminPage, 'GlossaryTerm');
+  test(
+    'keeps the Overview card widgets inside the card, above the add-widget slot',
+    migratedTo.browser(
+      'src/test/browser/customize-page/PersonaOverviewCard.browser.test.tsx'
+    ),
+    async ({ adminPage }) => {
+      await openCustomizePage(adminPage, 'GlossaryTerm');
 
-    const card = adminPage.locator(OVERVIEW_CARD);
-    const relatedTerms = card.locator(byId('KnowledgePanel.RelatedTerms'));
-    const addWidgetSlot = adminPage.getByTestId(
-      'ExtraWidget.EmptyWidgetPlaceholder'
-    );
+      const card = adminPage.locator(OVERVIEW_CARD);
+      const relatedTerms = card.locator(byId('KnowledgePanel.RelatedTerms'));
+      const addWidgetSlot = adminPage.getByTestId(
+        'ExtraWidget.EmptyWidgetPlaceholder'
+      );
 
-    await expect(relatedTerms).toBeVisible();
-    await expect(addWidgetSlot).toBeVisible();
+      await expect(relatedTerms).toBeVisible();
+      await expect(addWidgetSlot).toBeVisible();
 
-    // Related Terms is the card's last widget; before the card was sized to
-    // its widgets it spilled past the card and under the add-widget slot.
-    await expect
-      .poll(async () => {
-        const [cardBox, relatedTermsBox, slotBox] = await Promise.all([
-          card.boundingBox(),
-          relatedTerms.boundingBox(),
-          addWidgetSlot.boundingBox(),
-        ]);
-        if (!cardBox || !relatedTermsBox || !slotBox) {
-          return false;
-        }
-        const relatedTermsBottom = relatedTermsBox.y + relatedTermsBox.height;
+      // Related Terms is the card's last widget; before the card was sized to
+      // its widgets it spilled past the card and under the add-widget slot.
+      await expect
+        .poll(async () => {
+          const [cardBox, relatedTermsBox, slotBox] = await Promise.all([
+            card.boundingBox(),
+            relatedTerms.boundingBox(),
+            addWidgetSlot.boundingBox(),
+          ]);
+          if (!cardBox || !relatedTermsBox || !slotBox) {
+            return false;
+          }
+          const relatedTermsBottom = relatedTermsBox.y + relatedTermsBox.height;
 
-        return (
-          relatedTermsBottom <= cardBox.y + cardBox.height &&
-          relatedTermsBottom <= slotBox.y
-        );
-      })
-      .toBe(true);
-  });
+          return (
+            relatedTermsBottom <= cardBox.y + cardBox.height &&
+            relatedTermsBottom <= slotBox.y
+          );
+        })
+        .toBe(true);
+    }
+  );
 });
