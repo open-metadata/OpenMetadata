@@ -176,7 +176,7 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
     ['glossary', 'glossaries', GLOSSARY.fullyQualifiedName],
     ['term', 'glossaryTerms', `${GLOSSARY.fullyQualifiedName}.PW_Header_Term`],
   ])(
-    'a %s the reader may not see sends them to the permission page',
+    'a %s the reader may not see shows the empty state, not the permission page',
     async (_, endpoint, fqn) => {
       // Listings leave out what a deny rule refuses
       // (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read),
@@ -195,12 +195,15 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
       await renderApp(`/glossary/${fqn}`);
 
       await expect
-        .element(page.getByTestId('permission-error-placeholder'), {
+        .element(page.getByText('No data available'), {
           timeout: scaled(60_000),
         })
         .toBeVisible();
 
-      expect(currentUrl()).toBe('/403');
+      expect(
+        page.getByTestId('permission-error-placeholder').query()
+      ).toBeNull();
+      expect(currentUrl()).toBe(`/glossary/${fqn}`);
     }
   );
 
