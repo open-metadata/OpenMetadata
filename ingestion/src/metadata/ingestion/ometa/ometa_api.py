@@ -36,6 +36,10 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from metadata.generated.schema.api.classification.createClassification import (
+    CreateClassificationRequest,
+)
+from metadata.generated.schema.api.classification.createTag import CreateTagRequest
 from metadata.generated.schema.api.createBot import CreateBot
 from metadata.generated.schema.api.services.ingestionPipelines.createIngestionPipeline import (
     CreateIngestionPipelineRequest,
@@ -105,6 +109,11 @@ from metadata.utils.secrets.secrets_manager_factory import SecretsManagerFactory
 from metadata.utils.ssl_registry import get_verify_ssl_fn
 
 logger = ometa_logger()
+
+# Parallel workers can PUT the same new classification or tag at once: the server creates it for one
+# of them and answers the others 409. The entity exists by then, so the same PUT once more updates it.
+CREATE_RACE_RETRIED_REQUESTS = (CreateClassificationRequest, CreateTagRequest)
+HTTP_CONFLICT = 409
 
 # The naming convention is T for Entity Types and C for Create Types
 T = TypeVar("T", bound=BaseModel)
@@ -520,7 +529,16 @@ class OpenMetadata(
         Returns:
             Updated or created entity
         """
-        return self._create(data=data, method="put")
+        try:
+            entity = self._create(data=data, method="put")
+        except APIError as err:
+            if err.status_code != HTTP_CONFLICT or not isinstance(data, CREATE_RACE_RETRIED_REQUESTS):
+                raise
+            logger.debug(
+                "Retrying the PUT of %s [%s] after a concurrent create", type(data).__name__, model_str(data.name)
+            )
+            entity = self._create(data=data, method="put")
+        return entity
 
     def create(self, data: C) -> T:
         """Run a POST requesting via create request C"""
