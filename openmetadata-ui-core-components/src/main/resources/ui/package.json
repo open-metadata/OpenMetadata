@@ -196,6 +196,7 @@
     "@microsoft/api-extractor/minimatch": "11.0.10",
     "@vue/language-core/minimatch": "11.0.10",
     "@joshwooding/vite-plugin-react-docgen-typescript/glob": "14.0.6",
+    "i18next-json-sync/glob": "14.0.6",
     "postcss-selector-parser": "7.1.7",
     "uuid": "^14.0.0",
     "tar": "^8.1.2"
