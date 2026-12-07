@@ -71,7 +71,13 @@ const chooseOption = async (
   // open; unlike the "Show options" toggle it can never close it.
   await userEvent.keyboard('{ArrowDown}');
 
-  await expect.poll(() => isOpen(input)).toBe(true);
+  // A popup that never opens is a missed pick like any other: report it, so
+  // pickOption makes its next attempt instead of failing the test here.
+  try {
+    await expect.poll(() => isOpen(input)).toBe(true);
+  } catch {
+    return;
+  }
 
   // Resolved at click time, so a popup that re-opens mid-click is followed.
   await userEvent.click(page.getByRole('option', { name: label, exact: true }));
