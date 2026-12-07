@@ -4,13 +4,13 @@
 - **Revisions:** v1 2026-12-07 (initial)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `IngestionPipelineRepositoryTest#aNewBotTokenRedeploysTheDeployedAgentsOfThatBot`
-- **Related:** open-metadata/openmetadata-collate#6363, open-metadata/OpenMetadata#24806, open-metadata/OpenMetadata#31848
+- **Related:** open-metadata/OpenMetadata#24806, open-metadata/OpenMetadata#31848
 
 ## Context
 
 The server renders an agent's workflow config, bot JWT included, and the runner stores it when the
-agent is deployed: the Kubernetes client in a ConfigMap, the Argo client in the CronWorkflow spec,
-Airflow in the DAG config file. A scheduled run starts from that stored copy and never calls back to
+agent is deployed: the Kubernetes client in a ConfigMap, Airflow in the DAG config file, other
+clients in their scheduled job spec. A scheduled run starts from that stored copy and never calls back to
 the server for it. A manual run builds a fresh config from the current token, so only the schedule
 went stale.
 
@@ -21,10 +21,9 @@ redeployed the agent, while Run Now on the same agent worked.
 Two ways out were weighed:
 
 1. **Store a reference instead of the token.** A Kubernetes Secret that the pod reads at start, kept
-   current by the server. Every scheduled run would then read the current token, but the runner image
-   has to splice the token into the config, the server needs permission to write Secrets in the
-   runner's namespace (today the Argo client only talks to the Argo Server), and a hybrid runner in
-   another cluster needs the same. That is an image, RBAC and Helm change for every deployment.
+   current by the server. Every scheduled run would then read the current token, but the token has
+   to be spliced into the config at pod start, the server needs permission to write Secrets in the
+   runner's namespace, and Airflow has no equivalent, so it would still need a redeploy.
 2. **Redeploy on a new token.** The deploy path already renders the current token. The
    `regenerate-bot-tokens` command, used after a signing-key change, already redeploys every deployed
    agent for the same reason.
@@ -50,7 +49,7 @@ revoke).
 ## Consequences
 
 - Rotating a bot's token reaches its scheduled agents on every runner that goes through
-  `deployPipeline`, including a hybrid runner reached through the deploy relay.
+  `deployPipeline`.
 - A token that expires is not covered by itself: the stored token and the deployed one are the same
   value, so manual runs fail too, and the token issued to replace it redeploys.
 - The cost is one deploy per deployed agent of the bot per new token. The ingestion bot runs most
