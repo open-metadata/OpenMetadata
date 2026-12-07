@@ -18,6 +18,7 @@
  * mode) and list pages open in the chosen view.
  */
 
+import { migratedTo } from '../../constant/migration';
 import { Browser, BrowserContext, Page } from '@playwright/test';
 import { Document } from '../../../src/generated/entity/docStore/document';
 import {
@@ -164,6 +165,7 @@ test.describe('Persona App Layout for the persona users', () => {
     }
   );
 
+  // Stays in Playwright: a real sign-in and address-bar navigation to / (whole-app reload) as a persona user
   test('opening / lands on the default landing page, again after leaving it', async ({
     classicUserPage,
   }) => {
@@ -181,6 +183,7 @@ test.describe('Persona App Layout for the persona users', () => {
     });
   });
 
+  // Stays in Playwright: opens new browser tabs at / and at a deep link (whole-app reload)
   test('a new tab at / opens the landing page; a deep link stays put', async ({
     classicUserPage,
   }) => {
@@ -201,6 +204,7 @@ test.describe('Persona App Layout for the persona users', () => {
     });
   });
 
+  // Stays in Playwright: a real sign-in as an AI-mode persona user; the boot-time landing redirect only exists on a full app load
   test('an AI persona lands on its default landing page too', async ({
     aiUserPage,
   }) => {
@@ -209,6 +213,7 @@ test.describe('Persona App Layout for the persona users', () => {
     await expect(aiUserPage).toHaveURL(GLOSSARY_URL);
   });
 
+  // Stays in Playwright: cross-page journey for a signed-in persona user: preferences resolved at boot, then applied on the Domains and Data Products pages
   test('list pages open in the view the persona picked', async ({
     classicUserPage,
   }) => {
@@ -289,122 +294,134 @@ test.describe('Persona App Layout page', () => {
     }
   );
 
-  test('an admin saves App Layout settings and they persist', async ({
-    page,
-  }) => {
-    const landingPageSelect = page.getByTestId('default-landing-page-select');
-    const saveButton = page.getByTestId('save-button');
+  test(
+    'an admin saves App Layout settings and they persist',
+    migratedTo.browser(
+      'src/test/browser/customize-page/PersonaAppLayout.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const landingPageSelect = page.getByTestId('default-landing-page-select');
+      const saveButton = page.getByTestId('save-button');
 
-    await test.step('Open App Layout from the persona page', async () => {
-      // The persona page is a classic-only settings page, and the shared admin
-      // may be in AI mode (ADR:2026-10-21-settings-pages-are-classic-only).
-      await disableAiAppMode(page);
-      await stubUserPreferencesAppMode(page, 'classic');
-      await page.goto(
-        `/settings/persona/${getEncodedFqn(blankPersona.data.name)}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-      await page.getByTestId('app-layout').click();
-      await waitForAllLoadersToDisappear(page);
+      await test.step('Open App Layout from the persona page', async () => {
+        // The persona page is a classic-only settings page, and the shared admin
+        // may be in AI mode (ADR:2026-10-21-settings-pages-are-classic-only).
+        await disableAiAppMode(page);
+        await stubUserPreferencesAppMode(page, 'classic');
+        await page.goto(
+          `/settings/persona/${getEncodedFqn(blankPersona.data.name)}`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
+        await page.getByTestId('app-layout').click();
+        await waitForAllLoadersToDisappear(page);
 
-      await expect(page).toHaveURL(/\/app-layout$/);
-      await expect(page.getByTestId('app-mode-radio-group')).toBeVisible();
-      await expect(saveButton).toBeDisabled();
-    });
+        await expect(page).toHaveURL(/\/app-layout$/);
+        await expect(page.getByTestId('app-mode-radio-group')).toBeVisible();
+        await expect(saveButton).toBeDisabled();
+      });
 
-    await test.step('Choose Classic, Glossary and Tree for Domains', async () => {
-      await page.getByTestId('app-mode-option-classic').click();
+      await test.step('Choose Classic, Glossary and Tree for Domains', async () => {
+        await page.getByTestId('app-mode-option-classic').click();
 
-      await selectOptionWithRetry(
-        landingPageSelect.getByRole('button'),
-        page.getByRole('option', { name: /Glossary/ })
-      );
+        await selectOptionWithRetry(
+          landingPageSelect.getByRole('button'),
+          page.getByRole('option', { name: /Glossary/ })
+        );
 
-      await expect(landingPageSelect).toContainText('/glossary');
+        await expect(landingPageSelect).toContainText('/glossary');
 
-      await page.getByTestId('add-view-mode-page').click();
-      await page.getByTestId('add-view-mode-page-domains').click();
-      await page.getByTestId('view-mode-domains-tree').click();
+        await page.getByTestId('add-view-mode-page').click();
+        await page.getByTestId('add-view-mode-page-domains').click();
+        await page.getByTestId('view-mode-domains-tree').click();
 
-      await expect(page.getByTestId('view-mode-domains-tree')).toHaveAttribute(
-        'aria-selected',
-        'true'
-      );
-    });
+        await expect(
+          page.getByTestId('view-mode-domains-tree')
+        ).toHaveAttribute('aria-selected', 'true');
+      });
 
-    await test.step('Save', async () => {
-      await expect(saveButton).toBeEnabled();
+      await test.step('Save', async () => {
+        await expect(saveButton).toBeEnabled();
 
-      await clickAndWaitFor(
-        page,
-        saveButton,
-        `/api/v1/docStore/${blankLayoutDoc.id}`
-      );
+        await clickAndWaitFor(
+          page,
+          saveButton,
+          `/api/v1/docStore/${blankLayoutDoc.id}`
+        );
 
-      await expect(saveButton).toBeDisabled();
-    });
+        await expect(saveButton).toBeDisabled();
+      });
 
-    await test.step('The settings are still there after a reload', async () => {
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
+      await test.step('The settings are still there after a reload', async () => {
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
 
-      await expect(
-        page.getByTestId('app-mode-option-classic').getByRole('radio')
-      ).toBeChecked();
-      await expect(landingPageSelect).toContainText('/glossary');
-      await expect(page.getByTestId('view-mode-domains-tree')).toHaveAttribute(
-        'aria-selected',
-        'true'
-      );
-    });
-  });
+        await expect(
+          page.getByTestId('app-mode-option-classic').getByRole('radio')
+        ).toBeChecked();
+        await expect(landingPageSelect).toContainText('/glossary');
+        await expect(
+          page.getByTestId('view-mode-domains-tree')
+        ).toHaveAttribute('aria-selected', 'true');
+      });
+    }
+  );
 
-  test('Reset returns every setting to its default', async ({ page }) => {
-    await test.step('Open App Layout for a configured persona', async () => {
+  test(
+    'Reset returns every setting to its default',
+    migratedTo.browser(
+      'src/test/browser/customize-page/PersonaAppLayout.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await test.step('Open App Layout for a configured persona', async () => {
+        await page.goto(configuredLayoutUrl, { waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(
+          page.getByTestId('app-mode-option-AI').getByRole('radio')
+        ).toBeChecked();
+        await expect(page.getByTestId('view-mode-row-domains')).toBeVisible();
+      });
+
+      await test.step('Reset and confirm', async () => {
+        await page.getByTestId('reset-button').click();
+        await page.getByTestId('unsaved-changes-modal-save').click();
+
+        await expect(
+          page.getByTestId('app-mode-option-null').getByRole('radio')
+        ).toBeChecked();
+        await expect(
+          page.getByTestId('default-landing-page-select')
+        ).toContainText('/my-data');
+        await expect(page.getByTestId('view-mode-row-domains')).toBeHidden();
+        await expect(page.getByTestId('save-button')).toBeEnabled();
+      });
+    }
+  );
+
+  test(
+    'clicking elsewhere on the page closes the landing page list',
+    migratedTo.browser(
+      'src/test/browser/customize-page/PersonaAppLayout.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const landingPageSelect = page.getByTestId('default-landing-page-select');
+
       await page.goto(configuredLayoutUrl, { waitUntil: 'domcontentloaded' });
       await waitForAllLoadersToDisappear(page);
 
-      await expect(
-        page.getByTestId('app-mode-option-AI').getByRole('radio')
-      ).toBeChecked();
-      await expect(page.getByTestId('view-mode-row-domains')).toBeVisible();
-    });
+      await test.step('Open the list', async () => {
+        await landingPageSelect.getByRole('button').click();
 
-    await test.step('Reset and confirm', async () => {
-      await page.getByTestId('reset-button').click();
-      await page.getByTestId('unsaved-changes-modal-save').click();
+        await expect(page.getByRole('listbox')).toBeVisible();
+      });
 
-      await expect(
-        page.getByTestId('app-mode-option-null').getByRole('radio')
-      ).toBeChecked();
-      await expect(
-        page.getByTestId('default-landing-page-select')
-      ).toContainText('/my-data');
-      await expect(page.getByTestId('view-mode-row-domains')).toBeHidden();
-      await expect(page.getByTestId('save-button')).toBeEnabled();
-    });
-  });
+      await test.step('Click the page title', async () => {
+        await page.getByTestId('customize-page-title').click();
 
-  test('clicking elsewhere on the page closes the landing page list', async ({
-    page,
-  }) => {
-    const landingPageSelect = page.getByTestId('default-landing-page-select');
-
-    await page.goto(configuredLayoutUrl, { waitUntil: 'domcontentloaded' });
-    await waitForAllLoadersToDisappear(page);
-
-    await test.step('Open the list', async () => {
-      await landingPageSelect.getByRole('button').click();
-
-      await expect(page.getByRole('listbox')).toBeVisible();
-    });
-
-    await test.step('Click the page title', async () => {
-      await page.getByTestId('customize-page-title').click();
-
-      await expect(page.getByRole('listbox')).toBeHidden();
-      await expect(landingPageSelect).toContainText('/glossary');
-    });
-  });
+        await expect(page.getByRole('listbox')).toBeHidden();
+        await expect(landingPageSelect).toContainText('/glossary');
+      });
+    }
+  );
 });
