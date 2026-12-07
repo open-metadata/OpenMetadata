@@ -1,11 +1,13 @@
 # Search lineage roots resolve by entity type and id
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-07 (initial)
+- **Revisions:** v1 2026-12-07 (initial) · v2 2026-12-07 (data quality lineage, same-type copies,
+  the root passed to counts and exports, SDK overloads)
 - **Deciders:** Sonika Shah
 - **Guard:** `LineageRootTypeIT`; `ESLineageGraphBuilderTest`, `OSLineageGraphBuilderTest`
   (`executeInMemory_withRootIdLoadsTheRootByIdAndKeysItsFirstHopById`);
-  `AbstractLineageGraphBuilderTest`; `LineageUtilTest`; `LineageCacheKeyTest`
+  `AbstractLineageGraphBuilderTest`; `LineageUtilTest`; `LineageCacheKeyTest`;
+  `DataQualityLineageIT`
 - **Related:** open-metadata/OpenMetadata#38138, open-metadata/OpenMetadata#38139,
   ADR:2026-10-27-a-missing-search-lineage-root-returns-404,
   ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view
@@ -47,3 +49,20 @@ check on one entity and a graph of the other, and one entity's cached graph serv
   shows one node for them. Fixing that needs a response shape change.
 - The untyped lookup reads two hits. With three or more entities sharing an FQN and only one live,
   the live one can sit outside those two; send the type.
+
+## Amendment
+
+v2 (2026-12-07):
+- `/getDataQualityLineage` takes the same optional `type` and resolves its root like the other
+  endpoints, instead of always as a table. Its walk starts at the root's id; later hops stay on FQN
+  hashes. The UI sends the type.
+- Copies of one type under one FQN (e.g. a document a failed delete left behind) are not a 400:
+  the lowest id is picked, and an untyped request takes its id from the database by that type.
+  Only candidates of different types are a 400.
+- A root id indexed under another FQN (renamed since it was resolved) is a 404, not a 500.
+- Every caller, admins included, resolves the root, so a root that does not exist is a 404. A
+  type with no repository (e.g. `tableColumn`) is a 404 when named, but resolves untyped.
+- `/getPaginationInfo` and the CSV exports take the resolved root's type and id instead of looking
+  it up again. Async exports re-resolve the id from the queued type when the job runs, rather than
+  carrying it in the job arguments, which servers of the previous version parse strictly.
+- The Java SDK has typed overloads of `searchLineageWithDirection` and `getLineageByEntityCount`.
