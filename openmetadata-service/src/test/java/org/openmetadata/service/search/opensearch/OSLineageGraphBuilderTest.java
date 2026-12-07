@@ -196,6 +196,47 @@ class OSLineageGraphBuilderTest {
     }
   }
 
+  @SuppressWarnings("unchecked")
+  @Test
+  void estimateGraphSize_withRootIdCountsTheFanoutOfTheRootById() throws IOException {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedStatic<OsUtils> utilsMock = mockStatic(OsUtils.class)) {
+      entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      stubOsUtilsGetSearchRequest(utilsMock);
+      stubOsClientSearch();
+      UUID rootId = UUID.randomUUID();
+
+      new OSLineageGraphBuilder(esClient)
+          .estimateGraphSize(
+              LineageQueryContext.builder()
+                  .request(
+                      new org.openmetadata.schema.api.lineage.SearchLineageRequest()
+                          .withFqn(ROOT_FQN)
+                          .withRootId(rootId)
+                          .withUpstreamDepth(0)
+                          .withDownstreamDepth(1))
+                  .build());
+
+      ArgumentCaptor<Map<String, Set<String>>> keys = ArgumentCaptor.forClass(Map.class);
+      utilsMock.verify(
+          () ->
+              OsUtils.getSearchRequest(
+                  eq(LineageDirection.DOWNSTREAM),
+                  anyString(),
+                  any(),
+                  any(),
+                  keys.capture(),
+                  anyInt(),
+                  anyInt(),
+                  any(),
+                  any(),
+                  any()));
+      assertEquals(
+          Map.of("upstreamLineage.fromEntity.id.keyword", Set.of(rootId.toString())),
+          keys.getValue());
+    }
+  }
+
   private static Hit<JsonData> sourceHit(Map<String, Object> doc) {
     JsonData json = Mockito.mock(JsonData.class);
     when(json.toJson())

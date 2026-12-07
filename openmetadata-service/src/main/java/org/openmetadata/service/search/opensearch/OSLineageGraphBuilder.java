@@ -6,7 +6,6 @@ import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KE
 import static org.openmetadata.service.search.SearchClient.FQN_FIELD;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchUtils.GRAPH_AGGREGATION;
-import static org.openmetadata.service.search.SearchUtils.buildDirectionToFqnSet;
 import static org.openmetadata.service.search.SearchUtils.getLineageDirection;
 import static org.openmetadata.service.search.SearchUtils.getRelationshipRef;
 import static org.openmetadata.service.search.SearchUtils.getUpstreamLineageListIfExist;
@@ -1765,13 +1764,15 @@ public class OSLineageGraphBuilder
     try {
       // Sample upstream direction
       if (request.getUpstreamDepth() != null && request.getUpstreamDepth() > 0) {
-        int upstreamFanout = estimateFanout(request.getFqn(), LineageDirection.UPSTREAM);
+        int upstreamFanout =
+            estimateFanout(request.getFqn(), request.getRootId(), LineageDirection.UPSTREAM);
         estimatedNodes += calculateGeometricProgression(upstreamFanout, request.getUpstreamDepth());
       }
 
       // Sample downstream direction
       if (request.getDownstreamDepth() != null && request.getDownstreamDepth() > 0) {
-        int downstreamFanout = estimateFanout(request.getFqn(), LineageDirection.DOWNSTREAM);
+        int downstreamFanout =
+            estimateFanout(request.getFqn(), request.getRootId(), LineageDirection.DOWNSTREAM);
         estimatedNodes +=
             calculateGeometricProgression(downstreamFanout, request.getDownstreamDepth());
       }
@@ -1793,10 +1794,13 @@ public class OSLineageGraphBuilder
   /**
    * Estimates fanout (number of connected nodes) in given direction for a single entity.
    */
-  private int estimateFanout(String fqn, LineageDirection direction) throws IOException {
-    Map<String, String> hasToFqnMap = Map.of(FullyQualifiedName.buildHash(fqn), fqn);
+  private int estimateFanout(String fqn, UUID rootId, LineageDirection direction)
+      throws IOException {
     Map<String, Set<String>> directionKeyAndValues =
-        buildDirectionToFqnSet(getLineageDirection(direction, false), hasToFqnMap.keySet());
+        hopTerms(
+            getLineageDirection(direction, false),
+            Set.of(FullyQualifiedName.buildHash(fqn)),
+            rootId);
 
     SearchRequest searchRequest =
         getSearchRequest(
