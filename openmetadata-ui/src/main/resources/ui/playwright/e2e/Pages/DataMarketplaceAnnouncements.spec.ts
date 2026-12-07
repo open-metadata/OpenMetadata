@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { expect } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { DataProduct } from '../../support/domain/DataProduct';
@@ -68,7 +69,8 @@ test.describe(
       await afterAction();
     });
 
-    test('Announcements widget renders with active announcements', async ({
+    test('Announcements widget renders with active announcements',
+migratedTo.browser('src/test/browser/announcements/DataMarketplaceAnnouncements.browser.test.tsx'), async ({
       page,
     }) => {
       test.slow();

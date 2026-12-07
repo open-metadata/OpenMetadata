@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../../constant/migration';
 import { APIRequestContext, Page } from '@playwright/test';
 import {
   createLandingPageAccount,
@@ -107,7 +108,8 @@ test.describe('Landing page critical announcements', () => {
     await deleteLandingPageAccount(apiContext, consumer);
   });
 
-  test('a user sees live criticals as a carousel and other system announcements in the rail', async ({
+  test('a user sees live criticals as a carousel and other system announcements in the rail',
+migratedTo.browser('src/test/browser/announcements/LandingPageCriticalAnnouncements.browser.test.tsx'), async ({
     browser,
   }) => {
     const page = await openLandingPageAccountPage(browser, consumer);
@@ -161,7 +163,8 @@ test.describe('Landing page critical announcements', () => {
     }
   });
 
-  test('a dismissal holds across reloads, for that user only', async ({
+  test('a dismissal holds across reloads, for that user only',
+migratedTo.browser('src/test/browser/announcements/LandingPageCriticalAnnouncements.browser.test.tsx'), async ({
     browser,
     page: adminPage,
   }) => {

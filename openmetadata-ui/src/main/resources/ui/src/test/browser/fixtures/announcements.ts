@@ -42,7 +42,7 @@ const statusOf = ({ startTime, endTime }: Announcement) => {
 
 /**
  * Serves `/api/v1/announcements` as the server does: list filtered by
- * `entityLink`, `system`, `active` and `status`; get, create, patch and
+ * `entityLink`, `system`, `type`, `active` and `status`; get, create, patch and
  * delete by id.
  * `seed` is what the server already holds, in the list's order.
  */
@@ -76,6 +76,7 @@ export const serveAnnouncements = (
             (!params.has('entityLink') ||
               a.entityLink === params.get('entityLink')) &&
             (system === null || (system === 'true') === !a.entityLink) &&
+            (!params.has('type') || a.type === params.get('type')) &&
             (!status || a.status === status)
         );
 
