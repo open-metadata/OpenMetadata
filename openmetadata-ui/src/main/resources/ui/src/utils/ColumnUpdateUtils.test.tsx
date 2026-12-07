@@ -123,6 +123,45 @@ describe('ColumnUpdateUtils', () => {
       expect(result.updatedTopic).toBeDefined();
       expect(result.updatedColumn).toBeDefined();
     });
+
+    it('should update a nested topic field extension and leave its parent untouched', () => {
+      const nestedFQN = 'test.service.topic.record.child';
+      const topic: Partial<Topic> = {
+        name: 'test-topic',
+        fullyQualifiedName: 'test.service.topic',
+        messageSchema: {
+          schemaFields: [
+            {
+              name: 'record',
+              fullyQualifiedName: 'test.service.topic.record',
+              dataType: 'RECORD' as Field['dataType'],
+              extension: { owner: 'parent-owner' },
+              children: [
+                {
+                  name: 'child',
+                  fullyQualifiedName: nestedFQN,
+                  dataType: 'STRING' as Field['dataType'],
+                } as Field,
+              ],
+            } as Field,
+          ],
+        },
+      };
+
+      const result = updateTopicField(topic as Topic, nestedFQN, {
+        extension: { owner: 'child-owner' },
+      });
+
+      const [parent] = result.updatedTopic.messageSchema?.schemaFields ?? [];
+
+      expect(parent.extension).toEqual({ owner: 'parent-owner' });
+      expect(parent.children?.[0].extension).toEqual({
+        owner: 'child-owner',
+      });
+      expect(
+        topic.messageSchema?.schemaFields?.[0].children?.[0].extension
+      ).toBeUndefined();
+    });
   });
 
   describe('updateSearchIndexField', () => {

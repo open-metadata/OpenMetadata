@@ -260,6 +260,7 @@ public final class Entity {
   //
   public static final String TABLE_COLUMN = "tableColumn";
   public static final String DASHBOARD_DATA_MODEL_COLUMN = "dashboardDataModelColumn";
+  public static final String TOPIC_FIELD = "topicField";
 
   //
   // Policy entity

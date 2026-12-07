@@ -41,6 +41,12 @@ export const LINEAGE_TABS_SET = new Set<EntityType>([
   EntityType.TOPIC,
 ]);
 
+// Entities whose child fields (columns, schema fields) carry custom properties
+export const COLUMN_DETAIL_CUSTOM_PROPERTIES_TABS_SET = new Set<EntityType>([
+  EntityType.TABLE,
+  EntityType.TOPIC,
+]);
+
 export const CUSTOM_PROPERTIES_TABS_SET = new Set<EntityType>([
   EntityType.API_COLLECTION,
   EntityType.API_ENDPOINT,

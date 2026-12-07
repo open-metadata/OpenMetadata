@@ -282,14 +282,17 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     }
 
     if (
-      entityType === EntityType.TABLE &&
+      (entityType === EntityType.TABLE || entityType === EntityType.TOPIC) &&
       fetchedColumnFqnRef.current !== targetFqn
     ) {
       try {
         setIsColumnDataLoading(true);
         const latestColumn = await getColumnByFQN(targetFqn, {
           entityType,
-          fields: 'tags,customMetrics,extension,profile',
+          fields:
+            entityType === EntityType.TABLE
+              ? 'tags,customMetrics,extension,profile'
+              : 'tags,extension',
         });
 
         setActiveColumn((prev) => {
@@ -593,9 +596,9 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
   );
 
   useEffect(() => {
-    const fetchEntityTypeDetail = async () => {
+    const fetchEntityTypeDetail = async (typePath: string) => {
       try {
-        const res = await getTypeByFQN(ENTITY_PATH.column);
+        const res = await getTypeByFQN(typePath);
         setEntityTypeDetail(res);
       } catch (error) {
         showErrorToast(error as AxiosError);
@@ -603,7 +606,9 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     };
 
     if (canViewCustomFields && entityType === EntityType.TABLE) {
-      fetchEntityTypeDetail();
+      fetchEntityTypeDetail(ENTITY_PATH.column);
+    } else if (canViewCustomFields && entityType === EntityType.TOPIC) {
+      fetchEntityTypeDetail(ENTITY_PATH.topicFields);
     }
   }, [canViewCustomFields, entityType]);
 
@@ -776,9 +781,13 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     return (
       <div className="tw:h-auto">
         <CustomPropertiesSection
-          emptyStateMessage={t('label.table-entity-text', {
-            entityText: t('label.column-plural'),
-          })}
+          emptyStateMessage={
+            entityType === EntityType.TOPIC
+              ? t('label.schema-field-plural')
+              : t('label.table-entity-text', {
+                  entityText: t('label.column-plural'),
+                })
+          }
           entityData={toEntityData(activeColumn)}
           entityTypeDetail={entityTypeDetail}
           hasEditPermissions={hasEditPermission.customProperties}

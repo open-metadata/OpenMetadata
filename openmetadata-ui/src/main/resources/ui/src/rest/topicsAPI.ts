@@ -177,3 +177,15 @@ export const getTopicSchemaFieldsByFQN = async (
 
   return response.data;
 };
+
+export const updateTopicSchemaField = async (
+  fqn: string,
+  data: Partial<Field>
+) => {
+  const response = await APIClient.put<Partial<Field>, AxiosResponse<Field>>(
+    `/columns/name/${getEncodedFqn(fqn)}?entityType=topic`,
+    data
+  );
+
+  return response.data;
+};

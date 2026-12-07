@@ -429,6 +429,7 @@ export const ENTITY_PATH = {
   articles: 'page',
   dataProductsTab: 'dataProductsTab',
   column: 'tableColumn',
+  topicFields: 'topicField',
   aiApplications: 'aiApplication',
   llmModels: 'llmModel',
   mcpServers: 'mcpServer',

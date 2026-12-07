@@ -18,11 +18,13 @@ import { ENTITY_PAGE_TYPE_MAP } from '../../../constants/Customize.constants';
 import { DetailPageWidgetKeys } from '../../../enums/CustomizeDetailPage.enum';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { Column, Table } from '../../../generated/entity/data/table';
+import { Field } from '../../../generated/entity/data/topic';
 import { EntityReference } from '../../../generated/entity/type';
 import { useChangeSummary } from '../../../hooks/useChangeSummary';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import { WidgetConfig } from '../../../pages/CustomizablePage/CustomizablePage.interface';
 import { updateTableColumn } from '../../../rest/tableAPI';
+import { updateTopicSchemaField } from '../../../rest/topicsAPI';
 import { handleColumnFieldUpdate as handleColumnFieldUpdateUtil } from '../../../utils/ColumnUpdateUtils';
 import { EntityDataMapValue } from '../../../utils/ColumnUpdateUtils.interface';
 import {
@@ -308,13 +310,16 @@ export const GenericProvider = <T extends Omit<EntityReference, 'type'>>({
       update: ColumnFieldUpdate,
       skipGlobalError?: boolean
     ) => {
-      let apiResponseColumn: Column | undefined;
+      let apiResponseColumn: Column | Field | undefined;
 
-      // For Table entities, use the specific column update endpoint instead of generic patch
+      // For Table and Topic entities, use the column update endpoint instead of generic patch
       // This ensures custom properties and other column fields are updated correctly
-      if (type === EntityType.TABLE) {
+      if (type === EntityType.TABLE || type === EntityType.TOPIC) {
         try {
-          apiResponseColumn = await updateTableColumn(fqn, update);
+          apiResponseColumn =
+            type === EntityType.TABLE
+              ? await updateTableColumn(fqn, update)
+              : await updateTopicSchemaField(fqn, update);
         } catch (error) {
           // If called from ColumnDetailPanel, re-throw error so it can show local toast
           if (skipGlobalError) {

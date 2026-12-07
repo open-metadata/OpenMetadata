@@ -532,6 +532,7 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
           isTabExpanded={isTabExpanded}
           permissions={topicPermissions}
           type={EntityType.TOPIC}
+          onEntitySync={updateTopicDetailsState}
           onUpdate={onTopicUpdate}>
           <div className="entity-details-page-tabs">
             <Tabs

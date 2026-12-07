@@ -21,12 +21,19 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { Column } from '../../../generated/entity/data/container';
 import { Topic } from '../../../generated/entity/data/topic';
-import { getTopicSchemaFieldsByFQN } from '../../../rest/topicsAPI';
+import { usePersistentStorage } from '../../../hooks/currentUserStore/useCurrentUserStore';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { getTypeByFQN } from '../../../rest/metadataTypeAPI';
+import {
+  getTopicSchemaFieldsByFQN,
+  updateTopicSchemaField,
+} from '../../../rest/topicsAPI';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { MESSAGE_SCHEMA } from '../TopicDetails/TopicDetails.mock';
 import TopicSchema from './TopicSchema';
@@ -146,9 +153,40 @@ jest.mock('../../../utils/ToastUtils', () => ({
 
 jest.mock('../../../rest/topicsAPI', () => ({
   getTopicSchemaFieldsByFQN: jest.fn(),
+  updateTopicSchemaField: jest.fn(),
+}));
+
+jest.mock('../../../rest/metadataTypeAPI', () => ({
+  getTypeByFQN: jest.fn(),
+}));
+
+jest.mock('../../Database/SchemaTable/ColumnCustomPropertyCell', () => ({
+  ColumnCustomPropertyCell: jest
+    .fn()
+    .mockImplementation(
+      ({ property, record, hasEditPermissions, onExtensionUpdate }) => (
+        <div data-testid={`property-value-${property.name}`}>
+          <span>{String(record.extension?.[property.name] ?? '')}</span>
+          {hasEditPermissions && (
+            <button
+              data-testid={`property-cell-save-${property.name}`}
+              onClick={() =>
+                onExtensionUpdate(record, {
+                  ...record.extension,
+                  [property.name]: 'updated',
+                })
+              }>
+              save
+            </button>
+          )}
+        </div>
+      )
+    ),
 }));
 
 const mockGetTopicSchemaFields = getTopicSchemaFieldsByFQN as jest.Mock;
+const mockUpdateTopicSchemaField = updateTopicSchemaField as jest.Mock;
+const mockGetTypeByFQN = getTypeByFQN as jest.Mock;
 const SCHEMA_FIELDS = MESSAGE_SCHEMA.schemaFields;
 
 const mockOnUpdate = jest.fn();
@@ -228,7 +266,11 @@ describe('Topic Schema', () => {
     expect(await screen.findByText('first_name')).toBeInTheDocument();
     expect(mockGetTopicSchemaFields).toHaveBeenCalledWith(
       'sample_kafka.customer_events',
-      expect.objectContaining({ offset: 0, fields: 'tags', q: undefined })
+      expect.objectContaining({
+        offset: 0,
+        fields: 'tags,extension',
+        q: undefined,
+      })
     );
   });
 
@@ -567,5 +609,134 @@ describe('Topic Schema', () => {
     const row1 = rows[1];
 
     expect(queryByTestId(row1, 'edit-button')).toBeNull();
+  });
+
+  describe('schema field custom property columns', () => {
+    const ownerProperty = {
+      name: 'owner',
+      displayName: 'Field Owner',
+      propertyType: { id: 'string-type-id', type: 'type', name: 'string' },
+    };
+    const fieldsWithExtension = SCHEMA_FIELDS.map((field, index) => ({
+      ...field,
+      extension: { owner: `owner-${index}` },
+    }));
+    const idField = fieldsWithExtension[1];
+
+    const renderWithPermissions = (
+      permissions: Record<string, boolean>,
+      isVersionView = false
+    ) => {
+      mockUseGenericContext.mockReturnValue({
+        ...defaultGenericContext(),
+        permissions,
+        isVersionView,
+      });
+
+      render(
+        <MemoryRouter>
+          <TopicSchema {...mockProps} />
+        </MemoryRouter>
+      );
+    };
+
+    const rowOf = (fieldName: string) =>
+      screen
+        .getAllByRole('row')
+        .find((row) => within(row).queryByText(fieldName) !== null);
+
+    beforeEach(() => {
+      mockGetTopicSchemaFields.mockResolvedValue({
+        data: fieldsWithExtension,
+        paging: { total: fieldsWithExtension.length },
+      });
+      mockGetTypeByFQN.mockResolvedValue({
+        name: 'topicField',
+        customProperties: [ownerProperty],
+      });
+      useApplicationStore.setState({
+        currentUser: { id: 'test-user-id', name: 'test-user' },
+      } as never);
+      usePersistentStorage.setState({
+        preferences: {
+          'test-user': {
+            selectedEntityTableColumns: {
+              topic: ['description', 'columnCustomProperty.owner'],
+            },
+          },
+        },
+      } as never);
+    });
+
+    afterEach(() => {
+      useApplicationStore.setState({ currentUser: undefined } as never);
+      usePersistentStorage.setState({ preferences: {} } as never);
+    });
+
+    it('does not fetch the field type when the user cannot view custom fields', async () => {
+      renderWithPermissions({ EditAll: true });
+
+      await screen.findByText('first_name');
+
+      expect(mockGetTypeByFQN).not.toHaveBeenCalled();
+      expect(screen.queryByText('Field Owner')).not.toBeInTheDocument();
+    });
+
+    it('shows one column per property with each field value, read-only without EditCustomFields', async () => {
+      renderWithPermissions({ ViewCustomFields: true });
+
+      expect(await screen.findByText('Field Owner')).toBeInTheDocument();
+      expect(mockGetTypeByFQN).toHaveBeenCalledWith('topicField');
+      expect(await screen.findByText('owner-1')).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('property-cell-save-owner')
+      ).not.toBeInTheDocument();
+    });
+
+    it('saves a value through the column API and shows the saved value', async () => {
+      mockUpdateTopicSchemaField.mockResolvedValue({
+        ...idField,
+        extension: { owner: 'updated' },
+      });
+      renderWithPermissions({ ViewCustomFields: true, EditCustomFields: true });
+
+      await screen.findByText('owner-1');
+      const idRow = rowOf('owner-1');
+
+      await act(async () => {
+        fireEvent.click(
+          within(idRow as HTMLElement).getByTestId('property-cell-save-owner')
+        );
+      });
+
+      expect(mockUpdateTopicSchemaField).toHaveBeenCalledWith(
+        idField.fullyQualifiedName,
+        { extension: { owner: 'updated' } }
+      );
+      expect(await screen.findByText('updated')).toBeInTheDocument();
+      expect(screen.queryByText('owner-1')).not.toBeInTheDocument();
+    });
+
+    it('shows an error toast when the field type cannot be fetched', async () => {
+      const error = new Error('type fetch failed');
+      mockGetTypeByFQN.mockRejectedValueOnce(error);
+      renderWithPermissions({ ViewCustomFields: true });
+
+      await screen.findByText('first_name');
+
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(error));
+
+      expect(screen.queryByText('Field Owner')).not.toBeInTheDocument();
+    });
+
+    it('does not fetch the field type in the version view', async () => {
+      renderWithPermissions({ ViewCustomFields: true }, true);
+
+      expect(
+        await screen.findByTestId('topic-schema-fields-table')
+      ).toBeInTheDocument();
+      expect(mockGetTypeByFQN).not.toHaveBeenCalled();
+      expect(screen.queryByText('Field Owner')).not.toBeInTheDocument();
+    });
   });
 });

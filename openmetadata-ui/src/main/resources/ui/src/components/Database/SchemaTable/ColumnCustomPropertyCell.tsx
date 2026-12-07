@@ -14,10 +14,11 @@
 import { ButtonUtility } from '@openmetadata/ui-core-components';
 import { Edit01, Plus } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { FC, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NO_DATA_PLACEHOLDER } from '../../../constants/constants';
 import { Column } from '../../../generated/entity/data/table';
+import { Field } from '../../../generated/entity/data/topic';
 import { CustomProperty } from '../../../generated/type/customProperty';
 import { buildUpdatedExtension } from '../../../utils/CustomProperty.utils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
@@ -26,22 +27,24 @@ import { isPropertyValueEmpty } from '../../common/CustomPropertyTable/CustomPro
 import { CustomPropertyEditModal } from '../../common/CustomPropertyTable/CustomPropertyCard/CustomPropertyEditModal';
 import { getPropertyRenderer } from '../../common/CustomPropertyTable/CustomPropertyCard/CustomPropertyRenderers';
 
-export interface ColumnCustomPropertyCellProps {
+export interface ColumnCustomPropertyCellProps<
+  T extends Column | Field = Column
+> {
   property: CustomProperty;
-  record: Column;
+  record: T;
   hasEditPermissions: boolean;
   onExtensionUpdate: (
-    record: Column,
-    updatedExtension: Column['extension']
+    record: T,
+    updatedExtension: T['extension']
   ) => Promise<void>;
 }
 
-export const ColumnCustomPropertyCell: FC<ColumnCustomPropertyCellProps> = ({
+export const ColumnCustomPropertyCell = <T extends Column | Field = Column>({
   property,
   record,
   hasEditPermissions,
   onExtensionUpdate,
-}) => {
+}: ColumnCustomPropertyCellProps<T>) => {
   const { t } = useTranslation();
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);

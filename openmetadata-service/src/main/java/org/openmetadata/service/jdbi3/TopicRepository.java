@@ -19,6 +19,7 @@ import static org.openmetadata.schema.type.Include.ALL;
 import static org.openmetadata.schema.type.Include.NON_DELETED;
 import static org.openmetadata.service.Entity.FIELD_DESCRIPTION;
 import static org.openmetadata.service.Entity.FIELD_DISPLAY_NAME;
+import static org.openmetadata.service.Entity.FIELD_EXTENSION;
 import static org.openmetadata.service.Entity.FIELD_TAGS;
 import static org.openmetadata.service.Entity.populateEntityFieldTags;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTags;
@@ -74,6 +75,8 @@ public class TopicRepository extends EntityRepository<Topic> {
   // A PUT loads the stored topic with these fields, and the bulk loader reads schema field tags
   // only with messageSchema. Without it, a re-run that sends no field tags indexes the fields bare.
   private static final String UPDATE_FIELDS = "messageSchema";
+  private static final String MESSAGE_SCHEMA_FIELD = "messageSchema";
+  private final TableMetadataLoader schemaFieldExtensions;
 
   public TopicRepository() {
     super(
@@ -95,6 +98,11 @@ public class TopicRepository extends EntityRepository<Topic> {
     fieldFetchers.put("followers", this::fetchAndSetFollowers);
     fieldFetchers.put("usageSummary", this::fetchAndSetUsageSummaries);
     fieldFetchers.put("service", this::fetchAndSetServices);
+    // The loader's extension read is keyed by child FQN hash, not by entity type, so it serves
+    // schema fields exactly as it does table columns.
+    schemaFieldExtensions =
+        new TableMetadataLoader(
+            () -> daoCollection.entityExtensionDAO(), this::customPropertyReferences, Entity.TOPIC);
   }
 
   @Override
@@ -126,7 +134,13 @@ public class TopicRepository extends EntityRepository<Topic> {
       return node;
     }
     stripSchemaFieldTags(messageSchemaNode.get("schemaFields"));
+    stripColumnReferences(messageSchemaNode.get("schemaFields"));
     return node;
+  }
+
+  @Override
+  protected List<Field> getColumnsForExtensionPersistence(Topic topic) {
+    return schemaFieldsOf(topic);
   }
 
   private void stripSchemaFieldTags(JsonNode schemaFields) {
@@ -195,6 +209,11 @@ public class TopicRepository extends EntityRepository<Topic> {
           topic.getFullyQualifiedName(),
           fields.contains(FIELD_TAGS));
     }
+    if (fields.contains(MESSAGE_SCHEMA_FIELD) && fields.contains(FIELD_EXTENSION)) {
+      schemaFieldExtensions.loadColumnExtensions(topic.getId(), schemaFieldsOf(topic));
+    } else if (fields.contains(MESSAGE_SCHEMA_FIELD)) {
+      applyColumnReferences(List.of(topic), TopicRepository::schemaFieldsOf, false);
+    }
   }
 
   @Override
@@ -205,6 +224,10 @@ public class TopicRepository extends EntityRepository<Topic> {
     fetchAndSetFields(entities, fields);
     fetchAndSetTopicSpecificFields(entities, fields);
     setInheritedFields(entities, fields);
+    if (fields.contains(MESSAGE_SCHEMA_FIELD)) {
+      applyColumnReferences(
+          entities, TopicRepository::schemaFieldsOf, fields.contains(FIELD_EXTENSION));
+    }
     entities.forEach(entity -> clearFieldsInternal(entity, fields));
   }
 
@@ -364,7 +387,35 @@ public class TopicRepository extends EntityRepository<Topic> {
     final List<Field> matches =
         filterSchemaFields(flattenSchemaFields(schemaFieldsOf(topic)), search.query());
     final List<Field> ordered = sortSchemaFields(matches, search.sortBy(), search.sortOrder());
-    return pageOfSchemaFields(ordered, search.limit(), search.offset());
+    final ResultList<Field> page = pageOfSchemaFields(ordered, search.limit(), search.offset());
+    setSchemaFieldExtensions(topic.getId(), page.getData(), search.fieldsParam());
+    return page;
+  }
+
+  @Override
+  public ChildFieldPageReader.ChildPageEnricher childPageEnricher() {
+    return (parent, page, fieldsParam) -> {
+      setSchemaFieldExtensions(
+          parent.getId(), page.stream().map(Field.class::cast).toList(), fieldsParam);
+      return page;
+    };
+  }
+
+  public Field enrichSingleSchemaField(Topic topic, Field field, String fieldsParam) {
+    setSchemaFieldExtensions(topic.getId(), List.of(field), fieldsParam);
+    return field;
+  }
+
+  /**
+   * Stored values, references included, when the caller asked for {@code extension}; otherwise the
+   * inline copy without its reference values, which are served only with their rows.
+   */
+  private void setSchemaFieldExtensions(UUID topicId, List<Field> fields, String fieldsParam) {
+    if (fieldsParam != null && fieldsParam.contains(FIELD_EXTENSION)) {
+      schemaFieldExtensions.loadColumnExtensions(topicId, fields);
+    } else {
+      schemaFieldExtensions.stripColumnReferences(fields);
+    }
   }
 
   static List<Field> sortSchemaFields(List<Field> fields, String sortBy, String sortOrder) {
@@ -608,12 +659,17 @@ public class TopicRepository extends EntityRepository<Topic> {
     topics.forEach(topic -> topic.setService(serviceMap.get(topic.getId())));
   }
 
-  public class TopicUpdater extends EntityUpdater {
+  public class TopicUpdater extends ColumnEntityUpdater {
     public static final String FIELD_DATA_TYPE_DISPLAY = "dataTypeDisplay";
 
     public TopicUpdater(
         Topic original, Topic updated, Operation operation, ChangeSource changeSource) {
       super(original, updated, operation, changeSource);
+    }
+
+    @Override
+    protected boolean supportsColumnExtension() {
+      return true;
     }
 
     @Transaction
@@ -719,6 +775,8 @@ public class TopicRepository extends EntityRepository<Topic> {
         List<Field> origFields,
         List<Field> updatedFields,
         BiPredicate<Field, Field> fieldMatch) {
+      // The loop below names each updated field "updated", hiding the updated topic.
+      UUID topicId = original.getId();
       List<Field> deletedFields = new ArrayList<>();
       List<Field> addedFields = new ArrayList<>();
       recordListChange(
@@ -739,19 +797,22 @@ public class TopicRepository extends EntityRepository<Topic> {
         }
       }
 
-      // Delete tags related to deleted fields
+      // Delete tags and custom-property values related to deleted fields
       deletedFields.forEach(
-          deleted ->
-              daoCollection
-                  .tagUsageDAO()
-                  .deleteFieldTags(
-                      deleted.getFullyQualifiedName(),
-                      addedFieldMap.containsKey(deleted.getName())));
+          deleted -> {
+            daoCollection
+                .tagUsageDAO()
+                .deleteFieldTags(
+                    deleted.getFullyQualifiedName(), addedFieldMap.containsKey(deleted.getName()));
+            deleteColumnExtension(topicId, deleted.getFullyQualifiedName());
+          });
 
       // Add tags related to newly added fields
       for (Field added : addedFields) {
         applyTags(added.getTags(), added.getFullyQualifiedName());
       }
+      // Added fields are skipped by the existing-field loop below.
+      storeColumnExtensions(topicId, addedFields);
 
       // Carry forward the user generated metadata from existing fields to new fields
       for (Field updated : updatedFields) {
@@ -772,6 +833,7 @@ public class TopicRepository extends EntityRepository<Topic> {
                 EntityUtil.getFieldName(schemaFieldPrefix, FIELD_TAGS),
                 stored.getTags(),
                 updated.getTags()));
+        updateColumnExtension(topicId, schemaFieldPrefix, stored, updated);
 
         if (updated.getChildren() != null && stored.getChildren() != null) {
           updateSchemaFields(

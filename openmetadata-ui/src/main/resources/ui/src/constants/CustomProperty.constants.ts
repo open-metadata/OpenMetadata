@@ -14,6 +14,7 @@
 import {
   Clock,
   ClockStopwatch,
+  Column,
   DateTimeType,
   DateType,
   EntityReferenceListType,
@@ -29,7 +30,9 @@ import {
   StringType,
   Table,
   TimestampType,
+  Topic,
 } from '@openmetadata/ui-core-components/icons';
+import { EntityType } from '../enums/entity.enum';
 
 export const PROPERTY_TYPES_WITH_FORMAT = ['date-cp', 'dateTime-cp', 'time-cp'];
 
@@ -183,6 +186,14 @@ export const SUPPORTED_FORMAT_MAP = {
   'date-cp': SUPPORTED_DATE_FORMATS,
   'dateTime-cp': SUPPORTED_DATE_TIME_FORMATS,
   'time-cp': SUPPORTED_TIME_FORMATS,
+};
+
+/** The kind of child field a column-level custom-property type applies to. */
+export const CHILD_FIELD_APPLIES_TO: Partial<
+  Record<EntityType, { icon: typeof Table; labelKey: string }>
+> = {
+  [EntityType.TABLE_COLUMN]: { icon: Column, labelKey: 'label.table-column' },
+  [EntityType.TOPIC_FIELD]: { icon: Topic, labelKey: 'label.schema-field' },
 };
 
 export const TABLE_TYPE_CUSTOM_PROPERTY = 'table-cp';

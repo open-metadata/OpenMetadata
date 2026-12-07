@@ -17,6 +17,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.Entity.DASHBOARD_DATA_MODEL;
 import static org.openmetadata.service.Entity.FIELD_EXTENSION;
 import static org.openmetadata.service.Entity.TABLE;
+import static org.openmetadata.service.Entity.TOPIC;
 import static org.openmetadata.service.events.ChangeEventHandler.entityChangeEvent;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTags;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.isSystemGenerated;
@@ -39,6 +40,7 @@ import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.ExtensibleFieldInterface;
 import org.openmetadata.schema.FieldInterface;
 import org.openmetadata.schema.api.data.BulkColumnUpdatePreview;
 import org.openmetadata.schema.api.data.BulkColumnUpdateRequest;
@@ -51,11 +53,13 @@ import org.openmetadata.schema.api.data.GroupedColumnsResponse;
 import org.openmetadata.schema.api.data.UpdateColumn;
 import org.openmetadata.schema.entity.data.DashboardDataModel;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.data.Topic;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
+import org.openmetadata.schema.type.Field;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
@@ -152,6 +156,18 @@ public class ColumnRepository {
                 () -> new EntityNotFoundException("Column not found: %s".formatted(columnFQN)));
     return child instanceof Column column
         ? enrichChild(securityContext, spec, parent, column, fieldsParam)
+        : enrichSchemaField(spec, parent, child, fieldsParam);
+  }
+
+  /** Topic schema fields carry custom-property values; API endpoint fields share the class only. */
+  private FieldInterface enrichSchemaField(
+      ChildFieldResolver.ChildContainerSpec spec,
+      EntityInterface<?> parent,
+      FieldInterface child,
+      String fieldsParam) {
+    return TOPIC.equals(spec.entityType()) && child instanceof Field field
+        ? ((TopicRepository) Entity.getEntityRepository(TOPIC))
+            .enrichSingleSchemaField((Topic) parent, field, fieldsParam)
         : child;
   }
 
@@ -378,21 +394,23 @@ public class ColumnRepository {
     Optional.ofNullable(updateColumn.getTags())
         .ifPresent(tags -> child.setTags(addDerivedTags(tags)));
 
-    if (child instanceof Column column) {
-      applyColumnOnlyUpdates(column, updateColumn, spec);
+    if (child instanceof Column column && TABLE.equals(spec.entityType())) {
+      applyConstraintUpdate(column, updateColumn);
+    }
+    if (child instanceof ExtensibleFieldInterface extensible) {
+      applyExtensionUpdate(extensible, updateColumn, spec);
     }
   }
 
-  private void applyColumnOnlyUpdates(
-      Column column, UpdateColumn updateColumn, ChildFieldResolver.ChildContainerSpec spec) {
-    if (TABLE.equals(spec.entityType())) {
-      applyConstraintUpdate(column, updateColumn);
-    }
+  private void applyExtensionUpdate(
+      ExtensibleFieldInterface child,
+      UpdateColumn updateColumn,
+      ChildFieldResolver.ChildContainerSpec spec) {
     if (spec.childExtensionType() != null) {
       Optional.ofNullable(updateColumn.getExtension())
           .ifPresent(
               ext ->
-                  column.setExtension(
+                  child.setExtension(
                       EntityRepository.validateAndTransformExtension(
                           ext, spec.childExtensionType())));
     }

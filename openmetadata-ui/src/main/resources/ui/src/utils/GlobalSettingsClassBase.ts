@@ -863,6 +863,15 @@ class GlobalSettingsClassBase {
             ...getEntitySettingIcon(EntityType.TABLE_COLUMN),
           },
           {
+            label: t('label.schema-field-plural'),
+            description: t('message.define-custom-property-for-entity', {
+              entity: t('label.schema-field-plural'),
+            }),
+            isProtected: Boolean(isAdminUser),
+            key: `${GlobalSettingsMenuCategory.CUSTOM_PROPERTIES}.${GlobalSettingOptions.TOPIC_FIELDS}`,
+            ...getEntitySettingIcon(EntityType.TOPIC),
+          },
+          {
             label: t('label.glossary-term-plural'),
             description: t('message.define-custom-property-for-entity', {
               entity: t('label.glossary-term'),

@@ -59,6 +59,9 @@ export interface PropertyKind {
 
 const one = (label: string) => [label];
 
+/** Table column and topic schema field properties have no advanced-search group. */
+const CHILD_FIELD_TYPES = ['tableColumn', 'topicField'];
+
 /** The basic and configured types of the spec, with its configs. */
 export const PROPERTY_KINDS: PropertyKind[] = [
   { label: 'Integer', type: 'integer', searchFields: one },
@@ -414,8 +417,8 @@ export const describeCustomPropertySettings = (
 
             await openAdvancedSearch();
             await pickField(0, ['Custom Properties']);
-            // As in the spec: table-column properties stop at the group.
-            if (entity.entityType !== 'tableColumn') {
+            // As in the spec: child-field properties stop at the group.
+            if (!CHILD_FIELD_TYPES.includes(entity.entityType)) {
               await pickField(0, [advancedSearchGroup], 1);
               for (const field of kind.searchFields(name.toUpperCase())) {
                 await pickField(0, [field], 2);

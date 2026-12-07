@@ -1052,6 +1052,7 @@
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/types/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Type*",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/CustomPropertyReferences*",
         "openmetadata-service/src/main/java/org/openmetadata/service/util/SchemaFieldExtractor*",
         "openmetadata-spec/src/main/resources/json/schema/entity/type.json",
         "openmetadata-spec/src/main/resources/json/schema/api/createType.json"

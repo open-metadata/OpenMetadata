@@ -565,6 +565,37 @@ describe('ColumnDetailPanel', () => {
       });
     });
 
+    it('should fetch a TOPIC schema field with its tags and extension', async () => {
+      const mockGetColumnByFQN = getColumnByFQN as jest.Mock;
+
+      await act(async () => {
+        render(
+          <ColumnDetailPanel {...mockProps} entityType={EntityType.TOPIC} />
+        );
+      });
+
+      await waitFor(() => {
+        expect(mockGetColumnByFQN).toHaveBeenCalledWith(
+          mockColumn.fullyQualifiedName,
+          { entityType: EntityType.TOPIC, fields: 'tags,extension' }
+        );
+      });
+    });
+
+    it('should fetch the topicField type for TOPIC entityType', async () => {
+      await act(async () => {
+        render(
+          <ColumnDetailPanel {...mockProps} entityType={EntityType.TOPIC} />
+        );
+      });
+
+      await waitFor(() => {
+        expect(getTypeByFQN).toHaveBeenCalledWith('topicField');
+      });
+
+      expect(getTypeByFQN).not.toHaveBeenCalledWith('tableColumn');
+    });
+
     it('should not fetch the tableColumn type for DASHBOARD_DATA_MODEL entityType', async () => {
       await act(async () => {
         render(

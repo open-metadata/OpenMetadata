@@ -9,7 +9,9 @@ import java.util.Map;
 import java.util.Set;
 import org.openmetadata.schema.entity.data.Topic;
 import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchIndexUtils;
 import org.openmetadata.service.search.models.FlattenSchemaField;
 
 public class TopicIndex implements DataAssetIndex {
@@ -70,7 +72,11 @@ public class TopicIndex implements DataAssetIndex {
       mergeChildTags(doc, childTags);
     }
 
-    doc.put("messageSchema", topic.getMessageSchema() != null ? topic.getMessageSchema() : null);
+    doc.put(
+        "messageSchema",
+        topic.getMessageSchema() != null ? JsonUtils.getMap(topic.getMessageSchema()) : null);
+    SearchIndexUtils.transformColumnExtensionsAtPath(
+        doc, "messageSchema.schemaFields", Entity.TOPIC_FIELD);
     return doc;
   }
 

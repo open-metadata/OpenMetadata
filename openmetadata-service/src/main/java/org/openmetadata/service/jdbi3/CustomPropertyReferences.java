@@ -50,11 +50,15 @@ public final class CustomPropertyReferences {
   private static final String FIELD_ID = "id";
   private static final String FIELD_TYPE = "type";
 
-  /** Holder types whose columns carry custom properties, and the column entity type of each. */
+  /**
+   * Holder types whose columns (or topic schema fields) carry custom properties, and the child
+   * entity type of each.
+   */
   public static final Map<String, String> COLUMN_TYPES =
       Map.of(
           Entity.TABLE, Entity.TABLE_COLUMN,
-          Entity.DASHBOARD_DATA_MODEL, Entity.DASHBOARD_DATA_MODEL_COLUMN);
+          Entity.DASHBOARD_DATA_MODEL, Entity.DASHBOARD_DATA_MODEL_COLUMN,
+          Entity.TOPIC, Entity.TOPIC_FIELD);
 
   private final CollectionDAO daoCollection;
 
