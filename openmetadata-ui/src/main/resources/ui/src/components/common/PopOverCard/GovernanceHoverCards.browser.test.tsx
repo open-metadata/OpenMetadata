@@ -67,6 +67,24 @@ const serveAssetCount = (total: number, status = 200) =>
     status
   );
 
+/** Answers each search with the count for its index. */
+const serveCountsByIndex = (totals: Record<string, number>) => {
+  const requests: URLSearchParams[] = [];
+
+  worker.use(
+    http.get('/api/v1/search/query', ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      requests.push(params);
+
+      return HttpResponse.json({
+        hits: { total: { value: totals[params.get('index') ?? ''] }, hits: [] },
+      });
+    })
+  );
+
+  return requests;
+};
+
 const openCard = async (type: string, fqn: string) => {
   renderWithApp(
     <EntityPopOverCard entityFQN={fqn} entityType={type}>
@@ -103,11 +121,12 @@ describe('governance hover cards', () => {
       displayName: 'Data Engineering',
       domainType: 'Aggregate',
       description: 'Staging and intermediate transformation layers.',
-      childrenCount: 2,
+      // Every level below it; the card counts direct sub-domains instead.
+      childrenCount: 7,
       owners: [ANALYTICS],
       experts: [LAURA],
     });
-    const searched = serveAssetCount(125);
+    const searched = serveCountsByIndex({ all: 125, domain: 2 });
     await openCard(EntityType.DOMAIN, 'Engineering.DataEngineering');
 
     await expectTitle('Data Engineering');
@@ -124,11 +143,14 @@ describe('governance hover cards', () => {
       .toHaveTextContent('Laura Grace');
 
     expect(requested.map((params) => params.get('fields'))).toEqual([
-      'owners,experts,childrenCount',
+      'owners,experts',
     ]);
     expect(
-      searched.map((params) => [params.get('index'), params.get('size')])
-    ).toEqual([['all', '0']]);
+      searched.map((params) => [params.get('index'), params.get('size')]).sort()
+    ).toEqual([
+      ['all', '0'],
+      ['domain', '0'],
+    ]);
   });
 
   test('a domain with only a name: no pills but the failed count, no people rows', async () => {
@@ -136,11 +158,8 @@ describe('governance hover cards', () => {
     serveAssetCount(0, 500);
     await openCard(EntityType.DOMAIN, 'Finance');
 
-    await expectPills(['Assets:--']);
+    await expectPills(['Sub Domains:--', 'Assets:--']);
 
-    expect(
-      page.getByTestId('context-card-pills').element()
-    ).not.toHaveTextContent('Sub Domains');
     expect(page.getByTestId('context-card-row-owners').query()).toBeNull();
     expect(page.getByTestId('context-card-row-experts').query()).toBeNull();
   });
@@ -233,6 +252,12 @@ describe('governance hover cards', () => {
       displayName: 'Customer Lifetime Value',
       entityStatus: 'Approved',
       updatedAt: Date.now() - 2 * DAY,
+      // Its last change approved it, so that change dates the status.
+      changeDescription: {
+        fieldsUpdated: [
+          { name: 'entityStatus', oldValue: 'InReview', newValue: 'Approved' },
+        ],
+      },
       synonyms: ['CLV', 'LTV'],
       usageCount: 18,
       reviewers: [ADAM],
@@ -466,7 +491,7 @@ describe('governance hover cards', () => {
   });
 
   test('an ontology concept shows Published, synonyms and its hierarchy, with no View more', async () => {
-    serve('/api/v1/ontologyConcepts/name/:fqn', {
+    const requested = serve('/api/v1/ontologyConcepts/name/:fqn', {
       id: ID,
       name: 'Customer',
       description: 'A party that buys. '.repeat(20),
@@ -499,6 +524,10 @@ describe('governance hover cards', () => {
       .toHaveAttribute('aria-label', 'Concept');
 
     expect(page.getByTestId('context-card-view-more').query()).toBeNull();
+    // The server works these out only when they are asked for.
+    expect(
+      requested.map((params) => [params.get('fields'), params.get('include')])
+    ).toEqual([['lifecycleStatus,superClasses,subClasses', 'all']]);
   });
 
   test('an ontology concept with only a name shows its name and nothing else', async () => {

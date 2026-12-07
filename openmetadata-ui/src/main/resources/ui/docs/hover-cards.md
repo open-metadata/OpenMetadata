@@ -61,8 +61,9 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
 - A count of children is a live fact reading the list endpoint's `paging.total`, never a `fields`
   array that would list every child: schemas and tables ask with `limit=0`; a service's pipeline
   count comes from the same request as its last run (see the cache record's v2 amendment). A
-  count the entity carries (`termCount`, `usageCount`, `childrenCount`) is asked for in `fields`;
-  a domain's or data product's assets are counted by search, as on their pages (v3 amendment).
+  count the entity carries (`termCount`, `usageCount`) is asked for in `fields`; a domain's
+  sub-domains and a domain's or data product's assets are counted by search, as on their pages
+  (v3 amendment).
 - Pass a timestamp as a `Date` pill value; the card shows it like the status time. A count of an
   array the request asked for is shown even when it is 0; a missing value hides the pill.
 - The card applies the slot limits itself (4 pills, 2 rows, 2 chips then `+N`), so list rows in

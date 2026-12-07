@@ -35,7 +35,7 @@ import {
 } from '../../../generated/entity/domains/dataProduct';
 import { Domain, DomainType } from '../../../generated/entity/domains/domain';
 import type { Policy } from '../../../generated/entity/policies/policy';
-import { getDataContractByFqn } from '../../../rest/contractAPI';
+import { getContract } from '../../../rest/contractAPI';
 import { getDataProductByName } from '../../../rest/dataProductAPI';
 import { getDomainByName } from '../../../rest/domainAPI';
 import {
@@ -49,6 +49,7 @@ import { getClassificationByName, getTagByFqn } from '../../../rest/tagAPI';
 import { formatDuration } from '../../date-time/DateTimeUtils';
 import { getQueryFilterForDomain } from '../../DomainFilterUtils';
 import entityUtilClassBase from '../../EntityUtilClassBase';
+import { getTermQuery } from '../../SearchPureUtils';
 import {
   CLASSIFICATION_HOVER_CARD_CONFIG,
   DATA_CONTRACT_HOVER_CARD_CONFIG,
@@ -66,7 +67,7 @@ import { HOVER_CARD_FAMILY_BY_TYPE } from './hoverCard.constants';
 import type { HoverCardView } from './hoverCard.types';
 
 jest.mock('../../../rest/contractAPI', () => ({
-  getDataContractByFqn: jest.fn(),
+  getContract: jest.fn(),
 }));
 jest.mock('../../../rest/dataProductAPI', () => ({
   getDataProductByName: jest.fn(),
@@ -107,6 +108,9 @@ const pillValues = (view: HoverCardView) =>
 
 const rowIds = (view: HoverCardView) => view.rows.map((row) => row.id);
 
+const domainFact = (id: string) =>
+  DOMAIN_HOVER_CARD_CONFIG.liveFacts?.find((fact) => fact.id === id);
+
 const GOVERNANCE_TYPES = [
   EntityType.DOMAIN,
   EntityType.DATA_PRODUCT,
@@ -132,13 +136,12 @@ describe('governance hover-card configs', () => {
   });
 
   describe('domain', () => {
-    it('full: type, sub-domains, Owner and Expert rows, path to its parent', () => {
+    it('full: type, Owner and Expert rows, path to its parent', () => {
       const view = DOMAIN_HOVER_CARD_CONFIG.toCard(
         {
           name: 'DataEngineering',
           displayName: 'Data Engineering',
           domainType: DomainType.Aggregate,
-          childrenCount: 2,
           owners: [OWNER],
           experts: [EXPERT],
         } as Domain,
@@ -148,10 +151,7 @@ describe('governance hover-card configs', () => {
 
       expect(view.title).toBe('Data Engineering');
       expect(view.path).toEqual(['Engineering']);
-      expect(pillValues(view)).toEqual({
-        'domain-type': 'Aggregate',
-        'sub-domains': 2,
-      });
+      expect(pillValues(view)).toEqual({ 'domain-type': 'Aggregate' });
       expect(rowIds(view)).toEqual(['owners', 'experts']);
       expect(view.status).toBeUndefined();
     });
@@ -161,7 +161,7 @@ describe('governance hover-card configs', () => {
         hits: { total: { value: 125 } },
       });
 
-      const result = await DOMAIN_HOVER_CARD_CONFIG.liveFacts?.[0].load(
+      const result = await domainFact('assets')?.load(
         {} as Domain,
         'Engineering',
         t
@@ -173,20 +173,47 @@ describe('governance hover-card configs', () => {
         pageSize: 0,
         queryFilter: getQueryFilterForDomain('Engineering'),
         searchIndex: SearchIndex.ALL,
+        trackTotalHits: true,
       });
       expect(result?.pills).toEqual([
         { id: 'assets', label: 'label.asset-plural', value: 125 },
       ]);
     });
 
-    it('fetches owners, experts and the sub-domain count', async () => {
+    it('counts its direct sub-domains, not every level below it', async () => {
+      (searchQuery as jest.Mock).mockResolvedValue({
+        hits: { total: { value: 3 } },
+      });
+
+      const result = await domainFact('sub-domains')?.load(
+        {} as Domain,
+        'Engineering',
+        t
+      );
+
+      expect(searchQuery).toHaveBeenCalledWith({
+        query: '',
+        pageNumber: 1,
+        pageSize: 0,
+        queryFilter: getTermQuery({
+          'parent.fullyQualifiedName.keyword': 'Engineering',
+        }),
+        searchIndex: SearchIndex.DOMAIN,
+        trackTotalHits: true,
+      });
+      expect(result?.pills).toEqual([
+        { id: 'sub-domains', label: 'label.sub-domain-plural', value: 3 },
+      ]);
+    });
+
+    it('fetches owners and experts', async () => {
       await DOMAIN_HOVER_CARD_CONFIG.fetch?.(
         'Engineering',
         DOMAIN_HOVER_CARD_CONFIG.fields
       );
 
       expect(getDomainByName).toHaveBeenCalledWith('Engineering', {
-        fields: 'owners,experts,childrenCount',
+        fields: 'owners,experts',
       });
     });
   });
@@ -311,6 +338,11 @@ describe('governance hover-card configs', () => {
           displayName: 'Customer Lifetime Value',
           entityStatus: EntityStatus.Approved,
           updatedAt: AT,
+          changeDescription: {
+            fieldsUpdated: [
+              { name: 'entityStatus', oldValue: 'Draft', newValue: 'Approved' },
+            ],
+          },
           synonyms: ['CLV', 'LTV'],
           usageCount: 18,
           reviewers: [REVIEWER],
@@ -338,6 +370,29 @@ describe('governance hover-card configs', () => {
       expect(pillValues(view)).toEqual({
         synonyms: 'CLV, LTV',
         'tagged-on': 18,
+      });
+    });
+
+    it('term: an edit that left the status alone does not date it', () => {
+      const view = GLOSSARY_TERM_HOVER_CARD_CONFIG.toCard(
+        {
+          name: 'CLV',
+          entityStatus: EntityStatus.Approved,
+          updatedAt: AT,
+          changeDescription: {
+            fieldsUpdated: [
+              { name: 'description', oldValue: 'a', newValue: 'b' },
+            ],
+          },
+        } as GlossaryTerm,
+        'g.CLV',
+        t
+      );
+
+      expect(view.status).toEqual({
+        status: 'success',
+        label: 'label.approved',
+        time: undefined,
       });
     });
 
@@ -494,7 +549,7 @@ describe('governance hover-card configs', () => {
         text: 'shopify › dim_address',
       });
       expect(rowIds(view)).toEqual(['covers', 'reviewers']);
-      expect(getDataContractByFqn).toHaveBeenCalledWith('c', {
+      expect(getContract).toHaveBeenCalledWith('c', {
         fields: 'reviewers',
         include: 'all',
       });
@@ -619,7 +674,10 @@ describe('governance hover-card configs', () => {
         'Commerce.Customer',
         t
       );
-      await ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG.fetch?.('Commerce.Customer', '');
+      await ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG.fetch?.(
+        'Commerce.Customer',
+        ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG.fields
+      );
 
       expect(view.status).toEqual({
         status: 'success',
@@ -632,7 +690,8 @@ describe('governance hover-card configs', () => {
           'label.parent-count{"count":1}, label.child-count{"count":4}',
       });
       expect(getOntologyConceptByName).toHaveBeenCalledWith(
-        'Commerce.Customer'
+        'Commerce.Customer',
+        { fields: 'lifecycleStatus,superClasses,subClasses' }
       );
     });
 

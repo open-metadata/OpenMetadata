@@ -31,7 +31,7 @@ import { getApplicationByName } from '../../../rest/applicationAPI';
 import { getMarketPlaceApplicationByFqn } from '../../../rest/applicationMarketPlaceAPI';
 import { getBotByName } from '../../../rest/botsAPI';
 import { getChartByFqn } from '../../../rest/chartsAPI';
-import { getDataContractByFqn } from '../../../rest/contractAPI';
+import { getContract } from '../../../rest/contractAPI';
 import { getDataProductByName } from '../../../rest/dataProductAPI';
 import { getDomainByName } from '../../../rest/domainAPI';
 import {
@@ -188,7 +188,7 @@ jest.mock('../../../rest/chartsAPI', () => ({
 }));
 
 jest.mock('../../../rest/contractAPI', () => ({
-  getDataContractByFqn: jest.fn().mockImplementation(() => Promise.resolve({})),
+  getContract: jest.fn().mockImplementation(() => Promise.resolve({})),
 }));
 
 jest.mock('../../../rest/KpiAPI', () => ({
@@ -993,7 +993,7 @@ describe('Test EntityPopoverCard component', () => {
     });
 
     await waitFor(() =>
-      expect(getDataContractByFqn).toHaveBeenCalledWith(mockContractFQN, {
+      expect(getContract).toHaveBeenCalledWith(mockContractFQN, {
         fields: 'reviewers',
         include: 'all',
       })
@@ -1113,7 +1113,7 @@ describe('Test EntityPopoverCard component', () => {
 
     await waitFor(() =>
       expect(getDomainByName).toHaveBeenCalledWith(mockDomainFQN, {
-        fields: 'owners,experts,childrenCount',
+        fields: 'owners,experts',
       })
     );
   });

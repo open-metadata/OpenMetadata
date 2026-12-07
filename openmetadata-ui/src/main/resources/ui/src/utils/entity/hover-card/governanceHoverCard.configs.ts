@@ -45,7 +45,7 @@ import {
   TagLabel,
   TagSource,
 } from '../../../generated/type/tagLabel';
-import { getDataContractByFqn } from '../../../rest/contractAPI';
+import { getContract } from '../../../rest/contractAPI';
 import { getDataProductByName } from '../../../rest/dataProductAPI';
 import { getDomainByName } from '../../../rest/domainAPI';
 import {
@@ -162,34 +162,47 @@ const joinSynonyms = (synonyms?: string[]) =>
   synonyms?.length ? synonyms.join(', ') : undefined;
 
 /**
- * A count of assets from the search index, as on the domain and data product
- * pages; nothing is listed (`pageSize: 0`).
+ * A count from the search index, made as the entity's own page makes it;
+ * nothing is listed (`pageSize: 0`), and counts past 10,000 stay exact.
  */
-const getAssetCountFact = <E>(
-  getQueryFilter: (fqn: string) => Record<string, unknown>
-): HoverCardLiveFact<E> => ({
-  id: 'assets',
-  pills: (t) => [{ id: 'assets', label: t('label.asset-plural') }],
+const getSearchCountFact = <E>({
+  id,
+  labelKey,
+  searchIndex,
+  getQueryFilter,
+}: {
+  id: string;
+  labelKey: string;
+  searchIndex: SearchIndex;
+  getQueryFilter: (fqn: string) => Record<string, unknown>;
+}): HoverCardLiveFact<E> => ({
+  id,
+  pills: (t) => [{ id, label: t(labelKey) }],
   load: (_entity, fqn, t): Promise<HoverCardFactResult> =>
     searchQuery({
       query: '',
       pageNumber: 1,
       pageSize: 0,
       queryFilter: getQueryFilter(fqn),
-      searchIndex: SearchIndex.ALL,
+      searchIndex,
+      trackTotalHits: true,
     }).then((response) => ({
-      pills: [
-        {
-          id: 'assets',
-          label: t('label.asset-plural'),
-          value: response.hits.total.value,
-        },
-      ],
+      pills: [{ id, label: t(labelKey), value: response.hits.total.value }],
     })),
 });
 
+const getAssetCountFact = <E>(
+  getQueryFilter: (fqn: string) => Record<string, unknown>
+) =>
+  getSearchCountFact<E>({
+    id: 'assets',
+    labelKey: 'label.asset-plural',
+    searchIndex: SearchIndex.ALL,
+    getQueryFilter,
+  });
+
 export const DOMAIN_HOVER_CARD_CONFIG: HoverCardConfig<Domain> = {
-  fields: 'owners,experts,childrenCount',
+  fields: 'owners,experts',
   // The shared domain fetcher asks for owners only.
   fetch: (fqn, fields) => getDomainByName(fqn, { fields }),
   toCard: (domain, fqn, t) =>
@@ -200,18 +213,24 @@ export const DOMAIN_HOVER_CARD_CONFIG: HoverCardConfig<Domain> = {
           label: t('label.domain-type'),
           value: domain.domainType,
         },
-        {
-          id: 'sub-domains',
-          label: t('label.sub-domain-plural'),
-          value: domain.childrenCount,
-        },
       ],
       rows: [
         getPeopleRow('owners', t('label.owner'), domain.owners),
         getPeopleRow('experts', t('label.expert-plural'), domain.experts),
       ],
     }),
-  liveFacts: [getAssetCountFact<Domain>(getQueryFilterForDomain)],
+  liveFacts: [
+    // Direct sub-domains, as the domain page counts them; the domain's
+    // `childrenCount` counts every level below it.
+    getSearchCountFact<Domain>({
+      id: 'sub-domains',
+      labelKey: 'label.sub-domain-plural',
+      searchIndex: SearchIndex.DOMAIN,
+      getQueryFilter: (fqn) =>
+        getTermQuery({ 'parent.fullyQualifiedName.keyword': fqn }),
+    }),
+    getAssetCountFact<Domain>(getQueryFilterForDomain),
+  ],
 };
 
 const getDataProductSla = (sla: SlaDefinition | undefined, t: TFunction) =>
@@ -299,6 +318,19 @@ const GLOSSARY_TERM_STATUS: Record<EntityStatus, StatusPresentation> = {
   },
 };
 
+/**
+ * A term records no time for its status alone. Its last change dates the
+ * status only when that change set it; any other edit would misdate it.
+ */
+const getTermStatusTime = (term: GlossaryTerm) => {
+  const { fieldsAdded = [], fieldsUpdated = [] } = term.changeDescription ?? {};
+  const statusChanged = [...fieldsAdded, ...fieldsUpdated].some(
+    (change) => change.name === 'entityStatus'
+  );
+
+  return statusChanged ? term.updatedAt : undefined;
+};
+
 export const GLOSSARY_TERM_HOVER_CARD_CONFIG: HoverCardConfig<GlossaryTerm> = {
   fields: 'reviewers,usageCount',
   // The shared term fetcher asks for owners only. A soft-deleted term still
@@ -307,13 +339,11 @@ export const GLOSSARY_TERM_HOVER_CARD_CONFIG: HoverCardConfig<GlossaryTerm> = {
     getGlossaryTermByFQN(fqn, { fields, include: Include.All }),
   toCard: (term, fqn, t) =>
     getGovernanceHoverCardView(term, EntityType.GLOSSARY_TERM, fqn, t, {
-      // A term records no time for its status alone; its last change is the
-      // closest, and approving a term is a change.
       status: getStatus(
         GLOSSARY_TERM_STATUS,
         term.entityStatus,
         t,
-        term.updatedAt
+        getTermStatusTime(term)
       ),
       pills: [
         {
@@ -505,8 +535,7 @@ export const DATA_CONTRACT_HOVER_CARD_CONFIG: HoverCardConfig<DataContract> = {
   fields: 'reviewers',
   // The shared contract fetcher sends no fields. A soft-deleted contract still
   // loads, so the card shows it as Deleted.
-  fetch: (fqn, fields) =>
-    getDataContractByFqn(fqn, { fields, include: Include.All }),
+  fetch: (fqn, fields) => getContract(fqn, { fields, include: Include.All }),
   toCard: (contract, fqn, t) =>
     getGovernanceHoverCardView(contract, EntityType.DATA_CONTRACT, fqn, t, {
       status: getStatus(
@@ -604,9 +633,10 @@ const ONTOLOGY_CONCEPT_STATUS: Record<
 
 export const ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG: HoverCardConfig<OntologyConcept> =
   {
-    // The concept endpoint returns every field; it takes no `fields`.
-    fields: '',
-    fetch: (fqn) => getOntologyConceptByName(fqn),
+    // The status and the hierarchy are worked out on the server, and only
+    // when asked for.
+    fields: 'lifecycleStatus,superClasses,subClasses',
+    fetch: (fqn, fields) => getOntologyConceptByName(fqn, { fields }),
     // Concepts have no page in OpenMetadata yet; a build that routes them
     // overrides `hasEntityLink` as well as `getEntityLink`.
     viewMoreHref: (fqn) =>

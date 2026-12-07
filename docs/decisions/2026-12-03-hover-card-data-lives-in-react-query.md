@@ -66,9 +66,11 @@ The service and hierarchy cards (open-metadata/openmetadata-collate#9185) add tw
 The governance cards (open-metadata/openmetadata-collate#9186) count in two more ways:
 
 - **A count the entity carries** (a glossary's `termCount` and `usageCount`, a classification's
-  `termCount`, a tag's or term's `usageCount`, a domain's `childrenCount`) is asked for in
-  `fields` and shown with the entity: no second request.
+  `termCount`, a tag's or term's `usageCount`) is asked for in `fields` and shown with the
+  entity: no second request. A domain's `childrenCount` is not used: it counts every level below
+  the domain, while its page shows direct sub-domains.
 - **A domain's or data product's assets** have no list endpoint, so they are counted the way their
   pages count them: one search over every index with the page's own filter and `pageSize: 0`,
-  reading `hits.total.value`. Like any live fact it shows a skeleton while it loads and `--` if the
+  reading `hits.total.value`. A domain's direct sub-domains are counted the same way, over the
+  domain index with its page's `parent.fullyQualifiedName` filter. Like any live fact it shows a skeleton while it loads and `--` if the
   search fails.
