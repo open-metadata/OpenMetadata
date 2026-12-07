@@ -28,6 +28,10 @@ export interface ContextFile {
      */
     contentType?: string;
     /**
+     * Data products this file is part of.
+     */
+    dataProducts?: EntityReference[];
+    /**
      * When true indicates the entity has been soft deleted.
      */
     deleted?: boolean;
@@ -229,7 +233,7 @@ export interface FieldChange {
 }
 
 /**
- * Domains this file belongs to.
+ * Data products this file is part of.
  *
  * This schema defines the EntityReferenceList type used for referencing an entity.
  * EntityReference is used for capturing relationships from one entity to another. For

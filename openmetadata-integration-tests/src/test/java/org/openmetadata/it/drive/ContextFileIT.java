@@ -28,6 +28,8 @@ import org.openmetadata.schema.api.context.CreateContextMemory;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.api.data.CreateFolder;
 import org.openmetadata.schema.api.data.MoveContextFileRequest;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.entity.context.ContextMemory;
@@ -42,12 +44,16 @@ import org.openmetadata.schema.entity.data.ContextFileSourceType;
 import org.openmetadata.schema.entity.data.ContextFileType;
 import org.openmetadata.schema.entity.data.Folder;
 import org.openmetadata.schema.entity.data.ProcessingStatus;
+import org.openmetadata.schema.entity.domains.DataProduct;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.services.domains.DataProductService;
+import org.openmetadata.sdk.services.domains.DomainService;
 import org.openmetadata.sdk.test.util.RestClient;
 import org.openmetadata.sdk.test.util.SdkClients;
 import org.openmetadata.sdk.test.util.TestNamespace;
@@ -701,6 +707,42 @@ class ContextFileIT {
     ContextFile updated = rest.patch(FILE_PATH, file.getId(), original, file, ContextFile.class);
 
     assertEquals(ProcessingStatus.Processed, updated.getProcessingStatus());
+  }
+
+  @Test
+  void testDataProductsAreStored(TestNamespace ns) throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    DomainService domains = new DomainService(SdkClients.adminClient().getHttpClient());
+    DataProductService dataProducts =
+        new DataProductService(SdkClients.adminClient().getHttpClient());
+    Domain domain =
+        domains.create(
+            new CreateDomain()
+                .withName(ns.prefix("doc-domain"))
+                .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                .withDescription("Domain of a document"));
+    DataProduct dataProduct =
+        dataProducts.create(
+            new CreateDataProduct()
+                .withName(ns.prefix("doc-dp"))
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withDescription("Data product of a document"));
+    ContextFile file =
+        createFile(
+            rest,
+            new CreateContextFile()
+                .withName(ns.prefix("dp-test"))
+                .withFileType(ContextFileType.Text)
+                .withProcessingStatus(ProcessingStatus.Uploaded));
+
+    String original = JsonUtils.pojoToJson(file);
+    file.withDomains(List.of(domain.getEntityReference()))
+        .withDataProducts(List.of(dataProduct.getEntityReference()));
+    rest.patch(FILE_PATH, file.getId(), original, file, ContextFile.class);
+
+    ContextFile fetched = getFile(rest, file.getId(), "domains,dataProducts");
+    assertEquals(1, fetched.getDataProducts().size());
+    assertEquals(dataProduct.getId(), fetched.getDataProducts().get(0).getId());
   }
 
   @Test

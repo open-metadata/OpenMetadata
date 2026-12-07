@@ -227,6 +227,10 @@
       "description": "Domains this file belongs to.",
       "$ref": "../../type/entityReferenceList.json"
     },
+    "dataProducts": {
+      "description": "Data products this file is part of.",
+      "$ref": "../../type/entityReferenceList.json"
+    },
     "followers": {
       "description": "Followers of this file.",
       "$ref": "../../type/entityReferenceList.json"

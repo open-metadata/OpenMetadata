@@ -104,7 +104,7 @@ import org.openmetadata.service.util.RestUtil;
 @Slf4j
 public class ContextFileResource extends EntityResource<ContextFile, ContextFileRepository> {
   public static final String COLLECTION_PATH = "v1/contextCenter/drive/files/";
-  public static final String FIELDS = "owners,tags,folder,domains,followers,votes";
+  public static final String FIELDS = "owners,tags,folder,domains,dataProducts,followers,votes";
 
   /**
    * What the Documents list reads of a file, so an Extract response can replace its row; the UI's
@@ -112,7 +112,8 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
    * (ADR:2026-11-09-a-documents-owner-or-an-admin-starts-or-retries-its-extraction).
    */
   private static final String EXTRACTION_RESPONSE_FIELDS =
-      "owners,tags,domains,folder,memoryCount," + MemoryExtractionState.NEVER_EXTRACTED;
+      "owners,tags,domains,dataProducts,folder,memoryCount,"
+          + MemoryExtractionState.NEVER_EXTRACTED;
 
   private final ContextFileMapper mapper = new ContextFileMapper();
   private final ContextFileProcessingService extractionService;

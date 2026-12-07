@@ -130,6 +130,31 @@ jest.mock('../../common/GlossaryTermsSection/GlossaryTermsSection', () =>
   ))
 );
 
+jest.mock('../../common/DataProductsSection/DataProductsSection', () =>
+  jest.fn(
+    ({
+      hasPermission,
+      dataProducts,
+      activeDomains,
+      onDataProductsUpdate,
+    }: {
+      hasPermission: boolean;
+      dataProducts?: { id: string }[];
+      activeDomains?: { id: string }[];
+      onDataProductsUpdate: (dataProducts: { id: string }[]) => void;
+    }) => (
+      <button
+        data-active-domains={activeDomains?.map((d) => d.id).join(',')}
+        data-can-edit={String(hasPermission)}
+        data-ids={dataProducts?.map((dp) => dp.id).join(',')}
+        data-testid="data-products-section"
+        onClick={() => onDataProductsUpdate([{ id: 'dp-1' }])}>
+        data products
+      </button>
+    )
+  )
+);
+
 jest.mock('../../common/DomainsSection/DomainsSection', () =>
   jest.fn(
     ({
@@ -736,6 +761,8 @@ describe('DocumentPreviewPanel — governance', () => {
     ...baseFile,
     fullyQualifiedName: 'report.pdf',
     owners: [{ id: 'user-1', type: 'user' }],
+    domains: [{ id: 'domain-1', type: 'domain' }],
+    dataProducts: [{ id: 'dp-1', type: 'dataProduct' }],
     tags: [tier1, glossaryTerm],
     memoryCount: 3,
   };
@@ -769,7 +796,21 @@ describe('DocumentPreviewPanel — governance', () => {
       'contextFile'
     );
 
-    ['tier-section', 'tags-section', 'glossary-terms-section'].forEach((id) =>
+    expect(screen.getByTestId('data-products-section')).toHaveAttribute(
+      'data-ids',
+      'dp-1'
+    );
+    expect(screen.getByTestId('data-products-section')).toHaveAttribute(
+      'data-active-domains',
+      'domain-1'
+    );
+
+    [
+      'tier-section',
+      'tags-section',
+      'glossary-terms-section',
+      'data-products-section',
+    ].forEach((id) =>
       expect(screen.getByTestId(id)).toHaveAttribute('data-can-edit', 'false')
     );
 
@@ -785,6 +826,7 @@ describe('DocumentPreviewPanel — governance', () => {
       'tags-section',
       'glossary-terms-section',
       'domains-section',
+      'data-products-section',
     ].forEach((id) =>
       expect(screen.getByTestId(id)).toHaveAttribute('data-can-edit', 'true')
     );
@@ -862,6 +904,7 @@ describe('DocumentPreviewPanel — governance', () => {
   it.each([
     ['tier', 'tier-section'],
     ['domain', 'domains-section'],
+    ['data product', 'data-products-section'],
   ])(
     'refreshes the document from the server after a %s change',
     async (_, testId) => {

@@ -1,7 +1,7 @@
 # A document's owner or an admin starts or retries its extraction, and nothing backfills it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-09 (initial) · v2 2026-12-07 (a file's 200 and the Documents list also carry tags and domains)
+- **Revisions:** v1 2026-11-09 (initial) · v2 2026-12-07 (a file's 200 and the Documents list also carry tags, domains and data products)
 - **Deciders:** Pere Miquel Brull
 - **Guard:** `MemoryExtractionAccessTest`, `MemoryExtractionStateTest`, `ContextMemoryResourceTest`,
   `ContextFileProcessingServiceTest`, `PageContextProcessingEngineTest`,
@@ -125,9 +125,10 @@ every such document without anyone asking for it.
 
 ## Amendment
 
-**v2 2026-12-07.** The document preview panel now shows and edits a file's owners, domains, tier,
-glossary terms and tags, gated on the file's own `EditOwners`, `EditDomains`, `EditTier`,
-`EditTags` and `EditGlossaryTerms` permissions, as on other entities. The fields the Documents list
-reads, and so a file's Extract 200, are therefore `owners,tags,domains,folder,memoryCount,
-neverExtracted`. The rule above stands: the two lists change together, and the UI still replaces the
+**v2 2026-12-07.** The document preview panel now shows and edits a file's owners, domains, data
+products, tier, glossary terms and tags, gated on the file's own `EditOwners`, `EditDomains`,
+`EditTier`, `EditTags` and `EditGlossaryTerms` permissions (data products on `EditAll`, as for
+articles), as on other entities. `ContextFile` gains a `dataProducts` field for this. The fields
+the Documents list reads, and so a file's Extract 200, are therefore
+`owners,tags,domains,dataProducts,folder,memoryCount,neverExtracted`. The rule above stands: the two lists change together, and the UI still replaces the
 row with the 200.

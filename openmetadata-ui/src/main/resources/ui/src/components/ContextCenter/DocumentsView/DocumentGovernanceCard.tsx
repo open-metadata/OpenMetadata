@@ -26,6 +26,7 @@ import { useEntityRules } from '../../../hooks/useEntityRules';
 import { getContextFileById, updateContextFile } from '../../../rest/assetAPI';
 import { getTierTags } from '../../../utils/TablePureUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
+import DataProductsSection from '../../common/DataProductsSection/DataProductsSection';
 import DomainsSection from '../../common/DomainsSection/DomainsSection';
 import GlossaryTermsSection from '../../common/GlossaryTermsSection/GlossaryTermsSection';
 import TagsSection from '../../common/TagsSection/TagsSection';
@@ -33,7 +34,7 @@ import TierSection from '../../common/TierSection/TierSection';
 import { UserTeamSelectableList } from '../../common/UserTeamSelectableList/UserTeamSelectableList.component';
 import { DocumentGovernanceCardProps } from './DocumentsView.interface';
 
-/** Owners, domains, tier, glossary terms and tags of a document, as on every other entity. */
+/** Owners, domains, data products, tier, glossary terms and tags of a document, as on every other entity. */
 const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
   file,
   onFileUpdated,
@@ -42,6 +43,7 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
   const { t } = useTranslation();
   const { entityRules } = useEntityRules(EntityType.CONTEXT_FILE);
   const {
+    canEditAll,
     canEditOwners,
     canEditDomains,
     canEditTier,
@@ -104,8 +106,8 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
     [patchFile, t]
   );
 
-  // TierSection and DomainsSection save on their own and hand up only the field, so re-read the
-  // file to keep its version, updatedAt and updatedBy in step with what the server stored.
+  // TierSection, DomainsSection and DataProductsSection save on their own and hand up only the
+  // field, so re-read the file to keep its version, updatedAt and updatedBy in step with the server.
   const reloadFile = useCallback(async () => {
     try {
       onFileRefreshed?.(await getContextFileById(file.id));
@@ -177,6 +179,15 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
           key={`tags-${file.id}-${file.tags?.length ?? 0}`}
           tags={file.tags}
           onTagsUpdate={handleTagsUpdate}
+        />
+        <DataProductsSection
+          activeDomains={file.domains}
+          dataProducts={file.dataProducts}
+          entityId={file.id}
+          entityType={EntityType.CONTEXT_FILE}
+          hasPermission={canEditAll}
+          key={`data-products-${file.id}-${file.dataProducts?.length ?? 0}`}
+          onDataProductsUpdate={reloadFile}
         />
       </Box>
     </Card>

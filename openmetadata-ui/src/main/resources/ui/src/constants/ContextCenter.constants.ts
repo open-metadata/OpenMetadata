@@ -29,7 +29,7 @@ export const CONTEXT_FILE_ENTITY_TYPE = 'contextFile';
  * (ADR:2026-11-09-a-documents-owner-or-an-admin-starts-or-retries-its-extraction).
  */
 export const CONTEXT_FILE_FIELDS =
-  'owners,tags,domains,folder,memoryCount,neverExtracted';
+  'owners,tags,domains,dataProducts,folder,memoryCount,neverExtracted';
 
 /** What a document's owners and admins can do about its memories, by the document's state. */
 export enum MemoryExtractionAction {
