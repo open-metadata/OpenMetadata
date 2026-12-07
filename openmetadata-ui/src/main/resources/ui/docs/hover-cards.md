@@ -64,7 +64,10 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
 - `UserPopOverCard` renders the user and team cards through `useEntityHoverCard`, so an owner chip
   and an entity link show the same card. Its title links to the profile and keeps the `user-name`
   and `team-name` test ids. The title stays empty until the user loads, so the login never
-  stands in for the display name; when the user cannot be read, it shows the login.
+  stands in for the display name; when the user cannot be read, it shows the login. A click on
+  the title stops there, so a clickable row around the owner chip does not act on it too.
+- A user, team, role, persona or bot FQN is its name alone, and the header never splits it at a
+  dot: the owner popover opens the card by a raw login such as `john.doe`.
 - `iconSrc` puts a logo in the icon tile in place of the type glyph (a service's connector logo
   from `serviceUtilClassBase.getServiceLogo`); the glyph stays the fallback if the image fails.
 - A count of children is a live fact reading the list endpoint's `paging.total`, never a `fields`

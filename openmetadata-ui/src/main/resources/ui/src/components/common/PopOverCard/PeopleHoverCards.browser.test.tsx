@@ -268,6 +268,33 @@ describe('people hover cards', () => {
     await expect
       .element(page.getByTestId('context-card-description'))
       .toBeVisible();
+    // A login is a name, never a path: no "gone" breadcrumb.
+    expect(page.getByTestId('context-card-path').query()).toBeNull();
+  });
+
+  test('clicking the title does not reach a clickable row around the trigger', async () => {
+    serve('/api/v1/users/name/:name', () => ({ body: AARON }));
+    serveCounts(() => 0);
+    const onRowClick = vi.fn();
+    renderWithApp(
+      <div onClick={onRowClick}>
+        <UserPopOverCard showUserName userName="aaron_johnson0" />
+      </div>,
+      { url: '/', path: '/' }
+    );
+    await openCard(() => page.getByTestId('aaron_johnson0'));
+    const title = page
+      .getByTestId('user-popover-card')
+      .getByTestId('user-name');
+
+    await expect.element(title).toHaveTextContent('Aaron Johnson');
+
+    await title.click();
+
+    await expect
+      .poll(() => window.location.pathname)
+      .toContain('aaron_johnson0');
+    expect(onRowClick).not.toHaveBeenCalled();
   });
 
   test('inside the Settings modal the title runs the caller, not the link', async () => {

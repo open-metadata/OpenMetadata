@@ -38,9 +38,15 @@ const TeamName: FC<{ teamName: string }> = ({ teamName }) => {
 const getOwnerEntityType = (isTeam: boolean) =>
   isTeam ? EntityType.TEAM : EntityType.USER;
 
-/** Runs `onTitleClick` in place of the link, when the caller routes in-app. */
+/**
+ * Runs `onTitleClick` in place of the link, when the caller routes in-app.
+ * The click never reaches the trigger's ancestors: React bubbles it out of
+ * the card's portal, so a clickable row around an owner chip (a search card,
+ * a quick link) would act on it too.
+ */
 const getTitleClickHandler =
   (onTitleClick?: () => void) => (event: MouseEvent) => {
+    event.stopPropagation();
     if (onTitleClick) {
       event.preventDefault();
       onTitleClick();
