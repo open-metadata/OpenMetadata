@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { migratedTo } from '../../../constant/migration';
 import { Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
 import {
@@ -21,6 +20,7 @@ import {
   TABLE_EDIT_RESULTS_POLICY,
   VIEW_RESULTS_POLICY,
 } from '../../../constant/dataQualityPermissions';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test as base } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
