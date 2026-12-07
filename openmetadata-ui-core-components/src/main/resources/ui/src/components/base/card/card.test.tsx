@@ -115,7 +115,14 @@ describe('Card.Header divider', () => {
 
     const card = screen.getByTestId('card');
 
-    expect(card).toHaveClass('tw:border-1', 'tw:border-brand', 'tw:outline-2');
+    expect(card).toHaveClass(
+      'tw:border-1',
+      'tw:border-brand',
+      'tw:after:outline-1',
+      'tw:after:outline-brand'
+    );
     expect(card).not.toHaveClass('tw:border-2');
+    // The root's outline stays the focus ring.
+    expect(card).not.toHaveClass('tw:outline-2');
   });
 });

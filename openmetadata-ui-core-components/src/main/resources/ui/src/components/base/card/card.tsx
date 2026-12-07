@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { borderAfter } from '@/utils/tailwindClasses';
 import { cx, sortCx } from '@/utils/cx';
 import type { HTMLAttributes, ReactNode } from 'react';
 import { createContext, forwardRef, useContext, useMemo } from 'react';
@@ -92,10 +93,11 @@ export const cardStyles = sortCx({
     tile: { root: 'tw:hover:bg-primary_hover' },
     stat: { root: 'tw:hover:border-utility-brand-300 tw:hover:shadow-sm' },
   },
-  // The selected edge is an inset outline over the card's own border, so
-  // selecting a card never changes its border width and its content stays put.
+  // The selected edge is drawn on ::after, inside the card's own 1px brand
+  // border, so selecting never changes the layout and the root's outline stays
+  // free for the focus ring. Border plus ::after make the 2px selected edge.
   selected: {
-    root: 'tw:border-brand tw:outline-2 tw:-outline-offset-2 tw:outline-brand',
+    root: `tw:border-brand ${borderAfter} tw:after:outline-brand`,
   },
 });
 
