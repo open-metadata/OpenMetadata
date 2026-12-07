@@ -299,19 +299,23 @@ describe('Test Library listing', suiteTimeout(120_000), () => {
 
     await userEvent.click(header('Name'));
 
-    await expect
-      .element(page.getByTestId('test-definition-table-container'))
-      .toHaveAttribute('aria-busy', 'true');
-    expect(rowNames()).toEqual(['Alpha rule', 'Bravo rule', 'Charlie rule']);
-    await expect.element(switchOf(USER_TABLE)).toBeDisabled();
-    await expect
-      .element(page.getByTestId(`edit-test-definition-${USER_TABLE.name}`))
-      .toBeDisabled();
-    await expect
-      .element(page.getByTestId(`delete-test-definition-${USER_TABLE.name}`))
-      .toBeDisabled();
-
-    release();
+    // Released even when an assertion fails, so the held request cannot leave
+    // afterEach's networkIdle waiting until the suite timeout.
+    try {
+      await expect
+        .element(page.getByTestId('test-definition-table-container'))
+        .toHaveAttribute('aria-busy', 'true');
+      expect(rowNames()).toEqual(['Alpha rule', 'Bravo rule', 'Charlie rule']);
+      await expect.element(switchOf(USER_TABLE)).toBeDisabled();
+      await expect
+        .element(page.getByTestId(`edit-test-definition-${USER_TABLE.name}`))
+        .toBeDisabled();
+      await expect
+        .element(page.getByTestId(`delete-test-definition-${USER_TABLE.name}`))
+        .toBeDisabled();
+    } finally {
+      release();
+    }
 
     await expect
       .element(page.getByTestId('test-definition-table-container'))
