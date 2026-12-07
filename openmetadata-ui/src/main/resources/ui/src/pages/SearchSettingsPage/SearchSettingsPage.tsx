@@ -63,7 +63,6 @@ import { getSearchSettingCategories } from '../../utils/SearchSettingsUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import './search-settings.less';
 import { UpdateConfigParams } from './searchSettings.interface';
-import SearchPolicyEnforcementToggle from '../../components/discovery/personal-space/Profile/tabs/platform-settings/search/SearchPolicyEnforcementToggle';
 
 interface SearchBoostsSectionProps {
   searchConfig?: SearchSettings;
@@ -597,15 +596,6 @@ const SearchSettingsPage = () => {
           <Box
             className="layout-row p-x-xs global-settings-cards-container"
             wrap="wrap">
-            <Box className="layout-column tw:block global-setting-card">
-              <Typography className="global-setting-card__content">
-                {t('label.enable-roles-polices-in-search')}
-              </Typography>
-              <SearchPolicyEnforcementToggle
-                className="m-l-xlg global-setting-card__action"
-                isDisabled={isUpdating}
-              />
-            </Box>
             <Box className="layout-column tw:block global-setting-card">
               <Typography className="global-setting-card__content">
                 {t('label.enable-entity', {

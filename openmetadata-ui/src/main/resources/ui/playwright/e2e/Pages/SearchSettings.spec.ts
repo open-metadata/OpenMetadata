@@ -142,7 +142,7 @@ test.describe('Search Settings', () => {
 
       await expect(
         page.getByTestId('enable-roles-polices-in-search-switch')
-      ).toBeVisible();
+      ).toHaveCount(0);
 
       // Add and remove field value boost
       await page.getByTestId('add-field-value-boost-btn').click();

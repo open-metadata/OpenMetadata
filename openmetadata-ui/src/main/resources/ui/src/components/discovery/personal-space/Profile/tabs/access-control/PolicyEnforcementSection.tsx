@@ -106,7 +106,13 @@ const EnforcementRow: FC<EnforcementRowProps> = ({
  * Where roles and policies are enforced when metadata is returned, one toggle per surface of
  * `/v1/rbac/preferences`. Admin only.
  */
-const PolicyEnforcementSection: FC = () => {
+interface PolicyEnforcementSectionProps {
+  className?: string;
+}
+
+const PolicyEnforcementSection: FC<PolicyEnforcementSectionProps> = ({
+  className = 'tw:px-8 tw:pb-8',
+}) => {
   const { t } = useTranslation();
   const [enforcement, setEnforcement] = useState<PolicyEnforcement>();
   const [savingSurface, setSavingSurface] =
@@ -143,7 +149,7 @@ const PolicyEnforcementSection: FC = () => {
 
   return (
     <Box
-      className="tw:px-8 tw:pb-8"
+      className={className}
       data-testid="policy-enforcement"
       direction="col"
       gap={3}>
