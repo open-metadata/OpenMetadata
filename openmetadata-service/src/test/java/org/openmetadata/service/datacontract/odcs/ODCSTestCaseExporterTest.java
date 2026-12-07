@@ -217,6 +217,12 @@ class ODCSTestCaseExporterTest {
             parameter("minValue", "1"),
             parameter("maxValue", "10")),
         tableTest("learned_row_count", "tableRowCountToBeBetween").withUseDynamicAssertion(true),
+        tableTest(
+                "learned_row_count_with_old_range",
+                "tableRowCountToBeBetween",
+                parameter("minValue", "1"),
+                parameter("maxValue", "10"))
+            .withUseDynamicAssertion(true),
         tableTest("exact_rows", "tableRowCountToEqual", parameter("value", "100")),
         tableTest(
             "no_orphans",

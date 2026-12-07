@@ -83,27 +83,36 @@ public final class ODCSTestCaseExporter {
   private ODCSTestCaseExporter() {}
 
   /**
+   * A dynamic test computes its bounds at run time and ignores any it stores, so it always travels
+   * as an OpenMetadata rule.
+   *
    * @param tableAnchor name that places table-level rules on the exported schema object, i.e. the
    *     name of the object the contract's columns are exported under
    */
   public static ODCSQualityRule toRule(TestCase testCase, String tableAnchor) {
     ODCSQualityRule base = baseRule(testCase, tableAnchor);
-    Map<String, String> parameters = parameters(testCase);
     Optional<ODCSQualityRule> standardRule =
-        switch (definitionName(testCase)) {
-          case COLUMN_VALUES_TO_BE_NOT_NULL -> Optional.of(
-              failureRule(base, ODCSQualityRule.OdcsQualityMetric.NULL_VALUES, parameters));
-          case COLUMN_VALUES_TO_BE_UNIQUE -> Optional.of(
-              failureRule(base, ODCSQualityRule.OdcsQualityMetric.DUPLICATE_VALUES, parameters));
-          case COLUMN_VALUES_TO_BE_IN_SET -> validValuesRule(base, parameters);
-          case COLUMN_VALUES_TO_MATCH_REGEX -> patternRule(base, parameters);
-          case COLUMN_VALUES_MISSING_COUNT -> missingValuesRule(base, parameters);
-          case TABLE_ROW_COUNT_TO_BE_BETWEEN -> rowCountRangeRule(base, parameters);
-          case TABLE_ROW_COUNT_TO_EQUAL -> exactRowCountRule(base, parameters);
-          case TABLE_CUSTOM_SQL_QUERY -> sqlRule(base, parameters);
-          default -> Optional.empty();
-        };
+        Boolean.TRUE.equals(testCase.getUseDynamicAssertion())
+            ? Optional.empty()
+            : standardRule(base, definitionName(testCase), parameters(testCase));
     return standardRule.orElseGet(() -> openMetadataRule(base, testCase));
+  }
+
+  private static Optional<ODCSQualityRule> standardRule(
+      ODCSQualityRule base, String definition, Map<String, String> parameters) {
+    return switch (definition) {
+      case COLUMN_VALUES_TO_BE_NOT_NULL -> Optional.of(
+          failureRule(base, ODCSQualityRule.OdcsQualityMetric.NULL_VALUES, parameters));
+      case COLUMN_VALUES_TO_BE_UNIQUE -> Optional.of(
+          failureRule(base, ODCSQualityRule.OdcsQualityMetric.DUPLICATE_VALUES, parameters));
+      case COLUMN_VALUES_TO_BE_IN_SET -> validValuesRule(base, parameters);
+      case COLUMN_VALUES_TO_MATCH_REGEX -> patternRule(base, parameters);
+      case COLUMN_VALUES_MISSING_COUNT -> missingValuesRule(base, parameters);
+      case TABLE_ROW_COUNT_TO_BE_BETWEEN -> rowCountRangeRule(base, parameters);
+      case TABLE_ROW_COUNT_TO_EQUAL -> exactRowCountRule(base, parameters);
+      case TABLE_CUSTOM_SQL_QUERY -> sqlRule(base, parameters);
+      default -> Optional.empty();
+    };
   }
 
   private static ODCSQualityRule baseRule(TestCase testCase, String tableAnchor) {
@@ -169,8 +178,8 @@ public final class ODCSTestCaseExporter {
   }
 
   /**
-   * An ODCS library rule needs a comparison, so a range with no bound (a dynamic assertion learns
-   * its own) has no library form and travels as an OpenMetadata rule.
+   * An ODCS library rule needs a comparison, so a range with no bound has no library form and
+   * travels as an OpenMetadata rule.
    */
   private static Optional<ODCSQualityRule> rowCountRangeRule(
       ODCSQualityRule base, Map<String, String> parameters) {
