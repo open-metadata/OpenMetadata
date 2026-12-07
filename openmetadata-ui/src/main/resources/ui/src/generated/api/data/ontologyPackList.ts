@@ -141,6 +141,11 @@ export interface OntologyPackManifest {
     modules:    OntologyPackModule[];
     name:       string;
     /**
+     * IRI prefixes of the classes and properties the pack declares. Generated from the pack
+     * content; an IRI that starts with one of them is a term of this pack.
+     */
+    namespaces: string[];
+    /**
      * Organization that publishes the standard, or OpenMetadata for an authored starter.
      */
     publisher?: string;
