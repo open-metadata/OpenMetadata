@@ -337,7 +337,7 @@ describe('ActivityFeedProvider', () => {
         paging: {},
       });
 
-    render(
+    renderWithQueryClient(
       <ActivityFeedProvider>
         <DummySetActiveActivityComponent activity={activity} />
       </ActivityFeedProvider>
@@ -661,7 +661,7 @@ describe('ActivityFeedProvider', () => {
       .mockResolvedValueOnce({ data: [], paging: { after: 'cursor-2' } })
       .mockResolvedValueOnce({ data: [], paging: {} });
 
-    render(
+    renderWithQueryClient(
       <ActivityFeedProvider>
         <DummyActivityDrawerComponent
           activity={activity}
