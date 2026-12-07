@@ -252,6 +252,13 @@ jest.mock(
   })
 );
 
+jest.mock(
+  '../../../../hooks/useEntityPermissions/useEntityPermissions',
+  () => ({
+    useEntityPermissions: jest.fn(() => ({ permissions: {} })),
+  })
+);
+
 jest.mock('../../../../hooks/useEntityRules', () => ({
   useEntityRules: jest.fn().mockImplementation(() => ({
     entityRules: {

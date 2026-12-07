@@ -175,3 +175,10 @@ export const getIsErrorMatch = (error: AxiosError, key: string): boolean => {
 
   return errorMessage.includes(key);
 };
+
+/** A 4xx (no permission, not found, bad input): sending it again fails the same way. */
+export const isClientError = (error: unknown): boolean => {
+  const status = (error as AxiosError | undefined)?.response?.status;
+
+  return status !== undefined && status >= 400 && status < 500;
+};
