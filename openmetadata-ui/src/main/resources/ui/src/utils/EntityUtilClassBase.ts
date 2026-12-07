@@ -30,6 +30,7 @@ import type { VersionData } from '../pages/EntityVersionPage/EntityVersionPage.c
 import { patchApiCollection } from '../rest/apiCollectionsAPI';
 import { patchApiEndPoint } from '../rest/apiEndpointsAPI';
 import { patchApplication } from '../rest/applicationAPI';
+import { updateContextFile } from '../rest/assetAPI';
 import { patchChartDetails } from '../rest/chartsAPI';
 import { patchDashboardDetails } from '../rest/dashboardAPI';
 import {
@@ -372,6 +373,7 @@ class EntityUtilClassBase {
     [EntityType.CLASSIFICATION]: patchClassification,
     [EntityType.TEAM]: patchTeamDetail,
     [EntityType.KNOWLEDGE_PAGE]: patchKnowledgePage,
+    [EntityType.CONTEXT_FILE]: updateContextFile,
   };
 
   private createNormalizedLookupMap<T extends Record<string, string>>(

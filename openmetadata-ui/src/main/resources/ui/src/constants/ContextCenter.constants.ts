@@ -28,7 +28,8 @@ export const CONTEXT_FILE_ENTITY_TYPE = 'contextFile';
  * Extract response replaces a Documents row as it is; owners gate Extract and Retry
  * (ADR:2026-11-09-a-documents-owner-or-an-admin-starts-or-retries-its-extraction).
  */
-export const CONTEXT_FILE_FIELDS = 'owners,folder,memoryCount,neverExtracted';
+export const CONTEXT_FILE_FIELDS =
+  'owners,tags,domains,folder,memoryCount,neverExtracted';
 
 /** What a document's owners and admins can do about its memories, by the document's state. */
 export enum MemoryExtractionAction {

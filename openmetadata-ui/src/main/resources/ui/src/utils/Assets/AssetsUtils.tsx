@@ -31,6 +31,7 @@ import {
   getApiEndPointByFQN,
   patchApiEndPoint,
 } from '../../rest/apiEndpointsAPI';
+import { getContextFileByFqn, updateContextFile } from '../../rest/assetAPI';
 import { getChartByFqn, patchChartDetails } from '../../rest/chartsAPI';
 import {
   getDashboardByFqn,
@@ -150,6 +151,7 @@ const PATCH_API_MAP: Partial<Record<keyof MapPatchAPIResponse, PatchAPIFn>> = {
   [EntityType.WORKSHEET]: (id: string, data: Operation[]) =>
     patchDriveAssetDetails<Worksheet>(id, data, EntityType.WORKSHEET),
   [EntityType.KNOWLEDGE_PAGE]: patchKnowledgePage,
+  [EntityType.CONTEXT_FILE]: updateContextFile,
 };
 
 const GET_ENTITY_API_MAP: Partial<
@@ -207,6 +209,7 @@ const GET_ENTITY_API_MAP: Partial<
       params?.include
     ),
   [EntityType.KNOWLEDGE_PAGE]: getKnowledgePageByFqn,
+  [EntityType.CONTEXT_FILE]: getContextFileByFqn,
 };
 
 const getServicePatchAPI = (

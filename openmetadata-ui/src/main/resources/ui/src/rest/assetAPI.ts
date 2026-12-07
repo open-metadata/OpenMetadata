@@ -23,6 +23,7 @@ import { Folder } from '../generated/entity/data/folder';
 import { BulkOperationResult } from '../generated/type/bulkOperationResult';
 import { Include } from '../generated/type/include';
 import { ListParams } from '../interface/API.interface';
+import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
 export interface CreateFolderRequest {
@@ -142,6 +143,18 @@ export const getContextFileById = async (
   const response = await APIClient.get<ContextFile>(
     `/contextCenter/drive/files/${id}`,
     { params: { fields: CONTEXT_FILE_FIELDS, include } }
+  );
+
+  return response.data;
+};
+
+export const getContextFileByFqn = async (
+  fqn: string,
+  params?: ListParams
+): Promise<ContextFile> => {
+  const response = await APIClient.get<ContextFile>(
+    `/contextCenter/drive/files/name/${getEncodedFqn(fqn)}`,
+    { params: { fields: CONTEXT_FILE_FIELDS, ...params } }
   );
 
   return response.data;

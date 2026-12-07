@@ -60,6 +60,13 @@ export interface DocumentPreviewPanelProps {
   url: string;
   onClose: () => void;
   onFileRefreshed?: (file: ContextFile) => void;
+  /** Takes a PATCH response, which carries stored fields only. */
+  onFileUpdated?: (file: ContextFile) => void;
+}
+
+export interface DocumentGovernanceCardProps {
+  file: ContextFile;
+  onFileUpdated?: (file: ContextFile) => void;
 }
 
 export interface FolderPickerMenuProps {

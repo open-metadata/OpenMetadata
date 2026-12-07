@@ -18,6 +18,7 @@ import { APICollection } from '../../../generated/entity/data/apiCollection';
 import { APIEndpoint } from '../../../generated/entity/data/apiEndpoint';
 import { Chart } from '../../../generated/entity/data/chart';
 import { Container } from '../../../generated/entity/data/container';
+import { ContextFile } from '../../../generated/entity/data/contextFile';
 import { Dashboard } from '../../../generated/entity/data/dashboard';
 import { DashboardDataModel } from '../../../generated/entity/data/dashboardDataModel';
 import { Database } from '../../../generated/entity/data/database';
@@ -137,4 +138,5 @@ export type MapPatchAPIResponse = {
   [EntityType.SPREADSHEET]: Spreadsheet;
   [EntityType.WORKSHEET]: Worksheet;
   [EntityType.KNOWLEDGE_PAGE]: KnowledgePage;
+  [EntityType.CONTEXT_FILE]: ContextFile;
 };

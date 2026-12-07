@@ -20,24 +20,154 @@ import {
   ProcessingStatus,
 } from '../../../generated/entity/data/contextFile';
 import { User } from '../../../generated/entity/teams/user';
+import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import {
   extractFileMemories,
   getContextFileById,
+  updateContextFile,
 } from '../../../rest/assetAPI';
 import { getExtractionAvailability } from '../../../rest/contextMemoryAPI';
 import {
   renderWithQueryClient,
   runQueryNotificationsSynchronously,
 } from '../../../test/unit/test-utils';
-import { showErrorToast } from '../../../utils/ToastUtils';
+import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
+import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
+import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import DocumentPreviewPanel from './DocumentPreviewPanel.component';
 
 jest.mock('../../../rest/assetAPI', () => ({
   ...jest.requireActual('../../../rest/assetAPI'),
   extractFileMemories: jest.fn(),
   getContextFileById: jest.fn(),
+  updateContextFile: jest.fn(),
 }));
+
+jest.mock('../../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
+  showSuccessToast: jest.fn(),
+}));
+
+jest.mock('../../../hooks/useEntityPermissions/useEntityPermissions', () => ({
+  useEntityPermissions: jest.fn(),
+}));
+
+jest.mock('../../../hooks/useEntityRules', () => ({
+  useEntityRules: jest.fn(() => ({
+    entityRules: {
+      canAddMultipleUserOwners: true,
+      canAddMultipleTeamOwner: true,
+    },
+  })),
+}));
+
+jest.mock('../../common/TierSection/TierSection', () =>
+  jest.fn(
+    ({
+      hasPermission,
+      tier,
+      onTierUpdate,
+    }: {
+      hasPermission: boolean;
+      tier?: TagLabel;
+      onTierUpdate: (tier?: TagLabel) => void;
+    }) => (
+      <button
+        data-can-edit={String(hasPermission)}
+        data-testid="tier-section"
+        data-tier={tier?.tagFQN}
+        onClick={() =>
+          onTierUpdate({
+            tagFQN: 'Tier.Tier2',
+            source: TagSource.Classification,
+          } as TagLabel)
+        }>
+        tier
+      </button>
+    )
+  )
+);
+
+jest.mock('../../common/TagsSection/TagsSection', () =>
+  jest.fn(
+    ({
+      hasPermission,
+      tags,
+      onTagsUpdate,
+    }: {
+      hasPermission: boolean;
+      tags?: TagLabel[];
+      onTagsUpdate: (tags: TagLabel[]) => Promise<TagLabel[] | undefined>;
+    }) => (
+      <button
+        data-can-edit={String(hasPermission)}
+        data-testid="tags-section"
+        onClick={() =>
+          onTagsUpdate([
+            ...(tags ?? []),
+            {
+              tagFQN: 'PII.Sensitive',
+              source: TagSource.Classification,
+            } as TagLabel,
+          ]).catch(() => undefined)
+        }>
+        tags
+      </button>
+    )
+  )
+);
+
+jest.mock('../../common/GlossaryTermsSection/GlossaryTermsSection', () =>
+  jest.fn(({ hasPermission }: { hasPermission: boolean }) => (
+    <span
+      data-can-edit={String(hasPermission)}
+      data-testid="glossary-terms-section"
+    />
+  ))
+);
+
+jest.mock('../../common/DomainsSection/DomainsSection', () =>
+  jest.fn(
+    ({
+      hasPermission,
+      entityType,
+      onDomainUpdate,
+    }: {
+      hasPermission: boolean;
+      entityType: string;
+      onDomainUpdate: (domains: { id: string; type: string }[]) => void;
+    }) => (
+      <button
+        data-can-edit={String(hasPermission)}
+        data-entity-type={entityType}
+        data-testid="domains-section"
+        onClick={() => onDomainUpdate([{ id: 'domain-1', type: 'domain' }])}>
+        domains
+      </button>
+    )
+  )
+);
+
+jest.mock(
+  '../../common/UserTeamSelectableList/UserTeamSelectableList.component',
+  () => ({
+    UserTeamSelectableList: jest.fn(
+      ({
+        onUpdate,
+      }: {
+        onUpdate: (owners: { id: string; type: string }[]) => void;
+      }) => (
+        <button
+          data-testid="edit-owners"
+          onClick={() => onUpdate([{ id: 'user-2', type: 'user' }])}>
+          owners
+        </button>
+      )
+    ),
+  })
+);
 
 jest.mock('../../../rest/contextMemoryAPI', () => ({
   getExtractionAvailability: jest.fn(),
@@ -107,6 +237,12 @@ jest.mock('@openmetadata/ui-core-components', () => ({
       'data-testid'?: string;
     }) => <div data-testid={testId}>{children}</div>
   ),
+  Owner: jest.fn(({ owners }: { owners?: { id: string }[] }) => (
+    <span
+      data-owner-ids={owners?.map((owner) => owner.id).join(',')}
+      data-testid="owners"
+    />
+  )),
   FileIcon: jest.fn(({ type }: { type: string }) => (
     <span data-testid={`file-icon-${type}`} />
   )),
@@ -167,6 +303,27 @@ jest.mock('../ExtractedMemoriesCard/ExtractedMemoriesCard.component', () =>
 );
 
 runQueryNotificationsSynchronously();
+
+const mockPermissions = (granted: boolean) => {
+  const permissions = {
+    ...DEFAULT_ENTITY_PERMISSION,
+    EditAll: granted,
+    EditOwners: granted,
+    EditDomains: granted,
+    EditTier: granted,
+    EditTags: granted,
+    EditGlossaryTerms: granted,
+  };
+  (useEntityPermissions as jest.Mock).mockReturnValue({
+    permissions,
+    isLoading: false,
+    error: null,
+    refresh: jest.fn(),
+    ...getDerivedPermissionFlags(permissions, false),
+  });
+};
+
+beforeEach(() => mockPermissions(false));
 
 const baseFile: ContextFile = {
   id: 'file-1',
@@ -557,5 +714,156 @@ describe('DocumentPreviewPanel — Extract and Retry', () => {
     );
     expect(getContextFileById).toHaveBeenCalledWith('file-1');
     expect(extractionButton()).toBeEnabled();
+  });
+});
+
+describe('DocumentPreviewPanel — governance', () => {
+  const tier1: TagLabel = {
+    tagFQN: 'Tier.Tier1',
+    source: TagSource.Classification,
+  } as TagLabel;
+  const glossaryTerm: TagLabel = {
+    tagFQN: 'Business.Revenue',
+    source: TagSource.Glossary,
+  } as TagLabel;
+  const governedFile: ContextFile = {
+    ...baseFile,
+    fullyQualifiedName: 'report.pdf',
+    owners: [{ id: 'user-1', type: 'user' }],
+    tags: [tier1, glossaryTerm],
+    memoryCount: 3,
+  };
+
+  const renderGoverned = (onFileUpdated = jest.fn()) => {
+    renderWithQueryClient(
+      <DocumentPreviewPanel
+        file={governedFile}
+        url="http://x"
+        onClose={jest.fn()}
+        onFileUpdated={onFileUpdated}
+      />
+    );
+
+    return onFileUpdated;
+  };
+
+  it('shows owners, domains, tier, glossary terms and tags read-only without edit rights', () => {
+    renderGoverned();
+
+    expect(screen.getByTestId('owners')).toHaveAttribute(
+      'data-owner-ids',
+      'user-1'
+    );
+    expect(screen.getByTestId('tier-section')).toHaveAttribute(
+      'data-tier',
+      'Tier.Tier1'
+    );
+    expect(screen.getByTestId('domains-section')).toHaveAttribute(
+      'data-entity-type',
+      'contextFile'
+    );
+
+    ['tier-section', 'tags-section', 'glossary-terms-section'].forEach((id) =>
+      expect(screen.getByTestId(id)).toHaveAttribute('data-can-edit', 'false')
+    );
+
+    expect(screen.queryByTestId('edit-owners')).not.toBeInTheDocument();
+  });
+
+  it('enables every section for a user who can edit the document', () => {
+    mockPermissions(true);
+    renderGoverned();
+
+    [
+      'tier-section',
+      'tags-section',
+      'glossary-terms-section',
+      'domains-section',
+    ].forEach((id) =>
+      expect(screen.getByTestId(id)).toHaveAttribute('data-can-edit', 'true')
+    );
+
+    expect(screen.getByTestId('edit-owners')).toBeInTheDocument();
+  });
+
+  it('patches the added tag and hands the server response up', async () => {
+    mockPermissions(true);
+    const updated = {
+      ...governedFile,
+      tags: [...(governedFile.tags ?? []), { tagFQN: 'PII.Sensitive' }],
+    };
+    (updateContextFile as jest.Mock).mockResolvedValue(updated);
+    const onFileUpdated = renderGoverned();
+
+    fireEvent.click(screen.getByTestId('tags-section'));
+
+    await waitFor(() => expect(onFileUpdated).toHaveBeenCalledWith(updated));
+
+    expect(updateContextFile).toHaveBeenCalledWith('file-1', [
+      {
+        op: 'add',
+        path: '/tags/2',
+        value: { tagFQN: 'PII.Sensitive', source: TagSource.Classification },
+      },
+    ]);
+    expect(showSuccessToast).toHaveBeenCalled();
+  });
+
+  it('keeps the document unchanged and shows the error when the patch fails', async () => {
+    mockPermissions(true);
+    const error = new AxiosError('denied');
+    (updateContextFile as jest.Mock).mockRejectedValue(error);
+    const onFileUpdated = renderGoverned();
+
+    fireEvent.click(screen.getByTestId('tags-section'));
+
+    await waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(error));
+
+    expect(onFileUpdated).not.toHaveBeenCalled();
+  });
+
+  it('patches the chosen owners', async () => {
+    mockPermissions(true);
+    const updated = {
+      ...governedFile,
+      owners: [{ id: 'user-2', type: 'user' }],
+    };
+    (updateContextFile as jest.Mock).mockResolvedValue(updated);
+    const onFileUpdated = renderGoverned();
+
+    fireEvent.click(screen.getByTestId('edit-owners'));
+
+    await waitFor(() => expect(onFileUpdated).toHaveBeenCalledWith(updated));
+
+    expect(updateContextFile).toHaveBeenCalledWith('file-1', [
+      { op: 'replace', path: '/owners/0/id', value: 'user-2' },
+    ]);
+  });
+
+  it('replaces the tier and keeps the other tags after a tier change', () => {
+    mockPermissions(true);
+    const onFileUpdated = renderGoverned();
+
+    fireEvent.click(screen.getByTestId('tier-section'));
+
+    expect(onFileUpdated).toHaveBeenCalledWith({
+      ...governedFile,
+      tags: [
+        glossaryTerm,
+        { tagFQN: 'Tier.Tier2', source: TagSource.Classification },
+      ],
+    });
+  });
+
+  it('hands up the new domains after a domain change', () => {
+    mockPermissions(true);
+    const onFileUpdated = renderGoverned();
+
+    fireEvent.click(screen.getByTestId('domains-section'));
+
+    expect(onFileUpdated).toHaveBeenCalledWith({
+      ...governedFile,
+      domains: [{ id: 'domain-1', type: 'domain' }],
+    });
   });
 });

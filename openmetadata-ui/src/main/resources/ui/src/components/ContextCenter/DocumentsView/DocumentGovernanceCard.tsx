@@ -1,0 +1,188 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+import { Box, Card, Owner, Typography } from '@openmetadata/ui-core-components';
+import { AxiosError } from 'axios';
+import { compare } from 'fast-json-patch';
+import { FC, useCallback, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+import { EntityType } from '../../../enums/entity.enum';
+import { ResourceEntity } from '../../../enums/permissions.enum';
+import { ContextFile } from '../../../generated/entity/data/contextFile';
+import { EntityReference } from '../../../generated/entity/type';
+import { TagLabel } from '../../../generated/type/tagLabel';
+import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
+import { useEntityRules } from '../../../hooks/useEntityRules';
+import { updateContextFile } from '../../../rest/assetAPI';
+import { getTierTags, isTierTag } from '../../../utils/TablePureUtils';
+import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
+import DomainsSection from '../../common/DomainsSection/DomainsSection';
+import GlossaryTermsSection from '../../common/GlossaryTermsSection/GlossaryTermsSection';
+import TagsSection from '../../common/TagsSection/TagsSection';
+import TierSection from '../../common/TierSection/TierSection';
+import { UserTeamSelectableList } from '../../common/UserTeamSelectableList/UserTeamSelectableList.component';
+import { DocumentGovernanceCardProps } from './DocumentsView.interface';
+
+/** Owners, domains, tier, glossary terms and tags of a document, as on every other entity. */
+const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
+  file,
+  onFileUpdated,
+}) => {
+  const { t } = useTranslation();
+  const { entityRules } = useEntityRules(EntityType.CONTEXT_FILE);
+  const {
+    canEditOwners,
+    canEditDomains,
+    canEditTier,
+    canEditTags,
+    canEditGlossaryTerms,
+  } = useEntityPermissions(
+    ResourceEntity.CONTEXT_FILE,
+    { id: file.id },
+    { deleted: file.deleted }
+  );
+
+  const tier = useMemo(() => getTierTags(file.tags ?? []), [file.tags]);
+
+  const patchFile = useCallback(
+    async <K extends 'owners' | 'tags'>(
+      field: K,
+      value: ContextFile[K],
+      entityLabel: string
+    ) => {
+      try {
+        const updated = await updateContextFile(
+          file.id,
+          compare({ [field]: file[field] }, { [field]: value })
+        );
+        onFileUpdated?.(updated);
+        showSuccessToast(
+          t('server.update-entity-success', { entity: entityLabel })
+        );
+
+        return updated;
+      } catch (error) {
+        showErrorToast(error as AxiosError);
+
+        throw error;
+      }
+    },
+    [file, onFileUpdated, t]
+  );
+
+  const handleTagsUpdate = useCallback(
+    async (tags: TagLabel[]) =>
+      (await patchFile('tags', tags, t('label.tag-plural'))).tags,
+    [patchFile, t]
+  );
+
+  const handleGlossaryTermsUpdate = useCallback(
+    async (tags: TagLabel[]) =>
+      (await patchFile('tags', tags, t('label.glossary-term-plural'))).tags,
+    [patchFile, t]
+  );
+
+  const handleOwnersUpdate = useCallback(
+    async (owners?: EntityReference[]) => {
+      await patchFile('owners', owners ?? [], t('label.owner-plural'));
+    },
+    [patchFile, t]
+  );
+
+  const handleTierUpdate = useCallback(
+    (newTier?: TagLabel) =>
+      onFileUpdated?.({
+        ...file,
+        tags: [
+          ...(file.tags ?? []).filter((tag) => !isTierTag(tag.tagFQN)),
+          ...(newTier ? [newTier] : []),
+        ],
+      }),
+    [file, onFileUpdated]
+  );
+
+  const handleDomainUpdate = useCallback(
+    (domains: EntityReference[]) => onFileUpdated?.({ ...file, domains }),
+    [file, onFileUpdated]
+  );
+
+  return (
+    <Card className="tw:shrink-0" data-testid="document-governance-card">
+      <Box className="tw:py-4" direction="col" gap={4}>
+        <div className="owners-section">
+          <div className="owners-header">
+            <Typography size="text-xs" weight="semibold">
+              {t('label.owner-plural')}
+            </Typography>
+            {canEditOwners && (
+              <UserTeamSelectableList
+                hasPermission={canEditOwners}
+                multiple={{
+                  team: entityRules.canAddMultipleTeamOwner,
+                  user: entityRules.canAddMultipleUserOwners,
+                }}
+                owner={file.owners}
+                triggerDataTestId="edit-owners"
+                onUpdate={handleOwnersUpdate}
+              />
+            )}
+          </div>
+          <div className="owners-content">
+            <Owner
+              hasPermission={canEditOwners}
+              isCompactView={false}
+              owners={file.owners}
+              showLabel={false}
+            />
+          </div>
+        </div>
+        <DomainsSection
+          domains={file.domains}
+          entityFqn={file.fullyQualifiedName}
+          entityId={file.id}
+          entityType={EntityType.CONTEXT_FILE}
+          hasPermission={canEditDomains}
+          key={`domains-${file.id}-${file.domains?.length ?? 0}`}
+          onDomainUpdate={handleDomainUpdate}
+        />
+        <TierSection
+          entityId={file.id}
+          entityType={EntityType.CONTEXT_FILE}
+          hasPermission={canEditTier}
+          key={`tier-${file.id}-${tier?.tagFQN ?? 'no-tier'}`}
+          tags={file.tags}
+          tier={tier}
+          onTierUpdate={handleTierUpdate}
+        />
+        <GlossaryTermsSection
+          entityId={file.id}
+          entityType={EntityType.CONTEXT_FILE}
+          hasPermission={canEditGlossaryTerms}
+          key={`glossary-terms-${file.id}-${file.tags?.length ?? 0}`}
+          tags={file.tags}
+          onGlossaryTermsUpdate={handleGlossaryTermsUpdate}
+        />
+        <TagsSection
+          entityId={file.id}
+          entityType={EntityType.CONTEXT_FILE}
+          hasPermission={canEditTags}
+          key={`tags-${file.id}-${file.tags?.length ?? 0}`}
+          tags={file.tags}
+          onTagsUpdate={handleTagsUpdate}
+        />
+      </Box>
+    </Card>
+  );
+};
+
+export default DocumentGovernanceCard;

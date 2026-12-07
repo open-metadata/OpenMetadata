@@ -112,7 +112,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
    * (ADR:2026-11-09-a-documents-owner-or-an-admin-starts-or-retries-its-extraction).
    */
   private static final String EXTRACTION_RESPONSE_FIELDS =
-      "owners,folder,memoryCount," + MemoryExtractionState.NEVER_EXTRACTED;
+      "owners,tags,domains,folder,memoryCount," + MemoryExtractionState.NEVER_EXTRACTED;
 
   private final ContextFileMapper mapper = new ContextFileMapper();
   private final ContextFileProcessingService extractionService;

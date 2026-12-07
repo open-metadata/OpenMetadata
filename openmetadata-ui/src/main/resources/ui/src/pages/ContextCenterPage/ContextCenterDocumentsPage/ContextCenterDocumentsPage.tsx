@@ -207,6 +207,7 @@ interface ContextCenterDocumentPreviewProps {
   url: string;
   onClose: () => void;
   onFileRefreshed: (file: ContextFile) => void;
+  onFileUpdated: (file: ContextFile) => void;
 }
 
 const ContextCenterDocumentPreview: FC<ContextCenterDocumentPreviewProps> = ({
@@ -214,6 +215,7 @@ const ContextCenterDocumentPreview: FC<ContextCenterDocumentPreviewProps> = ({
   url,
   onClose,
   onFileRefreshed,
+  onFileUpdated,
 }) =>
   previewFile ? (
     <DocumentPreviewPanel
@@ -221,6 +223,7 @@ const ContextCenterDocumentPreview: FC<ContextCenterDocumentPreviewProps> = ({
       url={url}
       onClose={onClose}
       onFileRefreshed={onFileRefreshed}
+      onFileUpdated={onFileUpdated}
     />
   ) : null;
 
@@ -667,6 +670,23 @@ const ContextCenterDocumentsPage: FC = () => {
     );
   }, []);
 
+  const handlePreviewFileUpdated = useCallback(
+    (file: ContextFile) => {
+      handleFileUpdated(file);
+      setPreviewFile((prev) =>
+        prev?.id === file.id
+          ? {
+              ...file,
+              folder: prev.folder,
+              memoryCount: prev.memoryCount,
+              neverExtracted: prev.neverExtracted,
+            }
+          : prev
+      );
+    },
+    [handleFileUpdated]
+  );
+
   // An Extract response, or a read after one is refused, carries every field the list reads.
   const handleFileRefreshed = useCallback((file: ContextFile) => {
     setAllDocuments((prev) => prev.map((d) => (d.id === file.id ? file : d)));
@@ -1039,6 +1059,7 @@ const ContextCenterDocumentsPage: FC = () => {
                     url={previewFileUrl}
                     onClose={() => handlePreview(undefined)}
                     onFileRefreshed={handleFileRefreshed}
+                    onFileUpdated={handlePreviewFileUpdated}
                   />
                 </Box>
               </ReflexElement>
