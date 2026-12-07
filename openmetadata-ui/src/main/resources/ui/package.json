@@ -330,8 +330,8 @@
   },
   "resolutions": {
     "broadcast-channel/@babel/runtime": "7.29.14",
-    "@swagger-api/apidom-reference/minimatch": "11.0.9",
-    "eslint-plugin-sonarjs/minimatch": "11.0.9",
+    "@swagger-api/apidom-reference/minimatch": "11.0.10",
+    "eslint-plugin-sonarjs/minimatch": "11.0.10",
     "engine.io-client/ws": "8.23.0",
     "@types/react": "^18.2.55",
     "prosemirror-model": "1.25.12",
