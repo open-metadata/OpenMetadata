@@ -475,6 +475,54 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertEquals("Rules specific to this table", effective.getDescription());
   }
 
+  @Test
+  void testRunNowOnASchemaContractValidatesEveryTableItGoverns(TestNamespace ns) {
+    Table first = createTestTable(ns);
+    Table second = siblingTable(first, ns.uniqueShortId());
+    DataContract schemaContract =
+        createEntity(
+            new CreateDataContract()
+                .withName(ns.prefix("schema_contract"))
+                .withEntity(first.getDatabaseSchema())
+                .withEntityStatus(EntityStatus.APPROVED)
+                .withSemantics(
+                    List.of(
+                        new SemanticsRule()
+                            .withName("Has one owner")
+                            .withDescription("Exactly one owner")
+                            .withRule("{\"==\":[{\"size\":{\"var\":\"owners\"}},1]}"))));
+
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+
+    for (Table table : List.of(first, second)) {
+      Awaitility.await("table " + table.getName() + " validated against the schema contract")
+          .atMost(Duration.ofMinutes(2))
+          .pollInterval(Duration.ofSeconds(1))
+          .ignoreExceptions()
+          .untilAsserted(
+              () -> {
+                DataContract own =
+                    SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+                assertNotEquals(Boolean.TRUE, own.getInherited(), "results need a stored contract");
+                assertEquals(
+                    ContractExecutionStatus.Failed,
+                    SdkClients.adminClient()
+                        .dataContracts()
+                        .getLatestResult(own.getId())
+                        .getContractExecutionStatus());
+              });
+    }
+  }
+
+  private static Table siblingTable(Table table, String suffix) {
+    CreateTable request =
+        new CreateTable()
+            .withName("dc_sibling_" + suffix)
+            .withDatabaseSchema(table.getDatabaseSchema().getFullyQualifiedName())
+            .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)));
+    return SdkClients.adminClient().tables().create(request);
+  }
+
   private DataContract createApprovedSchemaContract(TestNamespace ns, Table table) {
     return createEntity(
         new CreateDataContract()

@@ -29,6 +29,7 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.openmetadata.service.jdbi3.DataProductRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
+import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.RestUtil;
@@ -42,6 +43,8 @@ public class DataContractValidationApp extends AbstractNativeApplication {
   private JobExecutionContext jobExecutionContext;
   private final IndexingError failureDetails =
       new IndexingError().withFailedEntities(new ArrayList<>());
+  // Collected while the first phase lists every contract, so the schema phase needs no extra scan.
+  private final List<DataContract> approvedSchemaContracts = new ArrayList<>();
 
   public DataContractValidationApp(CollectionDAO collectionDAO, SearchRepository searchRepository) {
     super(collectionDAO, searchRepository);
@@ -50,6 +53,7 @@ public class DataContractValidationApp extends AbstractNativeApplication {
   @Override
   public void startApp(JobExecutionContext jobExecutionContext) {
     this.jobExecutionContext = jobExecutionContext;
+    approvedSchemaContracts.clear();
     try {
       LOG.info("Starting DataContractValidationApp to validate existing data contracts");
       setStats(0, 0, 0);
@@ -73,6 +77,11 @@ public class DataContractValidationApp extends AbstractNativeApplication {
       int[] phase2Results = processDataProductContracts(repository, totalProcessed, totalErrors);
       totalProcessed += phase2Results[0];
       totalErrors += phase2Results[1];
+
+      LOG.info("Phase 3: Validating tables that inherit an approved schema contract");
+      int[] phase3Results = processSchemaContracts(repository, totalProcessed, totalErrors);
+      totalProcessed += phase3Results[0];
+      totalErrors += phase3Results[1];
 
       LOG.info(
           "DataContractValidationApp completed. Processed: {}, Errors: {}",
@@ -111,6 +120,7 @@ public class DataContractValidationApp extends AbstractNativeApplication {
       }
 
       for (DataContract dataContract : contractBatch) {
+        collectIfApprovedSchemaContract(dataContract);
         try {
           LOG.debug("Validating data contract: {}", dataContract.getFullyQualifiedName());
           DataContractResult validationResult = validateWithInheritance(repository, dataContract);
@@ -253,6 +263,53 @@ public class DataContractValidationApp extends AbstractNativeApplication {
     }
 
     return new int[] {totalProcessed, totalErrors};
+  }
+
+  private void collectIfApprovedSchemaContract(DataContract dataContract) {
+    if (SchemaContractTableValidator.isApprovedSchemaContract(dataContract)) {
+      approvedSchemaContracts.add(dataContract);
+    }
+  }
+
+  // The validation app has already validated every stored contract in the first phase, so only
+  // the tables with no contract of their own are left; progress is recorded after every page.
+  private int[] processSchemaContracts(
+      DataContractRepository contractRepository, int baseProcessed, int baseErrors) {
+    SchemaContractTableValidator validator =
+        new SchemaContractTableValidator(
+            contractRepository,
+            (TableRepository) Entity.getEntityRepository(Entity.TABLE),
+            collectionDAO.relationshipDAO());
+    int[] tally = {0, 0};
+    for (DataContract schemaContract : approvedSchemaContracts) {
+      try {
+        validator.validateTablesOf(
+            schemaContract,
+            SchemaContractTableValidator.Scope.TABLES_WITHOUT_CONTRACT,
+            SYSTEM_USER,
+            page -> recordPage(page, tally, baseProcessed, baseErrors));
+      } catch (RuntimeException e) {
+        String msg =
+            "Failed to process the tables of schema contract %s: %s"
+                .formatted(schemaContract.getFullyQualifiedName(), e.getMessage());
+        LOG.error(msg, e);
+        recordEntityFailure(schemaContract.getFullyQualifiedName(), msg);
+        tally[1]++;
+      }
+    }
+    return tally;
+  }
+
+  private void recordPage(
+      SchemaContractTableValidator.Outcome page, int[] tally, int baseProcessed, int baseErrors) {
+    tally[0] += page.processed();
+    tally[1] += page.failures().size();
+    failureDetails.getFailedEntities().addAll(page.failures());
+    setStats(
+        baseProcessed + baseErrors + tally[0] + tally[1],
+        baseProcessed + tally[0],
+        baseErrors + tally[1]);
+    updateStatsRecord(AppRunRecord.Status.RUNNING);
   }
 
   /**

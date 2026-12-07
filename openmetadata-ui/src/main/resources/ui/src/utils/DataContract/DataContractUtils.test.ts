@@ -62,6 +62,7 @@ import {
   getContractStatusType,
   getDataContractStatusIcon,
   getUpdatedContractDetails,
+  isInheritedContractView,
   processContractExecutionData,
 } from './DataContractUtils';
 
@@ -489,6 +490,54 @@ describe('DataContractUtils', () => {
       const result = generateSelectOptionsFromString([]);
 
       expect(result).toEqual([]);
+    });
+  });
+
+  describe('isInheritedContractView', () => {
+    const inheritedRule = {
+      name: 'Has owner',
+      rule: '{}',
+      inherited: true,
+    } as DataContract['semantics'][number];
+
+    it('reads the parent copy as inherited', () => {
+      expect(isInheritedContractView({ inherited: true } as DataContract)).toBe(
+        true
+      );
+    });
+
+    it('reads an own contract that only holds results as inherited', () => {
+      expect(
+        isInheritedContractView({
+          semantics: [inheritedRule],
+          termsOfUse: { content: 'terms', inherited: true },
+        } as DataContract)
+      ).toBe(true);
+    });
+
+    it('reads an own contract with rules or terms of its own as the asset own', () => {
+      expect(
+        isInheritedContractView({
+          semantics: [inheritedRule, { name: 'Own', rule: '{}' }],
+        } as DataContract)
+      ).toBe(false);
+      expect(
+        isInheritedContractView({
+          semantics: [inheritedRule],
+          sla: { refreshFrequency: { interval: 1, unit: 'day' } },
+        } as DataContract)
+      ).toBe(false);
+      expect(
+        isInheritedContractView({
+          semantics: [inheritedRule],
+          schema: [{ name: 'id' }],
+        } as DataContract)
+      ).toBe(false);
+    });
+
+    it('does not read a contract with nothing inherited as inherited', () => {
+      expect(isInheritedContractView({} as DataContract)).toBe(false);
+      expect(isInheritedContractView(undefined)).toBe(false);
     });
   });
 });

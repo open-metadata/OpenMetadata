@@ -2,6 +2,10 @@
 
 The Data Contract Validation application is designed to validate data contracts and ensure compliance with your standards. It ensures schemas, semantics, and data quality are maintained across your data assets.
 
+## Inherited contracts
+
+Assets with no contract of their own inherit an approved contract: from their Data Product, or, for tables, from their database schema. Each run validates these assets too. The first run gives each one a contract of its own that holds its results; later runs validate that contract with the inherited rules. Run now on an approved schema contract also validates the tables of its schema, in the background.
+
 ## SLA validation
 
 Choose **Minute** under **SLA → Refresh Frequency** for sub-hour freshness requirements. Native JSON and YAML use an integer interval and the singular unit, for example `"refreshFrequency": {"interval": 15, "unit": "minute"}` inside `sla`. The check passes when the most recent recorded refresh is at most 15 minutes old at evaluation time. The application schedule still controls when validation runs.

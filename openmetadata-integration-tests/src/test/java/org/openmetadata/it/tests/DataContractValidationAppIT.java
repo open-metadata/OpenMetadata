@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -123,6 +124,8 @@ public class DataContractValidationAppIT {
 
     DataContract materialized =
         SdkClients.adminClient().dataContracts().getByEntityId(asset.getId(), "table");
+    assertNotEquals(
+        Boolean.TRUE, materialized.getInherited(), "the app stores a contract for the results");
     assertEquals(
         ContractExecutionStatus.Failed,
         SdkClients.adminClient()
@@ -162,6 +165,90 @@ public class DataContractValidationAppIT {
             + ", got "
             + processed
             + ")");
+  }
+
+  @Test
+  void tablesInheritingASchemaContractAreValidatedIntoOneStoredContract(TestNamespace ns) {
+    assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
+    Table table = ShortStackFactory.table(ns);
+    schemaContract(ns, table, EntityStatus.APPROVED);
+
+    assertEquals(AppRunRecord.Status.SUCCESS, runApp().getStatus());
+    DataContract first =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+    assertEquals(AppRunRecord.Status.SUCCESS, runApp().getStatus());
+    DataContract second =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+
+    assertNotEquals(Boolean.TRUE, first.getInherited(), "the run stores a contract for results");
+    assertEquals(first.getId(), second.getId(), "a later run reuses the stored contract");
+    assertEquals(
+        ContractExecutionStatus.Failed,
+        SdkClients.adminClient()
+            .dataContracts()
+            .getLatestResult(second.getId())
+            .getContractExecutionStatus(),
+        "the table breaks the schema contract's rule");
+  }
+
+  @Test
+  void aTableInADataProductIsValidatedAgainstTheProductContractNotItsSchemas(TestNamespace ns) {
+    assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
+    Table asset = assetOfDataProductWithContract(ns, EntityStatus.APPROVED);
+    schemaContract(ns, asset, EntityStatus.APPROVED);
+
+    assertEquals(AppRunRecord.Status.SUCCESS, runApp().getStatus());
+
+    DataContract stored =
+        SdkClients.adminClient().dataContracts().getByEntityId(asset.getId(), "table");
+    assertTrue(
+        stored.getName().startsWith(ns.prefix("product_contract")),
+        "the Data Product contract takes precedence, got " + stored.getName());
+  }
+
+  @Test
+  void aTableWithItsOwnContractKeepsItUnderAnApprovedSchemaContract(TestNamespace ns) {
+    assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
+    Table table = ShortStackFactory.table(ns);
+    schemaContract(ns, table, EntityStatus.APPROVED);
+    DataContract own =
+        SdkClients.adminClient()
+            .dataContracts()
+            .create(
+                new CreateDataContract()
+                    .withName(ns.prefix("table_contract"))
+                    .withEntity(table.getEntityReference())
+                    .withSemantics(List.of(HAS_ONE_OWNER)));
+
+    assertEquals(AppRunRecord.Status.SUCCESS, runApp().getStatus());
+
+    assertEquals(
+        own.getId(),
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table").getId());
+  }
+
+  @Test
+  void anApprovedContractOnASchemaWithNoTablesDoesNotFailTheRun(TestNamespace ns) {
+    assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
+    Table table = ShortStackFactory.table(ns);
+    schemaContract(ns, table, EntityStatus.APPROVED);
+    SdkClients.adminClient()
+        .tables()
+        .delete(table.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    assertEquals(AppRunRecord.Status.SUCCESS, runApp().getStatus());
+  }
+
+  /** An approved contract on the table's schema that requires one owner; the table has none. */
+  private static void schemaContract(TestNamespace ns, Table table, EntityStatus status) {
+    SdkClients.adminClient()
+        .dataContracts()
+        .create(
+            new CreateDataContract()
+                .withName(ns.prefix("schema_contract"))
+                .withEntity(table.getDatabaseSchema())
+                .withEntityStatus(status)
+                .withSemantics(List.of(HAS_ONE_OWNER)));
   }
 
   /** A table in a Data Product whose contract requires one owner; the table has none. */

@@ -76,6 +76,7 @@ import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.TypeRegistry;
+import org.openmetadata.service.apps.bundles.dataContracts.SchemaContractTableValidator;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
 import org.openmetadata.service.datacontract.odcs.ODCSExportService;
 import org.openmetadata.service.datacontract.odcs.ODCSImportAnalyzer;
@@ -1056,6 +1057,10 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
 
     RestUtil.PutResponse<DataContractResult> result =
         repository.validateContractWithEffective(dataContract, effectiveContract);
+    if (SchemaContractTableValidator.isApprovedSchemaContract(dataContract)) {
+      SchemaContractTableValidator.validateTablesInBackground(
+          dataContract, securityContext.getUserPrincipal().getName());
+    }
     return result.toResponse();
   }
 

@@ -1874,6 +1874,15 @@ public class DataContractRepository extends EntityRepository<DataContract> {
   }
 
   /**
+   * Whether {@code parentContract} is the one {@code entity} inherits. A table in a Data Product
+   * with an approved contract inherits that one, not its schema's.
+   */
+  public boolean isGovernedBy(EntityInterface<?> entity, DataContract parentContract) {
+    DataContract inherited = getInheritableContract(entity);
+    return inherited != null && inherited.getId().equals(parentContract.getId());
+  }
+
+  /**
    * The approved contract an entity inherits from: its Data Product's, else (for a table) its
    * schema's, so one contract set on a schema governs every table under it.
    */

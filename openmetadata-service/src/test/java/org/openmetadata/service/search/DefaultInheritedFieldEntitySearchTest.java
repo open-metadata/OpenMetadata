@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -26,20 +26,27 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedFieldQuery;
 import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedFieldResult;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 @ExtendWith(MockitoExtension.class)
 class DefaultInheritedFieldEntitySearchTest {
 
   private static final int MAX_PAGE_SIZE = 1000;
+  // A query without a caller comes from a system job and reads every asset.
+  private static final AccessScope SYSTEM_SCOPE =
+      AccessScope.system(SystemReason.INHERITED_FIELD_SEARCH);
 
   @Mock private SearchRepository searchRepository;
+  @Mock private SearchGateway searchGateway;
   private DefaultInheritedFieldEntitySearch inheritedFieldSearch;
 
   @BeforeEach
   void setUp() {
     inheritedFieldSearch = new DefaultInheritedFieldEntitySearch(searchRepository);
 
+    lenient().when(searchRepository.getSearchGateway()).thenReturn(searchGateway);
     lenient().when(searchRepository.getSearchClient()).thenReturn(mock(SearchClient.class));
     lenient().when(searchRepository.getSearchClient().isClientAvailable()).thenReturn(true);
     lenient().when(searchRepository.getIndexOrAliasName(any())).thenReturn("global_search_alias");
@@ -60,7 +67,7 @@ class DefaultInheritedFieldEntitySearchTest {
 
     // ES returns 100 entities for the requested page
     Response esResponse = mockESResponse(500, 100);
-    when(searchRepository.search(any(), isNull())).thenReturn(esResponse);
+    when(searchGateway.search(any(), any())).thenReturn(esResponse);
 
     // When: Fetching entities
     InheritedFieldResult result =
@@ -68,10 +75,10 @@ class DefaultInheritedFieldEntitySearchTest {
             query, () -> new InheritedFieldResult(List.of(), 0));
 
     // Then: Should request with query.size=100 (true pagination)
-    verify(searchRepository)
+    verify(searchGateway)
         .search(
             org.mockito.ArgumentMatchers.argThat(req -> req.getSize() == 100 && req.getFrom() == 0),
-            isNull());
+            eq(SYSTEM_SCOPE));
 
     // And: Should return the single page with 100 entities
     assertEquals(500, result.total());
@@ -86,7 +93,7 @@ class DefaultInheritedFieldEntitySearchTest {
 
     // ES returns 1000 entities (capped at MAX_PAGE_SIZE)
     Response response = mockESResponse(2500, 1000, 0);
-    when(searchRepository.search(any(), isNull())).thenReturn(response);
+    when(searchGateway.search(any(), any())).thenReturn(response);
 
     // When: Fetching entities
     InheritedFieldResult result =
@@ -94,11 +101,11 @@ class DefaultInheritedFieldEntitySearchTest {
             query, () -> new InheritedFieldResult(List.of(), 0));
 
     // Then: Should cap the request at MAX_PAGE_SIZE=1000
-    verify(searchRepository)
+    verify(searchGateway)
         .search(
             org.mockito.ArgumentMatchers.argThat(
                 req -> req.getFrom() == 0 && req.getSize() == MAX_PAGE_SIZE),
-            isNull());
+            eq(SYSTEM_SCOPE));
 
     // And: Should return only the first page with 1000 entities
     assertEquals(2500, result.total());
@@ -106,9 +113,34 @@ class DefaultInheritedFieldEntitySearchTest {
   }
 
   @Test
+  void shouldSearchWithTheCallersAccessPoliciesWhenTheQueryNamesACaller() throws Exception {
+    SubjectContext caller = mock(SubjectContext.class);
+    InheritedFieldQuery query =
+        InheritedFieldQuery.forDataProduct("Sales", 0, 10).forCaller(caller);
+    when(searchGateway.search(any(), any())).thenReturn(mockESResponse(1, 0));
+
+    inheritedFieldSearch.getEntitiesForField(query, () -> new InheritedFieldResult(List.of(), 0));
+
+    verify(searchGateway).search(any(), eq(AccessScope.forUser(caller)));
+  }
+
+  @Test
+  void shouldSearchEveryAssetForASystemJobWithoutACaller() throws Exception {
+    InheritedFieldQuery query = InheritedFieldQuery.forDataProduct("Sales", 0, 10);
+    when(searchGateway.search(any(), any())).thenReturn(mockESResponse(3, 3));
+
+    InheritedFieldResult result =
+        inheritedFieldSearch.getEntitiesForField(
+            query, () -> new InheritedFieldResult(List.of(), -1));
+
+    verify(searchGateway).search(any(), eq(SYSTEM_SCOPE));
+    assertEquals(3, result.total());
+  }
+
+  @Test
   void shouldUseFallbackWhenSearchFails() throws Exception {
     // Given: Search throws exception
-    when(searchRepository.search(any(), isNull())).thenThrow(new RuntimeException("ES down"));
+    when(searchGateway.search(any(), any())).thenThrow(new RuntimeException("ES down"));
 
     InheritedFieldQuery query = InheritedFieldQuery.forDomain("TestDomain", 0, 100);
 
@@ -127,7 +159,7 @@ class DefaultInheritedFieldEntitySearchTest {
   void shouldReturnCorrectCountWithoutFetchingEntities() throws Exception {
     // Given: Count query for domain with 250 assets
     Response esResponse = mockESResponse(250, 0); // 0 entities in response body (count-only query)
-    when(searchRepository.search(any(), isNull())).thenReturn(esResponse);
+    when(searchGateway.search(any(), any())).thenReturn(esResponse);
 
     InheritedFieldQuery query = InheritedFieldQuery.forDomain("CountTestDomain", 0, 100);
 
@@ -158,7 +190,7 @@ class DefaultInheritedFieldEntitySearchTest {
   @Test
   @SuppressWarnings("resource")
   void shouldReturnEmptyEntitiesWhenTotalCountIsZero() throws Exception {
-    when(searchRepository.search(any(), isNull())).thenReturn(mockESResponse(0, 0));
+    when(searchGateway.search(any(), any())).thenReturn(mockESResponse(0, 0));
 
     InheritedFieldResult result =
         inheritedFieldSearch.getEntitiesForField(
@@ -199,7 +231,7 @@ class DefaultInheritedFieldEntitySearchTest {
           }
         }
         """;
-    when(searchRepository.search(any(), isNull())).thenReturn(Response.ok(responseBody).build());
+    when(searchGateway.search(any(), any())).thenReturn(Response.ok(responseBody).build());
 
     InheritedFieldResult result =
         inheritedFieldSearch.getEntitiesForField(
@@ -223,40 +255,40 @@ class DefaultInheritedFieldEntitySearchTest {
 
   @Test
   void shouldBuildOwnerQueryFiltersForCountRequests() throws Exception {
-    when(searchRepository.search(any(), isNull())).thenReturn(mockESResponse(1, 0));
+    when(searchGateway.search(any(), any())).thenReturn(mockESResponse(1, 0));
 
     inheritedFieldSearch.getCountForField(InheritedFieldQuery.forTeam("team-1", 0, 10), () -> 0);
 
-    verify(searchRepository)
+    verify(searchGateway)
         .search(
             org.mockito.ArgumentMatchers.argThat(
                 req ->
                     req.getQueryFilter().contains("\"match\":{\"owners.id\":\"team-1\"}")
                         && req.getSortFieldParam().equals("_score")
                         && req.getSortOrder().equals("desc")),
-            isNull());
+            eq(SYSTEM_SCOPE));
   }
 
   @Test
   void shouldBuildUserQueryFiltersForCountRequests() throws Exception {
-    when(searchRepository.search(any(), isNull())).thenReturn(mockESResponse(1, 0));
+    when(searchGateway.search(any(), any())).thenReturn(mockESResponse(1, 0));
 
     inheritedFieldSearch.getCountForField(
         InheritedFieldQuery.forUser("user-1", List.of("team-1", "team-2"), 0, 10), () -> 0);
 
-    verify(searchRepository)
+    verify(searchGateway)
         .search(
             org.mockito.ArgumentMatchers.argThat(
                 req ->
                     req.getQueryFilter().contains("\"term\":{\"owners.id\":\"user-1\"}")
                         && req.getQueryFilter().contains("\"term\":{\"owners.id\":\"team-1\"}")
                         && req.getQueryFilter().contains("\"term\":{\"owners.id\":\"team-2\"}")),
-            isNull());
+            eq(SYSTEM_SCOPE));
   }
 
   @Test
   void shouldBuildGenericQueryFiltersWithCustomSorting() throws Exception {
-    when(searchRepository.search(any(), isNull())).thenReturn(mockESResponse(1, 0));
+    when(searchGateway.search(any(), any())).thenReturn(mockESResponse(1, 0));
 
     InheritedFieldQuery query =
         InheritedFieldQuery.builder()
@@ -269,7 +301,7 @@ class DefaultInheritedFieldEntitySearchTest {
 
     inheritedFieldSearch.getEntitiesForField(query, () -> new InheritedFieldResult(List.of(), 0));
 
-    verify(searchRepository)
+    verify(searchGateway)
         .search(
             org.mockito.ArgumentMatchers.argThat(
                 req ->
@@ -277,7 +309,7 @@ class DefaultInheritedFieldEntitySearchTest {
                             .contains("\"dataProducts.fullyQualifiedName\":\"finance.product\"")
                         && req.getSortFieldParam().equals("name.keyword")
                         && req.getSortOrder().equals("asc")),
-            isNull());
+            eq(SYSTEM_SCOPE));
   }
 
   @Test
