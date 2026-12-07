@@ -220,7 +220,7 @@
     <jakarta-el.version>5.0.0-M1</jakarta-el.version>
     <mcp-sdk.version>2.2.0</mcp-sdk.version>
     <lettuce.version>6.7.1.RELEASE</lettuce.version>
-    <flyway.version>9.22.3</flyway.version>
+    <flyway.version>13.13.0</flyway.version>
     <angus-mail.version>2.0.5</angus-mail.version>
     <commonmark.version>0.33.0</commonmark.version>
     <flexmark.version>0.64.8</flexmark.version>
