@@ -244,6 +244,7 @@ function FileDetails({
       EntityTabs.CHILDREN
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     feedCount.totalCount,
     entityName,

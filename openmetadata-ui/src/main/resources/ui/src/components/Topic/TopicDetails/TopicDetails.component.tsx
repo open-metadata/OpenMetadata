@@ -416,6 +416,7 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
       EntityTabs.SCHEMA
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     feedCount.totalCount,
     topicTags,

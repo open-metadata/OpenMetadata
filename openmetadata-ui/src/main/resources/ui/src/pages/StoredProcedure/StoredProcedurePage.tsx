@@ -530,6 +530,7 @@ const StoredProcedurePage = () => {
 
     return updatedTabs;
   }, [
+    customizedPage?.tabs,
     code,
     deleted,
     feedCount.totalCount,

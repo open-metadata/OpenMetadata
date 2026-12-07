@@ -589,6 +589,7 @@ const DatabaseSchemaPage: FunctionComponent = () => {
       EntityTabs.TABLE
     );
   }, [
+    customizedPage?.tabs,
     feedCount,
     activeTab,
     databaseSchema,

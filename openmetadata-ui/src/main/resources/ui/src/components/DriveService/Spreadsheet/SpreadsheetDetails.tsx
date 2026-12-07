@@ -305,6 +305,7 @@ function SpreadsheetDetails({
       EntityTabs.CHILDREN
     );
   }, [
+    customizedPage?.tabs,
     activeTab,
     feedCount.totalCount,
     spreadsheetTags,
