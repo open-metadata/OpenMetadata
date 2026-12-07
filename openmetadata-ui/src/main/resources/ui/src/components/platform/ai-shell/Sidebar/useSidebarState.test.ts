@@ -14,10 +14,6 @@
 import { renderHook } from '@testing-library/react';
 import { act } from 'react';
 import { SIDEBAR_COLLAPSED_STORAGE_KEY } from './appModeSidebar.constants';
-import {
-  readCompactSidebarPreference,
-  setCompactSidebarPreference,
-} from './sidebarPreference.utils';
 import { useMainCollapse, useSubCollapse } from './useSidebarState';
 
 const renderMain = (inSubMode = false, contextKey: string | null = null) =>
@@ -46,65 +42,23 @@ describe('useMainCollapse', () => {
       expect(renderMain(false).result.current[0]).toBe(true);
     });
 
-    // Only the Preferences toggle writes the compact preference; expanding a
-    // compact main nav must not switch compact off.
-    it('does not persist an explicit toggle', () => {
+    it('persists an explicit toggle', () => {
       localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, 'true');
       const { result } = renderMain(false);
 
       act(() => result.current[1]());
 
       expect(result.current[0]).toBe(false);
-      expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('true');
+      expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('false');
     });
 
-    it('does not persist an explicit set', () => {
+    it('persists an explicit set', () => {
       const { result } = renderMain(false);
 
       act(() => result.current[2](true));
 
       expect(result.current[0]).toBe(true);
-      expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBeNull();
-    });
-  });
-
-  describe('compact sidebar preference set from elsewhere', () => {
-    it('persists it and applies it to a mounted top-level sidebar', () => {
-      const { result } = renderMain(false);
-
-      expect(readCompactSidebarPreference()).toBe(false);
-
-      act(() => setCompactSidebarPreference(true));
-
-      expect(result.current[0]).toBe(true);
-      expect(readCompactSidebarPreference()).toBe(true);
-
-      act(() => setCompactSidebarPreference(false));
-
-      expect(result.current[0]).toBe(false);
-      expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('false');
-    });
-
-    it('keeps the icon rail inside a sub-context', () => {
-      const { result } = renderMain(true, 'governance');
-
-      act(() => setCompactSidebarPreference(false));
-
-      expect(result.current[0]).toBe(true);
-    });
-
-    // The preference drives the submenu there, so a transient main expand is
-    // dropped; keeping it would open both full panels.
-    it('drops a transient main-nav expand inside a sub-context', () => {
-      const { result } = renderMain(true, 'governance');
-
-      act(() => result.current[1]());
-
-      expect(result.current[0]).toBe(false);
-
-      act(() => setCompactSidebarPreference(false));
-
-      expect(result.current[0]).toBe(true);
+      expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('true');
     });
   });
 
@@ -225,25 +179,13 @@ describe('useSubCollapse', () => {
     expect(renderSub().result.current[0]).toBe(false);
   });
 
-  it('starts railed when the compact preference is on', () => {
+  it('starts expanded even when the main nav is saved collapsed', () => {
     localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, 'true');
 
-    expect(renderSub().result.current[0]).toBe(true);
+    expect(renderSub().result.current[0]).toBe(false);
   });
 
-  it('applies a preference change straight away', () => {
-    const { result } = renderSub();
-
-    act(() => setCompactSidebarPreference(true));
-
-    expect(result.current[0]).toBe(true);
-
-    act(() => setCompactSidebarPreference(false));
-
-    expect(result.current[0]).toBe(false);
-  });
-
-  it('toggles and sets without persisting the preference', () => {
+  it('toggles and sets without persisting anything', () => {
     const { result } = renderSub();
 
     act(() => result.current[2]());
@@ -265,28 +207,15 @@ describe('useSubCollapse', () => {
     expect(result.current[0]).toBe(true);
   });
 
-  it('re-derives from the preference when the sub-context changes', () => {
-    localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, 'true');
+  it('re-expands when the sub-context changes', () => {
     const { result, rerender } = renderSub('governance');
 
     act(() => result.current[2]());
 
-    expect(result.current[0]).toBe(false);
+    expect(result.current[0]).toBe(true);
 
     rerender({ key: 'observability' });
 
-    expect(result.current[0]).toBe(true);
-  });
-
-  it('falls back to expanded when storage reads throw (e.g. private mode)', () => {
-    const getItem = jest
-      .spyOn(Storage.prototype, 'getItem')
-      .mockImplementation(() => {
-        throw new Error('denied');
-      });
-
-    expect(renderSub().result.current[0]).toBe(false);
-
-    getItem.mockRestore();
+    expect(result.current[0]).toBe(false);
   });
 });

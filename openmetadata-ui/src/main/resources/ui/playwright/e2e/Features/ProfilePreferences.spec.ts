@@ -16,9 +16,9 @@ import { migratedTo } from '../../constant/migration';
 import { test } from '../../support/fixtures/base';
 import { redirectToHomePage } from '../../utils/common';
 import {
-  disableAiAppMode,
-  enableAiAppMode,
-  switchToAiModeViaSidebarSwitcher,
+    disableAiAppMode,
+    enableAiAppMode,
+    switchToAiModeViaSidebarSwitcher
 } from '../Utils/appMode';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
@@ -111,24 +111,6 @@ test.describe(
         expect(
           await page.evaluate(() => localStorage.getItem('ui-theme'))
         ).toBe('dark');
-      }
-    );
-
-    test(
-      'compact sidebar: the toggle collapses the open sidebar to the icon rail',
-      migratedTo.browser(
-        'src/test/browser/landing-page/ProfilePreferences.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        await openPreferences(page);
-        const sidebar = page.getByTestId('ask-sidebar');
-        await expect(sidebar).not.toHaveClass(/ask-sidebar--collapsed/);
-
-        await page.getByTestId('compact-sidebar-toggle').click();
-        await expect(sidebar).toHaveClass(/ask-sidebar--collapsed/);
-
-        await page.getByTestId('compact-sidebar-toggle').click();
-        await expect(sidebar).not.toHaveClass(/ask-sidebar--collapsed/);
       }
     );
 
