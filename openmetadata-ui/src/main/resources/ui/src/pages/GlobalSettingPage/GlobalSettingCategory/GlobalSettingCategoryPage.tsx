@@ -20,8 +20,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import ButtonSkeleton from '../../../components/common/Skeleton/CommonSkeletons/ControlElements/ControlElements.component';
 import TitleBreadcrumb from '../../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { TitleBreadcrumbProps } from '../../../components/common/TitleBreadcrumb/TitleBreadcrumb.interface';
-import PageHeader from '../../../components/PageHeader/PageHeader.component';
 import PolicyEnforcementSection from '../../../components/discovery/personal-space/Profile/tabs/access-control/PolicyEnforcementSection';
+import PageHeader from '../../../components/PageHeader/PageHeader.component';
 import PageLayoutV1 from '../../../components/PageLayoutV1/PageLayoutV1';
 import SettingItemCard from '../../../components/Settings/SettingItemCard/SettingItemCard.component';
 import {

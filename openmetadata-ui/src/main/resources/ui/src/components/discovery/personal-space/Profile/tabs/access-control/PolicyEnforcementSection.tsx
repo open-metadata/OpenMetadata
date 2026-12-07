@@ -30,8 +30,8 @@ import {
 } from '../../../../../../rest/rbacPreferencesAPI';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
 import {
-  POLICY_ENFORCEMENT_ROWS,
   PolicyEnforcementRow,
+  POLICY_ENFORCEMENT_ROWS,
 } from './PolicyEnforcement.constants';
 
 const ENFORCEMENT_TILE_INDEX = 4;
