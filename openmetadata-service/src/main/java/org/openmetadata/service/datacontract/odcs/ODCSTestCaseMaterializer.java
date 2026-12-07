@@ -178,8 +178,13 @@ public final class ODCSTestCaseMaterializer {
     String wantedDefinition = wanted.getTestDefinition().getFullyQualifiedName();
     boolean sameTest =
         existingDefinition.equalsIgnoreCase(wantedDefinition)
-            && parameters(existing).equals(parameters(wanted));
+            && parameters(existing).equals(parameters(wanted))
+            && isDynamic(existing) == isDynamic(wanted);
     return sameTest ? Optional.of(existing.getEntityReference()) : Optional.empty();
+  }
+
+  private static boolean isDynamic(TestCase testCase) {
+    return Boolean.TRUE.equals(testCase.getUseDynamicAssertion());
   }
 
   private static Map<String, String> parameters(TestCase testCase) {
@@ -196,8 +201,8 @@ public final class ODCSTestCaseMaterializer {
     return new UnsupportedOutcome(
         outcome.rule(),
         String.format(
-            "A test case named '%s' with a different test or parameters already exists there"
-                + " and was left unchanged.",
+            "A test case named '%s' with a different test, parameters or dynamic assertion"
+                + " already exists there and was left unchanged.",
             outcome.testCase().getName()));
   }
 

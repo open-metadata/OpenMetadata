@@ -135,8 +135,10 @@ ingestion image copy instructions include the helper, so both CI Dockerfiles mat
 The `openmetadata` custom rule implementation is `{name, testDefinition, parameterValues,
 useDynamicAssertion?}`. `useDynamicAssertion` is written only when true, so a static test's rule is
 unchanged; a file without it imports as a static test, and an older OpenMetadata ignores the field
-and imports the test as static. A dynamic test always exports as an `openmetadata` rule, whatever
-parameters it stores: its bounds are computed at run time, so stored ones are ignored and a library
-rule would bring them back as static limits. A static `tableRowCountToBeBetween` test with neither
-bound has no library form either and exports as an `openmetadata` rule with no `metric`; a bounded
-static one stays a `rowCount` rule.
+and imports the test as static. A test case created from an imported rule exports as that stored
+rule. Any other dynamic test exports as an `openmetadata` rule, whatever parameters it stores: its
+bounds are computed at run time, so stored ones are ignored and a library rule would bring them back
+as static limits. A static `tableRowCountToBeBetween` test with neither bound has no library form
+either and exports as an `openmetadata` rule with no `metric`; a bounded static one stays a
+`rowCount` rule. Import links an existing test case it does not own only when its definition,
+parameters and dynamic assertion all match the rule.
