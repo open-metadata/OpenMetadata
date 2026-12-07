@@ -143,7 +143,7 @@
     "fast-uri": "3.1.9",
     "lodash": "4.18.1",
     "**/@joshwooding/vite-plugin-react-docgen-typescript/glob": "14.0.6",
-    "minimatch": "11.0.9",
+    "minimatch": "11.0.10",
     "nanoid": "3.3.17",
     "postcss": "8.5.23",
     "postcss-selector-parser": "7.1.7",
