@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/base';
 import { ClassificationClass } from '../../support/tag/ClassificationClass';
 import { TagClass } from '../../support/tag/TagClass';
@@ -50,80 +51,100 @@ test.describe('Classification Import Export', { tag: '@import-export' }, () => {
     await redirectToHomePage(page);
   });
 
-  test('user classification manage button offers import and export', async ({
-    page,
-  }) => {
-    await userClassification.visitPage(page);
-
-    await page.getByTestId('manage-button').click();
-
-    await expect(page.getByTestId('import-button')).toBeVisible();
-    await expect(page.getByTestId('export-button')).toBeVisible();
-  });
-
-  test('system classification hides import and export', async ({ page }) => {
-    await systemClassification.visitPage(page);
-
-    await page.getByTestId('manage-button').click();
-
-    await expect(page.getByTestId('edit-classification')).toBeVisible();
-
-    await expect(page.getByTestId('import-button')).toHaveCount(0);
-    await expect(page.getByTestId('export-button')).toHaveCount(0);
-  });
-
-  test('export starts a CSV export job for the classification', async ({
-    browser,
-  }) => {
-    test.slow();
-
-    const { page, afterAction } = await performUserLogin(browser, exportUser);
-
-    try {
-      await suppressCsvJobsTray(page);
-      await redirectToHomePage(page);
+  test(
+    'user classification manage button offers import and export',
+    migratedTo.browser(
+      'src/test/browser/tags/ClassificationManage.browser.test.tsx'
+    ),
+    async ({ page }) => {
       await userClassification.visitPage(page);
 
       await page.getByTestId('manage-button').click();
 
-      const exportButton = page.getByTestId('export-button');
-      await expect(exportButton).toBeVisible();
-
-      const exportResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/classifications/name/') &&
-          response.url().includes('/exportAsync') &&
-          response.request().method() === 'GET'
-      );
-
-      await exportButton.click();
-
-      const response = await exportResponse;
-      expect(response.ok()).toBeTruthy();
-    } finally {
-      await afterAction();
+      await expect(page.getByTestId('import-button')).toBeVisible();
+      await expect(page.getByTestId('export-button')).toBeVisible();
     }
-  });
+  );
 
-  test('import navigates to the classification bulk import page', async ({
-    page,
-  }) => {
-    test.slow();
+  test(
+    'system classification hides import and export',
+    migratedTo.split(
+      'src/test/browser/tags/ClassificationManage.browser.test.tsx',
+      'ClassificationResourceIT#test_exportClassificationCsv_systemClassificationRejected'
+    ),
+    async ({ page }) => {
+      await systemClassification.visitPage(page);
 
-    await userClassification.visitPage(page);
+      await page.getByTestId('manage-button').click();
 
-    await page.getByTestId('manage-button').click();
+      await expect(page.getByTestId('edit-classification')).toBeVisible();
 
-    const importButton = page.getByTestId('import-button');
-    await expect(importButton).toBeVisible();
-    await importButton.click();
+      await expect(page.getByTestId('import-button')).toHaveCount(0);
+      await expect(page.getByTestId('export-button')).toHaveCount(0);
+    }
+  );
 
-    await page.waitForURL('**/bulk/import/classification/**', {
-      waitUntil: 'domcontentloaded',
-    });
+  test(
+    'export starts a CSV export job for the classification',
+    migratedTo.split(
+      'src/test/browser/tags/ClassificationManage.browser.test.tsx',
+      'ClassificationResourceIT#test_exportClassificationCsv_containsAllTags'
+    ),
+    async ({ browser }) => {
+      test.slow();
 
-    await expect(page.getByTestId('upload-file-widget')).toBeVisible();
-  });
+      const { page, afterAction } = await performUserLogin(browser, exportUser);
+
+      try {
+        await suppressCsvJobsTray(page);
+        await redirectToHomePage(page);
+        await userClassification.visitPage(page);
+
+        await page.getByTestId('manage-button').click();
+
+        const exportButton = page.getByTestId('export-button');
+        await expect(exportButton).toBeVisible();
+
+        const exportResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/classifications/name/') &&
+            response.url().includes('/exportAsync') &&
+            response.request().method() === 'GET'
+        );
+
+        await exportButton.click();
+
+        const response = await exportResponse;
+        expect(response.ok()).toBeTruthy();
+      } finally {
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'import navigates to the classification bulk import page',
+    migratedTo.browser(
+      'src/test/browser/tags/ClassificationManage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.slow();
+
+      await userClassification.visitPage(page);
+
+      await page.getByTestId('manage-button').click();
+
+      const importButton = page.getByTestId('import-button');
+      await expect(importButton).toBeVisible();
+      await importButton.click();
+
+      await page.waitForURL('**/bulk/import/classification/**', {
+        waitUntil: 'domcontentloaded',
+      });
+
+      await expect(page.getByTestId('upload-file-widget')).toBeVisible();
+    }
+  );
 
   test.afterAll(
     'Remove the user classification, tag and user',

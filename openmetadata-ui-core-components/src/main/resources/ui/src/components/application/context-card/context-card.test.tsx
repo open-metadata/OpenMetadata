@@ -83,8 +83,13 @@ describe('ContextCard surface', () => {
     render(<ContextCard family="data" />);
     const card = screen.getByTestId('context-card');
 
-    expect(card).toHaveClass(
+    expect(screen.getByTestId('context-card-frame')).toHaveClass(
       'tw:w-89',
+      'tw:rounded-3xl',
+      'tw:shadow-lg'
+    );
+    expect(card).toHaveClass(
+      'tw:w-full',
       'tw:p-4.5',
       'tw:rounded-3xl',
       'tw:bg-surface',
@@ -554,6 +559,58 @@ describe('ContextCard.Pager', () => {
 // The card is a read-only preview inside a hover card: nothing in it may open
 // another popover or tooltip. View more (a clamped description) and the pager
 // are its only controls.
+describe('ContextCard.Strip', () => {
+  it('shows below the card, outside its surface, and tints the frame', () => {
+    render(
+      <ContextCard family="data">
+        <ContextCard.Header title="dim_address" />
+        <ContextCard.Strip tone="error">
+          Incident · Assigned · Severity 3 · Aaron Johnson
+        </ContextCard.Strip>
+      </ContextCard>
+    );
+    const frame = screen.getByTestId('context-card-frame');
+    const strip = screen.getByTestId('context-card-strip');
+
+    expect(strip).toHaveTextContent(
+      'Incident · Assigned · Severity 3 · Aaron Johnson'
+    );
+    expect(screen.getByTestId('context-card')).not.toContainElement(strip);
+    expect(frame).toContainElement(strip);
+    expect(frame).toHaveClass('tw:bg-utility-error-100');
+    expect(frame).toHaveAttribute('data-strip', 'error');
+  });
+
+  it.each<[ContextCardTone, string]>([
+    ['warning', 'tw:bg-utility-warning-100'],
+    ['success', 'tw:bg-utility-success-100'],
+  ])('tints the frame for the %s tone', (tone, frameClass) => {
+    render(
+      <ContextCard family="data">
+        <ContextCard.Strip tone={tone}>Note</ContextCard.Strip>
+      </ContextCard>
+    );
+
+    expect(screen.getByTestId('context-card-frame')).toHaveClass(frameClass);
+  });
+
+  it('leaves the frame untinted when there is no strip, and after it goes', () => {
+    const { rerender } = render(
+      <ContextCard family="data">
+        <ContextCard.Strip>Incident</ContextCard.Strip>
+      </ContextCard>
+    );
+
+    rerender(<ContextCard family="data" />);
+
+    const frame = screen.getByTestId('context-card-frame');
+
+    expect(screen.queryByTestId('context-card-strip')).toBeNull();
+    expect(frame).not.toHaveAttribute('data-strip');
+    expect(frame.className).not.toMatch(/bg-utility-(error|warning|success)/);
+  });
+});
+
 describe('ContextCard is static', () => {
   beforeEach(() => {
     // As the app registers them: every owner gets a profile link and its own
