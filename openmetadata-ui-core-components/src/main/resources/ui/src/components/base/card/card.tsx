@@ -92,7 +92,11 @@ export const cardStyles = sortCx({
     tile: { root: 'tw:hover:bg-primary_hover' },
     stat: { root: 'tw:hover:border-utility-brand-300 tw:hover:shadow-sm' },
   },
-  selected: { root: 'tw:border-2 tw:border-brand' },
+  // The selected edge is an inset outline over the card's own border, so
+  // selecting a card never changes its border width and its content stays put.
+  selected: {
+    root: 'tw:border-brand tw:outline-2 tw:-outline-offset-2 tw:outline-brand',
+  },
 });
 
 // ─── Sub-component interfaces ──────────────────────────────────────────────────

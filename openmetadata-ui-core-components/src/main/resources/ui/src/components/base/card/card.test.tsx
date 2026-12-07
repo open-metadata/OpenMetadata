@@ -105,4 +105,17 @@ describe('Card.Header divider', () => {
 
     expect(screen.getByTestId('header')).not.toHaveClass('tw:border-b');
   });
+
+  it('marks a selected card without changing its border width', () => {
+    render(
+      <Card isSelected data-testid="card" variant="tile">
+        Content
+      </Card>
+    );
+
+    const card = screen.getByTestId('card');
+
+    expect(card).toHaveClass('tw:border-1', 'tw:border-brand', 'tw:outline-2');
+    expect(card).not.toHaveClass('tw:border-2');
+  });
 });
