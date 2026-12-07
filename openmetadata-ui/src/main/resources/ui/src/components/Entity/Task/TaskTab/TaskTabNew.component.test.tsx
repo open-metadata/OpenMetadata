@@ -1739,6 +1739,31 @@ describe('TaskTabNew Component', () => {
           })
         )
       );
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('button', { name: 'label.ok' })
+        ).not.toBeInTheDocument()
+      );
+    });
+
+    it('keeps the form open when the resolution fails', async () => {
+      const { resolveTask } = require('../../../../rest/tasksAPI');
+      resolveTask.mockRejectedValueOnce(new Error('boom'));
+      await renderWorkflowTask([REJECT]);
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('workflow-task-action-primary'));
+      });
+      fireEvent.change(screen.getByTestId('transition-comment'), {
+        target: { value: '<p>Not a real change</p>' },
+      });
+      await pressOk();
+
+      await waitFor(() => expect(mockShowErrorToast).toHaveBeenCalled());
+
+      expect(
+        screen.getByRole('button', { name: 'label.ok' })
+      ).toBeInTheDocument();
     });
 
     // The edit modal's Reject used to resolve straight away, with no comment.

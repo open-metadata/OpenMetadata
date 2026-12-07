@@ -784,6 +784,7 @@ export const TaskTabNew = ({
         })
       );
       const taskRemainsOpen = isTaskPendingFurtherApproval(updatedTask);
+      setShowEditTaskModel(false);
       showSuccessToast(
         taskRemainsOpen
           ? t('message.vote-recorded-waiting-for-other-approvers')
