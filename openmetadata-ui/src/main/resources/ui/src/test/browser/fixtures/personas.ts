@@ -250,7 +250,8 @@ const accessFor = (
   return 'notAllow';
 };
 
-const permissionsFor = (
+/** What the server answers for one resource, or one entity of it. */
+export const permissionsFor = (
   persona: Persona,
   resource: string,
   entity?: Owned

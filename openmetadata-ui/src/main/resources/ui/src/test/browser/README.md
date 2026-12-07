@@ -42,10 +42,16 @@ ADR:2026-10-28-page-behaviour-is-tested-in-vitest-browser-mode-and-e2e-tests-lea
 
 - Factories: `makeTestCase`, `makeBasicTestSuite`, `makeLogicalTestSuite`, `makeIncident`.
 - Handlers: `serveTestCases`, `serveTestSuites` and `serveIncidents` (the search-backed lists,
-  offset paged with `offsetPage` from `fixtures/paging.ts`), and `serveDataQualityReport` (the
-  summary counts, GET and POST `/batch`).
-- Personas with exact grants: `TEST_CASE_VIEWER`. The `/data-quality/*` routes need test suite
-  view, so add `testSuite: [ViewBasic]` when a test case persona opens them.
+  offset paged with `offsetPage` from `fixtures/paging.ts`), `serveDataQualityReport` (the
+  summary counts, GET and POST `/batch`) and `serveTableProfile` (the profiler tabs' calls for
+  a table with no profile). `serveTestCases(testCases, persona)` returns each row's
+  `entityPermissions` for the persona when the page asks with `includePermissions=true`, as
+  the server does. `serveTestSuites` also answers a suite by name.
+- Personas with exact grants: `TEST_CASE_VIEWER`, `TEST_CASE_CREATOR`, `TEST_CASE_DELETER`,
+  `TEST_CASE_EDITOR`, `TABLE_TESTS_CREATOR`, `TABLE_TESTS_EDITOR`, `TABLE_TESTS_VIEWER`,
+  `TEST_SUITE_MANAGER` and `TEST_SUITE_EDITOR`. The `/data-quality/*` routes and the test
+  suite page need test suite view, so add `testSuite: [ViewBasic]` when a test case persona
+  opens them.
 
 ## Rules
 
