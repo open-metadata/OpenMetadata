@@ -1,0 +1,31 @@
+{
+  "name": "TestCaseSuggestion",
+  "displayName": "Test Case Suggestion",
+  "taskType": "Suggestion",
+  "taskCategory": "MetadataUpdate",
+  "formSchema": {
+    "type": "object",
+    "required": [
+      "suggestedValue"
+    ],
+    "properties": {
+      "suggestedValue": {
+        "type": "string",
+        "title": "Suggested Test Case (JSON)"
+      },
+      "reasoning": {
+        "type": "string",
+        "title": "Reason for suggestion"
+      }
+    }
+  },
+  "uiSchema": {
+    "suggestedValue": {
+      "ui:widget": "textarea"
+    },
+    "reasoning": {
+      "ui:widget": "textarea"
+    }
+  },
+  "fullyQualifiedName": "TestCaseSuggestion"
+}

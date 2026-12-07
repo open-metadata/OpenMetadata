@@ -200,6 +200,7 @@ export const BETA_SERVICES = [
   DatabaseServiceType.Databend,
   DatabaseServiceType.Neo4J,
   DatabaseServiceType.Neptune,
+  DatabaseServiceType.DuckDB,
 ];
 
 export const TEST_CONNECTION_INITIAL_MESSAGE =

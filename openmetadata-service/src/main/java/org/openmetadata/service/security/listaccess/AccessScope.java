@@ -75,4 +75,9 @@ public sealed interface AccessScope permits AccessScope.User, AccessScope.System
   default SubjectContext subjectOrNull() {
     return this instanceof User user ? user.subject() : null;
   }
+
+  /** Whether non-admin Policy AST pushdown must be evaluated for this scope. */
+  default boolean requiresUserPolicyPushdown() {
+    return this instanceof User user && !user.subject().isAdmin();
+  }
 }

@@ -113,7 +113,6 @@ export const useTestCaseListPage = ({
     form,
     getInitialOptions,
     tab,
-    testCasePermission,
     currentPage: paging.currentPage,
     pageSize: paging.pageSize,
     paging: paging.paging,
