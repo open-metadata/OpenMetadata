@@ -24,7 +24,10 @@ import AuthenticatedAppRouter from '../../../components/AppRouter/AuthenticatedA
 import NavBar from '../../../components/NavBar/NavBar';
 import { EntityType } from '../../../enums/entity.enum';
 import { Task, TaskType } from '../../../generated/entity/tasks/task';
-import { getEntityTasksPath } from '../../../utils/TaskNavigationUtils';
+import {
+  getEntityTasksPath,
+  getTaskDisplayId,
+} from '../../../utils/TaskNavigationUtils';
 import { ADMIN, servePersona } from '../fixtures/personas';
 import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
@@ -69,10 +72,10 @@ const openTasksTabWithBell = (tasks: Task[]) => {
 
 const openBell = () => userEvent.click(page.getByTestId('task-notifications'));
 
-const notification = (taskId: string) =>
+const notification = (task: Task) =>
   page
     .getByCSS('li.notification-dropdown-list-btn')
-    .filter({ hasText: taskId.replace(/^TASK-0*/, '#') });
+    .filter({ hasText: `#${getTaskDisplayId(task.taskId)}` });
 
 describe('Getting to a task', suiteTimeout(300_000), () => {
   test('an asset’s Tasks tab lists each of its open tasks', async () => {
@@ -141,13 +144,13 @@ describe('Getting to a task', suiteTimeout(300_000), () => {
 
     await openBell();
 
-    await expect.element(notification(task.taskId)).toBeVisible();
+    await expect.element(notification(task)).toBeVisible();
 
     expect(
       server.lists.slice(asked).some((q) => q.get('status') === 'Open')
     ).toBe(true);
 
-    await userEvent.click(notification(task.taskId).getByRole('link').first());
+    await userEvent.click(notification(task).getByRole('link').first());
 
     await expect.poll(() => currentUrl().split('?')[0]).toBe(TASKS_TAB);
   });
@@ -163,7 +166,7 @@ describe('Getting to a task', suiteTimeout(300_000), () => {
     const before = server.lists.length;
 
     await openBell();
-    await userEvent.click(notification(filed.taskId).getByRole('link').first());
+    await userEvent.click(notification(filed).getByRole('link').first());
 
     await expect.element(taskCard(filed)).toBeVisible();
 
