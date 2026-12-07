@@ -112,7 +112,7 @@
     {
       "name": "extension",
       "required": false,
-      "description": "Custom property values in key:value format separated by ';'.",
+      "description": "Custom property values in key:value format separated by ';'. A `hyperlink` value is its URL, optionally followed by `|` and its display text.",
       "examples": ["externalId:12345"]
     }
   ]

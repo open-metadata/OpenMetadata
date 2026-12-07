@@ -18,6 +18,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.csv.CsvUtil.ENTITY_TYPE_SEPARATOR;
 import static org.openmetadata.csv.CsvUtil.FIELD_SEPARATOR;
+import static org.openmetadata.csv.CsvUtil.INTERNAL_ARRAY_SEPARATOR;
 import static org.openmetadata.csv.CsvUtil.fieldToColumns;
 import static org.openmetadata.csv.CsvUtil.fieldToEntities;
 import static org.openmetadata.csv.CsvUtil.fieldToExtensionStrings;
@@ -742,6 +743,8 @@ public abstract class EntityCsv<T extends EntityInterface> {
                 printer, csvRecord, fieldNumber, fieldName, customPropertyType, fieldValue);
         case "table-cp" -> fieldValue =
             parseTableType(printer, csvRecord, fieldNumber, fieldName, fieldValue, propertyConfig);
+        case "hyperlink-cp" -> fieldValue =
+            parseHyperlink(csvRecord, fieldNumber, fieldName, fieldValue.toString());
 
         default -> {}
       }
@@ -925,6 +928,37 @@ public abstract class EntityCsv<T extends EntityInterface> {
           invalidCustomPropertyValue(fieldNumber, fieldName, customPropertyType, e.getMessage()));
     }
     return enumKeys.isEmpty() ? null : enumKeys;
+  }
+
+  /**
+   * A hyperlink is its URL, then optionally {@code |} and its display text
+   * (ADR:2026-12-04-a-csv-writes-a-hyperlink-as-its-url-then-its-display-text). A URL cannot hold
+   * a raw {@code |}, so the first one ends it, and the display text may contain more. The URL must
+   * use http or https, as the API requires.
+   */
+  private Map<String, String> parseHyperlink(
+      CSVRecord csvRecord, int fieldNumber, String fieldName, String fieldValue) {
+    int separator = fieldValue.indexOf(INTERNAL_ARRAY_SEPARATOR);
+    String url = (separator < 0 ? fieldValue : fieldValue.substring(0, separator)).trim();
+    String displayText = separator < 0 ? "" : fieldValue.substring(separator + 1);
+    Map<String, String> hyperlink = null;
+    try {
+      if (url.isEmpty()) {
+        throw new IllegalArgumentException("a hyperlink needs a URL");
+      }
+      EntityRepository.validateHyperlinkUrl(JsonUtils.valueToTree(Map.of("url", url)), fieldName);
+      hyperlink = new LinkedHashMap<>();
+      hyperlink.put("url", url);
+      if (!displayText.isBlank()) {
+        hyperlink.put("displayText", displayText);
+      }
+    } catch (IllegalArgumentException e) {
+      deferredFailure(
+          csvRecord,
+          invalidCustomPropertyValue(
+              fieldNumber, fieldName, "hyperlink-cp", fieldValue + " (" + e.getMessage() + ")"));
+    }
+    return hyperlink;
   }
 
   private void validateAndUpdateExtension(
