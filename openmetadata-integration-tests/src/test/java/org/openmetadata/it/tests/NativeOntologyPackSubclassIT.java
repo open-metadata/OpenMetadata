@@ -13,8 +13,7 @@ import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.OntologyChangeSetTestSupport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -44,8 +43,11 @@ import org.openmetadata.sdk.network.HttpMethod;
  * A person's class may be a kind of a class a library pack installed into the same ontology, and
  * may not be a kind of a class that only another ontology declares. The pack installs through the
  * library install job, as the Library does, and its classes are named after the pack.
+ *
+ * <p>It installs a pack, and concurrent pack installs deadlock on MySQL gap locks, so it runs in the
+ * global-state lane with the other pack installs.
  */
-@Execution(ExecutionMode.SAME_THREAD)
+@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 public class NativeOntologyPackSubclassIT extends BaseOntologyApprovalIT {
   private static final URI GS1_PRODUCT = URI.create("https://ref.gs1.org/voc/Product");
@@ -200,6 +202,7 @@ public class NativeOntologyPackSubclassIT extends BaseOntologyApprovalIT {
                     new CreateOntologyChangeSet()
                         .withName(ns.prefix("draft") + UUID.randomUUID())
                         .withDisplayName("A class under a library class")
+                        .withDescription("A class of the ontology and its parent")
                         .withOntology(ontology.getFullyQualifiedName())
                         .withBaseWorkingRevision(
                             client.ontologies().state(ontology.getId()).getWorkingRevision())
@@ -228,6 +231,7 @@ public class NativeOntologyPackSubclassIT extends BaseOntologyApprovalIT {
         .withName(name)
         .withFullyQualifiedName(ontology.getFullyQualifiedName() + "." + name)
         .withDisplayName(child.getName() + " is a kind of " + parent)
+        .withDescription("A class of the ontology under a class of the same ontology")
         .withOntology(ontology.getEntityReference())
         .withAxiomType(OntologyAxiomType.SUBCLASS_OF)
         .withSubjectIri(child.getIri())
