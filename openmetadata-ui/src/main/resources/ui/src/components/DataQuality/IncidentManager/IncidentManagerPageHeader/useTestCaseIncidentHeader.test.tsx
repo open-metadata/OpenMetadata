@@ -420,6 +420,35 @@ describe('useTestCaseIncidentHeader', () => {
     expect(result.current.hasEditStatusPermission).toBe(false);
   });
 
+  it("should not apply a previous table's grant to the next test case's table", async () => {
+    mockUseTestCaseStore.testCasePermission = {
+      ...mockEntityPermissions,
+      EditAll: false,
+    };
+    mockGetEntityPermissionByFqn
+      .mockResolvedValueOnce({ EditTests: true })
+      .mockReturnValueOnce(new Promise(() => undefined));
+
+    const { result, rerender } = renderIncidentHeaderHook();
+
+    await waitFor(() =>
+      expect(result.current.hasEditStatusPermission).toBe(true)
+    );
+
+    mockUseTestCaseStore.testCase = {
+      ...MOCK_TEST_CASE_DATA,
+      incidentId: '123',
+      entityLink: '<#E::table::sample_data.ecommerce_db.shopify.other_table>',
+    };
+    rerender();
+
+    expect(mockGetEntityPermissionByFqn).toHaveBeenLastCalledWith(
+      ResourceEntity.TABLE,
+      'sample_data.ecommerce_db.shopify.other_table'
+    );
+    expect(result.current.hasEditStatusPermission).toBe(false);
+  });
+
   it('should keep table EditTests from granting edit on version pages and deleted test cases', async () => {
     mockGetEntityPermissionByFqn.mockResolvedValue({ EditTests: true });
     const { result: versionResult } = renderIncidentHeaderHook(true);
