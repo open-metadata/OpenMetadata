@@ -166,7 +166,7 @@ describe('service and hierarchy hover-card configs', () => {
         expect(getServiceByFQN).toHaveBeenCalledWith(
           `${type}s`,
           'snowflake_prod',
-          { fields: 'owners,tags' }
+          { fields: 'owners,tags', include: 'all' }
         );
       }
     );
@@ -328,6 +328,7 @@ describe('service and hierarchy hover-card configs', () => {
       expect(view.rows.map((row) => row.id)).toEqual(['owners']);
       expect(getDatabaseSchemas).toHaveBeenCalledWith({
         databaseName: 'snowflake_prod.ecommerce_db',
+        include: 'non-deleted',
         limit: 0,
       });
       expect(result?.pills).toEqual([
@@ -351,11 +352,48 @@ describe('service and hierarchy hover-card configs', () => {
 
       expect(getTableList).toHaveBeenCalledWith({
         databaseSchema: 'snowflake_prod.ecommerce_db.shopify',
+        include: 'non-deleted',
         limit: 0,
       });
       expect(result?.pills).toEqual([
         { id: 'tables', label: 'label.table-plural', value: 42 },
       ]);
+    });
+
+    it('a soft-deleted database or schema counts the children deleted with it', async () => {
+      (getDatabaseSchemas as jest.Mock).mockResolvedValue({
+        data: [],
+        paging: { total: 3 },
+      });
+      (getTableList as jest.Mock).mockResolvedValue({
+        data: [],
+        paging: { total: 9 },
+      });
+
+      const schemas = await DATABASE_HOVER_CARD_CONFIG.liveFacts?.[0].load(
+        { name: 'ecommerce_db', deleted: true } as unknown as Database,
+        'svc.ecommerce_db',
+        t
+      );
+      const tables =
+        await DATABASE_SCHEMA_HOVER_CARD_CONFIG.liveFacts?.[0].load(
+          { name: 'shopify', deleted: true } as unknown as DatabaseSchema,
+          'svc.ecommerce_db.shopify',
+          t
+        );
+
+      expect(getDatabaseSchemas).toHaveBeenCalledWith({
+        databaseName: 'svc.ecommerce_db',
+        include: 'deleted',
+        limit: 0,
+      });
+      expect(getTableList).toHaveBeenCalledWith({
+        databaseSchema: 'svc.ecommerce_db.shopify',
+        include: 'deleted',
+        limit: 0,
+      });
+      expect(schemas?.pills[0].value).toBe(3);
+      expect(tables?.pills[0].value).toBe(9);
     });
 
     it('database and schema fetch with the card fields, which the shared fetchers drop', async () => {
@@ -367,6 +405,7 @@ describe('service and hierarchy hover-card configs', () => {
 
       expect(getDatabaseDetailsByFQN).toHaveBeenCalledWith('svc.db', {
         fields: 'owners,tags',
+        include: 'all',
       });
       expect(getDatabaseSchemaDetailsByFQN).toHaveBeenCalledWith(
         'svc.db.schema',

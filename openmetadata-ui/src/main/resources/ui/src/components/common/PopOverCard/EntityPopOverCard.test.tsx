@@ -798,7 +798,7 @@ describe('Test EntityPopoverCard component', () => {
                 serviceType as keyof typeof ServiceCategoryPlural
               ],
               mockServiceFQN,
-              { fields: 'owners,tags' },
+              { fields: 'owners,tags', include: 'all' },
             ];
 
       await waitFor(() =>

@@ -266,11 +266,35 @@ describe('service and hierarchy hover cards', () => {
       deleted: true,
       updatedAt: Date.now(),
     });
-    serve('/api/v1/tables', { data: [], paging: { total: 0 } });
+    const counted = serve('/api/v1/tables', {
+      data: [],
+      paging: { total: 3 },
+    });
     await openCard(
       EntityType.DATABASE_SCHEMA,
       'snowflake_prod.ecommerce_db.shopify'
     );
+
+    await expect
+      .element(page.getByTestId('context-card-status'))
+      .toHaveTextContent('Deleted');
+
+    // Its tables were soft-deleted with it, so those are what it counts.
+    await expectPills(['Tables:3']);
+
+    expect(requested.map((params) => params.get('include'))).toEqual(['all']);
+    expect(counted.map((params) => params.get('include'))).toEqual(['deleted']);
+  });
+
+  test('a soft-deleted service shows as Deleted, not as unavailable', async () => {
+    const requested = serve('/api/v1/services/databaseServices/name/:fqn', {
+      id: ID,
+      name: SERVICE_FQN,
+      deleted: true,
+      updatedAt: Date.now(),
+    });
+    servePipelineList([]);
+    await openCard(EntityType.DATABASE_SERVICE, SERVICE_FQN);
 
     await expect
       .element(page.getByTestId('context-card-status'))

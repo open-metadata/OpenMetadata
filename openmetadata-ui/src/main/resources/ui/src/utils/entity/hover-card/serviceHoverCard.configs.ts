@@ -164,14 +164,21 @@ export const loadServiceIngestionFact = async (
   };
 };
 
+// Deleting a parent soft-deletes its children, so a deleted parent counts the
+// deleted ones; a live parent counts only the live ones.
+const getChildInclude = (parent: { deleted?: boolean }) =>
+  parent.deleted ? Include.Deleted : Include.NonDeleted;
+
 export const createServiceHoverCardConfig = (
   entityType: string
 ): HoverCardConfig<HoverCardService> => ({
   fields: OWNER_AND_TIER_FIELDS,
   // The shared service fetcher sends no fields, so the owners would be missing.
+  // A soft-deleted service still loads, so the card shows it as Deleted.
   fetch: (fqn, fields) =>
     getServiceByFQN(`${entityType}s`, fqn, {
       fields,
+      include: Include.All,
     }) as Promise<HoverCardService>,
   // LLM and MCP services have no page in OpenMetadata; a build that routes
   // them overrides `hasEntityLink` as well as `getEntityLink`.
@@ -202,8 +209,10 @@ export const createServiceHoverCardConfig = (
 
 export const DATABASE_HOVER_CARD_CONFIG: HoverCardConfig<Database> = {
   fields: OWNER_AND_TIER_FIELDS,
-  // The shared database fetcher asks for owners only.
-  fetch: (fqn, fields) => getDatabaseDetailsByFQN(fqn, { fields }),
+  // The shared database fetcher asks for owners only. A soft-deleted database
+  // still loads, so the card shows it as Deleted.
+  fetch: (fqn, fields) =>
+    getDatabaseDetailsByFQN(fqn, { fields, include: Include.All }),
   toCard: (database, fqn, t) =>
     getDataAssetHoverCardView(database, EntityType.DATABASE, fqn, t),
   liveFacts: [
@@ -212,18 +221,20 @@ export const DATABASE_HOVER_CARD_CONFIG: HoverCardConfig<Database> = {
       // themselves are never listed.
       id: 'schemas',
       pills: (t) => [{ id: 'schemas', label: t('label.schema-plural') }],
-      load: (_database, fqn, t) =>
-        getDatabaseSchemas({ databaseName: fqn, limit: 0 }).then(
-          ({ paging }) => ({
-            pills: [
-              {
-                id: 'schemas',
-                label: t('label.schema-plural'),
-                value: paging.total,
-              },
-            ],
-          })
-        ),
+      load: (database, fqn, t) =>
+        getDatabaseSchemas({
+          databaseName: fqn,
+          include: getChildInclude(database),
+          limit: 0,
+        }).then(({ paging }) => ({
+          pills: [
+            {
+              id: 'schemas',
+              label: t('label.schema-plural'),
+              value: paging.total,
+            },
+          ],
+        })),
     },
   ],
 };
@@ -241,18 +252,20 @@ export const DATABASE_SCHEMA_HOVER_CARD_CONFIG: HoverCardConfig<DatabaseSchema> 
       {
         id: 'tables',
         pills: (t) => [{ id: 'tables', label: t('label.table-plural') }],
-        load: (_schema, fqn, t) =>
-          getTableList({ databaseSchema: fqn, limit: 0 }).then(
-            ({ paging }) => ({
-              pills: [
-                {
-                  id: 'tables',
-                  label: t('label.table-plural'),
-                  value: paging.total,
-                },
-              ],
-            })
-          ),
+        load: (schema, fqn, t) =>
+          getTableList({
+            databaseSchema: fqn,
+            include: getChildInclude(schema),
+            limit: 0,
+          }).then(({ paging }) => ({
+            pills: [
+              {
+                id: 'tables',
+                label: t('label.table-plural'),
+                value: paging.total,
+              },
+            ],
+          })),
       },
     ],
   };
