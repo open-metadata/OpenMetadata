@@ -27,6 +27,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.api.data.NativeOntologyAssetCluster;
@@ -37,15 +39,20 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.type.Edge;
+import org.openmetadata.schema.type.EntityProfile;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.OntologyAxiomType;
+import org.openmetadata.schema.type.OntologyConceptBindingsResponse;
 import org.openmetadata.schema.type.OntologyExpression;
 import org.openmetadata.schema.type.Paging;
 import org.openmetadata.schema.type.Relationship;
+import org.openmetadata.schema.type.TableProfile;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingPosition;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.BindingRow;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.ConceptAssetCount;
@@ -54,10 +61,12 @@ import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
 import org.openmetadata.service.jdbi3.OntologyConceptRepository;
 import org.openmetadata.service.jdbi3.OntologyReferenceDAO.AxiomPosition;
 import org.openmetadata.service.jdbi3.OntologyReferenceDAO.EdgeAxiomRow;
+import org.openmetadata.service.jdbi3.TimeSeriesDAOs.ProfilerDataTimeSeriesDAO;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
+import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.RestUtil;
 
 /**
@@ -83,18 +92,26 @@ public final class NativeOntologyDataGraphService {
   private final OntologyConceptRepository concepts;
   private final ViewPermissionFilter visibility;
   private final ReferenceLookup references;
+  private final OntologyCountReader counts;
 
   public NativeOntologyDataGraphService(
       final CollectionDAO dao,
       final OntologyConceptBindingStore store,
       final OntologyConceptRepository concepts,
       final Authorizer authorizer,
-      final ReferenceLookup references) {
+      final ReferenceLookup references,
+      final Function<String, EntityRepository<?>> repositories) {
     this.dao = dao;
     this.store = store;
     this.concepts = concepts;
     this.visibility = new ViewPermissionFilter(authorizer);
     this.references = references;
+    this.counts =
+        new OntologyCountReader(
+            dao,
+            store,
+            new OntologyBindingAccess(authorizer, repositories),
+            (access, refs, operation) -> viewableIds(access, refs, operation));
   }
 
   /** The caller's right to view the ontology itself is checked by the resource. */
@@ -105,9 +122,13 @@ public final class NativeOntologyDataGraphService {
             access,
             store.boundConcepts(ontologyId, query.limit(), query.offset()),
             query.assetsPerConcept());
+    addProfileFacts(access, clusters);
+    final var responses = clusters.stream().map(Cluster::response).toList();
+    final var edges = edges(access, ontologyId, clusters, query.edgeLimit());
+    addCounts(access, responses, edges);
     return new NativeOntologyDataGraph()
-        .withClusters(clusters.stream().map(Cluster::response).toList())
-        .withEdges(edges(access, ontologyId, clusters, query.edgeLimit()))
+        .withClusters(responses)
+        .withEdges(edges)
         .withLineageEdges(lineage(clusters, query.lineageEdgeLimit()))
         .withPaging(
             new Paging()
@@ -138,6 +159,122 @@ public final class NativeOntologyDataGraphService {
       }
     }
     return List.copyOf(clusters);
+  }
+
+  /**
+   * Tables the caller may view the data profile of gain the facts of their latest stored profile,
+   * read for all tables of the page with one query. A table without a profile, or one the caller
+   * may not profile-view, is left as it is.
+   */
+  void addProfileFacts(final Access access, final List<Cluster> clusters) {
+    fillProfileFacts(
+        access,
+        clusters.stream()
+            .flatMap(cluster -> cluster.response().getAssets().stream())
+            .map(
+                asset ->
+                    new FactSlot(
+                        asset.getAsset(),
+                        facts ->
+                            asset
+                                .withRowCount(facts.rowCount())
+                                .withProfiledAt(facts.profiledAt())
+                                .withSampled(facts.sampled())))
+            .toList());
+  }
+
+  /**
+   * Gives each cluster the records of its class and each edge the links of its relation, as the
+   * stored profiles of identity tables state them. The edges' classes are read whether or not they
+   * have a cluster in this response. All of it is read once for the response, whatever its size.
+   */
+  void addCounts(
+      final Access access,
+      final List<NativeOntologyAssetCluster> clusters,
+      final List<NativeOntologyConceptEdge> edges) {
+    final var relations = edges.stream().map(NativeOntologyDataGraphService::relation).toList();
+    final var read =
+        counts.read(
+            access,
+            clusters.stream().map(cluster -> cluster.getConcept().getId()).toList(),
+            relations);
+    clusters.forEach(
+        cluster -> cluster.withRecords(read.records().get(cluster.getConcept().getId())));
+    for (int index = 0; index < edges.size(); index++) {
+      edges.get(index).withLinks(read.links().get(relations.get(index)));
+    }
+  }
+
+  private static OntologyCountRules.Relation relation(final NativeOntologyConceptEdge edge) {
+    return new OntologyCountRules.Relation(
+        edge.getFromConceptId(),
+        edge.getToConceptId(),
+        edge.getProperty() == null ? null : edge.getProperty().getId());
+  }
+
+  /** The same facts, under the same rules, for the tables of one page of a concept's bindings. */
+  void addProfileFacts(final Access access, final OntologyConceptBindingsResponse page) {
+    fillProfileFacts(
+        access,
+        page.getAssets().stream()
+            .map(
+                asset ->
+                    new FactSlot(
+                        asset.getAsset(),
+                        facts ->
+                            asset
+                                .withRowCount(facts.rowCount())
+                                .withProfiledAt(facts.profiledAt())
+                                .withSampled(facts.sampled())))
+            .toList());
+  }
+
+  private void fillProfileFacts(final Access access, final List<FactSlot> slots) {
+    final Map<String, List<FactSlot>> tables = new LinkedHashMap<>();
+    for (final var slot : slots) {
+      final var reference = slot.reference();
+      if (Entity.TABLE.equals(reference.getType())
+          && !nullOrEmpty(reference.getFullyQualifiedName())) {
+        tables
+            .computeIfAbsent(
+                FullyQualifiedName.buildHash(reference.getFullyQualifiedName()),
+                hash -> new ArrayList<>())
+            .add(slot);
+      }
+    }
+    final var permitted =
+        viewableIds(
+            access,
+            tables.values().stream().map(group -> group.getFirst().reference()).toList(),
+            MetadataOperation.VIEW_DATA_PROFILE);
+    final var fqns =
+        tables.values().stream()
+            .map(List::getFirst)
+            .filter(slot -> permitted.contains(slot.reference().getId()))
+            .map(slot -> slot.reference().getFullyQualifiedName())
+            .toList();
+    if (!fqns.isEmpty()) {
+      latestProfileFacts(fqns)
+          .forEach((hash, facts) -> tables.get(hash).forEach(slot -> slot.sink().accept(facts)));
+    }
+  }
+
+  private Map<String, TableProfileFacts> latestProfileFacts(final List<String> fqns) {
+    final Map<String, TableProfileFacts> facts = new HashMap<>();
+    for (final var record :
+        dao.profilerDataTimeSeriesDao()
+            .getLatestExtensionsBatch(fqns, ProfilerDataTimeSeriesDAO.TABLE_PROFILE_EXTENSION)) {
+      final var profile = JsonUtils.readValue(record.json(), EntityProfile.class);
+      final var data =
+          profile == null || profile.getProfileData() == null
+              ? null
+              : TableProfileFacts.from(
+                  JsonUtils.convertValue(profile.getProfileData(), TableProfile.class));
+      if (data != null) {
+        facts.merge(record.entityFQNHash(), data, TableProfileFacts::latest);
+      }
+    }
+    return facts;
   }
 
   private Map<UUID, VisibleSummary> visibleBindings(
@@ -190,13 +327,20 @@ public final class NativeOntologyDataGraphService {
   }
 
   Set<UUID> viewableIds(final Access access, final List<EntityReference> references) {
+    return viewableIds(access, references, MetadataOperation.VIEW_BASIC);
+  }
+
+  Set<UUID> viewableIds(
+      final Access access,
+      final List<EntityReference> references,
+      final MetadataOperation operation) {
     if (references.isEmpty()) {
       return Set.of();
     }
     if (DefaultAuthorizer.getSubjectContext(access.securityContext()).isAdmin()) {
       return references.stream().map(EntityReference::getId).collect(Collectors.toSet());
     }
-    return visibility.viewableIds(access.securityContext(), references);
+    return visibility.viewableIds(access.securityContext(), operation, references);
   }
 
   private Map<UUID, EntityReference> previewReferences(final Map<UUID, VisibleSummary> summaries) {
@@ -476,6 +620,9 @@ public final class NativeOntologyDataGraphService {
                   : null);
     }
   }
+
+  /** A table reference on a page, and where its profile facts go once they are read. */
+  private record FactSlot(EntityReference reference, Consumer<TableProfileFacts> sink) {}
 
   record Cluster(OntologyConcept concept, NativeOntologyAssetCluster response) {}
 }

@@ -18,6 +18,7 @@ import type {
 import type { UIEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Key } from 'react-aria-components';
+import { useTranslation } from 'react-i18next';
 import { QUERY_BUILDER_POPOVER_CLASS } from '../queryBuilder/types';
 import { isNearScrollBottom } from '../ScrollUtils';
 
@@ -56,6 +57,7 @@ const OMMultiSelectWidget = ({
   asyncFetch,
   useAsyncSearch,
 }: MultiSelectWidgetProps) => {
+  const { t } = useTranslation();
   const valueArray = Array.isArray(value) ? value.map(String) : [];
   const isAsync = Boolean(useAsyncSearch && asyncFetch);
 
@@ -229,6 +231,7 @@ const OMMultiSelectWidget = ({
       className="tw:contents"
       data-testid="advanced-search-value-multiselect">
       <Autocomplete
+        aria-label={t('label.value')}
         isDisabled={readonly}
         items={allItems}
         placeholder={placeholder ?? 'Select'}

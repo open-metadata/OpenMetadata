@@ -392,6 +392,47 @@ export const QualitySuccess: Story = {
   ),
 };
 
+// An open incident shows in a strip below the card, in the status colour.
+export const OpenIncident: Story = {
+  render: () => (
+    <ContextCard family="data">
+      <ContextCard.Status
+        label="2 tests failing"
+        status="error"
+        time={ago(40 * MINUTE)}
+      />
+      <ContextCard.Header
+        icon={Table}
+        path={['snowflake_prod', 'ecommerce_db', 'shopify']}
+        title="dim_address_clean"
+        typeLabel="Table"
+      />
+      <ContextCard.Description text="Cleaned address dimension, one row per customer shipping address." />
+      <ContextCard.Pills
+        pills={[
+          { label: 'Tier', value: 'Tier 1' },
+          { label: 'Rows', value: 14_200 },
+          { label: 'Columns', value: 12 },
+        ]}
+      />
+      <ContextCard.Rows
+        rows={[
+          owners('Analytics Team', 'Laura Gómez'),
+          {
+            kind: 'chips',
+            id: 'tags',
+            label: 'Tags',
+            chips: [tagChip('PII.Sensitive'), tagChip('Data Eng.')],
+          },
+        ]}
+      />
+      <ContextCard.Strip tone="error">
+        Incident · Open · Severity 2 · Alec Kane
+      </ContextCard.Strip>
+    </ContextCard>
+  ),
+};
+
 // ─── Edge cases ─────────────────────────────────────────────────────────────
 
 const TableHeader = ({ title = 'dim_address_clean' }: { title?: string }) => (

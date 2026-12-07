@@ -10,8 +10,10 @@ import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.configuration.apps.AppPrivateConfig;
@@ -182,6 +184,62 @@ public class ApplicationHandler {
       throw AppException.byMessage(
           app.getName(), "triggerOnDemand", e.getMessage(), Response.Status.INTERNAL_SERVER_ERROR);
     }
+  }
+
+  /**
+   * Ask the application to check the configuration that is about to be stored. The instance comes
+   * from its constructor alone: {@code init} registers the app in the application context and the
+   * install steps schedule it, and neither must happen for a configuration that may be refused. An
+   * application that inherits the default check is not built, because that check accepts every
+   * configuration.
+   */
+  public void validateConfigurationForSave(
+      App app, CollectionDAO daoCollection, SearchRepository searchRepository) {
+    try {
+      Optional<Class<? extends AbstractNativeApplication>> nativeClass =
+          findNativeApplicationClass(app.getClassName())
+              .filter(ApplicationHandler::declaresOwnSaveCheck);
+      if (nativeClass.isPresent()) {
+        nativeClass
+            .get()
+            .getDeclaredConstructor(CollectionDAO.class, SearchRepository.class)
+            .newInstance(daoCollection, searchRepository)
+            .validateConfigForSave(configurationAsMap(app));
+      }
+    } catch (NoSuchMethodException
+        | InvocationTargetException
+        | InstantiationException
+        | IllegalAccessException e) {
+      LOG.error("Failed to check the configuration of application {}", app.getName(), e);
+      throw AppException.byMessage(
+          app.getName(), "validateConfig", e.getMessage(), Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  private static Optional<Class<? extends AbstractNativeApplication>> findNativeApplicationClass(
+      String className) {
+    try {
+      Class<?> clz = Class.forName(className);
+      return AbstractNativeApplication.class.isAssignableFrom(clz)
+          ? Optional.of(clz.asSubclass(AbstractNativeApplication.class))
+          : Optional.empty();
+    } catch (ClassNotFoundException e) {
+      return Optional.empty();
+    }
+  }
+
+  private static boolean declaresOwnSaveCheck(Class<? extends AbstractNativeApplication> clz) {
+    try {
+      return clz.getMethod("validateConfigForSave", Map.class).getDeclaringClass()
+          != AbstractNativeApplication.class;
+    } catch (NoSuchMethodException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static Map<String, Object> configurationAsMap(App app) {
+    Map<String, Object> configuration = JsonUtils.getMap(app.getAppConfiguration());
+    return configuration == null ? new HashMap<>() : configuration;
   }
 
   public void installApplication(
