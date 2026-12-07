@@ -21,6 +21,7 @@ import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DOMAINS } from '../fixtures/domains';
 import { ADMIN, DATA_CONSUMER, Persona } from '../fixtures/personas';
+import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import { classificationOf, serveClassificationPage, tagOf } from './tagPage';
@@ -67,6 +68,9 @@ describe('Classification tags', suiteTimeout(150_000), () => {
       TAG,
     ]);
     const toggle = await openClassification(ADMIN);
+    // The switch is also disabled until the classification's permissions,
+    // fetched after it, arrive; only then does disabled mean the rule held.
+    await networkIdle();
 
     await expect.element(toggle).toBeDisabled();
   });
@@ -74,6 +78,9 @@ describe('Classification tags', suiteTimeout(150_000), () => {
   test('a role without EditAll sees the switch but cannot use it', async () => {
     serveClassificationPage(DATA_CONSUMER, CLASSIFICATION, [TAG]);
     const toggle = await openClassification(DATA_CONSUMER);
+    // The switch is also disabled until the classification's permissions,
+    // fetched after it, arrive; only then does disabled mean the rule held.
+    await networkIdle();
 
     await expect.element(toggle).toBeDisabled();
   });

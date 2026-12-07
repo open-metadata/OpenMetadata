@@ -14,10 +14,11 @@
 /**
  * A data contract on a database schema, from
  * playwright/e2e/Pages/DataContractSchemaContract.spec.ts: links to the
- * contract land on its asset's Contract tab, a table shows an approved schema
- * contract as inherited (and a draft one not at all), and the asset activity
- * feeds show and link the contract's events. Real pages; only the network is
- * mocked. What the server answers is
+ * contract land on its asset's Contract tab, a table shows an inherited schema
+ * contract (and, with none, offers to add one), and the asset activity feeds
+ * show and link the contract's events. Real pages; only the network is
+ * mocked. That only an approved schema contract is inherited, and what the
+ * server answers, is
  * DataContractInheritanceIT#aTableInheritsOnlyAnApprovedSchemaContract and
  * ActivityResourceIT#test_getEntityActivity_includesItsDataContractActivity.
  */
@@ -177,7 +178,7 @@ describe('Data contract on a database schema', suiteTimeout(120_000), () => {
     await expect.element(headerIcon()).toBeVisible();
   });
 
-  test('a table under a draft schema contract has none', async () => {
+  test('a table with no contract offers to add one', async () => {
     serveDataContracts(TABLE);
     await mountEntityPage(entityConfig('Table'), ADMIN);
     await openContractTab();

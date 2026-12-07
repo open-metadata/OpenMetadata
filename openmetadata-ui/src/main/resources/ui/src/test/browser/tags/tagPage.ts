@@ -13,7 +13,7 @@
 import { applyPatch, deepClone, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { expect } from 'vitest';
-import { Locator, page, userEvent } from 'vitest/browser';
+import { page } from 'vitest/browser';
 import { CreateTag } from '../../../generated/api/classification/createTag';
 import {
   Classification,
@@ -68,8 +68,12 @@ export const tagOf = (
 });
 
 export interface TagServer extends EntityServer<Tag> {
-  /** Each hard delete (`DELETE /tags/{id}`) the page sent, by id. */
-  hardDeletes: string[];
+  /** Each `DELETE /tags/{id}` the page sent: the id and its delete flags. */
+  hardDeletes: {
+    id: string;
+    hardDelete: string | null;
+    recursive: string | null;
+  }[];
   /** Every search the page sent. */
   searches: URLSearchParams[];
 }
@@ -91,8 +95,13 @@ export const serveTagPage = (
   server.hardDeletes = [];
   servePersona(persona, () => server.current());
   worker.use(
-    http.delete('/api/v1/tags/:id', ({ params }) => {
-      server.hardDeletes.push(String(params.id));
+    http.delete('/api/v1/tags/:id', ({ params, request }) => {
+      const { searchParams } = new URL(request.url);
+      server.hardDeletes.push({
+        id: String(params.id),
+        hardDelete: searchParams.get('hardDelete'),
+        recursive: searchParams.get('recursive'),
+      });
 
       return HttpResponse.json(server.current());
     }),
@@ -190,20 +199,4 @@ export const serveClassificationPage = (
   );
 
   return { server, tagLists, patches, creates, exports };
-};
-
-/**
- * Replaces the block editor's text. Clears it through the editor's own
- * select-all first: `fill` sets the DOM selection, which ProseMirror can read
- * a beat late, and the text is then appended to what was there.
- */
-export const replaceEditorText = async (editor: Locator, text: string) => {
-  await userEvent.click(editor);
-  await userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}{Backspace}');
-
-  await expect.poll(() => editor.element().textContent).toBe('');
-
-  await userEvent.fill(editor, text);
-
-  await expect.poll(() => editor.element().textContent).toBe(text);
 };

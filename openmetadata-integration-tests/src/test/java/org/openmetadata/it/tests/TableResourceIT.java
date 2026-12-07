@@ -2,6 +2,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -3652,9 +3653,11 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   void patch_addOneTagRemoveAnother_keepsAppliedByOnTheKeptTag(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = client.tables().create(createRequest(ns.prefix("patch_keep_applied_by"), ns));
-    Table seeded = client.tables().get(table.getId().toString(), "tags");
+    // Seeded by another user so that re-stamping the kept tag with the admin's save would show.
+    OpenMetadataClient seeder = SdkClients.user1Client();
+    Table seeded = seeder.tables().get(table.getId().toString(), "tags");
     seeded.setTags(List.of(personalDataTagLabel(), piiSensitiveTagLabel()));
-    client.tables().update(table.getId().toString(), seeded);
+    seeder.tables().update(table.getId().toString(), seeded);
 
     Table before = client.tables().get(table.getId().toString(), "tags");
     TagLabel kept =
@@ -3662,7 +3665,9 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
             .filter(t -> t.getTagFQN().equals(personalDataTagLabel().getTagFQN()))
             .findFirst()
             .orElseThrow();
-    assertNotNull(kept.getAppliedBy());
+    String seededBy = kept.getAppliedBy();
+    assertNotNull(seededBy);
+    assertNotEquals("admin", seededBy);
     Classification classification =
         client
             .classifications()
@@ -3694,7 +3699,8 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
             .filter(t -> t.getTagFQN().equals(kept.getTagFQN()))
             .findFirst()
             .orElseThrow();
-    assertEquals(kept.getAppliedBy(), survivor.getAppliedBy());
+    assertEquals(seededBy, survivor.getAppliedBy());
+    assertEquals(kept.getAppliedAt(), survivor.getAppliedAt());
   }
 
   @Test

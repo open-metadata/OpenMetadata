@@ -59,6 +59,7 @@ import {
   serveSuggestions,
 } from '../fixtures/dataContracts';
 import { ADMIN } from '../fixtures/personas';
+import { networkIdle } from '../network';
 import { suiteTimeout } from '../timeouts';
 import {
   editorTab,
@@ -425,6 +426,10 @@ export const describeContractLifecycle = (label: ContractLabel) => {
           await expect.element(badge).toHaveTextContent('Contract Failed');
         } else {
           await expect.element(tab).not.toBeInTheDocument();
+          // The badge would be absent anyway until the contract, with its
+          // latest result, has been answered.
+          await networkIdle();
+
           expect(badge.query()).toBeNull();
         }
       }

@@ -24,7 +24,11 @@ import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { ProviderType } from '../../../generated/entity/classification/classification';
 import { AggregationRequest } from '../../../generated/search/aggregationRequest';
-import { setUserOwners, USERS } from '../entity-matrix/entityMatrix';
+import {
+  replaceEditorText,
+  setUserOwners,
+  USERS,
+} from '../entity-matrix/entityMatrix';
 import {
   PanelEntity,
   PANEL_ENTITIES,
@@ -36,7 +40,6 @@ import { currentUrl, renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
   classificationOf,
-  replaceEditorText,
   serveClassificationPage,
   serveTagPage,
   tagOf,
@@ -113,10 +116,10 @@ describe('Classification page', suiteTimeout(150_000), () => {
     await expect.poll(currentUrl).toBe(`/tags/${FIRST.name}`);
     await expect
       .element(sidePanelItem(FIRST).getByTestId('filter-count'))
-      .toHaveTextContent('1');
+      .toHaveTextContent(/^1$/);
     await expect
       .element(sidePanelItem(SECOND).getByTestId('filter-count'))
-      .toHaveTextContent('7');
+      .toHaveTextContent(/^7$/);
   });
 
   test('switching classifications shows the other’s tags, and a reload shows the same page', async () => {
@@ -143,7 +146,7 @@ describe('Classification page', suiteTimeout(150_000), () => {
 
     await expect
       .element(sidePanelItem(FIRST).getByTestId('filter-count'))
-      .toHaveTextContent('1');
+      .toHaveTextContent(/^1$/);
   });
 
   test('an owner is added to and removed from the classification', async () => {
@@ -349,7 +352,7 @@ describe('Classification page', suiteTimeout(150_000), () => {
         .element(page.getByTestId(`usage-count-${USED.name}`), {
           timeout: scaled(60_000),
         })
-        .toHaveTextContent('2');
+        .toHaveTextContent(/^2$/);
 
       return aggregations;
     };
@@ -359,7 +362,7 @@ describe('Classification page', suiteTimeout(150_000), () => {
 
       await expect
         .element(page.getByTestId(`usage-count-${UNUSED.name}`))
-        .toHaveTextContent('0');
+        .toHaveTextContent(/^0$/);
 
       expect(
         page.getByTestId(`usage-count-${UNUSED.name}`).element().tagName

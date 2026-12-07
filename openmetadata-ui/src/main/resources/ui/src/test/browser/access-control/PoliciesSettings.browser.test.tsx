@@ -28,7 +28,7 @@ import {
   Operation,
   Policy,
 } from '../../../generated/entity/policies/policy';
-import { openPicker } from '../entity-matrix/entityMatrix';
+import { openPicker, replaceEditorText } from '../entity-matrix/entityMatrix';
 import {
   DATA_CONSUMER_POLICY,
   ORGANIZATION,
@@ -205,9 +205,13 @@ describe('Settings › Policies', suiteTimeout(150_000), () => {
     const server = serveAccessControl({ policies: [POLICY] });
     await mount(policyUrl(POLICY), page.getByTestId('edit-description'));
     await openPicker(page.getByTestId('edit-description'), editor());
-    await userEvent.click(editor());
-    await userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}{Backspace}');
-    await userEvent.keyboard('Updated policy description');
+
+    // Filling before the editor loads the current text appends to it.
+    await expect
+      .element(editor())
+      .toHaveTextContent(POLICY.description as string);
+
+    await replaceEditorText(editor(), 'Updated policy description');
     await userEvent.click(page.getByTestId('save'));
 
     await expect

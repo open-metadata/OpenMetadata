@@ -19,18 +19,16 @@
  */
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { setUserOwners, USERS } from '../entity-matrix/entityMatrix';
+import {
+  replaceEditorText,
+  setUserOwners,
+  USERS,
+} from '../entity-matrix/entityMatrix';
 import { ADMIN, DATA_CONSUMER, DATA_STEWARD } from '../fixtures/personas';
 import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
 import { suiteTimeout } from '../timeouts';
-import {
-  classificationOf,
-  openTagPage,
-  replaceEditorText,
-  serveTagPage,
-  tagOf,
-} from './tagPage';
+import { classificationOf, openTagPage, serveTagPage, tagOf } from './tagPage';
 
 const CLASSIFICATION = classificationOf('PwTags', 1, {
   mutuallyExclusive: true,
@@ -68,6 +66,11 @@ describe('Tag page', suiteTimeout(150_000), () => {
       if (canManage) {
         await expect.element(page.getByTestId('manage-button')).toBeVisible();
       } else {
+        // The domain widget is lazy; until it mounts, add-domain is absent anyway.
+        await expect
+          .element(page.getByTestId('KnowledgePanel.Domain'))
+          .toHaveTextContent(/domain/i);
+
         expect(page.getByTestId('manage-button').query()).toBeNull();
         expect(page.getByTestId('add-domain').query()).toBeNull();
       }
@@ -194,7 +197,9 @@ describe('Tag page', suiteTimeout(150_000), () => {
       page.getByTestId('delete-modal').getByTestId('confirm-button')
     );
 
-    await expect.poll(() => server.hardDeletes).toEqual([TAG.id]);
+    await expect
+      .poll(() => server.hardDeletes)
+      .toEqual([{ id: TAG.id, hardDelete: 'true', recursive: 'true' }]);
     await expect.poll(currentUrl).toBe(`/tags/${CLASSIFICATION.name}`);
   });
 

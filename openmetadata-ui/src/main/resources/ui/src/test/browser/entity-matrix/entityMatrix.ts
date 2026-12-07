@@ -666,6 +666,22 @@ export const updateDisplayName = async (server: EntityServer<EntityLike>) => {
 export const DESCRIPTION =
   'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Phasellus varius quam eu mi ullamcorper, in porttitor magna mollis.';
 
+/**
+ * Replaces the block editor's text. Clears it through the editor's own
+ * select-all first: `fill` sets the DOM selection, which ProseMirror can read
+ * a beat late, and the text is then appended to what was there.
+ */
+export const replaceEditorText = async (editor: Locator, text: string) => {
+  await userEvent.click(editor);
+  await userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}{Backspace}');
+
+  await expect.poll(() => editor.element().textContent).toBe('');
+
+  await userEvent.fill(editor, text);
+
+  await expect.poll(() => editor.element().textContent).toBe(text);
+};
+
 /** Opens the rich-text editor from `trigger`, replaces its text and saves. */
 export const saveDescription = async (trigger: Locator, text: string) => {
   // The block editor has no role or test id of its own; find it by class.

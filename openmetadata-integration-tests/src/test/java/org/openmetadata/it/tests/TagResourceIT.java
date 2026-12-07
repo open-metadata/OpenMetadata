@@ -35,10 +35,13 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.AddTagToAssetsRequest;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
@@ -55,6 +58,7 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpClient;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -684,7 +688,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withDescription("Tag a user owns"));
     UUID ownerId = testUser1().getId();
 
-    tag.setOwners(java.util.List.of(testUser1().getEntityReference()));
+    tag.setOwners(List.of(testUser1().getEntityReference()));
     patchEntity(tag.getId().toString(), tag);
 
     // testUser1 is shared and owns many assets; narrow to this tag so paging cannot hide it.
@@ -730,14 +734,13 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
   @Test
   void post_tagWithDomain_keepsTheDomain(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
-    org.openmetadata.schema.entity.domains.Domain domain =
+    Domain domain =
         client
             .domains()
             .create(
-                new org.openmetadata.schema.api.domains.CreateDomain()
+                new CreateDomain()
                     .withName(ns.shortPrefix("tag_create_domain"))
-                    .withDomainType(
-                        org.openmetadata.schema.api.domains.CreateDomain.DomainType.AGGREGATE)
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
                     .withDescription("Domain the new tag is created in"));
     Classification classification = createClassification(ns);
 
@@ -747,7 +750,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withName(ns.shortPrefix("tag_with_domain"))
                 .withClassification(classification.getFullyQualifiedName())
                 .withDescription("Tag created with a domain")
-                .withDomains(java.util.List.of(domain.getFullyQualifiedName())));
+                .withDomains(List.of(domain.getFullyQualifiedName())));
 
     Tag fetched = client.tags().get(tag.getId().toString(), "domains");
     assertEquals(1, fetched.getDomains().size());
@@ -978,7 +981,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
             + ")";
     String body =
         mapper.writeValueAsString(
-            new org.openmetadata.schema.search.AggregationRequest()
+            new AggregationRequest()
                 .withIndex("all")
                 .withFieldName("tags.tagFQN")
                 .withFieldValue(fieldValue)
@@ -999,7 +1002,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                                   HttpMethod.POST,
                                   "/v1/search/aggregate",
                                   body,
-                                  org.openmetadata.sdk.network.RequestOptions.builder().build()))
+                                  RequestOptions.builder().build()))
                       .path("aggregations")
                       .path("sterms#tags.tagFQN")
                       .path("buckets");
@@ -1072,18 +1075,17 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
 
     Classification withOwner =
         client.classifications().get(classification.getId().toString(), "owners");
-    withOwner.setOwners(java.util.List.of(testUser1().getEntityReference()));
+    withOwner.setOwners(List.of(testUser1().getEntityReference()));
     client.classifications().update(classification.getId().toString(), withOwner);
 
-    java.util.List<org.openmetadata.schema.type.EntityReference> owners =
-        client.tags().get(tag.getId().toString(), "owners").getOwners();
+    List<EntityReference> owners = client.tags().get(tag.getId().toString(), "owners").getOwners();
     assertEquals(1, owners.size());
     assertEquals(testUser1().getId(), owners.get(0).getId());
     assertTrue(owners.get(0).getInherited(), "The owner is inherited from the classification");
 
     Classification withoutOwner =
         client.classifications().get(classification.getId().toString(), "owners");
-    withoutOwner.setOwners(java.util.List.of());
+    withoutOwner.setOwners(List.of());
     client.classifications().update(classification.getId().toString(), withoutOwner);
 
     assertTrue(client.tags().get(tag.getId().toString(), "owners").getOwners().isEmpty());

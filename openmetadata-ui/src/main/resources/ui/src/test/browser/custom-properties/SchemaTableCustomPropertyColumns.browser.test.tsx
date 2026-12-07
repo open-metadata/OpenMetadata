@@ -62,10 +62,16 @@ describe(
       const child = entity.child as ChildServer;
 
       await expect.element(grid().getByText(FIRST.name)).toBeVisible();
-      await expect.element(header()).not.toBeInTheDocument();
 
       await userEvent.click(page.getByTestId('column-dropdown'));
-      await userEvent.click(page.getByTestId(`column-menu-item-${COLUMN_KEY}`));
+      const menuItem = page.getByTestId(`column-menu-item-${COLUMN_KEY}`);
+
+      // The property is only offered once its type has loaded; before that
+      // the header would be absent whatever the default.
+      await expect.element(menuItem).toBeVisible();
+      await expect.element(header()).not.toBeInTheDocument();
+
+      await userEvent.click(menuItem);
       await userEvent.keyboard('{Escape}');
 
       await expect
