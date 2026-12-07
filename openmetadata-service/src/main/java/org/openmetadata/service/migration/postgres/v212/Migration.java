@@ -18,6 +18,7 @@ import static org.openmetadata.service.migration.utils.DataMigrationStep.runOnce
 
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
+import org.openmetadata.service.migration.utils.v212.DashboardChartLineageBackfill;
 import org.openmetadata.service.migration.utils.v212.DataProductLineageRebuild;
 import org.openmetadata.service.migration.utils.v212.DataProductLineageSelfLoopRepair;
 import org.openmetadata.service.migration.utils.v212.LogicalTestSuitePipelineMigration;
@@ -43,6 +44,14 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         LogicalTestSuitePipelineMigration.STEP_NAME,
         () -> LogicalTestSuitePipelineMigration.migrate(handle, POSTGRES));
+    // The server now keeps the Dashboard to Chart lineage edges. Released versions drew them from
+    // ingestion with a source an override run deletes. This runs before the data product lineage
+    // rebuild below so its counts include the edges it adds.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        DashboardChartLineageBackfill.STEP_NAME,
+        () -> DashboardChartLineageBackfill.backfillAll(handle, POSTGRES));
     // Released versions wrote data product lineage edges from a product to itself.
     runOnce(
         migrationDAO,
