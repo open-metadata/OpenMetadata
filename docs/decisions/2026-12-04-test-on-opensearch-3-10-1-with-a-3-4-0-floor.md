@@ -15,7 +15,7 @@ OpenMetadata:
 
 - OpenSearch 3.8 removed the default `own_index` role mapping (opensearch-project/security#6147).
   That mapping gave every user `cluster_composite_ops`: `_bulk`, alias changes, `reindex`, `mget`,
-  `msearch` and scroll. 3.10 also checks `indices:data/read/scroll/clear` separately.
+  `msearch` and scroll.
 - OpenSearch 3.10 rejects a `_score` ascending sort on a native `hybrid` query
   (opensearch-project/neural-search#2046).
 
@@ -27,9 +27,10 @@ OpenMetadata:
 - The minimum supported OpenSearch version stays **3.4.0** (OpenSearch 3.0 through 3.3 break staged
   ranking). Tests run on the pinned version only. Nothing in CI runs the floor.
 - An OpenSearch user restricted to an index prefix, on a cluster created on 3.8 or later, needs
-  `cluster_composite_ops` and `indices:data/read/scroll/clear` among its role's cluster
-  permissions. Without them every search write is rejected with 403. A cluster upgraded in place
-  keeps the old mapping and isn't affected.
+  `cluster_composite_ops` among its role's cluster permissions. Without it every search write is
+  rejected with 403. A cluster upgraded in place keeps the old mapping and isn't affected. It doesn't
+  need `indices:data/read/scroll/clear`: OpenMetadata never clears a scroll, and on a shared cluster
+  that permission would let one user clear every user's scrolls.
 - OpenMetadata sends no native `hybrid` query. If one is added, it must not sort by `_score`
   ascending, because 3.10 rejects that request.
 
