@@ -80,6 +80,8 @@ export type HoverCardRow =
 export interface HoverCardView {
   /** Picks the icon in the tile; the card component owns the type → icon map. */
   entityType: string;
+  /** A logo in the icon tile in place of the type glyph, such as a service's connector. */
+  iconSrc?: string;
   typeLabel: string;
   title: string;
   path: string[];

@@ -788,18 +788,21 @@ describe('Test EntityPopoverCard component', () => {
         );
       });
 
-      const expectedServiceType =
+      // The generic `service` type has no card config, so it keeps the shared
+      // fetcher; every service kind asks for the card's own fields.
+      const expectedCall =
         serviceType === EntityType.SERVICE
-          ? serviceType
-          : ServiceCategoryPlural[
-              serviceType as keyof typeof ServiceCategoryPlural
+          ? [serviceType, mockServiceFQN]
+          : [
+              ServiceCategoryPlural[
+                serviceType as keyof typeof ServiceCategoryPlural
+              ],
+              mockServiceFQN,
+              { fields: 'owners,tags' },
             ];
 
       await waitFor(() =>
-        expect(getServiceByFQN).toHaveBeenCalledWith(
-          expectedServiceType,
-          mockServiceFQN
-        )
+        expect(getServiceByFQN).toHaveBeenCalledWith(...expectedCall)
       );
     }
   });
@@ -958,7 +961,8 @@ describe('Test EntityPopoverCard component', () => {
 
     await waitFor(() =>
       expect(getIngestionPipelineByFqn).toHaveBeenCalledWith(
-        mockIngestionPipelineFQN
+        mockIngestionPipelineFQN,
+        { fields: 'pipelineStatuses' }
       )
     );
   });

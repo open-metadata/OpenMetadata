@@ -44,6 +44,13 @@ import {
   getColumnHoverCardView,
   getTableHoverCardView,
 } from './hoverCard.utils';
+import {
+  createServiceHoverCardConfig,
+  DATABASE_HOVER_CARD_CONFIG,
+  DATABASE_SCHEMA_HOVER_CARD_CONFIG,
+  INGESTION_PIPELINE_HOVER_CARD_CONFIG,
+  SERVICE_HOVER_CARD_TYPES,
+} from './serviceHoverCard.configs';
 
 // The live facts load their builders on first use: see hoverCard.facts.
 const loadFacts = () => import('./hoverCard.facts');
@@ -142,4 +149,15 @@ export const HOVER_CARD_CONFIGS: Partial<Record<string, HoverCardConfig>> = {
   [EntityType.FILE]: FILE_HOVER_CARD_CONFIG as HoverCardConfig,
   [EntityType.SPREADSHEET]: SPREADSHEET_HOVER_CARD_CONFIG as HoverCardConfig,
   [EntityType.WORKSHEET]: WORKSHEET_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DATABASE]: DATABASE_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.DATABASE_SCHEMA]:
+    DATABASE_SCHEMA_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.INGESTION_PIPELINE]:
+    INGESTION_PIPELINE_HOVER_CARD_CONFIG as HoverCardConfig,
+  ...Object.fromEntries(
+    SERVICE_HOVER_CARD_TYPES.map((entityType) => [
+      entityType,
+      createServiceHoverCardConfig(entityType) as HoverCardConfig,
+    ])
+  ),
 };
