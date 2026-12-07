@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2014 endpoints** across 75 resource packages · 2004 carry a summary.
+**2017 endpoints** across 75 resource packages · 2007 carry a summary.
 
 ## (root)
 
@@ -2307,6 +2307,9 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/users/resendRegistrationToken` | Resend Registration Token |
 | `PUT` | `/v1/users/restore` | Restore a soft deleted User. |
 | `PUT` | `/v1/users/revokeToken` | Revoke JWT Token for a Bot User |
+| `DELETE` | `/v1/users/security/sessions` | Sign out the current user's other sessions |
+| `GET` | `/v1/users/security/sessions` | List the current user's active sessions |
+| `DELETE` | `/v1/users/security/sessions/{handle}` | Revoke one of the current user's sessions |
 | `GET` | `/v1/users/security/token` | Get personal access token to User |
 | `PUT` | `/v1/users/security/token` | Provide access token to User |
 | `PUT` | `/v1/users/security/token/revoke` | Revoke personal access token to User |

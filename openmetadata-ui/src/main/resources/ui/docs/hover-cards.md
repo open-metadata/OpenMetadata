@@ -1,0 +1,68 @@
+# Entity hover cards
+
+Hovering or keyboard-focusing an entity link (`EntityPopOverCard`) opens a hover card: the core
+`ContextCard` inside `ContextHoverCard`. What the card shows for each entity type comes from a
+**hover-card config**.
+
+## Where things live
+
+| What | File |
+|---|---|
+| Config and view types | `src/utils/entity/hover-card/hoverCard.types.ts` |
+| OpenMetadata's configs (Table, Column) and the registry | `src/utils/entity/hover-card/hoverCard.configs.ts` |
+| Entity → card mapping, family map, live-fact merging | `src/utils/entity/hover-card/hoverCard.utils.ts` |
+| Live-fact loaders and builders (tests, incidents, profile), imported lazily | `src/utils/entity/hover-card/hoverCard.facts.ts` |
+| Fetching and caching | `src/hooks/entity/useEntityHoverCard.ts` |
+| The card's slots | `src/components/Entity/EntityHoverCardBody/EntityHoverCardBody.tsx` |
+| The trigger and overlay (unchanged props) | `src/components/common/PopOverCard/EntityPopOverCard.tsx` |
+| Cache lifetimes | ADR:2026-12-03-hover-card-data-lives-in-react-query |
+| The registration contract | ADR:2026-12-04-hover-card-types-register-through-get-hover-card-config |
+| Surface and slot limits | ADR:2026-11-06-floating-overlays-sit-on-bg-floating (v2) |
+
+## A config
+
+```ts
+const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
+  family: 'data',                         // the wash and icon-tile colour
+  fields: 'owners,tags,domains',          // what the GET-by-FQN asks for
+  toCard: (topic, fqn, t) => ({ ... }),   // entity → HoverCardView (data, no JSX)
+  liveFacts: [                            // optional: facts that need another request
+    {
+      id: 'lag',
+      pills: (t) => [{ id: 'lag', label: t('label.lag') }],  // skeletons while loading, "--" on failure
+      load: (topic, fqn, t) => getTopicLag(fqn).then((lag) => ({ pills: [...] })),
+    },
+  ],
+};
+```
+
+- `toCard` returns data (`HoverCardView`); the card component draws it, so configs stay free of
+  React and are unit-tested as plain functions.
+- View more uses `getEntityLink(entityType, fqn)`; set `viewMoreHref(fqn)` when the page is
+  somewhere else (a column opens its table's schema tab), or return `undefined` for none.
+- Set `fetch` only when `entityUtilClassBase.getEntityByFqn` has no handler for the type (a column
+  uses `/columns/name/{fqn}`).
+- Only quality types set `tone`; every other family keeps its colour whatever the status.
+- The card applies the slot limits itself (4 pills, 2 rows, 2 chips then `+N`), so list rows in
+  priority order and let the card cut.
+
+- **Tier** is stored as a `Tier.*` classification tag; the card shows it as a "Tier" pill and
+  leaves it out of the Tags row, so it never takes a chip slot.
+- A live fact can return a `strip` (`{ tone, label }`); the card shows it below the card on a tinted
+  frame. The Table config uses it for the most severe open incident on the table's test cases.
+
+A type with no config still gets the **minimal card**: name, type and path, then the description,
+owners and tags the entity carries. It is never blank.
+
+## Registering a type
+
+Add the config to `HOVER_CARD_CONFIGS` in `hoverCard.configs.ts`.
+
+**Collate** registers its own types by overriding `getHoverCardConfig` in
+`collate-ui/.../overrides/EntityUtilClassCollate.ts`, falling back to the base class:
+
+```ts
+public getHoverCardConfig(entityType: string) {
+  return COLLATE_HOVER_CARD_CONFIGS[entityType] ?? super.getHoverCardConfig(entityType);
+}
+```
