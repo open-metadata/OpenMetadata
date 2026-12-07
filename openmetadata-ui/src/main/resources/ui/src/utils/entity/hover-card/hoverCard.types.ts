@@ -90,6 +90,8 @@ export interface HoverCardView {
   badges?: HoverCardBadge[];
   /** Text beside the badges, such as an endpoint's path after its method. */
   visualText?: string;
+  /** Tag chips beside the badges, such as a tag card's own chip in its colour. */
+  visualTags?: TagLabel[];
   /** A one-line code preview, such as a query's SQL. */
   code?: string;
   pills: ContextCardPill[];
