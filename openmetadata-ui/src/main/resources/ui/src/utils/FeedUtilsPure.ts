@@ -14,7 +14,6 @@
 import type { AxiosError } from 'axios';
 import { isUndefined } from 'lodash';
 import { Marked } from 'marked';
-import type { Dispatch, SetStateAction } from 'react';
 import TurndownService from 'turndown';
 import { FQN_SEPARATOR_CHAR } from '../constants/char.constants';
 import { ROUTES } from '../constants/constants';
@@ -413,130 +412,76 @@ export const getFeedTotalCount = ({
 }: Pick<FeedCounts, 'conversationCount' | 'activityCount' | 'openTaskCount'>) =>
   conversationCount + activityCount + openTaskCount;
 
+type EntityTaskCounts = Pick<
+  FeedCounts,
+  'openTaskCount' | 'closedTaskCount' | 'totalTasksCount'
+>;
+
+type EntityActivityCounts = Pick<
+  FeedCounts,
+  'conversationCount' | 'activityCount'
+>;
+
+export const fetchEntityTaskCounts = async (
+  entityFqn: string
+): Promise<EntityTaskCounts> => {
+  const taskCounts = await getTaskCounts({ aboutEntity: entityFqn });
+
+  return {
+    openTaskCount: taskCounts.open ?? 0,
+    closedTaskCount: taskCounts.completed ?? 0,
+    totalTasksCount: taskCounts.total ?? 0,
+  };
+};
+
+/**
+ * Conversations and activity change-events live in separate stores; the
+ * entity feed shows both, so the count must include both.
+ */
+export const fetchEntityActivityCounts = async (
+  entityType: string,
+  entityFqn: string
+): Promise<EntityActivityCounts> => {
+  const [activityRes, conversations] = await Promise.all([
+    getEntityActivityByFqn(entityType, entityFqn, { days: 30, limit: 0 }),
+    listConversations({
+      entityLink: getEntityFeedLink(entityType, entityFqn),
+      includeFields: true,
+      limit: 1,
+    }),
+  ]);
+
+  return {
+    activityCount: activityRes?.paging?.total ?? 0,
+    conversationCount: conversations.paging.total ?? 0,
+  };
+};
+
+export const buildFeedCounts = (
+  tasks: EntityTaskCounts,
+  activity: EntityActivityCounts
+): FeedCounts => ({
+  ...tasks,
+  ...activity,
+  mentionCount: 0,
+  totalCount: getFeedTotalCount({
+    ...activity,
+    openTaskCount: tasks.openTaskCount,
+  }),
+});
+
+/** Kept for openmetadata-collate; new code uses useEntityFeedCounts. */
 export const getFeedCounts = async (
   entityType: string,
   entityFQN: string,
-  domainOrCallback: string | undefined | ((countValue: FeedCounts) => void),
-  callback?: (countValue: FeedCounts) => void
+  callback: (countValue: FeedCounts) => void
 ) => {
   try {
-    const domain =
-      typeof domainOrCallback === 'string' || domainOrCallback === undefined
-        ? domainOrCallback
-        : undefined;
-    const feedCountCallback =
-      typeof domainOrCallback === 'function' ? domainOrCallback : callback;
-
-    if (!feedCountCallback) {
-      return;
-    }
-
-    const [conversations, activityRes, taskCounts] = await Promise.all([
-      listConversations({
-        entityLink: getEntityFeedLink(entityType, entityFQN),
-        includeFields: true,
-        limit: 1,
-      }),
-      getEntityActivityByFqn(entityType, entityFQN, {
-        days: 30,
-        limit: 0,
-        domain,
-      }),
-      getTaskCounts({ aboutEntity: entityFQN, domain }),
+    const [tasks, activity] = await Promise.all([
+      fetchEntityTaskCounts(entityFQN),
+      fetchEntityActivityCounts(entityType, entityFQN),
     ]);
-
-    const conversationCount = conversations.paging.total ?? 0;
-    const mentionCount = 0;
-    const activityCount = activityRes?.paging?.total ?? 0;
-
-    const openTaskCount = taskCounts.open ?? 0;
-    const closedTaskCount = taskCounts.completed ?? 0;
-    const totalTasksCount = taskCounts.total ?? 0;
-
-    feedCountCallback({
-      conversationCount,
-      activityCount,
-      totalTasksCount,
-      openTaskCount,
-      closedTaskCount,
-      totalCount: getFeedTotalCount({
-        conversationCount,
-        activityCount,
-        openTaskCount,
-      }),
-      mentionCount,
-    });
-  } catch (err) {
-    showErrorToast(err as AxiosError, t('server.entity-feed-fetch-error'));
-  }
-};
-
-export const fetchEntityTaskCountsInto = async (
-  entityFqn: string,
-  setFeedCount: Dispatch<SetStateAction<FeedCounts>>,
-  domain?: string
-) => {
-  try {
-    const taskCounts = await getTaskCounts({ aboutEntity: entityFqn, domain });
-    setFeedCount((prev) => {
-      const openTaskCount = taskCounts.open ?? 0;
-      const closedTaskCount = taskCounts.completed ?? 0;
-      const totalTasksCount = taskCounts.total ?? 0;
-
-      return {
-        ...prev,
-        openTaskCount,
-        closedTaskCount,
-        totalTasksCount,
-        totalCount: getFeedTotalCount({
-          conversationCount: prev.conversationCount ?? 0,
-          activityCount: prev.activityCount ?? 0,
-          openTaskCount,
-        }),
-      };
-    });
-  } catch (err) {
-    showErrorToast(err as AxiosError, t('server.entity-feed-fetch-error'));
-  }
-};
-
-export const fetchEntityActivityCountInto = async (
-  entityType: string,
-  entityFqn: string,
-  setFeedCount: Dispatch<SetStateAction<FeedCounts>>,
-  domain?: string
-) => {
-  try {
-    // Conversations and activity change-events live in separate stores; the
-    // entity feed shows both, so the count must include both.
-    const [activityRes, conversations] = await Promise.all([
-      getEntityActivityByFqn(entityType, entityFqn, {
-        days: 30,
-        limit: 0,
-        domain,
-      }),
-      listConversations({
-        entityLink: getEntityFeedLink(entityType, entityFqn),
-        includeFields: true,
-        limit: 1,
-      }),
-    ]);
-    setFeedCount((prev) => {
-      const activityCount = activityRes?.paging?.total ?? 0;
-      const conversationCount = conversations.paging.total ?? 0;
-
-      return {
-        ...prev,
-        activityCount,
-        conversationCount,
-        mentionCount: 0,
-        totalCount: getFeedTotalCount({
-          conversationCount,
-          activityCount,
-          openTaskCount: prev.openTaskCount ?? 0,
-        }),
-      };
-    });
+    callback(buildFeedCounts(tasks, activity));
   } catch (err) {
     showErrorToast(err as AxiosError, t('server.entity-feed-fetch-error'));
   }
