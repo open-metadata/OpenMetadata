@@ -18,9 +18,26 @@ import {
   readMainCollapsedPreference,
 } from './sidebarPreference.utils';
 
+/*
+ * Dual-navigation rule (product decision, open-metadata/openmetadata-collate#9360):
+ *
+ *   "Expand where I am (whether it's the main nav or the sub nav).
+ *    Collapse where I came from."
+ *
+ * Example: Main Nav -> Context Center -> Articles. While the user works in
+ * Context Center:
+ *  - the main nav is collapsed to its icon rail, with Context Center's icon
+ *    highlighted: it tells them where they came from;
+ *  - the Context Center sub nav is expanded: it is where they are working.
+ *
+ * The user's preference is saved at browser level (localStorage, per device)
+ * only for the top-level main nav. Toggles inside a module are transient and
+ * reset on a module switch or reload. Only one full panel is open at a time.
+ * Record: ADR:2026-10-09-theme-and-sidebar-preferences-are-per-device (v3).
+ */
+
 /**
- * Main-nav collapse state. Dual-nav rule: expand where the user is, collapse
- * where they came from.
+ * Main-nav collapse state, following the dual-navigation rule above.
  *
  *  - Top level (no sub-nav): the user's collapse/expand is saved, so it
  *    survives module switches and reloads.
