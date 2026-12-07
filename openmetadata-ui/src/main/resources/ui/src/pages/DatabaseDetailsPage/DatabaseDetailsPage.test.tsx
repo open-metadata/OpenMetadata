@@ -22,9 +22,11 @@ import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
+import { RESTORE_POLL_INTERVAL_MS } from '../../hooks/entity/useAsyncRestore';
 import {
   getDatabaseDetailsByFQN,
   patchDatabaseDetails,
+  restoreDatabase,
   updateDatabaseVotes,
 } from '../../rest/databaseAPI';
 import {
@@ -164,6 +166,9 @@ const mockSchemaData = {
   paging: { after: 'ZMbpLOqQQsREk_7DmEOr', total: 12 },
 };
 
+// Whether the server holds the database as soft-deleted.
+const mockServerState = { deleted: false };
+
 const mockNavigate = jest.fn();
 const mockGetServiceDataAssetsTabPath = jest
   .fn()
@@ -259,6 +264,12 @@ jest.mock(
   })
 );
 
+jest.mock('../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
+  showInfoToast: jest.fn(),
+  showSuccessToast: jest.fn(),
+}));
+
 jest.mock('../../rest/databaseAPI', () => ({
   getDatabaseDetailsByFQN: jest
     .fn()
@@ -274,9 +285,10 @@ jest.mock('../../rest/databaseAPI', () => ({
         String(fields).includes('extension') &&
         String(fields).includes('dataProducts');
 
-      return Promise.resolve(
-        isFullFields ? mockFullDatabase : mockNarrowDatabase
-      );
+      return Promise.resolve({
+        ...(isFullFields ? mockFullDatabase : mockNarrowDatabase),
+        deleted: mockServerState.deleted,
+      });
     }),
   patchDatabaseDetails: jest
     .fn()
@@ -287,6 +299,13 @@ jest.mock('../../rest/databaseAPI', () => ({
     .mockImplementation(() => Promise.resolve(mockSchemaData)),
 
   updateDatabaseVotes: jest.fn().mockImplementation(() => Promise.resolve()),
+
+  restoreDatabase: jest.fn().mockImplementation(() =>
+    Promise.resolve({
+      jobId: 'restore-job-1',
+      message: 'Restore initiated successfully.',
+    })
+  ),
 }));
 
 jest.mock('../../utils/TablePureUtils', () => ({
@@ -367,6 +386,8 @@ jest.mock(
       ({
         afterDeleteAction,
         onUpdateVote,
+        onRestoreDataAsset,
+        isRestoring,
         dataAsset,
       }: {
         afterDeleteAction: (isSoftDelete?: boolean) => void;
@@ -374,8 +395,11 @@ jest.mock(
           data: { updatedVoteType: string },
           id: string
         ) => Promise<void>;
+        onRestoreDataAsset: () => Promise<boolean>;
+        isRestoring?: boolean;
         dataAsset?: {
           id?: string;
+          deleted?: boolean;
           domains?: unknown;
           followers?: unknown;
           extension?: unknown;
@@ -384,6 +408,11 @@ jest.mock(
       }) => (
         <div>
           <p>DataAssetsHeader</p>
+          {dataAsset?.deleted && <span data-testid="deleted-badge" />}
+          {isRestoring && <span data-testid="restoring-badge" />}
+          <button data-testid="restore" onClick={onRestoreDataAsset}>
+            restore
+          </button>
           <span data-testid="header-domains">
             {dataAsset?.domains ? 'has-domains' : 'no-domains'}
           </span>
@@ -718,5 +747,85 @@ describe('Test DatabaseDetails page', () => {
     expect(
       container.querySelector('[data-testid="header-data-products"]')
     ).toHaveTextContent('has-data-products');
+  });
+
+  describe('restore', () => {
+    beforeEach(() => {
+      mockServerState.deleted = true;
+    });
+
+    afterEach(() => {
+      mockServerState.deleted = false;
+    });
+
+    it('restores in the background and leaves the deleted state once the restore ends', async () => {
+      const { container } = renderWithQueryClient(
+        <MemoryRouter>
+          <DatabaseDetailsPage />
+        </MemoryRouter>
+      );
+
+      await findByTestId(container, 'deleted-badge');
+
+      await act(async () => {
+        fireEvent.click(await findByTestId(container, 'restore'));
+      });
+
+      expect(restoreDatabase).toHaveBeenCalledWith(mockFullDatabase.id, {
+        async: true,
+      });
+      expect(
+        container.querySelector('[data-testid="restoring-badge"]')
+      ).toBeInTheDocument();
+      expect(
+        container.querySelector('[data-testid="deleted-badge"]')
+      ).toBeInTheDocument();
+
+      // The server finishes; no socket event reaches the page, so its poll sees it.
+      mockServerState.deleted = false;
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(RESTORE_POLL_INTERVAL_MS);
+      });
+
+      expect(getDatabaseDetailsByFQN).toHaveBeenLastCalledWith(
+        'bigquery.shopify',
+        { include: 'all' }
+      );
+      expect(
+        container.querySelector('[data-testid="deleted-badge"]')
+      ).not.toBeInTheDocument();
+      expect(
+        container.querySelector('[data-testid="restoring-badge"]')
+      ).not.toBeInTheDocument();
+    });
+
+    it('treats a restore the server rejects as already done as restored', async () => {
+      (restoreDatabase as jest.Mock).mockImplementationOnce(() => {
+        // Another tab restored it after this page loaded.
+        mockServerState.deleted = false;
+
+        return Promise.reject({
+          isAxiosError: true,
+          response: { status: 400, data: { message: 'not in deleted state' } },
+        });
+      });
+      const { container } = renderWithQueryClient(
+        <MemoryRouter>
+          <DatabaseDetailsPage />
+        </MemoryRouter>
+      );
+
+      await findByTestId(container, 'deleted-badge');
+
+      await act(async () => {
+        fireEvent.click(await findByTestId(container, 'restore'));
+      });
+
+      await waitFor(() => {
+        expect(
+          container.querySelector('[data-testid="deleted-badge"]')
+        ).not.toBeInTheDocument();
+      });
+    });
   });
 });

@@ -25,6 +25,10 @@ import { EntityHistory } from '../generated/type/entityHistory';
 import { Include } from '../generated/type/include';
 import { Paging } from '../generated/type/paging';
 import { ListParams } from '../interface/API.interface';
+import {
+  AsyncRestoreOptions,
+  AsyncRestoreResponse,
+} from '../interface/entity/asyncRestore.interface';
 import { QueryVote } from '../interface/entity/vote.interface';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
@@ -165,27 +169,39 @@ export const getDatabaseSchemaDetailsByFQN = async (
   return response.data;
 };
 
-export const restoreDatabaseSchema = async (id: string) => {
+export function restoreDatabaseSchema(id: string): Promise<DatabaseSchema>;
+export function restoreDatabaseSchema(
+  id: string,
+  options: AsyncRestoreOptions
+): Promise<AsyncRestoreResponse>;
+export async function restoreDatabaseSchema(
+  id: string,
+  options?: AsyncRestoreOptions
+) {
   const response = await APIClient.put<
     RestoreRequestType,
-    AxiosResponse<DatabaseSchema>
-  >('/databaseSchemas/restore', {
-    id,
-  });
+    AxiosResponse<DatabaseSchema | AsyncRestoreResponse>
+  >('/databaseSchemas/restore', { id }, { params: options });
 
   return response.data;
-};
+}
 
-export const restoreDatabase = async (id: string) => {
+export function restoreDatabase(id: string): Promise<Database>;
+export function restoreDatabase(
+  id: string,
+  options: AsyncRestoreOptions
+): Promise<AsyncRestoreResponse>;
+export async function restoreDatabase(
+  id: string,
+  options?: AsyncRestoreOptions
+) {
   const response = await APIClient.put<
     RestoreRequestType,
-    AxiosResponse<Database>
-  >('/databases/restore', {
-    id,
-  });
+    AxiosResponse<Database | AsyncRestoreResponse>
+  >('/databases/restore', { id }, { params: options });
 
   return response.data;
-};
+}
 
 export const getDatabaseVersions = async (id: string) => {
   const url = `/databases/${id}/versions`;

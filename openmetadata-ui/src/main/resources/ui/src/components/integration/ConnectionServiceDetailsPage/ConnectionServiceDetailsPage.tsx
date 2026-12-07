@@ -13,6 +13,7 @@
 
 import {
   Badge,
+  Box,
   Button,
   Dropdown,
   FeaturedIcon,
@@ -20,7 +21,7 @@ import {
   Tabs,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Settings01 } from '@openmetadata/ui-core-components/icons';
+import { Loading01, Settings01 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { toString } from 'lodash';
@@ -60,6 +61,7 @@ import { EntityReference } from '../../../generated/entity/type';
 import { Include } from '../../../generated/type/include';
 import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
 import { useAuth } from '../../../hooks/authHooks';
+import { useAsyncRestore } from '../../../hooks/entity/useAsyncRestore';
 import { usePaging } from '../../../hooks/paging/usePaging';
 import { useActiveAnnouncements } from '../../../hooks/useActiveAnnouncements';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
@@ -95,7 +97,7 @@ import {
   shouldTestConnection,
 } from '../../../utils/ServicePureUtils';
 import serviceUtilClassBase from '../../../utils/ServiceUtilClassBase';
-import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
+import { showErrorToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback, {
   TAB_CONTENT_FALLBACK,
 } from '../../AppRouter/withSuspenseFallback';
@@ -378,22 +380,22 @@ const ConnectionServiceDetailsPage: React.FC = () => {
     }
   }, [activeTab]);
 
-  const handleRestoreService = useCallback(async () => {
-    try {
-      await restoreService(serviceCategory ?? '', serviceDetails.id);
-      showSuccessToast(
-        t('message.restore-entities-success', { entity: t('label.service') })
-      );
+  const { isRestoring, handleRestore: handleRestoreService } =
+    useAsyncRestore<ServicesType>({
+      entityLabel: t('label.service'),
+      entityId: serviceDetails.id,
+      restoreEntity: () =>
+        restoreService(serviceCategory ?? '', serviceDetails.id, {
+          async: true,
+        }),
+      fetchEntity: () =>
+        getServiceByFQN(serviceCategory ?? '', decodedFqn, {
+          include: Include.All,
+        }),
       // Refetch rather than patching local state: restoring revives the service's children too,
       // and the tabs read those from their own requests.
-      fetchServiceDetails();
-    } catch (error) {
-      showErrorToast(
-        error as AxiosError,
-        t('message.restore-entities-error', { entity: t('label.service') })
-      );
-    }
-  }, [serviceCategory, serviceDetails.id, t, fetchServiceDetails]);
+      onRestored: () => fetchServiceDetails(),
+    });
 
   const isServiceDeleted = useMemo(
     () => serviceDetails.deleted ?? false,
@@ -1047,6 +1049,7 @@ const ConnectionServiceDetailsPage: React.FC = () => {
                   {canEditAll && isServiceDeleted && (
                     <Dropdown.Item
                       id="restore"
+                      isDisabled={isRestoring}
                       label={t('label.restore')}
                       onAction={handleRestoreService}
                     />
@@ -1068,13 +1071,30 @@ const ConnectionServiceDetailsPage: React.FC = () => {
           // deleted switch is the only way in, so the state is easy to forget. Mirrors the
           // classic service header, testid included.
           isServiceDeleted ? (
-            <Badge
-              color="error"
-              data-testid="deleted-badge"
-              size="sm"
-              type="pill-color">
-              {t('label.deleted')}
-            </Badge>
+            <Box align="center" gap={2}>
+              <Badge
+                color="error"
+                data-testid="deleted-badge"
+                size="sm"
+                type="pill-color">
+                {t('label.deleted')}
+              </Badge>
+              {isRestoring && (
+                <Badge
+                  className="tw:gap-1"
+                  color="brand"
+                  data-testid="restoring-badge"
+                  role="status"
+                  size="sm"
+                  type="pill-color">
+                  <Loading01
+                    aria-hidden
+                    className="tw:size-3 tw:animate-spin"
+                  />
+                  <span>{t('label.restoring')}</span>
+                </Badge>
+              )}
+            </Box>
           ) : undefined
         }
         breadcrumb={

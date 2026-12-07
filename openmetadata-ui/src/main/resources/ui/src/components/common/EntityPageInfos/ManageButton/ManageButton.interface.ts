@@ -38,6 +38,8 @@ export interface ManageButtonProps {
   onAnnouncementClick?: () => void;
   /** Return true only after the entity has been restored successfully. */
   onRestoreEntity?: () => Promise<boolean>;
+  /** A restore is already running, so the restore action is disabled. */
+  isRestoring?: boolean;
   deleted?: boolean;
   editDisplayNamePermission?: boolean;
   onEditDisplayName?: (data: EntityName) => Promise<void>;

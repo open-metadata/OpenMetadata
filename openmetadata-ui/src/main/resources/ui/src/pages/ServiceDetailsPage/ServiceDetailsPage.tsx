@@ -103,6 +103,7 @@ import { Include } from '../../generated/type/include';
 import { Paging } from '../../generated/type/paging';
 import { Style } from '../../generated/type/schema';
 import { useAuth } from '../../hooks/authHooks';
+import { useAsyncRestore } from '../../hooks/entity/useAsyncRestore';
 import { usePaging } from '../../hooks/paging/usePaging';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useFqn } from '../../hooks/useFqn';
@@ -183,7 +184,7 @@ import {
   getEncodedFqn,
 } from '../../utils/StringUtils';
 import { updateTierTag } from '../../utils/TagsPureUtils';
-import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
+import { showErrorToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import './service-details-page.less';
 
@@ -1527,31 +1528,18 @@ const ServiceDetailsPage: FunctionComponent = () => {
     [serviceCategory, serviceDetails.fullyQualifiedName]
   );
 
-  const handleRestoreService = useCallback(async () => {
-    try {
-      const { version: newVersion } = await restoreService(
-        serviceCategory,
-        serviceDetails.id
-      );
-      showSuccessToast(
-        t('message.restore-entities-success', {
-          entity: t('label.service'),
-        })
-      );
-      handleToggleDelete(newVersion);
-
-      return true;
-    } catch (error) {
-      showErrorToast(
-        error as AxiosError,
-        t('message.restore-entities-error', {
-          entity: t('label.service'),
-        })
-      );
-
-      return false;
-    }
-  }, [serviceCategory, serviceDetails, handleToggleDelete]);
+  const { isRestoring, handleRestore: handleRestoreService } =
+    useAsyncRestore<ServicesType>({
+      entityLabel: t('label.service'),
+      entityId: serviceDetails.id,
+      restoreEntity: () =>
+        restoreService(serviceCategory, serviceDetails.id, { async: true }),
+      fetchEntity: () =>
+        getServiceByFQN(serviceCategory, decodedServiceFQN, {
+          include: Include.All,
+        }),
+      onRestored: (restored) => handleToggleDelete(restored.version),
+    });
 
   const [isExtraInfoLoaded, setIsExtraInfoLoaded] = useState(false);
 
@@ -2236,6 +2224,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
               entityType={entityType}
               extraDropdownContent={extraDropdownContent}
               isAutoPilotWorkflowStatusLoading={isWorkflowStatusLoading}
+              isRestoring={isRestoring}
               permissions={servicePermission}
               showDomain={!isMetadataService}
               onDisplayNameUpdate={handleUpdateDisplayName}

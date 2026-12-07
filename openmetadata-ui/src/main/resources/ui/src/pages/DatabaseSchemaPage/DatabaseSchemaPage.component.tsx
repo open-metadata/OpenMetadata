@@ -61,6 +61,7 @@ import { Tag } from '../../generated/entity/classification/tag';
 import { DatabaseSchema } from '../../generated/entity/data/databaseSchema';
 import { PageType } from '../../generated/system/ui/page';
 import { Include } from '../../generated/type/include';
+import { useAsyncRestore } from '../../hooks/entity/useAsyncRestore';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useCustomPages } from '../../hooks/useCustomPages';
 import { useEntityFeedCounts } from '../../hooks/useEntityFeedCounts';
@@ -70,6 +71,7 @@ import { useTableFilters } from '../../hooks/useTableFilters';
 import { QueryVote } from '../../interface/entity/vote.interface';
 import {
   addFollowers,
+  getDatabaseSchemaDetailsByFQN,
   patchDatabaseSchemaDetails,
   removeFollowers,
   restoreDatabaseSchema,
@@ -99,7 +101,7 @@ import {
   updateCertificationTag,
   updateTierTag,
 } from '../../utils/TagsPureUtils';
-import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
+import { showErrorToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 const DatabaseSchemaPage: FunctionComponent = () => {
   const { t } = useTranslation();
@@ -415,30 +417,18 @@ const DatabaseSchemaPage: FunctionComponent = () => {
     [navigate, setDatabaseSchema]
   );
 
-  const handleRestoreDatabaseSchema = useCallback(async () => {
-    try {
-      const { version: newVersion } = await restoreDatabaseSchema(
-        databaseSchemaId
-      );
-      showSuccessToast(
-        t('message.restore-entities-success', {
-          entity: t('label.database-schema'),
-        })
-      );
-      handleToggleDelete(newVersion);
-
-      return true;
-    } catch (error) {
-      showErrorToast(
-        error as AxiosError,
-        t('message.restore-entities-error', {
-          entity: t('label.database-schema'),
-        })
-      );
-
-      return false;
-    }
-  }, [databaseSchemaId, handleToggleDelete]);
+  const { isRestoring, handleRestore: handleRestoreDatabaseSchema } =
+    useAsyncRestore<DatabaseSchema>({
+      entityLabel: t('label.database-schema'),
+      entityId: databaseSchemaId,
+      restoreEntity: () =>
+        restoreDatabaseSchema(databaseSchemaId, { async: true }),
+      fetchEntity: () =>
+        getDatabaseSchemaDetailsByFQN(decodedDatabaseSchemaFQN, {
+          include: Include.All,
+        }),
+      onRestored: (restored) => handleToggleDelete(restored.version),
+    });
 
   const versionHandler = useCallback(() => {
     currentVersion &&
@@ -814,6 +804,7 @@ const DatabaseSchemaPage: FunctionComponent = () => {
                 dataAsset={databaseSchema}
                 entityType={EntityType.DATABASE_SCHEMA}
                 extraDropdownContent={extraDropdownContent}
+                isRestoring={isRestoring}
                 permissions={databaseSchemaPermission}
                 onCertificationUpdate={onCertificationUpdate}
                 onDisplayNameUpdate={handleUpdateDisplayName}

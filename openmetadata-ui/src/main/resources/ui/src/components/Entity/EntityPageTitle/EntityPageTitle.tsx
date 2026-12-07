@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Badge, Box, Typography } from '@openmetadata/ui-core-components';
+import { Loading01 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { isEmpty } from 'lodash';
 import { ReactNode } from 'react';
@@ -23,6 +24,8 @@ export interface EntityPageTitleProps {
   displayName?: string;
   icon?: ReactNode;
   deleted?: boolean;
+  /** A restore of the deleted entity is running in the background. */
+  restoring?: boolean;
   /** Rendered after the copy button, e.g. a `LearningIcon`. */
   actions?: ReactNode;
   /** Status and other badges, kept level with the title line. */
@@ -35,6 +38,7 @@ export const EntityPageTitle = ({
   displayName,
   icon,
   deleted,
+  restoring,
   actions,
   badges,
   testId,
@@ -92,6 +96,18 @@ export const EntityPageTitle = ({
               size="sm"
               type="pill-color">
               {t('label.deleted')}
+            </Badge>
+          )}
+          {deleted && restoring && (
+            <Badge
+              className="tw:gap-1"
+              color="brand"
+              data-testid="restoring-badge"
+              role="status"
+              size="sm"
+              type="pill-color">
+              <Loading01 aria-hidden className="tw:size-3 tw:animate-spin" />
+              <span>{t('label.restoring')}</span>
             </Badge>
           )}
           <Box align="center" gap={1}>

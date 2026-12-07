@@ -16,9 +16,11 @@ import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
 import { EntityType } from '../../enums/entity.enum';
 import { ResourceEntity } from '../../enums/permissions.enum';
+import { RESTORE_POLL_INTERVAL_MS } from '../../hooks/entity/useAsyncRestore';
 import { useEntityFeedCounts } from '../../hooks/useEntityFeedCounts';
 import {
   getDatabaseSchemaDetailsByFQN,
+  restoreDatabaseSchema,
   updateDatabaseSchemaVotes,
 } from '../../rest/databaseAPI';
 import { getStoredProceduresList } from '../../rest/storedProceduresAPI';
@@ -159,14 +161,19 @@ jest.mock(
     DataAssetsHeader: jest.fn().mockImplementation(
       ({
         onUpdateVote,
+        onRestoreDataAsset,
+        isRestoring,
         dataAsset,
       }: {
         onUpdateVote?: (
           data: { updatedVoteType: string },
           id: string
         ) => Promise<void>;
+        onRestoreDataAsset: () => Promise<boolean>;
+        isRestoring?: boolean;
         dataAsset?: {
           id?: string;
+          deleted?: boolean;
           domains?: unknown;
           followers?: unknown;
           extension?: unknown;
@@ -175,6 +182,11 @@ jest.mock(
       }) => (
         <div>
           <p>testDataAssetsHeader</p>
+          {dataAsset?.deleted && <span data-testid="deleted-badge" />}
+          {isRestoring && <span data-testid="restoring-badge" />}
+          <button data-testid="restore" onClick={onRestoreDataAsset}>
+            restore
+          </button>
           <span data-testid="header-domains">
             {dataAsset?.domains ? 'has-domains' : 'no-domains'}
           </span>
@@ -282,6 +294,7 @@ jest.mock('../../utils/ToastUtils', () => ({
   showErrorToast: jest
     .fn()
     .mockImplementation(({ children }) => <div>{children}</div>),
+  showInfoToast: jest.fn(),
   showSuccessToast: jest
     .fn()
     .mockImplementation(({ children }) => <div>{children}</div>),
@@ -321,11 +334,12 @@ jest.mock('../../rest/databaseAPI', () => ({
     .mockImplementation(() =>
       Promise.resolve(mockPatchDatabaseSchemaDetailsData)
     ),
-  restoreDatabaseSchema: jest
-    .fn()
-    .mockImplementation(() =>
-      Promise.resolve(mockPatchDatabaseSchemaDetailsData)
-    ),
+  restoreDatabaseSchema: jest.fn().mockImplementation(() =>
+    Promise.resolve({
+      jobId: 'restore-job-1',
+      message: 'Restore initiated successfully.',
+    })
+  ),
   updateDatabaseSchemaVotes: jest
     .fn()
     .mockImplementation(() => Promise.resolve()),
@@ -732,5 +746,83 @@ describe('Tests for DatabaseSchemaPage', () => {
     expect(screen.getByTestId('header-data-products')).toHaveTextContent(
       'has-data-products'
     );
+  });
+
+  describe('restore', () => {
+    // Whether the server holds the schema as soft-deleted.
+    const serverState = { deleted: true };
+
+    beforeEach(() => {
+      serverState.deleted = true;
+      jest
+        .requireMock('react-router-dom')
+        .useParams.mockReturnValue(mockParams);
+      // A deleted schema shows its deleted tables, which writes the filter to the URL.
+      jest
+        .requireMock('react-router-dom')
+        .useNavigate.mockReturnValue(jest.fn());
+      (getDatabaseSchemaDetailsByFQN as jest.Mock).mockImplementation(() =>
+        Promise.resolve({
+          ...mockFullDatabaseSchema,
+          deleted: serverState.deleted,
+        })
+      );
+      setMockPermissions({ ViewBasic: true, EditAll: true });
+    });
+
+    it('restores in the background and leaves the deleted state once the restore ends', async () => {
+      await act(async () => {
+        renderWithQueryClient(<DatabaseSchemaPageComponent />);
+      });
+      await screen.findByTestId('deleted-badge');
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('restore'));
+      });
+
+      expect(restoreDatabaseSchema).toHaveBeenCalledWith(
+        mockFullDatabaseSchema.id,
+        { async: true }
+      );
+      expect(screen.getByTestId('restoring-badge')).toBeInTheDocument();
+      expect(screen.getByTestId('deleted-badge')).toBeInTheDocument();
+
+      // The server finishes; no socket event reaches the page, so its poll sees it.
+      serverState.deleted = false;
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(RESTORE_POLL_INTERVAL_MS);
+      });
+
+      expect(getDatabaseSchemaDetailsByFQN).toHaveBeenLastCalledWith(
+        mockParams.fqn,
+        { include: 'all' }
+      );
+      expect(screen.queryByTestId('deleted-badge')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('restoring-badge')).not.toBeInTheDocument();
+    });
+
+    it('treats a restore the server rejects as already done as restored', async () => {
+      (restoreDatabaseSchema as jest.Mock).mockImplementationOnce(() => {
+        // Another tab restored it after this page loaded.
+        serverState.deleted = false;
+
+        return Promise.reject({
+          isAxiosError: true,
+          response: { status: 400, data: { message: 'not in deleted state' } },
+        });
+      });
+      await act(async () => {
+        renderWithQueryClient(<DatabaseSchemaPageComponent />);
+      });
+      await screen.findByTestId('deleted-badge');
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('restore'));
+      });
+
+      await waitFor(() =>
+        expect(screen.queryByTestId('deleted-badge')).not.toBeInTheDocument()
+      );
+    });
   });
 });

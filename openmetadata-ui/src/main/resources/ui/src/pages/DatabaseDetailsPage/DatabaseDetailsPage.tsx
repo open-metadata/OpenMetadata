@@ -49,6 +49,8 @@ import { ServiceCategory } from '../../enums/service.enum';
 import { Tag } from '../../generated/entity/classification/tag';
 import { Database } from '../../generated/entity/data/database';
 import { PageType } from '../../generated/system/ui/uiCustomization';
+import { Include } from '../../generated/type/include';
+import { useAsyncRestore } from '../../hooks/entity/useAsyncRestore';
 import { useLocationSearch } from '../../hooks/LocationSearch/useLocationSearch';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useCustomPages } from '../../hooks/useCustomPages';
@@ -58,6 +60,7 @@ import { useFqn } from '../../hooks/useFqn';
 import { QueryVote } from '../../interface/entity/vote.interface';
 import {
   addFollowers,
+  getDatabaseDetailsByFQN,
   getDatabaseSchemas,
   patchDatabaseDetails,
   removeFollowers,
@@ -92,7 +95,7 @@ import {
   updateCertificationTag,
   updateTierTag,
 } from '../../utils/TagsPureUtils';
-import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
+import { showErrorToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 const renderDatabasePageGuard = ({
   permissionsLoading,
@@ -485,31 +488,15 @@ const DatabaseDetails: FunctionComponent = () => {
     }),
     [database, currentUser]
   );
-  const handleRestoreDatabase = useCallback(async () => {
-    if (!database) {
-      return false;
-    }
-    try {
-      const { version: newVersion } = await restoreDatabase(database.id ?? '');
-      showSuccessToast(
-        t('message.restore-entities-success', {
-          entity: t('label.database'),
-        })
-      );
-      handleToggleDelete(newVersion);
-
-      return true;
-    } catch (error) {
-      showErrorToast(
-        error as AxiosError,
-        t('message.restore-entities-error', {
-          entity: t('label.database'),
-        })
-      );
-
-      return false;
-    }
-  }, [database?.id]);
+  const { isRestoring, handleRestore: handleRestoreDatabase } =
+    useAsyncRestore<Database>({
+      entityLabel: t('label.database'),
+      entityId: database?.id,
+      restoreEntity: () => restoreDatabase(database?.id ?? '', { async: true }),
+      fetchEntity: () =>
+        getDatabaseDetailsByFQN(decodedDatabaseFQN, { include: Include.All }),
+      onRestored: (restored) => handleToggleDelete(restored.version),
+    });
 
   const versionHandler = useCallback(() => {
     currentVersion &&
@@ -730,6 +717,7 @@ const DatabaseDetails: FunctionComponent = () => {
               dataAsset={database}
               entityType={EntityType.DATABASE}
               extraDropdownContent={extraDropdownContent}
+              isRestoring={isRestoring}
               openTaskCount={feedCount.openTaskCount}
               permissions={databasePermission}
               onCertificationUpdate={onCertificationUpdate}

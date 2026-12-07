@@ -75,7 +75,11 @@ import {
   shouldTestConnection,
 } from '../../utils/ServicePureUtils';
 import serviceUtilClassBase from '../../utils/ServiceUtilClassBase';
-import { showErrorToast } from '../../utils/ToastUtils';
+import {
+  showErrorToast,
+  showInfoToast,
+  showSuccessToast,
+} from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import ServiceDetailsPage from './ServiceDetailsPage';
 
@@ -138,9 +142,12 @@ jest.mock('../../rest/serviceAPI', () => ({
       },
     })
   ),
-  restoreService: jest
-    .fn()
-    .mockImplementation(() => Promise.resolve({ version: 2 })),
+  restoreService: jest.fn().mockImplementation(() =>
+    Promise.resolve({
+      jobId: 'restore-job-1',
+      message: 'Restore initiated successfully.',
+    })
+  ),
 }));
 
 jest.mock(
@@ -379,6 +386,8 @@ jest.mock(
   '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.component',
   () => ({
     DataAssetsHeader: ({
+      dataAsset,
+      isRestoring,
       onFollowClick,
       onDisplayNameUpdate,
       onRestoreDataAsset,
@@ -388,6 +397,8 @@ jest.mock(
       extraDropdownContent,
     }: DataAssetsHeaderProps) => (
       <div data-testid="data-assets-header">
+        {dataAsset.deleted && <span data-testid="deleted-badge" />}
+        {isRestoring && <span data-testid="restoring-badge" />}
         {extraDropdownContent?.map((item) => {
           const { key, onClick } = item as {
             key: string;
@@ -630,6 +641,7 @@ jest.mock('../../utils/RouterUtils', () => ({
 
 jest.mock('../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
+  showInfoToast: jest.fn(),
   showSuccessToast: jest.fn(),
 }));
 
@@ -1168,9 +1180,54 @@ describe('ServiceDetailsPage', () => {
       await waitFor(() => {
         expect(restoreService).toHaveBeenCalledWith(
           ServiceCategory.DATABASE_SERVICES,
-          'test-service-id'
+          'test-service-id',
+          { async: true }
         );
       });
+
+      expect(showInfoToast).toHaveBeenCalledWith(
+        'message.restore-entity-in-progress'
+      );
+      expect(screen.getByTestId('restoring-badge')).toBeInTheDocument();
+      // The restore runs in the background, so the service stays deleted until it ends.
+      expect(screen.getByTestId('deleted-badge')).toBeInTheDocument();
+    });
+
+    it('treats a restore the server rejects as already done as restored', async () => {
+      (getServiceByFQN as jest.Mock).mockImplementationOnce(() =>
+        Promise.resolve({ ...mockServiceDetails, deleted: true })
+      );
+      (restoreService as jest.Mock).mockImplementationOnce(() =>
+        Promise.reject({
+          isAxiosError: true,
+          response: { status: 400, data: { message: 'not in deleted state' } },
+        })
+      );
+
+      await renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByTestId('deleted-badge')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByTestId('restore-button'));
+
+      await waitFor(() => {
+        expect(screen.queryByTestId('deleted-badge')).not.toBeInTheDocument();
+      });
+
+      expect(getServiceByFQN).toHaveBeenLastCalledWith(
+        ServiceCategory.DATABASE_SERVICES,
+        'test-service',
+        { include: 'all' }
+      );
+      expect(showSuccessToast).toHaveBeenCalledWith(
+        'message.restore-entities-success'
+      );
+      expect(showErrorToast).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'message.restore-entities-error'
+      );
     });
 
     it('should handle restore error', async () => {

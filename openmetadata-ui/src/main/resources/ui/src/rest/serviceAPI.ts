@@ -29,6 +29,10 @@ import { EntityHistory } from '../generated/type/entityHistory';
 import { Include } from '../generated/type/include';
 import { ListParams } from '../interface/API.interface';
 import {
+  AsyncRestoreOptions,
+  AsyncRestoreResponse,
+} from '../interface/entity/asyncRestore.interface';
+import {
   DomainSupportedServiceTypes,
   ServiceResponse,
   ServicesType,
@@ -258,16 +262,27 @@ export const searchService = async ({
   return response;
 };
 
-export const restoreService = async (serviceCategory: string, id: string) => {
+export function restoreService(
+  serviceCategory: string,
+  id: string
+): Promise<ServicesType>;
+export function restoreService(
+  serviceCategory: string,
+  id: string,
+  options: AsyncRestoreOptions
+): Promise<AsyncRestoreResponse>;
+export async function restoreService(
+  serviceCategory: string,
+  id: string,
+  options?: AsyncRestoreOptions
+) {
   const response = await APIClient.put<
     RestoreRequestType,
-    AxiosResponse<ServicesType>
-  >(`/services/${serviceCategory}/restore`, {
-    id,
-  });
+    AxiosResponse<ServicesType | AsyncRestoreResponse>
+  >(`/services/${serviceCategory}/restore`, { id }, { params: options });
 
   return response.data;
-};
+}
 
 export const exportDatabaseServiceDetailsInCSV = async (
   fqn: string,
