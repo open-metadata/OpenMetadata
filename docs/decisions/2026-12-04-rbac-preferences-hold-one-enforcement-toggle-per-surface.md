@@ -40,5 +40,11 @@ settings.
 
 ## Consequences
 Clients that toggled search enforcement through search settings must call `/v1/rbac/preferences`.
+The migration sets no knowledge-graph or list toggle. No release before v2.2.0 filtered the knowledge
+graph (the Fuseki pushdown first merged on `main` during the v2.2.0 cycle), so an upgrade from a
+release keeps unfiltered SPARQL, and List APIs off keeps the per-row check releases already apply. A
+`main` build from that window loses its knowledge-graph filtering until an admin turns it on.
+Defaulting knowledge graph to on would also refuse every non-admin SPARQL read on a Fuseki that does
+not advertise `X-OpenMetadata-Policy-Ast`.
 Writing the old field has no effect. The field can be removed from the schema once no supported
 upgrade path runs a migration older than v2.2.0.
