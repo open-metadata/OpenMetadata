@@ -205,6 +205,20 @@ def get_sink(
     return sink
 
 
+def get_custom_source_python_class(connection: object) -> str:
+    """
+    The `sourcePythonClass` of a custom connector. The field is optional in the
+    schema, but a custom connector cannot be imported without it.
+    """
+    source_python_class = getattr(connection, "sourcePythonClass", None)
+    if not source_python_class:
+        raise ValueError(
+            "sourcePythonClass is required for a custom connector:"
+            " set it to the module path of the connector's Source class"
+        )
+    return source_python_class
+
+
 def import_connection_fn(connection: BaseModel, function_name: str) -> Callable:
     """
     Import get_connection and test_connection from sources
@@ -222,7 +236,7 @@ def import_connection_fn(connection: BaseModel, function_name: str) -> Callable:
     # pylint: disable=consider-using-f-string
 
     if connection.type.value.lower().startswith(CUSTOM_CONNECTOR_PREFIX):
-        python_class_parts = connection.sourcePythonClass.rsplit(".", 1)
+        python_class_parts = get_custom_source_python_class(connection).rsplit(".", 1)
         python_module_path = ".".join(python_class_parts[:-1])
 
         _connection_fn = import_from_module("{}.{}".format(python_module_path, function_name))  # noqa: UP032
