@@ -49,7 +49,6 @@ import {
   createActivityReply,
   getEntityActivityByFqn,
   getUserActivity,
-  listActivityReplies,
   removeActivityReaction,
 } from '../../../rest/activityAPI';
 import {
@@ -59,7 +58,6 @@ import {
   deleteConversation,
   deleteConversationReply,
   getConversation,
-  listConversationReplies,
   listConversations,
   patchConversation,
   patchConversationReply,
@@ -80,6 +78,7 @@ import {
 } from '../../../rest/tasksAPI';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
+import { listAllThreadReplies } from '../../discovery/personal-space/InboxPage/useActivityReplies';
 import {
   getConversationsEntityLink,
   getConversationsFilterType,
@@ -292,11 +291,11 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     ) {
       setIsPostsLoading(true);
       try {
-        const { data } = await listConversationReplies(active.id, {
-          limit: 100,
+        const replies = await listAllThreadReplies({
+          conversationId: active.id,
         });
         setSelectedThread((pre) =>
-          pre?.id === active.id ? { ...active, replies: data } : pre
+          pre?.id === active.id ? { ...active, replies } : pre
         );
       } finally {
         setIsPostsLoading(false);
@@ -770,13 +769,13 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
 
     setIsPostsLoading(true);
     try {
-      const response = await listActivityReplies(activity.id, { limit: 100 });
+      const replies = await listAllThreadReplies({ activityId: activity.id });
       if (activityReplyRequest.current === requestId) {
         setActivityReplies((current) => {
           const currentIds = new Set(current.map((reply) => reply.id));
 
           return [
-            ...response.data.filter((reply) => !currentIds.has(reply.id)),
+            ...replies.filter((reply) => !currentIds.has(reply.id)),
             ...current,
           ];
         });

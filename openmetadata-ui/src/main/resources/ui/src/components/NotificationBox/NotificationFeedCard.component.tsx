@@ -11,16 +11,10 @@
  *  limitations under the License.
  */
 
-import { Box, Typography } from '@openmetadata/ui-core-components';
-
 import { startCase } from 'lodash';
 import { FC, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
-import {
-  formatDateTime,
-  getRelativeTime,
-} from '../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import { entityDisplayName, prepareFeedLink } from '../../utils/FeedUtilsPure';
 import {
@@ -28,9 +22,9 @@ import {
   getTaskDisplayId,
 } from '../../utils/TaskNavigationUtils';
 import { ActivityFeedTabs } from '../ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
-import ProfilePicture from '../common/ProfilePicture/ProfilePicture';
 import { SourceType } from '../SearchedData/SearchedData.interface';
 import { NotificationFeedProp } from './NotificationFeedCard.interface';
+import { NotificationRow } from './NotificationRow';
 
 const NotificationFeedCard: FC<NotificationFeedProp> = ({
   createdBy,
@@ -112,30 +106,13 @@ const NotificationFeedCard: FC<NotificationFeedProp> = ({
       className="no-underline"
       to={isMentionNotification ? mentionLink : taskLink}
       onClick={!isMentionNotification ? handleTaskLinkClick : undefined}>
-      <Box align="start" className="m-0" gap={4}>
-        <ProfilePicture name={createdBy} width="32" />
-        <Box
-          inline
-          align="stretch"
-          className="layout-space"
-          data-testid={`notification-item-${entityName}`}
-          direction="col"
-          gap={0}
-          itemClassName="layout-space-item">
-          <Typography
-            as="p"
-            className="m-0"
-            style={{ color: '#37352F', marginBottom: 0 }}>
-            <>{createdBy}</>
-            {isMentionNotification ? mentionContent : taskContent}
-          </Typography>
-          <Typography
-            style={{ color: '#6B7280', marginTop: '8px', fontSize: '12px' }}
-            title={formatDateTime(timestamp)}>
-            {getRelativeTime(timestamp)}
-          </Typography>
-        </Box>
-      </Box>
+      <NotificationRow
+        actorName={createdBy}
+        testId={`notification-item-${entityName}`}
+        timestamp={timestamp}>
+        {createdBy}
+        {isMentionNotification ? mentionContent : taskContent}
+      </NotificationRow>
     </Link>
   );
 };

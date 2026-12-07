@@ -19,14 +19,10 @@ import { Spreadsheet } from '../../../generated/entity/data/spreadsheet';
 import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useFqn } from '../../../hooks/useFqn';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
 import { restoreDriveAsset } from '../../../rest/driveAPI';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import PageLayoutV1 from '../../PageLayoutV1/PageLayoutV1';
@@ -37,11 +33,7 @@ jest.mock('../../../hooks/useCustomPages');
 jest.mock('../../../hooks/useFqn');
 jest.mock('../../../utils/useRequiredParams');
 jest.mock('../../../rest/driveAPI');
-jest.mock('../../../utils/FeedUtilsPure', () => ({
-  getFeedCounts: jest.fn(),
-  fetchEntityTaskCountsInto: jest.fn(),
-  fetchEntityActivityCountInto: jest.fn(),
-}));
+jest.mock('../../../hooks/useEntityFeedCounts');
 jest.mock('../../../utils/RouterUtils');
 jest.mock('../../../utils/ToastUtils');
 jest.mock('../../../utils/SpreadsheetClassBase', () => ({
@@ -124,13 +116,10 @@ const mockUseApplicationStore = useApplicationStore as jest.MockedFunction<
   typeof useApplicationStore
 >;
 const mockUseCustomPages = useCustomPages as jest.Mock;
+const mockUseEntityFeedCounts = useEntityFeedCounts as jest.Mock;
 const mockUseFqn = useFqn as jest.Mock;
 const mockUseRequiredParams = useRequiredParams as jest.Mock;
 const mockRestoreDriveAsset = restoreDriveAsset as jest.Mock;
-const mockGetFeedCounts = getFeedCounts as jest.Mock;
-const mockFetchEntityTaskCountsInto = fetchEntityTaskCountsInto as jest.Mock;
-const mockFetchEntityActivityCountInto =
-  fetchEntityActivityCountInto as jest.Mock;
 const mockGetEntityDetailsPath = getEntityDetailsPath as jest.Mock;
 
 const mockSpreadsheetDetails: Spreadsheet = {
@@ -242,8 +231,10 @@ describe('SpreadsheetDetails', () => {
       tab: EntityTabs.WORKSHEETS,
     });
 
-    mockGetFeedCounts.mockImplementation((_entityType, _fqn, callback) => {
-      callback(FEED_COUNT_INITIAL_DATA);
+    mockUseEntityFeedCounts.mockReturnValue({
+      feedCount: FEED_COUNT_INITIAL_DATA,
+      getEntityFeedCount: jest.fn(),
+      handleFeedCount: jest.fn(),
     });
 
     mockGetEntityDetailsPath.mockReturnValue(
@@ -319,14 +310,9 @@ describe('SpreadsheetDetails', () => {
     renderSpreadsheetDetails();
 
     await waitFor(() => {
-      expect(mockFetchEntityTaskCountsInto).toHaveBeenCalledWith(
-        'test-service.test-spreadsheet',
-        expect.any(Function)
-      );
-      expect(mockFetchEntityActivityCountInto).toHaveBeenCalledWith(
+      expect(mockUseEntityFeedCounts).toHaveBeenCalledWith(
         EntityType.SPREADSHEET,
-        'test-service.test-spreadsheet',
-        expect.any(Function)
+        'test-service.test-spreadsheet'
       );
     });
   });
@@ -542,8 +528,10 @@ describe('SpreadsheetDetails', () => {
       closedTaskCount: 3,
     };
 
-    mockGetFeedCounts.mockImplementation((_entityType, _fqn, callback) => {
-      callback(mockFeedCount);
+    mockUseEntityFeedCounts.mockReturnValue({
+      feedCount: { ...FEED_COUNT_INITIAL_DATA, ...mockFeedCount },
+      getEntityFeedCount: jest.fn(),
+      handleFeedCount: jest.fn(),
     });
 
     renderSpreadsheetDetails();

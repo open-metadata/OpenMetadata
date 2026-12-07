@@ -783,6 +783,9 @@ public class SystemResourceIT {
   private static final String ALLOWED_DOMAIN = "open-metadata.org";
   private static final String OUT_OF_DOMAIN = "not-allowed.example";
   private static final String TEST_LOGIN_PATH = "/v1/system/security/test-login";
+  // pipelineServiceClient is left out: the test server runs without Airflow.
+  private static final List<String> STATUS_CHECKS_A_RUNNING_SERVER_PASSES =
+      List.of("database", "searchInstance", "jwks");
   private static final String ADMIN_EMAIL = "admin@open-metadata.org";
   // Mirrors TestLoginRoundTrip.MAX_CREDENTIAL_TESTS_PER_WINDOW, which is package-private.
   private static final int CREDENTIAL_TESTS_PER_WINDOW = 10;
@@ -868,6 +871,14 @@ public class SystemResourceIT {
     assertFalse(
         statusNode.has("LDAP"),
         "The status reports on an LDAP directory only when LDAP is the login provider");
+    STATUS_CHECKS_A_RUNNING_SERVER_PASSES.forEach(check -> assertStepPassed(statusNode, check));
+  }
+
+  private static void assertStepPassed(JsonNode statusNode, String step) {
+    JsonNode validation = statusNode.path(step);
+    assertTrue(
+        validation.path("passed").asBoolean(),
+        "The " + step + " check should pass: " + validation.path("message").asText());
   }
 
   @Test
