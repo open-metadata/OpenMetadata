@@ -6662,10 +6662,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/pako@npm:^2.0.0":
-  version: 2.0.4
-  resolution: "@types/pako@npm:2.0.4"
-  checksum: 10c0/5765bf8bc7e77ee141c454118f03e544b8f6cb51eb257d82dc5830feeab8cd00818af3a1eabefdfbe8dd3ae9916ed5403937bf1031a0ee51deea27fdf4dccdfb
+"@types/pako@npm:^3.0.0":
+  version: 3.0.0
+  resolution: "@types/pako@npm:3.0.0"
+  dependencies:
+    pako: "npm:*"
+  checksum: 10c0/ea49de4d409d1ab03fb63b0def6de097517e4ff5786a0e656d4a0abbec29797c344bd60ee1f991b4ee235aeb456ab548d44f9491d4431f1da129f1fcb5fd7610
   languageName: node
   linkType: hard
 
@@ -14800,7 +14802,7 @@ __metadata:
     "@types/lodash-es": "npm:^4.17.12"
     "@types/luxon": "npm:^3.7.6"
     "@types/node": "npm:^22.0.0"
-    "@types/pako": "npm:^2.0.0"
+    "@types/pako": "npm:^3.0.0"
     "@types/qs": "npm:^6.15.1"
     "@types/react": "npm:^18.2.55"
     "@types/react-dom": "npm:^18.2.19"
@@ -15272,6 +15274,13 @@ __metadata:
   version: 1.9.0
   resolution: "package-manager-detector@npm:1.9.0"
   checksum: 10c0/c901b08e9d284e9b517d27be1783fc279f3e814fac9de4c30441129a3a4b1475b16314ff95b98268daf49e20d5076478c50bc7b1b3ff8a591eb39f03f02dbb16
+  languageName: node
+  linkType: hard
+
+"pako@npm:*":
+  version: 3.0.3
+  resolution: "pako@npm:3.0.3"
+  checksum: 10c0/556ce60a9232817719a5f80ba77c9facc5741007a27e369305c6c4c3e0f32d700bd394f1d303d29032871b5dde81e3f74574a5834bfafa005f019e964d731dac
   languageName: node
   linkType: hard
 
