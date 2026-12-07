@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
 import { TeamClass } from '../../../support/team/TeamClass';
@@ -90,7 +91,8 @@ test.describe('Task Resolution - Approve/Reject', () => {
     }
   });
 
-  test('assignee should see approve/reject buttons', async ({ page }) => {
+  test('assignee should see approve/reject buttons',
+migratedTo.split('src/test/browser/tasks/TaskPermissions.browser.test.tsx', 'TaskResourceIT#testAssigneeCanResolveTask'), async ({ page }) => {
     await assigneeUser.signIn(page);
     await table.visitEntityPage(page);
 
@@ -112,7 +114,8 @@ test.describe('Task Resolution - Approve/Reject', () => {
     }
   });
 
-  test('non-assignee should NOT see approve/reject buttons', async ({
+  test('non-assignee should NOT see approve/reject buttons',
+migratedTo.split('src/test/browser/tasks/TaskPermissions.browser.test.tsx', 'TaskResourceIT#testNonAssigneeCannotResolveTask'), async ({
     page,
   }) => {
     await nonAssigneeUser.signIn(page);
@@ -141,7 +144,8 @@ test.describe('Task Resolution - Approve/Reject', () => {
     }
   });
 
-  test('admin should be able to approve task', async ({ page }) => {
+  test('admin should be able to approve task',
+migratedTo.split('src/test/browser/tasks/TaskPermissions.browser.test.tsx', 'TaskResourceIT#testAdminCanResolveAnyTask'), async ({ page }) => {
     // First create a fresh task for this test
     const { apiContext, afterAction } = await performAdminLogin(
       page.context().browser()!
@@ -196,7 +200,8 @@ test.describe('Task Resolution - Approve/Reject', () => {
     }
   });
 
-  test('recognizer-style data quality task should reject via /tasks/{id}/resolve', async ({
+  test('recognizer-style data quality task should reject via /tasks/{id}/resolve',
+migratedTo.javaIT('TagRecognizerFeedbackIT#test_recognizerFeedback_rejectTask_keepsTag'), async ({
     page,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(
@@ -346,7 +351,8 @@ test.describe('Task Resolution - Team Assignee', () => {
     }
   });
 
-  test('team member should be able to approve task assigned to team', async ({
+  test('team member should be able to approve task assigned to team',
+migratedTo.split('src/test/browser/tasks/TaskPermissions.browser.test.tsx', 'TaskResourceIT#testTeamMemberCanResolveTask'), async ({
     page,
   }) => {
     await teamMember.signIn(page);
@@ -373,7 +379,8 @@ test.describe('Task Resolution - Team Assignee', () => {
     }
   });
 
-  test('non-team member should NOT see approve button for team task', async ({
+  test('non-team member should NOT see approve button for team task',
+migratedTo.split('src/test/browser/tasks/TaskPermissions.browser.test.tsx', 'TaskResourceIT#testNonAssigneeCannotResolveTask'), async ({
     page,
   }) => {
     await nonTeamMember.signIn(page);
@@ -440,7 +447,8 @@ test.describe('Task Resolution - Permission Validation', () => {
     }
   });
 
-  test('resolving task should require edit permission on target entity', async ({
+  test('resolving task should require edit permission on target entity',
+migratedTo.javaIT('TaskPermissionsIT#resolveTaskPermission_allowedForAssignee_deniedForFiler'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -487,7 +495,8 @@ test.describe('Task Resolution - Permission Validation', () => {
     }
   });
 
-  test('owner/assignee with edit permission should successfully resolve task', async ({
+  test('owner/assignee with edit permission should successfully resolve task',
+migratedTo.javaIT('TaskResourceIT#testAssigneeCanResolveTask'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -564,7 +573,8 @@ test.describe('Task Resolution - Close by Creator', () => {
     }
   });
 
-  test('task creator should be able to close/reject their own task', async ({
+  test('task creator should be able to close/reject their own task',
+migratedTo.split('src/test/browser/tasks/TaskPermissions.browser.test.tsx', 'TaskResourceIT#testFilerCanCloseOwnTask'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);

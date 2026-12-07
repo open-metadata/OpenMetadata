@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { ApiEndpointClass } from '../../../support/entity/ApiEndpointClass';
 import { DashboardDataModelClass } from '../../../support/entity/DashboardDataModelClass';
 import { MlModelClass } from '../../../support/entity/MlModelClass';
@@ -73,7 +74,8 @@ test.describe('Task Resolution - ApiEndpoint Schema Fields', () => {
     }
   });
 
-  test('should create and approve requestSchema field description task', async ({
+  test('should create and approve requestSchema field description task',
+migratedTo.javaIT('TaskNestedFieldResolutionIT#approvedDescriptionTaskWritesTheNestedField'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -156,7 +158,8 @@ test.describe('Task Resolution - ApiEndpoint Schema Fields', () => {
     }
   });
 
-  test('should create and approve responseSchema field description task', async ({
+  test('should create and approve responseSchema field description task',
+migratedTo.javaIT('TaskNestedFieldResolutionIT#approvedDescriptionTaskWritesTheNestedField'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -284,7 +287,8 @@ test.describe('Task Resolution - DashboardDataModel Columns', () => {
     }
   });
 
-  test('should create and approve column description task for DashboardDataModel', async ({
+  test('should create and approve column description task for DashboardDataModel',
+migratedTo.javaIT('TaskNestedFieldResolutionIT#approvedDescriptionTaskWritesTheNestedField'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -394,7 +398,8 @@ test.describe('Task Resolution - MlModel Features', () => {
     }
   });
 
-  test('should create and approve mlFeature description task for MlModel', async ({
+  test('should create and approve mlFeature description task for MlModel',
+migratedTo.javaIT('TaskNestedFieldResolutionIT#approvedDescriptionTaskWritesTheNestedField'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -503,7 +508,8 @@ test.describe('Task Resolution - SearchIndex Fields', () => {
     }
   });
 
-  test('should create and approve field description task for SearchIndex', async ({
+  test('should create and approve field description task for SearchIndex',
+migratedTo.javaIT('TaskNestedFieldResolutionIT#approvedDescriptionTaskWritesTheNestedField'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -586,7 +592,8 @@ test.describe('Task Resolution - SearchIndex Fields', () => {
     }
   });
 
-  test('should create and approve nested field description task for SearchIndex', async ({
+  test('should create and approve nested field description task for SearchIndex',
+migratedTo.javaIT('TaskNestedFieldResolutionIT#approvedDescriptionTaskWritesTheNestedField'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
