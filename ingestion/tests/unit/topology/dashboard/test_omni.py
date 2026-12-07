@@ -1478,6 +1478,43 @@ def test_scan_omni_sql_follows_the_dialect():
     assert scan_omni_sql('select "col" from t', Dialect.SNOWFLAKE, mask_literals=True) == 'select "col" from t'
 
 
+def test_scan_omni_sql_masks_numeric_literals_but_not_identifiers():
+    sql = "select 42, t1.c2, 0x1F from t1 where x > 1.5e3 and y = .25 and z in (${v_2024}, ${2024_v}) limit 10"
+    assert scan_omni_sql(sql, Dialect.SNOWFLAKE, mask_literals=True) == (
+        "select 0, t1.c2, 0 from t1 where x > 0 and y = 0 and z in (${v_2024}, ${2024_v}) limit 0"
+    )
+    assert scan_omni_sql(sql, Dialect.SNOWFLAKE) == sql
+
+
+def test_scan_omni_sql_with_an_unknown_dialect_strips_every_unambiguous_comment():
+    sql = "select '//' from ${Orders} // ${Returns}\n-- ${Refunds}\n/* ${Credits} */ # ${Fees}"
+    scanned = scan_omni_sql(sql, None)
+    assert "${Orders}" in scanned
+    assert "'//'" in scanned
+    assert "${Returns}" not in scanned
+    assert "${Refunds}" not in scanned
+    assert "${Credits}" not in scanned
+    assert "${Fees}" in scanned
+
+
+def test_tile_topics_ignore_a_snowflake_comment_without_a_db_service_prefix(omni_source):
+    orders = _index_orders_topic(omni_source)
+    returns = OmniTopic(model_id="m1", model_name="sales", name="Returns")
+    for key in omni_source._topic_name_keys(returns):
+        omni_source._topic_name_index[key].append(returns)
+    datamodels = {
+        topic.name: DashboardDataModel(
+            id=str(uuid.uuid4()), name=f"sales.{topic.name}", columns=[], dataModelType="OmniDataModel"
+        )
+        for topic in (orders, returns)
+    }
+    omni_source._get_datamodel_entity = lambda topic: datamodels.get(topic.name)
+    _catalog(omni_source, [])
+    edges, errors = _edges(omni_source, _sql_details("select * from ${Orders} // join ${Returns} on true"))
+    assert [kind for kind, _ in edges] == ["dashboardDataModel"]
+    assert errors == []
+
+
 def test_sql_tile_tables_resolves_warehouse_tables_only(omni_source):
     searched = _catalog(omni_source, ["Warehouse"])
     assert _tables(omni_source, _sql_details(SQL_TILE, "select 1", "")) == (["invoices", "orders"], 0)
@@ -1546,6 +1583,62 @@ def test_sql_tile_tables_treats_an_unreadable_service_as_unresolved(omni_source)
     assert _tables(omni_source, _sql_details("select * from a.sales.orders")) == ([], 1)
 
 
+def test_sql_tile_tables_ignores_an_unreadable_service_outside_the_prefix_scope(omni_source):
+    searched = _catalog(omni_source, ["Broken.a.finance", "Prod"], {"Prod": ["Prod.a.sales.orders"]})
+
+    def dialect(service_name):
+        if service_name == "Broken":
+            raise ConnectionError("service lookup failed")
+        return Dialect.SNOWFLAKE
+
+    omni_source._sql_dialect = dialect
+    assert _tables(omni_source, _sql_details("select * from a.sales.orders")) == (["orders"], 0)
+    assert searched == ["Prod.a.sales.orders"]
+
+
+@pytest.mark.parametrize(
+    "references_by_dialect, expected",
+    [
+        ({Dialect.SNOWFLAKE: {("a", "sales", "orders")}, Dialect.POSTGRES: set()}, ([], 1)),
+        (
+            {Dialect.SNOWFLAKE: {("a", "sales", "orders")}, Dialect.POSTGRES: {("a", "sales", "orders")}},
+            (["orders"], 0),
+        ),
+    ],
+)
+def test_sql_tile_tables_needs_every_eligible_dialect_to_read_a_reference(omni_source, references_by_dialect, expected):
+    _catalog(omni_source, ["Snow", "Pg"], {"Snow": ["Snow.a.sales.orders"]})
+    omni_source._sql_dialect = lambda service_name: Dialect.SNOWFLAKE if service_name == "Snow" else Dialect.POSTGRES
+    omni_source._sql_tile_references = lambda document_id, sql_tiles, dialect: references_by_dialect[dialect]
+    assert _tables(omni_source, _sql_details("select * from a.sales.orders")) == expected
+
+
+def test_sql_tile_tables_skips_a_dialect_whose_prefix_scope_excludes_the_reference(omni_source):
+    _catalog(omni_source, ["Snow", "Pg.a.finance"], {"Snow": ["Snow.a.sales.orders"]})
+    omni_source._sql_dialect = lambda service_name: Dialect.SNOWFLAKE if service_name == "Snow" else Dialect.POSTGRES
+    references_by_dialect = {Dialect.SNOWFLAKE: {("a", "sales", "orders")}, Dialect.POSTGRES: set()}
+    omni_source._sql_tile_references = lambda document_id, sql_tiles, dialect: references_by_dialect[dialect]
+    assert _tables(omni_source, _sql_details("select * from a.sales.orders")) == (["orders"], 0)
+
+
+@pytest.mark.parametrize("prefixes", [[""], ["*"], [" * ", "*.*"], ["Prod.", "*.a"]])
+def test_lineage_ignores_blank_and_wildcard_only_db_service_prefixes(omni_source, prefixes):
+    searched = _catalog(omni_source, prefixes)
+    _index_orders_topic(omni_source)
+    edges, errors = _edges(omni_source, _sql_details("select * from a.sales.orders join ${Orders} on true"))
+    assert [kind for kind, _ in edges] == ["dashboardDataModel"]
+    assert errors == []
+    assert searched == []
+
+
+def test_lineage_searches_only_the_usable_db_service_prefixes(omni_source):
+    searched = _catalog(omni_source, ["*", "Prod"], {"Prod": ["Prod.a.sales.orders"]})
+    edges, errors = _edges(omni_source, _sql_details("select * from a.sales.orders"))
+    assert [kind for kind, _ in edges] == ["table"]
+    assert errors == []
+    assert searched == ["Prod.a.sales.orders"]
+
+
 def test_lineage_reports_an_incomplete_sql_resolution_and_keeps_existing_edges_on_override(omni_source):
     _catalog(
         omni_source,
@@ -1579,11 +1672,11 @@ def test_lineage_without_db_service_prefixes_skips_warehouse_tables_but_links_om
 
 def test_sql_tile_lineage_keeps_raw_sql_out_of_the_logs(omni_source, caplog):
     _catalog(omni_source, ["Prod"])
-    secret_sql = "select * from a.sales.orders where token = 'hunter2-secret'"
-    broken_sql = "selec ((( from a.sales.orders where token = 'hunter3-secret'"
+    secret_sql = "select * from a.sales.orders where token = 'hunter2-secret' and account_id = 8675309"
+    broken_sql = "selec ((( from a.sales.orders where token = 'hunter3-secret' and amount > 4242.17"
     with caplog.at_level(logging.DEBUG):
         _tables(omni_source, _sql_details(secret_sql, broken_sql))
     assert caplog.records
-    assert "hunter2-secret" not in caplog.text
-    assert "hunter3-secret" not in caplog.text
+    for literal in ("hunter2-secret", "hunter3-secret", "8675309", "4242.17"):
+        assert literal not in caplog.text
     assert secret_sql not in caplog.text
