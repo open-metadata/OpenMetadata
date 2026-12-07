@@ -26,9 +26,12 @@ import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import javax.net.ssl.SSLContext;
 import org.apache.hc.client5.http.auth.AuthScope;
 import org.apache.hc.client5.http.auth.Credentials;
@@ -870,6 +873,52 @@ class SearchUtilsTest {
     List<String> keys = bucketKeys(merged, field);
 
     assertEquals(List.of("named", "names", "first_name", "last_name"), keys);
+  }
+
+  // The UI pages these buckets by asking for a larger limit and dropping the ones it already shows,
+  // so the result at one limit has to open the result at a larger one
+  // (ADR:2026-12-04-query-builder-value-options-page-by-growing-the-aggregate-size).
+  @ParameterizedTest(name = "{0} prefix matches")
+  @ValueSource(ints = {30, 70, 130})
+  void mergeBestMatchAggregationsOnlyAppendsAsTheLimitGrows(int prefixMatchCount) throws Exception {
+    List<String> prefixMatches =
+        Stream.concat(Stream.of("name"), numberedKeys("name_", prefixMatchCount)).toList();
+    List<String> containsMatches =
+        Stream.concat(prefixMatches.stream(), numberedKeys("a_name_", 150)).sorted().toList();
+
+    List<String> firstPage = mergedKeysAtLimit(prefixMatches, containsMatches, 50);
+    List<String> firstTwoPages = mergedKeysAtLimit(prefixMatches, containsMatches, 100);
+
+    assertEquals(50, firstPage.size());
+    assertEquals(firstPage, firstTwoPages.subList(0, firstPage.size()));
+  }
+
+  private static Stream<String> numberedKeys(String prefix, int count) {
+    return IntStream.range(0, count)
+        .mapToObj(index -> prefix + String.format(Locale.ROOT, "%03d", index));
+  }
+
+  // Like the server: each sub-aggregation is a terms aggregation in key order, sized to the limit.
+  private static List<String> mergedKeysAtLimit(
+      List<String> prefixMatches, List<String> containsMatches, int limit) throws Exception {
+    String field = "name.keyword";
+    String json =
+        buildThreeAggResponse(
+            field,
+            firstBuckets(List.of("name"), 1),
+            firstBuckets(prefixMatches, limit),
+            firstBuckets(containsMatches, limit));
+    String merged = SearchUtils.mergeBestMatchAggregations(json, field, limit, new ObjectMapper());
+    return bucketKeys(merged, field);
+  }
+
+  private static List<String> firstBuckets(List<String> sortedKeys, int limit) {
+    return sortedKeys.stream().limit(limit).map(key -> bucket(key, docCountOf(key))).toList();
+  }
+
+  // Counts vary with the key, so a merge that reordered buckets by count would show up here.
+  private static int docCountOf(String key) {
+    return Math.floorMod(key.hashCode(), 97) + 1;
   }
 
   @Test

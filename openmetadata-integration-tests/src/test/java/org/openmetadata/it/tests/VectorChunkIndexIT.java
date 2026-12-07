@@ -356,7 +356,7 @@ class VectorChunkIndexIT {
   class OnOpenSearch {
     private final CountingProvider provider = new CountingProvider();
     private final OpenSearchContainer<?> container =
-        new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.4.0"))
+        new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.10.1"))
             .withStartupTimeout(Duration.ofMinutes(5))
             .withEnv("DISABLE_SECURITY_PLUGIN", "true")
             .withEnv("DISABLE_INSTALL_DEMO_CONFIG", "true")

@@ -46,25 +46,32 @@ const resetStores = () => {
   useAppModeStore.setState(useAppModeStore.getInitialState(), true);
 };
 
+// msw 2 reads onUnhandledRequest and msw 3 onUnhandledFrame; Collate compiles
+// this file against its own msw, so both names stay until both repos are on 3.
+const startOptions = {
+  quiet: true,
+  onUnhandledRequest: 'bypass',
+  onUnhandledFrame: 'bypass',
+} as const;
+
+const recordUnhandledApiCall = ({ request }: { request: Request }) => {
+  const { pathname, searchParams } = new URL(request.url);
+  // Only API traffic must be mocked; Vite module/asset requests pass through.
+  if (pathname.startsWith('/api/')) {
+    // index/q identify which picker a stray search came from.
+    const hint = ['index', 'q']
+      .filter((key) => searchParams.has(key))
+      .map((key) => `${key}=${searchParams.get(key)}`)
+      .join('&');
+    unhandledApiCalls.push(
+      `${request.method} ${pathname}${hint ? `?${hint}` : ''}`
+    );
+  }
+};
+
 beforeAll(async () => {
-  await worker.start({
-    quiet: true,
-    onUnhandledRequest(request, print) {
-      const { pathname, searchParams } = new URL(request.url);
-      // Only API traffic must be mocked; Vite module/asset requests pass through.
-      if (pathname.startsWith('/api/')) {
-        // index/q identify which picker a stray search came from.
-        const hint = ['index', 'q']
-          .filter((key) => searchParams.has(key))
-          .map((key) => `${key}=${searchParams.get(key)}`)
-          .join('&');
-        unhandledApiCalls.push(
-          `${request.method} ${pathname}${hint ? `?${hint}` : ''}`
-        );
-        print.error();
-      }
-    },
-  });
+  worker.events.on('request:unhandled', recordUnhandledApiCall);
+  await worker.start(startOptions);
 });
 
 afterEach(async () => {
