@@ -230,7 +230,11 @@ describe('useHeaderCustomProperties', () => {
         onEntityUpdated,
       })
     );
-    render(result.current[0].renderEditor?.(<button />) as ReactElement);
+    render(
+      result.current[0].renderEditor?.(
+        <button type="button">edit</button>
+      ) as ReactElement
+    );
     const { onSave } = (HeaderCustomPropertyEditor as jest.Mock).mock
       .calls[0][0];
 
@@ -255,7 +259,11 @@ describe('useHeaderCustomProperties', () => {
         onEntityUpdated: jest.fn(),
       })
     );
-    render(result.current[0].renderEditor?.(<button />) as ReactElement);
+    render(
+      result.current[0].renderEditor?.(
+        <button type="button">edit</button>
+      ) as ReactElement
+    );
     const { onSave } = (HeaderCustomPropertyEditor as jest.Mock).mock
       .calls[0][0];
 
@@ -279,7 +287,11 @@ describe('useHeaderCustomProperties', () => {
         onEntityUpdated: jest.fn(),
       })
     );
-    render(result.current[0].renderEditor?.(<button />) as ReactElement);
+    render(
+      result.current[0].renderEditor?.(
+        <button type="button">edit</button>
+      ) as ReactElement
+    );
     const { onSave } = (HeaderCustomPropertyEditor as jest.Mock).mock
       .calls[0][0];
 
