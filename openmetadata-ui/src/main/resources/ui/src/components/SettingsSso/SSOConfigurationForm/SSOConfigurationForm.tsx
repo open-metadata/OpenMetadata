@@ -110,6 +110,7 @@ import './sso-configuration-form.less';
 import {
   FormData,
   SSOConfigurationFormProps,
+  UISchemaField,
   UISchemaObject,
 } from './SSOConfigurationForm.interface';
 import SsoConfigurationFormArrayFieldTemplate from './SsoConfigurationFormArrayFieldTemplate';
@@ -638,16 +639,22 @@ const SSOConfigurationFormRJSF = ({
       'ui:hideError': true,
     };
 
-    // Make clientType non-editable for existing SSO configurations
-    // Hide clientType for SAML/LDAP since they're always public
+    // SAML and LDAP are always public clients, so there is no choice to show.
     if (
-      (hasExistingConfig && savedData) ||
       currentProvider === AuthProvider.Saml ||
       currentProvider === AuthProvider.LDAP
     ) {
       authConfig.clientType = {
         'ui:widget': 'hidden',
         'ui:hideError': true,
+      };
+    } else if (hasExistingConfig && savedData) {
+      // A saved configuration cannot switch between the public and confidential flows, but
+      // admins still need to see which one is in use.
+      authConfig.clientType = {
+        ...(authConfig.clientType as UISchemaField),
+        'ui:disabled': true,
+        'ui:help': t('message.sso-client-type-locked'),
       };
     }
 
@@ -726,6 +733,7 @@ const SSOConfigurationFormRJSF = ({
     savedData,
     hideBorder,
     isSamlStrictMode,
+    t,
   ]);
 
   // Handle form data changes
