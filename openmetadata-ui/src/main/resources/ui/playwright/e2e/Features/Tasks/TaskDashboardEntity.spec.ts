@@ -288,7 +288,8 @@ test.describe('Dashboard Task UI Flow', () => {
     }
   });
 
-  test('should show task in activity feed after creation', async ({
+  test('should show task in activity feed after creation',
+migratedTo.browser('src/test/browser/activity-feed/EntityActivityFeed.browser.test.tsx'), async ({
     browser,
   }) => {
     const { apiContext, afterAction, page } = await performAdminLogin(browser, {

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import { ACTION_TIMEOUT } from '../../../constant/common';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
@@ -99,7 +100,8 @@ test.describe('Activity Feed - Home Page Widget', () => {
     await adminUser.signIn(page);
   });
 
-  test('should display activity feed widget on home page', async ({ page }) => {
+  test('should display activity feed widget on home page',
+migratedTo.browser('src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx'), async ({ page }) => {
     await redirectToHomePage(page);
     await waitForPageLoaded(page);
 
@@ -115,7 +117,8 @@ test.describe('Activity Feed - Home Page Widget', () => {
     expect(count).toBeGreaterThanOrEqual(0);
   });
 
-  test('should show task in activity feed widget', async ({ page }) => {
+  test('should show task in activity feed widget',
+migratedTo.browser('src/test/browser/activity-feed/HomeMyTasks.browser.test.tsx'), async ({ page }) => {
     await redirectToHomePage(page);
     await waitForPageLoaded(page);
 
@@ -134,7 +137,8 @@ test.describe('Activity Feed - Home Page Widget', () => {
     }
   });
 
-  test('should have clickable task links that navigate correctly', async ({
+  test('should have clickable task links that navigate correctly',
+migratedTo.browser('src/test/browser/activity-feed/HomeMyTasks.browser.test.tsx'), async ({
     page,
   }) => {
     await redirectToHomePage(page);
@@ -233,7 +237,8 @@ test.describe('Activity Feed - Entity Page', () => {
     await adminUser.signIn(page);
   });
 
-  test('should display activity feed tab on entity page', async ({ page }) => {
+  test('should display activity feed tab on entity page',
+migratedTo.browser('src/test/browser/activity-feed/EntityActivityFeed.browser.test.tsx'), async ({ page }) => {
     await table.visitEntityPage(page);
 
     const activityFeedTab = page.getByRole('tab', {
@@ -242,7 +247,8 @@ test.describe('Activity Feed - Entity Page', () => {
     await expect(activityFeedTab).toBeVisible();
   });
 
-  test('clicking activity feed tab should show feed and tasks', async ({
+  test('clicking activity feed tab should show feed and tasks',
+migratedTo.browser('src/test/browser/activity-feed/EntityActivityFeed.browser.test.tsx'), async ({
     page,
   }) => {
     await table.visitEntityPage(page);
@@ -259,7 +265,8 @@ test.describe('Activity Feed - Entity Page', () => {
     });
   });
 
-  test('entity task filters should request open, closed, and mentions views', async ({
+  test('entity task filters should request open, closed, and mentions views',
+migratedTo.browser('src/test/browser/activity-feed/EntityActivityFeed.browser.test.tsx'), async ({
     page,
   }) => {
     const waitForTaskResponse = (params: Record<string, string>) =>
@@ -332,7 +339,8 @@ test.describe('Activity Feed - Entity Page', () => {
     await waitForPageLoaded(page);
   });
 
-  test('should show description updates in activity feed', async ({ page }) => {
+  test('should show description updates in activity feed',
+migratedTo.browser('src/test/browser/activity-feed/EntityActivityFeed.browser.test.tsx'), async ({ page }) => {
     await table.visitEntityPage(page);
     await page.getByTestId('activity_feed').click();
     await waitForPageLoaded(page);
@@ -378,7 +386,8 @@ test.describe('Activity Feed - Real-time Updates', () => {
     }
   });
 
-  test('creating task should immediately appear in entity feed', async ({
+  test('creating task should immediately appear in entity feed',
+migratedTo.browser('src/test/browser/activity-feed/EntityActivityFeed.browser.test.tsx'), async ({
     page,
   }) => {
     await adminUser.signIn(page);
@@ -435,7 +444,8 @@ test.describe('Activity Feed - Real-time Updates', () => {
     expect(newCount).toBeGreaterThanOrEqual(initialCount);
   });
 
-  test('updating entity should create activity in feed', async ({
+  test('updating entity should create activity in feed',
+migratedTo.split('src/test/browser/activity-feed/EntityActivityFeed.browser.test.tsx', 'ActivityResourceIT#test_updatingADescriptionRecordsADescriptionUpdatedActivity'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await getDefaultAdminAPIContext(
@@ -518,7 +528,8 @@ test.describe('Activity Feed - Following', () => {
     }
   });
 
-  test('following an entity should show its activity in Following filter', async ({
+  test('following an entity should show its activity in Following filter',
+migratedTo.browser('src/test/browser/landing-page/FollowingWidget.browser.test.tsx'), async ({
     page,
   }) => {
     await regularUser.signIn(page);
@@ -612,7 +623,8 @@ test.describe('Activity Feed - Entity Page counts', () => {
     await adminUser.signIn(page);
   });
 
-  test('entity tab badge totals conversations, activity and tasks', async ({
+  test('entity tab badge totals conversations, activity and tasks',
+migratedTo.browser('src/test/browser/activity-feed/EntityActivityFeed.browser.test.tsx'), async ({
     page,
   }) => {
     await table.visitEntityPage(page);
@@ -635,7 +647,8 @@ test.describe('Activity Feed - Entity Page counts', () => {
       .toBeGreaterThanOrEqual(SEEDED_TASK_COUNT + 1);
   });
 
-  test('All and Tasks panels each show their own seeded items', async ({
+  test('All and Tasks panels each show their own seeded items',
+migratedTo.browser('src/test/browser/activity-feed/EntityActivityFeed.browser.test.tsx'), async ({
     page,
   }) => {
     await table.visitEntityPage(page);
