@@ -144,9 +144,6 @@ export const useFormDrawer = <T,>(config: FormDrawerConfig<T>) => {
         label: cancelLabel,
         color: 'tertiary',
         testId: cancelTestId,
-        // Only this hook's own save: callers' `loading`/`submitLoading` can
-        // mean data loading, which must stay cancellable.
-        disabled: isSubmitting,
         onClick: () => closeRef.current(),
       },
       primaryButton: {

@@ -225,7 +225,6 @@ const BundleSuiteFormDrawer: FC<BundleSuiteFormDrawerProps> = ({
       submitLabel: t('label.create'),
       headerActions,
       width,
-      closeOnBackdrop: false,
       submitTestId: 'submit-button',
       cancelTestId: 'cancel-button',
       onClose: handleDrawerDismiss,

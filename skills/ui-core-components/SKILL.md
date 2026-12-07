@@ -82,8 +82,8 @@ prop in core (own PR) — never a feature-local copy or a wrapper that only forw
 **Overlays**
 - `Dialog` (`.Header`, `.Content`, `.Footer`; `dividers="scroll"`) inside `Modal`/`ModalOverlay`,
   opened by `DialogTrigger` — any modal. `SimpleModal` — title + body + OK/Cancel only.
-- `SlideoutMenu` (`.Header`, `.Content`, `.Footer`) — side drawer; `variant="floating" | "attached"`
-  is the side drawer guide's creation drawer (app forms get it through `useFormDrawer`).
+- `SlideoutMenu` (`.Header`, `.Content`, `.Footer`) — side drawer; `variant="floating"` is the
+  side drawer guide's creation drawer (app forms get it through `useFormDrawer`).
 - `Popover` — floating panel on a trigger. `HoverCard` — rich preview on hover.
 - `ContextCard` (`.Status`, `.Header`, `.Description`, `.Pills`, `.Visual`, `.Rows`, `.Pager`,
   `.NoAccess`) — the entity hover card's face, slot rules built in; `ContextHoverCard` opens it on a trigger.

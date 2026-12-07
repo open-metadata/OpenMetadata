@@ -103,7 +103,7 @@ describe('SlideoutMenu', () => {
     });
 
     it('applies a caller width to the guide cap', () => {
-      renderGuide({ variant: 'attached', width: '80vw' });
+      renderGuide({ width: '80vw' });
 
       expect(
         (

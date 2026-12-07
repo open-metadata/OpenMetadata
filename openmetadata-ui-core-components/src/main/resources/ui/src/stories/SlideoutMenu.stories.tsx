@@ -385,7 +385,7 @@ export const WithSelect: Story = {
   ),
 };
 
-// ---- Creation drawer (side drawer guide): `variant="floating" | "attached"` ----
+// ---- Creation drawer (side drawer guide): `variant="floating"` ----
 
 const TABLES = [
   { id: 'orders', label: 'ecommerce.orders' },
@@ -513,16 +513,6 @@ export const Floating: Story = {
     <CreationDrawerDemo
       triggerLabel="Open floating drawer"
       variant="floating"
-    />
-  ),
-};
-
-/** Docked edge to edge over the dark scrim, for long or multi-step forms. */
-export const Attached: Story = {
-  render: () => (
-    <CreationDrawerDemo
-      triggerLabel="Open attached drawer"
-      variant="attached"
     />
   ),
 };

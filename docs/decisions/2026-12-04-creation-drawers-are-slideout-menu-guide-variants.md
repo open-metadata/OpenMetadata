@@ -17,13 +17,17 @@ share one drawer stack, `useFormDrawer` in `components/common/atoms/drawer`, bui
 been a second drawer beside both of them.
 
 ## Decision
-- The guide lives in core `SlideoutMenu` as `variant="floating" | "attached"`. `variant="default"`
-  is unchanged and stays the panel for previews, feeds and filters.
+- The guide lives in core `SlideoutMenu` as `variant="floating"`. `variant="default"` is unchanged
+  and stays the panel for previews, feeds and filters. The guide's attached container is added as
+  a variant with the first flow that needs it, not before (no core API without a production
+  caller).
 - `useDrawer` (and so `useFormDrawer` and every create/edit flow) renders `floating`. The Alerts
   add/edit drawer, which composes `useDrawerHeader` on its own `SlideoutMenu`, passes it too.
 - `useDrawer`'s `closeOnBackdrop` defaults to `false`: a backdrop click no longer closes a form
   drawer. Esc and the close button do. A form drawer holds unsaved input, and a stray click outside
   must not discard it. A caller with nothing to lose passes `closeOnBackdrop: true`.
+- `floating` defaults to 560px, so a form drawer that passes no `width` grows from the old 400px
+  (`max-w-100`) to the guide's 560px.
 - Form drawer widths stay `FORM_DRAWER_WIDTH_WITH_HINT` / `_WITHOUT_HINT` (80vw / 60vw) rather than
   the guide's 560 / 980px, because the Data Quality form needs a ~772px column.
 

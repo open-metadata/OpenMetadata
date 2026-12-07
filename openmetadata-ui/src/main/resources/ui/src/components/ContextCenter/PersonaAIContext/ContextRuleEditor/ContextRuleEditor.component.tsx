@@ -847,7 +847,6 @@ export const ContextRuleEditor = ({
 
   const { formDrawer, openDrawer, closeDrawer, isOpen } =
     useFormDrawerWithHook<ContextRule>({
-      closeOnBackdrop: false,
       form: formBody,
       hookForm: form,
       submitLabel: t('label.save-rule'),
