@@ -290,7 +290,7 @@ const Header = ({
         isGuide
           ? 'tw:relative tw:z-10 tw:flex tw:min-h-18 tw:w-full tw:shrink-0 tw:items-center tw:gap-3 tw:border-b tw:border-secondary tw:py-4 tw:pr-5 tw:pl-6 tw:transition-shadow'
           : 'tw:relative tw:z-1 tw:w-full tw:px-4 tw:pt-6 tw:md:px-6 tw:pr-8',
-        isGuide && edges.start && 'tw:shadow-md',
+        isGuide && edges.start && 'tw:shadow-edge-top',
         className
       )}
       data-scrolled={isGuide ? edges.start : undefined}>
@@ -331,9 +331,7 @@ const Footer = (props: ComponentPropsWithRef<'footer'>) => {
         'tw:w-full tw:border-t tw:border-subtle tw:p-4 tw:md:px-6',
         isGuide &&
           'tw:relative tw:z-10 tw:flex tw:min-h-18 tw:shrink-0 tw:items-center tw:gap-3 tw:border-secondary tw:px-6 tw:py-4 tw:transition-shadow',
-        isGuide &&
-          edges.end &&
-          'tw:shadow-[0_-4px_8px_-2px_rgba(10,13,18,0.08)]',
+        isGuide && edges.end && 'tw:shadow-edge-bottom',
         props.className
       )}
       data-scrolled={isGuide ? edges.end : undefined}

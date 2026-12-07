@@ -130,11 +130,15 @@ describe('SlideoutMenu', () => {
 
       expect(header).toHaveAttribute('data-scrolled', 'false');
       expect(footer).toHaveAttribute('data-scrolled', 'true');
+      expect(header).not.toHaveClass('tw:shadow-edge-top');
+      expect(footer).toHaveClass('tw:shadow-edge-bottom');
 
       scrollBody(600);
 
       expect(header).toHaveAttribute('data-scrolled', 'true');
       expect(footer).toHaveAttribute('data-scrolled', 'false');
+      expect(header).toHaveClass('tw:shadow-edge-top');
+      expect(footer).not.toHaveClass('tw:shadow-edge-bottom');
     });
 
     it('leaves the default variant without edge state', () => {
