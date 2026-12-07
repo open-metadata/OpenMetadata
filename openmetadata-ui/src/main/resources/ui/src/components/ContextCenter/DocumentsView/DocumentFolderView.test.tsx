@@ -507,6 +507,87 @@ describe('DocumentFolderView', () => {
       expect(listContextFiles).not.toHaveBeenCalled();
     });
 
+    it('shows every folder when the match counts stop at the bucket cap', async () => {
+      (getFolderMatchCounts as jest.Mock).mockResolvedValue({
+        counts: new Map([['folder-2', 1]]),
+        total: 1500,
+        isTruncated: true,
+      });
+      renderFolderView({
+        folders: mockFolders,
+        totalFolderCount: 2,
+        fileFilter,
+      });
+
+      await waitFor(() =>
+        expect(screen.getByText('Folder One')).toBeInTheDocument()
+      );
+
+      expect(screen.getByText('Folder Two')).toBeInTheDocument();
+      expect(
+        screen.getByTestId('folder-file-count-badge-folder-1')
+      ).toHaveTextContent('3');
+      expect(screen.getByTestId('folder-view-file-count')).toHaveTextContent(
+        '1500'
+      );
+    });
+
+    it('drops a refetch that resolves after the filter changed', async () => {
+      (getFolderMatchCounts as jest.Mock).mockResolvedValue({
+        counts: new Map([['folder-1', 1]]),
+        total: 1,
+        isTruncated: false,
+      });
+      const ref = createRef<DocumentFolderViewHandle>();
+      const { rerender } = render(
+        <DocumentFolderView
+          fileFilter={fileFilter}
+          folders={mockFolders}
+          isLoading={false}
+          ref={ref}
+          onFoldersChanged={jest.fn()}
+          onSelectFolder={jest.fn()}
+        />
+      );
+      await waitFor(() =>
+        expect(screen.getByText('Folder One')).toBeInTheDocument()
+      );
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('expand-folder-1'));
+      });
+
+      let resolveStale: ((page: object) => void) | undefined;
+      (listFolderFiles as jest.Mock).mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveStale = resolve;
+        })
+      );
+      let refetch: Promise<void> | undefined;
+      act(() => {
+        refetch = ref.current?.refetchFolderFiles(['folder-1']);
+      });
+
+      rerender(
+        <DocumentFolderView
+          fileFilter={{ ...fileFilter, searchText: 'changed' }}
+          folders={mockFolders}
+          isLoading={false}
+          ref={ref}
+          onFoldersChanged={jest.fn()}
+          onSelectFolder={jest.fn()}
+        />
+      );
+      await act(async () => {
+        resolveStale?.({
+          data: [{ id: 'stale', name: 'stale', displayName: 'Stale File' }],
+          after: undefined,
+        });
+        await refetch;
+      });
+
+      expect(screen.queryByText('Stale File')).not.toBeInTheDocument();
+    });
+
     it('falls back to every folder when the match count fails', async () => {
       (getFolderMatchCounts as jest.Mock).mockRejectedValue(new Error('boom'));
       renderFolderView({ folders: mockFolders, totalFileCount: 9, fileFilter });

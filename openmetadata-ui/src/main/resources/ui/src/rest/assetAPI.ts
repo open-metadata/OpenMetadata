@@ -175,8 +175,9 @@ export interface DocumentFileFilter {
   searchText?: string;
 }
 
-// ponytail: one aggregation call covers this many folders; page it if a drive outgrows it.
-const FOLDER_MATCH_AGGREGATION_SIZE = 1000;
+// One aggregation call counts matches in at most this many folders; at the cap the tree shows every
+// folder instead (ADR:2026-12-07-the-filtered-documents-tree-counts-up-to-1000-folders).
+export const FOLDER_MATCH_AGGREGATION_SIZE = 1000;
 
 /** How many files each folder holds that match the filter, and how many match in all. */
 export const getFolderMatchCounts = async (filter: DocumentFileFilter) => {
@@ -197,6 +198,8 @@ export const getFolderMatchCounts = async (filter: DocumentFileFilter) => {
   return {
     counts: new Map(buckets.map((bucket) => [bucket.key, bucket.doc_count])),
     total: response.data.hits?.total?.value ?? 0,
+    // More folders may hold matches than one call returns, so the counts are not the whole tree.
+    isTruncated: buckets.length >= FOLDER_MATCH_AGGREGATION_SIZE,
   };
 };
 

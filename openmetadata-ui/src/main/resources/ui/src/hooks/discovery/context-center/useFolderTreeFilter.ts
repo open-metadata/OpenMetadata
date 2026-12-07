@@ -72,6 +72,7 @@ export const useFolderTreeFilter = ({
   const [matchCounts, setMatchCounts] = useState<{
     counts: Map<string, number>;
     total: number;
+    isTruncated: boolean;
   }>();
   // A failed count falls back to the whole tree rather than leaving it loading.
   const [hasCountError, setHasCountError] = useState(false);
@@ -126,36 +127,40 @@ export const useFolderTreeFilter = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterKey]);
 
+  // Counts that stop at the aggregation cap cannot say which folders hold no match, so the tree
+  // then keeps every folder (ADR:2026-12-07-the-filtered-documents-tree-counts-up-to-1000-folders).
+  const folderMatches = matchCounts?.isTruncated ? undefined : matchCounts;
+
   // While filtering, a folder shows only if it holds matches (or is the one selected), with its
   // match count in place of its total.
   const visibleFolders = useMemo(
     () =>
-      matchCounts
+      folderMatches
         ? folders
             .filter(
               (folder) =>
-                matchCounts.counts.has(folder.id) ||
+                folderMatches.counts.has(folder.id) ||
                 folder.id === selectedFolderId
             )
             .map((folder) => ({
               ...folder,
-              childrenCount: matchCounts.counts.get(folder.id) ?? 0,
+              childrenCount: folderMatches.counts.get(folder.id) ?? 0,
             }))
         : folders,
-    [folders, matchCounts, selectedFolderId]
+    [folders, folderMatches, selectedFolderId]
   );
 
   // Matches can sit in folders past the loaded page, and a short filtered tree never scrolls.
   useEffect(() => {
     const loadedIds = new Set(folders.map((folder) => folder.id));
-    const hasUnloadedMatch = [...(matchCounts?.counts.keys() ?? [])].some(
+    const hasUnloadedMatch = [...(folderMatches?.counts.keys() ?? [])].some(
       (folderId) => !loadedIds.has(folderId)
     );
     if (hasUnloadedMatch && hasMoreFolders && !isLoadingMoreFolders) {
       onLoadMoreFolders?.();
     }
   }, [
-    matchCounts,
+    folderMatches,
     folders,
     hasMoreFolders,
     isLoadingMoreFolders,
@@ -167,7 +172,7 @@ export const useFolderTreeFilter = ({
     filterGenerationRef,
     visibleFolders,
     // The header counts what the tree shows: matches while filtering, everything otherwise.
-    folderCount: matchCounts
+    folderCount: folderMatches
       ? visibleFolders.length
       : totalFolderCount ?? folders.length,
     fileCount: matchCounts?.total ?? totalFileCount,

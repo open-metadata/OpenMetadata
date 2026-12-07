@@ -549,6 +549,8 @@ const DocumentFolderView = (
         return;
       }
 
+      // A refetch read under an earlier filter must not land in the tree of the current one.
+      const generation = filterGenerationRef.current;
       const refreshedEntries = await Promise.all(
         targets.map(async (folderId) => {
           try {
@@ -566,6 +568,10 @@ const DocumentFolderView = (
           }
         })
       );
+
+      if (generation !== filterGenerationRef.current) {
+        return;
+      }
 
       setFolderFilesState((prev) => {
         const next = new Map(prev);
@@ -586,7 +592,7 @@ const DocumentFolderView = (
         return next;
       });
     },
-    [expandedKeys, refreshMatchCounts, fileFilterRef]
+    [expandedKeys, refreshMatchCounts, fileFilterRef, filterGenerationRef]
   );
 
   const isTreeLoading = isLoading || isCountsLoading;

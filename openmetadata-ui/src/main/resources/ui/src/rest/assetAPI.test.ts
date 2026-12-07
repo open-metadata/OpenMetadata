@@ -14,6 +14,7 @@
 import { Include } from '../generated/type/include';
 import {
   extractFileMemories,
+  FOLDER_MATCH_AGGREGATION_SIZE,
   getContextFileById,
   getFolderMatchCounts,
   listContextFiles,
@@ -186,6 +187,27 @@ describe('folder tree reads under the Documents filters', () => {
     );
     expect(result.total).toBe(3);
     expect(result.counts.get('folder-2')).toBe(1);
+    expect(result.isTruncated).toBe(false);
+  });
+
+  it('reports counts that stop at the bucket cap as incomplete', async () => {
+    mockPost.mockResolvedValueOnce({
+      data: {
+        hits: { total: { value: 5000 } },
+        aggregations: {
+          'sterms#folder.id': {
+            buckets: Array.from(
+              { length: FOLDER_MATCH_AGGREGATION_SIZE },
+              (_, index) => ({ key: `folder-${index}`, doc_count: 1 })
+            ),
+          },
+        },
+      },
+    });
+
+    const result = await getFolderMatchCounts({ queryFilter });
+
+    expect(result.isTruncated).toBe(true);
   });
 
   it('sends no query for search text alone, which the server cannot aggregate on', async () => {
