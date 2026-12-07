@@ -430,7 +430,7 @@ class DefaultInheritedFieldEntitySearchTest {
     assertEquals(InheritedFieldEntitySearch.QueryFilterType.DOMAIN_ASSETS, domain.getFilterType());
     assertEquals("tags.tagFQN", tag.getFieldPath());
     assertEquals(InheritedFieldEntitySearch.QueryFilterType.TAG_ASSETS, tag.getFilterType());
-    assertEquals("dataProducts.fullyQualifiedName", dataProduct.getFieldPath());
+    assertEquals("dataProducts.id", dataProduct.getFieldPath());
     assertFalse(dataProduct.isIncludeDeleted());
     assertEquals("tags.tagFQN", glossary.getFieldPath());
     assertFalse(glossary.isSupportsHierarchy());
