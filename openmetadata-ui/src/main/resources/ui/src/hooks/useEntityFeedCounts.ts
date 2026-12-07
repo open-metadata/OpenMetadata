@@ -23,7 +23,7 @@ import {
 } from '../utils/FeedUtilsPure';
 import { showErrorToast } from '../utils/ToastUtils';
 
-export const ENTITY_FEED_COUNTS_QUERY_KEY = ['entityFeedCounts'];
+const ENTITY_FEED_COUNTS_QUERY_KEY = ['entityFeedCounts'];
 
 const NO_TASKS = { openTaskCount: 0, closedTaskCount: 0, totalTasksCount: 0 };
 const NO_ACTIVITY = { conversationCount: 0, activityCount: 0 };
