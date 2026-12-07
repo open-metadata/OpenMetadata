@@ -48,6 +48,7 @@ const open = async (seed: Announcement[]) => {
   await mountEntityPage(TABLE, ADMIN);
 
   const widget = page.getByTestId('entity-header-announcements');
+
   await expect.element(widget).toBeVisible();
 
   return widget;
@@ -124,6 +125,7 @@ describe('Entity header announcements', suiteTimeout(120_000), () => {
     await userEvent.click(widget.getByTestId('announcement-title-btn'));
 
     const drawer = page.getByTestId('announcement-drawer');
+
     await expect.element(drawer).toBeVisible();
     await expect
       .element(

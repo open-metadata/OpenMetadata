@@ -104,9 +104,9 @@ describe('Task actions on an asset’s Tasks tab', suiteTimeout(150_000), () => 
       page.getByCSS('#task-panel').getByTestId('close-button')
     );
 
-    await expect.poll(() => server.closed).toEqual([
-      { id: filed.id, comment: null },
-    ]);
+    await expect
+      .poll(() => server.closed)
+      .toEqual([{ id: filed.id, comment: null }]);
     await expect
       .poll(() => server.current(filed.id).status)
       .toBe(TaskStatus.Cancelled);

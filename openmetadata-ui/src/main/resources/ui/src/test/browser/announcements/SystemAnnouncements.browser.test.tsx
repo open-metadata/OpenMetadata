@@ -80,195 +80,215 @@ const rowAction = async (name: string, action: string) => {
 
 const titleInput = () => page.getByTestId('title').getByRole('textbox');
 
-describe('System announcements in Settings › Notifications', suiteTimeout(150_000), () => {
-  test('an admin reaches the list from the Notifications card', async () => {
-    const server = serveAnnouncements();
-    await renderApp('/settings/notifications');
-    const card = page.getByTestId('notifications.announcements');
+describe(
+  'System announcements in Settings › Notifications',
+  suiteTimeout(150_000),
+  () => {
+    test('an admin reaches the list from the Notifications card', async () => {
+      const server = serveAnnouncements();
+      await renderApp('/settings/notifications');
+      const card = page.getByTestId('notifications.announcements');
 
-    await expect.element(card, { timeout: scaled(60_000) }).toBeVisible();
+      await expect.element(card, { timeout: scaled(60_000) }).toBeVisible();
 
-    await userEvent.click(card);
+      await userEvent.click(card);
 
-    await expect.poll(currentUrl).toBe(ROUTES.SETTINGS_ANNOUNCEMENTS);
-    await expect
-      .poll(() => server.lists.map((params) => params.get('system')))
-      .toContain('true');
-  });
+      await expect.poll(currentUrl).toBe(ROUTES.SETTINGS_ANNOUNCEMENTS);
+      await expect
+        .poll(() => server.lists.map((params) => params.get('system')))
+        .toContain('true');
+    });
 
-  test('an admin creates an announcement and sees it scheduled in the list', async () => {
-    const server = serveAnnouncements();
-    await openList();
-    const title = 'Release notes';
-    const start = new Date(Date.now() + 2 * DAY);
-    const end = new Date(Date.now() + 5 * DAY);
+    test('an admin creates an announcement and sees it scheduled in the list', async () => {
+      const server = serveAnnouncements();
+      await openList();
+      const title = 'Release notes';
+      const start = new Date(Date.now() + 2 * DAY);
+      const end = new Date(Date.now() + 5 * DAY);
 
-    await userEvent.click(page.getByTestId('add-announcement'));
+      await userEvent.click(page.getByTestId('add-announcement'));
 
-    await expect.poll(currentUrl).toBe(ROUTES.SETTINGS_ANNOUNCEMENT_ADD);
-    await expect.element(titleInput()).toBeVisible();
+      await expect.poll(currentUrl).toBe(ROUTES.SETTINGS_ANNOUNCEMENT_ADD);
+      await expect.element(titleInput()).toBeVisible();
 
-    await userEvent.click(page.getByTestId('announcement-type-Deprecation'));
-    await userEvent.fill(titleInput(), title);
-    await pickDate(page.getByTestId('startTime').getByRole('button'), start);
-    await pickDate(page.getByTestId('endTime').getByRole('button'), end);
-    const description = page.getByCSS(
-      '.om-block-editor[contenteditable="true"]'
-    );
-    await userEvent.click(description);
-    await userEvent.keyboard('Glossary API v1 is retired.');
+      await userEvent.click(page.getByTestId('announcement-type-Deprecation'));
+      await userEvent.fill(titleInput(), title);
+      await pickDate(page.getByTestId('startTime').getByRole('button'), start);
+      await pickDate(page.getByTestId('endTime').getByRole('button'), end);
+      const description = page.getByCSS(
+        '.om-block-editor[contenteditable="true"]'
+      );
+      await userEvent.click(description);
+      await userEvent.keyboard('Glossary API v1 is retired.');
 
-    // The live preview follows the form before anything is saved.
-    await expect
-      .element(page.getByTestId('announcement-preview'))
-      .toHaveTextContent(new RegExp(title));
-    await expect
-      .element(page.getByTestId('announcement-preview-status'))
-      .toHaveTextContent(/Scheduled/);
+      // The live preview follows the form before anything is saved.
+      await expect
+        .element(page.getByTestId('announcement-preview'))
+        .toHaveTextContent(new RegExp(title));
+      await expect
+        .element(page.getByTestId('announcement-preview-status'))
+        .toHaveTextContent(/Scheduled/);
 
-    await userEvent.click(page.getByTestId('announcement-submit'));
+      await userEvent.click(page.getByTestId('announcement-submit'));
 
-    await expect.poll(() => server.created).toHaveLength(1);
+      await expect.poll(() => server.created).toHaveLength(1);
 
-    expect(server.created[0]).toEqual(
-      expect.objectContaining({
-        displayName: title,
-        type: AnnouncementType.Deprecation,
-      })
-    );
-    expect(server.created[0].entityLink).toBeUndefined();
-    expect(new Date(server.created[0].startTime).getDate()).toBe(
-      start.getDate()
-    );
+      expect(server.created[0]).toEqual(
+        expect.objectContaining({
+          displayName: title,
+          type: AnnouncementType.Deprecation,
+        })
+      );
+      expect(server.created[0].entityLink).toBeUndefined();
+      expect(new Date(server.created[0].startTime).getDate()).toBe(
+        start.getDate()
+      );
 
-    await expect.poll(currentUrl).toBe(ROUTES.SETTINGS_ANNOUNCEMENTS);
+      await expect.poll(currentUrl).toBe(ROUTES.SETTINGS_ANNOUNCEMENTS);
 
-    const created = rowWithTitle(title);
-    await expect.element(created).toHaveTextContent(/Deprecation/);
-    await expect.element(created).toHaveTextContent(/Scheduled/);
-  });
+      const created = rowWithTitle(title);
 
-  test('search narrows by title; status filters on the server', async () => {
-    const critical = seeded(1, 'Search outage', [-1, 1], AnnouncementType.Critical);
-    const expired = seeded(2, 'Old release', [-3, -2]);
-    const server = serveAnnouncements([critical, expired]);
-    await openList();
+      await expect.element(created).toHaveTextContent(/Deprecation/);
+      await expect.element(created).toHaveTextContent(/Scheduled/);
+    });
 
-    await expect.element(row(critical.name)).toBeVisible();
-    await expect.element(row(expired.name)).toBeVisible();
+    test('search narrows by title; status filters on the server', async () => {
+      const critical = seeded(
+        1,
+        'Search outage',
+        [-1, 1],
+        AnnouncementType.Critical
+      );
+      const expired = seeded(2, 'Old release', [-3, -2]);
+      const server = serveAnnouncements([critical, expired]);
+      await openList();
 
-    await search('outage');
+      await expect.element(row(critical.name)).toBeVisible();
+      await expect.element(row(expired.name)).toBeVisible();
 
-    await expect.element(row(expired.name)).not.toBeInTheDocument();
-    await expect.element(row(critical.name)).toBeVisible();
+      await search('outage');
 
-    await search('');
-    await expect.element(row(expired.name)).toBeVisible();
+      await expect.element(row(expired.name)).not.toBeInTheDocument();
+      await expect.element(row(critical.name)).toBeVisible();
 
-    await userEvent.click(page.getByTestId('announcement-status-filter'));
-    await userEvent.click(page.getByRole('menuitemradio', { name: 'Expired' }));
+      await search('');
 
-    await expect
-      .poll(() => server.lists.at(-1)?.get('status'))
-      .toBe('Expired');
-    await expect.element(row(critical.name)).not.toBeInTheDocument();
-    await expect.element(row(expired.name)).toBeVisible();
+      await expect.element(row(expired.name)).toBeVisible();
 
-    await search('release');
-    await userEvent.click(page.getByTestId('announcement-clear-filters'));
+      await userEvent.click(page.getByTestId('announcement-status-filter'));
+      await userEvent.click(
+        page.getByRole('menuitemradio', { name: 'Expired' })
+      );
 
-    await expect
-      .element(page.getByTestId('announcement-search').getByRole('textbox'))
-      .toHaveValue('');
-    await expect.poll(() => server.lists.at(-1)?.has('status')).toBe(false);
-    await expect.element(row(critical.name)).toBeVisible();
-  });
+      await expect
+        .poll(() => server.lists.at(-1)?.get('status'))
+        .toBe('Expired');
+      await expect.element(row(critical.name)).not.toBeInTheDocument();
+      await expect.element(row(expired.name)).toBeVisible();
 
-  test('an admin edits, duplicates and deletes from the row menu', async () => {
-    const town = seeded(1, 'Town hall', [-1, 1]);
-    const server = serveAnnouncements([town]);
-    await openList();
+      await search('release');
+      await userEvent.click(page.getByTestId('announcement-clear-filters'));
 
-    await rowAction(town.name, 'Edit');
+      await expect
+        .element(page.getByTestId('announcement-search').getByRole('textbox'))
+        .toHaveValue('');
+      await expect.poll(() => server.lists.at(-1)?.has('status')).toBe(false);
+      await expect.element(row(critical.name)).toBeVisible();
+    });
 
-    await expect
-      .poll(currentUrl)
-      .toBe(ROUTES.SETTINGS_ANNOUNCEMENT_EDIT.replace(PLACEHOLDER_ROUTE_ID, town.id));
-    await expect.element(titleInput()).toHaveValue('Town hall');
+    test('an admin edits, duplicates and deletes from the row menu', async () => {
+      const town = seeded(1, 'Town hall', [-1, 1]);
+      const server = serveAnnouncements([town]);
+      await openList();
 
-    await userEvent.fill(titleInput(), 'Town hall moved');
-    await userEvent.click(page.getByTestId('announcement-submit'));
+      await rowAction(town.name, 'Edit');
 
-    await expect.poll(() => server.patches).toHaveLength(1);
+      await expect
+        .poll(currentUrl)
+        .toBe(
+          ROUTES.SETTINGS_ANNOUNCEMENT_EDIT.replace(
+            PLACEHOLDER_ROUTE_ID,
+            town.id
+          )
+        );
+      await expect.element(titleInput()).toHaveValue('Town hall');
 
-    expect(server.patches[0]).toContainEqual(
-      expect.objectContaining({ path: '/displayName', value: 'Town hall moved' })
-    );
-    await expect
-      .element(row(town.name))
-      .toHaveTextContent(/Town hall moved/);
+      await userEvent.fill(titleInput(), 'Town hall moved');
+      await userEvent.click(page.getByTestId('announcement-submit'));
 
-    // Duplicate: the form opens pre-filled, and saving makes a second row.
-    await rowAction(town.name, 'Duplicate');
+      await expect.poll(() => server.patches).toHaveLength(1);
 
-    await expect.element(titleInput()).toHaveValue('Town hall moved (copy)');
+      expect(server.patches[0]).toContainEqual(
+        expect.objectContaining({
+          path: '/displayName',
+          value: 'Town hall moved',
+        })
+      );
+      await expect.element(row(town.name)).toHaveTextContent(/Town hall moved/);
 
-    await userEvent.click(page.getByTestId('announcement-submit'));
+      // Duplicate: the form opens pre-filled, and saving makes a second row.
+      await rowAction(town.name, 'Duplicate');
 
-    await expect.poll(() => server.created).toHaveLength(1);
+      await expect.element(titleInput()).toHaveValue('Town hall moved (copy)');
 
-    expect(server.created[0].displayName).toBe('Town hall moved (copy)');
-    await expect
-      .element(rowWithTitle('Town hall moved (copy)'))
-      .toBeVisible();
+      await userEvent.click(page.getByTestId('announcement-submit'));
 
-    // Delete, behind a confirmation.
-    await rowAction(town.name, 'Delete');
-    const confirm = page.getByTestId('announcement-delete-confirm');
+      await expect.poll(() => server.created).toHaveLength(1);
 
-    await expect.element(confirm).toBeVisible();
+      expect(server.created[0].displayName).toBe('Town hall moved (copy)');
+      await expect
+        .element(rowWithTitle('Town hall moved (copy)'))
+        .toBeVisible();
 
-    await userEvent.click(page.getByTestId('save-button'));
+      // Delete, behind a confirmation.
+      await rowAction(town.name, 'Delete');
+      const confirm = page.getByTestId('announcement-delete-confirm');
 
-    await expect.poll(() => server.deletes).toEqual([
-      `${town.id}?hardDelete=true`,
-    ]);
-    await expect.element(row(town.name)).not.toBeInTheDocument();
-    await expect
-      .element(rowWithTitle('Town hall moved (copy)'))
-      .toBeVisible();
-  });
+      await expect.element(confirm).toBeVisible();
 
-  test('a non-admin sees no Announcements card and cannot open the page', async () => {
-    servePersona(DATA_CONSUMER);
-    serveAnnouncements();
-    const { unmount } = await renderApp(
-      '/settings/notifications',
-      DATA_CONSUMER.user
-    );
+      await userEvent.click(page.getByTestId('save-button'));
 
-    // The Alerts card renders once the permissions have loaded.
-    await expect
-      .element(page.getByTestId('notifications.alerts'), {
-        timeout: scaled(60_000),
-      })
-      .toBeVisible();
-    await expect
-      .element(page.getByTestId('notifications.announcements'))
-      .not.toBeInTheDocument();
+      await expect
+        .poll(() => server.deletes)
+        .toEqual([`${town.id}?hardDelete=true`]);
+      await expect.element(row(town.name)).not.toBeInTheDocument();
+      await expect
+        .element(rowWithTitle('Town hall moved (copy)'))
+        .toBeVisible();
+    });
 
-    await unmount();
-    await renderApp(ROUTES.SETTINGS_ANNOUNCEMENTS, DATA_CONSUMER.user);
+    test('a non-admin sees no Announcements card and cannot open the page', async () => {
+      servePersona(DATA_CONSUMER);
+      serveAnnouncements();
+      const { unmount } = await renderApp(
+        '/settings/notifications',
+        DATA_CONSUMER.user
+      );
 
-    await expect
-      .element(page.getByTestId('permission-error-placeholder'), {
-        timeout: scaled(60_000),
-      })
-      .toBeVisible();
-    await networkIdle();
+      // The Alerts card renders once the permissions have loaded.
+      await expect
+        .element(page.getByTestId('notifications.alerts'), {
+          timeout: scaled(60_000),
+        })
+        .toBeVisible();
+      await expect
+        .element(page.getByTestId('notifications.announcements'))
+        .not.toBeInTheDocument();
 
-    await expect
-      .element(page.getByTestId('system-announcements-page'))
-      .not.toBeInTheDocument();
-  });
-});
+      await unmount();
+      await renderApp(ROUTES.SETTINGS_ANNOUNCEMENTS, DATA_CONSUMER.user);
+
+      await expect
+        .element(page.getByTestId('permission-error-placeholder'), {
+          timeout: scaled(60_000),
+        })
+        .toBeVisible();
+
+      await networkIdle();
+
+      await expect
+        .element(page.getByTestId('system-announcements-page'))
+        .not.toBeInTheDocument();
+    });
+  }
+);

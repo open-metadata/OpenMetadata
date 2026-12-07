@@ -58,54 +58,59 @@ test.describe('Task Resolution - TierUpdate', () => {
     }
   });
 
-  test('rejected TierUpdate should NOT apply tier',
-migratedTo.javaIT('TaskResourceIT#testRejectTierUpdateTaskDoesNotApplyTier'), async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
+  test(
+    'rejected TierUpdate should NOT apply tier',
+    migratedTo.javaIT(
+      'TaskResourceIT#testRejectTierUpdateTaskDoesNotApplyTier'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
 
-    try {
-      // Create TierUpdate task for Tier2
-      const taskResponse = await apiContext.post('/api/v1/tasks', {
-        data: {
-          about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
-          type: 'TierUpdate',
-          category: 'MetadataUpdate',
-          assignees: [ownerUser.responseData.name],
-          payload: {
-            newTier: {
-              tagFQN: 'Tier.Tier2',
-              source: 'Classification',
-              labelType: 'Manual',
-              state: 'Confirmed',
+      try {
+        // Create TierUpdate task for Tier2
+        const taskResponse = await apiContext.post('/api/v1/tasks', {
+          data: {
+            about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
+            type: 'TierUpdate',
+            category: 'MetadataUpdate',
+            assignees: [ownerUser.responseData.name],
+            payload: {
+              newTier: {
+                tagFQN: 'Tier.Tier2',
+                source: 'Classification',
+                labelType: 'Manual',
+                state: 'Confirmed',
+              },
             },
           },
-        },
-      });
-      const task = await taskResponse.json();
+        });
+        const task = await taskResponse.json();
 
-      // Reject task
-      const resolveResponse = await apiContext.post(
-        `/api/v1/tasks/${task.id}/resolve`,
-        {
-          data: {
-            resolutionType: 'Rejected',
-            comment: 'Rejecting via automated test',
-          },
-        }
-      );
-      expect(resolveResponse.ok()).toBe(true);
+        // Reject task
+        const resolveResponse = await apiContext.post(
+          `/api/v1/tasks/${task.id}/resolve`,
+          {
+            data: {
+              resolutionType: 'Rejected',
+              comment: 'Rejecting via automated test',
+            },
+          }
+        );
+        expect(resolveResponse.ok()).toBe(true);
 
-      // Verify Tier2 was NOT applied
-      const tableResponse = await apiContext.get(
-        `/api/v1/tables/${table.entityResponseData?.id}?fields=tags`
-      );
-      const updatedTable = await tableResponse.json();
+        // Verify Tier2 was NOT applied
+        const tableResponse = await apiContext.get(
+          `/api/v1/tables/${table.entityResponseData?.id}?fields=tags`
+        );
+        const updatedTable = await tableResponse.json();
 
-      const hasTier2 = updatedTable.tags?.some(
-        (tag: { tagFQN: string }) => tag.tagFQN === 'Tier.Tier2'
-      );
-      expect(hasTier2).toBe(false);
-    } finally {
-      await afterAction();
+        const hasTier2 = updatedTable.tags?.some(
+          (tag: { tagFQN: string }) => tag.tagFQN === 'Tier.Tier2'
+        );
+        expect(hasTier2).toBe(false);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 });

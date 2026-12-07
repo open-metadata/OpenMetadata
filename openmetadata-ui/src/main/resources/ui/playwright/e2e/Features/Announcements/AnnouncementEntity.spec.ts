@@ -23,9 +23,9 @@
  *  limitations under the License.
  */
 
-import { migratedTo } from '../../../constant/migration';
 import test, { Page } from '@playwright/test';
 import { EXTENDED_TEST_TIMEOUT } from '../../../constant/common';
+import { migratedTo } from '../../../constant/migration';
 import { SidebarItem } from '../../../constant/sidebar';
 import { Domain } from '../../../support/domain/Domain';
 import { getApiContext, redirectToHomePage } from '../../../utils/common';
@@ -71,79 +71,94 @@ const visitDomainPage = async (page: Page, domain: Domain) => {
 };
 
 test.describe.serial('Announcement Entity Lifecycle', () => {
-  test('creates an announcement on a domain',
-migratedTo.browser('src/test/browser/domains/DomainAnnouncements.browser.test.tsx'), async ({ page }) => {
-    test.setTimeout(EXTENDED_TEST_TIMEOUT);
-    const domain = new Domain();
-    await redirectToHomePage(page);
-    const { apiContext, afterAction } = await getApiContext(page);
+  test(
+    'creates an announcement on a domain',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainAnnouncements.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.setTimeout(EXTENDED_TEST_TIMEOUT);
+      const domain = new Domain();
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
-    try {
-      await domain.create(apiContext);
-      await visitDomainPage(page, domain);
+      try {
+        await domain.create(apiContext);
+        await visitDomainPage(page, domain);
 
-      await createAnnouncement(
-        page,
-        {
-          title: 'Domain Announcement Test',
-          description: 'Domain Announcement Description',
-        },
-        false
-      );
-    } finally {
-      await domain.delete(apiContext);
-      await afterAction();
+        await createAnnouncement(
+          page,
+          {
+            title: 'Domain Announcement Test',
+            description: 'Domain Announcement Description',
+          },
+          false
+        );
+      } finally {
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('edits an existing announcement on a domain',
-migratedTo.browser('src/test/browser/domains/DomainAnnouncements.browser.test.tsx'), async ({ page }) => {
-    test.setTimeout(EXTENDED_TEST_TIMEOUT);
-    const domain = new Domain();
-    await redirectToHomePage(page);
-    const { apiContext, afterAction } = await getApiContext(page);
+  test(
+    'edits an existing announcement on a domain',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainAnnouncements.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.setTimeout(EXTENDED_TEST_TIMEOUT);
+      const domain = new Domain();
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
-    try {
-      await domain.create(apiContext);
-      await createSeedAnnouncement(
-        apiContext,
-        domain,
-        'Seeded Domain Announcement',
-        'Seeded Domain Announcement Description'
-      );
-      await visitDomainPage(page, domain);
+      try {
+        await domain.create(apiContext);
+        await createSeedAnnouncement(
+          apiContext,
+          domain,
+          'Seeded Domain Announcement',
+          'Seeded Domain Announcement Description'
+        );
+        await visitDomainPage(page, domain);
 
-      await editAnnouncement(page, {
-        title: 'Edited Domain Announcement',
-        description: 'Updated Domain Announcement Description',
-      });
-    } finally {
-      await domain.delete(apiContext);
-      await afterAction();
+        await editAnnouncement(page, {
+          title: 'Edited Domain Announcement',
+          description: 'Updated Domain Announcement Description',
+        });
+      } finally {
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('deletes an existing announcement on a domain',
-migratedTo.browser('src/test/browser/domains/DomainAnnouncements.browser.test.tsx'), async ({ page }) => {
-    test.setTimeout(EXTENDED_TEST_TIMEOUT);
-    const domain = new Domain();
-    await redirectToHomePage(page);
-    const { apiContext, afterAction } = await getApiContext(page);
+  test(
+    'deletes an existing announcement on a domain',
+    migratedTo.browser(
+      'src/test/browser/domains/DomainAnnouncements.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.setTimeout(EXTENDED_TEST_TIMEOUT);
+      const domain = new Domain();
+      await redirectToHomePage(page);
+      const { apiContext, afterAction } = await getApiContext(page);
 
-    try {
-      await domain.create(apiContext);
-      await createSeedAnnouncement(
-        apiContext,
-        domain,
-        'Delete Domain Announcement',
-        'Delete Domain Announcement Description'
-      );
-      await visitDomainPage(page, domain);
+      try {
+        await domain.create(apiContext);
+        await createSeedAnnouncement(
+          apiContext,
+          domain,
+          'Delete Domain Announcement',
+          'Delete Domain Announcement Description'
+        );
+        await visitDomainPage(page, domain);
 
-      await deleteAnnouncement(page);
-    } finally {
-      await domain.delete(apiContext);
-      await afterAction();
+        await deleteAnnouncement(page);
+      } finally {
+        await domain.delete(apiContext);
+        await afterAction();
+      }
     }
-  });
+  );
 });

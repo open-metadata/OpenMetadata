@@ -20,10 +20,7 @@
  */
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import {
-  CreateTask,
-  TaskType,
-} from '../../../generated/api/tasks/createTask';
+import { CreateTask, TaskType } from '../../../generated/api/tasks/createTask';
 import { EntityReference } from '../../../generated/type/entityReference';
 import {
   entityConfig,
@@ -57,6 +54,7 @@ const openForm = async (trigger: string) => {
   await expect
     .element(page.getByTestId('form-container'), { timeout: scaled(30_000) })
     .toBeVisible();
+
   await networkIdle();
 };
 
@@ -105,7 +103,9 @@ describe('Task creation from a table', suiteTimeout(150_000), () => {
     // The column has a description, so its task suggests an update.
     const row = page
       .getByRole('row')
-      .filter({ has: page.getByTestId('column-name').getByText(column, { exact: true }) });
+      .filter({
+        has: page.getByTestId('column-name').getByText(column, { exact: true }),
+      });
 
     await userEvent.hover(row);
     await userEvent.click(
@@ -154,6 +154,7 @@ describe('Task creation from a table', suiteTimeout(150_000), () => {
     await expect
       .element(page.getByTestId('assignees').getByText(/required/i))
       .toBeVisible();
+
     await networkIdle();
 
     expect(server.created).toEqual([]);

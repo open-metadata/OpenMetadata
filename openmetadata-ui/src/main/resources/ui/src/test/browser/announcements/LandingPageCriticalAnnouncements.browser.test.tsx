@@ -62,15 +62,15 @@ const OTHER_USER: User = {
 };
 
 const titleOf = (title: string) =>
-  page
-    .getByTestId('critical-announcement-title')
-    .filter({ hasText: title });
+  page.getByTestId('critical-announcement-title').filter({ hasText: title });
 
 const openHome = async (user: User = ADMIN_USER) => {
   serveLandingPage(user);
   await openLandingPage(user);
 
-  await expect.element(page.getByTestId('critical-announcements')).toBeVisible();
+  await expect
+    .element(page.getByTestId('critical-announcements'))
+    .toBeVisible();
   // A live critical takes the greeting's slot rather than stacking under it.
   await expect
     .element(page.getByTestId('home-landing-page-header'))
@@ -83,9 +83,7 @@ describe('Landing page critical announcements', suiteTimeout(150_000), () => {
     await openHome();
 
     await expect.element(titleOf(NEWEST.displayName ?? '')).toBeInViewport();
-    await expect
-      .element(titleOf(OLDER.displayName ?? ''))
-      .not.toBeInViewport();
+    await expect.element(titleOf(OLDER.displayName ?? '')).not.toBeInViewport();
 
     await userEvent.click(page.getByTestId('critical-announcement-next'));
 

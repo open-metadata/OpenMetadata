@@ -79,9 +79,7 @@ export const openTasksTab = async (
   const tasksButton = page
     .getByTestId('global-setting-left-panel')
     .getByRole('button', { name: /tasks/i });
-  await expect
-    .element(tasksButton, { timeout: scaled(30_000) })
-    .toBeVisible();
+  await expect.element(tasksButton, { timeout: scaled(30_000) }).toBeVisible();
   await userEvent.click(tasksButton);
   await networkIdle();
 

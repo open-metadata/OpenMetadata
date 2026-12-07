@@ -57,90 +57,97 @@ const tagSuggestion = (fieldPath: string) =>
 const panel = () => page.getByCSS('#task-panel');
 const details = () => panel().getByTestId('task-payload-details');
 
-describe('A task opened from an asset’s Tasks tab', suiteTimeout(150_000), () => {
-  test('a tag suggestion shows the suggested tags, not a description field', async () => {
-    const task = tagSuggestion('tags');
-    await openTasksTab(ADMIN, [task]);
-    await openTask(task);
+describe(
+  'A task opened from an asset’s Tasks tab',
+  suiteTimeout(150_000),
+  () => {
+    test('a tag suggestion shows the suggested tags, not a description field', async () => {
+      const task = tagSuggestion('tags');
+      await openTasksTab(ADMIN, [task]);
+      await openTask(task);
 
-    await expect
-      .element(details().getByText(SUGGESTED_TAG, { exact: true }))
-      .toBeVisible();
-    await expect
-      .element(details())
-      .not.toHaveTextContent(/Suggested Description/);
-  });
-
-  test('a description suggestion shows the suggested description', async () => {
-    const task = suggestion({
-      suggestionType: 'Description',
-      fieldPath: 'description',
-      suggestedValue: 'pw suggested description',
+      await expect
+        .element(details().getByText(SUGGESTED_TAG, { exact: true }))
+        .toBeVisible();
+      await expect
+        .element(details())
+        .not.toHaveTextContent(/Suggested Description/);
     });
-    await openTasksTab(ADMIN, [task]);
-    await openTask(task);
 
-    await expect
-      .element(details())
-      .toHaveTextContent(/pw suggested description/);
-  });
+    test('a description suggestion shows the suggested description', async () => {
+      const task = suggestion({
+        suggestionType: 'Description',
+        fieldPath: 'description',
+        suggestedValue: 'pw suggested description',
+      });
+      await openTasksTab(ADMIN, [task]);
+      await openTask(task);
 
-  test('a column tag suggestion shows tags, not JSON, and accepting resolves it', async () => {
-    const task = tagSuggestion(`columns.order_col_001.tags`);
-    const server = await openTasksTab(ADMIN, [task]);
-    const card = taskCard(task);
-
-    await expect
-      .element(
-        card.getByTestId('diff-added').getByText(SUGGESTED_TAG, { exact: true })
-      )
-      .toBeVisible();
-    await expect.element(card).not.toHaveTextContent(/"tagFQN"/);
-
-    await openTask(task);
-
-    await expect
-      .element(details().getByText(SUGGESTED_TAG, { exact: true }))
-      .toBeVisible();
-    await expect.element(panel()).not.toHaveTextContent(/"tagFQN"/);
-    await expect
-      .element(panel())
-      .not.toHaveTextContent(/Suggested Description/);
-
-    await userEvent.click(card.getByTestId('approve-button'));
-
-    await expect.poll(() => server.resolved).toHaveLength(1);
-
-    expect(server.resolved[0]).toEqual({
-      id: task.id,
-      body: expect.objectContaining({ resolutionType: 'Approved' }),
+      await expect
+        .element(details())
+        .toHaveTextContent(/pw suggested description/);
     });
-  });
 
-  test('an admin reassigns the task from its details', async () => {
-    const task = taskOf(1, ABOUT, { assignees: [userRef(USERS[0])] });
-    const server = await openTasksTab(ADMIN, [task]);
-    await openTask(task);
+    test('a column tag suggestion shows tags, not JSON, and accepting resolves it', async () => {
+      const task = tagSuggestion(`columns.order_col_001.tags`);
+      const server = await openTasksTab(ADMIN, [task]);
+      const card = taskCard(task);
 
-    await userEvent.click(panel().getByTestId('edit-assignees'));
-    const picker = page.getByTestId('select-assignee');
+      await expect
+        .element(
+          card
+            .getByTestId('diff-added')
+            .getByText(SUGGESTED_TAG, { exact: true })
+        )
+        .toBeVisible();
+      await expect.element(card).not.toHaveTextContent(/"tagFQN"/);
 
-    await expect.element(picker).toBeVisible();
+      await openTask(task);
 
-    await userEvent.click(
-      picker.getByTestId('autocomplete-selected-item').getByRole('button')
-    );
-    const search = picker.getByRole('combobox');
-    await userEvent.type(search, USERS[1].name);
-    await userEvent.click(page.getByTestId(USERS[1].name));
-    await userEvent.click(page.getByTestId('inline-save-btn'));
+      await expect
+        .element(details().getByText(SUGGESTED_TAG, { exact: true }))
+        .toBeVisible();
+      await expect.element(panel()).not.toHaveTextContent(/"tagFQN"/);
+      await expect
+        .element(panel())
+        .not.toHaveTextContent(/Suggested Description/);
 
-    await expect.poll(() => server.patches).toHaveLength(1);
-    await expect.element(picker).not.toBeInTheDocument();
-    await networkIdle();
+      await userEvent.click(card.getByTestId('approve-button'));
 
-    expect(
-      server.current(task.id).assignees?.map((assignee) => assignee.id)
-    ).toEqual([USERS[1].id]);
-  });
-});
+      await expect.poll(() => server.resolved).toHaveLength(1);
+
+      expect(server.resolved[0]).toEqual({
+        id: task.id,
+        body: expect.objectContaining({ resolutionType: 'Approved' }),
+      });
+    });
+
+    test('an admin reassigns the task from its details', async () => {
+      const task = taskOf(1, ABOUT, { assignees: [userRef(USERS[0])] });
+      const server = await openTasksTab(ADMIN, [task]);
+      await openTask(task);
+
+      await userEvent.click(panel().getByTestId('edit-assignees'));
+      const picker = page.getByTestId('select-assignee');
+
+      await expect.element(picker).toBeVisible();
+
+      await userEvent.click(
+        picker.getByTestId('autocomplete-selected-item').getByRole('button')
+      );
+      const search = picker.getByRole('combobox');
+      await userEvent.type(search, USERS[1].name);
+      await userEvent.click(page.getByTestId(USERS[1].name));
+      await userEvent.click(page.getByTestId('inline-save-btn'));
+
+      await expect.poll(() => server.patches).toHaveLength(1);
+      await expect.element(picker).not.toBeInTheDocument();
+
+      await networkIdle();
+
+      expect(
+        server.current(task.id).assignees?.map((assignee) => assignee.id)
+      ).toEqual([USERS[1].id]);
+    });
+  }
+);

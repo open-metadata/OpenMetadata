@@ -14,6 +14,7 @@ import { applyPatch, deepClone, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { CreateTask } from '../../../generated/api/tasks/createTask';
 import { ResolveTask } from '../../../generated/api/tasks/resolveTask';
+import { TaskFormSchema } from '../../../generated/entity/feed/taskFormSchema';
 import {
   Task,
   TaskCategory,
@@ -21,7 +22,6 @@ import {
   TaskStatus,
   TaskType,
 } from '../../../generated/entity/tasks/task';
-import { TaskFormSchema } from '../../../generated/entity/feed/taskFormSchema';
 import { EntityReference } from '../../../generated/type/entityReference';
 import { uid } from '../fixtures/entities';
 import { ADMIN_USER } from '../fixtures/user';
@@ -64,7 +64,9 @@ export const tableRef = (fqn: string, id: string): EntityReference => ({
  * server resolves it.
  */
 const aboutRef = (about: string | undefined, i: number): EntityReference => {
-  const [type, fqn] = String(about).replace(/^<#E::|>$/g, '').split('::');
+  const [type, fqn] = String(about)
+    .replace(/^<#E::|>$/g, '')
+    .split('::');
 
   return {
     id: uid('7d3e4f5e', i),
@@ -135,14 +137,17 @@ export const serveTasks = (
   };
   const matches = (params: URLSearchParams) => (t: Task) => {
     const group = params.get('statusGroup');
-    const about = params.get('aboutEntity');
+    const inGroup =
+      !group || (group === 'closed') !== OPEN.includes(t.status as TaskStatus);
+    const filters: [string | null, unknown][] = [
+      [params.get('aboutEntity'), t.about?.fullyQualifiedName],
+      [params.get('status'), t.status],
+      [params.get('type'), t.type],
+    ];
 
     return (
-      (!about || t.about?.fullyQualifiedName === about) &&
-      (!params.get('status') || t.status === params.get('status')) &&
-      (!params.get('type') || t.type === params.get('type')) &&
-      (!group ||
-        (group === 'closed') !== OPEN.includes(t.status as TaskStatus))
+      inGroup &&
+      filters.every(([wanted, actual]) => !wanted || wanted === actual)
     );
   };
   const newestFirst = (a: Task, b: Task) =>

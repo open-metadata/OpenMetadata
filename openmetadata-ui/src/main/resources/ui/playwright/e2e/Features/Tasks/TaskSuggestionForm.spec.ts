@@ -10,9 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { migratedTo } from '../../../constant/migration';
 import { APIRequestContext } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { performAdminLogin } from '../../../utils/admin';
 import { okJson } from '../../../utils/apiResponse';
@@ -105,32 +105,34 @@ test.describe('Suggestion task form', { tag: [DOMAIN_TAGS.GOVERNANCE] }, () => {
     }
   });
 
-  test('a tag suggestion shows the suggested tags, not a description field',
-migratedTo.browser('src/test/browser/tasks/TaskPanel.browser.test.tsx'), async ({
-    page,
-  }) => {
-    await tagTable.visitEntityPage(page);
-    await openEntityTasksTab(page);
-    await openTaskDetails(page, tagTask);
+  test(
+    'a tag suggestion shows the suggested tags, not a description field',
+    migratedTo.browser('src/test/browser/tasks/TaskPanel.browser.test.tsx'),
+    async ({ page }) => {
+      await tagTable.visitEntityPage(page);
+      await openEntityTasksTab(page);
+      await openTaskDetails(page, tagTask);
 
-    const payloadDetails = page.getByTestId('task-payload-details');
+      const payloadDetails = page.getByTestId('task-payload-details');
 
-    await expect(
-      payloadDetails.getByText(SUGGESTED_TAG_FQN, { exact: true })
-    ).toBeVisible();
-    await expect(payloadDetails).not.toContainText('Suggested Description');
-  });
+      await expect(
+        payloadDetails.getByText(SUGGESTED_TAG_FQN, { exact: true })
+      ).toBeVisible();
+      await expect(payloadDetails).not.toContainText('Suggested Description');
+    }
+  );
 
-  test('a description suggestion shows the suggested description',
-migratedTo.browser('src/test/browser/tasks/TaskPanel.browser.test.tsx'), async ({
-    page,
-  }) => {
-    await descriptionTable.visitEntityPage(page);
-    await openEntityTasksTab(page);
-    await openTaskDetails(page, descriptionTask);
+  test(
+    'a description suggestion shows the suggested description',
+    migratedTo.browser('src/test/browser/tasks/TaskPanel.browser.test.tsx'),
+    async ({ page }) => {
+      await descriptionTable.visitEntityPage(page);
+      await openEntityTasksTab(page);
+      await openTaskDetails(page, descriptionTask);
 
-    await expect(page.getByTestId('task-payload-details')).toContainText(
-      suggestedDescription
-    );
-  });
+      await expect(page.getByTestId('task-payload-details')).toContainText(
+        suggestedDescription
+      );
+    }
+  );
 });

@@ -59,7 +59,10 @@ describe('Data Marketplace announcements', suiteTimeout(120_000), () => {
 
     await expect
       .element(banner, { timeout: scaled(60_000) })
-      .toHaveAttribute('aria-label', expect.stringContaining('Domain Announcement'));
+      .toHaveAttribute(
+        'aria-label',
+        expect.stringContaining('Domain Announcement')
+      );
 
     await userEvent.click(next);
 

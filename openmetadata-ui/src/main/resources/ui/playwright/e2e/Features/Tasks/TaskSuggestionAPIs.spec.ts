@@ -67,146 +67,155 @@ test.describe('Task Suggestion APIs', () => {
     }
   });
 
-  test('should reject non-suggestion task via apply endpoint',
-migratedTo.javaIT('TaskResourceIT#testApplySuggestionEndpointRefusesANonSuggestionTask'), async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
+  test(
+    'should reject non-suggestion task via apply endpoint',
+    migratedTo.javaIT(
+      'TaskResourceIT#testApplySuggestionEndpointRefusesANonSuggestionTask'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
 
-    try {
-      // Create a regular DescriptionUpdate task (not a Suggestion)
-      const taskResponse = await apiContext.post('/api/v1/tasks', {
-        data: {
-          about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
-          type: 'DescriptionUpdate',
-          category: 'MetadataUpdate',
-          assignees: [ownerUser.responseData.name],
-          payload: {
-            suggestedValue: 'New description',
+      try {
+        // Create a regular DescriptionUpdate task (not a Suggestion)
+        const taskResponse = await apiContext.post('/api/v1/tasks', {
+          data: {
+            about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
+            type: 'DescriptionUpdate',
+            category: 'MetadataUpdate',
+            assignees: [ownerUser.responseData.name],
+            payload: {
+              suggestedValue: 'New description',
+            },
           },
-        },
-      });
-      const task = await taskResponse.json();
-      expect(taskResponse.ok()).toBe(true);
+        });
+        const task = await taskResponse.json();
+        expect(taskResponse.ok()).toBe(true);
 
-      // Try to apply via suggestion endpoint - should fail
-      const applyResponse = await apiContext.put(
-        `/api/v1/tasks/${task.id}/suggestion/apply`
-      );
-      expect(applyResponse.ok()).toBe(false);
-      expect(applyResponse.status()).toBe(400);
-    } finally {
-      await afterAction();
+        // Try to apply via suggestion endpoint - should fail
+        const applyResponse = await apiContext.put(
+          `/api/v1/tasks/${task.id}/suggestion/apply`
+        );
+        expect(applyResponse.ok()).toBe(false);
+        expect(applyResponse.status()).toBe(400);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('should perform bulk assign operation',
-migratedTo.javaIT('TaskResourceIT#testBulkAssignReplacesTheAssignees'), async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
+  test(
+    'should perform bulk assign operation',
+    migratedTo.javaIT('TaskResourceIT#testBulkAssignReplacesTheAssignees'),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
 
-    try {
-      // Create a new user to assign to
-      const newAssignee = new UserClass();
-      await newAssignee.create(apiContext);
+      try {
+        // Create a new user to assign to
+        const newAssignee = new UserClass();
+        await newAssignee.create(apiContext);
 
-      // Create tasks
-      const taskResponse = await apiContext.post('/api/v1/tasks', {
-        data: {
-          about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
-          type: 'DescriptionUpdate',
-          category: 'MetadataUpdate',
-          assignees: [ownerUser.responseData.name],
-          payload: {
-            newDescription: 'New description',
+        // Create tasks
+        const taskResponse = await apiContext.post('/api/v1/tasks', {
+          data: {
+            about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
+            type: 'DescriptionUpdate',
+            category: 'MetadataUpdate',
+            assignees: [ownerUser.responseData.name],
+            payload: {
+              newDescription: 'New description',
+            },
           },
-        },
-      });
-      const task = await taskResponse.json();
+        });
+        const task = await taskResponse.json();
 
-      // Bulk assign to new user
-      const bulkResponse = await apiContext.post('/api/v1/tasks/bulk', {
-        data: {
-          taskIds: [task.id],
-          operation: 'Assign',
-          params: {
-            assignees: [newAssignee.responseData.name],
+        // Bulk assign to new user
+        const bulkResponse = await apiContext.post('/api/v1/tasks/bulk', {
+          data: {
+            taskIds: [task.id],
+            operation: 'Assign',
+            params: {
+              assignees: [newAssignee.responseData.name],
+            },
           },
-        },
-      });
-      const bulkResult = await bulkResponse.json();
-      expect(bulkResponse.ok()).toBe(true);
+        });
+        const bulkResult = await bulkResponse.json();
+        expect(bulkResponse.ok()).toBe(true);
 
-      // Check if all operations succeeded
-      expect(bulkResult.successful).toBe(1);
+        // Check if all operations succeeded
+        expect(bulkResult.successful).toBe(1);
 
-      // Verify task was reassigned
-      const verifyTask = await apiContext.get(
-        `/api/v1/tasks/${task.id}?fields=assignees`
-      );
-      const taskData = await verifyTask.json();
-      expect(taskData.assignees).toBeDefined();
-      expect(
-        taskData.assignees.some(
-          (a: { name: string }) => a.name === newAssignee.responseData.name
-        )
-      ).toBe(true);
+        // Verify task was reassigned
+        const verifyTask = await apiContext.get(
+          `/api/v1/tasks/${task.id}?fields=assignees`
+        );
+        const taskData = await verifyTask.json();
+        expect(taskData.assignees).toBeDefined();
+        expect(
+          taskData.assignees.some(
+            (a: { name: string }) => a.name === newAssignee.responseData.name
+          )
+        ).toBe(true);
 
-      // Cleanup
-      await newAssignee.delete(apiContext);
-    } finally {
-      await afterAction();
+        // Cleanup
+        await newAssignee.delete(apiContext);
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 
-  test('should handle partial failures in bulk operations',
-migratedTo.javaIT('TaskResourceIT#testBulkOperationReportsEachTasksOutcome'), async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
+  test(
+    'should handle partial failures in bulk operations',
+    migratedTo.javaIT(
+      'TaskResourceIT#testBulkOperationReportsEachTasksOutcome'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
 
-    try {
-      // Create one valid task
-      const taskResponse = await apiContext.post('/api/v1/tasks', {
-        data: {
-          about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
-          type: 'DescriptionUpdate',
-          category: 'MetadataUpdate',
-          assignees: [ownerUser.responseData.name],
-          payload: {
-            suggestedValue: 'Valid task description',
+      try {
+        // Create one valid task
+        const taskResponse = await apiContext.post('/api/v1/tasks', {
+          data: {
+            about: `<#E::table::${table.entityResponseData?.fullyQualifiedName}>`,
+            type: 'DescriptionUpdate',
+            category: 'MetadataUpdate',
+            assignees: [ownerUser.responseData.name],
+            payload: {
+              suggestedValue: 'Valid task description',
+            },
           },
-        },
-      });
-      const validTask = await taskResponse.json();
+        });
+        const validTask = await taskResponse.json();
 
-      // Bulk operation with one valid and one invalid task ID
-      const bulkResponse = await apiContext.post('/api/v1/tasks/bulk', {
-        data: {
-          taskIds: [validTask.id, '00000000-0000-0000-0000-000000000000'],
-          operation: 'Approve',
-        },
-      });
-      expect(bulkResponse.ok()).toBe(true);
+        // Bulk operation with one valid and one invalid task ID
+        const bulkResponse = await apiContext.post('/api/v1/tasks/bulk', {
+          data: {
+            taskIds: [validTask.id, '00000000-0000-0000-0000-000000000000'],
+            operation: 'Approve',
+          },
+        });
+        expect(bulkResponse.ok()).toBe(true);
 
-      const bulkResult = await bulkResponse.json();
-      expect(bulkResult.totalRequested).toBe(2);
-      expect(bulkResult.successful).toBe(1);
-      expect(bulkResult.failed).toBe(1);
+        const bulkResult = await bulkResponse.json();
+        expect(bulkResult.totalRequested).toBe(2);
+        expect(bulkResult.successful).toBe(1);
+        expect(bulkResult.failed).toBe(1);
 
-      // Check that first task succeeded and second failed
-      const successResult = bulkResult.results.find(
-        (r: { taskId: string }) => r.taskId === validTask.id
-      );
-      const failedResult = bulkResult.results.find(
-        (r: { taskId: string }) =>
-          r.taskId === '00000000-0000-0000-0000-000000000000'
-      );
+        // Check that first task succeeded and second failed
+        const successResult = bulkResult.results.find(
+          (r: { taskId: string }) => r.taskId === validTask.id
+        );
+        const failedResult = bulkResult.results.find(
+          (r: { taskId: string }) =>
+            r.taskId === '00000000-0000-0000-0000-000000000000'
+        );
 
-      expect(successResult?.status).toBe('success');
-      expect(failedResult?.status).toBe('failed');
-      expect(failedResult?.error).toBeDefined();
-    } finally {
-      await afterAction();
+        expect(successResult?.status).toBe('success');
+        expect(failedResult?.status).toBe('failed');
+        expect(failedResult?.error).toBeDefined();
+      } finally {
+        await afterAction();
+      }
     }
-  });
+  );
 });

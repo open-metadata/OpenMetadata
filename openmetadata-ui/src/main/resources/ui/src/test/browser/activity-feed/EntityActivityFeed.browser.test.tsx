@@ -32,9 +32,9 @@ import { uid } from '../fixtures/entities';
 import { ADMIN } from '../fixtures/personas';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
-import { scaled, suiteTimeout } from '../timeouts';
 import { serveTasks, taskOf, userRef } from '../tasks/taskServer';
 import { ABOUT } from '../tasks/tasksTab';
+import { scaled, suiteTimeout } from '../timeouts';
 
 const TABLE = entityConfig('Table');
 const ABOUT_LINK = `<#E::table::${ABOUT.fullyQualifiedName}>`;
@@ -101,9 +101,8 @@ const leftPanel = () => page.getByTestId('global-setting-left-panel');
 const openFeed = async () => {
   await userEvent.click(page.getByTestId('activity_feed'));
 
-  await expect
-    .element(leftPanel(), { timeout: scaled(30_000) })
-    .toBeVisible();
+  await expect.element(leftPanel(), { timeout: scaled(30_000) }).toBeVisible();
+
   await networkIdle();
 };
 

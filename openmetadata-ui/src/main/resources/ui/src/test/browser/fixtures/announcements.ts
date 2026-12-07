@@ -69,16 +69,20 @@ export const serveAnnouncements = (
         params.get('active') === 'true'
           ? AnnouncementStatus.Active
           : params.get('status');
-      const data = stored
-        .map(withStatus)
-        .filter(
-          (a) =>
-            (!params.has('entityLink') ||
-              a.entityLink === params.get('entityLink')) &&
-            (system === null || (system === 'true') === !a.entityLink) &&
-            (!params.has('type') || a.type === params.get('type')) &&
-            (!status || a.status === status)
+      const data = stored.map(withStatus).filter((a) => {
+        const inScope =
+          system === null || (system === 'true') === !a.entityLink;
+        const filters: [string | null, unknown][] = [
+          [params.get('entityLink'), a.entityLink],
+          [params.get('type'), a.type],
+          [status, a.status],
+        ];
+
+        return (
+          inScope &&
+          filters.every(([wanted, actual]) => !wanted || wanted === actual)
         );
+      });
 
       return HttpResponse.json({ data, paging: { total: data.length } });
     }),
