@@ -9,9 +9,9 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
-name: py-cli-e2e-tests-v2
+name: py-cli-e2e-tests-v1
 on:
-  # Nightly beside v1 (ci-nightly, 01:00) so graduation has a run history; offset to spread shared-source load.
+  # The legacy suite, outside the nightly gate, while the connectors only it covers move to v2 (ci-nightly runs v2).
   schedule:
     - cron: 0 2 * * *
   workflow_dispatch:
@@ -19,7 +19,7 @@ on:
       connectors:
         description: CLI E2E connectors as a JSON array (subset of the default list)
         required: true
-        default: &default-connectors '["mysql", "postgres", "bigquery", "oracle", "snowflake", "mssql", "redshift", "exasol", "metabase", "redash", "powerbi", "tableau", "dbt_redshift"]'
+        default: &default-connectors '["bigquery", "dbt_redshift", "metabase", "mssql", "mysql", "redash", "snowflake", "tableau", "redshift", "quicksight", "datalake_s3", "postgres", "oracle", "athena", "bigquery_multiple_project", "exasol", "powerbi"]'
 permissions:
   id-token: write
   contents: read
@@ -71,7 +71,7 @@ jobs:
     with:
       ref: ${{ github.sha }}
 
-  py-cli-e2e-tests-v2:
+  py-cli-e2e-tests-v1:
     needs: [prepare-classification-models, backend, ingestion-image]
     uses: ./.github/workflows/reusable-py-cli-e2e-tests.yml
     secrets: inherit
@@ -79,5 +79,5 @@ jobs:
       ref: ${{ github.sha }}
       python-version: ${{ needs.prepare-classification-models.outputs.python-version }}
       connectors: ${{ needs.prepare-classification-models.outputs.connectors }}
-      test-suite: v2
+      test-suite: legacy
       collect-coverage: false

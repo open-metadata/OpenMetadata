@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import type {
-  ContextCardFamily,
   ContextCardPill,
   ContextCardStatusType,
   ContextCardTone,
@@ -35,7 +34,7 @@ export interface HoverCardStrip {
 export interface HoverCardBadge {
   id: string;
   label: string;
-  color: 'blue' | 'gray';
+  color: 'blue' | 'gray' | 'success' | 'warning' | 'error';
 }
 
 /** A labelled row. Empty rows are hidden by the card, and only the first two stay. */
@@ -59,6 +58,19 @@ export type HoverCardRow =
       id: string;
       label: string;
       domains: EntityReference[];
+    }
+  | {
+      kind: 'metrics';
+      id: string;
+      label: string;
+      metrics: EntityReference[];
+    }
+  | {
+      /** A single value such as a storage path. Omit the row when there is no value. */
+      kind: 'text';
+      id: string;
+      label: string;
+      text: string;
     };
 
 /**
@@ -74,6 +86,10 @@ export interface HoverCardView {
   status?: HoverCardStatus;
   description?: string;
   badges?: HoverCardBadge[];
+  /** Text beside the badges, such as an endpoint's path after its method. */
+  visualText?: string;
+  /** A one-line code preview, such as a query's SQL. */
+  code?: string;
   pills: ContextCardPill[];
   rows: HoverCardRow[];
   strip?: HoverCardStrip;
@@ -103,10 +119,8 @@ export interface HoverCardLiveFact<E = unknown> {
   ) => Promise<HoverCardFactResult> | null;
 }
 
+/** The family colour is not here: see `EntityUtilClassBase.getHoverCardFamily`. */
 export interface HoverCardConfig<E = unknown> {
-  family: ContextCardFamily;
-  /** Only quality types set it: their wash follows the status. */
-  tone?: ContextCardTone;
   /** What the GET-by-FQN asks for. */
   fields: string;
   /**
