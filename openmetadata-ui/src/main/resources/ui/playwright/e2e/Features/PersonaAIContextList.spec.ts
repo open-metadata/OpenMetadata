@@ -15,6 +15,7 @@
  * its context, page through the list) and the backend state they leave behind. How each column
  * renders is covered by ContextCenterAIContextPage.test.tsx.
  */
+import { migratedTo } from '../../constant/migration';
 import { Page, Request, Response } from '@playwright/test';
 import { expect, test } from '../../support/fixtures/userPages';
 import { PersonaClass } from '../../support/persona/PersonaClass';
@@ -73,64 +74,76 @@ test.describe.serial('Persona AI Context — persona table', () => {
     await afterAction();
   });
 
-  test("clicking a row opens that persona's AI context", async ({
-    adminPage: page,
-  }) => {
-    const response = await openPersonaAIContext(page, persona.data.name);
+  test(
+    "clicking a row opens that persona's AI context",
+    migratedTo.browser(
+      'src/test/browser/persona-ai-context/PersonaAIContextList.browser.test.tsx'
+    ),
+    async ({ adminPage: page }) => {
+      const response = await openPersonaAIContext(page, persona.data.name);
 
-    expect(response.status()).toBe(200);
-    expect(new URL(response.url()).pathname).toBe(
-      `/api/v1/personas/${persona.responseData.id}/aiContext`
-    );
-  });
+      expect(response.status()).toBe(200);
+      expect(new URL(response.url()).pathname).toBe(
+        `/api/v1/personas/${persona.responseData.id}/aiContext`
+      );
+    }
+  );
 
-  test('toggling Enabled saves it to the backend without opening the persona', async ({
-    adminPage: page,
-    browser,
-  }) => {
-    const row = await findPersonaAIContextRow(page, persona.data.name);
+  test(
+    'toggling Enabled saves it to the backend without opening the persona',
+    migratedTo.browser(
+      'src/test/browser/persona-ai-context/PersonaAIContextList.browser.test.tsx'
+    ),
+    async ({ adminPage: page, browser }) => {
+      const row = await findPersonaAIContextRow(page, persona.data.name);
 
-    const saved = page.waitForResponse(
-      (response: Response) =>
-        new URL(response.url()).pathname ===
-          `/api/v1/personas/${persona.responseData.id}/aiContext` &&
-        response.request().method() === 'PUT'
-    );
-    await row
-      .getByTestId(`ai-context-persona-enabled-${persona.data.name}`)
-      .click();
-    const response = await saved;
+      const saved = page.waitForResponse(
+        (response: Response) =>
+          new URL(response.url()).pathname ===
+            `/api/v1/personas/${persona.responseData.id}/aiContext` &&
+          response.request().method() === 'PUT'
+      );
+      await row
+        .getByTestId(`ai-context-persona-enabled-${persona.data.name}`)
+        .click();
+      const response = await saved;
 
-    expect(response.ok()).toBe(true);
-    await expect(
-      page.getByTestId('context-center-ai-context-page')
-    ).toBeVisible();
+      expect(response.ok()).toBe(true);
+      await expect(
+        page.getByTestId('context-center-ai-context-page')
+      ).toBeVisible();
 
-    const { apiContext, afterAction } = await getDefaultAdminAPIContext(
-      browser
-    );
-    const stored = await apiContext.get(
-      `/api/v1/personas/${persona.responseData.id}/aiContext`
-    );
-    expect((await stored.json()).enabled).toBe(false);
-    await afterAction();
-  });
+      const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+        browser
+      );
+      const stored = await apiContext.get(
+        `/api/v1/personas/${persona.responseData.id}/aiContext`
+      );
+      expect((await stored.json()).enabled).toBe(false);
+      await afterAction();
+    }
+  );
 
-  test('a non-admin cannot toggle context and never requests cache status', async ({
-    dataConsumerPage: page,
-  }) => {
-    const statusRequests: string[] = [];
-    page.on('request', (request) => {
-      if (isStatusRequest(request)) {
-        statusRequests.push(request.url());
-      }
-    });
+  test(
+    'a non-admin cannot toggle context and never requests cache status',
+    migratedTo.split(
+      'src/test/browser/persona-ai-context/PersonaAIContextList.browser.test.tsx',
+      'PersonaAIContextIT#aiContextStatusListsCachedStateForEveryPersonaAndIsAdminOnly'
+    ),
+    async ({ dataConsumerPage: page }) => {
+      const statusRequests: string[] = [];
+      page.on('request', (request) => {
+        if (isStatusRequest(request)) {
+          statusRequests.push(request.url());
+        }
+      });
 
-    const row = await findPersonaAIContextRow(page, persona.data.name);
+      const row = await findPersonaAIContextRow(page, persona.data.name);
 
-    await expect(row.getByRole('switch')).toBeDisabled();
-    expect(statusRequests).toHaveLength(0);
-  });
+      await expect(row.getByRole('switch')).toBeDisabled();
+      expect(statusRequests).toHaveLength(0);
+    }
+  );
 });
 
 test.describe('Persona AI Context — persona table pagination', () => {
@@ -183,48 +196,53 @@ test.describe('Persona AI Context — persona table pagination', () => {
     );
   };
 
-  test('next page fetches personas and their status with the same cursor', async ({
-    adminPage: page,
-  }) => {
-    await mockPersonaPages(page);
-    const firstPageRequest = page.waitForRequest(isPersonaListRequest);
-    await page.goto('/context-center/ai-context', {
-      waitUntil: 'domcontentloaded',
-    });
-    await firstPageRequest;
-    await waitForAllLoadersToDisappear(page);
+  test(
+    'next page fetches personas and their status with the same cursor',
+    migratedTo.split(
+      'src/test/browser/persona-ai-context/PersonaAIContextList.browser.test.tsx',
+      'PersonaAIContextIT#aiContextStatusPagesWithTheSameCursorAsThePersonaList'
+    ),
+    async ({ adminPage: page }) => {
+      await mockPersonaPages(page);
+      const firstPageRequest = page.waitForRequest(isPersonaListRequest);
+      await page.goto('/context-center/ai-context', {
+        waitUntil: 'domcontentloaded',
+      });
+      await firstPageRequest;
+      await waitForAllLoadersToDisappear(page);
 
-    await expect(
-      page.getByTestId(`ai-context-persona-${FIRST_PAGE_PERSONA.name}`)
-    ).toBeVisible();
+      await expect(
+        page.getByTestId(`ai-context-persona-${FIRST_PAGE_PERSONA.name}`)
+      ).toBeVisible();
 
-    const isNextPage = (request: Request) =>
-      new URL(request.url()).searchParams.get('after') === NEXT_PAGE_CURSOR;
-    const nextPersonasRequest = page.waitForRequest(
-      (request) => isPersonaListRequest(request) && isNextPage(request)
-    );
-    const nextStatusRequest = page.waitForRequest(
-      (request) => isStatusRequest(request) && isNextPage(request)
-    );
-    await page.getByTestId('next').click();
-    await Promise.all([nextPersonasRequest, nextStatusRequest]);
+      const isNextPage = (request: Request) =>
+        new URL(request.url()).searchParams.get('after') === NEXT_PAGE_CURSOR;
+      const nextPersonasRequest = page.waitForRequest(
+        (request) => isPersonaListRequest(request) && isNextPage(request)
+      );
+      const nextStatusRequest = page.waitForRequest(
+        (request) => isStatusRequest(request) && isNextPage(request)
+      );
+      await page.getByTestId('next').click();
+      await Promise.all([nextPersonasRequest, nextStatusRequest]);
 
-    await expect(
-      page.getByTestId(`ai-context-persona-${SECOND_PAGE_PERSONA.name}`)
-    ).toBeVisible();
-    await expect(
-      page.getByTestId(`ai-context-persona-${FIRST_PAGE_PERSONA.name}`)
-    ).not.toBeVisible();
+      await expect(
+        page.getByTestId(`ai-context-persona-${SECOND_PAGE_PERSONA.name}`)
+      ).toBeVisible();
+      await expect(
+        page.getByTestId(`ai-context-persona-${FIRST_PAGE_PERSONA.name}`)
+      ).not.toBeVisible();
 
-    // The cursor is saved with the page number, so a reload (or browser Back) refetches page two.
-    const reloadedPersonasRequest = page.waitForRequest(
-      (request) => isPersonaListRequest(request) && isNextPage(request)
-    );
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await reloadedPersonasRequest;
+      // The cursor is saved with the page number, so a reload (or browser Back) refetches page two.
+      const reloadedPersonasRequest = page.waitForRequest(
+        (request) => isPersonaListRequest(request) && isNextPage(request)
+      );
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await reloadedPersonasRequest;
 
-    await expect(
-      page.getByTestId(`ai-context-persona-${SECOND_PAGE_PERSONA.name}`)
-    ).toBeVisible();
-  });
+      await expect(
+        page.getByTestId(`ai-context-persona-${SECOND_PAGE_PERSONA.name}`)
+      ).toBeVisible();
+    }
+  );
 });

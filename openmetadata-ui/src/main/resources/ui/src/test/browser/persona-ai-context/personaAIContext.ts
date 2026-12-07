@@ -15,6 +15,7 @@ import { expect } from 'vitest';
 import { page } from 'vitest/browser';
 import { EntityType } from '../../../enums/entity.enum';
 import { Persona } from '../../../generated/entity/teams/persona';
+import { User } from '../../../generated/entity/teams/user';
 import {
   CacheState,
   ContextRule,
@@ -302,9 +303,10 @@ export const writesTo = (server: ContextServer, method: string, suffix = '') =>
   );
 
 /** Opens the persona's AI context page, as the AI Context list's Rules link does. */
-export const openPersonaContext = async () => {
+export const openPersonaContext = async (user?: User) => {
   await renderWithToasts(
-    `/context-center/ai-context/${PERSONA.fullyQualifiedName}`
+    `/context-center/ai-context/${PERSONA.fullyQualifiedName}`,
+    user
   );
   await expect
     .element(page.getByTestId('persona-ai-context'), {
@@ -312,4 +314,53 @@ export const openPersonaContext = async () => {
     })
     .toBeVisible();
   await networkIdle();
+};
+
+export const NEXT_PAGE_CURSOR = 'next-page-cursor';
+const PREVIOUS_PAGE_CURSOR = 'previous-page-cursor';
+
+export interface PersonaListServer {
+  /** The query of every persona-list read, in order. */
+  personaReads: URLSearchParams[];
+  /** The query of every cache-status read, in order. */
+  statusReads: URLSearchParams[];
+}
+
+/**
+ * The AI Context persona table's two reads, `GET /personas` and
+ * `GET /personas/aiContext/status`, paged by the same cursor: page one answers
+ * `after: next-page-cursor`, which reads `pages[1]`. `total` is what paging
+ * reports, so a few rows can stand for more than one page.
+ */
+export const servePersonaList = (
+  pages: Persona[][],
+  total = pages.flat().length
+): PersonaListServer => {
+  const server: PersonaListServer = { personaReads: [], statusReads: [] };
+  const pageOf = (params: URLSearchParams) =>
+    params.get('after') === NEXT_PAGE_CURSOR ? 1 : 0;
+
+  worker.use(
+    http.get('/api/v1/personas', ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      server.personaReads.push(params);
+      const index = pageOf(params);
+
+      return HttpResponse.json({
+        data: pages[index],
+        paging:
+          index === 0 && pages.length > 1
+            ? { after: NEXT_PAGE_CURSOR, total }
+            : { before: PREVIOUS_PAGE_CURSOR, total },
+      });
+    }),
+    http.get('/api/v1/personas/aiContext/status', ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      server.statusReads.push(params);
+
+      return HttpResponse.json({ data: [], paging: { total } });
+    })
+  );
+
+  return server;
 };
