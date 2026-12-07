@@ -11,10 +11,10 @@
  *  limitations under the License.
  */
 
+import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { Operation } from 'fast-json-patch';
-import { isEqual, orderBy } from 'lodash';
-import { PagingResponse } from 'Models';
+import { isEqual } from 'lodash';
 import {
   createContext,
   lazy,
@@ -28,15 +28,12 @@ import {
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_DOMAIN_VALUE } from '../../../constants/constants';
 import { POST_FEED_PAGE_COUNT } from '../../../constants/Feeds.constants';
-import { EntityType } from '../../../enums/entity.enum';
-import { FeedFilter } from '../../../enums/mydata.enum';
 import { ReactionOperation } from '../../../enums/reactions.enum';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import {
   Conversation,
   ConversationReply,
 } from '../../../generated/entity/feed/conversation';
-import { Paging } from '../../../generated/type/paging';
 import { ReactionType } from '../../../generated/type/reaction';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useDomainStore } from '../../../hooks/useDomainStore';
@@ -56,31 +53,17 @@ import {
   deleteConversationReply,
   getConversation,
   listConversationReplies,
-  listConversations,
   patchConversation,
   patchConversationReply,
   removeConversationReaction,
   removeConversationReplyReaction,
 } from '../../../rest/conversationsAPI';
-import {
-  addTaskComment,
-  getTaskById,
-  listMyAssignedTasks,
-  listMyCreatedTasks,
-  listMyVisibleTasks,
-  listTasks,
-  Task,
-  TaskStatusGroup,
-} from '../../../rest/tasksAPI';
+import { addTaskComment, getTaskById, Task } from '../../../rest/tasksAPI';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
-import {
-  getConversationsEntityLink,
-  getConversationsFilterType,
-  getConversationsUserId,
-  withReply,
-} from './ActivityFeedProvider.utils';
+import { withReply } from './ActivityFeedProvider.utils';
 import { ActivityFeedProviderContextType } from './ActivityFeedProviderContext.interface';
+import { updateCachedConversations, updateCachedTasks } from './useFeedLists';
 const ActivityFeedDrawer = withSuspenseFallback(
   lazy(() => import('../ActivityFeedDrawer/ActivityFeedDrawer'))
 );
@@ -96,97 +79,7 @@ export const ActivityFeedContext = createContext(
   {} as ActivityFeedProviderContextType
 );
 
-const TASK_LIST_FIELDS = 'assignees,createdBy,about,comments,payload';
-
-type TaskListUser = { fullyQualifiedName?: string; name?: string } | undefined;
-
-interface TaskListScope {
-  feedFilterType: FeedFilter;
-  entityType?: EntityType;
-  fqn?: string;
-  currentUser: TaskListUser;
-  taskStatusGroup?: TaskStatusGroup;
-}
-
-/** The "my tasks" endpoints differ only by which side of the task the filter names. */
-const myTasksEndpointFor = (feedFilterType: FeedFilter) => {
-  if (feedFilterType === FeedFilter.ASSIGNED_BY) {
-    return listMyCreatedTasks;
-  }
-
-  return feedFilterType === FeedFilter.ASSIGNED_TO
-    ? listMyAssignedTasks
-    : listMyVisibleTasks;
-};
-
-/** True when the profile being viewed is the logged-in user's own. */
-const isOwnProfile = ({ entityType, fqn, currentUser }: TaskListScope) =>
-  entityType === EntityType.USER &&
-  Boolean(fqn) &&
-  [currentUser?.fullyQualifiedName, currentUser?.name].includes(fqn);
-
-const mentionedTaskParams = ({
-  entityType,
-  fqn,
-  currentUser,
-}: TaskListScope) => ({
-  mentionedUser: currentUser?.fullyQualifiedName ?? currentUser?.name,
-  // Scope to the entity only on an entity page; a user page wants every mention.
-  aboutEntity: entityType !== EntityType.USER && fqn ? fqn : undefined,
-});
-
-const otherUserTaskParams = ({
-  feedFilterType,
-  fqn,
-  currentUser,
-  taskStatusGroup,
-}: TaskListScope) => {
-  const assigneeFqn =
-    fqn || currentUser?.fullyQualifiedName || currentUser?.name;
-  const isCreatedByFilter = feedFilterType === FeedFilter.ASSIGNED_BY;
-
-  return {
-    statusGroup: taskStatusGroup,
-    assignee: isCreatedByFilter ? undefined : assigneeFqn,
-    createdBy: isCreatedByFilter ? assigneeFqn : undefined,
-  };
-};
-
-/**
- * Picks the task endpoint the current scope calls for. Extracted from getTaskData
- * so the fetcher keeps only its loading/sequence orchestration.
- */
-const fetchTaskList = (
-  scope: TaskListScope,
-  page: { after?: string; limit?: number }
-): Promise<PagingResponse<Task[]>> => {
-  const common = { ...page, fields: TASK_LIST_FIELDS };
-  const { feedFilterType, entityType, fqn, taskStatusGroup } = scope;
-  const scoped = { statusGroup: taskStatusGroup, ...common };
-
-  if (feedFilterType === FeedFilter.MENTIONS) {
-    // `scoped`, not `common`: mentioned tasks are status-filtered like every
-    // other branch. mentionedTaskParams never sets statusGroup, so no collision.
-    return listTasks({ ...mentionedTaskParams(scope), ...scoped });
-  }
-
-  if (isOwnProfile(scope)) {
-    return myTasksEndpointFor(feedFilterType)(scoped);
-  }
-
-  if (entityType === EntityType.USER) {
-    return listTasks({ ...otherUserTaskParams(scope), ...common });
-  }
-
-  if (entityType && fqn) {
-    return listTasks({ aboutEntity: fqn, ...scoped });
-  }
-
-  return myTasksEndpointFor(feedFilterType)(scoped);
-};
-
-/** Replaces one post inside a thread's post list, leaving the rest untouched. */
-/** Swaps a refreshed task into the list by id. */
+/** Swaps a refreshed task into a list by id. */
 const replaceTaskById = (tasks: Task[], fresh: Task) =>
   tasks.map((task) => (task.id === fresh.id ? fresh : task));
 
@@ -200,20 +93,21 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
   );
   const activityReplyRequest = useRef(0);
   const [isActivityLoading, setIsActivityLoading] = useState(false);
-  // getTaskData and getFeedData write the same `loading` and `entityPaging`, so a
-  // single sequence guards both: an older request must not commit its rows, its
-  // paging cursor, or clear the loader after a newer one has started.
-  const listRequestSeq = useRef(0);
-  // Conversations have their own API and model. Announcements are not mixed into this state.
-  const [entityThread, setEntityThread] = useState<Conversation[]>([]);
   const [selectedThread, setSelectedThread] = useState<Conversation>();
-  // For tasks - using Task type directly
-  const [tasks, setTasks] = useState<Task[]>([]);
   const [selectedTask, setSelectedTask] = useState<Task>();
-
-  const [entityPaging, setEntityPaging] = useState<Paging>({} as Paging);
-  const [loading, setLoading] = useState(false);
-  const [listError, setListError] = useState<AxiosError>();
+  // The task and conversation lists live in React Query (useFeedLists); a change
+  // made here is written into every cached list.
+  const queryClient = useQueryClient();
+  const setTasks = useCallback(
+    (update: (tasks: Task[]) => Task[]) =>
+      updateCachedTasks(queryClient, update),
+    [queryClient]
+  );
+  const setEntityThread = useCallback(
+    (update: (conversations: Conversation[]) => Conversation[]) =>
+      updateCachedConversations(queryClient, update),
+    [queryClient]
+  );
   const [isPostsLoading, setIsPostsLoading] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
@@ -251,11 +145,14 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     setSelectedTask(active);
   }, []);
 
-  const updateTask = useCallback((task: Task) => {
-    setTasks((prev) => replaceTaskById(prev, task));
-    // The open drawer renders selectedTask, not the list row.
-    setSelectedTask((current) => (current?.id === task.id ? task : current));
-  }, []);
+  const updateTask = useCallback(
+    (task: Task) => {
+      setTasks((prev) => replaceTaskById(prev, task));
+      // The open drawer renders selectedTask, not the list row.
+      setSelectedTask((current) => (current?.id === task.id ? task : current));
+    },
+    [setTasks]
+  );
 
   const fetchUpdatedThread = useCallback(
     async (id: string, isTask?: boolean) => {
@@ -276,129 +173,7 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
         // no need to show error toast
       }
     },
-    [updateTask]
-  );
-
-  const getTaskData = useCallback(
-    async (
-      filterType?: FeedFilter,
-      after?: string,
-      entityType?: EntityType,
-      fqn?: string,
-      taskStatusGroup?: TaskStatusGroup,
-      limit?: number
-    ) => {
-      const requestId = ++listRequestSeq.current;
-      try {
-        setLoading(true);
-        setListError(undefined);
-        if (!after) {
-          // A first-page fetch replaces the result set. Dropping the rows and the
-          // paging cursor now is what stops the previous query's list staying on
-          // screen, and stops the infinite-scroll effect appending this query's
-          // next page onto it using the old cursor.
-          setTasks([]);
-          setEntityPaging({} as Paging);
-        }
-        // No hand-rolled domain: the withDomainFilter interceptor scopes task lists to the
-        // pick, except a list about one asset (e.g. its Tasks tab), which shows all its tasks.
-        const taskResponse = await fetchTaskList(
-          {
-            feedFilterType: filterType ?? FeedFilter.ALL,
-            entityType,
-            fqn,
-            currentUser,
-            taskStatusGroup,
-          },
-          { after, limit }
-        );
-
-        if (listRequestSeq.current !== requestId) {
-          return;
-        }
-
-        const sortedTasks = orderBy(taskResponse.data, ['createdAt'], ['desc']);
-
-        setTasks((prev) => (after ? [...prev, ...sortedTasks] : sortedTasks));
-        setEntityPaging(taskResponse.paging);
-      } catch (err) {
-        if (listRequestSeq.current !== requestId) {
-          return;
-        }
-
-        setListError(err as AxiosError);
-        showErrorToast(
-          err as AxiosError,
-          t('server.entity-fetch-error', {
-            entity: t('label.task-plural'),
-          })
-        );
-      } finally {
-        if (listRequestSeq.current === requestId) {
-          setLoading(false);
-        }
-      }
-    },
-    [currentUser, activeDomain, t]
-  );
-
-  const getFeedData = useCallback(
-    async (
-      filterType?: FeedFilter,
-      after?: string,
-      entityType?: EntityType,
-      fqn?: string,
-      limit?: number
-    ) => {
-      const requestId = ++listRequestSeq.current;
-      try {
-        setLoading(true);
-        setListError(undefined);
-        if (!after) {
-          setEntityThread([]);
-          setEntityPaging({} as Paging);
-        }
-        const feedFilterType = filterType ?? FeedFilter.ALL;
-        const userId = getConversationsUserId(
-          entityType,
-          feedFilterType,
-          user,
-          currentUser?.id
-        );
-
-        const { data, paging } = await listConversations({
-          entityLink: getConversationsEntityLink(entityType, fqn),
-          includeFields: true,
-          after,
-          filterType: getConversationsFilterType(feedFilterType, userId),
-          userId,
-          limit,
-        });
-        if (listRequestSeq.current !== requestId) {
-          return;
-        }
-
-        setEntityThread((prev) => (after ? [...prev, ...data] : [...data]));
-        setEntityPaging(paging);
-      } catch (err) {
-        if (listRequestSeq.current !== requestId) {
-          return;
-        }
-
-        setListError(err as AxiosError);
-        showErrorToast(
-          err as AxiosError,
-          t('server.entity-fetch-error', {
-            entity: t('label.activity-feed'),
-          })
-        );
-      } finally {
-        if (listRequestSeq.current === requestId) {
-          setLoading(false);
-        }
-      }
-    },
-    [currentUser, user, t]
+    [setEntityThread, updateTask]
   );
 
   // Here value is the post message and id can be thread id or post id.
@@ -437,12 +212,8 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
         );
       }
     },
-    [currentUser, setActiveTask, setActiveThread, t]
+    [currentUser, setActiveTask, setEntityThread, setTasks, t]
   );
-
-  const refreshActivityFeed = useCallback((threads: Conversation[]) => {
-    setEntityThread([...threads]);
-  }, []);
 
   const deleteFeed = useCallback(
     async (threadId: string, postId: string, isThread: boolean) => {
@@ -478,7 +249,7 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
         );
       }
     },
-    [setActiveThread]
+    [setEntityThread]
   );
 
   const updateThreadHandler = useCallback(
@@ -501,7 +272,7 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
         showErrorToast(err as AxiosError);
       }
     },
-    []
+    [setEntityThread]
   );
 
   const updatePostHandler = useCallback(
@@ -529,7 +300,7 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
         showErrorToast(err as AxiosError);
       }
     },
-    []
+    [setEntityThread]
   );
 
   const updateFeed = useCallback(
@@ -606,7 +377,7 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
         showErrorToast(error as AxiosError);
       }
     },
-    []
+    [setEntityThread]
   );
 
   const updateActivityReaction = useCallback(
@@ -778,23 +549,16 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
 
   const activityFeedContextValues = useMemo(() => {
     return {
-      entityThread,
       selectedThread,
-      tasks,
       selectedTask,
       isDrawerOpen,
-      loading,
-      listError,
       isActivityLoading,
       isPostsLoading,
-      refreshActivityFeed,
       deleteFeed,
       postFeed,
       postActivityComment,
       updateFeed,
       updateReactions,
-      getFeedData,
-      getTaskData,
       showDrawer,
       showTaskDrawer,
       showActivityDrawer,
@@ -803,7 +567,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       setActiveTask,
       setActiveActivity,
       updateTask,
-      entityPaging,
       userId: user ?? currentUser?.id ?? '',
       fetchUpdatedThread,
       activityEvents,
@@ -814,23 +577,16 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       updateActivityReaction,
     };
   }, [
-    entityThread,
     selectedThread,
-    tasks,
     selectedTask,
     isDrawerOpen,
-    loading,
-    listError,
     isActivityLoading,
     isPostsLoading,
-    refreshActivityFeed,
     deleteFeed,
     postFeed,
     postActivityComment,
     updateFeed,
     updateReactions,
-    getFeedData,
-    getTaskData,
     showDrawer,
     showTaskDrawer,
     showActivityDrawer,
@@ -839,7 +595,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     setActiveTask,
     setActiveActivity,
     updateTask,
-    entityPaging,
     user,
     currentUser,
     fetchUpdatedThread,

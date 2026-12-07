@@ -10,28 +10,21 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { MOCK_TASK_DATA } from '../../../../mocks/TestCase.mock';
 import {
+  listTasks,
   Task,
   TaskEntityStatus,
   TaskEntityType,
+  TaskStatusGroup,
 } from '../../../../rest/tasksAPI';
+import { renderWithQueryClient } from '../../../../test/unit/test-utils';
 import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
 import TestCaseIncidentTab from './TestCaseIncidentTab.component';
 
 const mockUseActivityFeedProviderValue = {
-  entityPaging: { total: 4 },
-  tasks: MOCK_TASK_DATA,
-  getTaskData: jest.fn().mockImplementation(() => Promise.resolve()),
-  loading: false,
   selectedTask: MOCK_TASK_DATA[0],
   setActiveTask: jest.fn(),
 };
@@ -45,7 +38,13 @@ jest.mock('../../../../rest/tasksAPI', () => ({
   ...jest.requireActual('../../../../rest/tasksAPI'),
   getTaskById: (...args: unknown[]) => mockGetTaskById(...args),
   getTaskCounts: jest.fn().mockResolvedValue({}),
+  listTasks: jest.fn(),
 }));
+
+const expectTaskListRequest = (statusGroup: TaskStatusGroup) =>
+  expect(listTasks).toHaveBeenLastCalledWith(
+    expect.objectContaining({ aboutEntity: mockTestCaseFqn, statusGroup })
+  );
 
 jest.mock(
   '../../../../pages/IncidentManager/IncidentManagerDetailPage/useTestCase.store',
@@ -124,6 +123,10 @@ describe('TestCaseIssueTab', () => {
   beforeEach(() => {
     mockSearchParams.delete('taskId');
     mockUseRealTaskList = false;
+    (listTasks as jest.Mock).mockResolvedValue({
+      data: MOCK_TASK_DATA,
+      paging: { total: 4 },
+    });
   });
 
   it('opens the linked resolved incident in the closed view', async () => {
@@ -141,21 +144,14 @@ describe('TestCaseIssueTab', () => {
     mockSearchParams.set('taskId', task.id);
     mockGetTaskById.mockResolvedValue({ data: task });
 
-    render(<TestCaseIncidentTab />);
+    renderWithQueryClient(<TestCaseIncidentTab />);
 
     await waitFor(() => {
       expect(
         mockUseActivityFeedProviderValue.setActiveTask
       ).toHaveBeenCalledWith(task);
-      expect(
-        mockUseActivityFeedProviderValue.getTaskData
-      ).toHaveBeenLastCalledWith(
-        undefined,
-        undefined,
-        'testCase',
-        mockTestCaseFqn,
-        'closed'
-      );
+
+      expectTaskListRequest(TaskStatusGroup.Closed);
     });
   });
 
@@ -181,7 +177,10 @@ describe('TestCaseIssueTab', () => {
         })
     );
 
-    const list = [{ ...incident, id: 'first-closed-incident' }];
+    (listTasks as jest.Mock).mockResolvedValue({
+      data: [{ ...incident, id: 'first-closed-incident' }],
+      paging: {},
+    });
     const mockProvider = useActivityFeedProvider as jest.Mock;
     const previousProvider = mockProvider.getMockImplementation();
     mockProvider.mockImplementation(function useTestProvider() {
@@ -189,14 +188,13 @@ describe('TestCaseIssueTab', () => {
 
       return {
         ...mockUseActivityFeedProviderValue,
-        tasks: list,
         selectedTask,
         setActiveTask,
       };
     });
 
     try {
-      render(<TestCaseIncidentTab />);
+      renderWithQueryClient(<TestCaseIncidentTab />);
 
       expect(
         screen.queryByTestId('incident-detail-id')
@@ -220,7 +218,7 @@ describe('TestCaseIssueTab', () => {
   });
 
   it('Should render component', async () => {
-    render(<TestCaseIncidentTab />);
+    renderWithQueryClient(<TestCaseIncidentTab />);
 
     expect(
       await screen.findByTestId('issue-tab-container')
@@ -231,44 +229,31 @@ describe('TestCaseIssueTab', () => {
     expect(await screen.findByTestId('closed-task')).toBeInTheDocument();
     expect(await screen.findByText('TaskListV1')).toBeInTheDocument();
     expect(await screen.findByText('TaskTab')).toBeInTheDocument();
-    expect(mockUseActivityFeedProviderValue.getTaskData).toHaveBeenCalledWith(
-      undefined,
-      undefined,
-      'testCase',
-      'sample_data.ecommerce_db.shopify.dim_address.table_column_count_between',
-      'open'
-    );
+
+    expectTaskListRequest(TaskStatusGroup.Open);
   });
 
-  it('Should render loader', async () => {
-    (useActivityFeedProvider as jest.Mock).mockImplementationOnce(() => ({
-      ...mockUseActivityFeedProviderValue,
-      loading: true,
-    }));
-    render(<TestCaseIncidentTab />);
+  it('Should render loader and hide the task while the list loads', async () => {
+    (listTasks as jest.Mock).mockReturnValue(new Promise(() => undefined));
+    renderWithQueryClient(<TestCaseIncidentTab />);
 
-    expect(await screen.findAllByText('Loader')).toHaveLength(2);
+    expect(await screen.findByText('Loader')).toBeInTheDocument();
+    expect(screen.queryByText('TaskTab')).not.toBeInTheDocument();
   });
 
-  it('Should call getTaskData after closing the task', async () => {
-    render(<TestCaseIncidentTab />);
+  it('lists the closed tasks after closing the task', async () => {
+    renderWithQueryClient(<TestCaseIncidentTab />);
 
     const closeBtn = await screen.findByTestId('close-btn');
     await act(async () => {
       fireEvent.click(closeBtn);
     });
 
-    expect(mockUseActivityFeedProviderValue.getTaskData).toHaveBeenCalledWith(
-      undefined,
-      undefined,
-      'testCase',
-      'sample_data.ecommerce_db.shopify.dim_address.table_column_count_between',
-      'closed'
-    );
+    await waitFor(() => expectTaskListRequest(TaskStatusGroup.Closed));
   });
 
   it('Should call setActiveTask, on click of task', async () => {
-    render(<TestCaseIncidentTab />);
+    renderWithQueryClient(<TestCaseIncidentTab />);
 
     const task = await screen.findByTestId('task');
     await act(async () => {
@@ -281,7 +266,7 @@ describe('TestCaseIssueTab', () => {
   });
 
   it('Should call setActiveTask, on click of open and close task btn', async () => {
-    render(<TestCaseIncidentTab />);
+    renderWithQueryClient(<TestCaseIncidentTab />);
 
     const closeTaskBtn = await screen.findByTestId('closed-task');
     await act(async () => {

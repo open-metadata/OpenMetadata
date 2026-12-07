@@ -20,7 +20,7 @@ import {
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { EntityType } from '../../../enums/entity.enum';
-import { FeedFilter } from '../../../enums/mydata.enum';
+import { ConversationFilterType } from '../../../generated/type/conversationFilterType';
 import { getEntityActivityByFqn } from '../../../rest/activityAPI';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { ActivityFeedTab } from './ActivityFeedTab.component';
@@ -29,8 +29,10 @@ import {
   ActivityFeedTabs,
 } from './ActivityFeedTab.interface';
 
-const mockGetFeedData = jest.fn();
-const mockGetTaskData = jest.fn();
+const mockUseFeedTasks = jest.fn();
+const mockUseFeedConversations = jest.fn();
+const mockTaskLoadMore = jest.fn();
+const mockTaskRefetch = jest.fn();
 const mockGetTaskCounts = jest.fn();
 const mockListConversations = jest.fn();
 const mockUseRequiredParams = jest.fn();
@@ -39,14 +41,17 @@ const mockFetchUserActivity = jest.fn();
 const mockSetActiveThread = jest.fn();
 const mockSetActiveTask = jest.fn();
 const mockSetActiveActivity = jest.fn();
-const mockRefreshActivityFeed = jest.fn();
 let mockActivityEvents: { id: string; timestamp: number }[] = [];
 let mockConversationCount = 0;
 let mockActivityCount = 0;
-let mockLoading = false;
-let mockListError: { response?: { status: number } } | undefined;
+let mockTaskListState: {
+  isLoading?: boolean;
+  isFetchingMore?: boolean;
+  error?: { response?: { status: number } };
+  hasMore?: boolean;
+} = {};
+let mockConversationsLoading = false;
 let mockTasks: { id: string }[] = [];
-let mockEntityPaging: { after?: string } = {};
 let mockIsInView = false;
 let mockIsAiMode = false;
 let mockLocation: { pathname: string; key: string; state: unknown } = {
@@ -104,13 +109,6 @@ jest.mock('../ActivityFeedProvider/ActivityFeedProvider', () => ({
   useActivityFeedProvider: () => ({
     selectedThread: null,
     setActiveThread: mockSetActiveThread,
-    entityThread: [],
-    getFeedData: mockGetFeedData,
-    getTaskData: mockGetTaskData,
-    loading: mockLoading,
-    listError: mockListError,
-    entityPaging: mockEntityPaging,
-    tasks: mockTasks,
     selectedTask: null,
     setActiveTask: mockSetActiveTask,
     activityEvents: mockActivityEvents,
@@ -120,9 +118,56 @@ jest.mock('../ActivityFeedProvider/ActivityFeedProvider', () => ({
     userId: '',
     selectedActivity: null,
     setActiveActivity: mockSetActiveActivity,
-    refreshActivityFeed: mockRefreshActivityFeed,
   }),
 }));
+
+const buildFeedList = <T,>(
+  items: T[],
+  {
+    isLoading = false,
+    isFetchingMore = false,
+    error,
+    hasMore = false,
+  }: typeof mockTaskListState,
+  loadMore = jest.fn(),
+  refetch = jest.fn()
+) => ({
+  items,
+  isLoading,
+  isFetchingMore,
+  isBusy: isLoading || isFetchingMore,
+  error,
+  hasMore,
+  loadMore,
+  refetch,
+  prepend: jest.fn(),
+});
+
+jest.mock('../ActivityFeedProvider/useFeedLists', () => ({
+  ...jest.requireActual('../ActivityFeedProvider/useFeedLists'),
+  useFeedTasks: (scope: { enabled?: boolean }) => {
+    mockUseFeedTasks(scope);
+
+    return scope.enabled
+      ? buildFeedList(
+          mockTasks,
+          mockTaskListState,
+          mockTaskLoadMore,
+          mockTaskRefetch
+        )
+      : buildFeedList([], {});
+  },
+  useFeedConversations: (params: unknown, options: { enabled?: boolean }) => {
+    mockUseFeedConversations(params, options);
+
+    return buildFeedList([], {
+      isLoading: Boolean(options.enabled) && mockConversationsLoading,
+    });
+  },
+}));
+
+const lastTaskScope = () =>
+  mockUseFeedTasks.mock.calls[mockUseFeedTasks.mock.calls.length - 1][0];
 
 jest.mock('../../../rest/tasksAPI', () => ({
   ...jest.requireActual('../../../rest/tasksAPI'),
@@ -230,10 +275,9 @@ describe('ActivityFeedTab', () => {
     mockActivityEvents = [];
     mockConversationCount = 0;
     mockActivityCount = 0;
-    mockLoading = false;
-    mockListError = undefined;
+    mockTaskListState = {};
+    mockConversationsLoading = false;
     mockTasks = [];
-    mockEntityPaging = {};
     mockIsInView = false;
     mockIsAiMode = false;
     mockLocation = { pathname: '/', key: 'initial', state: null };
@@ -255,8 +299,6 @@ describe('ActivityFeedTab', () => {
         paging: { total: mockActivityCount },
       })
     );
-    mockGetFeedData.mockResolvedValue(undefined);
-    mockGetTaskData.mockResolvedValue(undefined);
   });
 
   describe('Left panel navigation', () => {
@@ -293,7 +335,6 @@ describe('ActivityFeedTab', () => {
 
       fireEvent.click(await screen.findByTestId(testId));
 
-      expect(mockRefreshActivityFeed).toHaveBeenCalledWith([]);
       expect(mockSetActiveThread).toHaveBeenCalledWith();
       expect(mockSetActiveTask).toHaveBeenCalledWith();
       expect(mockSetActiveActivity).toHaveBeenCalledWith(undefined);
@@ -306,7 +347,6 @@ describe('ActivityFeedTab', () => {
         await screen.findByTestId('activity-feed-left-panel-all')
       );
 
-      expect(mockRefreshActivityFeed).not.toHaveBeenCalled();
       expect(mockSetActiveThread).not.toHaveBeenCalled();
       expect(mockSetActiveActivity).not.toHaveBeenCalled();
     });
@@ -316,9 +356,11 @@ describe('ActivityFeedTab', () => {
     it('does NOT fetch entity activity on the Tasks tab', async () => {
       renderComponent(ActivityFeedTabs.TASKS);
 
-      await waitFor(() => {
-        expect(mockGetTaskData).toHaveBeenCalled();
-      });
+      await waitFor(() =>
+        expect(mockUseFeedTasks).toHaveBeenCalledWith(
+          expect.objectContaining({ enabled: true })
+        )
+      );
 
       expect(mockFetchEntityActivity).not.toHaveBeenCalled();
     });
@@ -381,114 +423,114 @@ describe('ActivityFeedTab', () => {
   });
 
   describe('Bug 1 — feedFilter uses ActivityFeedTabs.MENTIONS enum', () => {
-    it('fetches conversations alongside activity events on the All tab', async () => {
+    it('reads the entity conversations, including those on its fields, on the All tab', async () => {
       renderComponent(ActivityFeedTabs.ALL);
 
       await waitFor(() =>
-        expect(mockGetFeedData).toHaveBeenCalledWith(
-          undefined,
-          undefined,
-          EntityType.TABLE,
-          'test.db.table'
+        expect(mockUseFeedConversations).toHaveBeenCalledWith(
+          {
+            entityLink: '<#E::table::test.db.table>',
+            includeFields: true,
+            filterType: undefined,
+            userId: undefined,
+          },
+          expect.objectContaining({ enabled: true })
+        )
+      );
+
+      expect(lastTaskScope()).toEqual(
+        expect.objectContaining({ enabled: false })
+      );
+    });
+
+    it('reads the mentions of the current user when the mentions tab is active', async () => {
+      renderComponent(ActivityFeedTabs.MENTIONS);
+
+      await waitFor(() =>
+        expect(mockUseFeedConversations).toHaveBeenCalledWith(
+          expect.objectContaining({
+            filterType: ConversationFilterType.Mentions,
+            userId: 'u1',
+          }),
+          expect.objectContaining({ enabled: true })
         )
       );
     });
 
-    it('calls getFeedData with FeedFilter.MENTIONS when mentions tab is active', async () => {
-      renderComponent(ActivityFeedTabs.MENTIONS);
-
-      await waitFor(() => {
-        const calls = mockGetFeedData.mock.calls;
-        const mentionsCall = calls.find(
-          ([feedFilter]) => feedFilter === FeedFilter.MENTIONS
-        );
-
-        expect(mentionsCall).toBeDefined();
-      });
-    });
-
-    it('does not call getFeedData with FeedFilter.MENTIONS when tasks tab is active', async () => {
+    it('reads only the open tasks of the entity when the tasks tab is active', async () => {
       renderComponent(ActivityFeedTabs.TASKS);
 
-      await waitFor(() => expect(mockGetTaskData).toHaveBeenCalled());
-
-      const mentionsCall = mockGetFeedData.mock.calls.find(
-        ([feedFilter]) => feedFilter === FeedFilter.MENTIONS
+      await waitFor(() =>
+        expect(mockUseFeedTasks).toHaveBeenCalledWith({
+          filterType: undefined,
+          entityType: EntityType.TABLE,
+          fqn: 'test.db.table',
+          taskStatusGroup: 'open',
+          enabled: true,
+        })
       );
 
-      expect(mentionsCall).toBeUndefined();
+      expect(mockUseFeedConversations).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ enabled: true })
+      );
     });
   });
 
-  describe('Sub-tab changes show the loader, never a stale list', () => {
-    it('switches the in-list loader back on for a first-page refetch after paginating', async () => {
-      mockTasks = [{ id: 'stale-my-task' }];
-      // Scrolled to the bottom with a cursor: the one path that legitimately
-      // turns the in-list loader off.
-      mockEntityPaging = { after: 'cursor-1' };
-      mockIsInView = true;
-
+  describe('Loaders: a first page replaces the list, a later page extends it', () => {
+    it('shows the in-list loader while the first page loads', async () => {
+      mockTaskListState = { isLoading: true };
       renderComponent(ActivityFeedTabs.TASKS);
 
-      await waitFor(() =>
-        expect(mockGetTaskData).toHaveBeenCalledWith(
-          undefined,
-          'cursor-1',
-          EntityType.TABLE,
-          'test.db.table',
-          'open'
-        )
-      );
-
-      await waitFor(() =>
-        expect(screen.getByTestId('task-list')).toHaveAttribute(
-          'data-loading',
-          'false'
-        )
-      );
-
-      // onAfterClose refetches the first page, and the provider clears `tasks`
-      // for it. Once pagination has cleared isFirstLoad, only switching it back
-      // on keeps the loader up — otherwise the emptied list renders the
-      // "no tasks" placeholder next to the pagination spinner.
-      mockLoading = true;
-      fireEvent.click(screen.getByTestId('task-after-close'));
-
-      await waitFor(() =>
-        expect(screen.getByTestId('task-list')).toHaveAttribute(
-          'data-loading',
-          'true'
-        )
+      expect(await screen.findByTestId('task-list')).toHaveAttribute(
+        'data-loading',
+        'true'
       );
     });
 
-    it('brings the loader back when a task notification refreshes after paginating', async () => {
-      mockTasks = [{ id: 'stale-my-task' }];
-      mockEntityPaging = { after: 'cursor-1' };
+    it('keeps the rows and loads the next page once the list end is in view', async () => {
+      mockTasks = [{ id: 'loaded-task' }];
+      mockTaskListState = { hasMore: true };
       mockIsInView = true;
+      renderComponent(ActivityFeedTabs.TASKS);
 
+      await waitFor(() => expect(mockTaskLoadMore).toHaveBeenCalledTimes(1));
+
+      expect(screen.getByTestId('task-list')).toHaveAttribute(
+        'data-loading',
+        'false'
+      );
+    });
+
+    it('shows the loader below the rows, not in the list, while the next page loads', async () => {
+      mockTasks = [{ id: 'loaded-task' }];
+      mockTaskListState = { isFetchingMore: true, hasMore: true };
+      mockIsInView = true;
+      renderComponent(ActivityFeedTabs.TASKS);
+
+      expect(await screen.findByTestId('task-list')).toHaveAttribute(
+        'data-loading',
+        'false'
+      );
+      expect(screen.getAllByTestId('loader').length).toBeGreaterThan(0);
+      expect(screen.queryByTestId('observer-element')).not.toBeInTheDocument();
+      expect(mockTaskLoadMore).not.toHaveBeenCalled();
+    });
+
+    it('rereads the tasks when a task closes', async () => {
+      renderComponent(ActivityFeedTabs.TASKS);
+
+      fireEvent.click(await screen.findByTestId('task-after-close'));
+
+      expect(mockTaskRefetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('rereads the tasks when a task notification arrives for the same entity', async () => {
       const { rerender } = renderComponent(ActivityFeedTabs.TASKS);
+      await screen.findByTestId('task-list');
 
-      // Paginating is what clears isFirstLoad and arms the defect.
-      await waitFor(() =>
-        expect(mockGetTaskData).toHaveBeenCalledWith(
-          undefined,
-          'cursor-1',
-          EntityType.TABLE,
-          'test.db.table',
-          'open'
-        )
-      );
+      expect(mockTaskRefetch).not.toHaveBeenCalled();
 
-      await waitFor(() =>
-        expect(screen.getByTestId('task-list')).toHaveAttribute(
-          'data-loading',
-          'false'
-        )
-      );
-
-      mockGetTaskData.mockClear();
-      mockLoading = true;
       // Clicking a task notification for the same entity keeps the component
       // mounted and only changes location.state.
       mockLocation = {
@@ -496,70 +538,35 @@ describe('ActivityFeedTab', () => {
         key: 'after-notification',
         state: { tasksRefreshKey: 1 },
       };
-
       rerender(
         <MemoryRouter>
           <ActivityFeedTab {...defaultProps} />
         </MemoryRouter>
       );
 
-      // The refresh really did start a first-page fetch, and the provider clears
-      // the rows for it, so the loader must be on rather than the placeholder.
-      await waitFor(() =>
-        expect(mockGetTaskData).toHaveBeenCalledWith(
-          undefined,
-          undefined,
-          EntityType.TABLE,
-          'test.db.table',
-          'open'
-        )
-      );
-
-      expect(screen.getByTestId('task-list')).toHaveAttribute(
-        'data-loading',
-        'true'
-      );
+      await waitFor(() => expect(mockTaskRefetch).toHaveBeenCalledTimes(1));
     });
 
-    it('brings the loader back when the sub-tab changes via the URL', async () => {
-      mockTasks = [{ id: 'stale-my-task' }];
-      // A scrolled-to-bottom list with a cursor pages in, which is the one path
-      // that legitimately turns the in-list loader off.
-      mockEntityPaging = { after: 'cursor-1' };
-      mockIsInView = true;
-
+    it('shows the loader for the new list when the sub-tab changes via the URL', async () => {
+      mockTasks = [{ id: 'my-task' }];
+      mockConversationsLoading = true;
       const { rerender } = renderComponent(ActivityFeedTabs.TASKS);
+      await screen.findByTestId('task-list');
 
-      await waitFor(() =>
-        expect(mockGetTaskData).toHaveBeenCalledWith(
-          undefined,
-          'cursor-1',
-          EntityType.TABLE,
-          'test.db.table',
-          'open'
-        )
-      );
-
-      mockLoading = true;
-      // Entity pages never pass the `subTab` prop — the switch arrives as a URL
-      // param, which is why keying the loader reset off `subTab` was a no-op and
-      // left the previous sub-tab's list on screen.
+      // Entity pages never pass the `subTab` prop: the switch arrives as a URL param.
       mockUseRequiredParams.mockReturnValue({
         tab: 'activity_feed',
         subTab: ActivityFeedTabs.MENTIONS,
       });
-
       rerender(
         <MemoryRouter>
           <ActivityFeedTab {...defaultProps} />
         </MemoryRouter>
       );
 
-      await waitFor(() =>
-        expect(screen.getByTestId('feed-list')).toHaveAttribute(
-          'data-loading',
-          'true'
-        )
+      expect(await screen.findByTestId('feed-list')).toHaveAttribute(
+        'data-loading',
+        'true'
       );
     });
   });
@@ -567,7 +574,7 @@ describe('ActivityFeedTab', () => {
   // A failed list fetch leaves the list empty; it must not read as "no tasks".
   describe('a failed list fetch is not an empty list', () => {
     it('shows an error with a retry instead of the no-open-tasks message', async () => {
-      mockListError = { response: { status: 500 } };
+      mockTaskListState = { error: { response: { status: 500 } } };
       renderComponent(ActivityFeedTabs.TASKS);
 
       await waitFor(() =>
@@ -583,22 +590,14 @@ describe('ActivityFeedTab', () => {
       expect(screen.queryByTestId('task-list')).not.toBeInTheDocument();
       expect(screen.queryByTestId('error-placeholder')).not.toBeInTheDocument();
 
-      mockGetTaskData.mockClear();
       fireEvent.click(screen.getByRole('button', { name: 'label.reload' }));
 
-      // A table's feed has no feed filter; the retry re-reads the first page.
-      expect(mockGetTaskData).toHaveBeenCalledWith(
-        undefined,
-        undefined,
-        EntityType.TABLE,
-        'test.db.table',
-        'open'
-      );
+      expect(mockTaskRefetch).toHaveBeenCalledTimes(1);
     });
 
     it('keeps the loaded rows when a later page fails', async () => {
       mockTasks = [{ id: 'loaded-task' }];
-      mockListError = { response: { status: 500 } };
+      mockTaskListState = { error: { response: { status: 500 } } };
       renderComponent(ActivityFeedTabs.TASKS);
 
       expect(await screen.findByTestId('task-list')).toBeInTheDocument();
@@ -608,7 +607,7 @@ describe('ActivityFeedTab', () => {
     });
 
     it('shows a permission message without a retry for a 403', async () => {
-      mockListError = { response: { status: 403 } };
+      mockTaskListState = { error: { response: { status: 403 } } };
       renderComponent(ActivityFeedTabs.TASKS);
 
       await waitFor(() =>
@@ -703,22 +702,18 @@ describe('ActivityFeedTab', () => {
       });
     });
 
-    it('fires exactly one fetch per task filter change', async () => {
+    it('reads the closed tasks once the Closed filter is selected', async () => {
       renderComponent(ActivityFeedTabs.TASKS);
 
-      await waitFor(() => expect(mockGetTaskData).toHaveBeenCalled());
-
-      fireEvent.click(screen.getByTestId('user-profile-page-task-filter-icon'));
+      fireEvent.click(
+        await screen.findByTestId('user-profile-page-task-filter-icon')
+      );
       fireEvent.click(await screen.findByTestId('closed-tasks'));
 
-      // The fetch effect already refires on taskFilter, so the handler calling
-      // getTaskData itself as well fired two identical requests per click.
       await waitFor(() =>
-        expect(
-          mockGetTaskData.mock.calls.filter(
-            ([, , , , statusGroup]) => statusGroup === 'closed'
-          )
-        ).toHaveLength(1)
+        expect(lastTaskScope()).toEqual(
+          expect.objectContaining({ taskStatusGroup: 'closed', enabled: true })
+        )
       );
     });
   });
