@@ -240,7 +240,7 @@ const FolderFileRow = ({ file }: { file: ContextFile }) => (
       />
       <Typography
         ellipsis
-        className="tw:truncate tw:text-secondary tw:max-w-[70%]"
+        className="tw:flex-1 tw:min-w-0 tw:text-secondary"
         size="text-sm"
         weight="medium">
         {getEntityName(file)}
