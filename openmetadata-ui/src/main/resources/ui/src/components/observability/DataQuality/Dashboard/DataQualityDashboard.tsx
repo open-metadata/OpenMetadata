@@ -13,7 +13,6 @@
 import { Box } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import '../../../DataQuality/DataQualityDashboard/data-quality-dashboard.style.less';
 import DqDashboardSectionContent, {
   DQ_DASHBOARD_SECTIONS,
   type DqDashboardSectionKey,
@@ -28,12 +27,14 @@ const DQ_SECTION_CLASS_NAMES: Partial<Record<DqDashboardSectionKey, string>> = {
   // share one height.
   'data-health':
     'data-quality-dashboard-card-section tw:[&_.data-quality-dashboard-pie-chart]:h-full',
+  // A subtle tile in light; the card surface in dark, where secondary_subtle
+  // sits below the page colour.
   'data-dimensions':
-    'tw:[&_.status-card-widget-container]:border-0 tw:[&_.status-card-widget-container]:bg-secondary_subtle',
+    'tw:[&_.status-card-widget-container]:border-0 tw:[&_.status-card-widget-container]:bg-secondary_subtle tw:[&_.status-card-widget-container]:dark:bg-surface',
   'test-case-status':
-    'tw:[&_.test-case-area-chart-widget-container]:border-0 tw:[&_.test-case-area-chart-widget-container]:bg-secondary_subtle',
+    'tw:[&_.test-case-area-chart-widget-container]:border-0 tw:[&_.test-case-area-chart-widget-container]:bg-secondary_subtle tw:[&_.test-case-area-chart-widget-container]:dark:bg-surface',
   'incident-metrics':
-    'tw:[&_.custom-chart-background]:border-0 tw:[&_.custom-chart-background]:bg-secondary_subtle',
+    'tw:[&_.custom-chart-background]:border-0 tw:[&_.custom-chart-background]:bg-secondary_subtle tw:[&_.custom-chart-background]:dark:bg-surface',
 };
 
 /**

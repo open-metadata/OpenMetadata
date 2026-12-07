@@ -56,6 +56,7 @@ public class ListFilter extends Filter<ListFilter> {
   private static final String TASK_STATUS_GROUP_ACTIVE = "active";
   private static final String TASK_STATUS_GROUP_CLOSED = "closed";
   private static final String ONTOLOGY_AXIOM_TABLE = "ontology_axiom_entity";
+  private static final String ONTOLOGY_SHAPE_TABLE = "ontology_shape_entity";
   private static final String ONTOLOGY_CHANGE_SET_TABLE = "ontology_change_set_entity";
   private static final String ONTOLOGY_CONCEPT_TABLE = "ontology_concept_entity";
   private static final String ONTOLOGY_PROPERTY_TABLE = "ontology_property_entity";
@@ -173,6 +174,7 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getAssignee());
     conditions.add(getTaskReviewerOrAssigneeCondition());
     conditions.add(getTaskOntologyReviewCondition(tableName));
+    conditions.add(getTaskSuggestionTypeCondition(tableName));
     conditions.add(getCreatedByCondition());
     conditions.add(getUpdatedByCondition(tableName));
     conditions.add(getAboutEntityCondition());
@@ -228,6 +230,7 @@ public class ListFilter extends Filter<ListFilter> {
     if (!nullOrEmpty(ontologyId)
         && (tableMatches(tableName, ONTOLOGY_CONCEPT_TABLE)
             || tableMatches(tableName, ONTOLOGY_AXIOM_TABLE)
+            || tableMatches(tableName, ONTOLOGY_SHAPE_TABLE)
             || tableMatches(tableName, ONTOLOGY_PROPERTY_TABLE)
             || tableMatches(tableName, ONTOLOGY_RELEASE_TABLE))) {
       queryParams.put("ontologyIdParam", ontologyId);
@@ -495,6 +498,22 @@ public class ListFilter extends Filter<ListFilter> {
         buildIndexedBindParams("reviewerOrAssigneeId", ids),
         Relationship.ASSIGNED_TO.ordinal(),
         Relationship.REVIEWS.ordinal());
+  }
+
+  private String getTaskSuggestionTypeCondition(String tableName) {
+    String suggestionTypes = queryParams.get("suggestionType");
+    return nullOrEmpty(suggestionTypes)
+        ? ""
+        : suggestionTypeInCondition(tableName, suggestionTypes);
+  }
+
+  private String suggestionTypeInCondition(String tableName, String suggestionTypes) {
+    String json = qualifyColumn(tableName, "json");
+    String inCondition = buildIndexedBindParams("suggestionType", suggestionTypes);
+    return Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
+        ? String.format(
+            "JSON_UNQUOTE(JSON_EXTRACT(%s, '$.payload.suggestionType')) IN (%s)", json, inCondition)
+        : String.format("%s->'payload'->>'suggestionType' IN (%s)", json, inCondition);
   }
 
   private String getTaskOntologyReviewCondition(String tableName) {
