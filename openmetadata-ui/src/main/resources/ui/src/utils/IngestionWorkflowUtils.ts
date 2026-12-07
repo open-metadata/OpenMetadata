@@ -177,6 +177,9 @@ export const getSchemaByWorkflowType = (
 export const isAnyClassificationLanguage = (value: unknown): boolean =>
   typeof value === 'string' && value.trim().toLowerCase() === 'any';
 
+const normalizeSpacyModel = (value: string): string | undefined =>
+  value.trim() || undefined;
+
 /**
  *
  * @param workFlowData Pipeline
@@ -214,11 +217,11 @@ export const cleanWorkFlowData = (workFlowData: Pipeline): Pipeline => {
     ) {
       delete cleanedWorkFlowData.spacyModel;
     } else if (typeof cleanedWorkFlowData.spacyModel === 'string') {
-      const trimmedSpacyModel = cleanedWorkFlowData.spacyModel.trim();
-      if (trimmedSpacyModel === '') {
+      const spacyModel = normalizeSpacyModel(cleanedWorkFlowData.spacyModel);
+      if (spacyModel === undefined) {
         delete cleanedWorkFlowData.spacyModel;
       } else {
-        cleanedWorkFlowData.spacyModel = trimmedSpacyModel;
+        cleanedWorkFlowData.spacyModel = spacyModel;
       }
     }
   }
@@ -254,10 +257,14 @@ export const validateSpacyModel = (
   }
 
   const spacyModel =
-    formData && 'spacyModel' in formData ? formData.spacyModel : undefined;
+    formData &&
+    'spacyModel' in formData &&
+    typeof formData.spacyModel === 'string'
+      ? normalizeSpacyModel(formData.spacyModel)
+      : undefined;
 
   if (
-    typeof spacyModel === 'string' &&
+    spacyModel !== undefined &&
     (spacyModel.length > MAX_SPACY_MODEL_LENGTH ||
       !SPACY_MODEL_PATTERN.test(spacyModel))
   ) {

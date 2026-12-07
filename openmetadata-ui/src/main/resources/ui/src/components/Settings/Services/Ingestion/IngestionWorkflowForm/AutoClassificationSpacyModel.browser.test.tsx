@@ -178,9 +178,9 @@ describe(
 
       expect(creates).toEqual([]);
 
-      // Valid package name advances to step 2 and is included in the POST body.
+      // A pasted package name with spaces advances and is trimmed in the POST.
       await userEvent.clear(spacyModelInput());
-      await userEvent.fill(spacyModelInput(), 'en_core_web_trf');
+      await userEvent.fill(spacyModelInput(), '  en_core_web_trf  ');
       await userEvent.click(nextButton());
 
       // Step 2: submit create & deploy.

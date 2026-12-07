@@ -352,13 +352,23 @@ describe('spacyModel workflow data helpers', () => {
       validate({ type: 'AutoClassification', spacyModel: 'a'.repeat(128) })
     ).toEqual([]);
 
+    for (const value of [
+      '  en_core_web_trf  ',
+      ` ${'a'.repeat(128)} `,
+      '   ',
+      '',
+    ]) {
+      expect(
+        validate({ type: 'AutoClassification', spacyModel: value })
+      ).toEqual([]);
+    }
+
     for (const invalid of [
       '../evil',
       '/opt/model',
       'blank:en',
-      'a b',
-      '',
-      'a'.repeat(129),
+      '  a b  ',
+      ` ${'a'.repeat(129)} `,
     ]) {
       const errors = validate({
         type: 'AutoClassification',
