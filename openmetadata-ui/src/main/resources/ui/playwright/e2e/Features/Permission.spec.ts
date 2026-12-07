@@ -12,6 +12,7 @@
  */
 import { Page } from '@playwright/test';
 import { Operation } from 'fast-json-patch';
+import { migratedTo } from '../../constant/migration';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
 import { TableClass } from '../../support/entity/TableClass';
@@ -150,7 +151,12 @@ test.afterAll(async ({ browser }) => {
   await afterAction();
 });
 
-test('Permissions', async ({ userPage, adminPage }) => {
+const MIGRATED = migratedTo.split(
+  'src/test/browser/entity-matrix/EntityViewPermissions.browser.test.tsx',
+  'PolicyRevocationConcurrencyIT#readersStartedAfterTheUpdateNeverSeeTheRemovedRuleForADirectRole'
+);
+
+test('Permissions', MIGRATED, async ({ userPage, adminPage }) => {
   test.slow();
 
   await redirectToHomePage(userPage);

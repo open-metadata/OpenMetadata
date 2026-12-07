@@ -24,6 +24,7 @@ import {
   TEST_SUITE_POLICY,
   VIEW_ALL_TEST_CASE_POLICY,
 } from '../../../constant/dataQualityPermissions';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test as base } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
@@ -327,271 +328,348 @@ test.describe(
     };
 
     test.describe('Standard Roles (Negative Scenarios)', () => {
-      test('Data Consumer cannot create or delete test cases', async ({
-        consumerPage,
-      }) => {
-        await visitProfilerPage(consumerPage);
+      test(
+        'Data Consumer cannot create or delete test cases',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ consumerPage }) => {
+          await visitProfilerPage(consumerPage);
 
-        await expect(
-          consumerPage.getByTestId('profiler-add-table-test-btn')
-        ).toBeHidden();
+          await expect(
+            consumerPage.getByTestId('profiler-add-table-test-btn')
+          ).toBeHidden();
 
-        const testCaseName = table.testCasesResponseData[0].name;
-        const actionDropdown = consumerPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
+          const testCaseName = table.testCasesResponseData[0].name;
+          const actionDropdown = consumerPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
 
-        await expect(actionDropdown).toBeVisible();
-        await expect(actionDropdown).toBeDisabled();
-        await consumerPage.keyboard.press('Escape');
-      });
+          await expect(actionDropdown).toBeVisible();
+          await expect(actionDropdown).toBeDisabled();
+          await consumerPage.keyboard.press('Escape');
+        }
+      );
 
-      test('Data Consumer can VIEW test cases but sees no edit controls in UI', async ({
-        consumerPage,
-      }) => {
-        await visitProfilerPage(consumerPage);
-        const testCaseName = table.testCasesResponseData[0].name;
+      test(
+        'Data Consumer can VIEW test cases but sees no edit controls in UI',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ consumerPage }) => {
+          await visitProfilerPage(consumerPage);
+          const testCaseName = table.testCasesResponseData[0].name;
 
-        await expect(consumerPage.getByTestId(testCaseName)).toBeVisible();
+          await expect(consumerPage.getByTestId(testCaseName)).toBeVisible();
 
-        await expect(
-          consumerPage.getByTestId('profiler-add-table-test-btn')
-        ).toBeHidden();
+          await expect(
+            consumerPage.getByTestId('profiler-add-table-test-btn')
+          ).toBeHidden();
 
-        const actionDropdown = consumerPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
+          const actionDropdown = consumerPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
 
-        await expect(actionDropdown).toBeVisible();
-        await expect(actionDropdown).toBeDisabled();
-      });
+          await expect(actionDropdown).toBeVisible();
+          await expect(actionDropdown).toBeDisabled();
+        }
+      );
 
-      test('Data Steward cannot create or delete test cases (default)', async ({
-        stewardPage,
-      }) => {
-        await visitProfilerPage(stewardPage);
+      test(
+        'Data Steward cannot create or delete test cases (default)',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ stewardPage }) => {
+          await visitProfilerPage(stewardPage);
 
-        await expect(
-          stewardPage.getByTestId('profiler-add-table-test-btn')
-        ).toBeHidden();
+          await expect(
+            stewardPage.getByTestId('profiler-add-table-test-btn')
+          ).toBeHidden();
 
-        const testCaseName = table.testCasesResponseData[0].name;
-        const actionDropdown = stewardPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
+          const testCaseName = table.testCasesResponseData[0].name;
+          const actionDropdown = stewardPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
 
-        await expect(actionDropdown).toBeVisible();
-        await expect(actionDropdown).toBeDisabled();
-        await stewardPage.keyboard.press('Escape');
-      });
+          await expect(actionDropdown).toBeVisible();
+          await expect(actionDropdown).toBeDisabled();
+          await stewardPage.keyboard.press('Escape');
+        }
+      );
 
-      test('Data Consumer cannot create or delete test suites', async ({
-        consumerPage,
-      }) => {
-        await visitTestSuitesPage(consumerPage);
+      test(
+        'Data Consumer cannot create or delete test suites',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ consumerPage }) => {
+          await visitTestSuitesPage(consumerPage);
 
-        await expect(
-          consumerPage.getByTestId('add-test-suite-btn')
-        ).toBeHidden();
-      });
+          await expect(
+            consumerPage.getByTestId('add-test-suite-btn')
+          ).toBeHidden();
+        }
+      );
 
-      test('Data Consumer cannot edit test case', async ({ consumerPage }) => {
-        await visitProfilerPage(consumerPage);
-        const testCaseName = table.testCasesResponseData[0].name;
-        const actionDropdown = consumerPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
+      test(
+        'Data Consumer cannot edit test case',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ consumerPage }) => {
+          await visitProfilerPage(consumerPage);
+          const testCaseName = table.testCasesResponseData[0].name;
+          const actionDropdown = consumerPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
 
-        await expect(actionDropdown).toBeVisible();
-        await expect(actionDropdown).toBeDisabled();
-        await consumerPage.keyboard.press('Escape');
-      });
+          await expect(actionDropdown).toBeVisible();
+          await expect(actionDropdown).toBeDisabled();
+          await consumerPage.keyboard.press('Escape');
+        }
+      );
     });
 
     test.describe('Cross-Permission Negative Scenarios', () => {
-      test('User with TEST_CASE.CREATE cannot delete test cases', async ({
-        createPage,
-      }) => {
-        await visitProfilerPage(createPage);
-        const testCaseName = table.testCasesResponseData[0].name;
+      test(
+        'User with TEST_CASE.CREATE cannot delete test cases',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ createPage }) => {
+          await visitProfilerPage(createPage);
+          const testCaseName = table.testCasesResponseData[0].name;
 
-        const actionDropdown = createPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
-        await expect(actionDropdown).toBeVisible();
+          const actionDropdown = createPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+          await expect(actionDropdown).toBeVisible();
 
-        await actionDropdown.click();
-        await expect(
-          createPage.getByTestId(`delete-${testCaseName}`)
-        ).toBeDisabled();
-        await createPage.keyboard.press('Escape');
-      });
+          await actionDropdown.click();
+          await expect(
+            createPage.getByTestId(`delete-${testCaseName}`)
+          ).toBeDisabled();
+          await createPage.keyboard.press('Escape');
+        }
+      );
 
-      test('User with TEST_CASE.DELETE cannot create test cases', async ({
-        deletePage,
-      }) => {
-        test.slow();
-        await visitProfilerPage(deletePage);
+      test(
+        'User with TEST_CASE.DELETE cannot create test cases',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ deletePage }) => {
+          test.slow();
+          await visitProfilerPage(deletePage);
 
-        await expect(
-          deletePage.getByTestId('profiler-add-table-test-btn')
-        ).toBeHidden();
-      });
+          await expect(
+            deletePage.getByTestId('profiler-add-table-test-btn')
+          ).toBeHidden();
+        }
+      );
 
-      test('User with TEST_CASE.VIEW_BASIC cannot edit test cases', async ({
-        viewBasicPage,
-      }) => {
-        await visitProfilerPage(viewBasicPage);
-        const testCaseName = table.testCasesResponseData[0].name;
-        const actionDropdown = viewBasicPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
+      test(
+        'User with TEST_CASE.VIEW_BASIC cannot edit test cases',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ viewBasicPage }) => {
+          await visitProfilerPage(viewBasicPage);
+          const testCaseName = table.testCasesResponseData[0].name;
+          const actionDropdown = viewBasicPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
 
-        await expect(actionDropdown).toBeVisible();
-        await expect(actionDropdown).toBeDisabled();
-        await viewBasicPage.keyboard.press('Escape');
-      });
+          await expect(actionDropdown).toBeVisible();
+          await expect(actionDropdown).toBeDisabled();
+          await viewBasicPage.keyboard.press('Escape');
+        }
+      );
 
-      test('User without TEST_SUITE.CREATE cannot create test suites', async ({
-        viewBasicPage,
-      }) => {
-        await visitTestSuitesPage(viewBasicPage);
+      test(
+        'User without TEST_SUITE.CREATE cannot create test suites',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ viewBasicPage }) => {
+          await visitTestSuitesPage(viewBasicPage);
 
-        await expect(
-          viewBasicPage.getByTestId('add-test-suite-btn')
-        ).toBeHidden();
-      });
+          await expect(
+            viewBasicPage.getByTestId('add-test-suite-btn')
+          ).toBeHidden();
+        }
+      );
 
-      test('User without TEST_SUITE.DELETE cannot delete test suites', async ({
-        suiteEditOnlyPage,
-      }) => {
-        await visitTestSuiteDetailsPage(suiteEditOnlyPage, logicalTestSuiteFqn);
+      test(
+        'User without TEST_SUITE.DELETE cannot delete test suites',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ suiteEditOnlyPage }) => {
+          await visitTestSuiteDetailsPage(
+            suiteEditOnlyPage,
+            logicalTestSuiteFqn
+          );
 
-        await suiteEditOnlyPage.getByTestId('manage-button').click();
-        await expect(
-          suiteEditOnlyPage.getByTestId('delete-button')
-        ).not.toBeVisible();
-      });
+          await suiteEditOnlyPage.getByTestId('manage-button').click();
+          await expect(
+            suiteEditOnlyPage.getByTestId('delete-button')
+          ).not.toBeVisible();
+        }
+      );
 
-      test('User without TEST_SUITE.EDIT cannot add test case to logical suite', async ({
-        viewBasicPage,
-      }) => {
-        await visitTestSuiteDetailsPage(viewBasicPage, logicalTestSuiteFqn);
+      test(
+        'User without TEST_SUITE.EDIT cannot add test case to logical suite',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ viewBasicPage }) => {
+          await visitTestSuiteDetailsPage(viewBasicPage, logicalTestSuiteFqn);
 
-        await expect(
-          viewBasicPage.getByTestId('add-test-case-btn')
-        ).toBeHidden();
-      });
+          await expect(
+            viewBasicPage.getByTestId('add-test-case-btn')
+          ).toBeHidden();
+        }
+      );
     });
 
     test.describe('Granular Permissions - TestCase CRUD', () => {
-      test('User with TEST_CASE.CREATE can see Add button for test case', async ({
-        createPage,
-      }) => {
-        await visitProfilerPage(createPage);
+      test(
+        'User with TEST_CASE.CREATE can see Add button for test case',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ createPage }) => {
+          await visitProfilerPage(createPage);
 
-        const testCaseName = table.testCasesResponseData[0].name;
-        await expect(createPage.getByTestId(testCaseName)).toBeVisible();
+          const testCaseName = table.testCasesResponseData[0].name;
+          await expect(createPage.getByTestId(testCaseName)).toBeVisible();
 
-        await expect(
-          createPage.getByTestId('profiler-add-table-test-btn')
-        ).toBeVisible();
-      });
+          await expect(
+            createPage.getByTestId('profiler-add-table-test-btn')
+          ).toBeVisible();
+        }
+      );
 
-      test('User with TEST_CASE.DELETE can see delete option for test case', async ({
-        deletePage,
-      }) => {
-        await visitProfilerPage(deletePage);
-        const testCaseName = table.testCasesResponseData[0].name;
-        const actionDropdown = deletePage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
-        await expect(actionDropdown).toBeVisible();
-        await actionDropdown.click();
-        await expect(
-          deletePage.getByTestId(`delete-${testCaseName}`)
-        ).toBeVisible();
-        await deletePage.keyboard.press('Escape');
-      });
+      test(
+        'User with TEST_CASE.DELETE can see delete option for test case',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ deletePage }) => {
+          await visitProfilerPage(deletePage);
+          const testCaseName = table.testCasesResponseData[0].name;
+          const actionDropdown = deletePage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+          await expect(actionDropdown).toBeVisible();
+          await actionDropdown.click();
+          await expect(
+            deletePage.getByTestId(`delete-${testCaseName}`)
+          ).toBeVisible();
+          await deletePage.keyboard.press('Escape');
+        }
+      );
 
-      test('User with TABLE.CREATE_TESTS can see Add button (Table Permission)', async ({
-        tableCreateTestsPage,
-      }) => {
-        await visitProfilerPage(tableCreateTestsPage);
+      test(
+        'User with TABLE.CREATE_TESTS can see Add button (Table Permission)',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ tableCreateTestsPage }) => {
+          await visitProfilerPage(tableCreateTestsPage);
 
-        const testCaseName = table.testCasesResponseData[0].name;
-        await expect(
-          tableCreateTestsPage.getByTestId(testCaseName)
-        ).toBeVisible();
+          const testCaseName = table.testCasesResponseData[0].name;
+          await expect(
+            tableCreateTestsPage.getByTestId(testCaseName)
+          ).toBeVisible();
 
-        await expect(
-          tableCreateTestsPage.getByTestId('profiler-add-table-test-btn')
-        ).toBeVisible();
-      });
+          await expect(
+            tableCreateTestsPage.getByTestId('profiler-add-table-test-btn')
+          ).toBeVisible();
+        }
+      );
     });
 
     test.describe('Granular Permissions - TestCase Edit/PATCH', () => {
-      test('User with TEST_CASE.EDIT_ALL can see edit action on test case', async ({
-        editPage,
-      }) => {
-        await visitProfilerPage(editPage);
-        const testCaseName = table.testCasesResponseData[0].name;
+      test(
+        'User with TEST_CASE.EDIT_ALL can see edit action on test case',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ editPage }) => {
+          await visitProfilerPage(editPage);
+          const testCaseName = table.testCasesResponseData[0].name;
 
-        const actionDropdown = editPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
-        await expect(actionDropdown).toBeVisible();
-        await actionDropdown.click();
-        await expect(
-          editPage.getByTestId(`edit-${testCaseName}`)
-        ).toBeVisible();
-        await editPage.keyboard.press('Escape');
-      });
+          const actionDropdown = editPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+          await expect(actionDropdown).toBeVisible();
+          await actionDropdown.click();
+          await expect(
+            editPage.getByTestId(`edit-${testCaseName}`)
+          ).toBeVisible();
+          await editPage.keyboard.press('Escape');
+        }
+      );
 
-      test('User with TABLE.EDIT_TESTS can see edit action on test case', async ({
-        tableEditPage,
-      }) => {
-        await visitProfilerPage(tableEditPage);
-        const testCaseName = table.testCasesResponseData[0].name;
+      test(
+        'User with TABLE.EDIT_TESTS can see edit action on test case',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ tableEditPage }) => {
+          await visitProfilerPage(tableEditPage);
+          const testCaseName = table.testCasesResponseData[0].name;
 
-        const actionDropdown = tableEditPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
-        await expect(actionDropdown).toBeVisible();
-        await actionDropdown.click();
-        await expect(
-          tableEditPage.getByTestId(`edit-${testCaseName}`)
-        ).toBeVisible();
-        await tableEditPage.keyboard.press('Escape');
-      });
+          const actionDropdown = tableEditPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+          await expect(actionDropdown).toBeVisible();
+          await actionDropdown.click();
+          await expect(
+            tableEditPage.getByTestId(`edit-${testCaseName}`)
+          ).toBeVisible();
+          await tableEditPage.keyboard.press('Escape');
+        }
+      );
 
-      test('User with VIEW_BASIC cannot see edit action in UI', async ({
-        viewBasicPage,
-      }) => {
-        await visitProfilerPage(viewBasicPage);
-        const testCaseName = table.testCasesResponseData[0].name;
+      test(
+        'User with VIEW_BASIC cannot see edit action in UI',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ viewBasicPage }) => {
+          await visitProfilerPage(viewBasicPage);
+          const testCaseName = table.testCasesResponseData[0].name;
 
-        const actionDropdown = viewBasicPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
-        await expect(actionDropdown).toBeVisible();
-        await expect(actionDropdown).toBeDisabled();
-      });
+          const actionDropdown = viewBasicPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+          await expect(actionDropdown).toBeVisible();
+          await expect(actionDropdown).toBeDisabled();
+        }
+      );
     });
 
     test.describe('Granular Permissions - TestCase GET Endpoints', () => {
-      test('User with TEST_CASE.VIEW_BASIC can view test case in UI', async ({
-        viewBasicPage,
-      }) => {
-        await visitProfilerPage(viewBasicPage);
-        const testCaseName = table.testCasesResponseData[0].name;
+      test(
+        'User with TEST_CASE.VIEW_BASIC can view test case in UI',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ viewBasicPage }) => {
+          await visitProfilerPage(viewBasicPage);
+          const testCaseName = table.testCasesResponseData[0].name;
 
-        await expect(viewBasicPage.getByTestId(testCaseName)).toBeVisible();
+          await expect(viewBasicPage.getByTestId(testCaseName)).toBeVisible();
 
-        await expect(
-          viewBasicPage.getByTestId('profiler-add-table-test-btn')
-        ).toBeHidden();
-      });
+          await expect(
+            viewBasicPage.getByTestId('profiler-add-table-test-btn')
+          ).toBeHidden();
+        }
+      );
 
       test('User with TEST_CASE.VIEW_BASIC can view test case CONTENT details in UI', async ({
         viewBasicPage,
@@ -625,71 +703,103 @@ test.describe(
     });
 
     test.describe('Granular Permissions - TestSuite', () => {
-      test('User with TEST_SUITE.CREATE can see Add test suite button', async ({
-        suitePage,
-      }) => {
-        await visitTestSuitesPage(suitePage);
+      test(
+        'User with TEST_SUITE.CREATE can see Add test suite button',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ suitePage }) => {
+          await visitTestSuitesPage(suitePage);
 
-        await expect(suitePage.getByTestId('add-test-suite-btn')).toBeVisible();
-      });
+          await expect(
+            suitePage.getByTestId('add-test-suite-btn')
+          ).toBeVisible();
+        }
+      );
 
-      test('User with TEST_SUITE.VIEW_ALL can view test suites page and list suites', async ({
-        suitePage,
-      }) => {
-        await visitTestSuitesPage(suitePage);
+      test(
+        'User with TEST_SUITE.VIEW_ALL can view test suites page and list suites',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ suitePage }) => {
+          await visitTestSuitesPage(suitePage);
 
-        await expect(suitePage.getByTestId('add-test-suite-btn')).toBeVisible();
-        await expect(
-          suitePage.getByTestId('table-suite-radio-btn')
-        ).toBeAttached();
-      });
+          await expect(
+            suitePage.getByTestId('add-test-suite-btn')
+          ).toBeVisible();
+          await expect(
+            suitePage.getByTestId('table-suite-radio-btn')
+          ).toBeAttached();
+        }
+      );
 
-      test('User with TEST_SUITE.VIEW_ALL can view test suite CONTENT but cannot add test case', async ({
-        viewBasicPage,
-      }) => {
-        await visitTestSuiteDetailsPage(viewBasicPage, logicalTestSuiteFqn);
-        await waitForAllLoadersToDisappear(viewBasicPage);
+      test(
+        'User with TEST_SUITE.VIEW_ALL can view test suite CONTENT but cannot add test case',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ viewBasicPage }) => {
+          await visitTestSuiteDetailsPage(viewBasicPage, logicalTestSuiteFqn);
+          await waitForAllLoadersToDisappear(viewBasicPage);
 
-        await expect(
-          viewBasicPage.getByTestId('add-test-case-btn')
-        ).toBeHidden();
-      });
+          await expect(
+            viewBasicPage.getByTestId('add-test-case-btn')
+          ).toBeHidden();
+        }
+      );
 
-      test('User with TEST_SUITE.EDIT_ALL can see add test case button on suite details', async ({
-        suitePage,
-      }) => {
-        await visitTestSuiteDetailsPage(suitePage, logicalTestSuiteFqn);
+      test(
+        'User with TEST_SUITE.EDIT_ALL can see add test case button on suite details',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ suitePage }) => {
+          await visitTestSuiteDetailsPage(suitePage, logicalTestSuiteFqn);
 
-        await expect(suitePage.getByTestId('add-test-case-btn')).toBeVisible();
-      });
+          await expect(
+            suitePage.getByTestId('add-test-case-btn')
+          ).toBeVisible();
+        }
+      );
 
-      test('User with TABLE.VIEW_TESTS can view test suites page (alternative permission)', async ({
-        viewAllPage,
-      }) => {
-        await visitTestSuitesPage(viewAllPage);
+      test(
+        'User with TABLE.VIEW_TESTS can view test suites page (alternative permission)',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ viewAllPage }) => {
+          await visitTestSuitesPage(viewAllPage);
 
-        await expect(
-          viewAllPage.getByTestId('add-test-suite-btn')
-        ).toBeHidden();
-        await expect(
-          viewAllPage.getByTestId('table-suite-radio-btn')
-        ).toBeAttached();
-      });
+          await expect(
+            viewAllPage.getByTestId('add-test-suite-btn')
+          ).toBeHidden();
+          await expect(
+            viewAllPage.getByTestId('table-suite-radio-btn')
+          ).toBeAttached();
+        }
+      );
     });
 
     test.describe('Admin Full Access', () => {
-      test('Admin can see Data Quality UI controls (add test case, add test suite)', async ({
-        adminPage,
-      }) => {
-        await visitProfilerPage(adminPage);
-        await expect(
-          adminPage.getByTestId('profiler-add-table-test-btn')
-        ).toBeVisible();
+      test(
+        'Admin can see Data Quality UI controls (add test case, add test suite)',
+        migratedTo.browser(
+          'src/test/browser/data-quality/permissions/DataQualityPermissions.browser.test.tsx'
+        ),
+        async ({ adminPage }) => {
+          await visitProfilerPage(adminPage);
+          await expect(
+            adminPage.getByTestId('profiler-add-table-test-btn')
+          ).toBeVisible();
 
-        await visitTestSuitesPage(adminPage);
+          await visitTestSuitesPage(adminPage);
 
-        await expect(adminPage.getByTestId('add-test-suite-btn')).toBeVisible();
-      });
+          await expect(
+            adminPage.getByTestId('add-test-suite-btn')
+          ).toBeVisible();
+        }
+      );
     });
   }
 );

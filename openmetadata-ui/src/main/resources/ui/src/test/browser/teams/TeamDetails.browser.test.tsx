@@ -776,3 +776,169 @@ describe('Teams › assets tab', suiteTimeout(150_000), () => {
     ).toHaveLength(1);
   });
 });
+
+const TEAM_PERSONAS = [1, 2].map((n) => ({
+  id: `0a8f0c1e-0000-4000-8000-0000000006${String(n).padStart(2, '0')}`,
+  name: `pw_team_persona_${n}`,
+  fullyQualifiedName: `pw_team_persona_${n}`,
+  displayName: `PW Team Persona ${n}`,
+}));
+
+/** The persona picker's list, and its server-side search by name. */
+const servePersonaOptions = () => {
+  const searches: string[] = [];
+  worker.use(
+    http.get('/api/v1/personas', () =>
+      HttpResponse.json({
+        data: TEAM_PERSONAS,
+        paging: { total: TEAM_PERSONAS.length },
+      })
+    ),
+    http.get('/api/v1/personas/search', ({ request }) => {
+      const q = new URL(request.url).searchParams.get('q') ?? '';
+      searches.push(q);
+      const found = TEAM_PERSONAS.filter((p) => p.displayName.includes(q));
+
+      return HttpResponse.json({
+        data: found,
+        paging: { total: found.length },
+      });
+    })
+  );
+
+  return searches;
+};
+
+const personaSelection = () =>
+  page
+    .getByTestId('default-persona-select-list')
+    .getByTestId('autocomplete-selected-item');
+
+const saveTeamPersona = () =>
+  userEvent.click(page.getByTestId('user-profile-default-persona-edit-save'));
+
+describe('Teams › default persona', suiteTimeout(150_000), () => {
+  test('an admin sets, switches and removes the default persona of a Group', async () => {
+    const server = await mountAs(ADMIN, GROUP, [DEPARTMENT]);
+    const searches = servePersonaOptions();
+    const fqn = GROUP.fullyQualifiedName ?? '';
+    await userEvent.click(page.getByTestId('default-edit-user-persona'));
+    await userEvent.click(
+      page.getByRole('option', { name: TEAM_PERSONAS[0].displayName })
+    );
+
+    await expect
+      .element(personaSelection())
+      .toHaveTextContent(TEAM_PERSONAS[0].displayName);
+
+    await saveTeamPersona();
+
+    await expect
+      .element(page.getByTestId('team-persona'))
+      .toHaveTextContent(TEAM_PERSONAS[0].displayName);
+
+    expect(server.current(fqn)?.defaultPersona?.id).toBe(TEAM_PERSONAS[0].id);
+
+    // Single select: the current default is removed before another is typed.
+    await userEvent.click(page.getByTestId('default-edit-user-persona'));
+    await userEvent.click(personaSelection().getByRole('button'));
+    await userEvent.fill(
+      page.getByTestId('default-persona-select-list').getByRole('combobox'),
+      TEAM_PERSONAS[1].displayName
+    );
+
+    await expect.poll(() => searches.at(-1)).toBe(TEAM_PERSONAS[1].displayName);
+
+    await userEvent.click(
+      page.getByRole('option', { name: TEAM_PERSONAS[1].displayName })
+    );
+
+    await expect.poll(() => personaSelection().elements().length).toBe(1);
+    await expect
+      .element(personaSelection())
+      .toHaveTextContent(TEAM_PERSONAS[1].displayName);
+
+    await saveTeamPersona();
+
+    await expect
+      .element(page.getByTestId('team-persona'))
+      .toHaveTextContent(TEAM_PERSONAS[1].displayName);
+
+    expect(server.current(fqn)?.defaultPersona?.id).toBe(TEAM_PERSONAS[1].id);
+
+    await userEvent.click(page.getByTestId('default-edit-user-persona'));
+    await userEvent.click(personaSelection().getByRole('button'));
+    await userEvent.keyboard('{Escape}');
+    await saveTeamPersona();
+
+    await expect
+      .poll(() => server.current(fqn)?.defaultPersona)
+      .toBeUndefined();
+    await expect
+      .element(page.getByTestId('team-persona'))
+      .toHaveTextContent('No persona assigned');
+    await expect
+      .element(page.getByTestId('team-persona'))
+      .not.toHaveTextContent(TEAM_PERSONAS[1].displayName);
+  });
+
+  test("a member with no default persona of their own does not get the team's as default", async () => {
+    const teamPersona = { ...TEAM_PERSONAS[0], type: 'persona' };
+    const user = {
+      ...member(1),
+      personas: [],
+      inheritedPersonas: [teamPersona],
+    };
+    serveTeamTree(
+      [
+        {
+          ...childTeam('pw_persona_members', TeamType.Group, undefined, 4),
+          defaultPersona: teamPersona,
+          users: [{ id: user.id, type: 'user', name: user.name }],
+          userCount: 1,
+        },
+      ],
+      { members: [user] }
+    );
+    await mount(
+      '/settings/members/teams/pw_persona_members',
+      page.getByTestId('team-heading')
+    );
+    await userEvent.click(page.getByTestId('users'));
+    await userEvent.click(page.getByTestId(user.name));
+    const chip = page.getByTestId('default-persona-chip');
+
+    await expect.element(chip).toHaveTextContent('No default persona');
+    await expect
+      .element(chip)
+      .not.toHaveTextContent(TEAM_PERSONAS[0].displayName);
+    expect(chip.element().querySelector('.inherit-icon')).toBeNull();
+  });
+
+  test('a user without edit rights sees the team persona but cannot change it', async () => {
+    const stored = {
+      ...GROUP,
+      defaultPersona: { ...TEAM_PERSONAS[0], type: 'persona' },
+    };
+    await mountAs(DATA_CONSUMER, stored, [DEPARTMENT]);
+
+    await expect
+      .element(page.getByTestId('team-persona'))
+      .toHaveTextContent(TEAM_PERSONAS[0].displayName);
+    await expect
+      .element(page.getByTestId('default-edit-user-persona'))
+      .not.toBeInTheDocument();
+  });
+
+  test('a non-Group team has no default persona setting', async () => {
+    await mountAs(ADMIN, DEPARTMENT);
+
+    await expect.element(page.getByTestId('team-heading')).toBeVisible();
+    await expect
+      .element(page.getByTestId('team-persona'))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByTestId('default-edit-user-persona'))
+      .not.toBeInTheDocument();
+  });
+});
