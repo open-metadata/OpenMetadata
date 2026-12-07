@@ -292,7 +292,9 @@ class StorageUnitTest(TestCase):
         )
 
     def test_generate_structured_container(self):
-        self.object_store_source._get_sample_file_path = lambda bucket_name, metadata_entry: "transactions/file_1.csv"
+        self.object_store_source._get_sample_file_paths = lambda bucket_name, metadata_entry: [
+            "transactions/file_1.csv"
+        ]
         self.object_store_source._fetch_metric = lambda bucket_name, metric: 100.0
         columns: List[Column] = [  # noqa: UP006
             Column(
@@ -441,7 +443,7 @@ class StorageUnitTest(TestCase):
     def test_get_sample_file_path_returns_none_when_prefix_has_no_files(self):
         self.object_store_source._get_sample_file_prefix = lambda metadata_entry: "/transactions"
         with patch.object(self.object_store_source.s3_client, "list_objects_v2", return_value={}) as list_objects:
-            result = self.object_store_source._get_sample_file_path(
+            result = self.object_store_source._get_sample_file_paths(
                 bucket_name="test_bucket",
                 metadata_entry=MetadataEntry(
                     dataPath="invalid_path",
@@ -450,7 +452,7 @@ class StorageUnitTest(TestCase):
                 ),
             )
 
-        self.assertIsNone(result)
+        self.assertEqual(result, [])
         list_objects.assert_called_once_with(
             Bucket="test_bucket",
             Prefix="/transactions",
@@ -461,7 +463,7 @@ class StorageUnitTest(TestCase):
         prefix_exits = lambda bucket_name, prefix: True  # noqa: E731, F841
         self.object_store_source.s3_client.list_objects_v2 = lambda Bucket, Prefix: MOCK_S3_OBJECT_FILE_PATHS  # noqa: N803
 
-        candidate = self.object_store_source._get_sample_file_path(
+        candidate = self.object_store_source._get_sample_file_paths(
             bucket_name="test_bucket",
             metadata_entry=MetadataEntry(
                 dataPath="/transactions",
@@ -469,13 +471,9 @@ class StorageUnitTest(TestCase):
                 isPartitioned=False,
             ),
         )
-        self.assertTrue(
-            candidate
-            in [
-                "transactions/transactions_1.csv",
-                "transactions/transactions_2.csv",
-                "transactions/",
-            ]
+        self.assertEqual(
+            sorted(candidate),
+            ["transactions/transactions_1.csv", "transactions/transactions_2.csv"],
         )
 
     def test_get_sample_file_path_filters_success_files(self):
@@ -485,7 +483,7 @@ class StorageUnitTest(TestCase):
             MOCK_S3_OBJECT_FILE_PATHS_WITH_SUCCESS
         )
 
-        candidate = self.object_store_source._get_sample_file_path(
+        candidate = self.object_store_source._get_sample_file_paths(
             bucket_name="test_bucket",
             metadata_entry=MetadataEntry(
                 dataPath="/transactions",
@@ -494,15 +492,9 @@ class StorageUnitTest(TestCase):
             ),
         )
         # _SUCCESS file should not be in the candidates
-        self.assertIsNotNone(candidate)
-        self.assertNotIn("_SUCCESS", candidate)
-        self.assertTrue(
-            candidate
-            in [
-                "transactions/transactions_1.csv",
-                "transactions/transactions_2.csv",
-                "transactions/",
-            ]
+        self.assertEqual(
+            sorted(candidate),
+            ["transactions/transactions_1.csv", "transactions/transactions_2.csv"],
         )
 
     @staticmethod
