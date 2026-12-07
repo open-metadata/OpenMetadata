@@ -102,6 +102,32 @@ describe('owners on file reads', () => {
   });
 });
 
+// The document panel shows and edits these, so every file read has to bring them.
+describe.each(['tags', 'domains', 'dataProducts'])(
+  '%s on file reads',
+  (field) => {
+    beforeEach(() => jest.clearAllMocks());
+
+    it('are requested when a file is fetched by id', async () => {
+      await getContextFileById('file-1');
+
+      expect(mockGet.mock.calls[0][1].params.fields.split(',')).toContain(
+        field
+      );
+    });
+
+    it('are requested when files are listed', async () => {
+      mockGet.mockResolvedValueOnce({ data: { data: [], paging: {} } });
+
+      await listContextFiles();
+
+      expect(mockGet.mock.calls[0][1].params.fields.split(',')).toContain(
+        field
+      );
+    });
+  }
+);
+
 describe('extractFileMemories', () => {
   beforeEach(() => jest.clearAllMocks());
 

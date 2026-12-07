@@ -335,7 +335,10 @@ jest.mock('../ExtractedMemoriesCard/ExtractedMemoriesCard.component', () =>
 
 runQueryNotificationsSynchronously();
 
-const mockPermissions = (granted: boolean) => {
+const mockPermissions = (
+  granted: boolean,
+  overrides: Partial<typeof DEFAULT_ENTITY_PERMISSION> = {}
+) => {
   const permissions = {
     ...DEFAULT_ENTITY_PERMISSION,
     EditAll: granted,
@@ -344,6 +347,7 @@ const mockPermissions = (granted: boolean) => {
     EditTier: granted,
     EditTags: granted,
     EditGlossaryTerms: granted,
+    ...overrides,
   };
   (useEntityPermissions as jest.Mock).mockReturnValue({
     permissions,
@@ -832,6 +836,20 @@ describe('DocumentPreviewPanel — governance', () => {
     );
 
     expect(screen.getByTestId('edit-owners')).toBeInTheDocument();
+  });
+
+  it('lets data products be edited only with EditAll, as on articles', () => {
+    mockPermissions(true, { EditAll: false });
+    renderGoverned();
+
+    expect(screen.getByTestId('data-products-section')).toHaveAttribute(
+      'data-can-edit',
+      'false'
+    );
+    expect(screen.getByTestId('domains-section')).toHaveAttribute(
+      'data-can-edit',
+      'true'
+    );
   });
 
   it('patches the added tag and hands the server response up', async () => {
