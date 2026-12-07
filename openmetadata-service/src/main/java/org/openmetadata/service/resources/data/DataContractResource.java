@@ -1892,14 +1892,10 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
    * it gets the export without them; reading the contract alone was always enough to export it.
    */
   private boolean canViewGovernedAsset(SecurityContext securityContext, EntityReference target) {
-    boolean visible =
-        target != null && target.getId() != null && Entity.hasEntityRepository(target.getType());
+    boolean visible = isResolvableReference(target);
     if (visible) {
       try {
-        authorizer.authorize(
-            securityContext,
-            new OperationContext(target.getType(), MetadataOperation.VIEW_BASIC),
-            new ResourceContext<>(target.getType(), target.getId(), null));
+        authorizeContractTargetView(securityContext, target);
       } catch (AuthorizationException | EntityNotFoundException e) {
         visible = false;
       }

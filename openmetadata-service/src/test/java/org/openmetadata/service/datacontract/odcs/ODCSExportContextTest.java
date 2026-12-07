@@ -291,7 +291,7 @@ class ODCSExportContextTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"v3.1.0", "v3.0.2", "v2.2.2"})
-  void exportFallsBackToDataProductEntityNameWhenContextIsEmpty(String version) {
+  void exportWritesNoLabelsForADataProductContractWhenContextIsEmpty(String version) {
     DataContract dpContract =
         new DataContract()
             .withId(UUID.randomUUID())
@@ -307,9 +307,13 @@ class ODCSExportContextTest {
     JsonNode exported =
         exporter.export(dpContract, version, ODCSExportContext.EMPTY).requireValid();
 
-    String productField = version.startsWith("v2") ? "quantumName" : "dataProduct";
-    String domainField = version.startsWith("v2") ? "datasetDomain" : "domain";
-    assertEquals("Sales", exported.path(productField).asText());
-    assertFalse(exported.has(domainField));
+    if (version.startsWith("v2")) {
+      // v2.2 requires quantumName; the contract's own name stands in for a data product.
+      assertEquals("sales_dp_contract", exported.path("quantumName").asText());
+      assertFalse(exported.has("datasetDomain"));
+    } else {
+      assertFalse(exported.has("dataProduct"));
+      assertFalse(exported.has("domain"));
+    }
   }
 }

@@ -16,7 +16,6 @@ package org.openmetadata.service.datacontract.odcs;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
@@ -36,7 +35,7 @@ public record ODCSExportContext(String dataProduct, String domain) {
     return new ODCSExportContext(dataProduct, domain);
   }
 
-  static String referenceLabel(EntityReference ref) {
+  private static String referenceLabel(EntityReference ref) {
     String label = null;
     if (ref != null) {
       if (!nullOrEmpty(ref.getName()) && !ref.getName().isBlank()) {
@@ -69,23 +68,11 @@ public record ODCSExportContext(String dataProduct, String domain) {
         : joinSorted(entity.getDomains(), ODCSExportContext::domainLabel);
   }
 
+  // A subdomain's FQN names its parents; it keeps the quoting, so "Sales.EU" stays one name.
   private static String domainLabel(EntityReference ref) {
-    String label = null;
-    if (ref != null) {
-      String fqn = ref.getFullyQualifiedName();
-      if (!nullOrEmpty(fqn)) {
-        String[] parts = FullyQualifiedName.split(fqn);
-        label =
-            parts.length > 1
-                ? Arrays.stream(parts)
-                    .map(FullyQualifiedName::unquoteName)
-                    .collect(Collectors.joining("."))
-                : referenceLabel(ref);
-      } else {
-        label = referenceLabel(ref);
-      }
-    }
-    return label;
+    return ref != null && !nullOrEmpty(ref.getFullyQualifiedName())
+        ? ref.getFullyQualifiedName()
+        : referenceLabel(ref);
   }
 
   private static String joinSorted(

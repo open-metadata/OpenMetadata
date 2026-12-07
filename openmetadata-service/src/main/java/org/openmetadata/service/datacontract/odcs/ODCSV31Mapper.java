@@ -48,7 +48,6 @@ import org.openmetadata.schema.type.datacontract.odcs.v310.ServiceLevelAgreement
 import org.openmetadata.schema.type.datacontract.odcs.v310.Team;
 import org.openmetadata.schema.type.datacontract.odcs.v310.TeamMember;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.Entity;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /** Writes the v3.1.0 model directly; the reader's compatibility fields never become output. */
@@ -166,14 +165,8 @@ public final class ODCSV31Mapper implements ODCSVersionAdapter {
 
   private static void applyGovernanceMetadata(
       OdcsContract document, DataContract contract, ODCSExportContext context) {
-    String dataProduct = context.dataProduct();
-    if (nullOrEmpty(dataProduct)
-        && contract.getEntity() != null
-        && Entity.DATA_PRODUCT.equals(contract.getEntity().getType())) {
-      dataProduct = ODCSExportContext.referenceLabel(contract.getEntity());
-    }
-    if (!nullOrEmpty(dataProduct)) {
-      document.setDataProduct(dataProduct);
+    if (!nullOrEmpty(context.dataProduct())) {
+      document.setDataProduct(context.dataProduct());
     }
     if (!nullOrEmpty(context.domain())) {
       document.setDomain(context.domain());

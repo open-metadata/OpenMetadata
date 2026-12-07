@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-07 (initial)
 - **Deciders:** Governance (OpenMetadata)
-- **Guard:** `ODCSExportContextTest`, `DataContractResourceIT.testODCSExportLabelsComeFromTheGovernedAsset`, `DataContractResourceIT.testODCSExportOmitsLabelsImportedFromAnOlderExport`, `DataContractResourceIT.testODCSExportOmitsLabelsForACallerWhoCannotViewTheAsset`
+- **Guard:** `ODCSExportContextTest`, `DataContractResourceIT.testODCSExportLabelsComeFromTheGovernedAsset`, `DataContractResourceIT.testODCSExportOmitsLabelsImportedFromAnOlderExport`, `DataContractResourceIT.testODCSExportOmitsLabelsForACallerWhoCannotViewTheAsset`, `DataContractResourceIT.testODCSExportRoundTripKeepsInheritance`
 - **Related:** #38981, #39944, ADR:2026-11-04-odcs-preserves-unmapped-fields-as-generic-json, ADR:2026-11-05-odcs-exports-use-versioned-schema-backed-mappers
 
 ## Context
@@ -15,10 +15,11 @@ from such exports kept those values as preserved fields and wrote them back on e
 1. All four export routes (`/{id}/odcs`, `/{id}/odcs/yaml`, `/name/{fqn}/odcs`,
    `/name/{fqn}/odcs/yaml`) write the names of the governed asset's data products and domains,
    sorted and comma-separated when there are several, and omit a field when the asset has none. A
-   contract on a data product exports that data product's name. A subdomain is written as its
-   unquoted FQN (`Parent.Child`).
-2. `dataProduct` and `domain` are owned by the export: a value an imported document carried for
-   either is never restored, so the FQN-derived labels older exports wrote cannot come back.
+   contract on a data product exports that data product's name. A subdomain is written as its FQN
+   (`Parent.Child`), quoting kept.
+2. `dataProduct` and `domain` are owned by the export, like `version` and `contractCreatedTs`: an
+   import neither stores them nor reports them as kept, and a value stored by an earlier import is
+   never restored, so the FQN-derived labels older exports wrote cannot come back.
 3. ODCS v2.2 requires `quantumName`, so an asset in no data product exports the contract's own name
    there. `datasetName` comes from the parent segment of the governed asset's FQN.
 4. Reading the contract is still enough to export it. When the caller may not view the governed

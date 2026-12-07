@@ -54,7 +54,7 @@ public final class ODCSV22Mapper implements ODCSVersionAdapter {
     ODCSLegacyQuality quality = new ODCSLegacyQuality(schema, contract);
     for (JsonNode table : canonical.path("schema"))
       legacyQuality((ObjectNode) table, "", (ObjectNode) table, quality);
-    return ODCSExportModelWriter.write(toLegacy(canonical, contract, false), model);
+    return ODCSExportModelWriter.write(toLegacy(canonical, contract), model);
   }
 
   private static void legacyQuality(
@@ -183,23 +183,17 @@ public final class ODCSV22Mapper implements ODCSVersionAdapter {
     for (JsonNode table : document.path("schema")) {
       if (table.isObject()) legacyQuality((ObjectNode) table, "", (ObjectNode) table, quality);
     }
-    return toLegacy(document, contract, true);
+    return toLegacy(document, contract);
   }
 
-  private ObjectNode toLegacy(JsonNode source, DataContract contract, boolean applyFallbacks) {
+  private ObjectNode toLegacy(JsonNode source, DataContract contract) {
     ObjectNode document = source.deepCopy();
     document.put("apiVersion", version);
     rename(document, "id", "uuid");
     rename(document, "domain", "datasetDomain");
     rename(document, "dataProduct", "quantumName");
     rename(document, "slaDefaultElement", "slaDefaultColumn");
-    if (applyFallbacks && !document.has("quantumName")) {
-      String fallbackName =
-          contract != null && contract.getName() != null
-              ? contract.getName()
-              : document.path("name").asText("");
-      document.put("quantumName", fallbackName);
-    }
+    if (!document.has("quantumName")) document.put("quantumName", document.path("name").asText(""));
     if (!document.has("datasetName")) {
       document.put("datasetName", defaultDatasetName(contract));
     }
