@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { expect } from '@playwright/test';
 import { PersonaClass } from '../../support/persona/PersonaClass';
 import { UserClass } from '../../support/user/UserClass';
@@ -37,37 +38,44 @@ test.beforeAll('Setup pre-requests', async ({ browser }) => {
 });
 
 test.describe('Create user with persona', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
-  test('Create user with persona and verify on profile', async ({ page }) => {
-    await redirectToHomePage(page);
-    await visitUserListPage(page);
+  test(
+    'Create user with persona and verify on profile',
+    migratedTo.split(
+      'src/test/browser/users/CreateUser.browser.test.tsx',
+      'UserResourceIT#test_createUserWithPersona'
+    ),
+    async ({ page }) => {
+      await redirectToHomePage(page);
+      await visitUserListPage(page);
 
-    const userWithPersonaName = `pw-user-persona-${uuid()}`;
-    await addUser(page, {
-      name: userWithPersonaName,
-      email: `${userWithPersonaName}@gmail.com`,
-      password: `User@${uuid()}`,
-      role: 'Data Consumer',
-      personas: [
-        persona1.responseData.displayName ?? persona1.responseData.name,
-      ],
-    });
+      const userWithPersonaName = `pw-user-persona-${uuid()}`;
+      await addUser(page, {
+        name: userWithPersonaName,
+        email: `${userWithPersonaName}@gmail.com`,
+        password: `User@${uuid()}`,
+        role: 'Data Consumer',
+        personas: [
+          persona1.responseData.displayName ?? persona1.responseData.name,
+        ],
+      });
 
-    await visitUserProfilePage(page, userWithPersonaName);
-    const expectedPersonaName =
-      persona1.responseData.displayName ?? persona1.responseData.name;
-    await expect(
-      page
-        .getByTestId('persona-details-card')
-        .getByTestId('tag-chip')
-        .filter({ hasText: expectedPersonaName })
-    ).toBeVisible();
+      await visitUserProfilePage(page, userWithPersonaName);
+      const expectedPersonaName =
+        persona1.responseData.displayName ?? persona1.responseData.name;
+      await expect(
+        page
+          .getByTestId('persona-details-card')
+          .getByTestId('tag-chip')
+          .filter({ hasText: expectedPersonaName })
+      ).toBeVisible();
 
-    await visitUserListPage(page);
-    await permanentDeleteUser(
-      page,
-      userWithPersonaName,
-      userWithPersonaName,
-      false
-    );
-  });
+      await visitUserListPage(page);
+      await permanentDeleteUser(
+        page,
+        userWithPersonaName,
+        userWithPersonaName,
+        false
+      );
+    }
+  );
 });

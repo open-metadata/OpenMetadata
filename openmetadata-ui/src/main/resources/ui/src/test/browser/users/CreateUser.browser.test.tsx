@@ -46,6 +46,13 @@ const BUSINESS_UNIT = team(4, 'pw_bu', TeamType.BusinessUnit, [DIVISION]);
 const LONE_DIVISION = team(5, 'pw_lone_division', TeamType.Division);
 const HIERARCHY = [BUSINESS_UNIT, LONE_DIVISION];
 
+const PERSONA = {
+  id: '0a8f0c1e-0000-4000-8000-000000000501',
+  name: 'pw_persona',
+  fullyQualifiedName: 'pw_persona',
+  displayName: 'PW Persona',
+};
+
 const openCreateUser = async () => {
   const server = serveUsers([person(1)]);
   const hierarchyRequests = serveTeamHierarchy(HIERARCHY);
@@ -54,7 +61,7 @@ const openCreateUser = async () => {
       HttpResponse.json({ data: [DATA_CONSUMER_ROLE], paging: { total: 1 } })
     ),
     http.get('/api/v1/personas', () =>
-      HttpResponse.json({ data: [], paging: { total: 0 } })
+      HttpResponse.json({ data: [PERSONA], paging: { total: 1 } })
     ),
     http.get('/api/v1/users/generateRandomPwd', () =>
       HttpResponse.json(PASSWORD)
@@ -122,6 +129,26 @@ describe('Create user', suiteTimeout(150_000), () => {
       roles: [DATA_CONSUMER_ROLE.id],
     });
     await expect.poll(currentUrl).toBe('/settings/members/users');
+  });
+
+  test('creates a user with the persona picked', async () => {
+    const server = await openCreateUser();
+    await fillUser('pw_persona_user@example.com', 'pw_persona_user');
+    const personas = page
+      .getByTestId('personas-dropdown')
+      .getByRole('combobox');
+    await userEvent.click(personas);
+    await userEvent.click(
+      page.getByRole('option', { name: PERSONA.displayName, exact: true })
+    );
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(page.getByTestId('save-user'));
+
+    await expect.poll(() => server.creates.length).toBe(1);
+
+    expect(server.creates[0].personas).toEqual([
+      expect.objectContaining({ id: PERSONA.id, type: 'persona' }),
+    ]);
   });
 
   test('shows the conflict when the email is already taken, and stays on the form', async () => {
