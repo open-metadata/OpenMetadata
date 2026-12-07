@@ -1126,6 +1126,52 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
   }
 
   @Test
+  void test_pickNarrowsGlossariesToTheDomainAndItsSubDomains(TestNamespace ns) {
+    // The navbar pick scopes the Glossary page's list: a parent pick includes its sub-domains, a
+    // sibling domain's glossary is left out, and clearing the pick lists them all again.
+    Domain picked = createAggregateDomain(ns.prefix("navGlossA"));
+    Domain other = createAggregateDomain(ns.prefix("navGlossB"));
+    Domain subDomain =
+        SdkClients.adminClient()
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix("navGlossSubA"))
+                    .withParent(picked.getFullyQualifiedName())
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                    .withDescription("sub-domain of the pick"));
+    String inPicked = createGlossaryIn(ns.shortPrefix("navGlA"), picked);
+    String inSubDomain = createGlossaryIn(ns.shortPrefix("navGlSubA"), subDomain);
+    String inOther = createGlossaryIn(ns.shortPrefix("navGlB"), other);
+    User user = createEntity(selfLoginUserRequest());
+    user.setDefaultDomain(new EntityReference().withId(picked.getId()).withType("domain"));
+    patchDefaultDomainAsSelf(user);
+
+    String narrowed = getAs(user, "/v1/glossaries?limit=1000000");
+    assertTrue(narrowed.contains(inPicked), "the picked domain's glossary is listed");
+    assertTrue(narrowed.contains(inSubDomain), "a sub-domain's glossary is listed under the pick");
+    assertFalse(narrowed.contains(inOther), "another domain's glossary is not listed");
+
+    clearDefaultDomainAsSelf(Users.get(user.getId().toString(), "defaultDomain"));
+    String all = getAs(user, "/v1/glossaries?limit=1000000");
+    assertTrue(
+        all.contains(inPicked) && all.contains(inSubDomain) && all.contains(inOther),
+        "clearing the pick lists every domain's glossary again");
+  }
+
+  private static String createGlossaryIn(String name, Domain domain) {
+    return SdkClients.adminClient()
+        .glossaries()
+        .create(
+            new CreateGlossary()
+                .withName(name)
+                .withDescription("glossary in " + domain.getName())
+                .withDomains(List.of(domain.getFullyQualifiedName())))
+        .getId()
+        .toString();
+  }
+
+  @Test
   void test_pickNarrowsClassificationTagsAndTheirCount(TestNamespace ns) {
     // Tags follow the pick like other mostly global lists, and a classification's tag count labels
     // that list, so it must agree with it on both the single and the batch path.

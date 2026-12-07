@@ -1,7 +1,7 @@
 # Browser tests are selected before main and run in full on main
 
 - **Status:** Proposed
-- **Revisions:** v1 2026-11-25 (initial); v2 2026-11-26 (pull requests and queue entries call this workflow through `ui-ci.yml`; queue maps come from `ci-merge-queue.yml` runs)
+- **Revisions:** v1 2026-11-25 (initial); v2 2026-11-26 (pull requests and queue entries call this workflow through `ui-ci.yml`; queue maps come from `ci-merge-queue.yml` runs); v3 2026-12-05 (every run's job summary lists each failed test with its error)
 - **Deciders:** Chirag Madlani
 - **Guard:** `scripts/select-browser-tests.test.mjs` (selection rules); `ui-browser-tests.yml` (pull requests
   and merge-queue entries select; the scheduled run on main runs every test file and reports a failure to
@@ -69,3 +69,11 @@ after UI checkstyle passes. A queue entry's map is therefore an artifact of a `c
 run, and the map lookup queries those runs alongside this workflow's scheduled and manual runs. A
 queue run counts only when the whole run passed, Python and the other UI jobs included. The
 scheduled and manual full runs on main are unchanged.
+
+## Amendment v3 (2026-12-05)
+Every run writes the job summary: pull requests, merge-queue entries, and scheduled and manual runs on
+main. It leads with each failed test (file name, test name, full path and the first 20 lines of its
+error, colour codes stripped) for at most 30 tests, so a failure can be read without opening the log.
+Changed-line coverage stays pull-request-only, since only a pull request has a base to diff. Console
+output is not filtered: a warning in the log is fixed at its source. `scripts/browser-tests-report.mjs`
+is the guard (`browser-tests-report.test.mjs`), and Collate's workflow calls the same script.
