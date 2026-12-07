@@ -1146,24 +1146,25 @@ const ContextCenterDocumentsPage: FC = () => {
               </ReflexSplitter>
 
               <ReflexElement flex={0.75} minSize={400}>
-                <Box className="tw:h-full tw:overflow-hidden">
-                  <Box className="tw:flex-1 tw:min-w-0" direction="col">
-                    <ArticlesListToolbar
-                      hasActiveFilters={hasActiveFilters}
-                      quickFilters={
-                        <ExploreQuickFilters
-                          bordered
-                          showSelectedCounts
-                          aggregations={{}}
-                          defaultQueryFilter={folderQueryFilter}
-                          fields={selectedFilters}
-                          index={SearchIndex.DRIVE_FILE}
-                          showDeleted={false}
-                          onFieldValueSelect={handleQuickFilterSelect}
-                        />
-                      }
-                      onClearFilters={handleClearFilters}
-                    />
+                {/* Filters span the list and the preview, so they stay put while a document is open. */}
+                <Box className="tw:h-full tw:overflow-hidden" direction="col">
+                  <ArticlesListToolbar
+                    hasActiveFilters={hasActiveFilters}
+                    quickFilters={
+                      <ExploreQuickFilters
+                        bordered
+                        showSelectedCounts
+                        aggregations={{}}
+                        defaultQueryFilter={folderQueryFilter}
+                        fields={selectedFilters}
+                        index={SearchIndex.DRIVE_FILE}
+                        showDeleted={false}
+                        onFieldValueSelect={handleQuickFilterSelect}
+                      />
+                    }
+                    onClearFilters={handleClearFilters}
+                  />
+                  <Box className="tw:flex-1 tw:min-h-0 tw:overflow-hidden">
                     <DocumentsView
                       canDelete={hasDeletePermission}
                       canEdit={hasEditPermission}
@@ -1197,15 +1198,15 @@ const ContextCenterDocumentsPage: FC = () => {
                         handleUploadToFolder
                       )}
                     />
+                    <ContextCenterDocumentPreview
+                      isDetailLoaded={loadedPreviewId === previewFile?.id}
+                      previewFile={previewFile}
+                      url={previewFileUrl}
+                      onClose={() => handlePreview(undefined)}
+                      onFileRefreshed={handleFileRefreshed}
+                      onFileUpdated={handlePreviewFileUpdated}
+                    />
                   </Box>
-                  <ContextCenterDocumentPreview
-                    isDetailLoaded={loadedPreviewId === previewFile?.id}
-                    previewFile={previewFile}
-                    url={previewFileUrl}
-                    onClose={() => handlePreview(undefined)}
-                    onFileRefreshed={handleFileRefreshed}
-                    onFileUpdated={handlePreviewFileUpdated}
-                  />
                 </Box>
               </ReflexElement>
             </ReflexContainer>
