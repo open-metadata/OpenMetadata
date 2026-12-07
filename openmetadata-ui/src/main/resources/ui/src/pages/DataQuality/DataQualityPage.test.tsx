@@ -26,6 +26,7 @@ import {
   useLocation,
   useNavigate,
 } from 'react-router-dom';
+import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
 import DataQualityClassBase from './DataQualityClassBase';
 import DataQualityPage from './DataQualityPage';
 import { DataQualityPageTabs } from './DataQualityPage.interface';
@@ -579,6 +580,39 @@ describe('DataQualityPage', () => {
       ).toEqual([]);
 
       consoleErrorSpy.mockRestore();
+    });
+  });
+
+  describe('without a resource-level test suite view grant', () => {
+    let grantedPermissions: ReturnType<typeof usePermissionProvider>;
+
+    beforeEach(() => {
+      grantedPermissions = (usePermissionProvider as jest.Mock)();
+      (usePermissionProvider as jest.Mock).mockReturnValue({ permissions: {} });
+    });
+
+    afterEach(() => {
+      (usePermissionProvider as jest.Mock).mockReturnValue(grantedPermissions);
+    });
+
+    it('opens the test cases list', async () => {
+      renderDataQualityPage(DATA_QUALITY_TEST_PATHS.testCases);
+
+      expect(
+        await screen.findByText('Test Cases Component')
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('permission-error-placeholder')
+      ).not.toBeInTheDocument();
+    });
+
+    it('keeps the view check on the dashboard, which is not a list', async () => {
+      renderDataQualityPage(DATA_QUALITY_TEST_PATHS.dashboard);
+
+      expect(
+        await screen.findByTestId('permission-error-placeholder')
+      ).toBeInTheDocument();
+      expect(screen.queryByText('Dashboard Component')).not.toBeInTheDocument();
     });
   });
 });
