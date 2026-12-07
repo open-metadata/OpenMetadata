@@ -122,7 +122,7 @@ class MetricGroupResourceTest {
     UUID groupId = UUID.randomUUID();
     MetricGroup restored = groupWithMember(groupId, "profitability").withDeleted(false);
     try (ResourceFixture fixture = resourceFixture()) {
-      when(fixture.repository().restoreEntity("alice", groupId))
+      when(fixture.repository().restoreEntityAndCascadeSearch("alice", groupId))
           .thenReturn(new PutResponse<>(Response.Status.OK, restored, EventType.ENTITY_RESTORED));
 
       Response response =
@@ -131,9 +131,7 @@ class MetricGroupResourceTest {
               .restore(null, securityContext("alice"), new RestoreEntity().withId(groupId));
 
       assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
-      InOrder lifecycle = inOrder(fixture.repository());
-      lifecycle.verify(fixture.repository()).restoreEntity("alice", groupId);
-      lifecycle.verify(fixture.repository()).restoreFromSearch(restored);
+      verify(fixture.repository()).restoreEntityAndCascadeSearch("alice", groupId);
       verify(fixture.repository(), never())
           .refreshMembersAfterGroupLifecycle(any(MetricGroup.class));
     }

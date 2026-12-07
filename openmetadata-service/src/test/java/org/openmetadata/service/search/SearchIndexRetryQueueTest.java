@@ -1,6 +1,7 @@
 package org.openmetadata.service.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -12,6 +13,21 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.service.Entity;
 
 class SearchIndexRetryQueueTest {
+
+  @Test
+  void aRestoreRowIsRecognisedWhateverFailureFollowedIt() {
+    String requeued =
+        SearchIndexRetryQueue.failureReason(
+            SearchIndexRetryQueue.RESTORE_REASON, new IllegalStateException("search down"));
+
+    assertTrue(SearchIndexRetryQueue.isRestoreReplay(SearchIndexRetryQueue.RESTORE_REASON));
+    assertTrue(SearchIndexRetryQueue.isRestoreReplay(requeued));
+    assertTrue(
+        SearchIndexRetryQueue.isRestoreReplay(
+            SearchIndexRetryQueue.withPropagationContext(requeued, displayNameChange())));
+    assertFalse(SearchIndexRetryQueue.isRestoreReplay("bulk flush timed out"));
+    assertFalse(SearchIndexRetryQueue.isRestoreReplay(null));
+  }
 
   @Test
   void propagationContextRoundTripsWithoutHidingTheFailureReason() {

@@ -1806,7 +1806,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     repository.validateRestore(id);
     PutResponse<T> response =
-        repository.restoreEntity(securityContext.getUserPrincipal().getName(), id);
+        repository.restoreEntityAndCascadeSearch(securityContext.getUserPrincipal().getName(), id);
     if (response == null) {
       // EntityRepository.restoreEntity now calls find(id, Include.ALL) up front, so a truly
       // missing id has already propagated EntityNotFoundException (→ 404) before we got
@@ -1815,7 +1815,6 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       throw new BadRequestException(
           String.format("Entity %s:%s is not in deleted state", entityType, id));
     }
-    repository.restoreFromSearch(response.getEntity());
     addHref(uriInfo, response.getEntity());
     LOG.info(
         "Restored {}:{}",
@@ -1879,7 +1878,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
                 ImpersonationContext.propagate(
                     () -> {
                       try {
-                        PutResponse<T> response = repository.restoreEntity(userName, id);
+                        PutResponse<T> response =
+                            repository.restoreEntityAndCascadeSearch(userName, id);
                         if (response == null) {
                           // Pre-check saw the entity in DELETED state; a null response now means a
                           // concurrent restore won the race. Treat as idempotent success — the
@@ -1888,7 +1888,6 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
                           handleAlreadyRestored(jobId, id, entityName, notifyUserId);
                           return;
                         }
-                        repository.restoreFromSearch(response.getEntity());
                         repository.storeChangeEventForAsyncOperation(
                             response.getEntity(), response.getChangeType(), false, userName);
                         LOG.info(

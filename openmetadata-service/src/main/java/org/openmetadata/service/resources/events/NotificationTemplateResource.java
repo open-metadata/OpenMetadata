@@ -721,8 +721,8 @@ public class NotificationTemplateResource
     authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
 
     RestUtil.PutResponse<NotificationTemplate> put =
-        repository.restoreEntity(securityContext.getUserPrincipal().getName(), existing.getId());
-    repository.restoreFromSearch(put.getEntity());
+        repository.restoreEntityAndCascadeSearch(
+            securityContext.getUserPrincipal().getName(), existing.getId());
     addHref(uriInfo, put.getEntity());
     LOG.info(
         "Restored {}:{}", Entity.getEntityTypeFromObject(put.getEntity()), put.getEntity().getId());

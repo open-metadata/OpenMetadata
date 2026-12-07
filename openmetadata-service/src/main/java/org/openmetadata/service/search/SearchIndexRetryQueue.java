@@ -22,6 +22,7 @@ public final class SearchIndexRetryQueue {
   public static final String STATUS_FAILED = "FAILED";
 
   private static final int MAX_REASON_LENGTH = 8192;
+  public static final String RESTORE_REASON = "restoreSearchPending";
 
   // The retry table is already deployed without a payload column. Keep the durable context in its
   // TEXT failureReason while hiding this suffix from the queue API.
@@ -106,6 +107,48 @@ public final class SearchIndexRetryQueue {
     }
   }
 
+  /**
+   * Claims a row for an entity being restored, as the last write of the restore's transaction, so
+   * a server that dies after the commit but before the search update leaves a row the worker
+   * reclaims once it is stale
+   * (ADR:2026-12-08-a-restore-claims-a-search-retry-row-until-search-is-updated). The row is keyed
+   * by id alone, so no name can make the insert fail and other failures keep their own rows. An
+   * existing claim for the entity is left as it is. Returns the claim token.
+   */
+  public static String claimForRestore(EntityInterface<?> entity) {
+    String claimToken = UUID.randomUUID().toString();
+    Entity.getCollectionDAO()
+        .searchIndexRetryQueueDAO()
+        .insertClaimedIfAbsent(
+            entity.getId().toString(),
+            "",
+            RESTORE_REASON,
+            entity.getEntityReference().getType(),
+            claimToken);
+    return claimToken;
+  }
+
+  /** Removes the row {@link #claimForRestore} wrote, unless the worker has reclaimed it since. */
+  public static void releaseRestoreClaim(EntityInterface<?> entity, String claimToken) {
+    Entity.getCollectionDAO()
+        .searchIndexRetryQueueDAO()
+        .deleteClaimed(entity.getId().toString(), "", claimToken);
+  }
+
+  /** Hands a restore whose search update failed to the worker right away. */
+  public static void requeueRestore(EntityInterface<?> entity, Throwable failure) {
+    enqueue(
+        entity.getId().toString(),
+        "",
+        entity.getEntityReference().getType(),
+        failureReason(RESTORE_REASON, failure));
+  }
+
+  /** True for a row written by a restore, whose replay must also restore the descendants. */
+  public static boolean isRestoreReplay(String failureReason) {
+    return normalize(visibleFailureReason(failureReason)).startsWith(RESTORE_REASON);
+  }
+
   public static String failureReason(String operation, Throwable failure) {
     String safeOperation = normalize(operation);
     String message =
@@ -162,7 +205,11 @@ public final class SearchIndexRetryQueue {
     return markerIndex < 0 ? failureReason : failureReason.substring(0, markerIndex);
   }
 
-  static String preservePropagationContext(String existingReason, String newReason) {
+  static String preservePropagationContext(String existingReason, String failureReason) {
+    String newReason =
+        isRestoreReplay(existingReason) && !isRestoreReplay(failureReason)
+            ? RESTORE_REASON + ": " + failureReason
+            : failureReason;
     if (existingReason == null) {
       return truncate(newReason);
     }

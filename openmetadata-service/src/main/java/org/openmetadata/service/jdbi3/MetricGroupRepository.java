@@ -415,6 +415,9 @@ public class MetricGroupRepository extends EntityRepository<MetricGroup> {
 
   @Override
   protected void postRestoreFromSearch(MetricGroup metricGroup) {
+    if (metricGroup.getMetrics() == null) {
+      metricGroup.setMetrics(getMetrics(metricGroup));
+    }
     refreshMembersAfterGroupLifecycle(metricGroup);
     // The restore branch of postUpdate kept the members for this refresh only; see there.
     metricGroup.setMetrics(null);

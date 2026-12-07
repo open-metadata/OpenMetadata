@@ -8795,19 +8795,58 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // Repositories are instantiated directly rather than as JDBI SQL-object proxies, so an
     // annotation here would not create a transaction. The explicit boundary also drains deferred
     // credential/cache work only after the restore commits.
-    return executeInTransaction(() -> restoreEntityInternal(updatedBy, id));
+    return executeInTransaction(() -> restoreEntityInternal(updatedBy, id, false));
   }
 
-  private PutResponse<T> restoreEntityInternal(String updatedBy, UUID id) {
+  /**
+   * Restores the entity, then restores its descendants' search documents ({@link
+   * #restoreFromSearch}) after the commit, before the restore's search retry claim is released.
+   */
+  public final PutResponse<T> restoreEntityAndCascadeSearch(String updatedBy, UUID id) {
+    return executeInTransaction(() -> restoreEntityInternal(updatedBy, id, true));
+  }
+
+  private PutResponse<T> restoreEntityInternal(String updatedBy, UUID id, boolean cascadeSearch) {
     // Confirm the entity exists at all (in any state). If the row is truly gone
     // (e.g., hard-deleted), propagate EntityNotFoundException so the caller surfaces
     // a clean 404 instead of running children / hooks against a non-existent id and
     // potentially surfacing a 500 from a hook side-effect.
     T restoredEntity = find(id, ALL);
-    return RdfUpdater.restoring(
-        () ->
-            executeEntityWrite(
-                List.of(restoredEntity), () -> restoreLoadedEntity(updatedBy, id, restoredEntity)));
+    boolean claimSearch = supportsSearch && Boolean.TRUE.equals(restoredEntity.getDeleted());
+    PutResponse<T> response =
+        RdfUpdater.restoring(
+            () ->
+                executeEntityWrite(
+                    List.of(restoredEntity),
+                    () -> restoreLoadedEntity(updatedBy, id, restoredEntity)));
+    // Written last so the uncommitted row is not held while the subtree is restored.
+    String claimToken = claimSearch ? SearchIndexRetryQueue.claimForRestore(restoredEntity) : null;
+    if (claimToken != null || cascadeSearch) {
+      PostCommitActionQueue.runOrDefer(
+          () -> finishRestoreSearch(restoredEntity, response, claimToken, cascadeSearch));
+    }
+    return response;
+  }
+
+  /**
+   * Runs after the restore commits and its per-level search writes drain. The claim is released
+   * only once search is updated; a failure hands the row to the retry worker instead.
+   */
+  private void finishRestoreSearch(
+      T claimed, PutResponse<T> response, String claimToken, boolean cascadeSearch) {
+    try {
+      if (cascadeSearch && response != null) {
+        restoreFromSearch(response.getEntity());
+      }
+      if (claimToken != null) {
+        SearchIndexRetryQueue.releaseRestoreClaim(claimed, claimToken);
+      }
+    } catch (RuntimeException e) {
+      LOG.warn("Search update after restoring {} {} failed", entityType, claimed.getId(), e);
+      if (claimToken != null) {
+        SearchIndexRetryQueue.requeueRestore(claimed, e);
+      }
+    }
   }
 
   private PutResponse<T> restoreLoadedEntity(String updatedBy, UUID id, T restoredEntity) {

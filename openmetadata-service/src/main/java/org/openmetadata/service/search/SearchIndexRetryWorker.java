@@ -190,6 +190,7 @@ public class SearchIndexRetryWorker implements Managed {
       }
       EntityReference root = resolveEntityReference(record);
       if (root != null) {
+        replayRestoreCascade(root, record.getFailureReason());
         EntityInterface<?> rootEntity = reindexEntityCascade(root);
         propagateAfterRetry(rootEntity, record.getFailureReason());
         removeChunksUnlessEmbedded(normalize(record.getEntityId()), root.getType(), rootEntity);
@@ -515,6 +516,27 @@ public class SearchIndexRetryWorker implements Managed {
         SearchIndexRetryQueue.getPropagationContext(failureReason);
     if (rootEntity != null && propagationChangeDescription != null) {
       searchRepository.propagateEntityAfterRetry(rootEntity, propagationChangeDescription);
+    }
+  }
+
+  /**
+   * A restore's row means the restore committed but may not have restored its descendants' search
+   * documents. This restores the deleted flag on all of them, as the restore would have; the
+   * cascade reindex that follows then rewrites a bounded number of them from the database, so a
+   * descendant deleted again since keeps its deleted flag.
+   */
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  void replayRestoreCascade(EntityReference root, String failureReason) {
+    EntityInterface<?> restored =
+        SearchIndexRetryQueue.isRestoreReplay(failureReason)
+            ? Entity.getEntityOrNull(
+                root,
+                String.join(",", ReindexingUtil.getSearchIndexFields(root.getType())),
+                Include.ALL)
+            : null;
+    if (restored != null && !Boolean.TRUE.equals(restored.getDeleted())) {
+      EntityRepository repository = Entity.getEntityRepository(root.getType());
+      repository.restoreFromSearch(restored);
     }
   }
 

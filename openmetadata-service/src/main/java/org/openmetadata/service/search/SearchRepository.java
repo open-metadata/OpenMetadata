@@ -4558,7 +4558,9 @@ public class SearchRepository {
       SearchIndexRetryQueue.enqueue(
           entityId,
           entity.getFullyQualifiedName(),
-          SearchIndexRetryQueue.failureReason("softDeleteOrRestoreEntityIndex", ie));
+          SearchIndexRetryQueue.failureReason(
+              delete ? "softDeleteOrRestoreEntityIndex" : SearchIndexRetryQueue.RESTORE_REASON,
+              ie));
       logQueuedWriteFailure(
           ie,
           "Issue soft deleting the search document for entityID [{}] and entityType [{}]",
