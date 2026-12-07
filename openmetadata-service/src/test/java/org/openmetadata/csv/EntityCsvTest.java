@@ -490,6 +490,109 @@ public class EntityCsvTest {
     }
   }
 
+  // The hyperlink-cp definition from customProperties/complexTypes.json.
+  private static final String HYPERLINK_SCHEMA =
+      "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\",\"format\":\"uri\"},"
+          + "\"displayText\":{\"type\":\"string\"}},\"required\":[\"url\"],"
+          + "\"additionalProperties\":false}";
+
+  private static MockedStatic<TypeRegistry> mockDocsHyperlinkAndRegionString() {
+    TypeRegistry registry = mock(TypeRegistry.class);
+    Mockito.when(registry.getSchema(Entity.TABLE, "docs"))
+        .thenReturn(JsonUtils.getJsonSchema(HYPERLINK_SCHEMA));
+    Mockito.when(registry.getSchema(Entity.TABLE, "region"))
+        .thenReturn(JsonUtils.getJsonSchema("{\"type\":\"string\"}"));
+    MockedStatic<TypeRegistry> typeRegistry = Mockito.mockStatic(TypeRegistry.class);
+    typeRegistry.when(TypeRegistry::instance).thenReturn(registry);
+    typeRegistry
+        .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "docs"))
+        .thenReturn("hyperlink-cp");
+    typeRegistry
+        .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "region"))
+        .thenReturn("string");
+    return typeRegistry;
+  }
+
+  private static TestCsv processingCsv() {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    return testCsv;
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyIsItsUrlThenOptionallyItsDisplayText() throws IOException {
+    Map<String, Map<String, String>> expectedByCell = new LinkedHashMap<>();
+    expectedByCell.put("docs:https://example.com/docs", Map.of("url", "https://example.com/docs"));
+    expectedByCell.put(
+        "docs:https://example.com/docs|Payments documentation",
+        Map.of("url", "https://example.com/docs", "displayText", "Payments documentation"));
+    expectedByCell.put(
+        "docs:https://example.com/a?b=1|Runbook | on-call",
+        Map.of("url", "https://example.com/a?b=1", "displayText", "Runbook | on-call"));
+    expectedByCell.put("docs: https://example.com/x |", Map.of("url", "https://example.com/x"));
+
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      for (Map.Entry<String, Map<String, String>> entry : expectedByCell.entrySet()) {
+        TestCsv testCsv = processingCsv();
+        Map<String, Object> extension =
+            testCsv.parseExtension(singleRecord(testCsv, "", entry.getKey(), ""), 1);
+        assertTrue(testCsv.isProcessRecord(), "Should accept " + entry.getKey());
+        assertEquals(entry.getValue(), extension.get("docs"), entry.getKey());
+      }
+    }
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyParsesAlongsideOtherProperties() throws IOException {
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      TestCsv testCsv = processingCsv();
+      Map<String, Object> extension =
+          testCsv.parseExtension(
+              singleRecord(testCsv, "", "region:eu-west-1;docs:https://example.com/docs|Docs", ""),
+              1);
+
+      assertTrue(testCsv.isProcessRecord());
+      assertEquals("eu-west-1", extension.get("region"));
+      assertEquals(
+          Map.of("url", "https://example.com/docs", "displayText", "Docs"), extension.get("docs"));
+    }
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyRejectsANonHttpOrMissingUrl() throws IOException {
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      for (String invalid :
+          List.of("docs:javascript:alert(1)", "docs:ftp://example.com/f", "docs:|Docs")) {
+        TestCsv testCsv = processingCsv();
+        testCsv.parseExtension(singleRecord(testCsv, "", invalid, ""), 1);
+        assertFalse(testCsv.isProcessRecord(), "Should reject " + invalid);
+      }
+    }
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyExportImportsBackUnchanged() throws IOException {
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      for (Map<String, String> original :
+          List.of(
+              Map.of("url", "https://example.com/docs"),
+              Map.of("url", "https://example.com/docs", "displayText", "Payments, EU; v2"))) {
+        List<String> exported = new ArrayList<>();
+        CsvUtil.addExtension(exported, Map.of("docs", original, "region", "eu-west-1"));
+        TestCsv testCsv = processingCsv();
+        // Written as the export writes it, so the cell's own quotes are escaped.
+        String line = CSVFormat.DEFAULT.format("", exported.getFirst(), "");
+        CSVRecord exportedRecord =
+            testCsv.parse(createCsv(CSV_HEADERS, new ArrayList<>(List.of(line))), true).get(1);
+        Map<String, Object> imported = testCsv.parseExtension(exportedRecord, 1);
+
+        assertTrue(testCsv.isProcessRecord(), exported.getFirst());
+        assertEquals(original, imported.get("docs"));
+        assertEquals("eu-west-1", imported.get("region"));
+      }
+    }
+  }
+
   @Test
   void test_parseRecursivePadsAndTrimsRows() {
     TestCsv testCsv = new TestCsv();
