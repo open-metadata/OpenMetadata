@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../../constant/migration';
 import { Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
 import { DATA_CONSUMER_RULES } from '../../../constant/permission';
@@ -182,19 +183,23 @@ test.describe(
       }
     });
 
-    test('lets a user granted only DeleteTestCaseFailedRowsSample delete the sample', async ({
-      freshUserPage: { page, user },
-    }) => {
-      const table = await createFailedTestCaseWithSample();
+    test(
+      'lets a user granted only DeleteTestCaseFailedRowsSample delete the sample',
+      migratedTo.javaIT(
+        'TestCaseResourceIT#failedRowsSampleDelete_isAdvertisedOnTestCaseAndEvaluatedPerEntity'
+      ),
+      async ({ freshUserPage: { page, user } }) => {
+        const table = await createFailedTestCaseWithSample();
 
-      try {
-        await assignOnlyRole(user, roles.deleteSampleOnly.role);
-        await openTestCaseResults(page, table);
+        try {
+          await assignOnlyRole(user, roles.deleteSampleOnly.role);
+          await openTestCaseResults(page, table);
 
-        await deleteFailedRowsSample(page);
-      } finally {
-        await table.delete(await getWorkerAdminAPIContext());
+          await deleteFailedRowsSample(page);
+        } finally {
+          await table.delete(await getWorkerAdminAPIContext());
+        }
       }
-    });
+    );
   }
 );

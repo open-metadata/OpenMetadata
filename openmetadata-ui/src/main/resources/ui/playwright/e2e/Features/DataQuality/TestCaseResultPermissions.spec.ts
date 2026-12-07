@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../../constant/migration';
 import { Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
 import {
@@ -303,158 +304,172 @@ test.describe(
     });
 
     test.describe('Negative - Edit Results', () => {
-      test('User with only VIEW cannot see edit action and cannot POST results', async ({
-        viewResultsPage,
-      }) => {
-        await visitProfilerPage(viewResultsPage, table);
-        const actionDropdown = viewResultsPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
+      test(
+        'User with only VIEW cannot see edit action and cannot POST results',
+        migratedTo.javaIT(
+          'TestCaseResultAuthorizationIT#viewOnlyUserCannotCreateResult_403'
+        ),
+        async ({ viewResultsPage }) => {
+          await visitProfilerPage(viewResultsPage, table);
+          const actionDropdown = viewResultsPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
 
-        await expect(actionDropdown).toBeVisible();
-        await expect(actionDropdown).toBeDisabled();
-        await viewResultsPage.keyboard.press('Escape');
+          await expect(actionDropdown).toBeVisible();
+          await expect(actionDropdown).toBeDisabled();
+          await viewResultsPage.keyboard.press('Escape');
 
-        const { apiContext } = await getApiContext(viewResultsPage);
-        const res = await apiContext.post(
-          `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
-            testCaseFqn
-          )}`,
-          {
-            data: {
-              result: 'Should be forbidden.',
-              testCaseStatus: 'Success',
-              testResultValue: [{ name: 'value', value: '10' }],
-              timestamp: getCurrentMillis() + 9000,
-            },
-          }
-        );
-        expect(res.status()).toBe(403);
-      });
-
-      test('User with only VIEW cannot PATCH results', async ({
-        viewResultsPage,
-      }) => {
-        await visitProfilerPage(viewResultsPage, table);
-        const actionDropdown = viewResultsPage.getByTestId(
-          `action-dropdown-${testCaseName}`
-        );
-
-        await expect(actionDropdown).toBeVisible();
-        await expect(actionDropdown).toBeDisabled();
-        await viewResultsPage.keyboard.press('Escape');
-
-        const { apiContext } = await getApiContext(viewResultsPage);
-
-        const res = await apiContext.patch(
-          `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
-            testCaseFqn
-          )}/${resultTimestamp}`,
-          {
-            data: [
-              {
-                op: 'add',
-                path: '/testCaseFailureStatus',
-                value: {
-                  testCaseFailureStatusType: 'Resolved',
-                  testCaseFailureReason: 'FalsePositive',
-                },
+          const { apiContext } = await getApiContext(viewResultsPage);
+          const res = await apiContext.post(
+            `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
+              testCaseFqn
+            )}`,
+            {
+              data: {
+                result: 'Should be forbidden.',
+                testCaseStatus: 'Success',
+                testResultValue: [{ name: 'value', value: '10' }],
+                timestamp: getCurrentMillis() + 9000,
               },
-            ],
-            headers: { 'Content-Type': 'application/json-patch+json' },
-          }
-        );
-        expect(res.status()).toBe(403);
-      });
+            }
+          );
+          expect(res.status()).toBe(403);
+        }
+      );
+
+      test(
+        'User with only VIEW cannot PATCH results',
+        migratedTo.javaIT(
+          'TestCaseResultAuthorizationIT#viewOnlyUserCannotPatchResult_403'
+        ),
+        async ({ viewResultsPage }) => {
+          await visitProfilerPage(viewResultsPage, table);
+          const actionDropdown = viewResultsPage.getByTestId(
+            `action-dropdown-${testCaseName}`
+          );
+
+          await expect(actionDropdown).toBeVisible();
+          await expect(actionDropdown).toBeDisabled();
+          await viewResultsPage.keyboard.press('Escape');
+
+          const { apiContext } = await getApiContext(viewResultsPage);
+
+          const res = await apiContext.patch(
+            `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
+              testCaseFqn
+            )}/${resultTimestamp}`,
+            {
+              data: [
+                {
+                  op: 'add',
+                  path: '/testCaseFailureStatus',
+                  value: {
+                    testCaseFailureStatusType: 'Resolved',
+                    testCaseFailureReason: 'FalsePositive',
+                  },
+                },
+              ],
+              headers: { 'Content-Type': 'application/json-patch+json' },
+            }
+          );
+          expect(res.status()).toBe(403);
+        }
+      );
     });
 
     test.describe('Positive - Delete Results (ANY logic)', () => {
-      test('User with only TEST_CASE.DELETE (no TABLE.DELETE) can DELETE results', async ({
-        partialDeleteTcPage,
-        adminPage,
-      }) => {
-        await visitProfilerPage(partialDeleteTcPage, table);
-        await visitTestCaseDetailsPage(partialDeleteTcPage);
-        await waitForAllLoadersToDisappear(partialDeleteTcPage);
-        await expect(
-          partialDeleteTcPage.getByTestId('test-case-result-tab-container')
-        ).toBeVisible();
+      test(
+        'User with only TEST_CASE.DELETE (no TABLE.DELETE) can DELETE results',
+        migratedTo.javaIT(
+          'TestCaseResultAuthorizationIT#testCaseOnlyDeletePermissionIsSufficient'
+        ),
+        async ({ partialDeleteTcPage, adminPage }) => {
+          await visitProfilerPage(partialDeleteTcPage, table);
+          await visitTestCaseDetailsPage(partialDeleteTcPage);
+          await waitForAllLoadersToDisappear(partialDeleteTcPage);
+          await expect(
+            partialDeleteTcPage.getByTestId('test-case-result-tab-container')
+          ).toBeVisible();
 
-        const { apiContext: adminContext } = await getApiContext(adminPage);
-        const ts = getCurrentMillis() + 10000;
-        const postRes = await adminContext.post(
-          `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
-            testCaseFqn
-          )}`,
-          {
-            data: {
-              result: 'Partial delete attempt (TC only).',
-              testCaseStatus: 'Failed',
-              testResultValue: [{ name: 'value', value: '0' }],
-              timestamp: ts,
-            },
-          }
-        );
+          const { apiContext: adminContext } = await getApiContext(adminPage);
+          const ts = getCurrentMillis() + 10000;
+          const postRes = await adminContext.post(
+            `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
+              testCaseFqn
+            )}`,
+            {
+              data: {
+                result: 'Partial delete attempt (TC only).',
+                testCaseStatus: 'Failed',
+                testResultValue: [{ name: 'value', value: '0' }],
+                timestamp: ts,
+              },
+            }
+          );
 
-        const { apiContext } = await getApiContext(partialDeleteTcPage);
-        const res = await apiContext.delete(
-          `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
-            testCaseFqn
-          )}/${ts}`
-        );
-        expect(res.status()).toBe(200);
-
-        if (!res.ok() && postRes.ok()) {
-          await adminContext.delete(
+          const { apiContext } = await getApiContext(partialDeleteTcPage);
+          const res = await apiContext.delete(
             `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
               testCaseFqn
             )}/${ts}`
           );
-        }
-      });
+          expect(res.status()).toBe(200);
 
-      test('User with only TABLE.DELETE (no TEST_CASE.DELETE) can DELETE results', async ({
-        partialDeleteTablePage,
-        adminPage,
-      }) => {
-        await visitProfilerPage(partialDeleteTablePage, table);
-        await visitTestCaseDetailsPage(partialDeleteTablePage);
-        await expect(
-          partialDeleteTablePage.getByTestId('test-case-result-tab-container')
-        ).toBeVisible();
-
-        const { apiContext: adminContext } = await getApiContext(adminPage);
-        const ts = getCurrentMillis() + 11000;
-        const postRes = await adminContext.post(
-          `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
-            testCaseFqn
-          )}`,
-          {
-            data: {
-              result: 'Partial delete attempt (Table only).',
-              testCaseStatus: 'Failed',
-              testResultValue: [{ name: 'value', value: '0' }],
-              timestamp: ts,
-            },
+          if (!res.ok() && postRes.ok()) {
+            await adminContext.delete(
+              `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
+                testCaseFqn
+              )}/${ts}`
+            );
           }
-        );
+        }
+      );
 
-        const { apiContext } = await getApiContext(partialDeleteTablePage);
-        const res = await apiContext.delete(
-          `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
-            testCaseFqn
-          )}/${ts}`
-        );
-        expect(res.status()).toBe(200);
+      test(
+        'User with only TABLE.DELETE (no TEST_CASE.DELETE) can DELETE results',
+        migratedTo.javaIT(
+          'TestCaseResultAuthorizationIT#tableOnlyDeletePermissionIsSufficient'
+        ),
+        async ({ partialDeleteTablePage, adminPage }) => {
+          await visitProfilerPage(partialDeleteTablePage, table);
+          await visitTestCaseDetailsPage(partialDeleteTablePage);
+          await expect(
+            partialDeleteTablePage.getByTestId('test-case-result-tab-container')
+          ).toBeVisible();
 
-        if (!res.ok() && postRes.ok()) {
-          await adminContext.delete(
+          const { apiContext: adminContext } = await getApiContext(adminPage);
+          const ts = getCurrentMillis() + 11000;
+          const postRes = await adminContext.post(
+            `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
+              testCaseFqn
+            )}`,
+            {
+              data: {
+                result: 'Partial delete attempt (Table only).',
+                testCaseStatus: 'Failed',
+                testResultValue: [{ name: 'value', value: '0' }],
+                timestamp: ts,
+              },
+            }
+          );
+
+          const { apiContext } = await getApiContext(partialDeleteTablePage);
+          const res = await apiContext.delete(
             `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
               testCaseFqn
             )}/${ts}`
           );
+          expect(res.status()).toBe(200);
+
+          if (!res.ok() && postRes.ok()) {
+            await adminContext.delete(
+              `/api/v1/dataQuality/testCases/testCaseResults/${encodeURIComponent(
+                testCaseFqn
+              )}/${ts}`
+            );
+          }
         }
-      });
+      );
     });
   }
 );

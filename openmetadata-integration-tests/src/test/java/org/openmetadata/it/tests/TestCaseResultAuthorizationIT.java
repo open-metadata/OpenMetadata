@@ -3,7 +3,14 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.it.tests.TestCaseAuthorizationFixtures.allow;
+import static org.openmetadata.it.tests.TestCaseAuthorizationFixtures.createTable;
+import static org.openmetadata.it.tests.TestCaseAuthorizationFixtures.createTestCase;
+import static org.openmetadata.it.tests.TestCaseAuthorizationFixtures.viewOnlyRules;
+import static org.openmetadata.it.util.ApiAssertions.assertForbidden;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -14,30 +21,20 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.auth.JwtAuthProvider;
+import org.openmetadata.it.tests.TestCaseAuthorizationFixtures.Grantee;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.schema.api.data.CreateDatabase;
-import org.openmetadata.schema.api.data.CreateDatabaseSchema;
-import org.openmetadata.schema.api.data.CreateTable;
-import org.openmetadata.schema.api.policies.CreatePolicy;
-import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestCaseResult;
-import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
-import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
-import org.openmetadata.schema.entity.services.DatabaseService;
-import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
-import org.openmetadata.schema.type.Column;
-import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
-import org.openmetadata.sdk.fluent.DatabaseServices;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 
 /**
@@ -54,6 +51,8 @@ import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 @ExtendWith(TestNamespaceExtension.class)
 public class TestCaseResultAuthorizationIT {
 
+  private static final String ORIGINAL_RESULT = "original result";
+
   private static final HttpClient HTTP_CLIENT = HttpClient.newHttpClient();
 
   /**
@@ -66,76 +65,76 @@ public class TestCaseResultAuthorizationIT {
    */
   @Test
   void tableOnlyDeletePermissionIsSufficient(TestNamespace ns) throws Exception {
+    assertDeleteAllowedWithGrantOnlyOn(ns, "table");
+  }
+
+  /** The mirror of {@link #tableOnlyDeletePermissionIsSufficient}: test case Delete alone. */
+  @Test
+  void testCaseOnlyDeletePermissionIsSufficient(TestNamespace ns) throws Exception {
+    assertDeleteAllowedWithGrantOnlyOn(ns, "testCase");
+  }
+
+  /** The view-only grants cover neither table EditTests nor test case EditAll, so POST is denied. */
+  @Test
+  void viewOnlyUserCannotCreateResult_403(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
-    Table table = createTable(ns);
-    TestCase testCase =
-        TestCaseBuilder.create(admin)
-            .name(ns.shortPrefix("tc"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
+    TestCase testCase = createTestCase(ns);
 
-    long timestamp = System.currentTimeMillis();
-    CreateTestCaseResult result = new CreateTestCaseResult();
-    result.setTimestamp(timestamp);
-    result.setTestCaseStatus(TestCaseStatus.Success);
-    result.setResult("result to delete");
-    admin.testCaseResults().create(testCase.getFullyQualifiedName(), result);
-
-    // Grant Delete on `table` only -- deliberately NOT on `testCase`, so the two auth requests
-    // built by deleteTestCaseResult split: TABLE/DELETE passes, TEST_CASE/DELETE fails.
-    String id = ns.uniqueShortId();
-    Policy tableDeletePolicy =
-        admin
-            .policies()
-            .create(
-                new CreatePolicy()
-                    .withName("tcr_pol_" + id)
-                    .withDescription("Allow Delete on table resources only")
-                    .withRules(
-                        List.of(
-                            new Rule()
-                                .withName("allowTableDelete")
-                                .withEffect(Rule.Effect.ALLOW)
-                                .withOperations(List.of(MetadataOperation.DELETE))
-                                .withResources(List.of("table")))));
-    Role tableDeleteRole =
-        admin
-            .roles()
-            .create(
-                new CreateRole()
-                    .withName("tcr_role_" + id)
-                    .withPolicies(List.of(tableDeletePolicy.getFullyQualifiedName())));
-    String userName = "tcr_u_" + id;
-    String email = userName + "@test.openmetadata.org";
-    User tableDeleteUser =
-        admin
-            .users()
-            .create(
-                new CreateUser()
-                    .withName(userName)
-                    .withEmail(email)
-                    .withRoles(List.of(tableDeleteRole.getId())));
-
-    HttpResponse<String> response;
-    try {
-      String token = JwtAuthProvider.tokenFor(email, email, new String[] {}, 3600);
-      response = deleteResult(testCase.getFullyQualifiedName(), timestamp, token);
-    } finally {
-      admin.users().delete(tableDeleteUser.getId());
-      admin.roles().delete(tableDeleteRole.getId());
-      admin.policies().delete(tableDeletePolicy.getId());
+    try (Grantee viewer = Grantee.create(ns, viewOnlyRules())) {
+      assertForbidden(
+          () ->
+              viewer
+                  .client()
+                  .testCaseResults()
+                  .create(
+                      testCase.getFullyQualifiedName(),
+                      newResult(System.currentTimeMillis(), "should be forbidden")),
+          "A view-only user must not create a test case result");
     }
 
-    assertNotNull(response, "DELETE request must have been issued");
+    assertTrue(
+        admin.testCaseResults().get(testCase.getFullyQualifiedName()).getData().isEmpty(),
+        "The rejected POST must not store a result");
+  }
+
+  @Test
+  void viewOnlyUserCannotPatchResult_403(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    TestCase testCase = createTestCase(ns);
+    admin
+        .testCaseResults()
+        .create(
+            testCase.getFullyQualifiedName(),
+            newResult(System.currentTimeMillis(), ORIGINAL_RESULT));
+    long timestamp =
+        admin
+            .testCaseResults()
+            .get(testCase.getFullyQualifiedName())
+            .getData()
+            .getFirst()
+            .getTimestamp();
+    JsonNode patch =
+        JsonUtils.readTree("[{\"op\":\"replace\",\"path\":\"/result\",\"value\":\"patched\"}]");
+
+    try (Grantee viewer = Grantee.create(ns, viewOnlyRules())) {
+      assertForbidden(
+          () ->
+              viewer
+                  .client()
+                  .testCaseResults()
+                  .patch(testCase.getFullyQualifiedName(), timestamp, patch),
+          "A view-only user must not patch a test case result");
+    }
+
     assertEquals(
-        200,
-        response.statusCode(),
-        "A user with Delete on table (but not testCase) must be able to delete a test case result"
-            + " under AuthorizationLogic.ANY. A 403 here means the endpoint regressed to ALL."
-            + " Body: "
-            + response.body());
+        ORIGINAL_RESULT,
+        admin
+            .testCaseResults()
+            .get(testCase.getFullyQualifiedName())
+            .getData()
+            .getFirst()
+            .getResult(),
+        "The rejected PATCH must leave the result unchanged");
   }
 
   /**
@@ -191,40 +190,36 @@ public class TestCaseResultAuthorizationIT {
             + response.body());
   }
 
-  /**
-   * Build a table with short (unique) names to stay well within the 256-char FQN limit, mirroring
-   * the helper used by {@code TestCaseResourceIT}.
-   */
-  private Table createTable(TestNamespace ns) {
+  private void assertDeleteAllowedWithGrantOnlyOn(TestNamespace ns, String resource)
+      throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    String id = ns.uniqueShortId();
+    TestCase testCase = createTestCase(ns);
+    long timestamp = System.currentTimeMillis();
+    admin
+        .testCaseResults()
+        .create(testCase.getFullyQualifiedName(), newResult(timestamp, "result to delete"));
+    Rule deleteOnly = allow("allowDelete", resource, MetadataOperation.DELETE);
 
-    DatabaseService service =
-        DatabaseServices.builder()
-            .name("pg_" + id)
-            .connection(
-                DatabaseServices.postgresConnection()
-                    .hostPort("localhost:5432")
-                    .username("test")
-                    .build())
-            .description("Test Postgres service")
-            .create();
+    HttpResponse<String> response;
+    try (Grantee grantee = Grantee.create(ns, List.of(deleteOnly))) {
+      response = deleteResult(testCase.getFullyQualifiedName(), timestamp, grantee.token());
+    }
 
-    CreateDatabase dbReq = new CreateDatabase();
-    dbReq.setName("db_" + id);
-    dbReq.setService(service.getFullyQualifiedName());
-    org.openmetadata.schema.entity.data.Database database = admin.databases().create(dbReq);
+    assertEquals(
+        200,
+        response.statusCode(),
+        "A user with Delete on "
+            + resource
+            + " only must be able to delete a test case result under AuthorizationLogic.ANY."
+            + " A 403 here means the endpoint regressed to ALL. Body: "
+            + response.body());
+  }
 
-    CreateDatabaseSchema schemaReq = new CreateDatabaseSchema();
-    schemaReq.setName("s_" + id);
-    schemaReq.setDatabase(database.getFullyQualifiedName());
-    DatabaseSchema schema = admin.databaseSchemas().create(schemaReq);
-
-    CreateTable tableRequest = new CreateTable();
-    tableRequest.setName("t_" + id);
-    tableRequest.setDatabaseSchema(schema.getFullyQualifiedName());
-    tableRequest.setColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.INT)));
-    return admin.tables().create(tableRequest);
+  private static CreateTestCaseResult newResult(long timestamp, String text) {
+    return new CreateTestCaseResult()
+        .withTimestamp(timestamp)
+        .withTestCaseStatus(TestCaseStatus.Success)
+        .withResult(text);
   }
 
   private static HttpResponse<String> deleteResult(String testCaseFqn, long timestamp, String token)

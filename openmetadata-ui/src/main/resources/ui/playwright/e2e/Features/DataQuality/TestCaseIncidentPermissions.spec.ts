@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../../constant/migration';
 import { Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
 import {
@@ -336,46 +337,56 @@ test.describe(
     });
 
     test.describe('Negative - Edit Incidents', () => {
-      test('User with only VIEW cannot see edit icon and cannot POST incidents', async ({
-        viewIncidentsPage,
-      }) => {
-        await visitTestCaseIncidentPage(viewIncidentsPage);
-        await expect(viewIncidentsPage.getByTestId('open-task')).toBeVisible();
-        await expect(
-          viewIncidentsPage.getByTestId('edit-resolution-icon')
-        ).toBeHidden();
+      test(
+        'User with only VIEW cannot see edit icon and cannot POST incidents',
+        migratedTo.javaIT(
+          'TestCaseResolutionStatusAuthorizationIT#viewOnlyUserCannotCreateIncidentStatus_403'
+        ),
+        async ({ viewIncidentsPage }) => {
+          await visitTestCaseIncidentPage(viewIncidentsPage);
+          await expect(
+            viewIncidentsPage.getByTestId('open-task')
+          ).toBeVisible();
+          await expect(
+            viewIncidentsPage.getByTestId('edit-resolution-icon')
+          ).toBeHidden();
 
-        const { apiContext } = await getApiContext(viewIncidentsPage);
-        const res = await apiContext.post(
-          '/api/v1/dataQuality/testCases/testCaseIncidentStatus',
-          {
-            data: {
-              testCaseReference: testCaseFqn,
-              testCaseResolutionStatusType: 'Ack',
-            },
-          }
-        );
-        expect(res.status()).toBe(403);
-      });
+          const { apiContext } = await getApiContext(viewIncidentsPage);
+          const res = await apiContext.post(
+            '/api/v1/dataQuality/testCases/testCaseIncidentStatus',
+            {
+              data: {
+                testCaseReference: testCaseFqn,
+                testCaseResolutionStatusType: 'Ack',
+              },
+            }
+          );
+          expect(res.status()).toBe(403);
+        }
+      );
 
-      test('User with only VIEW cannot PATCH incidents', async ({
-        viewIncidentsPage,
-      }) => {
-        await visitTestCaseIncidentPage(viewIncidentsPage);
-        await expect(
-          viewIncidentsPage.getByTestId('edit-resolution-icon')
-        ).toBeHidden();
+      test(
+        'User with only VIEW cannot PATCH incidents',
+        migratedTo.javaIT(
+          'TestCaseResolutionStatusAuthorizationIT#viewOnlyUserCannotPatchIncidentStatus_403'
+        ),
+        async ({ viewIncidentsPage }) => {
+          await visitTestCaseIncidentPage(viewIncidentsPage);
+          await expect(
+            viewIncidentsPage.getByTestId('edit-resolution-icon')
+          ).toBeHidden();
 
-        const { apiContext } = await getApiContext(viewIncidentsPage);
-        const res = await apiContext.patch(
-          `/api/v1/dataQuality/testCases/testCaseIncidentStatus/${incidentId}`,
-          {
-            data: [{ op: 'add', path: '/severity', value: 'Severity1' }],
-            headers: { 'Content-Type': 'application/json-patch+json' },
-          }
-        );
-        expect(res.status()).toBe(403);
-      });
+          const { apiContext } = await getApiContext(viewIncidentsPage);
+          const res = await apiContext.patch(
+            `/api/v1/dataQuality/testCases/testCaseIncidentStatus/${incidentId}`,
+            {
+              data: [{ op: 'add', path: '/severity', value: 'Severity1' }],
+              headers: { 'Content-Type': 'application/json-patch+json' },
+            }
+          );
+          expect(res.status()).toBe(403);
+        }
+      );
 
       test('Consumer-like user cannot see edit icon and cannot create/edit incidents', async ({
         consumerLikePage,
