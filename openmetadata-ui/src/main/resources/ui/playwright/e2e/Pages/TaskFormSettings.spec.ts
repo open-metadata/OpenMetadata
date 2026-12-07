@@ -24,6 +24,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../constant/migration';
 import test, { expect, Page } from '@playwright/test';
 import {
   authenticateAdminPage,
@@ -46,7 +47,7 @@ const selectOption = async (page: Page, testId: string, option: string) => {
 };
 
 test.describe.serial('Task Form Settings', () => {
-  test('loads built-in tag suggestion schema in the visual designer', async ({
+  test('loads built-in tag suggestion schema in the visual designer', migratedTo.browser('src/test/browser/tasks/TaskFormSettings.browser.test.tsx'), async ({
     page,
   }) => {
     await authenticateAdminPage(page);
@@ -64,7 +65,7 @@ test.describe.serial('Task Form Settings', () => {
     await expect(page.getByText('Suggested Tags (JSON):')).toBeVisible();
   });
 
-  test('creates and updates a task form schema from settings', async ({
+  test('creates and updates a task form schema from settings', migratedTo.split('src/test/browser/tasks/TaskFormSettings.browser.test.tsx', 'TaskFormSchemaResourceIT#testUpdateFormSchema'), async ({
     page,
   }) => {
     const schemaName = `PlaywrightTaskForm${uuid()}`;
