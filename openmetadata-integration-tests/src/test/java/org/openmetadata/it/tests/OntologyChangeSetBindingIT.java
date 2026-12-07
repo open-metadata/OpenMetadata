@@ -59,6 +59,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
@@ -76,10 +77,13 @@ import org.openmetadata.schema.type.OntologyColumnBinding;
 import org.openmetadata.schema.type.OntologyColumnJoin;
 import org.openmetadata.schema.type.OntologyEditLeaseToken;
 import org.openmetadata.schema.type.OntologyHydratedAssetBinding;
+import org.openmetadata.schema.type.OntologyJoinChange;
+import org.openmetadata.schema.type.OntologyJoinColumnPair;
 import org.openmetadata.schema.type.OntologyJoinStatus;
 import org.openmetadata.schema.type.OntologyRowFilter;
 import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.type.OntologyShapeBasis;
+import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
@@ -340,6 +344,84 @@ class OntologyChangeSetBindingIT extends BaseOntologyApprovalIT {
   }
 
   @Test
+  void aJoinOnAForeignKeyTheTableDeclaresIsStoredAsConfirmed(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns);
+    final OntologyConcept customer = declareClass(ontology, "Customer", CUSTOMER);
+    final OntologyConcept order = declareClass(ontology, "Order", ORDER);
+    final DatabaseSchema schema = schema(ns);
+    final Table customers = table(schema, "customers", column("id", ColumnDataType.BIGINT));
+    final Table orders = ordersDeclaring(schema, customers, List.of("customer_id"), List.of("id"));
+    final OntologyProperty placedBy = objectProperty(ontology, "placedBy", order, customer);
+
+    apply(admin(), draft(admin(), ns, ontology, binds(placedByJoin(orders, placedBy, customers))));
+
+    assertEquals(OntologyJoinStatus.CONFIRMED, storedJoin(order).getStatus());
+  }
+
+  @Test
+  void aJoinOnOtherColumnsThanTheDeclaredForeignKeyStaysInferred(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns);
+    final OntologyConcept customer = declareClass(ontology, "Customer", CUSTOMER);
+    final OntologyConcept order = declareClass(ontology, "Order", ORDER);
+    final DatabaseSchema schema = schema(ns);
+    final Table customers =
+        table(
+            schema,
+            "customers",
+            column("id", ColumnDataType.BIGINT),
+            column("order_ref", ColumnDataType.BIGINT));
+    final Table orders = ordersDeclaring(schema, customers, List.of("customer_id"), List.of("id"));
+    final OntologyProperty placedBy = objectProperty(ontology, "placedBy", order, customer);
+    final OntologyBindingChange other =
+        bindingOf(ORDER, orders)
+            .withColumns(
+                List.of(
+                    boundColumn(placedBy.getIri(), "order_id")
+                        .withJoin(joinTo(customers, "order_id", "order_ref"))));
+
+    apply(admin(), draft(admin(), ns, ontology, binds(other)));
+
+    assertEquals(OntologyJoinStatus.INFERRED, storedJoin(order).getStatus());
+  }
+
+  @Test
+  void aJoinOnACompositeForeignKeyInAnotherColumnOrderIsStoredAsConfirmed(final TestNamespace ns) {
+    final Ontology ontology = createOntology(ns);
+    final OntologyConcept customer = declareClass(ontology, "Customer", CUSTOMER);
+    final OntologyConcept order = declareClass(ontology, "Order", ORDER);
+    final DatabaseSchema schema = schema(ns);
+    final Table customers =
+        table(
+            schema,
+            "customers",
+            column("tenant", ColumnDataType.BIGINT),
+            column("id", ColumnDataType.BIGINT));
+    final Table orders =
+        ordersDeclaring(
+            schema, customers, List.of("order_id", "customer_id"), List.of("tenant", "id"));
+    final OntologyProperty placedBy = objectProperty(ontology, "placedBy", order, customer);
+    final OntologyJoinChange reordered =
+        new OntologyJoinChange()
+            .withTargetAssetId(customers.getId())
+            .withOn(
+                List.of(
+                    new OntologyJoinColumnPair()
+                        .withChild(List.of("customer_id"))
+                        .withParent(List.of("id")),
+                    new OntologyJoinColumnPair()
+                        .withChild(List.of("order_id"))
+                        .withParent(List.of("tenant"))));
+    final OntologyBindingChange composite =
+        bindingOf(ORDER, orders)
+            .withColumns(
+                List.of(boundColumn(placedBy.getIri(), "customer_id").withJoin(reordered)));
+
+    apply(admin(), draft(admin(), ns, ontology, binds(composite)));
+
+    assertEquals(OntologyJoinStatus.CONFIRMED, storedJoin(order).getStatus());
+  }
+
+  @Test
   void aBindingOperationBuiltAgainstAnEarlierBindingRevisionIsRefusedAndAppliesOnceRebuilt(
       final TestNamespace ns) {
     final Ontology ontology = createOntology(ns);
@@ -525,6 +607,42 @@ class OntologyChangeSetBindingIT extends BaseOntologyApprovalIT {
         "orders",
         column("order_id", ColumnDataType.BIGINT),
         column("customer_id", ColumnDataType.BIGINT));
+  }
+
+  /** The orders table, declaring a foreign key from {@code columns} onto {@code referred}. */
+  private static Table ordersDeclaring(
+      final DatabaseSchema schema,
+      final Table target,
+      final List<String> columns,
+      final List<String> referred) {
+    return admin()
+        .tables()
+        .create(
+            new CreateTable()
+                .withName("orders")
+                .withDatabaseSchema(schema.getFullyQualifiedName())
+                .withColumns(
+                    List.of(
+                        column("order_id", ColumnDataType.BIGINT),
+                        column("customer_id", ColumnDataType.BIGINT)))
+                .withTableConstraints(
+                    List.of(
+                        new TableConstraint()
+                            .withConstraintType(TableConstraint.ConstraintType.FOREIGN_KEY)
+                            .withColumns(columns)
+                            .withReferredColumns(
+                                referred.stream()
+                                    .map(name -> target.getFullyQualifiedName() + "." + name)
+                                    .toList()))));
+  }
+
+  private static OntologyBindingChange placedByJoin(
+      final Table orders, final OntologyProperty placedBy, final Table customers) {
+    return bindingOf(ORDER, orders)
+        .withColumns(
+            List.of(
+                boundColumn(placedBy.getIri(), "customer_id")
+                    .withJoin(joinTo(customers, "customer_id", "id"))));
   }
 
   /** A binding of {@code table} to the order class, keyed by the order id. */
