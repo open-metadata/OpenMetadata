@@ -13,7 +13,7 @@
 
 import { AxiosError } from 'axios';
 import { Operation } from 'fast-json-patch';
-import { isEqual, orderBy, uniqBy } from 'lodash';
+import { isEqual, orderBy } from 'lodash';
 import { PagingResponse } from 'Models';
 import {
   createContext,
@@ -26,10 +26,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  DEFAULT_DOMAIN_VALUE,
-  PAGE_SIZE_LARGE,
-} from '../../../constants/constants';
+import { DEFAULT_DOMAIN_VALUE } from '../../../constants/constants';
 import { POST_FEED_PAGE_COUNT } from '../../../constants/Feeds.constants';
 import { EntityType } from '../../../enums/entity.enum';
 import { FeedFilter } from '../../../enums/mydata.enum';
@@ -39,7 +36,6 @@ import {
   Conversation,
   ConversationReply,
 } from '../../../generated/entity/feed/conversation';
-import { TestCaseResolutionStatus } from '../../../generated/tests/testCaseResolutionStatus';
 import { Paging } from '../../../generated/type/paging';
 import { ReactionType } from '../../../generated/type/reaction';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
@@ -66,7 +62,6 @@ import {
   removeConversationReaction,
   removeConversationReplyReaction,
 } from '../../../rest/conversationsAPI';
-import { getListTestCaseIncidentByStateId } from '../../../rest/incidentManagerAPI';
 import {
   addTaskComment,
   getTaskById,
@@ -75,7 +70,6 @@ import {
   listMyVisibleTasks,
   listTasks,
   Task,
-  TaskEntityType,
   TaskStatusGroup,
 } from '../../../rest/tasksAPI';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -221,69 +215,10 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
   const [loading, setLoading] = useState(false);
   const [listError, setListError] = useState<AxiosError>();
   const [isPostsLoading, setIsPostsLoading] = useState(false);
-  const [isTestCaseResolutionLoading, setIsTestCaseResolutionLoading] =
-    useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
-  const [testCaseResolutionStatus, setTestCaseResolutionStatus] = useState<
-    TestCaseResolutionStatus[]
-  >([]);
 
   const { currentUser } = useApplicationStore();
   const activeDomain = useDomainStore((state) => state.activeDomain);
-
-  const incidentRequestSeq = useRef(0);
-  const incidentScope = useRef<string>();
-  const incidentLoading = useRef(false);
-  const [incidentAfter, setIncidentAfter] = useState<string>();
-
-  const fetchTestCaseResolution = useCallback(
-    async (id: string, after?: string) => {
-      if (after && (incidentScope.current !== id || incidentLoading.current)) {
-        return;
-      }
-      const requestId = ++incidentRequestSeq.current;
-      incidentScope.current = id;
-      incidentLoading.current = true;
-      setIsTestCaseResolutionLoading(true);
-      if (!after) {
-        setTestCaseResolutionStatus([]);
-        setIncidentAfter(undefined);
-      }
-      try {
-        const { data, paging } = await getListTestCaseIncidentByStateId(id, {
-          limit: PAGE_SIZE_LARGE,
-          after,
-        });
-        if (requestId !== incidentRequestSeq.current) {
-          return;
-        }
-        setTestCaseResolutionStatus((previous) =>
-          orderBy(
-            uniqBy([...(after ? previous : []), ...data], 'id'),
-            ['timestamp', 'id'],
-            ['asc', 'asc']
-          )
-        );
-        setIncidentAfter(paging.after);
-      } catch (error) {
-        if (requestId === incidentRequestSeq.current) {
-          showErrorToast(error as AxiosError);
-        }
-      } finally {
-        if (requestId === incidentRequestSeq.current) {
-          incidentLoading.current = false;
-          setIsTestCaseResolutionLoading(false);
-        }
-      }
-    },
-    []
-  );
-
-  const loadMoreIncidentHistory = useCallback(async () => {
-    if (incidentScope.current && incidentAfter) {
-      await fetchTestCaseResolution(incidentScope.current, incidentAfter);
-    }
-  }, [fetchTestCaseResolution, incidentAfter]);
 
   const fetchPostsFeed = useCallback(async (active: Conversation) => {
     if (
@@ -312,35 +247,15 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     [fetchPostsFeed]
   );
 
-  const setActiveTask = useCallback(
-    (active?: Task) => {
-      setSelectedTask(active);
-      ++incidentRequestSeq.current;
-      incidentScope.current = undefined;
-      incidentLoading.current = false;
-      setIncidentAfter(undefined);
-      setTestCaseResolutionStatus([]);
-      setIsTestCaseResolutionLoading(false);
+  const setActiveTask = useCallback((active?: Task) => {
+    setSelectedTask(active);
+  }, []);
 
-      // Fetch TCRS records for this incident task to populate the timeline.
-      // In task-first mode the task UUID equals the TCRS stateId (see
-      // IncidentTcrsSyncHandler). The pre-task-first code read from
-      // payload.testCaseResolutionStatusId, but that field doesn't exist in the
-      // new task system, so we fall back to active.id.
-      if (active && active.type === TaskEntityType.TestCaseResolution) {
-        const stateId =
-          active.payload &&
-          typeof active.payload === 'object' &&
-          'testCaseResolutionStatusId' in active.payload
-            ? (active.payload.testCaseResolutionStatusId as string)
-            : active.id;
-        if (stateId) {
-          fetchTestCaseResolution(stateId);
-        }
-      }
-    },
-    [fetchTestCaseResolution]
-  );
+  const updateTask = useCallback((task: Task) => {
+    setTasks((prev) => replaceTaskById(prev, task));
+    // The open drawer renders selectedTask, not the list row.
+    setSelectedTask((current) => (current?.id === task.id ? task : current));
+  }, []);
 
   const fetchUpdatedThread = useCallback(
     async (id: string, isTask?: boolean) => {
@@ -349,9 +264,7 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
           const res = await getTaskById(id, {
             fields: 'assignees,createdBy,about,comments,payload',
           });
-          const task = res.data;
-          setSelectedTask(task);
-          setTasks((prev) => prev.map((t) => (t.id === id ? task : t)));
+          updateTask(res.data);
         } else {
           const conversation = await getConversation(id);
           setSelectedThread(conversation);
@@ -363,7 +276,7 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
         // no need to show error toast
       }
     },
-    []
+    [updateTask]
   );
 
   const getTaskData = useCallback(
@@ -529,14 +442,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
 
   const refreshActivityFeed = useCallback((threads: Conversation[]) => {
     setEntityThread([...threads]);
-  }, []);
-
-  const updateTask = useCallback((task: Task) => {
-    setTasks((prev) =>
-      prev.map((taskItem) => (taskItem.id === task.id ? task : taskItem))
-    );
-    // The open drawer renders selectedTask, not the list row.
-    setSelectedTask((current) => (current?.id === task.id ? task : current));
   }, []);
 
   const deleteFeed = useCallback(
@@ -834,32 +739,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     setIsDrawerOpen(false);
   }, []);
 
-  const updateTestCaseIncidentStatus = useCallback(
-    (status: TestCaseResolutionStatus[]) => {
-      setTestCaseResolutionStatus((current) =>
-        orderBy(
-          uniqBy([...status].reverse().concat(current), 'id'),
-          ['timestamp', 'id'],
-          ['asc', 'asc']
-        )
-      );
-
-      // After a header-driven transition the selected task's status/stage is
-      // stale. Re-fetch it so the left-panel task card reflects the new state
-      // without a full page reload.
-      if (selectedTask?.id) {
-        getTaskById(selectedTask.id, { fields: 'assignees,about' })
-          .then((res) => {
-            const fresh = res.data;
-            setSelectedTask(fresh);
-            setTasks((prev) => replaceTaskById(prev, fresh));
-          })
-          .catch(() => {});
-      }
-    },
-    [selectedTask?.id]
-  );
-
   const fetchEntityActivityHandler = useCallback(
     async (
       entityType: string,
@@ -908,7 +787,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       listError,
       isActivityLoading,
       isPostsLoading,
-      isTestCaseResolutionLoading,
       refreshActivityFeed,
       deleteFeed,
       postFeed,
@@ -927,11 +805,7 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       updateTask,
       entityPaging,
       userId: user ?? currentUser?.id ?? '',
-      testCaseResolutionStatus,
-      incidentAfter,
-      loadMoreIncidentHistory,
       fetchUpdatedThread,
-      updateTestCaseIncidentStatus,
       activityEvents,
       selectedActivity,
       activityReplies,
@@ -949,7 +823,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     listError,
     isActivityLoading,
     isPostsLoading,
-    isTestCaseResolutionLoading,
     refreshActivityFeed,
     deleteFeed,
     postFeed,
@@ -969,11 +842,7 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     entityPaging,
     user,
     currentUser,
-    testCaseResolutionStatus,
-    incidentAfter,
-    loadMoreIncidentHistory,
     fetchUpdatedThread,
-    updateTestCaseIncidentStatus,
     activityEvents,
     selectedActivity,
     activityReplies,

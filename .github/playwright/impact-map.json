@@ -238,6 +238,7 @@
         "openmetadata-ui/src/main/resources/ui/src/pages/NotificationListPage/**",
         "openmetadata-ui/src/main/resources/ui/src/rest/testAPI.ts",
         "openmetadata-ui/src/main/resources/ui/src/rest/incidentManagerAPI.ts",
+        "openmetadata-ui/src/main/resources/ui/src/hooks/useIncidentHistory*",
         "openmetadata-ui/src/main/resources/ui/src/rest/dataQualityDashboardAPI.ts",
         "openmetadata-ui/src/main/resources/ui/src/rest/observabilityAPI.ts",
         "openmetadata-ui/src/main/resources/ui/src/rest/alertsAPI.ts",

@@ -46,9 +46,16 @@ const mockEntityPermissions = {
 
 const mockUseActivityFeedProviderValue = {
   postFeed: jest.fn(),
-  testCaseResolutionStatus: MOCK_TEST_CASE_RESOLUTION_STATUS,
-  updateTestCaseIncidentStatus: jest.fn(),
+  fetchUpdatedThread: jest.fn(),
 };
+const mockAddStatuses = jest.fn();
+
+jest.mock('../../../../hooks/useIncidentHistory', () => ({
+  useIncidentHistory: jest.fn().mockImplementation(() => ({
+    statuses: MOCK_TEST_CASE_RESOLUTION_STATUS,
+    addStatuses: mockAddStatuses,
+  })),
+}));
 
 const mockFetchTaskCount = jest.fn();
 
@@ -304,9 +311,7 @@ describe('useTestCaseIncidentHeader', () => {
       MOCK_TEST_CASE_INCIDENT.data[0].id,
       expect.arrayContaining([expect.objectContaining({ path: '/severity' })])
     );
-    expect(
-      mockUseActivityFeedProviderValue.updateTestCaseIncidentStatus
-    ).toHaveBeenCalled();
+    expect(mockAddStatuses).toHaveBeenCalled();
     expect(result.current.testCaseStatusData?.severity).toBe(
       Severities.Severity1
     );
@@ -327,9 +332,7 @@ describe('useTestCaseIncidentHeader', () => {
       MOCK_TEST_CASE_INCIDENT.data[0].stateId,
       expect.objectContaining({ transitionId: 'assign' })
     );
-    expect(
-      mockUseActivityFeedProviderValue.updateTestCaseIncidentStatus
-    ).toHaveBeenCalled();
+    expect(mockAddStatuses).toHaveBeenCalled();
   });
 
   it('handleAcknowledgeIncident should ack the incident and publish the new status', async () => {
@@ -348,9 +351,7 @@ describe('useTestCaseIncidentHeader', () => {
     expect(result.current.testCaseStatusData).toEqual(
       MOCK_TEST_CASE_INCIDENT.data[0]
     );
-    expect(
-      mockUseActivityFeedProviderValue.updateTestCaseIncidentStatus
-    ).toHaveBeenCalled();
+    expect(mockAddStatuses).toHaveBeenCalled();
   });
 
   // The server has applied the transition by the time the read-back runs, so a

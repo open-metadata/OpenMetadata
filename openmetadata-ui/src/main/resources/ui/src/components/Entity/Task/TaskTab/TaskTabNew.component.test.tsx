@@ -16,6 +16,7 @@ import { act } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
 import { ReviewVoteDecision } from '../../../../generated/entity/tasks/task';
+import { TestCaseResolutionStatusTypes } from '../../../../generated/tests/testCaseResolutionStatus';
 import { AccessType } from '../../../../generated/type/dataAccessRequestPayload';
 import APIClient from '../../../../rest/axiosClient';
 import {
@@ -332,12 +333,19 @@ jest.mock(
       postFeed: jest.fn().mockResolvedValue({}),
       updateTask: jest.fn(),
       fetchUpdatedThread: mockFetchUpdatedThread,
-      updateTestCaseIncidentStatus: jest.fn(),
-      testCaseResolutionStatus: [],
       isPostsLoading: false,
     })),
   })
 );
+
+const mockAddIncidentStatuses = jest.fn();
+jest.mock('../../../../hooks/useIncidentHistory', () => ({
+  ...jest.requireActual('../../../../hooks/useIncidentHistory'),
+  useIncidentHistory: jest.fn().mockImplementation(() => ({
+    statuses: [],
+    addStatuses: mockAddIncidentStatuses,
+  })),
+}));
 
 const mockShowErrorToast = jest.fn();
 const mockShowSuccessToast = jest.fn();
@@ -360,8 +368,13 @@ jest.mock('../../../../rest/userAPI', () => ({
   getUsers: jest.fn().mockResolvedValue({ data: [] }),
 }));
 
+const mockTransitionIncident = jest.fn().mockResolvedValue({});
+const mockGetIncidentHistory = jest.fn();
 jest.mock('../../../../rest/incidentManagerAPI', () => ({
   postTestCaseIncidentStatus: jest.fn().mockResolvedValue({}),
+  transitionIncident: (...args: unknown[]) => mockTransitionIncident(...args),
+  getListTestCaseIncidentByStateId: (...args: unknown[]) =>
+    mockGetIncidentHistory(...args),
 }));
 
 jest.mock('../../../../utils/EntityLink', () => {
@@ -836,6 +849,54 @@ describe('TaskTabNew Component', () => {
     expect(
       screen.getByTestId('incident-task-action-primary')
     ).toHaveTextContent('label.re-assign');
+  });
+
+  it('adds the latest status to the incident history after resolving', async () => {
+    const latest = {
+      id: 'resolved-status',
+      testCaseResolutionStatusType: TestCaseResolutionStatusTypes.Resolved,
+    };
+    mockGetIncidentHistory.mockResolvedValueOnce({ data: [latest] });
+    const unassignedIncident = { ...MOCK_INCIDENT_TASK, assignees: [] };
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          entityType={EntityType.TEST_CASE}
+          task={unassignedIncident}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+    fireEvent.click(screen.getByTestId('incident-task-action-primary'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'label.save' }));
+    });
+
+    expect(mockTransitionIncident).toHaveBeenCalledWith(
+      unassignedIncident.id,
+      expect.objectContaining({ transitionId: 'resolve' })
+    );
+    expect(mockGetIncidentHistory).toHaveBeenCalledWith(
+      'resolution-status-id',
+      { limit: 1 }
+    );
+    expect(mockAddIncidentStatuses).toHaveBeenCalledWith([latest]);
+    expect(mockFetchUpdatedThread).toHaveBeenCalledWith(
+      unassignedIncident.id,
+      true
+    );
+  });
+
+  it('does not read incident history for a task that is not an incident', async () => {
+    await act(async () => {
+      render(<TaskTabNew {...mockProps} task={MOCK_APPROVAL_TASK} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+
+    expect(mockGetIncidentHistory).not.toHaveBeenCalled();
   });
 
   it('should resolve task form schema for approval tasks as well', async () => {

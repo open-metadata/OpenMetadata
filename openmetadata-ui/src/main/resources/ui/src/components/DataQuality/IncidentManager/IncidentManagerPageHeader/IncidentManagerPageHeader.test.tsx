@@ -45,9 +45,16 @@ const mockEntityPermissions = {
 
 const mockUseActivityFeedProviderValue = {
   postFeed: jest.fn(),
-  testCaseResolutionStatus: MOCK_TEST_CASE_RESOLUTION_STATUS,
-  updateTestCaseIncidentStatus: jest.fn(),
+  fetchUpdatedThread: jest.fn(),
 };
+const mockAddStatuses = jest.fn();
+
+jest.mock('../../../../hooks/useIncidentHistory', () => ({
+  useIncidentHistory: jest.fn().mockImplementation(() => ({
+    statuses: MOCK_TEST_CASE_RESOLUTION_STATUS,
+    addStatuses: mockAddStatuses,
+  })),
+}));
 
 const mockOnOwnerUpdate = jest.fn();
 const mockFetchTaskCount = jest.fn();
@@ -307,9 +314,7 @@ describe('Incident Manager Page Header component', () => {
 
     expect(updateTestCaseIncidentById).toHaveBeenCalled();
 
-    expect(
-      mockUseActivityFeedProviderValue.updateTestCaseIncidentStatus
-    ).toHaveBeenCalled();
+    expect(mockAddStatuses).toHaveBeenCalled();
   });
 
   it('should call updateTestCaseIncidentStatus onClick of onIncidentStatusUpdate', async () => {
@@ -326,9 +331,7 @@ describe('Incident Manager Page Header component', () => {
       fireEvent.click(screen.getByTestId('test-case-incident-manager-status'));
     });
 
-    expect(
-      mockUseActivityFeedProviderValue.updateTestCaseIncidentStatus
-    ).toHaveBeenCalled();
+    expect(mockAddStatuses).toHaveBeenCalled();
   });
 
   it('Component should render without status details', async () => {

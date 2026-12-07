@@ -27,10 +27,13 @@ import { useTranslation } from 'react-i18next';
 import { NO_DATA_PLACEHOLDER } from '../../../../constants/constants';
 import { TEST_CASE_STATUS } from '../../../../constants/TestSuite.constant';
 import { TestCaseResolutionStatusTypes } from '../../../../generated/tests/testCaseResolutionStatus';
+import {
+  getIncidentStateId,
+  useIncidentHistory,
+} from '../../../../hooks/useIncidentHistory';
 import { Task } from '../../../../rest/tasksAPI';
 import { formatDateTime } from '../../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
-import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
 import RichTextEditorPreviewerV1 from '../../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import Severity from '../../../DataQuality/IncidentManager/Severity/Severity.component';
 import './task-tab-incident-manager-header.style.less';
@@ -69,11 +72,11 @@ const getStepIcon = (
 const TaskTabIncidentManagerHeaderNewFromTask = ({ task }: { task: Task }) => {
   const { t } = useTranslation();
   const {
-    testCaseResolutionStatus,
-    incidentAfter,
-    loadMoreIncidentHistory,
-    isTestCaseResolutionLoading,
-  } = useActivityFeedProvider();
+    statuses: testCaseResolutionStatus,
+    hasMore,
+    isLoadingMore,
+    loadMore,
+  } = useIncidentHistory(getIncidentStateId(task));
 
   const testCaseResolutionStepper = useMemo<ProgressStepItem[]>(() => {
     const updatedData = [...testCaseResolutionStatus];
@@ -167,12 +170,12 @@ const TaskTabIncidentManagerHeaderNewFromTask = ({ task }: { task: Task }) => {
       data-testid="incident-manager-task-header-container"
       direction="col"
       gap={4}>
-      {incidentAfter && (
+      {hasMore && (
         <Button
           color="secondary"
-          isDisabled={isTestCaseResolutionLoading}
-          isLoading={isTestCaseResolutionLoading}
-          onClick={loadMoreIncidentHistory}>
+          isDisabled={isLoadingMore}
+          isLoading={isLoadingMore}
+          onClick={loadMore}>
           {t('label.load-more')}
         </Button>
       )}
