@@ -94,6 +94,7 @@ import org.openmetadata.schema.type.APIRequestMethod;
 import org.openmetadata.schema.type.APISchema;
 import org.openmetadata.schema.type.BulkTaskOperationParams;
 import org.openmetadata.schema.type.BulkTaskOperationResult;
+import org.openmetadata.schema.type.BulkTaskOperationResultItem;
 import org.openmetadata.schema.type.BulkTaskOperationType;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -1472,6 +1473,43 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
                   user1Tasks.getData().stream().anyMatch(t -> t.getId().equals(task1.getId())),
                   "User1's assigned tasks should include task1");
             });
+  }
+
+  @Test
+  void testAssignedEndpointListsTasksAssignedToTheCallersTeam(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    Task task =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                new CreateTask()
+                    .withName(ns.prefix("assigned-to-team"))
+                    .withCategory(TaskCategory.Approval)
+                    .withType(TaskEntityType.GlossaryApproval)
+                    .withAssignees(List.of(shared.TEAM11.getFullyQualifiedName())));
+
+    // USER1 is in TEAM11; USER2 is in TEAM21. A wide page, as other tests share both users.
+    Awaitility.await("TEAM11's task is assigned to its member")
+        .atMost(Duration.ofSeconds(15))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () ->
+                assertTrue(
+                    SdkClients.user1Client()
+                        .tasks()
+                        .listAssigned(null, null, null, null, 1000)
+                        .getData()
+                        .stream()
+                        .anyMatch(t -> t.getId().equals(task.getId())),
+                    "a member of the assigned team should list the task as assigned"));
+    assertFalse(
+        SdkClients.user2Client()
+            .tasks()
+            .listAssigned(null, null, null, null, 1000)
+            .getData()
+            .stream()
+            .anyMatch(t -> t.getId().equals(task.getId())),
+        "a user outside the assigned team should not list the task as assigned");
   }
 
   @Test
@@ -4487,6 +4525,56 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   // ==================== TierUpdate Task Tests ====================
 
   @Test
+  void testRejectTierUpdateTaskDoesNotApplyTier(TestNamespace ns) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+
+    TierUpdatePayload payload =
+        new TierUpdatePayload()
+            .withNewTier(
+                new TagLabel()
+                    .withTagFQN("Tier.Tier2")
+                    .withSource(TagLabel.TagSource.CLASSIFICATION)
+                    .withLabelType(TagLabel.LabelType.MANUAL)
+                    .withState(TagLabel.State.CONFIRMED)
+                    .withName("Tier2"))
+            .withReason("Should not be applied");
+
+    CreateTask request =
+        new CreateTask()
+            .withName(ns.prefix("tier-update-reject"))
+            .withDescription("Tier update to be rejected")
+            .withCategory(TaskCategory.MetadataUpdate)
+            .withType(TaskEntityType.TierUpdate)
+            .withAbout(entityLink("table", table.getFullyQualifiedName()))
+            .withPayload(payload);
+
+    Task task = SdkClients.adminClient().tasks().create(request);
+    awaitTaskReadyForWorkflowResolution(task.getId());
+
+    Task resolvedTask =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Rejected)
+                    .withComment("Rejected - keep the current tier"));
+
+    assertEquals(TaskEntityStatus.Rejected, resolvedTask.getStatus());
+
+    Table updatedTable =
+        SdkClients.adminClient().tables().getByName(table.getFullyQualifiedName(), "tags");
+
+    assertFalse(
+        updatedTable.getTags() != null
+            && updatedTable.getTags().stream()
+                .anyMatch(tag -> "Tier.Tier2".equals(tag.getTagFQN())),
+        "Table should NOT have Tier2 after rejection: " + updatedTable.getTags());
+  }
+
+  @Test
   void testResolveTierUpdateTaskReplacesTierAndRecordsChange(TestNamespace ns) {
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
@@ -5782,6 +5870,148 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
         SdkClients.adminClient().tables().getByName(table.getFullyQualifiedName(), "description");
     assertEquals(suggestedDescription, updatedTable.getDescription());
     assertOneUpdateBy("admin", "table", table.getFullyQualifiedName(), appliedAt);
+  }
+
+  @Test
+  void testApprovingAColumnTagSuggestionTagsTheColumn(TestNamespace ns) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    String column = table.getColumns().get(0).getName();
+
+    Task task =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                "/v1/tasks",
+                Map.of(
+                    "name", ns.prefix("column-tag-suggestion"),
+                    "category", TaskCategory.MetadataUpdate.value(),
+                    "type", TaskEntityType.Suggestion.value(),
+                    "about", entityLink("table", table.getFullyQualifiedName()),
+                    "payload",
+                        Map.of(
+                            "source",
+                            "Agent",
+                            "suggestionType",
+                            "Tag",
+                            "fieldPath",
+                            "columns." + column + ".tags",
+                            "suggestedValue",
+                            "[{\"tagFQN\":\"PII.Sensitive\",\"source\":\"Classification\","
+                                + "\"labelType\":\"Generated\",\"state\":\"Suggested\"}]")),
+                Task.class);
+    awaitTaskReadyForWorkflowResolution(task.getId());
+
+    Task resolved =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+    assertEquals(TaskEntityStatus.Approved, resolved.getStatus());
+    Table updated =
+        SdkClients.adminClient().tables().getByName(table.getFullyQualifiedName(), "columns,tags");
+    assertEquals(
+        List.of("PII.Sensitive"),
+        listOrEmpty(updated.getColumns().get(0).getTags()).stream()
+            .map(TagLabel::getTagFQN)
+            .toList());
+  }
+
+  @Test
+  void testApplySuggestionEndpointRefusesANonSuggestionTask(TestNamespace ns) {
+    Task task = createDescriptionUpdateTask(ns, "apply-non-suggestion");
+
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            SdkClients.adminClient()
+                .getHttpClient()
+                .execute(
+                    HttpMethod.PUT,
+                    "/v1/tasks/" + task.getId() + "/suggestion/apply",
+                    null,
+                    Task.class));
+    assertEquals(
+        TaskEntityStatus.Open,
+        SdkClients.adminClient().tasks().get(task.getId().toString()).getStatus());
+  }
+
+  @Test
+  void testBulkAssignReplacesTheAssignees(TestNamespace ns) {
+    SharedEntities shared = SharedEntities.get();
+    Task task = createDescriptionUpdateTask(ns, "bulk-assign");
+
+    BulkTaskOperationResult result =
+        runBulk(
+            new BulkTaskOperation()
+                .withTaskIds(List.of(task.getId().toString()))
+                .withOperation(BulkTaskOperationType.Assign)
+                .withParams(
+                    new BulkTaskOperationParams()
+                        .withAssignees(List.of(shared.USER2.getFullyQualifiedName()))));
+
+    assertEquals(1, result.getSuccessful());
+    assertEquals(0, result.getFailed());
+    Task reassigned = SdkClients.adminClient().tasks().get(task.getId().toString(), "assignees");
+    assertEquals(
+        List.of(shared.USER2.getName()),
+        reassigned.getAssignees().stream().map(EntityReference::getName).toList());
+  }
+
+  @Test
+  void testBulkOperationReportsEachTasksOutcome(TestNamespace ns) {
+    Task task = createDescriptionUpdateTask(ns, "bulk-partial");
+    awaitTaskReadyForWorkflowResolution(task.getId());
+    String missing = "00000000-0000-0000-0000-000000000000";
+
+    BulkTaskOperationResult result =
+        runBulk(
+            new BulkTaskOperation()
+                .withTaskIds(List.of(task.getId().toString(), missing))
+                .withOperation(BulkTaskOperationType.Approve));
+
+    assertEquals(2, result.getTotalRequested());
+    assertEquals(1, result.getSuccessful());
+    assertEquals(1, result.getFailed());
+    Map<String, BulkTaskOperationResultItem> byTask =
+        result.getResults().stream()
+            .collect(Collectors.toMap(BulkTaskOperationResultItem::getTaskId, item -> item));
+    assertEquals(
+        BulkTaskOperationResultItem.Status.SUCCESS,
+        byTask.get(task.getId().toString()).getStatus());
+    assertEquals(BulkTaskOperationResultItem.Status.FAILED, byTask.get(missing).getStatus());
+    assertNotNull(byTask.get(missing).getError());
+  }
+
+  /** A description update about a new table, assigned to shared user1. */
+  private Task createDescriptionUpdateTask(TestNamespace ns, String name) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+
+    return SdkClients.adminClient()
+        .tasks()
+        .create(
+            new CreateTask()
+                .withName(ns.prefix(name))
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.DescriptionUpdate)
+                .withAbout(entityLink("table", table.getFullyQualifiedName()))
+                .withAssignees(List.of(SharedEntities.get().USER1.getFullyQualifiedName()))
+                .withPayload(
+                    new DescriptionUpdatePayload()
+                        .withFieldPath("description")
+                        .withNewDescription("Description from " + name)));
+  }
+
+  private static BulkTaskOperationResult runBulk(BulkTaskOperation operation) {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(HttpMethod.POST, "/v1/tasks/bulk", operation, BulkTaskOperationResult.class);
   }
 
   @Test

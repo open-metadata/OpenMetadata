@@ -14,6 +14,7 @@ import { applyPatch, deepClone, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { CreateTask } from '../../../generated/api/tasks/createTask';
 import { ResolveTask } from '../../../generated/api/tasks/resolveTask';
+import { TaskFormSchema } from '../../../generated/entity/feed/taskFormSchema';
 import {
   Task,
   TaskCategory,
@@ -25,6 +26,16 @@ import { EntityReference } from '../../../generated/type/entityReference';
 import { uid } from '../fixtures/entities';
 import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
+
+/** The task form schemas the server seeds (`json/data/taskFormSchemas`), by name. */
+const SEEDED_FORMS: Record<string, TaskFormSchema> = Object.fromEntries(
+  Object.values(
+    import.meta.glob<TaskFormSchema>(
+      '../../../../../../../../../openmetadata-service/src/main/resources/json/data/taskFormSchemas/*.json',
+      { eager: true, import: 'default' }
+    )
+  ).map((form) => [form.name, form])
+);
 
 /** The statuses `statusGroup=open` lists; every other status is closed. */
 const OPEN = [TaskStatus.Open, TaskStatus.InProgress, TaskStatus.Pending];
@@ -47,6 +58,23 @@ export const tableRef = (fqn: string, id: string): EntityReference => ({
   name: fqn.split('.').pop(),
   fullyQualifiedName: fqn,
 });
+
+/**
+ * The entity a new task is about, from its `<#E::type::fqn>` link, as the
+ * server resolves it.
+ */
+const aboutRef = (about: string | undefined, i: number): EntityReference => {
+  const [type, fqn] = String(about)
+    .replace(/^<#E::|>$/g, '')
+    .split('::');
+
+  return {
+    id: uid('7d3e4f5e', i),
+    type,
+    name: fqn?.split('.').pop(),
+    fullyQualifiedName: fqn,
+  };
+};
 
 /** A task as the server returns it, filed by `createdBy` about `about`. */
 export const taskOf = (
@@ -163,6 +191,14 @@ export const serveTasks = (
     http.get('/api/v1/taskFormSchemas', () =>
       HttpResponse.json({ data: [], paging: { total: 0 } })
     ),
+    // The forms the server seeds, by name: what a task's panel renders from.
+    http.get('/api/v1/taskFormSchemas/name/:name', ({ params }) => {
+      const seeded = SEEDED_FORMS[String(params.name)];
+
+      return seeded
+        ? HttpResponse.json(seeded)
+        : HttpResponse.json({ code: 404 }, { status: 404 });
+    }),
     http.get('/api/v1/tasks/count', ({ request }) => {
       const params = new URL(request.url).searchParams;
       const all = [...store.values()].filter(matches(params));
@@ -196,7 +232,7 @@ export const serveTasks = (
       const body = (await request.json()) as CreateTask;
       server.created.push(body);
       next += 1;
-      const task = taskOf(next, body.about as unknown as EntityReference, {
+      const task = taskOf(next, aboutRef(body.about, next), {
         name: body.name,
         type: body.type as unknown as TaskType,
         category: body.category as unknown as TaskCategory,
