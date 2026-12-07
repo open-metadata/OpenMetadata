@@ -241,8 +241,8 @@ type CardComponent = typeof CardBase & {
  * **What it is:** a bordered panel with optional `Card.Header` (title, subtitle, `extra` actions),
  * `Card.Content` and `Card.Footer`.
  *
- * **Use for** any panel, tile or clickable item: KPI tiles, item cards in a grid, section panels on
- * detail pages. **Don't use** a `div` with `rounded-xl border p-4`. Inside a modal, drawer or
+ * **Use for** any panel, tile or clickable item: item cards in a grid, section panels on detail
+ * pages. A metric tile is a `StatCard`. **Don't use** a `div` with `rounded-xl border p-4`. Inside a modal, drawer or
  * another surface panel, use `variant="muted"`
  * (ADR:2026-11-05-nested-cards-sit-one-step-off-their-panel); a card on the page keeps the default.
  *

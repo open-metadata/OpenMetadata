@@ -20,6 +20,7 @@ import {
 } from '../components/application/modals/modal';
 import { PageLayout } from '../components/application/page-layout/page-layout';
 import { PaginationCardWithControls } from '../components/application/pagination/pagination';
+import { StatCard } from '../components/application/stat-card/stat-card';
 import { Table, TableCard } from '../components/application/table/table';
 import { Badge, BadgeWithDot } from '../components/base/badges/badges';
 import { Box } from '../components/base/box/box';
@@ -75,41 +76,26 @@ const AiShellFrame = ({ children }: { children: React.ReactNode }) => (
 );
 
 const KPIS = [
-  { color: 'brand', icon: Zap, label: 'Active automations', value: '24' },
+  { icon: Zap, label: 'Active automations', tone: 'brand', value: '24' },
   {
-    color: 'success',
     icon: CheckCircle,
     label: 'Runs succeeded',
+    tone: 'success',
     value: '1,284',
   },
-  { color: 'warning', icon: Clock, label: 'Awaiting review', value: '7' },
+  { icon: Clock, label: 'Awaiting review', tone: 'warning', value: '7' },
 ] as const;
 
 const KpiRow = () => (
   <Grid colGap="4">
     {KPIS.map((kpi) => (
       <Grid.Item key={kpi.label} span={8}>
-        <Card size="sm">
-          <Card.Content>
-            <Box align="center" gap={4}>
-              <FeaturedIcon
-                color={kpi.color}
-                icon={kpi.icon}
-                shape="square"
-                size="md"
-                theme="light"
-              />
-              <Box direction="col">
-                <Typography size="display-xs" weight="semibold">
-                  {kpi.value}
-                </Typography>
-                <Typography color="secondary" size="text-xs">
-                  {kpi.label}
-                </Typography>
-              </Box>
-            </Box>
-          </Card.Content>
-        </Card>
+        <StatCard
+          icon={kpi.icon}
+          label={kpi.label}
+          tone={kpi.tone}
+          value={kpi.value}
+        />
       </Grid.Item>
     ))}
   </Grid>

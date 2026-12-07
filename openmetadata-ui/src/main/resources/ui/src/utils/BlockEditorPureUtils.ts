@@ -11,10 +11,9 @@
  *  limitations under the License.
  */
 
-import githubShortcodes from 'emojibase-data/en/shortcodes/github.json';
-import emojiHexcodes from 'emojibase-data/meta/hexcodes.json';
 import { findLastIndex, isEmpty, sumBy } from 'lodash';
 import { Marked, Renderer } from 'marked';
+import emojiShortcodes from '../constants/common/emojiShortcodes.json';
 import { ENTITY_URL_MAP } from '../constants/Feeds.constants';
 import {
   getEntityDetail,
@@ -181,24 +180,9 @@ export const isHTMLString = (content: string) => {
   }
 };
 
-const shortcodeEntries: [string, string | string[]][] =
-  Object.entries(githubShortcodes);
-const emojiVariants: Record<string, Record<string, number>> = emojiHexcodes;
-
-const emojiByShortcode = new Map(
-  shortcodeEntries.flatMap(([hexcode, names]) => {
-    // Use the fully qualified sequence so text-default characters render as emoji.
-    const fullyQualified = Object.entries(emojiVariants[hexcode] ?? {}).find(
-      ([, qualification]) => qualification === 0
-    )?.[0];
-    const codepoints = (fullyQualified ?? hexcode)
-      .split('-')
-      .map((value) => parseInt(value, 16));
-    const emoji = String.fromCodePoint(...codepoints);
-    const aliases = typeof names === 'string' ? [names] : names;
-
-    return aliases.map((name) => [name, emoji] as const);
-  })
+// Generated from emojibase-data by scripts/generate-emoji-shortcodes.mjs.
+const emojiByShortcode = new Map<string, string>(
+  Object.entries(emojiShortcodes)
 );
 const defaultMarkdownRenderer = new Renderer();
 

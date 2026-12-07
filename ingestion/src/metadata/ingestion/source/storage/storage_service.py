@@ -65,7 +65,6 @@ from metadata.ingestion.source.connections import (
     run_test_connection,
     test_connection_common,
 )
-from metadata.ingestion.source.database.glue.models import Column
 from metadata.readers.dataframe.models import DatalakeTableSchemaWrapper
 from metadata.readers.dataframe.reader_factory import SupportedTypes
 from metadata.readers.models import ConfigSource
@@ -200,6 +199,10 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         super().__init__()
         self.config = config
         self.metadata = metadata
+        # Set when a bucket listing failed or was truncated mid-run. The container
+        # source state then misses live containers, so deletion must be skipped.
+        # Every listing path sets it on failure: ADR:2026-12-02-a-storage-run-with-an-incomplete-listing-deletes-no-containers
+        self._listing_incomplete: bool = False
         self.service_connection = self.config.serviceConnection.root.config
         self.source_config: StorageServiceMetadataPipeline = self.config.sourceConfig.config
         self.inference_limits = InferenceLimits.from_source_config(self.source_config)
@@ -438,8 +441,12 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
             test_connection_common(self.metadata, self.connection_obj, self.service_connection)
 
     def mark_containers_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
-        """Method to mark the containers as deleted"""
-        if self.source_config.markDeletedContainers:
+        """Mark containers missing from this run as deleted, unless a listing was incomplete"""
+        if self.source_config.markDeletedContainers and self._listing_incomplete:
+            logger.warning(
+                "Skipping container deletion because a bucket listing failed; the container source state is incomplete."
+            )
+        elif self.source_config.markDeletedContainers:
             yield from delete_entity_from_source(
                 metadata=self.metadata,
                 entity_type=Container,
@@ -505,7 +512,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         *,
         limits: InferenceLimits = NO_LIMITS,
         report: InferenceReport | None = None,
-    ) -> list[Column]:
+    ) -> list[TableColumn]:
         """Extract Column related metadata from s3"""
         data_structure_details, raw_data = fetch_dataframe_first_chunk(
             config_source=config_source,
@@ -557,30 +564,65 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         config_source: ConfigSource,
         client: Any,
         session: Any = None,
-    ) -> list[Column] | None:
-        """Get the columns from the file and partition information"""
-        inference_report = InferenceReport()
-        extracted_cols = self.extract_column_definitions(
-            container_name,
-            sample_key,
-            config_source,
-            client,
-            metadata_entry,
-            session,
-            limits=self.inference_limits,
-            report=inference_report,
+    ) -> list[TableColumn] | None:
+        """Single-sample entry point, still called by the Collate ADLS connector"""
+        return self._get_columns_from_samples(
+            container_name, [sample_key], metadata_entry, config_source, client, session
         )
-        inference_report.emit(self.status, f"{container_name}/{sample_key}", self.inference_limits)
+
+    def _get_columns_from_samples(
+        self,
+        container_name: str,
+        sample_keys: list[str],
+        metadata_entry: MetadataEntry,
+        config_source: ConfigSource,
+        client: Any,
+        session: Any = None,
+    ) -> list[TableColumn] | None:
+        """Partition columns plus the columns of the first sample file that yields any"""
+        extracted_cols: list[TableColumn] = []
+        read_errors: list[Exception] = []
+        for sample_key in sample_keys:
+            inference_report = InferenceReport()
+            try:
+                extracted_cols = (
+                    self.extract_column_definitions(
+                        container_name,
+                        sample_key,
+                        config_source,
+                        client,
+                        metadata_entry,
+                        session,
+                        limits=self.inference_limits,
+                        report=inference_report,
+                    )
+                    or []
+                )
+            except Exception as exc:
+                logger.debug(traceback.format_exc())
+                logger.warning("Could not infer columns from [%s/%s]: %s", container_name, sample_key, exc)
+                read_errors.append(exc)
+                extracted_cols = []
+            inference_report.emit(self.status, f"{container_name}/{sample_key}", self.inference_limits)
+            if extracted_cols:
+                break
+        if read_errors and len(read_errors) == len(sample_keys):
+            # every sample failed to parse: surface it the way a single-file read failure always was
+            raise read_errors[-1]
+        if not extracted_cols:
+            self.status.warning(
+                f"{container_name}/{metadata_entry.dataPath.strip(KEY_SEPARATOR)}",
+                f"No columns could be inferred from the sampled files {sample_keys}; they may be empty",
+            )
         partition_cols = self._partition_columns_to_table_columns(metadata_entry.partitionColumns)
-        return partition_cols + (extracted_cols or [])
+        return partition_cols + extracted_cols
 
     def list_keys(self, bucket_name: str, prefix: str) -> Iterable[tuple[str, int]]:
         """List (key, size_bytes) pairs for files under prefix.
 
         Must be overridden by each provider to enable glob-style
-        ``dataPath`` expansion. Currently implemented for **S3 only**.
-        GCS and Azure support are tracked as follow-ups — until then,
-        glob patterns on those providers will log a warning and match
+        ``dataPath`` expansion. Implemented for S3 and GCS; on providers
+        without an override, glob patterns log a warning and match
         nothing (literal paths still work).
 
         Returns an empty iterable by default so providers that have
@@ -611,10 +653,13 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         for key, size in self.list_keys(bucket_name, static_prefix):
             scanned += 1
             if scanned > MAX_KEYS_PER_GLOB:
+                self._listing_incomplete = True
                 logger.warning(
-                    f"Glob '{pattern}' scanned {MAX_KEYS_PER_GLOB:,} keys in "
-                    f"bucket '{bucket_name}' without completing. Stopping to "
-                    f"avoid excessive API usage — narrow the pattern."
+                    "Glob '%s' scanned %s keys in bucket '%s' without completing. Stopping to avoid "
+                    "excessive API usage, and skipping container deletion for this run — narrow the pattern.",
+                    pattern,
+                    f"{MAX_KEYS_PER_GLOB:,}",
+                    bucket_name,
                 )
                 break
             if set(key.split(KEY_SEPARATOR)) & exclude_paths:
@@ -626,11 +671,10 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
 
         if not matched:
             logger.info(
-                f"No files matched glob '{pattern}' in bucket "
-                f"'{bucket_name}'. If this is unexpected, verify that "
-                f"glob dataPath is supported on your storage provider "
-                f"(currently S3 only — GCS/Azure require a list_keys "
-                f"override)."
+                "No files matched glob '%s' in bucket '%s'. If this is unexpected, verify that "
+                "glob dataPath is supported on your storage provider (S3 and GCS only).",
+                pattern,
+                bucket_name,
             )
             return
 
@@ -716,6 +760,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
             try:
                 result.extend(self.expand_entry(bucket_name, entry))
             except Exception as exc:
+                self._listing_incomplete = True
                 msg = (
                     f"Failed to expand manifest entry with dataPath "
                     f"'{entry.dataPath}' in bucket '{bucket_name}': "

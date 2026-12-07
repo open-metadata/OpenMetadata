@@ -195,11 +195,11 @@ interface FeaturedIconProps {
 /**
  * **What it is:** an icon inside a tinted circle or square.
  *
- * **Use for** the leading visual of KPI tiles, item cards, dialogs, empty states and page headers.
+ * **Use for** the leading visual of item cards, dialogs, empty states and page headers.
  * **Don't use** a hand-made `div` with `rounded-xl bg-…` around an icon.
  *
  * **In AI mode:** `shape="square" size="md" theme="light"` is the icon tile;
- * `color="brand"` for AI and primary items, `gray` for neutral ones, success/warning for KPI
+ * `color="brand"` for AI and primary items, `gray` for neutral ones, success/warning for status
  * meaning. AI items use `icon={Stars02}` (the sparkle).
  */
 export const FeaturedIcon = forwardRef<

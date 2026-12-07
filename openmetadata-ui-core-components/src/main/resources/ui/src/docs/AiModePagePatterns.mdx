@@ -31,7 +31,7 @@ Most used first, across OpenMetadata and Collate. Icons come from
 | `Tabs`                                                            | `type="underline" size="sm"` for page tabs, `type="button-border" size="sm"` for in-page filters                  |
 | `Dropdown`                                                        | Action and ⋯ menus                                                                                                |
 | `Dialog` + `Modal` + `ModalOverlay`                               | Every modal                                                                                                       |
-| `FeaturedIcon`                                                    | The icon tile on cards, KPI tiles, page headers and dialogs                                                       |
+| `FeaturedIcon`                                                    | The icon tile on cards, page headers and dialogs                                                                  |
 | `PageLayout` (+ `.PageHeader`)                                    | Every page                                                                                                        |
 | `Tooltip`                                                         | Hover hints                                                                                                       |
 | `Toggle`, `Select`, `TextArea`                                    | Forms and settings                                                                                                |
@@ -65,7 +65,7 @@ PageLayout (scroll="page", className="tw:gap-y-4")
 │    footer: tabs (underline, sm) — optional
 └─ PageLayout.Content
      └─ Box direction="col" gap={4} className="tw:px-2"
-          ├─ KPI row: Grid colGap="4" > Grid.Item span={8} > Card size="sm"
+          ├─ KPI row: Grid colGap="4" > Grid.Item span={8} > StatCard
           ├─ toolbar: Input sm + FilterSelect bordered triggerVariant="button" + ButtonGroup (grid/list)
           └─ Grid gap="4" > Grid.Item span={8} > Card isClickable (operable)   — or —   TableCard > Table
 ```
@@ -108,7 +108,7 @@ PageLayout scroll="page"
 
 | Composition                     | Built from                                                                                                                                                                                                                                                                                  |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **KPI tile**                    | `Card size="sm"` > `Card.Content` > `Box align="center" gap={4}` > `FeaturedIcon shape="square" size="md" theme="light"` + `Box direction="col"` [value `display-xs` semibold, label `text-xs` secondary]                                                                                   |
+| **KPI tile**                    | `StatCard` (`label`, `value`, `icon`, `tone`, optional `trend` and `description`); several side by side in a `Grid` make a stat row                                                                                                                                                         |
 | **Item card**                   | `Card isClickable size="sm"` made operable (link, or `role="button"` + `tabIndex={0}` + Enter/Space) > `Box direction="col" gap={3}` > icon tile + status badge row, title `text-sm` semibold, description `text-xs` `color="secondary"` `ellipsis={{ rows: 2 }}`, meta `text-xs` secondary |
 | **List row / first table cell** | icon or `Avatar` + `Box direction="col"` [name `text-sm` medium, meta `text-xs` `color="secondary"`]                                                                                                                                                                                        |
 | **Section header with count**   | `Typography text-sm semibold` + `Badge color="gray" size="sm"`                                                                                                                                                                                                                              |

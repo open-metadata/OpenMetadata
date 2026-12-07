@@ -42,8 +42,9 @@ const CsvWorkflowHeader = ({
       ...(hasCurrentBreadcrumb ? [] : [{ name: currentLabel, url: '' }]),
     ];
 
-    return links.map(({ name, url }) => ({
-      id: name,
+    // Names can repeat or be empty, so the position keeps ids unique.
+    return links.map(({ name, url }, index) => ({
+      id: `${index}-${name}`,
       label: name,
       href: typeof url === 'string' && url ? url : undefined,
     }));
