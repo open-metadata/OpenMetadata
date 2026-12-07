@@ -12,12 +12,14 @@
  */
 import { AxiosError } from 'axios';
 import { useCallback, useState } from 'react';
+import { isClientError } from '../../../../utils/APIUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 
 /**
  * The confirm step before deleting a comment: `requestDelete` opens the
  * dialog, and `modalProps` drive DeleteModal. A failed delete shows the error
- * and leaves the dialog open, so it can be retried or cancelled.
+ * and leaves the dialog open, so it can be retried or cancelled, unless the
+ * error is a 4xx: a retry would only fail again and stack the same toast.
  */
 export const useConfirmDelete = (deleteComment: () => Promise<unknown>) => {
   const [open, setOpen] = useState(false);
@@ -30,6 +32,7 @@ export const useConfirmDelete = (deleteComment: () => Promise<unknown>) => {
       setOpen(false);
     } catch (error) {
       showErrorToast(error as AxiosError);
+      setOpen(!isClientError(error));
     } finally {
       setIsDeleting(false);
     }
