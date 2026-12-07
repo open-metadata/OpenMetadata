@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2017 endpoints** across 75 resource packages · 2007 carry a summary.
+**2039 endpoints** across 75 resource packages · 2029 carry a summary.
 
 ## (root)
 
@@ -1080,6 +1080,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/glossaries/{id}` | Get a glossary by Id |
 | `PATCH` | `/v1/glossaries/{id}` | Update a glossary |
 | `GET` | `/v1/glossaries/{id}/exportOntology` | Export a glossary as an ontology |
+| `GET` | `/v1/glossaries/{id}/propertyDefinitions/{name}/impact` | Preview the effect of changing a glossary property |
 | `POST` | `/v1/glossaries/{id}/sparql` | Query one glossary ontology |
 | `GET` | `/v1/glossaries/{id}/versions` | List glossary versions |
 | `GET` | `/v1/glossaries/{id}/versions/{version}` | Get a version of the glossaries |
@@ -1112,6 +1113,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/glossaryTerms/{id}/assets/remove` | Bulk Remove Glossary Term from Assets |
 | `PUT` | `/v1/glossaryTerms/{id}/moveAsync` | Move a glossary term to a new parent or glossary |
 | `GET` | `/v1/glossaryTerms/{id}/pendingAssets` | List assets this glossary term is pending on |
+| `GET` | `/v1/glossaryTerms/{id}/propertyDefinitions/{name}/impact` | Preview the effect of changing a term property |
 | `POST` | `/v1/glossaryTerms/{id}/relations` | Add a typed relation to another glossary term |
 | `DELETE` | `/v1/glossaryTerms/{id}/relations/id/{relationshipId}` | Remove one glossary-term relationship by its stable ID |
 | `PUT` | `/v1/glossaryTerms/{id}/relations/id/{relationshipId}` | Update one glossary-term relationship by its stable ID |
@@ -1371,6 +1373,9 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/ontologies/{id}/activation` | Activate an approved ontology release or roll back to an older release |
 | `GET` | `/v1/ontologies/{id}/dataGraph` | Get one page of bound concepts ranked by binding count, each with the assets the caller may view |
 | `POST` | `/v1/ontologies/{id}/dataGraph/pages` | Read a graph page with bounded topology over loaded concept prefixes |
+| `GET` | `/v1/ontologies/{id}/declinedDefinitions` | List the definitions declined for an ontology |
+| `POST` | `/v1/ontologies/{id}/declinedDefinitions` | Decline the definitions of operations of a change set |
+| `POST` | `/v1/ontologies/{id}/declinedDefinitions/match` | Match candidate operations against the declined definitions |
 | `GET` | `/v1/ontologies/{id}/export` | Export the unpublished working content of an ontology |
 | `POST` | `/v1/ontologies/{id}/imports/preview` | Preview a local RDF or native CSV file as native ontology draft operations |
 | `GET` | `/v1/ontologies/{id}/library/jobs/{jobId}` | Get a library install job of this ontology |
@@ -1443,6 +1448,11 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/ontologyConcepts/{id}/bindings/{assetType}/{assetId}` | Remove one concept catalog association |
 | `GET` | `/v1/ontologyConcepts/{id}/deleteImpact` | List the children, relationships, rules and blockers that deleting a concept touches |
 | `POST` | `/v1/ontologyConcepts/{id}/query` | Generate SQL over the concept's bound tables, joined along search-around hops |
+| `GET` | `/v1/ontologyConcepts/{id}/shapeChecks` | Say how the shapes of a class are checked on its tables |
+| `POST` | `/v1/ontologyConcepts/{id}/statements/aggregate` | Generate the SELECT that counts records of a class |
+| `POST` | `/v1/ontologyConcepts/{id}/statements/expand` | Generate the SELECT that lists the records one record relates to |
+| `POST` | `/v1/ontologyConcepts/{id}/statements/find` | Generate the SELECT that lists records of a class |
+| `POST` | `/v1/ontologyConcepts/{id}/statements/open` | Generate the SELECT that reads every bound column of one record |
 | `GET` | `/v1/ontologyConcepts/{id}/versions` | List ontology concept versions |
 | `GET` | `/v1/ontologyConcepts/{id}/versions/{version}` | Get an ontology concept version |
 | `POST` | `/v1/ontologyEditLocks/acquire` | Acquire an authoring lease |
@@ -1475,6 +1485,17 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/ontologyReleases/{id}/structure` | Check property declarations and axiom structure in a sealed release |
 | `GET` | `/v1/ontologyReleases/{id}/validation` | Validate a sealed ontology release |
 | `GET` | `/v1/ontologyReleases/{id}/versions/{version}` | Read the release header version submitted to an approval workflow |
+| `GET` | `/v1/ontologyShapes` | List ontology shapes |
+| `POST` | `/v1/ontologyShapes` | Create an ontology shape |
+| `PUT` | `/v1/ontologyShapes` | Create or update a shape |
+| `POST` | `/v1/ontologyShapes/import` | Import SHACL node shapes into an ontology's working draft |
+| `GET` | `/v1/ontologyShapes/name/{fqn}` | Get an ontology shape by name |
+| `PUT` | `/v1/ontologyShapes/restore` | Restore an ontology shape |
+| `DELETE` | `/v1/ontologyShapes/{id}` | Delete an ontology shape |
+| `GET` | `/v1/ontologyShapes/{id}` | Get an ontology shape |
+| `PATCH` | `/v1/ontologyShapes/{id}` | Patch an ontology shape |
+| `GET` | `/v1/ontologyShapes/{id}/versions` | List shape versions |
+| `GET` | `/v1/ontologyShapes/{id}/versions/{version}` | Get a shape version |
 | `GET` | `/v1/relationshipTypes` | List relationship types |
 | `POST` | `/v1/relationshipTypes` | Create a relationship type |
 | `PUT` | `/v1/relationshipTypes` | Create or update a relationship type |
