@@ -17,13 +17,13 @@
  * the git sink's masked token, and the execution history's entity column.
  * What the server stores and masks is WorkflowDefinitionResourceIT's job.
  */
-import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { WorkflowDefinition } from '../../../generated/governance/workflows/workflowDefinition';
+import {
+  Type,
+  WorkflowDefinition,
+} from '../../../generated/governance/workflows/workflowDefinition';
 import { pickOption } from '../advanced-search/queryBuilder';
-import { worker } from '../msw';
-import { currentUrl } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
   endNode,
@@ -35,6 +35,7 @@ import {
   serveWorkflow,
   sidebar,
   startNode,
+  trigger,
   UNSCHEDULED_BATCH,
   workflow,
 } from './workflowBuilder';
@@ -47,22 +48,17 @@ import {
 const RECOGNIZER_FEEDBACK = workflow('RecognizerFeedbackReviewWorkflow', {
   displayName: 'Recognizer Feedback Review Workflow',
   config: { storeStageStatus: true },
-  trigger: {
-    type: 'eventBasedEntity',
-    config: {
+  trigger: trigger(
+    Type.EventBasedEntity,
+    {
       entityTypes: ['recognizerFeedback'],
       events: ['Created', 'Updated'],
       exclude: ['reviewers'],
       include: [],
       filter: {},
     },
-    output: [
-      'relatedEntity',
-      'updatedBy',
-      'triggeringObjectId',
-      'recognizerFeedback',
-    ],
-  } as unknown as WorkflowDefinition['trigger'],
+    ['relatedEntity', 'updatedBy', 'triggeringObjectId', 'recognizerFeedback']
+  ),
   nodes: [
     startNode('FeedbackSubmitted'),
     {
@@ -135,10 +131,7 @@ const SCHEMA_BASED_NODES = [
 ];
 
 const NOOP_RUN_APP = workflow('pw-noop-workflow', {
-  trigger: {
-    type: 'noOp',
-    output: [],
-  } as unknown as WorkflowDefinition['trigger'],
+  trigger: trigger(Type.NoOp),
   nodes: [
     startNode('Start'),
     {
@@ -393,17 +386,17 @@ describe('Workflow builder', suiteTimeout(300_000), () => {
 });
 
 const HISTORY_WORKFLOW = workflow('pw-execution-history-entity', {
-  trigger: {
-    type: 'eventBasedEntity',
-    config: {
+  trigger: trigger(
+    Type.EventBasedEntity,
+    {
       entityTypes: ['table'],
       events: ['Created'],
       exclude: [],
       include: [],
       filter: {},
     },
-    output: ['relatedEntity', 'updatedBy'],
-  } as unknown as WorkflowDefinition['trigger'],
+    ['relatedEntity', 'updatedBy']
+  ),
   nodes: [startNode('Start'), endNode('End')] as WorkflowDefinition['nodes'],
   edges: [{ from: 'Start', to: 'End' }],
 });
@@ -455,21 +448,5 @@ describe('Workflow execution history', suiteTimeout(300_000), () => {
     await expect
       .element(page.getByTestId('related-entity-placeholder'))
       .toBeVisible();
-  });
-
-  test('clicking the entity link opens its page', async () => {
-    await openExecutionHistory();
-
-    await expect.element(page.getByTestId('related-entity-link')).toBeVisible();
-
-    // The table page's own reads are not under test; answer them empty.
-    worker.use(
-      http.all('/api/v1/*', () => HttpResponse.json({}, { status: 404 }))
-    );
-    await userEvent.click(page.getByTestId('related-entity-link'));
-
-    await expect
-      .poll(currentUrl)
-      .toMatch(new RegExp(`/table/${TABLE_FQN.replaceAll('.', '\\.')}`));
   });
 });

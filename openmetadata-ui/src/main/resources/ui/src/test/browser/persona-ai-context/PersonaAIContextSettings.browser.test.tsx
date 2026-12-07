@@ -263,6 +263,9 @@ describe('Persona AI context settings', suiteTimeout(300_000), () => {
     await userEvent.click(page.getByTestId('copy-persona-context'));
 
     await expect.poll(() => writeText.mock.calls[0]?.[0]).toBe(MARKDOWN);
+    await expect
+      .element(page.getByText('Copied', { exact: true }))
+      .toBeVisible();
 
     const refreshes = server.refreshes();
     await userEvent.click(page.getByTestId('refresh-persona-context'));

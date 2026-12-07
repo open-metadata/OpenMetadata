@@ -876,7 +876,43 @@ describe('Teams › default persona', suiteTimeout(150_000), () => {
       .toBeUndefined();
     await expect
       .element(page.getByTestId('team-persona'))
+      .toHaveTextContent('No persona assigned');
+    await expect
+      .element(page.getByTestId('team-persona'))
       .not.toHaveTextContent(TEAM_PERSONAS[1].displayName);
+  });
+
+  test("a member with no default persona of their own does not get the team's as default", async () => {
+    const teamPersona = { ...TEAM_PERSONAS[0], type: 'persona' };
+    const user = {
+      ...member(1),
+      personas: [],
+      inheritedPersonas: [teamPersona],
+    };
+    serveTeamTree(
+      [
+        {
+          ...childTeam('pw_persona_members', TeamType.Group, undefined, 4),
+          defaultPersona: teamPersona,
+          users: [{ id: user.id, type: 'user', name: user.name }],
+          userCount: 1,
+        },
+      ],
+      { members: [user] }
+    );
+    await mount(
+      '/settings/members/teams/pw_persona_members',
+      page.getByTestId('team-heading')
+    );
+    await userEvent.click(page.getByTestId('users'));
+    await userEvent.click(page.getByTestId(user.name));
+    const chip = page.getByTestId('default-persona-chip');
+
+    await expect.element(chip).toHaveTextContent('No default persona');
+    await expect
+      .element(chip)
+      .not.toHaveTextContent(TEAM_PERSONAS[0].displayName);
+    expect(chip.element().querySelector('.inherit-icon')).toBeNull();
   });
 
   test('a user without edit rights sees the team persona but cannot change it', async () => {

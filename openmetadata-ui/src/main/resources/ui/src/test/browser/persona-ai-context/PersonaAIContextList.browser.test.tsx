@@ -20,6 +20,7 @@ import { describe, expect, test } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import { Persona } from '../../../generated/entity/teams/persona';
+import { User } from '../../../generated/entity/teams/user';
 import { uid } from '../fixtures/entities';
 import { DATA_CONSUMER, servePersona } from '../fixtures/personas';
 import { networkIdle } from '../network';
@@ -61,8 +62,8 @@ const secondPage: Persona = {
 const row = (persona: Persona) =>
   page.getByTestId(`ai-context-persona-${persona.name}`);
 
-const openList = async (user = DATA_CONSUMER.user, admin = true) => {
-  await renderWithToasts(LIST_URL, admin ? undefined : user);
+const openList = async (user?: User) => {
+  await renderWithToasts(LIST_URL, user);
 
   await expect
     .element(row(listed).or(row(secondPage)), { timeout: scaled(60_000) })
@@ -117,7 +118,7 @@ describe('Persona AI context list', suiteTimeout(300_000), () => {
   test('a non-admin cannot toggle context and never requests cache status', async () => {
     servePersona(DATA_CONSUMER);
     const server = servePersonaList([[listed]]);
-    await openList(DATA_CONSUMER.user, false);
+    await openList(DATA_CONSUMER.user);
     await networkIdle();
 
     expect(server.personaReads).toHaveLength(1);

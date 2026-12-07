@@ -308,6 +308,10 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
     await expect.element(page.getByText(/27 entities matched/)).toBeVisible();
 
     await pickEntityType('Glossary Term');
+
+    await expect.element(fullyRendered).toBeChecked();
+    await expect.element(fullyRendered).toBeDisabled();
+
     for (const section of [
       'Definition',
       'Synonyms',
@@ -321,6 +325,10 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
     }
 
     await expect.element(page.getByText(/143 entities matched/)).toBeVisible();
+    // overflowY: auto alone also passes when nothing overflows.
+    expect(body.element().scrollHeight).toBeGreaterThan(
+      body.element().clientHeight
+    );
 
     await pickEntityType('Table');
     for (const section of [

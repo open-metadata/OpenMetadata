@@ -91,8 +91,9 @@ test.describe.serial('Persona AI Context — persona table', () => {
 
   test(
     'toggling Enabled saves it to the backend without opening the persona',
-    migratedTo.browser(
-      'src/test/browser/persona-ai-context/PersonaAIContextList.browser.test.tsx'
+    migratedTo.split(
+      'src/test/browser/persona-ai-context/PersonaAIContextList.browser.test.tsx',
+      'PersonaAIContextIT#promptSurvivesASettingsOnlyUpdateAndClearsWhenBlank'
     ),
     async ({ adminPage: page, browser }) => {
       const row = await findPersonaAIContextRow(page, persona.data.name);

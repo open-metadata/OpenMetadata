@@ -20,10 +20,13 @@
 import { describe, expect, test } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
+import { Persona } from '../../../generated/entity/teams/persona';
 import {
   AppMode,
   PageViewMode,
 } from '../../../generated/type/personaPreferences';
+import { serveEntity } from '../fixtures/entityPage';
+import { currentUrl } from '../renderWithApp';
 import { closeToastsAfterEach, renderWithToasts } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 import { DocStore, PERSONA, serveDocStore } from './customizePage';
@@ -45,8 +48,21 @@ const saveButton = () => page.getByTestId('save-button');
 const radio = (mode: string) =>
   page.getByTestId(`app-mode-option-${mode}`).getByRole('radio');
 
-const openAppLayout = async () => {
-  await renderWithToasts(LAYOUT_URL);
+const openAppLayout = async ({ fromPersonaPage = false } = {}) => {
+  if (fromPersonaPage) {
+    serveEntity<Persona>('personas', PERSONA);
+    await renderWithToasts(`/settings/persona/${PERSONA.name}`);
+
+    await expect
+      .element(page.getByTestId('app-layout'), { timeout: scaled(60_000) })
+      .toBeVisible();
+
+    await userEvent.click(page.getByTestId('app-layout'));
+
+    await expect.poll(currentUrl).toMatch(/\/app-layout$/);
+  } else {
+    await renderWithToasts(LAYOUT_URL);
+  }
 
   await expect
     .element(page.getByTestId('app-mode-radio-group'), {
@@ -61,7 +77,7 @@ const preferencesOf = (store: DocStore) =>
 describe('Persona App Layout page', suiteTimeout(300_000), () => {
   test('an admin saves App Layout settings and they persist', async () => {
     const store = serveDocStore(PERSONA, layoutDocument({}));
-    await openAppLayout();
+    await openAppLayout({ fromPersonaPage: true });
 
     await expect.element(saveButton()).toBeDisabled();
 

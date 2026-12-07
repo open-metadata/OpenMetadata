@@ -804,6 +804,10 @@ class PersonaAIContextIT extends McpTestBase {
       assertThat(page.path("content").asText()).doesNotContain(prompt);
 
       put(ownedContextPath, settings(false), PersonaContextDefinition.class);
+      PersonaContextDefinition storedDisabled =
+          get(ownedContextPath, PersonaContextDefinition.class);
+      assertThat(storedDisabled.getEnabled()).isFalse();
+      assertThat(storedDisabled.getPrompt()).isEqualTo(prompt);
       JsonNode disabled =
           OBJECT_MAPPER.readTree(
               getResponse(documentPath + "?format=json&refresh=true", authToken).body());

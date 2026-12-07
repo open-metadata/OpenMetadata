@@ -533,7 +533,7 @@ test.describe.serial('Team persona setting flow', () => {
     'Set default persona for team should work properly',
     migratedTo.split(
       'src/test/browser/teams/TeamDetails.browser.test.tsx',
-      'TeamDefaultPersonaIT#test_userDefaultPersonaIndependentOfTeamPersona'
+      'TeamDefaultPersonaIT#test_teamPersonaIsNotAppliedAsDefaultOfMemberWithoutOne'
     ),
     async ({ adminPage }) => {
       test.slow(true);

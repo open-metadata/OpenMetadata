@@ -13,7 +13,11 @@
 import { http, HttpResponse } from 'msw';
 import { expect } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { WorkflowDefinition } from '../../../generated/governance/workflows/workflowDefinition';
+import {
+  TriggerObject,
+  Type,
+  WorkflowDefinition,
+} from '../../../generated/governance/workflows/workflowDefinition';
 import '../entity-matrix/entityMatrix';
 import { uid } from '../fixtures/entities';
 import { worker } from '../msw';
@@ -51,17 +55,23 @@ export const workflow = (
     ...parts,
   } as WorkflowDefinition);
 
+export const trigger = (
+  type: Type,
+  config?: Record<string, unknown>,
+  output: string[] = []
+): TriggerObject => ({ type, config, output });
+
 /** A periodic batch that is never scheduled, so nothing it holds ever runs. */
-export const UNSCHEDULED_BATCH = {
-  type: 'periodicBatchEntity',
-  config: {
+export const UNSCHEDULED_BATCH = trigger(
+  Type.PeriodicBatchEntity,
+  {
     entityTypes: ['table'],
     schedule: { scheduleTimeline: 'None' },
     batchSize: 10,
     filters: '{}',
   },
-  output: ['relatedEntity', 'updatedBy'],
-} as unknown as WorkflowDefinition['trigger'];
+  ['relatedEntity', 'updatedBy']
+);
 
 export interface WorkflowServer {
   /** Every body the builder saved (`PUT /governance/workflowDefinitions`). */

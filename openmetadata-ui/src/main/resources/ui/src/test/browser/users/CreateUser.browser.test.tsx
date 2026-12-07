@@ -54,7 +54,9 @@ const PERSONA = {
 };
 
 const openCreateUser = async () => {
-  const server = serveUsers([person(1)]);
+  const server = serveUsers([person(1)], {
+    personas: [{ ...PERSONA, type: 'persona' }],
+  });
   const hierarchyRequests = serveTeamHierarchy(HIERARCHY);
   worker.use(
     http.get('/api/v1/roles/search', () =>
@@ -149,6 +151,18 @@ describe('Create user', suiteTimeout(150_000), () => {
     expect(server.creates[0].personas).toEqual([
       expect.objectContaining({ id: PERSONA.id, type: 'persona' }),
     ]);
+
+    await expect.poll(currentUrl).toBe('/settings/members/users');
+
+    await userEvent.click(page.getByTestId('pw_persona_user'));
+
+    await expect
+      .element(
+        page
+          .getByTestId('persona-details-card')
+          .getByRole('link', { name: PERSONA.displayName })
+      )
+      .toBeVisible();
   });
 
   test('shows the conflict when the email is already taken, and stays on the form', async () => {
