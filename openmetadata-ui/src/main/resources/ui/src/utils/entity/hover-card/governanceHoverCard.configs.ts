@@ -531,7 +531,7 @@ export const DATA_CONTRACT_HOVER_CARD_CONFIG: HoverCardConfig<DataContract> = {
         },
         {
           id: 'effective',
-          label: t('label.effective-range'),
+          label: t('label.effective'),
           value: formatEffectiveRange(
             contract.effectiveFrom,
             contract.effectiveUntil

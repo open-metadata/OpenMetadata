@@ -387,7 +387,7 @@ describe('governance hover cards', () => {
       .element(page.getByTestId('context-card-status-dot'))
       .toHaveAttribute('data-status', 'error');
 
-    await expectPills(['SLA:Fresh by 07:00', 'Quality Rules:2', '2026']);
+    await expectPills(['SLA:Fresh by 07:00', 'Quality Rules:2', 'Effective:']);
 
     await expect
       .element(page.getByTestId('context-card-row-covers'))
@@ -492,6 +492,11 @@ describe('governance hover cards', () => {
     await expect
       .element(page.getByTestId('context-card-description'))
       .toBeVisible();
+
+    // The type glyph, named for the type, like every other card's tile.
+    await expect
+      .element(page.getByTestId('context-card-icon-tile'))
+      .toHaveAttribute('aria-label', 'Concept');
 
     expect(page.getByTestId('context-card-view-more').query()).toBeNull();
   });
