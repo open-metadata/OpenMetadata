@@ -20,7 +20,6 @@ import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 
 import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.Response;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -1142,23 +1141,21 @@ public class DataContractRepository extends EntityRepository<DataContract> {
    */
   public DataContract materializeInheritedContract(
       EntityInterface<?> entity, String dataProductContractName, String user) {
+    // Name format: "<Data Product Contract> - <entity name>"
+    String contractName = dataProductContractName + " - " + entity.getName();
+    String contractFqn = entity.getFullyQualifiedName() + ".contract";
+
     DataContract newContract =
-        emptyInheritingContract(entity, dataProductContractName, UUID.randomUUID())
+        new DataContract()
+            .withId(UUID.randomUUID())
+            .withName(contractName)
+            .withFullyQualifiedName(contractFqn)
+            .withEntity(entity.getEntityReference())
+            .withEntityStatus(EntityStatus.DRAFT)
             .withUpdatedBy(user)
             .withUpdatedAt(System.currentTimeMillis());
 
     return createInternal(newContract);
-  }
-
-  // Name format: "<parent contract> - <entity name>"
-  private static DataContract emptyInheritingContract(
-      EntityInterface<?> entity, String parentContractName, UUID id) {
-    return new DataContract()
-        .withId(id)
-        .withName(parentContractName + " - " + entity.getName())
-        .withFullyQualifiedName(entity.getFullyQualifiedName() + ".contract")
-        .withEntity(entity.getEntityReference())
-        .withEntityStatus(EntityStatus.DRAFT);
   }
 
   /**
@@ -1794,44 +1791,6 @@ public class DataContractRepository extends EntityRepository<DataContract> {
     return parentContract == null
         ? entityContract
         : applyParentContract(entity, entityContract, parentContract);
-  }
-
-  /**
-   * An asset's effective contract together with the approved parent contract it inherits from.
-   *
-   * @param contract null when the asset has no contract of its own and inherits none
-   * @param parent null when the asset inherits nothing
-   */
-  public record EffectiveContract(DataContract contract, DataContract parent) {}
-
-  /**
-   * The effective contract as a document about the asset itself. An asset that only inherits is
-   * described by the empty contract validation would materialise for it, merged with its parent,
-   * so the document never carries the parent contract's id, name, owners or description.
-   *
-   * @param fields relationship fields to load on the asset's own stored contract before the merge
-   */
-  public EffectiveContract getAssetScopedEffectiveContract(
-      EntityInterface<?> entity, Fields fields) {
-    DataContract own = getEntityDataContractSafely(entity);
-    if (own != null) {
-      setFieldsInternal(own, fields);
-    }
-    DataContract parent = getInheritableContract(entity);
-    DataContract base =
-        own == null && parent != null
-            ? emptyInheritingContract(entity, parent.getName(), unmaterializedContractId(entity))
-            : own;
-    DataContract contract = parent == null ? base : mergeContracts(base, parent);
-    return new EffectiveContract(contract, parent);
-  }
-
-  // Stable across exports, and neither the parent contract's id nor any stored entity's.
-  private static UUID unmaterializedContractId(EntityInterface<?> entity) {
-    EntityReference reference = entity.getEntityReference();
-    return UUID.nameUUIDFromBytes(
-        ("dataContract:" + reference.getType() + ":" + reference.getId())
-            .getBytes(StandardCharsets.UTF_8));
   }
 
   private DataContract applyParentContract(

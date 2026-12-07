@@ -30,7 +30,7 @@ import {
 import { Column } from '../../../generated/entity/data/table';
 import { DataContractResult } from '../../../generated/entity/datacontract/dataContractResult';
 import {
-  exportEntityContractToODCSYaml,
+  exportContractToODCSYaml,
   getContractResultByResultId,
   validateContractById,
 } from '../../../rest/contractAPI';
@@ -249,7 +249,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
 }));
 
 jest.mock('../../../rest/contractAPI', () => ({
-  exportEntityContractToODCSYaml: jest.fn(),
+  exportContractToODCSYaml: jest.fn(),
   getContractResultByResultId: jest.fn(),
   validateContractById: jest.fn(),
 }));
@@ -837,13 +837,11 @@ describe('ContractDetail', () => {
       fireEvent.click(screen.getByTestId('export-odcs-contract-button'));
 
       expect(await screen.findByRole('dialog')).toBeVisible();
-      expect(exportEntityContractToODCSYaml).not.toHaveBeenCalled();
+      expect(exportContractToODCSYaml).not.toHaveBeenCalled();
     });
 
     it('should export contract to ODCS successfully', async () => {
-      (exportEntityContractToODCSYaml as jest.Mock).mockResolvedValue(
-        'yaml-content'
-      );
+      (exportContractToODCSYaml as jest.Mock).mockResolvedValue('yaml-content');
 
       render(
         <ContractDetail
@@ -868,9 +866,8 @@ describe('ContractDetail', () => {
       fireEvent.click(await screen.findByTestId('confirm-odcs-export'));
 
       await waitFor(() => {
-        expect(exportEntityContractToODCSYaml).toHaveBeenCalledWith(
-          'test-entity-id',
-          'table',
+        expect(exportContractToODCSYaml).toHaveBeenCalledWith(
+          'contract-1',
           undefined,
           'v3.1.0'
         );
@@ -884,7 +881,7 @@ describe('ContractDetail', () => {
 
     it('should show error toast when ODCS export fails', async () => {
       const error = new AxiosError('Export failed');
-      (exportEntityContractToODCSYaml as jest.Mock).mockRejectedValue(error);
+      (exportContractToODCSYaml as jest.Mock).mockRejectedValue(error);
 
       render(
         <ContractDetail
@@ -1624,7 +1621,7 @@ describe('ContractDetail', () => {
       fireEvent.click(screen.getByTestId('export-odcs-contract-button'));
 
       await waitFor(() => {
-        expect(exportEntityContractToODCSYaml).not.toHaveBeenCalled();
+        expect(exportContractToODCSYaml).not.toHaveBeenCalled();
       });
     });
   });

@@ -27,9 +27,6 @@ import {
 } from '../../utils/dataContracts';
 import { expect, test } from '../fixtures/pages';
 
-// The page exports by asset, not by contract id: an inherited contract carries its parent's id.
-const ENTITY_EXPORT_PATH = '/api/v1/dataContracts/entity/odcs/yaml';
-
 let table: TableClass;
 let contractId: string;
 
@@ -79,15 +76,15 @@ test.describe('ODCS export versions', { tag: ['@Governance'] }, () => {
     const responsePromise = page.waitForResponse(
       (response) =>
         response.request().method() === 'GET' &&
-        new URL(response.url()).pathname === ENTITY_EXPORT_PATH
+        new URL(response.url()).pathname ===
+          `/api/v1/dataContracts/${contractId}/odcs/yaml`
     );
 
     const filename = await exportContractYaml(page, 'odcs');
     const response = await responsePromise;
-    const params = new URL(response.url()).searchParams;
-    expect(params.get('entityId')).toBe(table.entityResponseData.id);
-    expect(params.get('entityType')).toBe('table');
-    expect(params.get('odcsVersion')).toBe('v3.1.0');
+    expect(new URL(response.url()).searchParams.get('odcsVersion')).toBe(
+      'v3.1.0'
+    );
     expect(response.status()).toBe(200);
     expect(load(await response.text())).toMatchObject({ apiVersion: 'v3.1.0' });
     expect(filename).toMatch(/\.odcs\.yaml$/);
@@ -149,7 +146,8 @@ test.describe('ODCS export versions', { tag: ['@Governance'] }, () => {
         const responsePromise = page.waitForResponse(
           (response) =>
             response.request().method() === 'GET' &&
-            new URL(response.url()).pathname === ENTITY_EXPORT_PATH
+            new URL(response.url()).pathname ===
+              `/api/v1/dataContracts/${contractId}/odcs/yaml`
         );
         const filename = await exportContractYaml(page, 'odcs', version);
         const response = await responsePromise;

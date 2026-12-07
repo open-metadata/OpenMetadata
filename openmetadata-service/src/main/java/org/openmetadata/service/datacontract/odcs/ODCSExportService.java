@@ -51,11 +51,8 @@ public final class ODCSExportService {
     JsonNode nativeDocument = adapter.write(contract, qualityRules.apply(contract), context);
     JsonNode restored =
         ODCSMetadataOverlay.applyVersioned(contract, adapter.preservationView(nativeDocument));
-    JsonNode materialized =
-        ODCSVersionMetadata.materialize(adapter.materialize(restored, contract), version);
-    // Marked last so the marker is the same in every version and is validated with the document.
     JsonNode document =
-        context.inheritance() == null ? materialized : context.inheritance().mark(materialized);
+        ODCSVersionMetadata.materialize(adapter.materialize(restored, contract), version);
     List<String> issues = ODCSProfiles.validate(version, document);
     return new Result(version, document, issues);
   }

@@ -42,7 +42,6 @@ import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.ContractSLA;
-import org.openmetadata.schema.api.data.ContractSecurity;
 import org.openmetadata.schema.api.data.CreateContainer;
 import org.openmetadata.schema.api.data.CreateDataContract;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
@@ -125,7 +124,6 @@ import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.datacontract.odcs.ODCSExportContext;
 import org.openmetadata.service.datacontract.odcs.ODCSExportService;
-import org.openmetadata.service.datacontract.odcs.ODCSInheritance;
 import org.openmetadata.service.datacontract.odcs.ODCSProfiles;
 import org.openmetadata.service.datacontract.odcs.ODCSPublishedSchema;
 import org.openmetadata.service.jdbi3.DataContractRepository;
@@ -10812,7 +10810,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   // ---------------------------------------------------------------------------------------------
-  // ODCS export: the stored contract by id, the effective contract by asset (#38981)
+  // ODCS export: dataProduct and domain come from the governed asset (#38981)
   // ---------------------------------------------------------------------------------------------
 
   private static final List<String> ODCS_EXPORT_VERSIONS = List.of("v3.1.0", "v3.0.2", "v2.2.2");
@@ -10820,7 +10818,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   private record GovernedTable(
       Domain domain, DataProduct product, DataContract productContract, Table table) {}
 
-  /** A table in one data product and domain whose approved contract has every inheritable part. */
+  /** A table in one data product and domain whose approved contract has an SLA to inherit. */
   private GovernedTable governedTable(TestNamespace ns, String tag) {
     OpenMetadataClient client = SdkClients.adminClient();
     Domain domain =
@@ -10847,17 +10845,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                 .withName(ns.prefix("sales_dp_contract_" + tag))
                 .withEntity(product.getEntityReference())
                 .withEntityStatus(EntityStatus.APPROVED)
-                .withSla(hourlyRefresh(24))
-                .withSecurity(
-                    new ContractSecurity()
-                        .withDataClassification("Confidential")
-                        .withPolicies(
-                            List.of(
-                                new org.openmetadata.schema.api.data.Policy()
-                                    .withAccessPolicy("analyst")
-                                    .withIdentities(List.of("alice")))))
-                .withTermsOfUse("Internal analytics only")
-                .withSemantics(List.of(descriptionRequired("Inherited description rule"))));
+                .withSla(hourlyRefresh(24)));
     Table table = createTestTable(ns);
     Table governed = client.tables().get(table.getId().toString(), "domains,dataProducts");
     governed.setDomains(List.of(domain.getEntityReference()));
@@ -10866,42 +10854,34 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     return new GovernedTable(domain, product, productContract, governed);
   }
 
+  private DataContract ownContract(TestNamespace ns, Table table, String tag) {
+    return createEntity(
+        new CreateDataContract()
+            .withName(ns.prefix("orders_" + tag))
+            .withEntity(table.getEntityReference())
+            .withEntityStatus(EntityStatus.APPROVED));
+  }
+
   private static ContractSLA hourlyRefresh(int hours) {
     return new ContractSLA()
         .withRefreshFrequency(
             new RefreshFrequency().withInterval(hours).withUnit(RefreshFrequency.Unit.HOUR));
   }
 
-  private static SemanticsRule descriptionRequired(String name) {
-    return new SemanticsRule()
-        .withName(name)
-        .withDescription("Ensures description is provided")
-        .withRule("{ \"!!\": { \"var\": \"description\" } }");
+  private static List<String> odcsRoutes(DataContract contract, String version) {
+    String encodedFqn =
+        URLEncoder.encode(contract.getFullyQualifiedName(), StandardCharsets.UTF_8)
+            .replace("+", "%20");
+    String query = "?odcsVersion=" + version;
+    return List.of(
+        "/v1/dataContracts/" + contract.getId() + "/odcs" + query,
+        "/v1/dataContracts/" + contract.getId() + "/odcs/yaml" + query,
+        "/v1/dataContracts/name/" + encodedFqn + "/odcs" + query,
+        "/v1/dataContracts/name/" + encodedFqn + "/odcs/yaml" + query);
   }
 
-  private static String storedOdcsPath(UUID contractId, String version, boolean yaml) {
-    return "/v1/dataContracts/"
-        + contractId
-        + "/odcs"
-        + (yaml ? "/yaml" : "")
-        + "?odcsVersion="
-        + version;
-  }
-
-  private static String effectiveOdcsPath(EntityReference asset, String version, boolean yaml) {
-    return "/v1/dataContracts/entity/odcs"
-        + (yaml ? "/yaml" : "")
-        + "?entityId="
-        + asset.getId()
-        + "&entityType="
-        + asset.getType()
-        + "&odcsVersion="
-        + version;
-  }
-
-  private static JsonNode exportOdcs(String path) throws Exception {
-    String body =
-        SdkClients.adminClient().getHttpClient().executeForString(HttpMethod.GET, path, null);
+  private static JsonNode exportOdcs(OpenMetadataClient client, String path) throws Exception {
+    String body = client.getHttpClient().executeForString(HttpMethod.GET, path, null);
     JsonNode document =
         path.contains("/odcs/yaml") ? new YAMLMapper().readTree(body) : JsonUtils.readTree(body);
     String version = path.substring(path.indexOf("odcsVersion=") + "odcsVersion=".length());
@@ -10909,14 +10889,18 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     return document;
   }
 
-  private static DataContract importOdcs(
-      EntityReference asset, JsonNode document, String mode, boolean yaml) throws Exception {
+  private static JsonNode exportOdcs(String path) throws Exception {
+    return exportOdcs(SdkClients.adminClient(), path);
+  }
+
+  private static DataContract importOdcs(EntityReference asset, JsonNode document, boolean yaml)
+      throws Exception {
     RequestOptions options =
         RequestOptions.builder()
             .queryParam("entityId", asset.getId().toString())
             .queryParam("entityType", asset.getType())
             .queryParam("createTestCases", "false")
-            .queryParam("mode", mode)
+            .queryParam("mode", "merge")
             .header("Content-Type", yaml ? "application/yaml" : "application/json")
             .build();
     String body = yaml ? new YAMLMapper().writeValueAsString(document) : document.toString();
@@ -10938,225 +10922,62 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     return document.path(version.startsWith("v2") ? "datasetDomain" : "domain").asText(null);
   }
 
-  private static String documentId(JsonNode document, String version) {
-    return document.path(version.startsWith("v2") ? "uuid" : "id").asText(null);
-  }
-
-  private static JsonNode customProperty(JsonNode document, String name) {
-    JsonNode value = null;
-    for (JsonNode property : document.path("customProperties")) {
-      if (name.equals(property.path("property").asText())) {
-        value = property.path("value");
-      }
+  private static void assertNoDataProductLabel(
+      JsonNode document, String version, DataContract contract, String path) {
+    if (version.startsWith("v2")) {
+      // v2.2 requires quantumName; the contract's own name stands in for a data product.
+      assertEquals(contract.getName(), productLabel(document, version), path);
+    } else {
+      assertNull(productLabel(document, version), path);
     }
-    return value;
   }
 
-  private static List<String> texts(JsonNode array) {
-    List<String> values = new ArrayList<>();
-    if (array != null) {
-      array.forEach(value -> values.add(value.asText()));
+  @ParameterizedTest
+  @ValueSource(strings = {"v3.1.0", "v3.0.2", "v2.2.2"})
+  void testODCSExportLabelsComeFromTheGovernedAsset(String version, TestNamespace ns)
+      throws Exception {
+    GovernedTable governed = governedTable(ns, "labels_" + version.replace(".", ""));
+    DataContract own = ownContract(ns, governed.table(), "labels_" + version.replace(".", ""));
+
+    for (String path : odcsRoutes(own, version)) {
+      JsonNode exported = exportOdcs(path);
+
+      assertEquals(governed.product().getName(), productLabel(exported, version), path);
+      assertEquals(governed.domain().getName(), domainLabel(exported, version), path);
+      assertFalse(exported.has("slaProperties"), "the export is the stored contract: " + path);
     }
-    return values;
   }
 
-  private static void assertNoInheritanceMarker(JsonNode document) {
-    assertNull(customProperty(document, ODCSInheritance.FROM_PROPERTY));
-    assertNull(customProperty(document, ODCSInheritance.SECTIONS_PROPERTY));
-    assertNull(customProperty(document, ODCSInheritance.SEMANTICS_PROPERTY));
-  }
+  /**
+   * The export stays the stored contract, so importing it back never pins what the table inherits:
+   * after the data product's SLA changes, the table follows it.
+   */
+  @Test
+  void testODCSExportRoundTripKeepsInheritance(TestNamespace ns) throws Exception {
+    GovernedTable governed = governedTable(ns, "round_trip");
+    Table table = governed.table();
+    DataContract own = ownContract(ns, table, "round_trip");
 
-  /** The contract as stored, without what {@code /entity} adds from the parent. */
-  private DataContract storedContract(DataContract contract) {
-    return getEntityWithFields(contract.getId().toString(), "owners,reviewers,extension");
-  }
+    for (boolean yaml : List.of(false, true)) {
+      String path = odcsRoutes(own, "v3.1.0").get(yaml ? 1 : 0);
+      importOdcs(table.getEntityReference(), exportOdcs(path), yaml);
 
-  private static DataContract effectiveContract(Table table) {
-    return SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), Entity.TABLE);
-  }
+      assertNull(getEntity(own.getId().toString()).getSla(), path);
+    }
 
-  private void setProductSla(GovernedTable governed, int hours) {
-    DataContract productContract = storedContract(governed.productContract());
-    productContract.setSla(hourlyRefresh(hours));
+    DataContract productContract = getEntity(governed.productContract().getId().toString());
+    productContract.setSla(hourlyRefresh(48));
     patchEntity(productContract.getId().toString(), productContract);
-  }
 
-  private static void assertFollowsProductSla(Table table, int hours) {
-    DataContract effective = effectiveContract(table);
-    assertEquals(hours, effective.getSla().getRefreshFrequency().getInterval());
+    DataContract effective =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), Entity.TABLE);
+    assertEquals(48, effective.getSla().getRefreshFrequency().getInterval());
     assertEquals(Boolean.TRUE, effective.getSla().getInherited());
   }
 
   /**
-   * Finding 1 of the #39203 review: the table's contract has no SLA, its data product's has 24h.
-   * Exporting the table's contract by id and importing it back must leave the table following the
-   * data product when its SLA changes.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"v3.1.0", "v3.0.2", "v2.2.2"})
-  void testODCSStoredExportRoundTripKeepsInheritance(String version, TestNamespace ns)
-      throws Exception {
-    GovernedTable governed = governedTable(ns, "stored_" + version.replace(".", ""));
-    Table table = governed.table();
-    DataContract own =
-        createEntity(
-            new CreateDataContract()
-                .withName(ns.prefix("orders_own_" + version.replace(".", "")))
-                .withEntity(table.getEntityReference())
-                .withEntityStatus(EntityStatus.APPROVED)
-                .withDescription("Orders table contract"));
-
-    for (boolean yaml : List.of(false, true)) {
-      JsonNode exported = exportOdcs(storedOdcsPath(own.getId(), version, yaml));
-
-      assertFalse(exported.has("slaProperties"), "the stored contract has no SLA of its own");
-      assertFalse(exported.has("roles"), "the stored contract has no security of its own");
-      assertFalse(exported.has("tags"), "the stored contract has no terms of use of its own");
-      assertNoInheritanceMarker(exported);
-      assertEquals(governed.product().getName(), productLabel(exported, version));
-      assertEquals(governed.domain().getName(), domainLabel(exported, version));
-      assertEquals(own.getId().toString(), documentId(exported, version));
-
-      importOdcs(table.getEntityReference(), exported, "merge", yaml);
-
-      DataContract stored = storedContract(own);
-      assertNull(stored.getSla(), "an import must not store the inherited SLA");
-      assertNull(stored.getSecurity(), "an import must not store the inherited security");
-      assertNull(stored.getTermsOfUse(), "an import must not store the inherited terms of use");
-    }
-
-    setProductSla(governed, 48);
-
-    assertFollowsProductSla(table, 48);
-  }
-
-  /**
-   * The effective export carries the inherited parts and names them, so importing it stores none
-   * of them: the table keeps its own semantics rule and keeps following its data product.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"v3.1.0", "v3.0.2", "v2.2.2"})
-  void testODCSEffectiveExportRoundTripKeepsInheritance(String version, TestNamespace ns)
-      throws Exception {
-    GovernedTable governed = governedTable(ns, "effective_" + version.replace(".", ""));
-    Table table = governed.table();
-    DataContract own =
-        createEntity(
-            new CreateDataContract()
-                .withName(ns.prefix("orders_effective_" + version.replace(".", "")))
-                .withEntity(table.getEntityReference())
-                .withEntityStatus(EntityStatus.APPROVED)
-                .withSemantics(List.of(descriptionRequired("Own description rule"))));
-
-    for (boolean yaml : List.of(false, true)) {
-      JsonNode exported = exportOdcs(effectiveOdcsPath(table.getEntityReference(), version, yaml));
-
-      assertEquals(24, exported.at("/slaProperties/0/value").asInt());
-      assertEquals("analyst", exported.at("/roles/0/role").asText());
-      assertEquals(List.of("terms-of-use"), texts(exported.path("tags")));
-      assertEquals(
-          governed.productContract().getFullyQualifiedName(),
-          customProperty(exported, ODCSInheritance.FROM_PROPERTY).asText());
-      assertEquals(
-          List.of("sla", "security", "termsOfUse", "semantics"),
-          texts(customProperty(exported, ODCSInheritance.SECTIONS_PROPERTY)));
-      assertEquals(
-          List.of("Inherited description rule"),
-          texts(customProperty(exported, ODCSInheritance.SEMANTICS_PROPERTY)));
-      assertEquals(governed.product().getName(), productLabel(exported, version));
-      assertEquals(governed.domain().getName(), domainLabel(exported, version));
-      assertEquals(own.getId().toString(), documentId(exported, version));
-
-      importOdcs(table.getEntityReference(), exported, "merge", yaml);
-
-      DataContract merged = storedContract(own);
-      assertNull(merged.getSla());
-      assertNull(merged.getSecurity());
-      assertNull(merged.getTermsOfUse());
-      assertEquals(
-          List.of("Own description rule"),
-          merged.getSemantics().stream().map(SemanticsRule::getName).toList());
-
-      JsonNode storedExport = exportOdcs(storedOdcsPath(own.getId(), version, yaml));
-      assertNoInheritanceMarker(storedExport);
-      assertFalse(storedExport.has("slaProperties"));
-      assertFalse(storedExport.has("tags"), "the terms-of-use tag must not be kept as the table's");
-    }
-
-    JsonNode effective = exportOdcs(effectiveOdcsPath(table.getEntityReference(), version, false));
-    importOdcs(table.getEntityReference(), effective, "replace", false);
-
-    DataContract replaced = storedContract(own);
-    assertEquals(own.getId(), replaced.getId());
-    assertNull(replaced.getSla());
-    assertNull(replaced.getSecurity());
-    assertNull(replaced.getTermsOfUse());
-
-    setProductSla(governed, 48);
-
-    assertFollowsProductSla(table, 48);
-  }
-
-  /**
-   * Finding 2 of the #39203 review: a table with no contract of its own. The asset-keyed export
-   * describes the table and names the parent contract; the id the table's Contract tab holds is
-   * the parent's, and the by-id route keeps returning that parent contract.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"v3.1.0", "v3.0.2", "v2.2.2"})
-  void testODCSEffectiveExportOfInheritedOnlyTableDescribesTheTable(
-      String version, TestNamespace ns) throws Exception {
-    GovernedTable governed = governedTable(ns, "inherited_" + version.replace(".", ""));
-    Table table = governed.table();
-    DataContract parent = governed.productContract();
-    assertEquals(parent.getId(), effectiveContract(table).getId(), "the tab holds the parent's id");
-
-    JsonNode json = exportOdcs(effectiveOdcsPath(table.getEntityReference(), version, false));
-    JsonNode again = exportOdcs(effectiveOdcsPath(table.getEntityReference(), version, false));
-    JsonNode yaml = exportOdcs(effectiveOdcsPath(table.getEntityReference(), version, true));
-
-    assertEquals(json, again, "an unmaterialised contract must export the same document each time");
-    assertEquals(documentId(json, version), documentId(yaml, version));
-    assertNotEquals(parent.getId().toString(), documentId(json, version));
-    assertNotEquals(table.getId().toString(), documentId(json, version));
-    if (!version.startsWith("v2")) {
-      assertEquals(parent.getName() + " - " + table.getName(), json.path("name").asText());
-    }
-    assertFalse(json.has("team"), "the parent contract's owners are not the table's");
-    assertEquals(governed.product().getName(), productLabel(json, version));
-    assertEquals(governed.domain().getName(), domainLabel(json, version));
-    assertEquals(24, json.at("/slaProperties/0/value").asInt());
-    assertEquals("analyst", json.at("/roles/0/role").asText());
-    assertEquals(
-        parent.getFullyQualifiedName(),
-        customProperty(json, ODCSInheritance.FROM_PROPERTY).asText());
-    assertEquals(
-        List.of("sla", "security", "termsOfUse", "semantics"),
-        texts(customProperty(json, ODCSInheritance.SECTIONS_PROPERTY)));
-    assertEquals(
-        Boolean.TRUE,
-        effectiveContract(table).getInherited(),
-        "exporting must not create a contract for the table");
-
-    JsonNode parentExport = exportOdcs(storedOdcsPath(parent.getId(), version, false));
-    assertEquals(parent.getId().toString(), documentId(parentExport, version));
-    assertNoInheritanceMarker(parentExport);
-    assertEquals(governed.product().getName(), productLabel(parentExport, version));
-
-    DataContract created = importOdcs(table.getEntityReference(), json, "merge", false);
-
-    assertEquals(table.getId(), created.getEntity().getId());
-    DataContract stored = storedContract(created);
-    assertNull(stored.getSla());
-    assertNull(stored.getSecurity());
-    setProductSla(governed, 48);
-    assertFollowsProductSla(table, 48);
-  }
-
-  /**
-   * Finding 3 of the #39203 review: exports before #38981 wrote the table's FQN as dataProduct and
-   * service.database as domain. Importing such a file into a table with neither must not bring the
-   * labels back on any route.
+   * Exports before #38981 wrote the table's FQN as dataProduct and service.database as domain.
+   * Importing such a file into a table with neither must not bring the labels back.
    */
   @ParameterizedTest
   @ValueSource(strings = {"v3.1.0", "v3.0.2", "v2.2.2"})
@@ -11174,114 +10995,31 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     older.put("dataProduct", table.getFullyQualifiedName());
     older.put("domain", fqn[0] + "." + fqn[1]);
 
-    DataContract imported = importOdcs(table.getEntityReference(), older, "merge", false);
+    DataContract imported = importOdcs(table.getEntityReference(), older, false);
 
-    for (boolean yaml : List.of(false, true)) {
-      for (String path :
-          List.of(
-              storedOdcsPath(imported.getId(), version, yaml),
-              effectiveOdcsPath(table.getEntityReference(), version, yaml))) {
+    for (String path : odcsRoutes(imported, version)) {
+      JsonNode exported = exportOdcs(path);
+
+      assertNull(domainLabel(exported, version), path);
+      assertNoDataProductLabel(exported, version, imported, path);
+    }
+  }
+
+  @Test
+  void testODCSExportOfADataProductContractNamesTheDataProduct(TestNamespace ns) throws Exception {
+    GovernedTable governed = governedTable(ns, "product");
+
+    for (String version : ODCS_EXPORT_VERSIONS) {
+      for (String path : odcsRoutes(governed.productContract(), version)) {
         JsonNode exported = exportOdcs(path);
-        assertNull(domainLabel(exported, version), path);
-        if (version.startsWith("v2")) {
-          // v2.2 requires quantumName; the contract's own name stands in for a data product.
-          assertEquals(imported.getName(), productLabel(exported, version), path);
-        } else {
-          assertNull(productLabel(exported, version), path);
-        }
+
+        assertEquals(governed.product().getName(), productLabel(exported, version), path);
+        assertEquals(governed.domain().getName(), domainLabel(exported, version), path);
       }
     }
   }
 
-  /** A table inherits from its schema's contract when it is in no data product. */
-  @Test
-  void testODCSEffectiveExportNamesAnInheritedSchemaContract(TestNamespace ns) throws Exception {
-    Table table = createTestTable(ns);
-    DataContract schemaContract =
-        createEntity(
-            new CreateDataContract()
-                .withName(ns.prefix("schema_parent_odcs"))
-                .withEntity(table.getDatabaseSchema())
-                .withEntityStatus(EntityStatus.APPROVED)
-                .withSla(new ContractSLA().withRefreshFrequency(minuteFrequency(15))));
-    DataContract own =
-        createEntity(
-            new CreateDataContract()
-                .withName(ns.prefix("table_with_schema_parent"))
-                .withEntity(table.getEntityReference())
-                .withEntityStatus(EntityStatus.APPROVED));
-
-    JsonNode stored = exportOdcs(storedOdcsPath(own.getId(), "v3.1.0", false));
-    JsonNode effective = exportOdcs(effectiveOdcsPath(table.getEntityReference(), "v3.1.0", false));
-
-    assertFalse(stored.has("slaProperties"));
-    assertNoInheritanceMarker(stored);
-    assertEquals(15, effective.at("/slaProperties/0/value").asInt());
-    assertEquals(
-        schemaContract.getFullyQualifiedName(),
-        customProperty(effective, ODCSInheritance.FROM_PROPERTY).asText());
-    assertEquals(
-        List.of("sla"), texts(customProperty(effective, ODCSInheritance.SECTIONS_PROPERTY)));
-    assertFalse(effective.has("dataProduct"));
-    assertFalse(effective.has("domain"));
-
-    importOdcs(table.getEntityReference(), effective, "merge", false);
-
-    assertNull(storedContract(own).getSla());
-  }
-
-  /** What the asset's own contract defines is exported as its own on both routes. */
-  @Test
-  void testODCSEffectiveExportDoesNotMarkWhatTheAssetDefinesItself(TestNamespace ns)
-      throws Exception {
-    GovernedTable governed = governedTable(ns, "own_sla");
-    Table table = governed.table();
-    DataContract own =
-        createEntity(
-            new CreateDataContract()
-                .withName(ns.prefix("orders_own_sla"))
-                .withEntity(table.getEntityReference())
-                .withEntityStatus(EntityStatus.APPROVED)
-                .withSla(hourlyRefresh(6)));
-
-    JsonNode effective = exportOdcs(effectiveOdcsPath(table.getEntityReference(), "v3.1.0", false));
-
-    assertEquals(6, effective.at("/slaProperties/0/value").asInt());
-    assertEquals(
-        List.of("security", "termsOfUse", "semantics"),
-        texts(customProperty(effective, ODCSInheritance.SECTIONS_PROPERTY)));
-
-    importOdcs(table.getEntityReference(), effective, "merge", false);
-
-    DataContract stored = storedContract(own);
-    assertEquals(6, stored.getSla().getRefreshFrequency().getInterval());
-    assertNull(stored.getSecurity());
-  }
-
-  /** A data product's own contract inherits nothing, so both routes return the same document. */
-  @Test
-  void testODCSExportOfADataProductContractIsTheSameOnBothRoutes(TestNamespace ns)
-      throws Exception {
-    GovernedTable governed = governedTable(ns, "product");
-    DataContract productContract = governed.productContract();
-
-    for (String version : ODCS_EXPORT_VERSIONS) {
-      JsonNode stored = exportOdcs(storedOdcsPath(productContract.getId(), version, false));
-      JsonNode effective =
-          exportOdcs(effectiveOdcsPath(governed.product().getEntityReference(), version, false));
-
-      assertEquals(stored, effective, version);
-      assertNoInheritanceMarker(effective);
-      assertEquals(governed.product().getName(), productLabel(stored, version));
-      assertEquals(governed.domain().getName(), domainLabel(stored, version));
-      assertEquals(24, stored.at("/slaProperties/0/value").asInt());
-    }
-  }
-
-  /**
-   * An asset in two data products inherits from neither, so nothing is marked; both names are
-   * exported in a stable order.
-   */
+  /** ODCS models dataProduct as one string, so several data products are joined in a fixed order. */
   @Test
   void testODCSExportOfATableInTwoDataProducts(TestNamespace ns) throws Exception {
     GovernedTable governed = governedTable(ns, "two_products");
@@ -11298,27 +11036,18 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     table.setDataProducts(
         List.of(governed.product().getEntityReference(), second.getEntityReference()));
     table = client.tables().update(table.getId().toString(), table);
-    DataContract own =
-        createEntity(
-            new CreateDataContract()
-                .withName(ns.prefix("orders_two_products"))
-                .withEntity(table.getEntityReference())
-                .withEntityStatus(EntityStatus.APPROVED));
+    DataContract own = ownContract(ns, table, "two_products");
     String expected =
         Stream.of(governed.product().getName(), second.getName())
             .sorted()
             .collect(Collectors.joining(", "));
 
-    JsonNode stored = exportOdcs(storedOdcsPath(own.getId(), "v3.1.0", false));
-    JsonNode effective = exportOdcs(effectiveOdcsPath(table.getEntityReference(), "v3.1.0", false));
+    JsonNode exported = exportOdcs(odcsRoutes(own, "v3.1.0").getFirst());
 
-    assertEquals(expected, stored.path("dataProduct").asText());
-    assertEquals(stored, effective);
-    assertNoInheritanceMarker(effective);
-    assertFalse(effective.has("slaProperties"));
+    assertEquals(expected, exported.path("dataProduct").asText());
   }
 
-  /** Other asset types export on both routes; a container has no data product or domain here. */
+  /** Other asset types export too; a container in no data product or domain has neither label. */
   @Test
   void testODCSExportOfAContainerContract(TestNamespace ns) throws Exception {
     StorageService service = StorageServiceTestFactory.createS3(ns);
@@ -11338,60 +11067,23 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                 .withSla(hourlyRefresh(12)));
 
     for (String version : ODCS_EXPORT_VERSIONS) {
-      JsonNode stored = exportOdcs(storedOdcsPath(contract.getId(), version, false));
-      JsonNode effective =
-          exportOdcs(effectiveOdcsPath(container.getEntityReference(), version, false));
+      String path = odcsRoutes(contract, version).getFirst();
+      JsonNode exported = exportOdcs(path);
 
-      assertEquals(stored, effective, version);
-      assertEquals(12, stored.at("/slaProperties/0/value").asInt());
-      assertNull(domainLabel(stored, version));
-      assertNoInheritanceMarker(effective);
-    }
-  }
-
-  @Test
-  void testODCSEffectiveExportOfAnAssetWithoutAnyContractIsNotFound(TestNamespace ns) {
-    Table table = createTestTable(ns);
-
-    for (boolean yaml : List.of(false, true)) {
-      OpenMetadataException missing =
-          assertThrows(
-              OpenMetadataException.class,
-              () ->
-                  SdkClients.adminClient()
-                      .getHttpClient()
-                      .executeForString(
-                          HttpMethod.GET,
-                          effectiveOdcsPath(table.getEntityReference(), "v3.1.0", yaml),
-                          null));
-      assertEquals(404, missing.getStatusCode());
+      assertEquals(12, exported.at("/slaProperties/0/value").asInt(), path);
+      assertNull(domainLabel(exported, version), path);
+      assertNoDataProductLabel(exported, version, contract, path);
     }
   }
 
   /**
-   * Both exports read the governed asset, so a caller who may not view it gets 403 on every route
-   * even when allowed to read data contracts.
+   * Reading the contract is enough to export it. A caller who may not view the governed table gets
+   * the document without the table's data product and domain names instead of a 403.
    */
   @Test
-  void testODCSExportRequiresViewAccessToTheGovernedAsset(TestNamespace ns) throws Exception {
+  void testODCSExportOmitsLabelsForACallerWhoCannotViewTheAsset(TestNamespace ns) throws Exception {
     GovernedTable governed = governedTable(ns, "authz");
-    Table table = governed.table();
-    DataContract own =
-        createEntity(
-            new CreateDataContract()
-                .withName(ns.prefix("orders_authz"))
-                .withEntity(table.getEntityReference())
-                .withEntityStatus(EntityStatus.APPROVED));
-    String encodedFqn =
-        URLEncoder.encode(own.getFullyQualifiedName(), StandardCharsets.UTF_8).replace("+", "%20");
-    List<String> routes =
-        List.of(
-            storedOdcsPath(own.getId(), "v3.1.0", false),
-            storedOdcsPath(own.getId(), "v3.1.0", true),
-            "/v1/dataContracts/name/" + encodedFqn + "/odcs",
-            "/v1/dataContracts/name/" + encodedFqn + "/odcs/yaml",
-            effectiveOdcsPath(table.getEntityReference(), "v3.1.0", false),
-            effectiveOdcsPath(table.getEntityReference(), "v3.1.0", true));
+    DataContract own = ownContract(ns, governed.table(), "authz");
     OpenMetadataClient viewer = userAllowedTo(ns, "odcs_viewer");
     OpenMetadataClient tableDenied =
         userAllowedTo(
@@ -11403,14 +11095,15 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                 .withOperations(List.of(MetadataOperation.VIEW_ALL))
                 .withEffect(Rule.Effect.DENY));
 
-    for (String route : routes) {
-      assertNotNull(viewer.getHttpClient().executeForString(HttpMethod.GET, route, null), route);
-      OpenMetadataException denied =
-          assertThrows(
-              OpenMetadataException.class,
-              () -> tableDenied.getHttpClient().executeForString(HttpMethod.GET, route, null),
-              "ODCS export must deny callers without view access to the governed table: " + route);
-      assertEquals(403, denied.getStatusCode(), route);
+    for (String path : odcsRoutes(own, "v3.1.0")) {
+      JsonNode visible = exportOdcs(viewer, path);
+      JsonNode hidden = exportOdcs(tableDenied, path);
+
+      assertEquals(governed.product().getName(), visible.path("dataProduct").asText(), path);
+      assertEquals(governed.domain().getName(), visible.path("domain").asText(), path);
+      assertFalse(hidden.has("dataProduct"), path);
+      assertFalse(hidden.has("domain"), path);
+      assertEquals(own.getId().toString(), hidden.path("id").asText(), path);
     }
   }
 }

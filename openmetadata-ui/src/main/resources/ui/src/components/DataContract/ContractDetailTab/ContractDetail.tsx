@@ -760,9 +760,8 @@ const ContractDetail: React.FC<{
     <>
       {contractToExport && (
         <ODCSExportModal
+          contractId={contractToExport.id}
           contractName={contractToExport.name}
-          entityId={entityId}
-          entityType={entityType}
           onClose={handleExportModalClose}
         />
       )}

@@ -34,9 +34,8 @@ const onClose = jest.fn();
 const renderModal = () =>
   render(
     <ODCSExportModal
+      contractId="contract-id"
       contractName="Customers"
-      entityId="table-id"
-      entityType="table"
       onClose={onClose}
     />
   );
@@ -81,14 +80,9 @@ describe('ODCSExportModal', () => {
       );
 
       expect(APIClient.get).toHaveBeenCalledWith(
-        '/dataContracts/entity/odcs/yaml',
+        '/dataContracts/contract-id/odcs/yaml',
         expect.objectContaining({
-          params: {
-            entityId: 'table-id',
-            entityType: 'table',
-            fields: undefined,
-            odcsVersion: version,
-          },
+          params: { fields: undefined, odcsVersion: version },
         })
       );
       expect(onClose).toHaveBeenCalledTimes(1);
