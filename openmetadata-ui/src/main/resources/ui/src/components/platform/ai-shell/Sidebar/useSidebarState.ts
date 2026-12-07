@@ -14,8 +14,8 @@
 import { useCallback, useRef, useState } from 'react';
 import { SIDEBAR_COLLAPSED_STORAGE_KEY } from './appModeSidebar.constants';
 import {
-    persistSidebarPreference,
-    readMainCollapsedPreference
+  persistSidebarPreference,
+  readMainCollapsedPreference,
 } from './sidebarPreference.utils';
 
 /**
@@ -84,14 +84,9 @@ export const useMainCollapse = (
     }
   }, []);
 
-  const set = useCallback((value: boolean) => {
-    if (inSubModeRef.current) {
-      setSubExpanded(!value);
-    } else {
-      setTopLevelCollapsed(value);
-      persistSidebarPreference(SIDEBAR_COLLAPSED_STORAGE_KEY, value);
-    }
-  }, []);
+  // Only the submenu's expand calls this (inside a sub-context, to keep one
+  // full panel open), so it never touches the saved top-level state.
+  const set = useCallback((value: boolean) => setSubExpanded(!value), []);
 
   return [collapsed, toggle, set] as const;
 };

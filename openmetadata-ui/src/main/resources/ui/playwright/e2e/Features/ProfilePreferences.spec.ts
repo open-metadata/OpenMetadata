@@ -16,9 +16,9 @@ import { migratedTo } from '../../constant/migration';
 import { test } from '../../support/fixtures/base';
 import { redirectToHomePage } from '../../utils/common';
 import {
-    disableAiAppMode,
-    enableAiAppMode,
-    switchToAiModeViaSidebarSwitcher
+  disableAiAppMode,
+  enableAiAppMode,
+  switchToAiModeViaSidebarSwitcher,
 } from '../Utils/appMode';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });

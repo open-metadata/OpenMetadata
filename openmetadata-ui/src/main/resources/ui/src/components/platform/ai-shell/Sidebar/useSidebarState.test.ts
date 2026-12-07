@@ -51,15 +51,6 @@ describe('useMainCollapse', () => {
       expect(result.current[0]).toBe(false);
       expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('false');
     });
-
-    it('persists an explicit set', () => {
-      const { result } = renderMain(false);
-
-      act(() => result.current[2](true));
-
-      expect(result.current[0]).toBe(true);
-      expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('true');
-    });
   });
 
   describe('inside a sub-context', () => {
