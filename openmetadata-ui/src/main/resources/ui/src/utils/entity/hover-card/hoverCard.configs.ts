@@ -56,6 +56,13 @@ import {
   getTableHoverCardView,
 } from './hoverCard.utils';
 import {
+  BOT_HOVER_CARD_CONFIG,
+  PERSONA_HOVER_CARD_CONFIG,
+  ROLE_HOVER_CARD_CONFIG,
+  TEAM_HOVER_CARD_CONFIG,
+  USER_HOVER_CARD_CONFIG,
+} from './peopleHoverCard.configs';
+import {
   createServiceHoverCardConfig,
   DATABASE_HOVER_CARD_CONFIG,
   DATABASE_SCHEMA_HOVER_CARD_CONFIG,
@@ -178,6 +185,11 @@ export const HOVER_CARD_CONFIGS: Partial<Record<string, HoverCardConfig>> = {
   [EntityType.POLICY]: POLICY_HOVER_CARD_CONFIG as HoverCardConfig,
   [EntityType.ONTOLOGY_CONCEPT]:
     ONTOLOGY_CONCEPT_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.USER]: USER_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.TEAM]: TEAM_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.ROLE]: ROLE_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.PERSONA]: PERSONA_HOVER_CARD_CONFIG as HoverCardConfig,
+  [EntityType.BOT]: BOT_HOVER_CARD_CONFIG as HoverCardConfig,
   ...Object.fromEntries(
     SERVICE_HOVER_CARD_TYPES.map((entityType) => [
       entityType,

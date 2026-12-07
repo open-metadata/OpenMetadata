@@ -94,6 +94,20 @@ const ROW_BUILDERS: {
     label: row.label,
     chips: row.metrics.map((metric) => entityChip(metric, MetricTag)),
   }),
+  refs: (row) => ({
+    kind: 'chips',
+    id: row.id,
+    label: row.label,
+    chips: row.refs.map((ref) => ({
+      id: ref.id,
+      name: getEntityName(ref),
+      node: (
+        <Badge color="gray" size="sm" type="color">
+          {getEntityName(ref)}
+        </Badge>
+      ),
+    })),
+  }),
   text: (row) => ({
     kind: 'custom',
     id: row.id,
