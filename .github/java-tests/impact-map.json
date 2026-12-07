@@ -15,7 +15,8 @@
     "lanes": {
       "parallel": {
         "args": [
-          "-DintegrationTests.lane=parallel"
+          "-DintegrationTests.lane=parallel",
+          "-DintegrationTests.includeNightly=true"
         ]
       },
       "isolated": {
@@ -25,7 +26,8 @@
           "integrationTests.retryQueueTests"
         ],
         "args": [
-          "-DintegrationTests.lane=global-state"
+          "-DintegrationTests.lane=global-state",
+          "-DintegrationTests.includeNightly=true"
         ]
       },
       "rdf": {
@@ -33,7 +35,8 @@
           "integrationTests.rdfTests"
         ],
         "args": [
-          "-DintegrationTests.lane=rdf"
+          "-DintegrationTests.lane=rdf",
+          "-DintegrationTests.includeNightly=true"
         ]
       }
     },
