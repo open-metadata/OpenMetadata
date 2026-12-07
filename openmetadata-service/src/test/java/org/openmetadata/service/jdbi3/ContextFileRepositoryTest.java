@@ -5,12 +5,19 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
@@ -29,12 +36,14 @@ import org.openmetadata.schema.entity.data.ProcessingStatus;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.search.IndexMappingLoader;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.attachments.AssetService;
 import org.openmetadata.service.attachments.AssetServiceFactory;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository.Operation;
+import org.openmetadata.service.search.SearchConstants;
 import org.openmetadata.service.util.EntityUtil.Fields;
 
 @Isolated
@@ -210,7 +219,17 @@ class ContextFileRepositoryTest {
         Entity.TEAM,
         Entity.DOMAIN,
         Entity.DATA_PRODUCT,
-        ContextFileRepository.CONTEXT_FILE_ENTITY
+        ContextFileRepository.CONTEXT_FILE_ENTITY,
+        FolderRepository.FOLDER_ENTITY,
+        Entity.PAGE,
+        Entity.CONTEXT_MEMORY,
+        Entity.QUERY,
+        Entity.TEST_CASE,
+        Entity.DATABASE_SERVICE,
+        Entity.GLOSSARY_TERM,
+        Entity.TAG,
+        Entity.TABLE_COLUMN,
+        "relationshipType"
       })
   void onlyDataAssetsCanBeLinked(String type) {
     List<EntityReference> refs = List.of(asset(Entity.TABLE), asset(type));
@@ -221,6 +240,80 @@ class ContextFileRepositoryTest {
     assertEquals(
         "A document's relatedEntities can only be data assets, not " + type + ".",
         refused.getMessage());
+  }
+
+  @Test
+  void theLinkableTypesAreTheDataAssetAliasLessKnowledgeAndGovernanceTypes() throws IOException {
+    IndexMappingLoader.init();
+    Set<String> aliasMembers = new TreeSet<>();
+    IndexMappingLoader.getInstance()
+        .getIndexMapping()
+        .forEach(
+            (type, mapping) -> {
+              List<String> parents = mapping.getParentAliases(null);
+              if (parents != null && parents.contains(SearchConstants.DATA_ASSET)) {
+                aliasMembers.add(type);
+              }
+            });
+    aliasMembers.removeAll(
+        Set.of(
+            Entity.PAGE,
+            Entity.GLOSSARY_TERM,
+            Entity.TAG,
+            Entity.DATA_PRODUCT,
+            Entity.TABLE_COLUMN));
+
+    assertEquals(aliasMembers, new TreeSet<>(ContextFileRepository.LINKABLE_ASSET_TYPES));
+  }
+
+  @Test
+  void anAssetThatDoesNotExistIsNotFound() {
+    EntityReference table = asset(Entity.TABLE);
+    EntityReference gone = asset(Entity.TABLE);
+    List<EntityReference> refs = List.of(table, gone);
+    try (var entity = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entity
+          .when(() -> Entity.getEntityReferencesByIds(eq(Entity.TABLE), anyList(), any()))
+          .thenReturn(List.of(stored(table, false)));
+
+      EntityNotFoundException missing =
+          assertThrows(
+              EntityNotFoundException.class,
+              () -> ContextFileRepository.requireExistingAssets(refs));
+
+      assertTrue(missing.getMessage().contains(gone.getId().toString()));
+    }
+  }
+
+  @Test
+  void aDeletedAssetIsNotFound() {
+    EntityReference table = asset(Entity.TABLE);
+    List<EntityReference> refs = List.of(table);
+    try (var entity = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entity
+          .when(() -> Entity.getEntityReferencesByIds(eq(Entity.TABLE), anyList(), any()))
+          .thenReturn(List.of(stored(table, true)));
+
+      assertThrows(
+          EntityNotFoundException.class, () -> ContextFileRepository.requireExistingAssets(refs));
+    }
+  }
+
+  @Test
+  void existingAssetsAreLinkedWithTheirNames() {
+    EntityReference table = asset(Entity.TABLE);
+    List<EntityReference> refs = List.of(table);
+    try (var entity = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entity
+          .when(() -> Entity.getEntityReferencesByIds(eq(Entity.TABLE), anyList(), any()))
+          .thenReturn(List.of(stored(table, false)));
+
+      List<EntityReference> linked = ContextFileRepository.requireExistingAssets(refs);
+
+      assertEquals(1, linked.size());
+      assertEquals("orders", linked.get(0).getName());
+      assertNull(ContextFileRepository.requireExistingAssets(null));
+    }
   }
 
   @Test
@@ -260,6 +353,15 @@ class ContextFileRepositoryTest {
 
   private static EntityReference asset(String type) {
     return new EntityReference().withId(UUID.randomUUID()).withType(type);
+  }
+
+  private static EntityReference stored(EntityReference asset, boolean deleted) {
+    return new EntityReference()
+        .withId(asset.getId())
+        .withType(asset.getType())
+        .withName("orders")
+        .withFullyQualifiedName("mysql.shop.public.orders")
+        .withDeleted(deleted);
   }
 
   private void read(ContextFile file, Fields fields) {

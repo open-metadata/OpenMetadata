@@ -47,7 +47,10 @@ jest.mock('../../../rest/assetAPI', () => ({
     paging: { total: 1 },
   }),
   listFolders: jest.fn().mockResolvedValue({ data: [], paging: { total: 0 } }),
-  getContextFileById: jest.fn(),
+  // Opening a preview reads the document over REST, so the default resolves like the real call.
+  getContextFileById: jest.fn((id: string) =>
+    Promise.resolve({ id, name: `${id}.pdf` })
+  ),
   deleteDriveFile: jest.fn(),
   downloadDriveFiles: jest.fn(),
   bulkDeleteDriveFiles: jest.fn(),
@@ -211,12 +214,15 @@ jest.mock(
     __esModule: true,
     default: ({
       file,
+      isDetailLoaded,
       onFileRefreshed,
     }: {
       file: { id: string; processingStatus?: string };
+      isDetailLoaded?: boolean;
       onFileRefreshed?: (file: object) => void;
     }) => (
       <div
+        data-detail-loaded={String(isDetailLoaded)}
         data-file-status={file.processingStatus ?? ''}
         data-testid="document-preview-panel">
         <button
@@ -438,6 +444,38 @@ describe('ContextCenterDocumentsPage — previewed document', () => {
         ''
       );
     });
+  });
+
+  // A list row can be a search hit without relatedEntities; editing from it would replace links it never saw.
+  it('reads a previewed list row over REST before its governance becomes editable', async () => {
+    let resolveRead: ((file: object) => void) | undefined;
+    (getContextFileById as jest.Mock).mockReturnValue(
+      new Promise((resolve) => {
+        resolveRead = resolve;
+      })
+    );
+
+    render(
+      <MemoryRouter
+        initialEntries={['/context-center/documents?document=file-1']}>
+        <ContextCenterDocumentsPage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('document-preview-panel')).toHaveAttribute(
+      'data-detail-loaded',
+      'false'
+    );
+    expect(getContextFileById).toHaveBeenCalledWith('file-1');
+
+    await act(async () => {
+      resolveRead?.({ id: 'file-1', name: 'file-1.pdf', relatedEntities: [] });
+    });
+
+    expect(screen.getByTestId('document-preview-panel')).toHaveAttribute(
+      'data-detail-loaded',
+      'true'
+    );
   });
 
   // A memory previewed from a document can link the copy it was reused from; the page stays mounted.
@@ -844,6 +882,53 @@ describe('ContextCenterDocumentsPage — quick filters', () => {
         pageNumber: 2,
         queryFilter: { query: { bool: { must: [tagClause] } } },
       })
+    );
+  });
+
+  it('asks again for a search page that failed to load instead of skipping it', async () => {
+    let failSecondPage = true;
+    (searchQuery as jest.Mock).mockImplementation(
+      ({ pageNumber, pageSize }) => {
+        if (pageNumber === 2 && failSecondPage) {
+          failSecondPage = false;
+
+          return Promise.reject(new Error('boom'));
+        }
+
+        return Promise.resolve({
+          hits: {
+            total: { value: pageSize * 3 },
+            hits: [{ _source: { id: `file-page-${pageNumber}` } }],
+          },
+        });
+      }
+    );
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('select-tag-filter-btn'));
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-loading',
+        'false'
+      )
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('scroll-end-btn'));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('scroll-end-btn'));
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-file-count',
+        '2'
+      )
+    );
+
+    expect(lastSearchRequest()).toEqual(
+      expect.objectContaining({ pageNumber: 2 })
     );
   });
 

@@ -48,6 +48,8 @@ import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.context.center.MemorySourceLifecycle;
 import org.openmetadata.service.context.center.MemorySourceSharing;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.exception.CatalogExceptionMessage;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO.OrderBy;
@@ -80,9 +82,35 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
   // never carries them, so a PUT does not load them and leaves them as they are.
   private static final String PATCH_FIELDS = "folder," + FIELD_RELATED_ENTITIES;
 
-  /** Linking one of these would say who or what owns the file, which other fields already say. */
-  private static final Set<String> NON_ASSET_TYPES =
-      Set.of(Entity.USER, Entity.TEAM, Entity.DOMAIN, Entity.DATA_PRODUCT, CONTEXT_FILE_ENTITY);
+  /**
+   * The entity types a file can be about: the members of the search {@code dataAsset} alias in
+   * {@code indexMapping.json}, less the knowledge and governance types it also holds (articles,
+   * glossary terms, tags, data products) and columns, which are not entities. An allow-list, so a
+   * picker searching every index cannot store a folder, memory, query or service as a data asset.
+   * {@code ContextFileRepositoryTest} pins it to the alias
+   * (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
+   */
+  static final Set<String> LINKABLE_ASSET_TYPES =
+      Set.of(
+          Entity.API_COLLECTION,
+          Entity.API_ENDPOINT,
+          Entity.CHART,
+          Entity.CONTAINER,
+          Entity.DASHBOARD,
+          Entity.DASHBOARD_DATA_MODEL,
+          Entity.DATABASE,
+          Entity.DATABASE_SCHEMA,
+          Entity.DIRECTORY,
+          Entity.FILE,
+          Entity.METRIC,
+          Entity.MLMODEL,
+          Entity.PIPELINE,
+          Entity.SEARCH_INDEX,
+          Entity.SPREADSHEET,
+          Entity.STORED_PROCEDURE,
+          Entity.TABLE,
+          Entity.TOPIC,
+          Entity.WORKSHEET);
 
   private static final String NOT_AN_ASSET_MESSAGE =
       "A document's relatedEntities can only be data assets, not %s.";
@@ -458,8 +486,7 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
       validateNoDuplicateFileName(file.getName(), file.getFolder(), null);
     }
     file.setRelatedEntities(
-        distinctById(
-            EntityUtil.populateEntityReferences(requireAssets(file.getRelatedEntities()))));
+        distinctById(requireExistingAssets(requireAssets(file.getRelatedEntities()))));
   }
 
   /** {@code refs}, when every one names a data asset; anything else is refused. */
@@ -467,7 +494,7 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     List<String> nonAssetTypes =
         listOrEmpty(refs).stream()
             .map(EntityReference::getType)
-            .filter(type -> type == null || NON_ASSET_TYPES.contains(type))
+            .filter(type -> type == null || !LINKABLE_ASSET_TYPES.contains(type))
             .map(String::valueOf)
             .distinct()
             .toList();
@@ -476,6 +503,30 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
           String.format(NOT_AN_ASSET_MESSAGE, String.join(", ", nonAssetTypes)));
     }
     return refs;
+  }
+
+  /**
+   * {@code refs} with their names filled in. An asset that does not exist, or is deleted, is a 404
+   * rather than a reference dropped in silence, so a link the caller asked for is never reported as
+   * made when it was not. The links a file already has are read without deleted assets, so only a
+   * reference the caller sent can fail here.
+   */
+  static List<EntityReference> requireExistingAssets(List<EntityReference> refs) {
+    List<EntityReference> resolved = EntityUtil.populateEntityReferences(refs);
+    listOrEmpty(refs).stream()
+        .filter(ref -> !resolved.contains(ref) || Boolean.TRUE.equals(ref.getDeleted()))
+        .findFirst()
+        .ifPresent(
+            missing -> {
+              throw assetNotFound(missing);
+            });
+    return resolved;
+  }
+
+  private static EntityNotFoundException assetNotFound(EntityReference asset) {
+    Object key = asset.getId() == null ? asset.getFullyQualifiedName() : asset.getId();
+    return EntityNotFoundException.byMessage(
+        CatalogExceptionMessage.entityNotFound(asset.getType(), String.valueOf(key)));
   }
 
   /** {@code refs} with each entity once, in the order first given. */

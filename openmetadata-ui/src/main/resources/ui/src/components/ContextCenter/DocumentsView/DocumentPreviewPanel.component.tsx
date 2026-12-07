@@ -58,6 +58,7 @@ const DocumentPreviewPanel: FC<DocumentPreviewPanelProps> = ({
   onClose,
   onFileRefreshed,
   onFileUpdated,
+  isDetailLoaded = true,
 }) => {
   const { t } = useTranslation();
 
@@ -172,6 +173,7 @@ const DocumentPreviewPanel: FC<DocumentPreviewPanelProps> = ({
 
         <DocumentGovernanceCard
           file={file}
+          isDetailLoaded={isDetailLoaded}
           onFileRefreshed={onFileRefreshed}
           onFileUpdated={onFileUpdated}
         />

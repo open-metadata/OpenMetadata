@@ -57,6 +57,8 @@ export interface MetaRowProps {
 
 export interface DocumentPreviewPanelProps {
   file: ContextFile;
+  /** False while `file` may be a search hit; its governance stays read-only until the REST read lands. */
+  isDetailLoaded?: boolean;
   url: string;
   onClose: () => void;
   onFileRefreshed?: (file: ContextFile) => void;
@@ -66,6 +68,7 @@ export interface DocumentPreviewPanelProps {
 
 export interface DocumentGovernanceCardProps {
   file: ContextFile;
+  isDetailLoaded?: boolean;
   /** Takes a PATCH response, which carries stored fields only. */
   onFileUpdated?: (file: ContextFile) => void;
   /** Takes a full read of the file, which carries every field the Documents list reads. */

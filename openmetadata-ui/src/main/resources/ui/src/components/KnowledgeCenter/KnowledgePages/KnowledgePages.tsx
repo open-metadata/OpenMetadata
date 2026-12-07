@@ -165,7 +165,12 @@ const KnowledgePages: FC = () => {
     setIsLoading(showLoader);
     const [pagesResult, documentsResult] = await Promise.allSettled([
       getListKnowledgePages({ entityId, entityType }),
-      listContextFiles({ relatedEntityId: entityId, limit: PAGE_SIZE }),
+      // The card shows names only, so it skips the per-row fields the Documents list reads.
+      listContextFiles({
+        relatedEntityId: entityId,
+        limit: PAGE_SIZE,
+        fields: '',
+      }),
     ]);
     // No toast: the widget hides what failed instead of offering links over an unknown list.
     if (pagesResult.status === 'fulfilled') {

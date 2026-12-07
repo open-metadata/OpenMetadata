@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.ws.rs.core.Response;
@@ -17,6 +18,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.StreamSupport;
 import org.apache.http.client.HttpResponseException;
@@ -24,14 +26,18 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.schema.api.context.CreateContextMemory;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.api.data.CreateFolder;
 import org.openmetadata.schema.api.data.MoveContextFileRequest;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.tasks.ResolveTask;
+import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemorySourceType;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
@@ -49,15 +55,23 @@ import org.openmetadata.schema.entity.data.ProcessingStatus;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ApiException;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
+import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.fluent.DatabaseSchemas;
 import org.openmetadata.sdk.fluent.DatabaseServices;
 import org.openmetadata.sdk.fluent.Databases;
@@ -850,6 +864,189 @@ class ContextFileIT {
     }
   }
 
+  @Test
+  void testRelatedEntitiesEndpointsNeedEditAllOnTheFile(TestNamespace ns) throws Exception {
+    Table table = createTable(ns);
+    ContextFile file = createFile(RestClient.admin(), uploadedFile(ns.prefix("link-forbidden")));
+    User viewer = DriveTestUsers.createUser(ns, "link-viewer");
+    OpenMetadataClient viewerClient = userClient(viewer);
+    List<EntityReference> assets = List.of(table.getEntityReference());
+
+    assertThrows(
+        ForbiddenException.class,
+        () -> changeLinks(viewerClient, HttpMethod.PUT, file.getId(), assets));
+    assertThrows(
+        ForbiddenException.class,
+        () -> changeLinks(viewerClient, HttpMethod.DELETE, file.getId(), assets));
+    assertTrue(
+        getFile(RestClient.admin(), file.getId(), "relatedEntities")
+            .getRelatedEntities()
+            .isEmpty());
+  }
+
+  @Test
+  void testALinkToAnAssetTheCallerMayNotViewIsHiddenAndKept(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    User editor = userHidingUnownedTables(ns);
+    Table hidden = createTable(ns);
+    Table shown = createTable(ns);
+    SdkClients.adminClient().tables().patch(shown.getId(), ownedBy(editor));
+    ContextFile file =
+        createFile(
+            admin,
+            uploadedFile(ns.prefix("hidden-link"))
+                .withOwners(List.of(editor.getEntityReference())));
+    changeLinks(HttpMethod.PUT, file.getId(), List.of(hidden.getEntityReference()));
+    RestClient editorRest = RestClient.forUser(editor.getEmail(), new String[] {});
+    OpenMetadataClient editorClient = userClient(editor);
+
+    assertEquals(List.of(), linkedIds(getFile(editorRest, file.getId(), "relatedEntities")));
+    JsonNode listed =
+        readListing(
+            editorRest,
+            FILE_PATH + "?limit=100&fields=relatedEntities&relatedEntityId=" + hidden.getId());
+    assertEquals(1, listed.get("data").size(), "the file itself stays visible");
+    assertFalse(listed.get("data").get(0).toString().contains(hidden.getId().toString()));
+
+    ContextFile linked =
+        changeLinks(
+            editorClient, HttpMethod.PUT, file.getId(), List.of(shown.getEntityReference()));
+    assertEquals(List.of(shown.getId()), linkedIds(linked));
+    assertEquals(
+        Set.of(hidden.getId(), shown.getId()),
+        Set.copyOf(linkedIds(getFile(admin, file.getId(), "relatedEntities"))));
+
+    ContextFile unlinked =
+        changeLinks(
+            editorClient, HttpMethod.DELETE, file.getId(), List.of(shown.getEntityReference()));
+    assertEquals(List.of(), linkedIds(unlinked));
+    assertEquals(
+        List.of(hidden.getId()), linkedIds(getFile(admin, file.getId(), "relatedEntities")));
+  }
+
+  @Test
+  void testRelatedEntitiesRejectKnowledgeEntities(TestNamespace ns) throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    ContextFile file = createFile(rest, uploadedFile(ns.prefix("knowledge-link")));
+    Folder folder = createFolder(rest, new CreateFolder().withName(ns.prefix("not-an-asset")));
+    ContextMemory memory = createExtractedMemory(rest, ns.prefix("not-an-asset-memory"), file);
+    EntityReference article = new EntityReference().withId(UUID.randomUUID()).withType("page");
+
+    for (EntityReference knowledge :
+        List.of(folder.getEntityReference(), memory.getEntityReference(), article)) {
+      InvalidRequestException refused =
+          assertThrows(
+              InvalidRequestException.class,
+              () -> changeLinks(HttpMethod.PUT, file.getId(), List.of(knowledge)));
+      assertTrue(
+          refused.getMessage().contains("can only be data assets, not " + knowledge.getType()),
+          refused.getMessage());
+    }
+  }
+
+  @Test
+  void testRelatedEntitiesRefuseAnAssetThatDoesNotExist(TestNamespace ns)
+      throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    ContextFile file = createFile(rest, uploadedFile(ns.prefix("missing-link")));
+    EntityReference missing =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE);
+
+    ApiException linked =
+        assertThrows(
+            ApiException.class, () -> changeLinks(HttpMethod.PUT, file.getId(), List.of(missing)));
+    assertEquals(404, linked.getStatusCode());
+    String original = JsonUtils.pojoToJson(file);
+    file.setRelatedEntities(List.of(missing));
+    HttpResponseException patched =
+        assertThrows(
+            HttpResponseException.class,
+            () -> rest.patch(FILE_PATH, file.getId(), original, file, ContextFile.class));
+    assertEquals(404, patched.getStatusCode());
+    ContextFile unlinked = changeLinks(HttpMethod.DELETE, file.getId(), List.of(missing));
+    assertTrue(unlinked.getRelatedEntities().isEmpty(), "unlinking an unknown asset is a no-op");
+  }
+
+  @Test
+  void testTheSearchDocumentNeverNamesTheLinkedAssets(TestNamespace ns)
+      throws HttpResponseException {
+    Table table = createTable(ns);
+    ContextFile file = createFile(RestClient.admin(), uploadedFile(ns.prefix("search-link")));
+
+    ContextFile linked =
+        changeLinks(HttpMethod.PUT, file.getId(), List.of(table.getEntityReference()));
+
+    JsonNode doc =
+        SearchDocs.awaitDoc(
+            "context_file_search_index",
+            file.getId(),
+            indexed -> indexed.path("version").asDouble() == linked.getVersion());
+    assertFalse(doc.has("relatedEntities"));
+  }
+
+  private static List<UUID> linkedIds(ContextFile file) {
+    return listOrEmpty(file.getRelatedEntities()).stream().map(EntityReference::getId).toList();
+  }
+
+  private static JsonNode readListing(RestClient rest, String path) {
+    try (Response response = rest.rawGet(path)) {
+      assertEquals(200, response.getStatus());
+      return JsonUtils.readTree(response.readEntity(String.class));
+    }
+  }
+
+  private static OpenMetadataClient userClient(User user) {
+    return SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
+  }
+
+  /** A user who may not view a table it does not own, as a domain-only policy would hide it. */
+  private static User userHidingUnownedTables(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Policy policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(ns.prefix("HideUnownedTables"))
+                    .withDescription("Hides the tables the user does not own")
+                    .withRules(
+                        List.of(
+                            new Rule()
+                                .withName("hideUnownedTables")
+                                .withResources(List.of(Entity.TABLE))
+                                .withOperations(List.of(MetadataOperation.VIEW_ALL))
+                                .withEffect(Rule.Effect.DENY)
+                                .withCondition("!isOwner()"))));
+    Role role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(ns.prefix("HideUnownedTablesRole"))
+                    .withDescription("Role hiding the tables the user does not own")
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    String name = ("cf" + ns.uniqueShortId()).replaceAll("[^a-zA-Z0-9]", "").toLowerCase();
+    return admin
+        .users()
+        .create(
+            new CreateUser()
+                .withName(name)
+                .withEmail(name + "@test.openmetadata.org")
+                .withRoles(List.of(role.getId())));
+  }
+
+  private static JsonNode ownedBy(User user) {
+    return JsonUtils.valueToTree(
+        List.of(
+            Map.of(
+                "op",
+                "add",
+                "path",
+                "/owners",
+                "value",
+                List.of(Map.of("id", user.getId().toString(), "type", Entity.USER)))));
+  }
+
   /** A table to link, under short names: ShortStackFactory takes the other TestNamespace. */
   private static Table createTable(TestNamespace ns) {
     String tag = ns.uniqueShortId();
@@ -879,7 +1076,12 @@ class ContextFileIT {
 
   private static ContextFile changeLinks(
       HttpMethod method, UUID fileId, List<EntityReference> assets) {
-    return SdkClients.adminClient()
+    return changeLinks(SdkClients.adminClient(), method, fileId, assets);
+  }
+
+  private static ContextFile changeLinks(
+      OpenMetadataClient client, HttpMethod method, UUID fileId, List<EntityReference> assets) {
+    return client
         .getHttpClient()
         .execute(
             method, "/" + FILE_PATH + "/" + fileId + "/relatedEntities", assets, ContextFile.class);

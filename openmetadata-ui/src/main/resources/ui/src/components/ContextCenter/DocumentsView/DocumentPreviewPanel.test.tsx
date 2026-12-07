@@ -901,6 +901,24 @@ describe('DocumentPreviewPanel — governance', () => {
     await expect(mockRelatedAssetsResult).resolves.toBeUndefined();
   });
 
+  it('keeps governance read-only and hides linked assets until the full document is read', () => {
+    mockPermissions(true);
+    renderWithQueryClient(
+      <DocumentPreviewPanel
+        file={governedFile}
+        isDetailLoaded={false}
+        url="http://x"
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(
+      screen.getByTestId('document-governance-loading')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('tags-section')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('related-data-assets')).not.toBeInTheDocument();
+  });
+
   it('lets data products be edited only with EditAll, as on articles', () => {
     mockPermissions(true, { EditAll: false });
     renderGoverned();

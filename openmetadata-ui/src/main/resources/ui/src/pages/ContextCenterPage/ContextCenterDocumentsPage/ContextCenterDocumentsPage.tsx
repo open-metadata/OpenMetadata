@@ -219,6 +219,7 @@ const ContextCenterDocumentsEmptyState: FC<
 
 interface ContextCenterDocumentPreviewProps {
   previewFile?: ContextFile;
+  isDetailLoaded: boolean;
   url: string;
   onClose: () => void;
   onFileRefreshed: (file: ContextFile) => void;
@@ -227,6 +228,7 @@ interface ContextCenterDocumentPreviewProps {
 
 const ContextCenterDocumentPreview: FC<ContextCenterDocumentPreviewProps> = ({
   previewFile,
+  isDetailLoaded,
   url,
   onClose,
   onFileRefreshed,
@@ -235,6 +237,7 @@ const ContextCenterDocumentPreview: FC<ContextCenterDocumentPreviewProps> = ({
   previewFile ? (
     <DocumentPreviewPanel
       file={previewFile}
+      isDetailLoaded={isDetailLoaded}
       url={url}
       onClose={onClose}
       onFileRefreshed={onFileRefreshed}
@@ -300,6 +303,9 @@ const ContextCenterDocumentsPage: FC = () => {
   const [totalFileCount, setTotalFileCount] = useState(0);
   const [globalFileCount, setGlobalFileCount] = useState(0);
   const [previewFile, setPreviewFile] = useState<ContextFile | undefined>();
+  // The id whose preview holds a REST read. A list row from search carries the indexed copy, which
+  // lacks relatedEntities and must not be edited from (saving would replace links it never saw).
+  const [loadedPreviewId, setLoadedPreviewId] = useState<string>();
   const [filePreviewModalFile, setFilePreviewModalFile] =
     useState<ContextFile>();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -556,6 +562,10 @@ const ContextCenterDocumentsPage: FC = () => {
         }
       } catch (err) {
         showErrorToast(err as AxiosError);
+        // Step back so the next scroll asks for the page that failed instead of skipping it.
+        if (searchOffset > 0 && isCurrentGeneration()) {
+          searchOffsetRef.current = searchOffset - pageSize;
+        }
       } finally {
         if (isCurrentGeneration()) {
           if (isLoadMore) {
@@ -618,6 +628,31 @@ const ContextCenterDocumentsPage: FC = () => {
     fetchPermission();
   }, [fetchPermission]);
 
+  const previewFileId = previewFile?.id;
+
+  useEffect(() => {
+    if (!previewFileId || previewFileId === loadedPreviewId) {
+      return;
+    }
+    let isCancelled = false;
+    getContextFileById(previewFileId)
+      .then((file) => {
+        if (!isCancelled) {
+          setPreviewFile((prev) => (prev?.id === file.id ? file : prev));
+          setLoadedPreviewId(file.id);
+        }
+      })
+      .catch((err) => {
+        if (!isCancelled) {
+          showErrorToast(err as AxiosError);
+        }
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [previewFileId, loadedPreviewId]);
+
   // A link to another document (a memory's linked assets, Back) changes the URL without remounting.
   useEffect(() => {
     const documentId = searchParams.get('document');
@@ -641,6 +676,7 @@ const ContextCenterDocumentsPage: FC = () => {
       .then((file) => {
         if (!isCancelled) {
           setPreviewFile(file);
+          setLoadedPreviewId(file.id);
         }
       })
       .catch(() => {
@@ -1155,6 +1191,7 @@ const ContextCenterDocumentsPage: FC = () => {
                     />
                   </Box>
                   <ContextCenterDocumentPreview
+                    isDetailLoaded={loadedPreviewId === previewFile?.id}
                     previewFile={previewFile}
                     url={previewFileUrl}
                     onClose={() => handlePreview(undefined)}

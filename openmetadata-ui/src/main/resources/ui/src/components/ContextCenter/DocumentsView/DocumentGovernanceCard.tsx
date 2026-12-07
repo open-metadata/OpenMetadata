@@ -33,6 +33,7 @@ import TagsSection from '../../common/TagsSection/TagsSection';
 import TierSection from '../../common/TierSection/TierSection';
 import { UserTeamSelectableList } from '../../common/UserTeamSelectableList/UserTeamSelectableList.component';
 import RelatedDataAssets from '../../KnowledgeCenter/RelatedDataAssets/RelatedDataAssets';
+import Loader from '../../common/Loader/Loader';
 import { DocumentGovernanceCardProps } from './DocumentsView.interface';
 
 /**
@@ -43,6 +44,7 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
   file,
   onFileUpdated,
   onFileRefreshed,
+  isDetailLoaded = true,
 }) => {
   const { t } = useTranslation();
   const { entityRules } = useEntityRules(EntityType.CONTEXT_FILE);
@@ -135,6 +137,14 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
     }
   }, [file.id, onFileRefreshed]);
 
+  if (!isDetailLoaded) {
+    return (
+      <Card className="tw:shrink-0" data-testid="document-governance-loading">
+        <Loader size="small" />
+      </Card>
+    );
+  }
+
   return (
     <>
       <Card className="tw:shrink-0" data-testid="document-governance-card">
@@ -211,11 +221,14 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
           />
         </Box>
       </Card>
-      <RelatedDataAssets
-        hasPermission={canEditAll}
-        relatedDataAssets={file.relatedEntities}
-        onRelatedDataAssetsUpdate={handleRelatedEntitiesUpdate}
-      />
+      {/* The panel body is a scrolling flex column; without this the card shrinks to nothing. */}
+      <div className="tw:shrink-0">
+        <RelatedDataAssets
+          hasPermission={canEditAll}
+          relatedDataAssets={file.relatedEntities}
+          onRelatedDataAssetsUpdate={handleRelatedEntitiesUpdate}
+        />
+      </div>
     </>
   );
 };

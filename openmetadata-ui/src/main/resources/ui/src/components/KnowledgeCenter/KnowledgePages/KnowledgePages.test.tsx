@@ -453,6 +453,7 @@ describe('KnowledgePages', () => {
       expect(listContextFiles).toHaveBeenCalledWith({
         relatedEntityId: mockProps.entityId,
         limit: 10,
+        fields: '',
       });
       expect(screen.getAllByTestId('document-entry')).toHaveLength(2);
       expect(screen.getAllByTestId('document-link')[0]).toHaveAttribute(

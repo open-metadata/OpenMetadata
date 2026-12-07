@@ -941,7 +941,8 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       summary = "Link data assets to a file",
       description =
           "Adds the given data assets to the file's relatedEntities, so the file is listed on their"
-              + " pages. An asset already linked is left as it is. Needs EditAll on the file.",
+              + " pages. An asset already linked is left as it is; an asset that does not exist"
+              + " or is deleted is a 404. Needs EditAll on the file.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -973,7 +974,8 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       summary = "Unlink data assets from a file",
       description =
           "Removes the given data assets from the file's relatedEntities. An asset that is not"
-              + " linked is ignored. Needs EditAll on the file.",
+              + " linked, including one that no longer exists, is ignored. Needs EditAll on the"
+              + " file.",
       responses = {
         @ApiResponse(
             responseCode = "200",
