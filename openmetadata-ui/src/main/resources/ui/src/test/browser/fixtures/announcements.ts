@@ -26,6 +26,8 @@ export interface AnnouncementServer {
   patches: Operation[][];
   /** Each DELETE as `<id>?<query>`. */
   deletes: string[];
+  /** The query of every list read, in order. */
+  lists: URLSearchParams[];
 }
 
 /** AnnouncementRepository derives the status from the window, not the stored row. */
@@ -40,7 +42,8 @@ const statusOf = ({ startTime, endTime }: Announcement) => {
 
 /**
  * Serves `/api/v1/announcements` as the server does: list filtered by
- * `entityLink`, `active` and `status`; create, patch and delete by id.
+ * `entityLink`, `system`, `active` and `status`; get, create, patch and
+ * delete by id.
  * `seed` is what the server already holds, in the list's order.
  */
 export const serveAnnouncements = (
@@ -53,12 +56,15 @@ export const serveAnnouncements = (
     created: [],
     patches: [],
     deletes: [],
+    lists: [],
   };
   const withStatus = (a: Announcement) => ({ ...a, status: statusOf(a) });
 
   worker.use(
     http.get('/api/v1/announcements', ({ request }) => {
       const params = new URL(request.url).searchParams;
+      server.lists.push(params);
+      const system = params.get('system');
       const status =
         params.get('active') === 'true'
           ? AnnouncementStatus.Active
@@ -69,10 +75,18 @@ export const serveAnnouncements = (
           (a) =>
             (!params.has('entityLink') ||
               a.entityLink === params.get('entityLink')) &&
+            (system === null || (system === 'true') === !a.entityLink) &&
             (!status || a.status === status)
         );
 
       return HttpResponse.json({ data, paging: { total: data.length } });
+    }),
+    http.get('/api/v1/announcements/:id', ({ params }) => {
+      const found = stored.find((a) => a.id === params.id);
+
+      return found
+        ? HttpResponse.json(withStatus(found))
+        : HttpResponse.json({ code: 404 }, { status: 404 });
     }),
     http.post('/api/v1/announcements', async ({ request }) => {
       const body = (await request.json()) as CreateAnnouncement;

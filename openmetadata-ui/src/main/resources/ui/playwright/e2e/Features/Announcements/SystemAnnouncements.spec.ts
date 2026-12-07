@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../../constant/migration';
 import { APIRequestContext, expect, Locator, Page } from '@playwright/test';
 import { DateTime } from 'luxon';
 import {
@@ -128,7 +129,8 @@ test.describe('System announcements in Settings → Notifications', () => {
     await afterAction();
   });
 
-  test('an admin reaches the list from the Notifications card', async ({
+  test('an admin reaches the list from the Notifications card',
+migratedTo.browser('src/test/browser/announcements/SystemAnnouncements.browser.test.tsx'), async ({
     page,
   }) => {
     await page.goto('/settings/notifications');
@@ -148,7 +150,8 @@ test.describe('System announcements in Settings → Notifications', () => {
     await expect(page).toHaveURL(new RegExp(`${LIST_PATH}$`));
   });
 
-  test('an admin creates an announcement and sees it scheduled in the list', async ({
+  test('an admin creates an announcement and sees it scheduled in the list',
+migratedTo.browser('src/test/browser/announcements/SystemAnnouncements.browser.test.tsx'), async ({
     page,
   }) => {
     const title = `Release notes ${RUN}`;
@@ -198,7 +201,8 @@ test.describe('System announcements in Settings → Notifications', () => {
     await expect(row).toContainText('Scheduled');
   });
 
-  test('search narrows by title; status filters on the server', async ({
+  test('search narrows by title; status filters on the server',
+migratedTo.browser('src/test/browser/announcements/SystemAnnouncements.browser.test.tsx'), async ({
     page,
   }) => {
     await redirectToHomePage(page);
@@ -240,7 +244,8 @@ test.describe('System announcements in Settings → Notifications', () => {
     ).toHaveValue('');
   });
 
-  test('an admin edits, duplicates and deletes from the row menu', async ({
+  test('an admin edits, duplicates and deletes from the row menu',
+migratedTo.browser('src/test/browser/announcements/SystemAnnouncements.browser.test.tsx'), async ({
     page,
   }) => {
     await redirectToHomePage(page);
@@ -294,7 +299,8 @@ test.describe('System announcements in Settings → Notifications', () => {
     ).toHaveCount(0);
   });
 
-  test('a non-admin sees no Announcements card and cannot open the page', async ({
+  test('a non-admin sees no Announcements card and cannot open the page',
+migratedTo.browser('src/test/browser/announcements/SystemAnnouncements.browser.test.tsx'), async ({
     dataConsumerPage,
   }) => {
     await dataConsumerPage.goto('/settings/notifications');
