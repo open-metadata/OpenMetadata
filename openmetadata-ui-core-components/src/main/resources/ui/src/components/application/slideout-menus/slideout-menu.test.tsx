@@ -119,6 +119,9 @@ describe('SlideoutMenu', () => {
 
       expect(onClose).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId('close')).not.toHaveClass('tw:absolute');
+      // The panel sets no text colour, so the header must, or the title
+      // inherits the page's colour (dark text on the dark drawer).
+      expect(screen.getByRole('banner')).toHaveClass('tw:text-primary');
     });
 
     it('shadows the header once the body scrolls, and the footer while content is below', () => {

@@ -288,7 +288,7 @@ const Header = ({
       {...props}
       className={cx(
         isGuide
-          ? 'tw:relative tw:z-10 tw:flex tw:min-h-18 tw:w-full tw:shrink-0 tw:items-center tw:gap-3 tw:border-b tw:border-secondary tw:py-4 tw:pr-5 tw:pl-6 tw:transition-shadow'
+          ? 'tw:relative tw:z-10 tw:flex tw:min-h-18 tw:w-full tw:shrink-0 tw:items-center tw:gap-3 tw:border-b tw:border-secondary tw:py-4 tw:pr-5 tw:pl-6 tw:text-primary tw:transition-shadow'
           : 'tw:relative tw:z-1 tw:w-full tw:px-4 tw:pt-6 tw:md:px-6 tw:pr-8',
         isGuide && edges.start && 'tw:shadow-edge-top',
         className
