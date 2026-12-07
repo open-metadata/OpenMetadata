@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.it.util.SearchDocs.awaitDoc;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -60,6 +62,7 @@ public class TopicFieldCustomPropertiesIT {
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
   private static final String TOPIC_FIELD = "topicField";
   private static final String TEAM = "team";
+  private static final String TOPIC_INDEX = "topic_search_index";
   private static final String WITH_EXTENSION = "messageSchema,extension";
   private static final Map<String, String> HARD_DELETE =
       Map.of("hardDelete", "true", "recursive", "true");
@@ -187,23 +190,16 @@ public class TopicFieldCustomPropertiesIT {
   void test_topicField_reference_hardDeletedTargetIsRemoved(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     String propName = ns.prefix("teamRef");
-    CustomPropertyConfig config = new CustomPropertyConfig();
-    config.setConfig(List.of(TEAM));
-    addProperty(client, propName, entityReferenceType, config);
+    addProperty(client, propName, entityReferenceType, teamConfig());
     try {
-      Team team =
-          client
-              .teams()
-              .create(
-                  new CreateTeam()
-                      .withName(ns.prefix("fieldOwner"))
-                      .withTeamType(CreateTeam.TeamType.GROUP));
+      Team team = createTeam(client, ns, "fieldOwner");
       Topic topic = TopicTestFactory.createSimple(ns);
       updateField(
           client, topic.getFullyQualifiedName() + ".default", Map.of(propName, teamRef(team)));
       assertEquals(
           team.getId().toString(),
           referenceIdOf(fieldNamed(topicWith(client, topic), "default"), propName));
+      awaitDoc(TOPIC_INDEX, topic.getId(), doc -> indexesReference(doc, propName, team.getId()));
 
       assertNull(
           referenceIdOf(
@@ -214,8 +210,64 @@ public class TopicFieldCustomPropertiesIT {
       client.teams().delete(team.getId().toString(), HARD_DELETE);
 
       assertNull(referenceIdOf(fieldNamed(topicWith(client, topic), "default"), propName));
+      awaitDoc(TOPIC_INDEX, topic.getId(), doc -> !indexesReference(doc, propName, team.getId()));
     } finally {
       removeProperty(client, propName);
+    }
+  }
+
+  @Test
+  void test_topicField_secondValue_keepsTheReferenceOnTheField(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String refProp = ns.prefix("steward");
+    String textProp = ns.prefix("note");
+    addProperty(client, refProp, entityReferenceType, teamConfig());
+    addProperty(client, textProp, stringType, null);
+    try {
+      Team team = createTeam(client, ns, "steward");
+      Topic topic = TopicTestFactory.createSimple(ns);
+      String fieldFqn = topic.getFullyQualifiedName() + ".default";
+      updateField(client, fieldFqn, Map.of(refProp, teamRef(team)));
+
+      // The UI sends the field's whole extension: the reference it holds plus the new value.
+      updateField(client, fieldFqn, Map.of(refProp, teamRef(team), textProp, "reviewed"));
+
+      Field field = fieldNamed(topicWith(client, topic), "default");
+      assertEquals(team.getId().toString(), referenceIdOf(field, refProp));
+      assertEquals("reviewed", valueOf(field, textProp));
+    } finally {
+      removeProperty(client, refProp);
+      removeProperty(client, textProp);
+    }
+  }
+
+  @Test
+  void test_topicField_putWithoutFieldValues_keepsStoredValues(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String refProp = ns.prefix("custodian");
+    String textProp = ns.prefix("tier");
+    addProperty(client, refProp, entityReferenceType, teamConfig());
+    addProperty(client, textProp, stringType, null);
+    try {
+      Team team = createTeam(client, ns, "custodian");
+      Topic topic = TopicTestFactory.createSimple(ns);
+      updateField(
+          client,
+          topic.getFullyQualifiedName() + ".default",
+          Map.of(refProp, teamRef(team), textProp, "gold"));
+
+      Topic stored = client.topics().get(topic.getId().toString(), "messageSchema");
+      fieldNamed(stored, "default").setExtension(null);
+      client
+          .getHttpClient()
+          .execute(HttpMethod.PUT, "/v1/topics", reingested(topic, stored), Topic.class);
+
+      Field field = fieldNamed(topicWith(client, topic), "default");
+      assertEquals("gold", valueOf(field, textProp));
+      assertEquals(team.getId().toString(), referenceIdOf(field, refProp));
+    } finally {
+      removeProperty(client, refProp);
+      removeProperty(client, textProp);
     }
   }
 
@@ -358,6 +410,46 @@ public class TopicFieldCustomPropertiesIT {
             .flatMap(List::stream)
             .map(FieldChange::getName)
             .anyMatch(name -> name.contains(fieldName) && name.endsWith(".extension"));
+  }
+
+  /** Whether the topic's search document holds {@code targetId} on the default field's property. */
+  private static boolean indexesReference(JsonNode doc, String propName, UUID targetId) {
+    String id = targetId.toString();
+    return elementsOf(doc.path("messageSchema").path("schemaFields")).stream()
+        .filter(field -> "default".equals(field.path("name").asText()))
+        .anyMatch(
+            field ->
+                id.equals(field.path("extension").path(propName).path("id").asText())
+                    || elementsOf(field.path("customPropertiesTyped")).stream()
+                        .anyMatch(typed -> id.equals(typed.path("refId").asText())));
+  }
+
+  private static List<JsonNode> elementsOf(JsonNode array) {
+    List<JsonNode> elements = new ArrayList<>();
+    array.forEach(elements::add);
+    return elements;
+  }
+
+  /** The request a connector re-run sends: the stored schema, without field values. */
+  private static CreateTopic reingested(Topic topic, Topic stored) {
+    return new CreateTopic()
+        .withName(topic.getName())
+        .withService(topic.getService().getFullyQualifiedName())
+        .withPartitions(topic.getPartitions())
+        .withDescription("Re-ingested")
+        .withMessageSchema(stored.getMessageSchema());
+  }
+
+  private static CustomPropertyConfig teamConfig() {
+    CustomPropertyConfig config = new CustomPropertyConfig();
+    config.setConfig(List.of(TEAM));
+    return config;
+  }
+
+  private static Team createTeam(OpenMetadataClient client, TestNamespace ns, String name) {
+    return client
+        .teams()
+        .create(new CreateTeam().withName(ns.prefix(name)).withTeamType(CreateTeam.TeamType.GROUP));
   }
 
   private static Map<String, Object> teamRef(Team team) {

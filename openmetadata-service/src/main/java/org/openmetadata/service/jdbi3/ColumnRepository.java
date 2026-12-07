@@ -17,7 +17,6 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.Entity.DASHBOARD_DATA_MODEL;
 import static org.openmetadata.service.Entity.FIELD_EXTENSION;
 import static org.openmetadata.service.Entity.TABLE;
-import static org.openmetadata.service.Entity.TOPIC;
 import static org.openmetadata.service.events.ChangeEventHandler.entityChangeEvent;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTags;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.isSystemGenerated;
@@ -53,13 +52,11 @@ import org.openmetadata.schema.api.data.GroupedColumnsResponse;
 import org.openmetadata.schema.api.data.UpdateColumn;
 import org.openmetadata.schema.entity.data.DashboardDataModel;
 import org.openmetadata.schema.entity.data.Table;
-import org.openmetadata.schema.entity.data.Topic;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
-import org.openmetadata.schema.type.Field;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
@@ -159,16 +156,15 @@ public class ColumnRepository {
         : enrichSchemaField(spec, parent, child, fieldsParam);
   }
 
-  /** Topic schema fields carry custom-property values; API endpoint fields share the class only. */
   private FieldInterface enrichSchemaField(
       ChildFieldResolver.ChildContainerSpec spec,
       EntityInterface<?> parent,
       FieldInterface child,
       String fieldsParam) {
-    return TOPIC.equals(spec.entityType()) && child instanceof Field field
-        ? ((TopicRepository) Entity.getEntityRepository(TOPIC))
-            .enrichSingleSchemaField((Topic) parent, field, fieldsParam)
-        : child;
+    return Entity.getEntityRepository(spec.entityType())
+        .childPageEnricher()
+        .enrich(parent, List.of(child), fieldsParam)
+        .getFirst();
   }
 
   private EntityInterface<?> fetchAuthorizedParent(

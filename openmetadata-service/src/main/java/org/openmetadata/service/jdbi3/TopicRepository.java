@@ -75,6 +75,9 @@ public class TopicRepository extends EntityRepository<Topic> {
   // A PUT loads the stored topic with these fields, and the bulk loader reads schema field tags
   // only with messageSchema. Without it, a re-run that sends no field tags indexes the fields bare.
   private static final String UPDATE_FIELDS = "messageSchema";
+  // A PATCH loads the stored topic with this field so schema field custom-property values,
+  // references included, are in place before the patch applies; without it a second write to a
+  // field drops the references it holds.
   private static final String MESSAGE_SCHEMA_FIELD = "messageSchema";
   private final TableMetadataLoader schemaFieldExtensions;
 
@@ -84,7 +87,7 @@ public class TopicRepository extends EntityRepository<Topic> {
         Entity.TOPIC,
         Topic.class,
         Entity.getCollectionDAO().topicDAO(),
-        "",
+        MESSAGE_SCHEMA_FIELD,
         UPDATE_FIELDS,
         CHANGE_SUMMARY_FIELDS);
     supportsSearch = true;
@@ -399,11 +402,6 @@ public class TopicRepository extends EntityRepository<Topic> {
           parent.getId(), page.stream().map(Field.class::cast).toList(), fieldsParam);
       return page;
     };
-  }
-
-  public Field enrichSingleSchemaField(Topic topic, Field field, String fieldsParam) {
-    setSchemaFieldExtensions(topic.getId(), List.of(field), fieldsParam);
-    return field;
   }
 
   /**
