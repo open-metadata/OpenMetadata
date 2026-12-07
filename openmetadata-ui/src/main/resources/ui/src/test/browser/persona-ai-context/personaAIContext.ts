@@ -32,6 +32,7 @@ export const PERSONA: Persona = {
   name: 'pw_ai_persona',
   fullyQualifiedName: 'pw_ai_persona',
   displayName: 'PW AI Persona',
+  version: 0.2,
   description: '',
   users: [],
 };
@@ -107,6 +108,8 @@ export interface ContextServer {
   writes: { method: string; path: string; body: unknown }[];
   /** How many times the document was read. */
   documentReads: () => number;
+  /** How many times a rebuild of the document was asked for. */
+  refreshes: () => number;
 }
 
 export interface ContextOptions {
@@ -141,6 +144,7 @@ export const servePersonaContext = (
     rules,
   };
   let documentReads = 0;
+  let refreshes = 0;
   const writes: ContextServer['writes'] = [];
   const write = async (request: Request, apply: (body: never) => void) => {
     const body = request.method === 'DELETE' ? undefined : await request.json();
@@ -235,9 +239,11 @@ export const servePersonaContext = (
 
       return answer instanceof Response ? answer : HttpResponse.json(answer);
     }),
-    http.post(`${base}/document\\:refresh`, () =>
-      HttpResponse.json(createDocument())
-    ),
+    http.post(`${base}/document\\:refresh`, () => {
+      refreshes++;
+
+      return HttpResponse.json(createDocument());
+    }),
     // A version restore: the whole contextDefinition replaced in one op.
     http.patch(`/api/v1/personas/${PERSONA.id}`, async ({ request }) => {
       const ops = (await request.json()) as {
@@ -265,6 +271,17 @@ export const servePersonaContext = (
     http.get('/api/v1/search/query', () =>
       HttpResponse.json({ hits: { total: { value: 0 }, hits: [] } })
     ),
+    // A condition's value suggestions (Owners by default): none.
+    http.get('/api/v1/search/aggregate', ({ request }) =>
+      HttpResponse.json({
+        hits: { total: { value: 0 }, hits: [] },
+        aggregations: {
+          [`sterms#${new URL(request.url).searchParams.get('field')}`]: {
+            buckets: [],
+          },
+        },
+      })
+    ),
     http.get('/api/v1/tags', () => HttpResponse.json(EMPTY_LIST))
   );
 
@@ -272,15 +289,12 @@ export const servePersonaContext = (
     current: () => definition,
     writes,
     documentReads: () => documentReads,
+    refreshes: () => refreshes,
   };
 };
 
 /** The writes to `suffix` (e.g. `/rules`) with `method`. */
-export const writesTo = (
-  server: ContextServer,
-  method: string,
-  suffix = ''
-) =>
+export const writesTo = (server: ContextServer, method: string, suffix = '') =>
   server.writes.filter(
     (w) =>
       w.method === method &&

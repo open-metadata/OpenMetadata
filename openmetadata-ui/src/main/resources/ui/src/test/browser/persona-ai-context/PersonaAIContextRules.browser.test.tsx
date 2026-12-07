@@ -25,7 +25,7 @@ import {
   ContextRule,
   ContextSection,
 } from '../../../generated/type/personaContextDefinition';
-import { pickOption, pickSelect } from '../advanced-search/queryBuilder';
+import '../entity-matrix/entityMatrix';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
 import { closeToastsAfterEach } from '../session';
@@ -55,7 +55,6 @@ const heading = () => page.getByTestId('form-heading');
 const drawer = () => page.getByRole('dialog');
 const ruleCard = (name: string) =>
   page.getByTestId('context-rule-card').filter({ hasText: name });
-const leaveDrawerBox = { leave: heading };
 
 /** Opens the Add Rule drawer once it has finished sliding in. */
 const openAddRule = async (from = 'empty-add-context-rule') => {
@@ -81,8 +80,66 @@ const createdRule = async (server: ReturnType<typeof servePersonaContext>) => {
   return writesTo(server, 'POST', '/rules')[0].body as ContextRule;
 };
 
-const pickEntityType = (label: string) =>
-  pickSelect(page.getByTestId('context-rule-entity-type'), label);
+/**
+ * Presses the arrow keys until `target` is its list's focused option. Picks go
+ * by keyboard here: the drawer's popups open near the bottom of the viewport,
+ * a pointer click scrolls the page to reach the option, and react-aria closes
+ * a popup when the page under its trigger scrolls.
+ */
+const focusOption = async (target: Locator) => {
+  await expect.element(target).toBeInTheDocument();
+
+  const list = target.element().closest('[role=listbox]') as Element;
+  const options = () => [...list.querySelectorAll('[role=option]')];
+  const focused = () =>
+    options().findIndex((o) => o.hasAttribute('data-focused'));
+  const goal = options().indexOf(target.element());
+  for (let step = 0; step <= options().length && focused() !== goal; step++) {
+    const from = focused();
+    await userEvent.keyboard(from < goal ? '{ArrowDown}' : '{ArrowUp}');
+
+    await expect.poll(focused).not.toBe(from);
+  }
+};
+
+const optionNamed = (label: string) =>
+  page.getByRole('option', { name: label, exact: true });
+
+/** Picks `label` in the entity-type Select. */
+const pickEntityType = async (label: string) => {
+  const control = page.getByTestId('context-rule-entity-type');
+
+  await expect.element(page.getByRole('listbox')).not.toBeInTheDocument();
+
+  await userEvent.click(control.getByRole('button'));
+  await focusOption(optionNamed(label));
+  await userEvent.keyboard('{Enter}');
+
+  await expect.element(control).toHaveTextContent(label);
+};
+
+/**
+ * Picks `label` in a condition's combobox (`filter` types it first), then
+ * leaves the box so it commits.
+ */
+const pickCondition = async (
+  control: Locator,
+  label: string,
+  { filter = false } = {}
+) => {
+  const input = control.getByRole('combobox');
+  if (filter) {
+    await userEvent.fill(input, label);
+  } else {
+    await userEvent.click(input);
+  }
+  await userEvent.keyboard('{ArrowDown}');
+  await focusOption(optionNamed(label));
+  await userEvent.keyboard('{Enter}');
+  await userEvent.click(heading());
+
+  await expect.element(input).toHaveValue(label);
+};
 
 const conditionField = (which: 'first' | 'last' = 'first') =>
   page.getByTestId('advanced-search-field-select')[which]();
@@ -122,6 +179,21 @@ const startConditionWithoutValue = async () => {
   await expect
     .poll(() => deleteConditionButtons().elements().length)
     .toBeGreaterThan(0);
+};
+
+/** Switches a new rule from search-scoped to preloaded, by keyboard. */
+const enablePreloading = async () => {
+  const scoped = page
+    .getByTestId('context-rule-filtered-in-search')
+    .getByRole('switch');
+
+  await expect.element(scoped).toBeChecked();
+
+  // Keyboard, as the sticky footer can cover the switch after scrolling.
+  (scoped.element() as HTMLElement).focus();
+  await userEvent.keyboard(' ');
+
+  await expect.element(scoped).not.toBeChecked();
 };
 
 describe('Persona AI context rules', suiteTimeout(300_000), () => {
@@ -183,9 +255,8 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
         .element(listbox.getByRole('option', { name: option, exact: true }))
         .toBeInTheDocument();
     }
-    await userEvent.click(
-      listbox.getByRole('option', { name: 'Data Product', exact: true })
-    );
+    await userEvent.keyboard('{Escape}');
+    await pickEntityType('Data Product');
 
     await expect
       .element(page.getByText(/every asset it contains/))
@@ -275,9 +346,7 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
       drawer().getByTestId('advanced-search-conjunction-or')
     );
 
-    await expect
-      .poll(() => deleteConditionButtons().elements().length)
-      .toBe(2);
+    await expect.poll(() => deleteConditionButtons().elements().length).toBe(2);
 
     await userEvent.click(deleteConditionButtons().last());
 
@@ -337,16 +406,17 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
       .poll(() => writesTo(server, 'PUT', `/rules/${RULE_ID}`).length)
       .toBe(1);
 
-    expect(writesTo(server, 'PUT', `/rules/${RULE_ID}`)[0].body).toMatchObject(
-      {
-        alwaysInContext: true,
-        fullyRendered: true,
-        name: 'Certified semantic tables',
-      }
-    );
+    expect(writesTo(server, 'PUT', `/rules/${RULE_ID}`)[0].body).toMatchObject({
+      alwaysInContext: true,
+      fullyRendered: true,
+      name: 'Certified semantic tables',
+    });
 
     await expect
       .element(page.getByText('Certified semantic tables'))
+      .toBeVisible();
+    await expect
+      .element(page.getByText('AI context rule saved.'))
       .toBeVisible();
 
     await userEvent.click(page.getByTestId('delete-context-rule'));
@@ -355,13 +425,19 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
     );
 
     await expect
+      .element(page.getByText('AI context rule deleted.'))
+      .toBeVisible();
+
+    await expect
       .element(page.getByText('No AI context rules yet'))
       .toBeVisible();
     await expect
       .element(page.getByTestId('persona-ai-context-settings-card'))
       .toHaveAttribute('data-disabled', 'true');
 
-    expect(writesTo(server, 'DELETE', `/rules/${RULE_ID}`)).toHaveLength(1);
+    await expect
+      .poll(() => writesTo(server, 'DELETE', `/rules/${RULE_ID}`).length)
+      .toBe(1);
   });
 
   test('rolls back the optimistic rule and toasts when the save fails', async () => {
@@ -373,8 +449,7 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
 
     await expect.element(page.getByText(/Injected failure/)).toBeVisible();
     await expect.element(heading()).toBeVisible();
-
-    expect(ruleCard('Doomed rule').elements()).toHaveLength(0);
+    await expect.element(ruleCard('Doomed rule')).not.toBeInTheDocument();
   });
 
   test('surfaces the generating cache state and settles to fresh', async () => {
@@ -417,7 +492,9 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
 
     await expect
       .element(page.getByTestId('context-rule-filter-error'))
-      .toBeVisible();
+      .toHaveTextContent(
+        'Finish or remove the unfinished condition before saving'
+      );
     await expect.element(heading()).toBeVisible();
     await networkIdle();
 
@@ -478,7 +555,9 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
     await openPersonaContext();
     await openAddRule();
     await userEvent.click(page.getByTestId('add-context-condition'));
-    await pickOption(conditionField(), 'Custom Properties', leaveDrawerBox);
+    await pickCondition(conditionField(), 'Custom Properties', {
+      filter: true,
+    });
 
     const property = page.getByTestId('advanced-search-field-select-1');
     const input = property.getByRole('combobox');
@@ -514,15 +593,12 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
     await openAddRule();
     await fillName('service-is-regression-test');
     await userEvent.click(page.getByTestId('add-context-condition'));
-    await pickOption(conditionField(), 'Service', leaveDrawerBox);
-    await pickOption(conditionOperator(), 'Is', {
-      ...leaveDrawerBox,
-      filter: false,
-    });
-    await pickOption(
+    await pickCondition(conditionField(), 'Service', { filter: true });
+    await pickCondition(conditionOperator(), 'Is');
+    await pickCondition(
       page.getByTestId('advanced-search-value').first(),
       'pw_mysql',
-      leaveDrawerBox
+      { filter: true }
     );
     await saveRule();
 
@@ -539,17 +615,7 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
     await openPersonaContext();
     await openAddRule();
     await fillName('sections-payload-test');
-    const preloaded = page
-      .getByTestId('context-rule-filtered-in-search')
-      .getByRole('switch');
-
-    await expect.element(preloaded).toBeChecked();
-
-    // Keyboard, as the sticky footer can cover the switch after scrolling.
-    (preloaded.element() as HTMLElement).focus();
-    await userEvent.keyboard(' ');
-
-    await expect.element(preloaded).not.toBeChecked();
+    await enablePreloading();
 
     const description = drawer().getByRole('checkbox', {
       name: 'Description',
@@ -656,15 +722,10 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
 
     await userEvent.click(page.getByTestId('add-context-condition'));
 
-    await expect
-      .poll(() => deleteConditionButtons().elements().length)
-      .toBe(2);
+    await expect.poll(() => deleteConditionButtons().elements().length).toBe(2);
 
-    await pickOption(conditionField(), 'Description', leaveDrawerBox);
-    await pickOption(conditionOperator(), 'Contains', {
-      ...leaveDrawerBox,
-      filter: false,
-    });
+    await pickCondition(conditionField(), 'Description', { filter: true });
+    await pickCondition(conditionOperator(), 'Contains');
     await userEvent.fill(textValue('first'), 'alpha');
     await userEvent.tab();
 
@@ -672,15 +733,12 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
     // nests a new group, and the second value would land in the first row.
     await userEvent.click(page.getByTestId('add-context-condition'));
 
-    await expect
-      .poll(() => deleteConditionButtons().elements().length)
-      .toBe(3);
+    await expect.poll(() => deleteConditionButtons().elements().length).toBe(3);
 
-    await pickOption(conditionField('last'), 'Description', leaveDrawerBox);
-    await pickOption(conditionOperator('last'), 'Contains', {
-      ...leaveDrawerBox,
-      filter: false,
+    await pickCondition(conditionField('last'), 'Description', {
+      filter: true,
     });
+    await pickCondition(conditionOperator('last'), 'Contains');
     await userEvent.fill(textValue('last'), 'beta');
     await userEvent.tab();
     await userEvent.click(
@@ -694,5 +752,99 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
     expect(rule.queryFilter).toContain('beta');
 
     await expect.element(ruleCard('or-compound-rule')).toBeVisible();
+  });
+
+  test('changing the entity type clears an unfinished filter and unblocks save', async () => {
+    const server = servePersonaContext([]);
+    await openPersonaContext();
+    await openAddRule();
+    await fillName('entity-type-switch-test');
+    await startConditionWithoutValue();
+    await saveRule();
+
+    await expect
+      .element(page.getByTestId('context-rule-filter-error'))
+      .toBeVisible();
+
+    await pickEntityType('Metric');
+
+    await expect
+      .element(page.getByTestId('context-rule-filter-error'))
+      .not.toBeInTheDocument();
+
+    await saveRule();
+
+    expect(await createdRule(server)).toMatchObject({
+      entityType: EntityType.METRIC,
+      name: 'entity-type-switch-test',
+      queryFilter: '',
+    });
+  });
+
+  test('a complete Description Contains condition saves (#31564)', async () => {
+    const server = servePersonaContext([]);
+    await openPersonaContext();
+    await openAddRule();
+    await fillName('filter-regression-31564');
+    await userEvent.click(page.getByTestId('add-context-condition'));
+    await pickCondition(conditionField(), 'Description', { filter: true });
+    await pickCondition(conditionOperator(), 'Contains');
+    await userEvent.fill(textValue('first'), 'important data asset');
+    await userEvent.tab();
+    await saveRule();
+
+    expect((await createdRule(server)).queryFilter).toContain(
+      'important data asset'
+    );
+    expect(
+      page.getByTestId('context-rule-filter-error').elements()
+    ).toHaveLength(0);
+  });
+
+  test('max assets of a preloaded rule clamps to 1000 on blur', async () => {
+    servePersonaContext([]);
+    await openPersonaContext();
+    await openAddRule();
+    const maxAssets = page.getByTestId('context-rule-max-assets');
+
+    await expect.element(maxAssets).toBeDisabled();
+
+    await enablePreloading();
+
+    await expect.element(maxAssets).toBeEnabled();
+
+    await userEvent.fill(maxAssets, '9999');
+
+    await expect.element(maxAssets).toHaveValue('9999');
+
+    await userEvent.tab();
+
+    await expect.element(maxAssets).toHaveValue('1000');
+  });
+
+  test('a preloaded rule toggles Always in context and Fully rendered', async () => {
+    servePersonaContext([]);
+    await openPersonaContext();
+    await openAddRule();
+    await enablePreloading();
+
+    for (const testId of [
+      'context-rule-always-in-context',
+      'context-rule-fully-rendered',
+    ]) {
+      const toggle = page.getByTestId(testId).getByRole('switch');
+
+      await expect.element(toggle).toBeEnabled();
+      await expect.element(toggle).not.toBeChecked();
+
+      (toggle.element() as HTMLElement).focus();
+      await userEvent.keyboard(' ');
+
+      await expect.element(toggle).toBeChecked();
+
+      await userEvent.keyboard(' ');
+
+      await expect.element(toggle).not.toBeChecked();
+    }
   });
 });

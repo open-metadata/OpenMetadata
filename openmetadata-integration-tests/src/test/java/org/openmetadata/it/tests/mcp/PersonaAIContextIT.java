@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpRequest;
@@ -366,6 +367,58 @@ class PersonaAIContextIT extends McpTestBase {
     } finally {
       deleteResponse(path + "?hardDelete=true", authToken);
     }
+  }
+
+  @Test
+  void versionHistoryKeepsTheDefinitionBeforeARuleAndAPatchRestoresIt() throws Exception {
+    Persona owned =
+        post(
+            "personas",
+            new CreatePersona().withName("restored_context_" + shortId()),
+            Persona.class);
+    String path = "personas/" + owned.getId();
+    String ruleName = "Restorable tables";
+    try {
+      put(path + "/aiContext", settings(true), PersonaContextDefinition.class);
+      post(path + "/aiContext/rules", tableRule(ruleName), PersonaContextDefinition.class);
+
+      List<JsonNode> snapshots = new ArrayList<>();
+      for (JsonNode version : get(path + "/versions", JsonNode.class).get("versions")) {
+        snapshots.add(OBJECT_MAPPER.readTree(version.asText()));
+      }
+      assertThat(snapshots).anyMatch(snapshot -> ruleNames(snapshot).contains(ruleName));
+      ObjectNode beforeRule =
+          (ObjectNode)
+              snapshots.stream()
+                  .filter(
+                      snapshot ->
+                          snapshot.has("contextDefinition")
+                              && !ruleNames(snapshot).contains(ruleName))
+                  .findFirst()
+                  .orElseThrow()
+                  .get("contextDefinition")
+                  .deepCopy();
+      beforeRule.remove(List.of("cacheState", "lastError", "lastGeneratedAt"));
+
+      patch(
+          path,
+          OBJECT_MAPPER.writeValueAsString(
+              List.of(Map.of("op", "add", "path", "/contextDefinition", "value", beforeRule))));
+
+      assertThat(get(path + "/aiContext", PersonaContextDefinition.class).getRules())
+          .noneMatch(rule -> ruleName.equals(rule.getName()));
+    } finally {
+      deleteResponse(path + "?hardDelete=true", authToken);
+    }
+  }
+
+  private static List<String> ruleNames(JsonNode snapshot) {
+    List<String> names = new ArrayList<>();
+    snapshot
+        .path("contextDefinition")
+        .path("rules")
+        .forEach(rule -> names.add(rule.path("name").asText()));
+    return names;
   }
 
   @Test
