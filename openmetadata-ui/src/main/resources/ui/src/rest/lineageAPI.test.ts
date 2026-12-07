@@ -21,6 +21,7 @@ import { PipelineViewMode } from '../generated/configuration/lineageSettings';
 import APIClient from './axiosClient';
 import {
   exportLineageByEntityCountAsync,
+  getDataQualityLineage,
   getLineageByEntityCount,
   getLineageDataByFQN,
   getLineageEdgeDetails,
@@ -110,6 +111,25 @@ describe('lineageAPI', () => {
         upstreamDepth: 2,
         downstreamDepth: 5,
         query_filter: 'deleted:false',
+      },
+    });
+  });
+
+  it('getDataQualityLineage sends the root entity type', async () => {
+    await getDataQualityLineage('svc.dashboard', {
+      upstreamDepth: 2,
+      type: EntityType.DASHBOARD,
+    });
+
+    expect(mockGet).toHaveBeenCalledWith('lineage/getDataQualityLineage', {
+      params: {
+        fqn: 'svc.dashboard',
+        type: EntityType.DASHBOARD,
+        upstreamDepth: 2,
+        includeDeleted: false,
+        query_filter: undefined,
+        startTime: undefined,
+        endTime: undefined,
       },
     });
   });

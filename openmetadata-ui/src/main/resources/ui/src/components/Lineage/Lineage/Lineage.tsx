@@ -794,6 +794,7 @@ export const Lineage = ({
 
   const fetchDataQualityLineage = async (
     fqn: string,
+    type?: EntityType,
     config?: LineageConfig
   ) => {
     if (!tableClassBase.getAlertEnableStatus()) {
@@ -802,7 +803,7 @@ export const Lineage = ({
     try {
       const dqLineageResp = await getDataQualityLineage(
         fqn,
-        config,
+        { ...config, type },
         queryFilter
       );
       setDataQualityLineage(dqLineageResp);
@@ -2136,9 +2137,9 @@ export const Lineage = ({
 
   useEffect(() => {
     if (isDQEnabled) {
-      fetchDataQualityLineageRef.current(entityFqn, lineageConfig);
+      fetchDataQualityLineageRef.current(entityFqn, entityType, lineageConfig);
     }
-  }, [isDQEnabled, entityFqn, lineageConfig]);
+  }, [isDQEnabled, entityFqn, entityType, lineageConfig]);
 
   useEffect(() => {
     if (

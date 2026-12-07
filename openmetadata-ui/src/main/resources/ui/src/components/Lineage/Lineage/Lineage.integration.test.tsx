@@ -1012,5 +1012,9 @@ describe('Lineage integration', () => {
     await waitFor(() => {
       expect(useLineageStore.getState().dataQualityLineage).toEqual(dqResponse);
     });
+
+    expect((getDataQualityLineage as jest.Mock).mock.calls[0][1]).toEqual(
+      expect.objectContaining({ type: EntityType.TABLE })
+    );
   });
 });

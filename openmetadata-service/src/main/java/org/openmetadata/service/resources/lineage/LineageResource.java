@@ -666,6 +666,7 @@ public class LineageResource {
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @Parameter(description = "fqn") @QueryParam("fqn") String fqn,
+      @Parameter(description = "entity type") @QueryParam("type") String entityType,
       @Parameter(description = "upstreamDepth") @QueryParam("upstreamDepth") int upstreamDepth,
       @Parameter(
               description =
@@ -676,7 +677,7 @@ public class LineageResource {
           @QueryParam("includeDeleted")
           boolean deleted)
       throws IOException {
-    authorizeLineageRoot(securityContext, Entity.TABLE, fqn);
+    authorizeLineageRoot(securityContext, entityType, fqn);
 
     return Entity.getSearchRepository()
         .searchDataQualityLineage(

@@ -203,19 +203,21 @@ export const getPlatformLineage = async ({
   return response.data;
 };
 
+// `type` names the root's entity type, since entities of different types can share an FQN.
 export const getDataQualityLineage = async (
   fqn: string,
-  config?: Partial<LineageConfig>,
+  config?: Partial<LineageConfig> & { type?: string },
   queryFilter?: string,
   startTime?: number,
   endTime?: number
 ) => {
-  const { upstreamDepth = 1 } = config ?? {};
+  const { upstreamDepth = 1, type } = config ?? {};
   const response = await APIClient.get<EntityLineageResponse>(
     `lineage/getDataQualityLineage`,
     {
       params: {
         fqn,
+        type,
         upstreamDepth,
         includeDeleted: false,
         query_filter: queryFilter,
