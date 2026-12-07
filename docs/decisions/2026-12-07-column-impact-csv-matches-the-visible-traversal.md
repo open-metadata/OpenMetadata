@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-07 (initial)
-- **Deciders:** Vishwajith Vijayakumar (@victrvondoom)
+- **Deciders:** @victrvondoom
 - **Guard:** `LineageImpactAnalysisIT.testColumnView_csvExportsOnlyMatchingColumn` and `LineageImpactAnalysisIT.testGraphCsvWithoutDirectionRetainsColumnMappings`
 - **Related:** [#39903](https://github.com/open-metadata/OpenMetadata/issues/39903), [#40015](https://github.com/open-metadata/OpenMetadata/pull/40015)
 
