@@ -16202,7 +16202,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/60/definitions/neptuneType",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/61/definitions/neptuneType",
                           "default": "Neptune"
                         },
                         "awsConfig": {
@@ -16213,7 +16213,7 @@
                         "graphModel": {
                           "title": "Graph Model",
                           "description": "Choose the Neptune graph model. Existing configurations default to openCypher property graphs.",
-                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/60/definitions/graphModel",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/61/definitions/graphModel",
                           "default": "propertyGraph"
                         },
                         "hostPort": {
