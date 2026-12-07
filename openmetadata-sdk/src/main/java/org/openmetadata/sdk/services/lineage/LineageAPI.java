@@ -119,6 +119,22 @@ public class LineageAPI {
       String columnFilter)
       throws OpenMetadataException {
     return getLineageByEntityCount(
+        fqn, direction, from, size, maxDepth, includeDeleted, queryFilter, columnFilter, null);
+  }
+
+  /** {@code entityType} names the root's type, since entities of different types can share an FQN. */
+  public String getLineageByEntityCount(
+      String fqn,
+      String direction,
+      int from,
+      int size,
+      int maxDepth,
+      boolean includeDeleted,
+      String queryFilter,
+      String columnFilter,
+      String entityType)
+      throws OpenMetadataException {
+    return getLineageByEntityCount(
         fqn,
         direction,
         from,
@@ -128,7 +144,7 @@ public class LineageAPI {
         includeDeleted,
         queryFilter,
         columnFilter,
-        null);
+        entityType);
   }
 
   public String getLineageByEntityCount(
@@ -191,8 +207,31 @@ public class LineageAPI {
       String queryFilter,
       String columnFilter)
       throws OpenMetadataException {
+    return searchLineageWithDirection(
+        fqn,
+        direction,
+        upstreamDepth,
+        downstreamDepth,
+        includeDeleted,
+        queryFilter,
+        columnFilter,
+        null);
+  }
+
+  /** {@code entityType} names the root's type, since entities of different types can share an FQN. */
+  public String searchLineageWithDirection(
+      String fqn,
+      String direction,
+      int upstreamDepth,
+      int downstreamDepth,
+      boolean includeDeleted,
+      String queryFilter,
+      String columnFilter,
+      String entityType)
+      throws OpenMetadataException {
     RequestOptions.Builder optionsBuilder = RequestOptions.builder();
     optionsBuilder.queryParam("fqn", fqn);
+    if (entityType != null) optionsBuilder.queryParam("type", entityType);
     optionsBuilder.queryParam("upstreamDepth", String.valueOf(upstreamDepth));
     optionsBuilder.queryParam("downstreamDepth", String.valueOf(downstreamDepth));
     optionsBuilder.queryParam("includeDeleted", String.valueOf(includeDeleted));

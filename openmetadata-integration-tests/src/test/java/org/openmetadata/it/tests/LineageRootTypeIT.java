@@ -245,14 +245,25 @@ public class LineageRootTypeIT {
     Map<String, String> bothWays = Map.of("upstreamDepth", "1", "downstreamDepth", "1");
     assertBranch(
         lineage(admin(), "getLineage", typed(root, "type", bothWays)).path("nodes"), root, other);
+    String fqn = root.entity().getFullyQualifiedName();
+    String type = root.entity().getType();
     JsonNode upstream =
-        lineage(
-                admin(),
-                "getLineage/Upstream",
-                typed(root, "type", Map.of("upstreamDepth", "1", "downstreamDepth", "0")))
+        JsonUtils.readTree(
+                admin()
+                    .lineage()
+                    .searchLineageWithDirection(fqn, "Upstream", 1, 0, false, null, null, type))
             .path("nodes");
     assertTrue(upstream.has(root.upstream().getFullyQualifiedName()));
     assertFalse(upstream.has(other.upstream().getFullyQualifiedName()));
+    JsonNode upstreamPage =
+        JsonUtils.readTree(
+                admin()
+                    .lineage()
+                    .getLineageByEntityCount(fqn, "Upstream", 0, 10, 1, false, null, null, type))
+            .path("nodes");
+    assertRootIs(upstreamPage, root);
+    assertTrue(upstreamPage.has(root.upstream().getFullyQualifiedName()));
+    assertFalse(upstreamPage.has(other.upstream().getFullyQualifiedName()));
     for (String direction : List.of("Upstream", "Downstream")) {
       JsonNode page =
           lineage(
