@@ -17,13 +17,6 @@ import type { ComponentProps, FormEvent } from 'react';
 import { useRef, useState } from 'react';
 import { ExploreSearchInput } from './ExploreSearchInput';
 
-let mockIsAppleDevice = true;
-const ARIA_KEY_SHORTCUTS = 'aria-keyshortcuts';
-
-jest.mock('@react-aria/utils', () => ({
-  isAppleDevice: () => mockIsAppleDevice,
-}));
-
 jest.mock('@openmetadata/ui-core-components', () => {
   const actual = jest.requireActual<
     typeof import('@openmetadata/ui-core-components')
@@ -51,7 +44,7 @@ jest.mock('../../../../components/AppBar/Suggestions', () => ({
   default: () => <button type="button">Suggestion</button>,
 }));
 
-const SearchInputHarness = () => {
+const SearchInputHarness = ({ isDisabled }: { isDisabled?: boolean }) => {
   const searchContainerRef = useRef<HTMLFormElement>(null);
   const [searchValue, setSearchValue] = useState('');
   const [isSearchBoxOpen, setIsSearchBoxOpen] = useState(false);
@@ -59,6 +52,7 @@ const SearchInputHarness = () => {
   return (
     <ExploreSearchInput
       isNLPEnabled
+      isDisabled={isDisabled}
       isNLPActive={false}
       isSearchBoxOpen={isSearchBoxOpen}
       searchContainerRef={searchContainerRef}
@@ -78,10 +72,6 @@ const SearchInputHarness = () => {
 };
 
 describe('ExploreSearchInput', () => {
-  beforeEach(() => {
-    mockIsAppleDevice = true;
-  });
-
   it('does not render an Ask Collate action', () => {
     render(<SearchInputHarness />);
 
@@ -90,33 +80,44 @@ describe('ExploreSearchInput', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('renders the global Ask Collate shortcut hint', () => {
+  it('renders the / shortcut hint', () => {
     render(<SearchInputHarness />);
 
-    const shortcut = screen.getByTestId('explore-search-shortcut');
-    const searchInput = screen.getByRole('textbox');
-
-    expect(shortcut).toHaveTextContent('⌘K');
-    expect(shortcut).toHaveAccessibleName(
-      'message.explore-search-placeholder (⌘K)'
-    );
-    expect(shortcut).not.toHaveAttribute(ARIA_KEY_SHORTCUTS);
-    expect(searchInput).not.toHaveAttribute(ARIA_KEY_SHORTCUTS);
+    expect(screen.getByTestId('explore-search-shortcut')).toBeInTheDocument();
   });
 
-  it('renders the Ctrl+K shortcut hint on non-Apple devices', () => {
-    mockIsAppleDevice = false;
-
+  it('focuses the search when / is pressed outside a text field', () => {
     render(<SearchInputHarness />);
 
-    const shortcut = screen.getByTestId('explore-search-shortcut');
     const searchInput = screen.getByRole('textbox');
+    const notPrevented = fireEvent.keyDown(document.body, { key: '/' });
 
-    expect(shortcut).toHaveTextContent('Ctrl+K');
-    expect(shortcut).toHaveAccessibleName(
-      'message.explore-search-placeholder (Ctrl+K)'
+    expect(searchInput).toHaveFocus();
+    expect(notPrevented).toBe(false);
+  });
+
+  it('leaves / alone while typing in another field', () => {
+    render(
+      <>
+        <input aria-label="other" />
+        <SearchInputHarness />
+      </>
     );
-    expect(searchInput).not.toHaveAttribute(ARIA_KEY_SHORTCUTS);
+
+    const otherInput = screen.getByRole('textbox', { name: 'other' });
+    otherInput.focus();
+    const notPrevented = fireEvent.keyDown(otherInput, { key: '/' });
+
+    expect(otherInput).toHaveFocus();
+    expect(notPrevented).toBe(true);
+  });
+
+  it('ignores / when the search is disabled', () => {
+    render(<SearchInputHarness isDisabled />);
+
+    fireEvent.keyDown(document.body, { key: '/' });
+
+    expect(screen.getByRole('textbox')).not.toHaveFocus();
   });
 
   it('turns off browser autocomplete so it does not cover the suggestions', () => {
