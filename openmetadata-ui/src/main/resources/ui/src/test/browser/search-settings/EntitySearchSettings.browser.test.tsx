@@ -242,15 +242,21 @@ describe('Settings › Entity search settings', suiteTimeout(180_000), () => {
   test('restore defaults resets the settings on the server and on screen', async () => {
     const server = await openEntityPage('tables');
     const weight = field('description').getByTestId('field-weight-value');
+    const matchType = field('description')
+      .getByTestId('match-type-select')
+      .getByRole('button');
 
     await openMatchingFields();
     await openField('description');
 
     await expect.element(weight).toHaveTextContent('2');
+    await expect.element(matchType).toHaveTextContent('Standard Match');
 
     await setWeight('description', 7);
+    await chooseOption('match-type-select', 'Exact Match');
 
     await expect.element(weight).toHaveTextContent('7');
+    await expect.element(matchType).toHaveTextContent('Exact Match');
     await expect.element(page.getByTestId('save-btn')).toBeEnabled();
 
     await userEvent.click(page.getByTestId('restore-defaults-btn'));
@@ -260,6 +266,7 @@ describe('Settings › Entity search settings', suiteTimeout(180_000), () => {
       .element(toast(/Search Settings restored successfully/))
       .toBeVisible();
     await expect.element(weight).toHaveTextContent('2');
+    await expect.element(matchType).toHaveTextContent('Standard Match');
     await expect.element(page.getByTestId('save-btn')).toBeDisabled();
     expect(server.setting.puts).toEqual([]);
   });
