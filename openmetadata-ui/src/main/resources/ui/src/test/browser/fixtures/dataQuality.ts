@@ -30,10 +30,10 @@ import {
 } from '../../../generated/tests/testCaseResolutionStatus';
 import { TestSuite } from '../../../generated/tests/testSuite';
 import { EntityReference } from '../../../generated/type/entityReference';
-import { worker } from '../msw';
+import { EMPTY_LIST, worker } from '../msw';
 import { named, uid } from './entities';
 import { isListPage, offsetPage } from './paging';
-import { Persona } from './personas';
+import { ADMIN, permissionsFor, Persona } from './personas';
 import { makeTable, TABLE_FQN } from './table';
 
 /**
@@ -105,6 +105,7 @@ export const makeTestCase = (
       fullyQualifiedName: 'tableRowCountToBeBetween',
     },
     testSuite: reference(makeBasicTestSuite(), 'testSuite'),
+    testSuites: [makeBasicTestSuite()],
     testCaseStatus: status,
     testCaseResult: makeTestCaseResult(RESULT_TIMESTAMP - i, status),
     deleted: false,
@@ -160,11 +161,15 @@ const nameMatches = (
  * which rows are visible (`q`, `testCaseStatus`, `entityLink`, `testSuiteId`,
  * `include`); other parameters are only recorded. As in SearchListFilter,
  * `entityLink` also matches the entity's columns only with
- * `includeAllTests=true`. The server ignores `includePermissions` on this
- * list, so no `entityPermissions` come back.
+ * `includeAllTests=true`. With `includePermissions=true` each row's test case
+ * permissions for `persona` come back in `entityPermissions`, keyed by id, as
+ * EntityResource.addPermissions answers.
  * Records page requests only (`limit=0` count requests are skipped).
  */
-export const serveTestCases = (testCases: TestCase[]) => {
+export const serveTestCases = (
+  testCases: TestCase[],
+  persona: Persona = ADMIN
+) => {
   const calls: URL[] = [];
   worker.use(
     http.get('/api/v1/dataQuality/testCases/search/list', ({ request }) => {
@@ -187,7 +192,9 @@ export const serveTestCases = (testCases: TestCase[]) => {
           testCase.entityLink === `${entityLink}>` ||
           (includeAllTests &&
             testCase.entityLink.startsWith(`${entityLink}::`)),
-        (testCase) => !testSuiteId || testCase.testSuite.id === testSuiteId,
+        (testCase) =>
+          !testSuiteId ||
+          Boolean(testCase.testSuites?.some(({ id }) => id === testSuiteId)),
         (testCase) =>
           include === 'all' ||
           Boolean(testCase.deleted) === (include === 'deleted'),
@@ -196,7 +203,21 @@ export const serveTestCases = (testCases: TestCase[]) => {
         keep.every((test) => test(testCase))
       );
 
-      return HttpResponse.json(offsetPage(rows, url));
+      const page = offsetPage(rows, url);
+
+      return HttpResponse.json(
+        url.searchParams.get('includePermissions') === 'true'
+          ? {
+              ...page,
+              entityPermissions: Object.fromEntries(
+                page.data.map((testCase) => [
+                  testCase.id,
+                  permissionsFor(persona, ResourceEntity.TEST_CASE, testCase),
+                ])
+              ),
+            }
+          : page
+      );
     })
   );
 
@@ -206,6 +227,7 @@ export const serveTestCases = (testCases: TestCase[]) => {
 /**
  * GET /dataQuality/testSuites/search/list. `testSuiteType=basic|logical`
  * filters on `basic`; `includeEmptyTestSuites=false` drops suites with no tests.
+ * Also answers GET /dataQuality/testSuites/name/:fqn from the same suites.
  */
 export const serveTestSuites = (testSuites: TestSuite[]) => {
   const calls: URL[] = [];
@@ -228,6 +250,15 @@ export const serveTestSuites = (testSuites: TestSuite[]) => {
       );
 
       return HttpResponse.json(offsetPage(rows, url));
+    }),
+    http.get('/api/v1/dataQuality/testSuites/name/:fqn', ({ params }) => {
+      const suite = testSuites.find(
+        (testSuite) => testSuite.fullyQualifiedName === params.fqn
+      );
+
+      return suite
+        ? HttpResponse.json(suite)
+        : HttpResponse.json({ message: 'not found' }, { status: 404 });
     })
   );
 
@@ -324,6 +355,16 @@ export const serveDataQualityReport = (
   return requests;
 };
 
+/** What the table's profiler tabs load on mount, for a table with no profile yet. */
+export const serveTableProfile = (table = makeTable()) => {
+  const base = `/api/v1/tables/${table.fullyQualifiedName}`;
+  worker.use(
+    http.get(`${base}/tableProfile`, () => HttpResponse.json(EMPTY_LIST)),
+    http.get(`${base}/systemProfile`, () => HttpResponse.json(EMPTY_LIST)),
+    http.get(`${base}/tableProfile/latest`, () => HttpResponse.json(table))
+  );
+};
+
 /**
  * Personas with exact grants, served with `servePersona`. Unlike the
  * Playwright policies, none inherits DataConsumer's ViewAll on every resource,
@@ -360,4 +401,49 @@ const TABLE_TESTS_VIEW = [
 export const TEST_CASE_VIEWER = persona('test_case_viewer', 6, {
   [ResourceEntity.TEST_CASE]: [Operation.ViewBasic],
   [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+});
+
+export const TEST_CASE_CREATOR = persona('test_case_creator', 7, {
+  [ResourceEntity.TEST_CASE]: [Operation.Create, Operation.ViewBasic],
+  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+});
+
+export const TEST_CASE_DELETER = persona('test_case_deleter', 8, {
+  [ResourceEntity.TEST_CASE]: [Operation.Delete, Operation.ViewBasic],
+  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+});
+
+export const TEST_CASE_EDITOR = persona('test_case_editor', 9, {
+  [ResourceEntity.TEST_CASE]: [Operation.EditAll, Operation.ViewAll],
+  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+});
+
+export const TABLE_TESTS_CREATOR = persona('table_tests_creator', 10, {
+  [ResourceEntity.TEST_CASE]: [Operation.ViewBasic],
+  [ResourceEntity.TABLE]: [Operation.CreateTests, ...TABLE_TESTS_VIEW],
+});
+
+export const TABLE_TESTS_EDITOR = persona('table_tests_editor', 11, {
+  [ResourceEntity.TEST_CASE]: [Operation.ViewBasic],
+  [ResourceEntity.TABLE]: [Operation.EditTests, ...TABLE_TESTS_VIEW],
+});
+
+export const TABLE_TESTS_VIEWER = persona('table_tests_viewer', 12, {
+  [ResourceEntity.TABLE]: TABLE_TESTS_VIEW,
+  [ResourceEntity.TEST_SUITE]: [Operation.ViewBasic],
+});
+
+/** Manages test suites, and views test cases so the server lists a suite's rows. */
+export const TEST_SUITE_MANAGER = persona('test_suite_manager', 13, {
+  [ResourceEntity.TEST_SUITE]: [
+    Operation.Create,
+    Operation.EditAll,
+    Operation.ViewAll,
+  ],
+  [ResourceEntity.TEST_CASE]: [Operation.ViewBasic],
+});
+
+/** Edits test suites but cannot delete them. */
+export const TEST_SUITE_EDITOR = persona('test_suite_editor', 14, {
+  [ResourceEntity.TEST_SUITE]: [Operation.EditAll, Operation.ViewAll],
 });
