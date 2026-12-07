@@ -3,8 +3,10 @@
 Snowflake metadata ingestion emits a table's source creation time as
 `lifeCycle.created.timestamp`, in epoch milliseconds. It reads `CREATED` from the
 configured `accountUsageSchema.TABLES` view and includes only records whose
-`DELETED` value is null. Lifecycle metadata is queried by schema and cached
-results are reused across tables. A profiler run is not required.
+`DELETED` value is null. Each worker context caches at most one schema's lifecycle
+result for reuse across its tables. Concurrent workers do not evict each other's
+results, and the cache is released when the context ends. A profiler run is not
+required.
 
 The ingestion role needs access to the configured Account Usage views. For the
 standard `SNOWFLAKE.ACCOUNT_USAGE.TABLES` view, Snowflake documents the
