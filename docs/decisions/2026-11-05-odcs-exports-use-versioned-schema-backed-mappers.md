@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-05 (initial) · v2 2026-11-05 (centralized schema provenance and attribution) · v3 2026-11-05 (published historical export profiles) · v4 2026-11-05 (shared build-time model schemas) · v5 2026-11-05 (caller-owned generation workspaces) · v6 2026-12-04 (dynamic OpenMetadata rules)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** ODCSNativeExportTest, ODCSNativeCustomPropertiesTest, ODCSExportServiceTest, ODCSTestCaseExporterTest, scripts/tests/test_generate_odcs_export_models.py, scripts/tests/test_prepare_model_schemas.py
+- **Guard:** ODCSNativeExportTest, ODCSNativeCustomPropertiesTest, ODCSExportServiceTest, ODCSTestCaseExporterTest, ODCSQualityRuleImporterTest, scripts/tests/test_generate_odcs_export_models.py, scripts/tests/test_prepare_model_schemas.py
 - **Related:** [PR #36877](https://github.com/open-metadata/OpenMetadata/pull/36877), ADR:2026-11-04-odcs-native-exports-follow-published-schema, ADR:2026-11-04-odcs-preserves-unmapped-fields-as-generic-json
 
 ## Context

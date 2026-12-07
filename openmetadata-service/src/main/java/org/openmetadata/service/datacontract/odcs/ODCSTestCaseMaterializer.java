@@ -37,8 +37,8 @@ import org.openmetadata.service.resources.dqtests.TestCaseMapper;
  * Creates, or updates, the test cases {@link ODCSQualityRuleMapper} described. A test case with the
  * same name may already exist on the table. When the contract already owns it, or an earlier ODCS
  * import created it, it is updated in place. When it belongs to someone else it is not written: it
- * is linked if it already runs the same test with the same parameters, and the rule is skipped
- * otherwise. Once linked it is the contract's own, so later imports keep it in step with the rule.
+ * is linked if it already runs the same test with the same parameters and dynamic assertion, and
+ * the rule is skipped otherwise. Once linked it is the contract's own, so later imports keep it in step with the rule.
  */
 @Slf4j
 public final class ODCSTestCaseMaterializer {
