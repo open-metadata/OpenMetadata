@@ -340,8 +340,8 @@ export const getLineagePagingData = async (params: {
     {
       params: {
         ...params,
-        entityType: params.entityType ?? params.type,
-        type: undefined,
+        type: params.type ?? params.entityType,
+        entityType: undefined,
       },
     }
   );

@@ -105,8 +105,8 @@ describe('lineageAPI', () => {
     expect(mockGet).toHaveBeenCalledWith('lineage/getPaginationInfo', {
       params: {
         fqn: 'service.db.schema.table',
-        type: undefined,
-        entityType: EntityType.TABLE,
+        type: EntityType.TABLE,
+        entityType: undefined,
         upstreamDepth: 2,
         downstreamDepth: 5,
         query_filter: 'deleted:false',
