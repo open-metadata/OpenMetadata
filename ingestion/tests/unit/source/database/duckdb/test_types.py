@@ -46,7 +46,7 @@ from metadata.ingestion.source.database.duckdb.types import (
         ("TIMESTAMP_NS", "TIMESTAMP"),
         ("TIMESTAMP_MS", "TIMESTAMP"),
         ("TIMESTAMP_S", "TIMESTAMP"),
-        ("TIMESTAMP WITH TIME ZONE", "TIMESTAMP"),
+        ("TIMESTAMP WITH TIME ZONE", "TIMESTAMPZ"),
         ("INTERVAL", "INTERVAL"),
         ("VARCHAR", "VARCHAR"),
         ("BLOB", "BLOB"),
@@ -90,7 +90,7 @@ def test_decimal_keeps_precision_and_scale():
         ),
         (
             "STRUCT(kind ENUM('a, b', 'c'), seen TIMESTAMP WITH TIME ZONE)",
-            DuckDBColumnType("STRUCT", "struct<kind:ENUM,seen:TIMESTAMPTZ>"),
+            DuckDBColumnType("STRUCT", "struct<kind:ENUM,seen:TIMESTAMPZ>"),
         ),
     ],
 )
@@ -145,3 +145,13 @@ def test_malformed_nested_type_falls_back_to_its_base_type():
 )
 def test_sqlalchemy_type_for_reflection_consumers(duckdb_type, sqla_type):
     assert isinstance(sqla_type_for(duckdb_type), sqla_type)
+
+
+def test_sqlalchemy_decimal_keeps_precision_and_scale():
+    decimal = sqla_type_for("DECIMAL(12,2)")
+
+    assert (decimal.precision, decimal.scale) == (12, 2)
+
+
+def test_sqlalchemy_timestamp_with_time_zone_is_timezone_aware():
+    assert sqla_type_for("TIMESTAMP WITH TIME ZONE").timezone is True

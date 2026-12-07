@@ -21,7 +21,7 @@ from typing import Any
 
 from sqlalchemy.engine.reflection import Inspector
 
-from metadata.generated.schema.entity.data.table import TableType
+from metadata.generated.schema.entity.data.table import Column, TableType
 from metadata.generated.schema.entity.services.connections.database.duckDBConnection import (
     DuckDBConnection,
 )
@@ -33,7 +33,11 @@ from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.common_db_source import CommonDbSourceService
 from metadata.ingestion.source.database.duckdb.connection import get_database_name
 from metadata.ingestion.source.database.duckdb.queries import DUCKDB_COLUMNS
-from metadata.ingestion.source.database.duckdb.types import parse_duckdb_type
+from metadata.ingestion.source.database.duckdb.types import (
+    FieldNames,
+    parse_duckdb_type,
+    struct_field_names,
+)
 
 
 class DuckDBSource(CommonDbSourceService):
@@ -84,6 +88,20 @@ class DuckDBSource(CommonDbSourceService):
                     "ordinal_position": row.ordinal_position,
                     "system_data_type": column_type.complex_type or row.data_type,
                     "is_complex": column_type.complex_type is not None,
+                    "field_names": struct_field_names(row.data_type) if column_type.complex_type else None,
                 }
             )
         return columns
+
+    def _process_complex_col_type(self, parsed_string: dict, column: dict) -> Column:
+        _restore_field_names(parsed_string.get("children"), column.get("field_names"))
+        return super()._process_complex_col_type(parsed_string=parsed_string, column=column)
+
+
+def _restore_field_names(children: list[dict] | None, names: FieldNames | None) -> None:
+    """Put back the field names ``ColumnTypeParser`` lowercased and stripped of spaces."""
+    if not children or not names or len(children) != len(names):
+        return
+    for child, (name, nested_names) in zip(children, names, strict=True):
+        child["name"] = name
+        _restore_field_names(child.get("children"), nested_names)

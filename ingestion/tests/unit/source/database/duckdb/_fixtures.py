@@ -36,9 +36,9 @@ SHOP_DDL = [
         updated_at TIMESTAMP WITH TIME ZONE,
         tags VARCHAR[],
         last_three_scores INTEGER[3],
-        address STRUCT(street VARCHAR, "zip code" VARCHAR, geo STRUCT(lat DOUBLE, lon DOUBLE)),
+        address STRUCT(street VARCHAR, "zip code" VARCHAR, geo STRUCT("Lat" DOUBLE, lon DOUBLE)),
         attributes MAP(VARCHAR, INTEGER[]),
-        orders_summary STRUCT(order_id BIGINT, total DECIMAL(10, 2))[],
+        orders_summary STRUCT("Order Id" BIGINT, total DECIMAL(10, 2))[],
         current_mood mood,
         contact UNION(phone VARCHAR, ext INTEGER)
     )

@@ -120,7 +120,7 @@ def test_scalar_columns_keep_duckdb_types_for_display(source):
         DataType.TIMESTAMP,
         "TIMESTAMP_NS",
     )
-    assert columns["updated_at"].dataType == DataType.TIMESTAMP
+    assert columns["updated_at"].dataType == DataType.TIMESTAMPZ
     assert columns["current_mood"].dataType == DataType.ENUM
     assert columns["contact"].dataType == DataType.UNION
 
@@ -137,13 +137,13 @@ def test_nested_columns_have_children(source):
 
     address = columns["address"]
     assert address.dataType == DataType.STRUCT
-    assert [model_str(child.name) for child in address.children] == ["street", "zipcode", "geo"]
-    assert [model_str(child.name) for child in address.children[2].children] == ["lat", "lon"]
+    assert [model_str(child.name) for child in address.children] == ["street", "zip code", "geo"]
+    assert [model_str(child.name) for child in address.children[2].children] == ["Lat", "lon"]
 
     orders_summary = columns["orders_summary"]
     assert (orders_summary.dataType, orders_summary.arrayDataType) == (DataType.ARRAY, DataType.STRUCT)
     assert [(model_str(child.name), child.dataType) for child in orders_summary.children] == [
-        ("order_id", DataType.BIGINT),
+        ("Order Id", DataType.BIGINT),
         ("total", DataType.DECIMAL),
     ]
 

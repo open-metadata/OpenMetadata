@@ -26,6 +26,8 @@ from dataclasses import dataclass
 from sqlalchemy import types as sa_types
 from sqlalchemy.types import TypeEngine
 
+from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
+
 DUCKDB_TO_OM_SCALAR = {
     "HUGEINT": "LARGEINT",
     "UHUGEINT": "LARGEINT",
@@ -38,7 +40,7 @@ DUCKDB_TO_OM_SCALAR = {
     "TIMESTAMP_NS": "TIMESTAMP",
     "TIMESTAMP_MS": "TIMESTAMP",
     "TIMESTAMP_S": "TIMESTAMP",
-    "TIMESTAMP WITH TIME ZONE": "TIMESTAMPTZ",
+    "TIMESTAMP WITH TIME ZONE": "TIMESTAMPZ",
     "TIME_NS": "TIME",
     "TIME WITH TIME ZONE": "TIME",
 }
@@ -136,6 +138,26 @@ def _to_hive(type_string: str) -> str:
     return _scalar(type_string)
 
 
+FieldNames = list[tuple[str, "FieldNames | None"]]
+
+
+def struct_field_names(type_string: str) -> FieldNames | None:
+    """STRUCT field names as DuckDB spells them, nested the way ``ColumnTypeParser`` nests children.
+
+    The shared parser lowercases and drops spaces from field names (``"Zip Code"`` becomes
+    ``zipcode``); these names restore them. An array carries its element's fields, because
+    the parser lifts the children of ``array<struct<...>>`` onto the array column.
+    """
+    type_string = type_string.strip()
+    element = _array_element(type_string)
+    if element is not None:
+        return struct_field_names(element)
+    if type_string.upper().startswith("STRUCT(") and type_string.endswith(")"):
+        fields = (_split_field(field) for field in _split_top_level(type_string[7:-1]))
+        return [(name, struct_field_names(field_type)) for name, field_type in fields]
+    return None
+
+
 def parse_duckdb_type(data_type: str) -> DuckDBColumnType:
     """Translate one ``information_schema.columns.data_type`` value."""
     data_type = data_type.strip()
@@ -167,7 +189,6 @@ _SQLA_TYPES: dict[str, type[TypeEngine]] = {
     "DATE": sa_types.DATE,
     "TIME": sa_types.TIME,
     "TIMESTAMP": sa_types.TIMESTAMP,
-    "TIMESTAMPTZ": sa_types.TIMESTAMP,
     "INTERVAL": sa_types.Interval,
     "VARCHAR": sa_types.VARCHAR,
     "BLOB": sa_types.LargeBinary,
@@ -178,5 +199,12 @@ _SQLA_TYPES: dict[str, type[TypeEngine]] = {
 
 def sqla_type_for(data_type: str) -> TypeEngine:
     """SQLAlchemy type for reflection consumers; unknown and nested types fall back to VARCHAR."""
-    base = parse_duckdb_type(data_type).om_type.split("(", 1)[0]
+    om_type = parse_duckdb_type(data_type).om_type
+    base = om_type.split("(", 1)[0]
+    if base == "TIMESTAMPZ":
+        return sa_types.TIMESTAMP(timezone=True)
+    precision = ColumnTypeParser.check_col_precision(base, om_type)
+    if precision:
+        scale = int(precision[1]) if len(precision) > 1 else None
+        return sa_types.NUMERIC(precision=int(precision[0]), scale=scale)
     return _SQLA_TYPES.get(base, sa_types.VARCHAR)()
