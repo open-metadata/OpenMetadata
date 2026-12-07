@@ -206,7 +206,7 @@ def get_sink(
     return sink
 
 
-def get_custom_source_python_class(connection: BaseModel) -> str:
+def get_custom_source_python_class(connection: object) -> str:
     """
     The `sourcePythonClass` of a custom connector. The field is optional in the
     schema, but a custom connector cannot be imported without it.

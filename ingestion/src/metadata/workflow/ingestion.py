@@ -270,7 +270,7 @@ class IngestionWorkflow(BaseWorkflow, ABC):
         source_type = self.config.source.type.lower()
         try:
             return (
-                import_from_module(get_custom_source_python_class(self.config.source.serviceConnection.root.config))
+                import_from_module(get_custom_source_python_class(self.config.source.serviceConnection.root.config))  # pyright: ignore[reportOptionalMemberAccess]
                 if source_type.startswith(CUSTOM_CONNECTOR_PREFIX)
                 else import_source_class(service_type=self.service_type, source_type=source_type)
             )
