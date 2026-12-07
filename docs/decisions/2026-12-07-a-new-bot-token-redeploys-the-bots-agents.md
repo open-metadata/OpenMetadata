@@ -33,7 +33,7 @@ Two ways out were weighed:
 
 **When a bot is issued a new token through the API, the deployed agents that run as that bot are
 deployed again**, after the token commits and off the request thread
-(`IngestionPipelineRepository.redeployPipelinesOfBot`). The entry points are the two
+(`IngestionPipelineRepository.redeployPipelinesOfBotUser`). The entry points are the two
 `generateToken` endpoints and a bot PUT that issues a token (a bot that had none, e.g. after a
 revoke).
 
@@ -41,8 +41,11 @@ revoke).
   as the ingestion bot when no such bot exists, the same fallback the connection builder applies.
 - A revoke redeploys nothing: the server rejects the old token anyway, and the next token issued
   redeploys.
-- One agent's failed redeploy is logged with its pipeline and a short reason, never the runner's
-  message, and does not stop the others. That agent keeps its old token until it is redeployed.
+- Each agent is read again just before its deploy, so one deleted, undeployed or edited while the
+  others were redeployed is skipped or deployed as it now stands.
+- One agent's failed redeploy is logged with its pipeline and a short reason (the runner's message
+  only when it is too short to hold a token), and does not stop the others. That agent keeps its
+  old token until it is redeployed.
 
 ## Consequences
 

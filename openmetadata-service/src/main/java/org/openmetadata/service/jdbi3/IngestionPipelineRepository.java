@@ -1167,13 +1167,27 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * so a token issued to its bot reaches it only through a redeploy. Runs after the token is
    * committed and off the request thread (ADR:2026-12-07-a-new-bot-token-redeploys-the-bots-agents).
    */
-  public void redeployPipelinesOfBot(String botName) {
+  public void redeployPipelinesOfBotUser(UUID botUserId) {
     if (pipelineServiceClient != null) {
       PostCommitActionQueue.runOrDefer(
           () ->
               AsyncService.getInstance()
-                  .getExecutorService()
-                  .execute(() -> redeployDeployedPipelinesOf(botName)));
+                  .getDatabaseExecutorService()
+                  .execute(() -> redeployDeployedPipelinesOfBotUser(botUserId)));
+    }
+  }
+
+  void redeployDeployedPipelinesOfBotUser(UUID botUserId) {
+    try {
+      findFrom(botUserId, Entity.USER, Relationship.CONTAINS, Entity.BOT, Include.ALL).stream()
+          .findFirst()
+          .ifPresent(bot -> redeployDeployedPipelinesOf(bot.getName()));
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not redeploy the agents of bot user {} with its new token: {} ({})",
+          botUserId,
+          extractErrorContext(e.getMessage()),
+          e.getClass().getSimpleName());
     }
   }
 
@@ -1182,7 +1196,19 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     listAll(new Fields(Set.of(Entity.FIELD_SERVICE)), new ListFilter(Include.NON_DELETED)).stream()
         .filter(pipeline -> Boolean.TRUE.equals(pipeline.getDeployed()))
         .filter(pipeline -> botName.equals(botOf(pipeline, bots)))
+        .map(pipeline -> stillDeployed(pipeline.getId()))
+        .flatMap(Optional::stream)
         .forEach(this::redeployWithCurrentToken);
+  }
+
+  // Re-read just before deploying: an agent deleted, undeployed or edited since the list was taken
+  // must not get its old state back on the runner
+  private static Optional<IngestionPipeline> stillDeployed(UUID pipelineId) {
+    IngestionPipeline current =
+        Entity.getEntityOrNull(
+            Entity.INGESTION_PIPELINE, pipelineId, Entity.FIELD_SERVICE, Include.NON_DELETED);
+    return Optional.ofNullable(current)
+        .filter(pipeline -> Boolean.TRUE.equals(pipeline.getDeployed()));
   }
 
   private static Set<String> listBotNames() {

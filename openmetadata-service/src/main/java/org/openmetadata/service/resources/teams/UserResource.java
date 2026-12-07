@@ -2625,20 +2625,16 @@ public class UserResource extends EntityResource<User, UserRepository> {
   }
 
   // A PUT re-issues a bot's token only when it had none, e.g. after a revoke
-  private static boolean changedToken(ChangeDescription change) {
+  static boolean changedToken(ChangeDescription change) {
     return change != null
         && Stream.concat(change.getFieldsAdded().stream(), change.getFieldsUpdated().stream())
             .anyMatch(field -> AUTH_MECHANISM_FIELD.equals(field.getName()));
   }
 
   /** Agents deployed with the bot's previous token get its new one (e.g. a scheduled agent). */
-  private void redeployPipelinesOfBot(User botUser) {
-    IngestionPipelineRepository pipelineRepository =
-        (IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE);
-    retrieveBotRelationshipsFor(botUser).stream()
-        .findFirst()
-        .map(bot -> Entity.getEntityReferenceById(Entity.BOT, bot.getId(), Include.ALL))
-        .ifPresent(bot -> pipelineRepository.redeployPipelinesOfBot(bot.getName()));
+  private static void redeployPipelinesOfBot(User botUser) {
+    ((IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE))
+        .redeployPipelinesOfBotUser(botUser.getId());
   }
 
   private EntityInterface<?> retrieveBot(String botName) {

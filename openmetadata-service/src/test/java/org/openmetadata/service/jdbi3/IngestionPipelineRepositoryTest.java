@@ -68,6 +68,7 @@ import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.sdk.RunOptions;
 import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
@@ -714,6 +715,43 @@ class IngestionPipelineRepositoryTest {
             .noneMatch(event -> event.getFormattedMessage().contains(SENTINEL_TOKEN)));
   }
 
+  // The list is minutes old by its last agent on a large install
+  @Test
+  void anAgentDeletedOrUndeployedAfterTheListIsNotRedeployed() {
+    List<String> redeployed = new ArrayList<>();
+    List<IngestionPipeline> listed = agentsOfSeveralBots();
+    IngestionPipelineRepository agents =
+        repositoryWithAgents(recordingRedeploys(redeployed), listed);
+    IngestionPipeline insights = listed.get(3);
+    List<IngestionPipeline> current =
+        List.of(
+            agent(insights.getName(), insights.getPipelineType(), false).withId(insights.getId()));
+
+    withBotToken(
+        CURRENT_BOT_TOKEN,
+        current,
+        () -> agents.redeployDeployedPipelinesOf(Entity.INGESTION_BOT_NAME));
+
+    assertEquals(List.of(), redeployed);
+  }
+
+  @Test
+  void aNewTokenForABotUserRedeploysTheAgentsOfItsBot() {
+    List<String> redeployed = new ArrayList<>();
+    List<IngestionPipeline> listed = agentsOfSeveralBots();
+    IngestionPipelineRepository agents =
+        repositoryWithAgents(recordingRedeploys(redeployed), listed);
+    UUID usageBotUser = UUID.randomUUID();
+    doReturn(List.of(new EntityReference().withType(Entity.BOT).withName(USAGE_BOT_NAME)))
+        .when(agents)
+        .findFrom(usageBotUser, Entity.USER, Relationship.CONTAINS, Entity.BOT, Include.ALL);
+
+    withBotToken(
+        CURRENT_BOT_TOKEN, listed, () -> agents.redeployDeployedPipelinesOfBotUser(usageBotUser));
+
+    assertEquals(List.of("usage-agent=" + CURRENT_BOT_TOKEN), redeployed);
+  }
+
   private static final String USAGE_BOT_NAME = "usage-bot";
   private static final String CURRENT_BOT_TOKEN = "eyJhbGciOiJSUzI1NiJ9.current-bot-token.sig";
   private static final String SENTINEL_TOKEN =
@@ -765,6 +803,13 @@ class IngestionPipelineRepositoryTest {
   /** The bot's token as the connection builder reads it when an agent is redeployed. */
   private static void redeployWithBotToken(
       IngestionPipelineRepository agents, String botName, String token) {
+    withBotToken(
+        token, agents.listAll(null, null), () -> agents.redeployDeployedPipelinesOf(botName));
+  }
+
+  /** Runs the redeploy with {@code current} as what each agent reads back as just before it. */
+  private static void withBotToken(
+      String token, List<IngestionPipeline> current, Runnable redeploy) {
     BotRepository bots = mock(BotRepository.class);
     doReturn(
             List.of(
@@ -785,8 +830,22 @@ class IngestionPipelineRepositoryTest {
       entity
           .when(() -> Entity.getEntity(any(EntityReference.class), any(), any(Include.class)))
           .thenReturn(mock(ServiceEntityInterface.class));
+      entity
+          .when(
+              () ->
+                  Entity.getEntityOrNull(
+                      eq(Entity.INGESTION_PIPELINE),
+                      any(UUID.class),
+                      eq(Entity.FIELD_SERVICE),
+                      eq(Include.NON_DELETED)))
+          .thenAnswer(
+              invocation ->
+                  current.stream()
+                      .filter(agent -> agent.getId().equals(invocation.getArgument(1)))
+                      .findFirst()
+                      .orElse(null));
 
-      agents.redeployDeployedPipelinesOf(botName);
+      redeploy.run();
     }
   }
 
