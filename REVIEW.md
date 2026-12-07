@@ -574,8 +574,13 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
   - PATCHing the shared `admin` user's roles while other specs run.
   - Deleting fixtures you did not create (KPIs, tags).
   - Comparing counts against totals that other workers change.
-  - An IT that touches process-global state needs `@Isolated` or a shared `@ResourceLock`;
-    `@Execution(SAME_THREAD)` serializes only within the class.
+  - Changing, or asserting on, state the test did not create. An IT creates its own data under its
+    `TestNamespace` and filters every list, search, count and event check to that data. A new
+    `@Isolated` or GLOBAL `@ResourceLock` makes the whole suite wait. It is a 🔴 finding unless the
+    PR names the server-wide state it tests and why it cannot be scoped. A resource that a few
+    known classes share takes a named `@ResourceLock` from `SharedResourceLocks`, on every class
+    that writes it (READ_WRITE) or reads it (READ). `@Execution(SAME_THREAD)` serializes only
+    within the class.
 - **Construction and cleanup.** Create entities in `beforeAll`, not at module scope (a 409 on
   retry). Register cleanup before the fallible create, in a `finally`. A `beforeAll` runs once per
   worker group, not once per file.
@@ -723,8 +728,6 @@ Anything below is enforced by CI, or authors rejected it repeatedly in this wind
   (ADR:2026-11-20-a-method-returns-once): a new or changed production method with more than one
   `return`, or a `return` that is not its last statement, is a 🟡 finding. Throws are fine. Size
   rules target production code, not tests or verbatim backports.
-- **`@Isolated` or `@Execution(SAME_THREAD)`** on an IT that touches process-global state. That is a
-  supported group (74 IT files use it), not a breach of the concurrent-IT rule.
 - **Icon imports**, except a net-new import of a glyph that `@openmetadata/ui-core-components/icons`
   already exports. Never flag service logos routed through `ServiceIconUtils.ts`.
 - **Backports byte-identical to `main`.** Review only whether the backport builds and behaves on the
