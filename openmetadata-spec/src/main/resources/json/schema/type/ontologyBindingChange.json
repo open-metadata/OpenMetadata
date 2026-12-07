@@ -1,0 +1,74 @@
+{
+  "$id": "https://open-metadata.org/schema/type/ontologyBindingChange.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyBindingChange",
+  "description": "One table binding of one class, as a change set operation carries it. The class and each property are named by IRI, so the operation can refer to definitions that the same change set creates. Applying it adds or replaces the binding of this table and keeps the other bindings of the class.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.type.OntologyBindingChange",
+  "definitions": {
+    "join": {
+      "description": "How a column bound to an OBJECT property reaches the table that holds the related records. It carries no status. A join that a change set writes is stored as `inferred`, and only a write through the bindings API confirms one.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.type.OntologyJoinChange",
+      "properties": {
+        "targetAssetId": {
+          "description": "The table that holds the related records. It sits in the same database as the bound table.",
+          "$ref": "basic.json#/definitions/uuid"
+        },
+        "on": {
+          "type": "array",
+          "items": { "$ref": "ontologyConceptBindings.json#/definitions/joinColumnPair" },
+          "minItems": 1,
+          "maxItems": 16
+        }
+      },
+      "required": ["targetAssetId", "on"],
+      "additionalProperties": false
+    },
+    "columnBinding": {
+      "description": "One property bound to one column of the table.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.type.OntologyColumnBindingChange",
+      "properties": {
+        "propertyIri": {
+          "description": "Full IRI of a DATA or OBJECT property of the ontology.",
+          "$ref": "ontologyIri.json"
+        },
+        "columnPath": { "$ref": "ontologyConceptBindings.json#/definitions/columnPath" },
+        "join": {
+          "description": "Required when the property is an OBJECT property, and not allowed otherwise.",
+          "$ref": "#/definitions/join"
+        }
+      },
+      "required": ["propertyIri", "columnPath"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "classIri": {
+      "description": "Full IRI of the class the table is bound to.",
+      "$ref": "ontologyIri.json"
+    },
+    "tableId": {
+      "description": "The table that holds records of the class.",
+      "$ref": "basic.json#/definitions/uuid"
+    },
+    "role": { "$ref": "ontologyConceptBindings.json#/definitions/role" },
+    "subjectKey": {
+      "description": "Present exactly when the binding has a role.",
+      "$ref": "ontologyConceptBindings.json#/definitions/subjectKey"
+    },
+    "rowFilter": {
+      "description": "Applying an operation that sets or changes it also requires ViewSampleData on the table.",
+      "$ref": "ontologyConceptBindings.json#/definitions/rowFilter"
+    },
+    "columns": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/columnBinding" },
+      "maxItems": 100,
+      "default": []
+    }
+  },
+  "required": ["classIri", "tableId"],
+  "additionalProperties": false
+}

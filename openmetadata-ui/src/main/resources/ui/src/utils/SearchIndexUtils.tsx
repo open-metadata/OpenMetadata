@@ -147,8 +147,6 @@ export const getSearchIndexDetailsTabs = ({
       key: EntityTabs.ACTIVITY_FEED,
       children: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.SEARCH_INDEX}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}

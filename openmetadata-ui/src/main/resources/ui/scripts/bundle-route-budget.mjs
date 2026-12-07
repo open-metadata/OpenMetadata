@@ -19,6 +19,78 @@
 
 const PACKAGE_PATH = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)/;
 
+const isSourceModule = (id) => !id.startsWith('\0') && !PACKAGE_PATH.test(id);
+
+/**
+ * The largest import cycle among the app's own modules, counting static and lazy
+ * `import()` edges (#7947): every module in it reaches every other, so a change to
+ * any of them can affect all of them. Graphs written before `lazyModules` existed
+ * count static edges only. Iterative Tarjan, so a deep graph cannot overflow the stack.
+ */
+export const largestImportCycle = (graph) => {
+  const edges = (id) =>
+    [...(graph.modules[id] ?? []), ...(graph.lazyModules?.[id] ?? [])].filter(
+      isSourceModule
+    );
+  const nodes = [
+    ...new Set([
+      ...Object.keys(graph.modules),
+      ...Object.keys(graph.lazyModules ?? {}),
+    ]),
+  ].filter(isSourceModule);
+  const index = new Map();
+  const low = new Map();
+  const onStack = new Set();
+  const stack = [];
+  let next = 0;
+  let largest = [];
+  for (const start of nodes) {
+    if (index.has(start)) {
+      continue;
+    }
+    const frames = [{ id: start, targets: edges(start), at: 0 }];
+    index.set(start, next);
+    low.set(start, next++);
+    stack.push(start);
+    onStack.add(start);
+    while (frames.length) {
+      const frame = frames[frames.length - 1];
+      if (frame.at < frame.targets.length) {
+        const target = frame.targets[frame.at++];
+        if (!index.has(target)) {
+          index.set(target, next);
+          low.set(target, next++);
+          stack.push(target);
+          onStack.add(target);
+          frames.push({ id: target, targets: edges(target), at: 0 });
+        } else if (onStack.has(target)) {
+          low.set(frame.id, Math.min(low.get(frame.id), index.get(target)));
+        }
+        continue;
+      }
+      frames.pop();
+      const parent = frames[frames.length - 1];
+      if (parent) {
+        low.set(parent.id, Math.min(low.get(parent.id), low.get(frame.id)));
+      }
+      if (low.get(frame.id) === index.get(frame.id)) {
+        const component = [];
+        let member;
+        do {
+          member = stack.pop();
+          onStack.delete(member);
+          component.push(member);
+        } while (member !== frame.id);
+        if (component.length > largest.length) {
+          largest = component;
+        }
+      }
+    }
+  }
+
+  return largest.length > 1 ? largest.sort() : [];
+};
+
 /** Every chunk loaded, through static imports, once `roots` load. */
 export const staticClosure = (chunks, roots) => {
   const seen = new Set();

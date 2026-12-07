@@ -24,8 +24,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[4]
 _CALLERS = {
-    "legacy": ("ci-nightly.yml", "python-cli-e2e", "plan"),
-    "v2": ("py-cli-e2e-tests-v2.yml", "py-cli-e2e-tests-v2", "prepare-classification-models"),
+    "legacy": ("py-cli-e2e-tests-v1.yml", "py-cli-e2e-tests-v1", "prepare-classification-models"),
+    "v2": ("ci-nightly.yml", "python-cli-e2e", "plan"),
 }
 _TEST_STEP_IDS = (
     "tests",
@@ -133,20 +133,21 @@ def _run_workflow(tmp_path, connector, command_exit=0, caller="v2", workload="")
 @pytest.mark.parametrize(
     "caller, connector, command_exit, expected_suite, coverage",
     [
-        ("legacy", "mysql", 0, "legacy", True),
-        ("legacy", "mysql", 1, "legacy", True),
-        ("v2", "mysql", 0, "v2", False),
-        ("v2", "mysql", 1, "v2", False),
-        ("v2", "bigquery", 0, "v2", False),
-        ("v2", "snowflake", 0, "v2", False),
-        ("v2", "redshift", 0, "v2", False),
-        ("v2", "exasol", 0, "v2", False),
-        ("v2", "metabase", 0, "v2", False),
-        ("v2", "redash", 0, "v2", False),
-        ("v2", "powerbi", 0, "v2", False),
-        ("v2", "tableau", 0, "v2", False),
-        ("v2", "dbt_redshift", 0, "v2", False),
-        ("v2", "hive", 0, "v2", False),
+        ("legacy", "mysql", 0, "legacy", False),
+        ("legacy", "mysql", 1, "legacy", False),
+        ("legacy", "athena", 0, "legacy", False),
+        ("v2", "mysql", 0, "v2", True),
+        ("v2", "mysql", 1, "v2", True),
+        ("v2", "bigquery", 0, "v2", True),
+        ("v2", "snowflake", 0, "v2", True),
+        ("v2", "redshift", 0, "v2", True),
+        ("v2", "exasol", 0, "v2", True),
+        ("v2", "metabase", 0, "v2", True),
+        ("v2", "redash", 0, "v2", True),
+        ("v2", "powerbi", 0, "v2", True),
+        ("v2", "tableau", 0, "v2", True),
+        ("v2", "dbt_redshift", 0, "v2", True),
+        ("v2", "hive", 0, "v2", True),
     ],
 )
 def test_ci_forwards_caller_inputs_and_command_status(
@@ -168,7 +169,7 @@ def test_ci_forwards_caller_inputs_and_command_status(
 
 
 def test_nightly_connector_dispatch_disables_coverage_on_main(tmp_path):
-    result = _run_workflow(tmp_path, "mysql", caller="legacy", workload="connectors")
+    result = _run_workflow(tmp_path, "mysql", caller="v2", workload="connectors")
     assert result.returncode == 0, result.stderr
     arguments = json.loads((tmp_path / "ingestion/nox-args.json").read_text())
     assert "--no-cov" in arguments

@@ -182,7 +182,7 @@ const SettingsSso = () => {
                   {t('label.enable-sso')}
                 </Typography>
                 <Typography className="enable-self-signup-desc">
-                  {t('message.allow-user-to-login-via-sso')}
+                  {t('message.enable-self-signup-description')}
                 </Typography>
               </div>
               <Toggle

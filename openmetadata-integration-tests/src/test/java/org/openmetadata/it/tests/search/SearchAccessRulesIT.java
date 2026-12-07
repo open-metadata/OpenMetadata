@@ -97,7 +97,7 @@ import org.openmetadata.service.search.indexes.SearchIndex;
 /**
  * With access control on, search returns a document only where its caller may read what it
  * describes: a pipeline run where the pipeline is readable, a column where its table is, and a
- * user's email only to admins and bots.
+ * user's email value only to admins and bots, though any caller may match on it.
  *
  * <p>The callers are users the harness signs tokens for, which a deployed cluster does not trust,
  * so these tests run embedded only.
@@ -568,7 +568,8 @@ public class SearchAccessRulesIT {
   }
 
   @Test
-  void userSearchNeitherReturnsNorMatchesEmailsForNonAdmins(TestNamespace ns) throws Exception {
+  void userSearchMatchesEmailsForAnyCallerButReturnsThemOnlyToAdmins(TestNamespace ns)
+      throws Exception {
     assumeTheServerTrustsHarnessSignedTokens();
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
@@ -611,20 +612,24 @@ public class SearchAccessRulesIT {
       assertFalse(postTopHits.contains(email), "POST aggregate top hits: " + postTopHits);
 
       String byAddress = caller.search().query(email).index(USER_INDEX).size(10).execute();
-      assertFalse(hitNames(byAddress).contains(name), "matched by email: " + byAddress);
+      assertTrue(hitNames(byAddress).contains(name), "not found by email: " + byAddress);
+      assertFalse(byAddress.contains(email), "email value returned: " + byAddress);
+      String byTerm =
+          caller
+              .search()
+              .query("*")
+              .index(USER_INDEX)
+              .queryFilter("{\"query\":{\"term\":{\"email.keyword\":\"" + email + "\"}}}")
+              .execute();
+      assertTrue(hitNames(byTerm).contains(name), "not found by term query: " + byTerm);
+      assertFalse(byTerm.contains(email), "email value returned: " + byTerm);
+      String byField = fieldQuery(caller, "email.keyword", email);
+      assertTrue(hitNames(byField).contains(name), "not found by field query: " + byField);
+      assertFalse(byField.contains(email), "email value returned: " + byField);
       caller.search().query("@timestamp").index("table_search_index").execute();
 
-      List<Executable> emailLookups =
+      List<Executable> emailValueReads =
           List.of(
-              () ->
-                  caller.search().query("email.keyword:" + name + "*").index(USER_INDEX).execute(),
-              () ->
-                  caller
-                      .search()
-                      .query("*")
-                      .index(USER_INDEX)
-                      .queryFilter("{\"query\":{\"prefix\":{\"email.keyword\":\"" + name + "\"}}}")
-                      .execute(),
               () ->
                   caller
                       .search()
@@ -632,23 +637,13 @@ public class SearchAccessRulesIT {
                       .index(USER_INDEX)
                       .sortBy("email.keyword", "asc")
                       .execute(),
-              () -> fieldQuery(caller, "email.keyword", name + "*"),
-              () ->
-                  caller
-                      .getHttpClient()
-                      .executeForString(
-                          HttpMethod.GET,
-                          "/v1/search/aggregate",
-                          null,
-                          RequestOptions.builder()
-                              .queryParam("index", USER_INDEX)
-                              .queryParam("field", "email.keyword")
-                              .queryParam("value", ".*")
-                              .build()));
-      for (Executable lookup : emailLookups) {
-        OpenMetadataException refused = assertThrows(OpenMetadataException.class, lookup);
-        assertEquals(400, refused.getStatusCode(), refused.getMessage());
+              () -> aggregateOnEmail(caller));
+      for (Executable valueRead : emailValueReads) {
+        OpenMetadataException refused = assertThrows(OpenMetadataException.class, valueRead);
+        assertEquals(403, refused.getStatusCode(), refused.getMessage());
       }
+      admin.search().query("*").index(USER_INDEX).sortBy("email.keyword", "asc").execute();
+      assertTrue(aggregateOnEmail(admin).contains(email));
     } finally {
       drain(cleanup);
     }
@@ -1291,6 +1286,20 @@ public class SearchAccessRulesIT {
                 .queryParam("index", USER_INDEX)
                 .queryParam("fieldName", field)
                 .queryParam("fieldValue", value)
+                .build());
+  }
+
+  private static String aggregateOnEmail(OpenMetadataClient client) {
+    return client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.GET,
+            "/v1/search/aggregate",
+            null,
+            RequestOptions.builder()
+                .queryParam("index", USER_INDEX)
+                .queryParam("field", "email.keyword")
+                .queryParam("value", ".*")
                 .build());
   }
 

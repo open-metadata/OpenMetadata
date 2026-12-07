@@ -19,12 +19,15 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.CallActivity;
 import org.flowable.bpmn.model.FlowElement;
 import org.flowable.bpmn.model.MultiInstanceLoopCharacteristics;
 import org.flowable.bpmn.model.Process;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.elements.WorkflowNodeDefinitionInterface;
 import org.openmetadata.schema.governance.workflows.elements.nodes.automatedTask.SinkTaskDefinition;
@@ -32,6 +35,7 @@ import org.openmetadata.schema.governance.workflows.elements.nodes.endEvent.EndE
 import org.openmetadata.schema.governance.workflows.elements.nodes.startEvent.StartEventDefinition;
 import org.openmetadata.schema.governance.workflows.elements.triggers.PeriodicBatchEntityTriggerDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
 
 class TriggerFactoryTest {
@@ -342,5 +346,27 @@ class TriggerFactoryTest {
         """
             .formatted(name);
     return JsonUtils.readValue(sinkTaskJson, SinkTaskDefinition.class);
+  }
+
+  @Test
+  void mainWorkflowOfATriggerProcessStripsOnlyAKnownEntityTypeSuffix() {
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity.when(Entity::getEntityList).thenReturn(Set.of("table", "glossaryTerm"));
+
+      assertEquals(
+          "wf", TriggerFactory.getMainWorkflowDefinitionNameFromTriggerProcess("wfTrigger"));
+      assertEquals(
+          "wf", TriggerFactory.getMainWorkflowDefinitionNameFromTriggerProcess("wfTrigger-table"));
+      assertEquals(
+          "OnTrigger-v2",
+          TriggerFactory.getMainWorkflowDefinitionNameFromTriggerProcess("OnTrigger-v2Trigger"));
+      assertEquals(
+          "OnTrigger-v2",
+          TriggerFactory.getMainWorkflowDefinitionNameFromTriggerProcess(
+              "OnTrigger-v2Trigger-glossaryTerm"));
+      assertEquals(
+          "xTrigger-table",
+          TriggerFactory.getMainWorkflowDefinitionNameFromTriggerProcess("xTrigger-tableTrigger"));
+    }
   }
 }
