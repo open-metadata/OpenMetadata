@@ -35,6 +35,7 @@ import { RelatedDataAssetsForm } from './RelatedDataAssetsForm';
 
 interface RelatedDataAssetsProps {
   hasPermission: boolean;
+  queryFilter?: Record<string, unknown>;
   relatedDataAssets: KnowledgePage['relatedEntities'];
   onRelatedDataAssetsUpdate?: (
     data: KnowledgePage['relatedEntities']
@@ -45,6 +46,7 @@ const RelatedDataAssets: FC<RelatedDataAssetsProps> = ({
   relatedDataAssets = [],
   onRelatedDataAssetsUpdate,
   hasPermission,
+  queryFilter,
 }) => {
   const { t } = useTranslation();
   const [isEdit, setIsEdit] = useState(false);
@@ -196,6 +198,7 @@ const RelatedDataAssets: FC<RelatedDataAssetsProps> = ({
       return (
         <RelatedDataAssetsForm
           initialOptions={initialOptions}
+          queryFilter={queryFilter}
           onCancel={() => setIsEdit(false)}
           onSubmit={handleAssetsUpdate}
         />

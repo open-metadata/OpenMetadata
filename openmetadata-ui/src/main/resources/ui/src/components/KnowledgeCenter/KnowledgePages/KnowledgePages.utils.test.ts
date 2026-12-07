@@ -13,7 +13,11 @@
 
 import { EntityType } from '../../../enums/entity.enum';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
-import { canLinkContextToEntity, getLinkChanges } from './KnowledgePages.utils';
+import {
+  canLinkContextToEntity,
+  canLinkDocumentsToEntity,
+  getLinkChanges,
+} from './KnowledgePages.utils';
 
 const EDIT = { ...DEFAULT_ENTITY_PERMISSION, EditAll: true };
 
@@ -52,6 +56,36 @@ describe('canLinkContextToEntity', () => {
         entityPermissions: EDIT,
         contextPermissions: EDIT,
         deleted: true,
+      })
+    ).toBe(false);
+  });
+});
+
+describe('canLinkDocumentsToEntity', () => {
+  const linkable = {
+    entityPermissions: EDIT,
+    contextPermissions: EDIT,
+    hasLoadError: false,
+  };
+
+  it('links documents only to the data assets the server accepts', () => {
+    expect(
+      canLinkDocumentsToEntity({ ...linkable, entityType: EntityType.TABLE })
+    ).toBe(true);
+    expect(
+      canLinkDocumentsToEntity({
+        ...linkable,
+        entityType: EntityType.GLOSSARY_TERM,
+      })
+    ).toBe(false);
+  });
+
+  it('offers nothing over a document list that failed to load', () => {
+    expect(
+      canLinkDocumentsToEntity({
+        ...linkable,
+        entityType: EntityType.TABLE,
+        hasLoadError: true,
       })
     ).toBe(false);
   });

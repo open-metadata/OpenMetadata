@@ -16,6 +16,7 @@ import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { FC, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DOCUMENT_LINKABLE_ASSET_QUERY_FILTER } from '../../../constants/ContextCenter.constants';
 import { EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { ContextFile } from '../../../generated/entity/data/contextFile';
@@ -225,6 +226,7 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
       <div className="tw:shrink-0">
         <RelatedDataAssets
           hasPermission={canEditAll}
+          queryFilter={DOCUMENT_LINKABLE_ASSET_QUERY_FILTER}
           relatedDataAssets={file.relatedEntities}
           onRelatedDataAssetsUpdate={handleRelatedEntitiesUpdate}
         />

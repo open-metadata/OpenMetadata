@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { DOCUMENT_LINKABLE_ASSET_TYPES } from '../../../constants/ContextCenter.constants';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { EntityType } from '../../../enums/entity.enum';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
@@ -41,13 +42,19 @@ export const canLinkContextToEntity = ({
   getDerivedPermissionFlags(entityPermissions, deleted).canEditAll &&
   getDerivedPermissionFlags(contextPermissions).canEditAll;
 
-/** As {@link canLinkContextToEntity}, and never over a document list that failed to load. */
+/**
+ * As {@link canLinkContextToEntity}, only on the data assets a document can be linked to (a glossary
+ * page hosts this card too), and never over a document list that failed to load.
+ */
 export const canLinkDocumentsToEntity = ({
   hasLoadError,
   ...rest
 }: Parameters<typeof canLinkContextToEntity>[0] & {
   hasLoadError: boolean;
-}): boolean => !hasLoadError && canLinkContextToEntity(rest);
+}): boolean =>
+  !hasLoadError &&
+  DOCUMENT_LINKABLE_ASSET_TYPES.has(rest.entityType) &&
+  canLinkContextToEntity(rest);
 
 /** What to link and unlink to move from the listed items to the picked ones. */
 export const getLinkChanges = (

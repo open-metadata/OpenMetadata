@@ -160,10 +160,12 @@ jest.mock('../../KnowledgeCenter/RelatedDataAssets/RelatedDataAssets', () =>
   jest.fn(
     ({
       hasPermission,
+      queryFilter,
       relatedDataAssets,
       onRelatedDataAssetsUpdate,
     }: {
       hasPermission: boolean;
+      queryFilter?: object;
       relatedDataAssets?: { id: string }[];
       onRelatedDataAssetsUpdate: (
         assets: { id: string; type: string }[]
@@ -172,6 +174,7 @@ jest.mock('../../KnowledgeCenter/RelatedDataAssets/RelatedDataAssets', () =>
       <button
         data-can-edit={String(hasPermission)}
         data-ids={relatedDataAssets?.map((asset) => asset.id).join(',')}
+        data-query-filter={JSON.stringify(queryFilter)}
         data-testid="related-data-assets"
         onClick={() => {
           mockRelatedAssetsResult = onRelatedDataAssetsUpdate([
@@ -880,6 +883,13 @@ describe('DocumentPreviewPanel — governance', () => {
       'data-can-edit',
       'true'
     );
+    expect(
+      JSON.parse(
+        screen
+          .getByTestId('related-data-assets')
+          .getAttribute('data-query-filter') ?? '{}'
+      ).query.bool.must[0].terms.entityType
+    ).toEqual(expect.arrayContaining(['table', 'dashboard']));
 
     fireEvent.click(screen.getByTestId('related-data-assets'));
 

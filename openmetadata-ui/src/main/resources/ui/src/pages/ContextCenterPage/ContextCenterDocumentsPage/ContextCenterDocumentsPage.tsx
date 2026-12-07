@@ -629,6 +629,8 @@ const ContextCenterDocumentsPage: FC = () => {
   }, [fetchPermission]);
 
   const previewFileId = previewFile?.id;
+  // handlePreview is declared below; the read effect closes the preview through it on failure.
+  const handlePreviewRef = useRef<(file: ContextFile | undefined) => void>();
 
   useEffect(() => {
     if (!previewFileId || previewFileId === loadedPreviewId) {
@@ -639,12 +641,14 @@ const ContextCenterDocumentsPage: FC = () => {
       .then((file) => {
         if (!isCancelled) {
           setPreviewFile((prev) => (prev?.id === file.id ? file : prev));
-          setLoadedPreviewId(file.id);
+          setLoadedPreviewId(previewFileId);
         }
       })
       .catch((err) => {
+        // Close rather than leave a preview that can never become editable.
         if (!isCancelled) {
           showErrorToast(err as AxiosError);
+          handlePreviewRef.current?.(undefined);
         }
       });
 
@@ -666,6 +670,7 @@ const ContextCenterDocumentsPage: FC = () => {
     }
     const match = allDocuments.find((d) => d.id === documentId);
     if (match) {
+      setLoadedPreviewId(undefined);
       setPreviewFile(match);
 
       return;
@@ -846,8 +851,10 @@ const ContextCenterDocumentsPage: FC = () => {
     [folders, fetchFolders]
   );
 
+  // A list row can be a search hit even for the open document, so every pick is read again.
   const handlePreview = useCallback(
     (file: ContextFile | undefined) => {
+      setLoadedPreviewId(undefined);
       setPreviewFile(file);
       setSearchParams((prev) => {
         if (file?.id) {
@@ -861,6 +868,7 @@ const ContextCenterDocumentsPage: FC = () => {
     },
     [setSearchParams]
   );
+  handlePreviewRef.current = handlePreview;
 
   const handleSelectFile = useCallback((fileId: string) => {
     setSelectedIds((prev) => {

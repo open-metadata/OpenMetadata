@@ -27,6 +27,7 @@ import {
   listFolders,
 } from '../../../rest/assetAPI';
 import { searchQuery } from '../../../rest/searchAPI';
+import { showErrorToast } from '../../../utils/ToastUtils';
 import ContextCenterDocumentsPage from './ContextCenterDocumentsPage';
 
 // Resource-level permission (getResourcePermission(KNOWLEDGE_PAGE)) — no prior
@@ -133,6 +134,7 @@ jest.mock(
           onDeleteFile,
           onFileRefreshed,
           onFileUpdated,
+          onPreview,
         }) => (
           <div
             data-can-delete={String(Boolean(canDelete))}
@@ -161,6 +163,12 @@ jest.mock(
               data-testid="select-file-btn"
               onClick={() => onSelectFile?.('file-1')}>
               select
+            </button>
+            {/* Opens the first row, which on the search path is a search hit. */}
+            <button
+              data-testid="preview-first-row-btn"
+              onClick={() => onPreview?.(data?.[0])}>
+              preview
             </button>
             {/* What a PATCH returns: stored fields only. */}
             <button
@@ -449,7 +457,7 @@ describe('ContextCenterDocumentsPage — previewed document', () => {
   // A list row can be a search hit without relatedEntities; editing from it would replace links it never saw.
   it('reads a previewed list row over REST before its governance becomes editable', async () => {
     let resolveRead: ((file: object) => void) | undefined;
-    (getContextFileById as jest.Mock).mockReturnValue(
+    (getContextFileById as jest.Mock).mockReturnValueOnce(
       new Promise((resolve) => {
         resolveRead = resolve;
       })
@@ -476,6 +484,69 @@ describe('ContextCenterDocumentsPage — previewed document', () => {
       'data-detail-loaded',
       'true'
     );
+  });
+
+  it('reads the open document again when its row is picked again', async () => {
+    render(
+      <MemoryRouter
+        initialEntries={['/context-center/documents?document=file-1']}>
+        <ContextCenterDocumentsPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('document-preview-panel')).toHaveAttribute(
+        'data-detail-loaded',
+        'true'
+      )
+    );
+
+    let resolveRead: ((file: object) => void) | undefined;
+    (getContextFileById as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveRead = resolve;
+      })
+    );
+    fireEvent.click(screen.getByTestId('preview-first-row-btn'));
+
+    expect(screen.getByTestId('document-preview-panel')).toHaveAttribute(
+      'data-detail-loaded',
+      'false'
+    );
+    expect(getContextFileById).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveRead?.({ id: 'file-1', name: 'file-1.pdf' });
+    });
+
+    expect(screen.getByTestId('document-preview-panel')).toHaveAttribute(
+      'data-detail-loaded',
+      'true'
+    );
+  });
+
+  it('closes a preview whose document cannot be read', async () => {
+    (getContextFileById as jest.Mock).mockRejectedValueOnce(new Error('gone'));
+
+    render(
+      <MemoryRouter
+        initialEntries={['/context-center/documents?document=file-1']}>
+        <ContextCenterDocumentsPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(showErrorToast).toHaveBeenCalled());
+
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-preview-file-id',
+        ''
+      )
+    );
+
+    expect(
+      screen.queryByTestId('document-preview-panel')
+    ).not.toBeInTheDocument();
   });
 
   // A memory previewed from a document can link the copy it was reused from; the page stays mounted.
