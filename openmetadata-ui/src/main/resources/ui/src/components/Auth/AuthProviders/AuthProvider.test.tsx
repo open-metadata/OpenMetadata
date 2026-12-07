@@ -986,3 +986,49 @@ describe('Sign-in routing', () => {
     await waitFor(() => expect(useNavigate()).toHaveBeenCalledWith('/'));
   });
 });
+
+describe('Cold load with a stored token', () => {
+  const useCustomLocationMock = jest.requireMock(
+    '../../../hooks/useCustomLocation/useCustomLocation'
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ) as any;
+
+  const renderOn = async (pathname: string) => {
+    useCustomLocationMock.mockImplementation(() => ({ pathname }));
+    render(
+      <AuthProvider childComponentType={() => null}>
+        <div />
+      </AuthProvider>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetOidcToken.mockResolvedValue('token-from-an-earlier-session');
+  });
+
+  afterEach(() => {
+    mockGetOidcToken.mockResolvedValue('');
+    useCustomLocationMock.mockImplementation(() => ({ pathname: 'pathname' }));
+  });
+
+  it.each(['/callback', '/auth/callback', '/silent-callback'])(
+    'does not fetch the logged-in user on the %s login callback',
+    async (pathname) => {
+      await renderOn(pathname);
+
+      await waitFor(() => expect(mockGetOidcToken).toHaveBeenCalled());
+
+      expect(getLoggedInUser).not.toHaveBeenCalled();
+    }
+  );
+
+  it('fetches the logged-in user on a regular page', async () => {
+    await renderOn('/explore');
+
+    await waitFor(() => expect(getLoggedInUser).toHaveBeenCalled());
+  });
+});
