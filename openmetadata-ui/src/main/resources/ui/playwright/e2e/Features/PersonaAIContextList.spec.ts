@@ -15,8 +15,8 @@
  * its context, page through the list) and the backend state they leave behind. How each column
  * renders is covered by ContextCenterAIContextPage.test.tsx.
  */
-import { migratedTo } from '../../constant/migration';
 import { Page, Request, Response } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/userPages';
 import { PersonaClass } from '../../support/persona/PersonaClass';
 import { UserClass } from '../../support/user/UserClass';

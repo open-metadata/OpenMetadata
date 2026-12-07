@@ -16,8 +16,8 @@
  * context, page through) and what a non-admin may do there and on a persona's
  * page. Who the server lets read or write is PersonaAIContextIT's job.
  */
-import { cleanup } from 'vitest-browser-react';
 import { describe, expect, test } from 'vitest';
+import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import { Persona } from '../../../generated/entity/teams/persona';
 import { uid } from '../fixtures/entities';
@@ -173,6 +173,7 @@ describe('Persona AI context access', suiteTimeout(300_000), () => {
     ]) {
       expect(page.getByTestId(testId).elements()).toHaveLength(0);
     }
+
     expect(server.documentReads()).toBe(0);
   });
 

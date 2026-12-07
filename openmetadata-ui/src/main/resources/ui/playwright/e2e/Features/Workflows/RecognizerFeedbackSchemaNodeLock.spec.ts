@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 
-import { migratedTo } from '../../../constant/migration';
 import { type Locator, type Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { expect, test as base } from '../../../support/fixtures/base';
 import { performAdminLogin } from '../../../utils/admin';
 import { redirectToHomePage } from '../../../utils/common';

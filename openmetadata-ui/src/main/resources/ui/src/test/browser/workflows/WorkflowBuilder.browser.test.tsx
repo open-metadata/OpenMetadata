@@ -460,9 +460,7 @@ describe('Workflow execution history', suiteTimeout(300_000), () => {
   test('clicking the entity link opens its page', async () => {
     await openExecutionHistory();
 
-    await expect
-      .element(page.getByTestId('related-entity-link'))
-      .toBeVisible();
+    await expect.element(page.getByTestId('related-entity-link')).toBeVisible();
 
     // The table page's own reads are not under test; answer them empty.
     worker.use(

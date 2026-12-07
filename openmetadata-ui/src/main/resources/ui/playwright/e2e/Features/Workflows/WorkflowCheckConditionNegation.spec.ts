@@ -10,9 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { migratedTo } from '../../../constant/migration';
 import { Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { performAdminLogin } from '../../../utils/admin';
 import { selectOption } from '../../../utils/advancedSearch';
 import { uuid } from '../../../utils/common';

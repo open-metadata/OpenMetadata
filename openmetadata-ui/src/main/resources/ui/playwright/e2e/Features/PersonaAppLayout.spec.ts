@@ -18,13 +18,13 @@
  * mode) and list pages open in the chosen view.
  */
 
-import { migratedTo } from '../../constant/migration';
 import { Browser, BrowserContext, Page } from '@playwright/test';
 import { Document } from '../../../src/generated/entity/docStore/document';
 import {
   AppMode,
   PageViewMode,
 } from '../../../src/generated/type/personaPreferences';
+import { migratedTo } from '../../constant/migration';
 import { expect } from '../../support/fixtures/base';
 import { installServerLoadReducers } from '../../support/fixtures/serverLoad';
 import { PersonaClass } from '../../support/persona/PersonaClass';

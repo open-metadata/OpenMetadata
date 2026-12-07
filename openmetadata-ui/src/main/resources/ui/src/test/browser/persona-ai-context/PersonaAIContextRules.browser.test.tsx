@@ -496,6 +496,7 @@ describe('Persona AI context rules', suiteTimeout(300_000), () => {
         'Finish or remove the unfinished condition before saving'
       );
     await expect.element(heading()).toBeVisible();
+
     await networkIdle();
 
     expect(writesTo(server, 'POST', '/rules')).toHaveLength(0);

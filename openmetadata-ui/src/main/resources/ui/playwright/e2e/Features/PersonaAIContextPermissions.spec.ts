@@ -10,9 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { migratedTo } from '../../constant/migration';
 import { EntityType } from '../../../src/enums/entity.enum';
 import { ContextRule } from '../../../src/generated/type/personaContextDefinition';
+import { migratedTo } from '../../constant/migration';
 import { expect, test } from '../../support/fixtures/userPages';
 import { PersonaClass } from '../../support/persona/PersonaClass';
 import { getDefaultAdminAPIContext, uuid } from '../../utils/common';

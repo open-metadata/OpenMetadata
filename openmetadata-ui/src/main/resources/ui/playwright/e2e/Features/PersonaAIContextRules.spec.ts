@@ -29,8 +29,8 @@
  *  - Always in context and Fully rendered toggles
  */
 
-import { migratedTo } from '../../constant/migration';
 import { Locator, Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { expect, test as base } from '../../support/fixtures/base';
 import { PersonaClass } from '../../support/persona/PersonaClass';
 import { AdminClass } from '../../support/user/AdminClass';

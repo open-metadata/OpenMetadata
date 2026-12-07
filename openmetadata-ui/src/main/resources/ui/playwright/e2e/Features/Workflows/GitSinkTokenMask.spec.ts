@@ -11,9 +11,9 @@
  *  limitations under the License.
  */
 
-import { migratedTo } from '../../../constant/migration';
 import { APIRequestContext, Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { performAdminLogin } from '../../../utils/admin';
 import { getApiContext, redirectToHomePage, uuid } from '../../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
