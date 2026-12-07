@@ -845,17 +845,16 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
         TaskEntityStatus.Cancelled,
         SdkClients.adminClient().tasks().close(id, "Closing for test").getStatus());
 
-    try {
-      SdkClients.adminClient()
-          .tasks()
-          .resolve(
-              id,
-              new ResolveTask()
-                  .withResolutionType(TaskResolutionType.Approved)
-                  .withNewValue("Trying to resolve closed task"));
-    } catch (ApiException refused) {
-      // Refusing the resolve is as good as ignoring it; what matters is the state below.
-    }
+    assertThrows(
+        InvalidRequestException.class,
+        () ->
+            SdkClients.adminClient()
+                .tasks()
+                .resolve(
+                    id,
+                    new ResolveTask()
+                        .withResolutionType(TaskResolutionType.Approved)
+                        .withNewValue("Trying to resolve closed task")));
 
     assertEquals(TaskEntityStatus.Cancelled, getEntity(id).getStatus());
     assertNotEquals(

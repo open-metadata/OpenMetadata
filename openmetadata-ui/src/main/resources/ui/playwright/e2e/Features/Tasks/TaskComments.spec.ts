@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { migratedTo } from '../../../constant/migration';
 import type { Locator, Page } from '@playwright/test';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
@@ -87,7 +88,7 @@ test.describe('Task Comments - Add Comment', () => {
     }
   });
 
-  test('assignee should be able to add comment to task', async ({ page }) => {
+  test('assignee should be able to add comment to task', migratedTo.split('src/test/browser/tasks/TaskComments.browser.test.tsx', 'TaskCommentsIT#test_addComment_success'), async ({ page }) => {
     await assigneeUser.signIn(page);
     await table.visitEntityPage(page);
 
@@ -108,7 +109,7 @@ test.describe('Task Comments - Add Comment', () => {
     ).toBeVisible();
   });
 
-  test('the comment actions are reachable and operable by keyboard alone', async ({
+  test('the comment actions are reachable and operable by keyboard alone', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({
     page,
   }) => {
     await assigneeUser.signIn(page);
@@ -149,7 +150,7 @@ test.describe('Task Comments - Add Comment', () => {
     await expect(page.getByTestId('save-button')).toBeVisible();
   });
 
-  test('non-assignee should be able to add comment', async ({ page }) => {
+  test('non-assignee should be able to add comment', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({ page }) => {
     await commentingUser.signIn(page);
     await table.visitEntityPage(page);
 
@@ -167,7 +168,7 @@ test.describe('Task Comments - Add Comment', () => {
     // (depends on permission model)
   });
 
-  test('admin should be able to add comment to any task', async ({ page }) => {
+  test('admin should be able to add comment to any task', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({ page }) => {
     await adminUser.signIn(page);
     await table.visitEntityPage(page);
 
@@ -232,7 +233,7 @@ test.describe('Task Comments - @Mention', () => {
     }
   });
 
-  test('typing @ should show user suggestion dropdown', async ({ page }) => {
+  test('typing @ should show user suggestion dropdown', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({ page }) => {
     await adminUser.signIn(page);
     await table.visitEntityPage(page);
 
@@ -269,7 +270,7 @@ test.describe('Task Comments - @Mention', () => {
     await expect(mentionDropdown).toBeVisible();
   });
 
-  test('selecting user from @ dropdown should add mention', async ({
+  test('selecting user from @ dropdown should add mention', migratedTo.split('src/test/browser/tasks/TaskComments.browser.test.tsx', 'TaskCommentsIT#test_commentWithMention_success'), async ({
     page,
   }) => {
     await adminUser.signIn(page);
@@ -377,7 +378,7 @@ test.describe('Task Comments - Edit/Delete', () => {
     }
   });
 
-  test('comment author should see edit/delete options', async ({ page }) => {
+  test('comment author should see edit/delete options', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({ page }) => {
     await adminUser.signIn(page);
     await table.visitEntityPage(page);
 
@@ -407,7 +408,7 @@ test.describe('Task Comments - Edit/Delete', () => {
     await expect(page.getByRole('menuitem')).toHaveText(['Edit', 'Delete']);
   });
 
-  test('should be able to edit own comment', async ({ page }) => {
+  test('should be able to edit own comment', migratedTo.split('src/test/browser/tasks/TaskComments.browser.test.tsx', 'TaskCommentsIT#test_editOwnComment_success'), async ({ page }) => {
     await adminUser.signIn(page);
     await table.visitEntityPage(page);
 
@@ -533,7 +534,7 @@ test.describe('Task Comments - Edit/Delete', () => {
     await expect(drawer.getByText(message)).not.toBeVisible();
   };
 
-  test('should be able to delete own comment', async ({ page }) => {
+  test('should be able to delete own comment', migratedTo.split('src/test/browser/tasks/TaskComments.browser.test.tsx', 'TaskCommentsIT#test_deleteOwnComment_success'), async ({ page }) => {
     // assigneeUser is a regular (non-admin) user, so a successful delete here
     // exercises the author-match branch of canDelete, not the admin override.
     await assigneeUser.signIn(page);
@@ -544,7 +545,7 @@ test.describe('Task Comments - Edit/Delete', () => {
     await deleteCommentViaUi(page, drawer, message, taskCommentId);
   });
 
-  test('admin should be able to delete a comment they did not author', async ({
+  test('admin should be able to delete a comment they did not author', migratedTo.split('src/test/browser/tasks/TaskComments.browser.test.tsx', 'TaskCommentsIT#test_adminCanDeleteAnyComment_success'), async ({
     page,
     browser,
   }) => {
@@ -568,7 +569,7 @@ test.describe('Task Comments - Edit/Delete', () => {
     await deleteCommentViaUi(page, drawer, message, taskCommentId);
   });
 
-  test('non-author, non-admin should not see the delete option', async ({
+  test('non-author, non-admin should not see the delete option', migratedTo.split('src/test/browser/tasks/TaskComments.browser.test.tsx', 'TaskCommentsIT#test_deleteOtherUserComment_forbidden'), async ({
     page,
     browser,
   }) => {
@@ -614,7 +615,7 @@ test.describe('Task Comments - Edit/Delete', () => {
     }
   });
 
-  test('should be able to delete a comment from inside the activity-feed drawer', async ({
+  test('should be able to delete a comment from inside the activity-feed drawer', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({
     page,
   }) => {
     // Regression coverage for the confirmation-modal/antd-Drawer z-index
@@ -678,7 +679,7 @@ test.describe('Task Comments - Long Comment Overflow', () => {
     }
   });
 
-  test('a long comment shows a working View More / View Less toggle instead of being silently clamped', async ({
+  test('a long comment shows a working View More / View Less toggle instead of being silently clamped', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({
     page,
   }) => {
     // Regression coverage for the task tab's comment preview: comments longer
@@ -790,7 +791,7 @@ test.describe('Task Comments - API Validation', () => {
     }
   });
 
-  test('POST /tasks/{id}/comments should add comment', async ({ browser }) => {
+  test('POST /tasks/{id}/comments should add comment', migratedTo.javaIT('TaskCommentsIT#test_addComment_success'), async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {
@@ -818,7 +819,7 @@ test.describe('Task Comments - API Validation', () => {
     }
   });
 
-  test('GET /tasks/{id}?fields=comments should return comments', async ({
+  test('GET /tasks/{id}?fields=comments should return comments', migratedTo.javaIT('TaskCommentsIT#test_getTaskWithComments_success'), async ({
     browser,
   }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);

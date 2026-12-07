@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { APIRequestContext } from '@playwright/test';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/base';
@@ -116,7 +117,7 @@ test.describe('Task Comments - API Tests', () => {
     await afterAction();
   });
 
-  test('Add comment to a task', async () => {
+  test('Add comment to a task', migratedTo.javaIT('TaskCommentsIT#test_addComment_success'), async () => {
     const task = await createTaskViaAPI(
       apiContext,
       getTableFqn(table),
@@ -145,7 +146,7 @@ test.describe('Task Comments - API Tests', () => {
     }
   });
 
-  test('Add multiple comments to a task', async () => {
+  test('Add multiple comments to a task', migratedTo.javaIT('TaskCommentsIT#test_addMultipleComments_success'), async () => {
     const task = await createTaskViaAPI(
       apiContext,
       getTableFqn(table),
@@ -182,7 +183,7 @@ test.describe('Task Comments - API Tests', () => {
     }
   });
 
-  test('Edit own comment - author can edit', async () => {
+  test('Edit own comment - author can edit', migratedTo.javaIT('TaskCommentsIT#test_editOwnComment_success'), async () => {
     const task = await createTaskViaAPI(
       apiContext,
       getTableFqn(table),
@@ -215,7 +216,7 @@ test.describe('Task Comments - API Tests', () => {
     }
   });
 
-  test('Delete own comment - author can delete', async () => {
+  test('Delete own comment - author can delete', migratedTo.javaIT('TaskCommentsIT#test_deleteOwnComment_success'), async () => {
     const task = await createTaskViaAPI(
       apiContext,
       getTableFqn(table),
@@ -243,7 +244,7 @@ test.describe('Task Comments - API Tests', () => {
     }
   });
 
-  test('Admin can delete another user’s comment', async ({ browser }) => {
+  test('Admin can delete another user’s comment', migratedTo.javaIT('TaskCommentsIT#test_adminCanDeleteAnyComment_success'), async ({ browser }) => {
     const task = await createTaskViaAPI(
       apiContext,
       getTableFqn(table),
@@ -275,7 +276,7 @@ test.describe('Task Comments - API Tests', () => {
     }
   });
 
-  test('Comment supports markdown formatting', async () => {
+  test('Comment supports markdown formatting', migratedTo.javaIT('TaskCommentsIT#test_commentWithMarkdown_success'), async () => {
     const task = await createTaskViaAPI(
       apiContext,
       getTableFqn(table),
@@ -312,7 +313,7 @@ def hello():
     }
   });
 
-  test('Comment with @mention syntax', async () => {
+  test('Comment with @mention syntax', migratedTo.javaIT('TaskCommentsIT#test_commentWithMention_success'), async () => {
     const task = await createTaskViaAPI(
       apiContext,
       getTableFqn(table),
@@ -386,7 +387,7 @@ test.describe('Task Comments - Permission Tests', () => {
     await context.close();
   });
 
-  test('Non-author cannot edit comment - returns 403', async ({ browser }) => {
+  test('Non-author cannot edit comment - returns 403', migratedTo.javaIT('TaskCommentsIT#test_editOtherUserComment_forbidden'), async ({ browser }) => {
     const adminContext = await browser.newContext({ storageState: adminFile });
     const adminPage = await adminContext.newPage();
     await adminPage.goto('/', { waitUntil: 'domcontentloaded' });
@@ -436,7 +437,7 @@ test.describe('Task Comments - Permission Tests', () => {
     }
   });
 
-  test('Non-author non-admin cannot delete comment - returns 403', async ({
+  test('Non-author non-admin cannot delete comment - returns 403', migratedTo.javaIT('TaskCommentsIT#test_deleteOtherUserComment_forbidden'), async ({
     browser,
   }) => {
     const adminContext = await browser.newContext({ storageState: adminFile });
@@ -531,7 +532,7 @@ test.describe('Task Comments - UI Tests', () => {
     await redirectToHomePage(page);
   });
 
-  test('View comments on task in activity feed', async ({ page, browser }) => {
+  test('View comments on task in activity feed', migratedTo.browser('src/test/browser/tasks/TaskComments.browser.test.tsx'), async ({ page, browser }) => {
     const context = await browser.newContext({ storageState: adminFile });
     const apiPage = await context.newPage();
     await apiPage.goto('/', { waitUntil: 'domcontentloaded' });
