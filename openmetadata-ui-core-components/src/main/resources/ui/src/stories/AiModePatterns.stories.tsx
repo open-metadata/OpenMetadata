@@ -194,7 +194,12 @@ export const ListPage: Story = {
           actions={
             <Box align="center" gap={3}>
               <div className="tw:w-80">
-                <Input icon={Search} placeholder="Search agents" size="md" />
+                <Input
+                  autoComplete="off"
+                  icon={Search}
+                  placeholder="Search agents"
+                  size="md"
+                />
               </div>
               <Button color="primary" iconLeading={Plus} size="md">
                 New agent

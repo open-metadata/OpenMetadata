@@ -27,7 +27,7 @@ Most used first, across OpenMetadata and Collate. Icons come from
 | `Badge`, `BadgeWithDot`                                           | `size="sm"` always. `BadgeWithDot` for status, `Badge` for counts and labels                                      |
 | `ButtonUtility`                                                   | Icon-only actions (edit, close, delete, ⋯), always with `tooltip`; `lg` in headers, rows and cards                |
 | `Skeleton`                                                        | Loading placeholders, `variant="rounded"`                                                                         |
-| `Input`                                                           | `icon={Search}` for search; `sm` in toolbars, `md` in page headers                                                |
+| `Input`                                                           | `icon={Search} autoComplete="off"` for search; `sm` in toolbars, `md` in page headers                             |
 | `Tabs`                                                            | `type="underline" size="sm"` for page tabs, `type="button-border" size="sm"` for in-page filters                  |
 | `Dropdown`                                                        | Action and ⋯ menus                                                                                                |
 | `Dialog` + `Modal` + `ModalOverlay`                               | Every modal                                                                                                       |
@@ -61,12 +61,12 @@ The AI shell belongs to OpenMetadata (`components/platform/ai-shell`); Collate a
 PageLayout (scroll="page", className="tw:gap-y-4")
 ├─ PageLayout.PageHeader variant="gradient" density="comfortable"
 │    icon, title, subtitle, badge (Beta: Badge sm)
-│    actions: Input md icon=Search (w-80) + Button md primary iconLeading=Plus
+│    actions: Input md icon=Search autoComplete="off" (w-80) + Button md primary iconLeading=Plus
 │    footer: tabs (underline, sm) — optional
 └─ PageLayout.Content
      └─ Box direction="col" gap={4} className="tw:px-2"
           ├─ KPI row: Grid colGap="4" > Grid.Item span={8} > StatCard
-          ├─ toolbar: Input sm + FilterSelect bordered triggerVariant="button" + ButtonGroup (grid/list)
+          ├─ toolbar: Input sm autoComplete="off" + FilterSelect bordered triggerVariant="button" + ButtonGroup (grid/list)
           └─ Grid gap="4" > Grid.Item span={8} > Card isClickable (operable)   — or —   TableCard > Table
 ```
 
