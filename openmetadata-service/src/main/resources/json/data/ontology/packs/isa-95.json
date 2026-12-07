@@ -23,6 +23,9 @@
     }
   ],
   "name": "ISA-95 Starter (OpenMetadata-authored)",
+  "namespaces": [
+    "https://open-metadata.org/library/isa-95/manufacturing-operations/"
+  ],
   "publisher": "OpenMetadata",
   "sourceUrl": "https://www.isa.org/standards-and-publications/isa-standards/isa-95-standard",
   "standard": "ANSI/ISA-95",

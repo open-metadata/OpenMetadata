@@ -181,6 +181,14 @@ public final class OntologyPackInstallations {
         manifest.getModules().stream().map(OntologyPackModule::getId).toList());
   }
 
+  /**
+   * The prefix that names the concepts and properties a library install adds, so that a pack's
+   * {@code Product} does not take the plain name a person's own {@code Product} would use.
+   */
+  public static String namePrefix(final String packId) {
+    return packId + "-";
+  }
+
   private static void requireMatchingPlan(
       final OntologyPackCatalog catalog,
       final OntologyWorkingSnapshot.Snapshot working,
@@ -195,7 +203,7 @@ public final class OntologyPackInstallations {
     }
     final var source = changeSet.getSourcePack();
     final var selected = catalog.loadSelected(source.getPackId(), source.getModuleIds());
-    final var importer = new NativeOntologyRdfImporter();
+    final var importer = new NativeOntologyRdfImporter(namePrefix(source.getPackId()));
     final var model =
         importer.parse(selected.body(), RdfSerializationFormat.parse(selected.format()));
     try {

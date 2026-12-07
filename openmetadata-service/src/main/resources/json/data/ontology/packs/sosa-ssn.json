@@ -39,6 +39,17 @@
     }
   ],
   "name": "SOSA and SSN",
+  "namespaces": [
+    "http://purl.org/dc/terms/",
+    "http://purl.org/vocab/vann/",
+    "http://purl.org/vocommons/voaf#",
+    "http://schema.org/",
+    "http://www.w3.org/2004/02/skos/core#",
+    "http://www.w3.org/2006/time#",
+    "http://www.w3.org/ns/sosa/",
+    "http://www.w3.org/ns/ssn/",
+    "http://xmlns.com/foaf/0.1/"
+  ],
   "publisher": "W3C and OGC",
   "sourceUrl": "https://www.w3.org/TR/vocab-ssn/",
   "standard": "Semantic Sensor Network Ontology",

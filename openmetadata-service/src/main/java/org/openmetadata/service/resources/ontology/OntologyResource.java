@@ -453,7 +453,8 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @NotNull @Valid final PreviewNativeOntologyPack request) {
     getInternal(uriInfo, securityContext, id, "", Include.NON_DELETED, null);
     final var selected = packContentLoader.select(packCatalog, packId, request.getModuleIds());
-    final NativeOntologyRdfImporter importer = new NativeOntologyRdfImporter();
+    final NativeOntologyRdfImporter importer =
+        new NativeOntologyRdfImporter(OntologyPackInstallations.namePrefix(packId));
     final NativeOntologyRdfImporter.Source source = bundledSource(selected);
     final NativeOntologyImportPreview preview =
         releaseCapture

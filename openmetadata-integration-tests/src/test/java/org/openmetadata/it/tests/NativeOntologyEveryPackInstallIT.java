@@ -41,6 +41,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.ontology.OntologyPackCatalog;
 import org.openmetadata.service.ontology.OntologyPackContentLoader;
+import org.openmetadata.service.ontology.OntologyPackInstallations;
 import org.openmetadata.service.ontology.OntologyPackModels;
 import org.openmetadata.service.ontology.OntologyWorkingSnapshot;
 import org.openmetadata.service.rdf.NativeOntologyRdfImporter;
@@ -156,7 +157,9 @@ public class NativeOntologyEveryPackInstallIT extends BaseOntologyApprovalIT {
               .read(
                   ontology.getId(),
                   ignored -> {},
-                  working -> new NativeOntologyRdfImporter().reconcileUnbounded(model, working))
+                  working ->
+                      new NativeOntologyRdfImporter(OntologyPackInstallations.namePrefix(packId))
+                          .reconcileUnbounded(model, working))
               .getOperations();
       report.put(
           "plannedConcepts", countOf(operations, OntologyChangeOperationType.UPSERT_CONCEPT));

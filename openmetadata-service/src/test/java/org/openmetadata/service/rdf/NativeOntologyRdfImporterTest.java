@@ -244,6 +244,85 @@ class NativeOntologyRdfImporterTest {
     }
   }
 
+  @Test
+  void aPrefixNamesAddedDefinitionsAfterThePackAndKeepsTheirIriAndLabel() {
+    final String data =
+        "<https://example.org/Customer> a <http://www.w3.org/2002/07/owl#Class>;"
+            + " <http://www.w3.org/2000/01/rdf-schema#label> \"Client\" ."
+            + " <https://example.org/Bare> a <http://www.w3.org/2002/07/owl#Class> .";
+    final var model = importer.parse(data, RdfSerializationFormat.TURTLE);
+    try {
+      final var concepts =
+          new NativeOntologyRdfImporter("shop-")
+              .reconcileUnbounded(model, emptySnapshot(root())).getOperations().stream()
+                  .map(operation -> operation.getConcept())
+                  .collect(Collectors.toMap(c -> c.getIri().toString(), c -> c));
+
+      assertEquals("shop-Customer", concepts.get("https://example.org/Customer").getName());
+      assertEquals("Client", concepts.get("https://example.org/Customer").getDisplayName());
+      assertEquals("shop-Bare", concepts.get("https://example.org/Bare").getName());
+      assertNull(concepts.get("https://example.org/Bare").getDisplayName());
+    } finally {
+      model.close();
+    }
+  }
+
+  @Test
+  void aPrefixedReconcileLeavesADefinitionStoredUnderItsPlainNameAlone() {
+    final var root = root();
+    final var concept =
+        new OntologyConcept()
+            .withId(UUID.randomUUID())
+            .withName("Customer")
+            .withFullyQualifiedName("Imported.Customer")
+            .withOntology(root.getEntityReference())
+            .withIri(CONCEPT_IRI)
+            .withConceptType(OntologyConceptType.OWL_CLASS);
+    final var snapshot =
+        new OntologyWorkingSnapshot.Snapshot(
+            state(root),
+            List.of(
+                new OntologyWorkingSnapshot.Entry(MemberKind.ONTOLOGY, root),
+                new OntologyWorkingSnapshot.Entry(MemberKind.CONCEPT, concept)));
+    final var model =
+        importer.parse(
+            "<https://example.org/Customer> a <http://www.w3.org/2002/07/owl#Class>;"
+                + " <http://www.w3.org/2000/01/rdf-schema#label> \"Customer\" .",
+            RdfSerializationFormat.TURTLE);
+    try {
+      assertEquals(
+          0,
+          new NativeOntologyRdfImporter("shop-")
+              .reconcileUnbounded(model, snapshot)
+              .getOperations()
+              .size());
+    } finally {
+      model.close();
+    }
+  }
+
+  @Test
+  void aPrefixedNameStaysWithinTheNameLimit() {
+    final String local = "A".repeat(80);
+    final var model =
+        importer.parse(
+            "<https://example.org/" + local + "> a <http://www.w3.org/2002/07/owl#Class> .",
+            RdfSerializationFormat.TURTLE);
+    try {
+      final String name =
+          new NativeOntologyRdfImporter("shop-")
+              .reconcileUnbounded(model, emptySnapshot(root()))
+              .getOperations()
+              .get(0)
+              .getConcept()
+              .getName();
+
+      assertEquals("shop-" + "A".repeat(59), name);
+    } finally {
+      model.close();
+    }
+  }
+
   @ParameterizedTest
   @EnumSource(ConceptMappingType.class)
   void labelChangePreservesAllSavedMappingsForSurvivingKeys(ConceptMappingType type) {
