@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-06T03:16:22Z",
+  "generatedAt": "2026-12-07T03:24:11Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "45929335653",
-      "sourceSha": "8c4010a70491e69aa0eea73937001ef062639a73",
-      "recordedAt": "2026-11-27T03:07:35Z"
-    },
     {
       "runId": "46098833241",
       "sourceSha": "730a1e0c7ed613732e4d7515285afd8d39eeb650",
@@ -53,6 +48,11 @@
       "runId": "47599086011",
       "sourceSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
       "recordedAt": "2026-12-06T03:16:22Z"
+    },
+    {
+      "runId": "47736857843",
+      "sourceSha": "419dcdb6bb642f602d6e69424b1017f587098ca6",
+      "recordedAt": "2026-12-07T03:24:11Z"
     }
   ],
   "entries": {
@@ -199,16 +199,6 @@
       "lastSeenSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
       "hardFailure": false
     },
-    "chromium :: Flow/AlertSeveralSources.spec.ts :: Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches": {
-      "observations": [
-        "45929335653"
-      ],
-      "project": "chromium",
-      "file": "Flow/AlertSeveralSources.spec.ts",
-      "title": "Alerts with several sources \u203a Observability alert warns about a source its trigger never reaches",
-      "lastSeenSha": "8c4010a70491e69aa0eea73937001ef062639a73",
-      "hardFailure": true
-    },
     "chromium :: Pages/DataContractInheritance.spec.ts :: Data Contract Inheritance \u203a Edit Asset Contract - Add SLA when inheriting SLA from Data Product (PATCH should use /add not /replace)": {
       "observations": [
         "46342111798"
@@ -217,16 +207,6 @@
       "file": "Pages/DataContractInheritance.spec.ts",
       "title": "Data Contract Inheritance \u203a Edit Asset Contract - Add SLA when inheriting SLA from Data Product (PATCH should use /add not /replace)",
       "lastSeenSha": "6e7dae71e08f6b0c8faea6e0e80caf84edf3d343",
-      "hardFailure": false
-    },
-    "chromium :: Pages/DataContracts.spec.ts :: Data Contracts With Persona Store Procedure \u203a Contract Status badge should be visible on condition if Contract Tab is present/hidden by Persona": {
-      "observations": [
-        "45929335653"
-      ],
-      "project": "chromium",
-      "file": "Pages/DataContracts.spec.ts",
-      "title": "Data Contracts With Persona Store Procedure \u203a Contract Status badge should be visible on condition if Contract Tab is present/hidden by Persona",
-      "lastSeenSha": "8c4010a70491e69aa0eea73937001ef062639a73",
       "hardFailure": false
     },
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for apiEndpoint -> searchIndex": {
