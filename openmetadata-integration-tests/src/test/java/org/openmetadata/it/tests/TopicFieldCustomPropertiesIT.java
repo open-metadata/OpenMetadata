@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -64,6 +65,7 @@ public class TopicFieldCustomPropertiesIT {
   private static final String TEAM = "team";
   private static final String TOPIC_INDEX = "topic_search_index";
   private static final String WITH_EXTENSION = "messageSchema,extension";
+  private static final String PAGED_WITH_EXTENSION = "/columns?fields=extension&limit=50";
   private static final Map<String, String> HARD_DELETE =
       Map.of("hardDelete", "true", "recursive", "true");
 
@@ -93,7 +95,9 @@ public class TopicFieldCustomPropertiesIT {
       assertEquals(
           "orders-team", valueOf(fieldNamed(topicWith(client, topic), "default"), propName));
       assertEquals("orders-team", valueOf(getField(client, fieldFqn), propName));
-      assertEquals("orders-team", pagedFieldValue(client, topic, "default", propName));
+      assertEquals(
+          "orders-team",
+          rowExtension(client, topic, PAGED_WITH_EXTENSION, "default").path(propName).asText());
     } finally {
       removeProperty(client, propName);
     }
@@ -258,13 +262,82 @@ public class TopicFieldCustomPropertiesIT {
 
       Topic stored = client.topics().get(topic.getId().toString(), "messageSchema");
       fieldNamed(stored, "default").setExtension(null);
-      client
-          .getHttpClient()
-          .execute(HttpMethod.PUT, "/v1/topics", reingested(topic, stored), Topic.class);
+      putTopic(client, reingested(topic, stored));
 
       Field field = fieldNamed(topicWith(client, topic), "default");
       assertEquals("gold", valueOf(field, textProp));
       assertEquals(team.getId().toString(), referenceIdOf(field, refProp));
+    } finally {
+      removeProperty(client, refProp);
+      removeProperty(client, textProp);
+    }
+  }
+
+  @Test
+  void test_topicField_referenceIsServedByEveryChildRead(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String propName = ns.prefix("fieldTeam");
+    addProperty(client, propName, entityReferenceType, teamConfig());
+    try {
+      Team team = createTeam(client, ns, "fieldTeam");
+      Topic topic = TopicTestFactory.createSimple(ns);
+      String fieldFqn = topic.getFullyQualifiedName() + ".default";
+      String teamId = team.getId().toString();
+      updateField(client, fieldFqn, Map.of(propName, teamRef(team)));
+
+      // The stored topic holds no reference values, so only the enriched child reads serve them.
+      assertAll(
+          () ->
+              assertEquals(
+                  teamId, referenceIdOf(getField(client, fieldFqn), propName), "column API"),
+          () ->
+              assertEquals(
+                  teamId,
+                  rowReferenceId(client, topic, PAGED_WITH_EXTENSION, propName),
+                  "paged fields"),
+          () ->
+              assertEquals(
+                  teamId,
+                  rowReferenceId(
+                      client, topic, "/columns/search?q=default&fields=extension", propName),
+                  "field search"),
+          () ->
+              assertNull(
+                  rowReferenceId(client, topic, "/columns?fields=tags&limit=50", propName),
+                  "paged fields without extension"));
+    } finally {
+      removeProperty(client, propName);
+    }
+  }
+
+  @Test
+  void test_topicField_removedField_dropsItsValues(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String refProp = ns.prefix("keeper");
+    String textProp = ns.prefix("label");
+    addProperty(client, refProp, entityReferenceType, teamConfig());
+    addProperty(client, textProp, stringType, null);
+    try {
+      Team team = createTeam(client, ns, "keeper");
+      Topic topic = TopicTestFactory.createSimple(ns);
+      updateField(
+          client,
+          topic.getFullyQualifiedName() + ".default",
+          Map.of(refProp, teamRef(team), textProp, "pii"));
+      Topic stored = client.topics().get(topic.getId().toString(), "messageSchema");
+      fieldNamed(stored, "default").setExtension(null);
+      Topic withoutDefault = JsonUtils.deepCopy(stored, Topic.class);
+      withoutDefault
+          .getMessageSchema()
+          .getSchemaFields()
+          .removeIf(field -> "default".equals(field.getName()));
+
+      putTopic(client, reingested(topic, withoutDefault));
+      putTopic(client, reingested(topic, stored));
+
+      Field field = fieldNamed(topicWith(client, topic), "default");
+      assertNull(valueOf(field, textProp));
+      assertNull(referenceIdOf(field, refProp));
     } finally {
       removeProperty(client, refProp);
       removeProperty(client, textProp);
@@ -351,27 +424,27 @@ public class TopicFieldCustomPropertiesIT {
         Field.class);
   }
 
-  private static String pagedFieldValue(
-      OpenMetadataClient client, Topic topic, String fieldName, String propName) throws Exception {
+  /** The {@code extension} of one row of a topic's schema-field page or search route. */
+  private static JsonNode rowExtension(
+      OpenMetadataClient client, Topic topic, String route, String fieldName) throws Exception {
     JsonNode page =
         OBJECT_MAPPER.readTree(
             client
                 .getHttpClient()
                 .executeForString(
                     HttpMethod.GET,
-                    "/v1/topics/name/"
-                        + encode(topic.getFullyQualifiedName())
-                        + "/columns?fields=extension&limit=50",
+                    "/v1/topics/name/" + encode(topic.getFullyQualifiedName()) + route,
                     null));
-    List<JsonNode> rows = new ArrayList<>();
-    page.path("data").forEach(rows::add);
-    return rows.stream()
+    return elementsOf(page.path("data")).stream()
         .filter(row -> fieldName.equals(row.path("name").asText()))
         .findFirst()
         .orElseThrow()
-        .path("extension")
-        .path(propName)
-        .asText();
+        .path("extension");
+  }
+
+  private static String rowReferenceId(
+      OpenMetadataClient client, Topic topic, String route, String propName) throws Exception {
+    return rowExtension(client, topic, route, "default").path(propName).path("id").asText(null);
   }
 
   private static Topic topicWith(OpenMetadataClient client, Topic topic) {
@@ -428,6 +501,10 @@ public class TopicFieldCustomPropertiesIT {
     List<JsonNode> elements = new ArrayList<>();
     array.forEach(elements::add);
     return elements;
+  }
+
+  private static void putTopic(OpenMetadataClient client, CreateTopic request) {
+    client.getHttpClient().execute(HttpMethod.PUT, "/v1/topics", request, Topic.class);
   }
 
   /** The request a connector re-run sends: the stored schema, without field values. */

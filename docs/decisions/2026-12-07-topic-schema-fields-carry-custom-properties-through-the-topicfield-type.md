@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-07 (initial)
 - **Deciders:** Vansh0310
-- **Guard:** `TopicFieldCustomPropertiesIT` (`…_isServedByEveryRead`, `…_secondValue_keepsTheReferenceOnTheField`, `…_putWithoutFieldValues_keepsStoredValues`, `…_reference_hardDeletedTargetIsRemoved`)
+- **Guard:** `TopicFieldCustomPropertiesIT` (`…_isServedByEveryRead`, `…_referenceIsServedByEveryChildRead`, `…_secondValue_keepsTheReferenceOnTheField`, `…_putWithoutFieldValues_keepsStoredValues`, `…_removedField_dropsItsValues`, `…_reference_hardDeletedTargetIsRemoved`)
 - **Related:** #38226, #39940, ADR:2026-11-24-free-form-config-objects-stay-out-of-the-search-mapping
 
 ## Context
