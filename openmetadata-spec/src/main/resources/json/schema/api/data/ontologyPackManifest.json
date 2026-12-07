@@ -81,7 +81,7 @@
       "type": "boolean"
     },
     "namespaces": {
-      "description": "IRI prefixes of the classes and properties the pack declares. Generated from the pack content; an IRI that starts with one of them is a term of this pack.",
+      "description": "IRI prefixes of the classes and properties the pack declares. Generated from the pack content; an IRI that starts with one of them is a term of this pack. A manifest written before this field existed has none.",
       "type": "array",
       "items": {
         "type": "string",
@@ -111,7 +111,6 @@
     "licenseUrl",
     "sourceUrl",
     "bundled",
-    "namespaces",
     "modules"
   ],
   "additionalProperties": false
