@@ -117,11 +117,19 @@ describe('ProposalCard', () => {
     expect(screen.queryByTestId('user-card')).not.toBeInTheDocument();
   });
 
-  it('shows the agent, its confidence, its reasons and the memory behind them', () => {
+  it('shows the agent and its confidence, and opens its reasons and the memory behind them on demand', () => {
     renderCard({});
 
     expect(screen.getByText('Glossary Agent')).toBeInTheDocument();
-    expect(screen.getByText('92%')).toBeInTheDocument();
+    expect(screen.getByTestId('proposal-confidence')).toHaveTextContent(
+      'label.percent-confidence'
+    );
+    expect(screen.queryByTestId('proposal-evidence')).not.toBeInTheDocument();
+
+    const toggle = screen.getByTestId('toggle-proposal-evidence');
+    fireEvent.click(toggle);
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(
       screen.getByText('ownership_type is JOINT for 41k accounts')
     ).toBeInTheDocument();
@@ -129,6 +137,18 @@ describe('ProposalCard', () => {
       'Joint accounts'
     );
     expect(screen.getByText('message.ai-proposal-rule')).toBeInTheDocument();
+  });
+
+  it('offers no reasons toggle for a person proposal', () => {
+    renderCard({ proposal: personProposal });
+
+    expect(
+      screen.queryByTestId('toggle-proposal-evidence')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('proposal-confidence')).not.toBeInTheDocument();
+    expect(
+      screen.getByText('message.person-proposal-rule')
+    ).toBeInTheDocument();
   });
 
   it('approves an AI proposal at once and asks why before rejecting it', async () => {

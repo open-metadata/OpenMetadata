@@ -229,6 +229,12 @@ jest.mock('./TaskAssetCard', () => ({
   ),
 }));
 
+// Its evidence fetch is covered by TaskAgentEvidence.test.tsx.
+jest.mock('./TaskAgentEvidence', () => ({
+  __esModule: true,
+  default: () => <div data-testid="task-agent-evidence" />,
+}));
+
 jest.mock('./TaskDetailSummary', () => ({
   __esModule: true,
   default: ({
