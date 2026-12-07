@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.openmetadata.it.tests.TestCaseAuthorizationFixtures.createTestCase;
 import static org.openmetadata.it.tests.TestCaseAuthorizationFixtures.viewOnlyRules;
@@ -40,6 +41,9 @@ public class TestCaseResolutionStatusAuthorizationIT {
     TestCaseResolutionStatus incident = openIncident(testCase);
 
     try (Grantee viewer = Grantee.create(ns, viewOnlyRules())) {
+      assertNotNull(
+          viewer.client().testCases().get(testCase.getId().toString()),
+          "The viewer must be able to read the test case, so the 403 comes from the missing edit grant");
       assertForbidden(
           () ->
               viewer
@@ -60,11 +64,15 @@ public class TestCaseResolutionStatusAuthorizationIT {
 
   @Test
   void viewOnlyUserCannotPatchIncidentStatus_403(TestNamespace ns) {
-    TestCaseResolutionStatus incident = openIncident(createTestCase(ns));
+    TestCase testCase = createTestCase(ns);
+    TestCaseResolutionStatus incident = openIncident(testCase);
     JsonNode patch =
         JsonUtils.readTree("[{\"op\":\"add\",\"path\":\"/severity\",\"value\":\"Severity1\"}]");
 
     try (Grantee viewer = Grantee.create(ns, viewOnlyRules())) {
+      assertNotNull(
+          viewer.client().testCases().get(testCase.getId().toString()),
+          "The viewer must be able to read the test case, so the 403 comes from the missing edit grant");
       assertForbidden(
           () -> viewer.client().testCaseResolutionStatuses().patch(incident.getId(), patch),
           "A view-only user must not patch an incident status");

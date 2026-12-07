@@ -1,11 +1,9 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.TestCaseAuthorizationFixtures.allow;
-import static org.openmetadata.it.tests.TestCaseAuthorizationFixtures.createTable;
 import static org.openmetadata.it.tests.TestCaseAuthorizationFixtures.createTestCase;
 import static org.openmetadata.it.tests.TestCaseAuthorizationFixtures.viewOnlyRules;
 import static org.openmetadata.it.util.ApiAssertions.assertForbidden;
@@ -27,7 +25,6 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestCaseResult;
-import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
@@ -35,7 +32,6 @@ import org.openmetadata.schema.tests.type.TestCaseStatus;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
-import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 
 /**
  * Authorization integration tests for {@code TestCaseResultResource} mutating endpoints.
@@ -81,6 +77,9 @@ public class TestCaseResultAuthorizationIT {
     TestCase testCase = createTestCase(ns);
 
     try (Grantee viewer = Grantee.create(ns, viewOnlyRules())) {
+      assertNotNull(
+          viewer.client().testCases().get(testCase.getId().toString()),
+          "The viewer must be able to read the test case, so the 403 comes from the missing edit grant");
       assertForbidden(
           () ->
               viewer
@@ -117,6 +116,9 @@ public class TestCaseResultAuthorizationIT {
         JsonUtils.readTree("[{\"op\":\"replace\",\"path\":\"/result\",\"value\":\"patched\"}]");
 
     try (Grantee viewer = Grantee.create(ns, viewOnlyRules())) {
+      assertNotNull(
+          viewer.client().testCases().get(testCase.getId().toString()),
+          "The viewer must be able to read the test case, so the 403 comes from the missing edit grant");
       assertForbidden(
           () ->
               viewer
@@ -145,21 +147,11 @@ public class TestCaseResultAuthorizationIT {
   @Test
   void noDeletePermissionReturns403(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    Table table = createTable(ns);
-    TestCase testCase =
-        TestCaseBuilder.create(admin)
-            .name(ns.shortPrefix("tc"))
-            .forTable(table)
-            .testDefinition("tableRowCountToEqual")
-            .parameter("value", "100")
-            .create();
-
+    TestCase testCase = createTestCase(ns);
     long timestamp = System.currentTimeMillis();
-    CreateTestCaseResult result = new CreateTestCaseResult();
-    result.setTimestamp(timestamp);
-    result.setTestCaseStatus(TestCaseStatus.Success);
-    result.setResult("result to deny");
-    admin.testCaseResults().create(testCase.getFullyQualifiedName(), result);
+    admin
+        .testCaseResults()
+        .create(testCase.getFullyQualifiedName(), newResult(timestamp, "result to deny"));
 
     // A user with no roles has neither TABLE/DELETE nor TEST_CASE/DELETE -- both auth requests
     // fail, so ANY (like ALL) must deny.
@@ -179,8 +171,6 @@ public class TestCaseResultAuthorizationIT {
       admin.users().delete(denyUser.getId());
     }
 
-    assertNotNull(response, "DELETE request must have been issued");
-    assertNotEquals(200, response.statusCode(), "A user without Delete must not delete a result");
     assertEquals(
         403,
         response.statusCode(),
@@ -188,6 +178,10 @@ public class TestCaseResultAuthorizationIT {
             + response.statusCode()
             + ". Body: "
             + response.body());
+    assertEquals(
+        1,
+        admin.testCaseResults().get(testCase.getFullyQualifiedName()).getData().size(),
+        "The rejected DELETE must leave the result in place");
   }
 
   private void assertDeleteAllowedWithGrantOnlyOn(TestNamespace ns, String resource)
@@ -213,6 +207,9 @@ public class TestCaseResultAuthorizationIT {
             + " only must be able to delete a test case result under AuthorizationLogic.ANY."
             + " A 403 here means the endpoint regressed to ALL. Body: "
             + response.body());
+    assertTrue(
+        admin.testCaseResults().get(testCase.getFullyQualifiedName()).getData().isEmpty(),
+        "The delete must remove the result");
   }
 
   private static CreateTestCaseResult newResult(long timestamp, String text) {
