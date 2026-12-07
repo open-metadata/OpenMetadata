@@ -50,7 +50,7 @@ class VectorEmbeddingIntegrationIT {
 
   @Container
   static OpenSearchContainer<?> opensearch =
-      new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.4.0"))
+      new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.10.1"))
           .withStartupTimeout(Duration.ofMinutes(5))
           .withEnv("discovery.type", "single-node")
           .withEnv("OPENSEARCH_INITIAL_ADMIN_PASSWORD", "Test@12345")

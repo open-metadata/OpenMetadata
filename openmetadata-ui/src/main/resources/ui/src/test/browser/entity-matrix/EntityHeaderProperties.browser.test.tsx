@@ -20,6 +20,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { Table } from '../../../generated/entity/data/table';
+import { Operation } from '../../../generated/entity/policies/policy';
 import { ADMIN, DATA_CONSUMER } from '../fixtures/personas';
 import { scaled, suiteTimeout } from '../timeouts';
 import { entityConfig, EntityPage, mountEntityPage } from './entityMatrix';
@@ -29,6 +30,12 @@ const USAGE: Table['usageSummary'] = {
   dailyStats: { count: 4 },
   weeklyStats: { count: 20, percentileRank: 75 },
 };
+
+const HEADER_FIELD_EDITS = [
+  Operation.EditTier,
+  Operation.EditOwners,
+  Operation.EditCertification,
+];
 
 const metadata = () => page.getByTestId('data-asset-header-metadata');
 const cell = (id: string) => metadata().getByTestId(`header-property-${id}`);
@@ -157,6 +164,47 @@ describe('Entity header properties', suiteTimeout(60_000), () => {
       expect(new Set(rows.map((row) => row.label.top)).size).toBe(1);
       expect(new Set(rows.map((row) => row.value.top)).size).toBe(1);
       expect(new Set(rows.map((row) => row.value.height)).size).toBe(1);
+    });
+  });
+
+  describe.each([
+    [
+      'EditAll allowed, tier, owner and certification edits denied',
+      { allowed: [Operation.EditAll], denied: HEADER_FIELD_EDITS },
+      true,
+    ],
+    [
+      'tier, owner and certification edits allowed, EditAll denied',
+      { allowed: HEADER_FIELD_EDITS, denied: [Operation.EditAll] },
+      false,
+    ],
+  ] as const)('%s', (_title, { allowed, denied }, editAllAllowed) => {
+    beforeEach(async () => {
+      await mountEntityPage(entityConfig('Table'), {
+        user: DATA_CONSUMER.user,
+        allowed: [Operation.ViewAll, ...allowed],
+        denied: [...denied],
+      });
+    }, scaled(90_000));
+
+    test('offers no tier, owner or certification edit', async () => {
+      // The page renders its header only once permissions arrive; the
+      // description edit EditAll opens shows they did.
+      await (editAllAllowed
+        ? expect.element(page.getByTestId('edit-description')).toBeVisible()
+        : expect
+            .element(page.getByTestId('edit-description'))
+            .not.toBeInTheDocument());
+
+      await expect
+        .element(page.getByTestId('edit-tier'))
+        .not.toBeInTheDocument();
+      await expect
+        .element(page.getByTestId('edit-owner'))
+        .not.toBeInTheDocument();
+      await expect
+        .element(page.getByTestId('edit-certification'))
+        .not.toBeInTheDocument();
     });
   });
 

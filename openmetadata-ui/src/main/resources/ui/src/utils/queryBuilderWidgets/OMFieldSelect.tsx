@@ -59,8 +59,11 @@ const buildItemsKey = (nodes: FieldNode[]): string => {
   return parts.join('|');
 };
 
-// RAQB's FieldProps carries no test hook.
-type OMFieldSelectProps = FieldProps & { dataTestId?: string };
+// RAQB's FieldProps carries no test hook, and no accessible name: the same select renders the field and the operator.
+type OMFieldSelectProps = FieldProps & {
+  dataTestId?: string;
+  ariaLabel?: string;
+};
 
 const OMFieldSelect: FC<OMFieldSelectProps> = ({
   items,
@@ -69,6 +72,7 @@ const OMFieldSelect: FC<OMFieldSelectProps> = ({
   readonly,
   placeholder,
   dataTestId,
+  ariaLabel,
 }) => {
   const { t } = useTranslation();
   // RAQB recreates `items` on every render.
@@ -124,6 +128,7 @@ const OMFieldSelect: FC<OMFieldSelectProps> = ({
       // Keep the popup open on transiently-empty filter results — React Aria otherwise closes it and the interaction
       // dead-ends.
       allowsEmptyCollection
+      aria-label={ariaLabel ?? t('label.field')}
       data-testid={dataTestId}
       fontSize="sm"
       inputValue={inputValue}

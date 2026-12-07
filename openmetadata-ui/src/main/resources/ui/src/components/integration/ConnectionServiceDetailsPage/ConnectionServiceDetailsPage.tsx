@@ -62,6 +62,7 @@ import { Include } from '../../../generated/type/include';
 import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
 import { useAuth } from '../../../hooks/authHooks';
 import { usePaging } from '../../../hooks/paging/usePaging';
+import { useActiveAnnouncements } from '../../../hooks/useActiveAnnouncements';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useTableFilters } from '../../../hooks/useTableFilters';
 import { ServicePageData } from '../../../interface/platform/service.interface';
@@ -126,7 +127,6 @@ import DataAssetHeaderDetailsRow from './DataAssetHeaderDetailsRow/DataAssetHead
 import DataAssetsTab from './DataAssetsTab';
 import ServiceAutoPilotButton from './ServiceAutoPilotButton';
 import { ServiceFollowButton } from './ServiceFollowButton';
-import { useActiveAnnouncements } from './useActiveAnnouncements';
 import { useServiceAgents } from './useServiceAgents';
 import {
   DATA_ASSETS_TAB_KEY,

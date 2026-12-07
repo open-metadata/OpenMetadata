@@ -290,7 +290,7 @@ export const getParameterValueDiffRows = (
         <Typography className="right-panel-label">
           {startCase(sqlParamDiff.name)}
         </Typography>
-        <div className="m-t-sm version-sql-expression-container">
+        <div className="tw:mt-3 tw:whitespace-pre-wrap tw:rounded-sm tw:bg-utility-gray-100 tw:p-3 tw:font-mono">
           {getDiffDisplayValue(sqlParamDiff)}
         </div>
       </>

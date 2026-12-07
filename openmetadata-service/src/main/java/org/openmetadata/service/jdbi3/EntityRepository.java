@@ -7438,6 +7438,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return Collections.emptyList();
   }
 
+  /**
+   * Fields its schema masks that its versions still hold. A mask keeps a field out of change
+   * events. A version is read through the entity's own endpoints, which decide who may read it, so
+   * an entity whose masked field is its content, such as the operations of a draft, keeps it there.
+   */
+  protected List<String> getMaskedFieldsShownInHistory() {
+    return Collections.emptyList();
+  }
+
   /** Stores each entity as the version it was before an update. The only writer of versions. */
   protected final void storeVersions(final List<T> originals) {
     storeVersions(versionRows(originals));
@@ -7487,6 +7496,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   private List<String> fieldsHiddenFromHistory() {
     final List<String> hidden = new ArrayList<>(MaskedFields.wholeFieldsOf(entityClass));
+    hidden.removeAll(getMaskedFieldsShownInHistory());
     hidden.addAll(getFieldsHiddenFromHistory());
     return hidden;
   }
