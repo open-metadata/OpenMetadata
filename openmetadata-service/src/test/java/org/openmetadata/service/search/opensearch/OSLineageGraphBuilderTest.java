@@ -40,6 +40,7 @@ import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -135,13 +136,52 @@ class OSLineageGraphBuilderTest {
   }
 
   private SearchLineageResult fetchRootPage() throws IOException {
+    return fetchRootPage(null);
+  }
+
+  private SearchLineageResult fetchRootPage(UUID rootId) throws IOException {
     return new OSLineageGraphBuilder(esClient)
         .searchLineageByEntityCount(
             new EntityCountLineageRequest()
                 .withFqn(ROOT_FQN)
+                .withRootId(rootId)
                 .withDirection(LineageDirection.DOWNSTREAM)
                 .withNodeDepth(0)
                 .withIncludeSourceFields(Set.of()));
+  }
+
+  @Test
+  void searchLineageByEntityCount_rootIdIndexedUnderAnotherFqnReturns404() throws IOException {
+    try (final MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      stubRootRepository(entity);
+      stubOsClientSearch();
+      UUID rootId = UUID.randomUUID();
+      Hit<JsonData> renamed =
+          sourceHit(
+              Map.of(
+                  "id", rootId.toString(),
+                  "entityType", "table",
+                  "fullyQualifiedName", "service.database.schema.renamed_table"));
+      when(hitsMetadata.hits()).thenReturn(List.of(renamed));
+
+      final EntityNotFoundException error =
+          assertThrows(EntityNotFoundException.class, () -> fetchRootPage(rootId));
+
+      assertEquals(404, error.getResponse().getStatus());
+      assertTrue(error.getMessage().contains(ROOT_FQN));
+    }
+  }
+
+  private static Hit<JsonData> sourceHit(Map<String, Object> doc) {
+    JsonData json = Mockito.mock(JsonData.class);
+    when(json.toJson())
+        .thenReturn(
+            jakarta.json.Json.createReader(new java.io.StringReader(JsonUtils.pojoToJson(doc)))
+                .readValue());
+    @SuppressWarnings("unchecked")
+    Hit<JsonData> hit = Mockito.mock(Hit.class);
+    when(hit.source()).thenReturn(json);
+    return hit;
   }
 
   @Test

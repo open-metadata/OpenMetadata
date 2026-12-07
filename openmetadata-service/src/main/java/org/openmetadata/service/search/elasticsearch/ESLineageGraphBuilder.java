@@ -604,17 +604,24 @@ public class ESLineageGraphBuilder
         : fetchRootByKey(request);
   }
 
+  /**
+   * The lookup returns the hit under its own FQN, so a root indexed under another FQN (renamed since
+   * the caller resolved its id) comes back null and is reported as not indexed.
+   */
   private Map<String, Object> fetchRootByKey(final SearchLineageRequest request)
       throws IOException {
     boolean byId = request.getRootId() != null;
     String fqn = request.getFqn();
-    return EsUtils.searchEntityByKey(
-        esClient,
-        null,
-        GLOBAL_SEARCH_ALIAS,
-        byId ? "_id" : FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD,
-        Pair.of(byId ? request.getRootId().toString() : FullyQualifiedName.buildHash(fqn), fqn),
-        SOURCE_FIELDS_TO_EXCLUDE);
+    return Optional.ofNullable(
+            EsUtils.searchEntityByKey(
+                esClient,
+                null,
+                GLOBAL_SEARCH_ALIAS,
+                byId ? "_id" : FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD,
+                Pair.of(
+                    byId ? request.getRootId().toString() : FullyQualifiedName.buildHash(fqn), fqn),
+                SOURCE_FIELDS_TO_EXCLUDE))
+        .orElseThrow(() -> new MissingLineageEntityException(fqn));
   }
 
   private List<Map<String, Object>> rootCandidates(
