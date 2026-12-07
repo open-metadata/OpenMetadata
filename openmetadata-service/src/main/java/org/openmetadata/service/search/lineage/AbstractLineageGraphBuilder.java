@@ -581,6 +581,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   public static final List<String> LINEAGE_WALK_FIELDS =
       List.of(
           FQN_FIELD,
+          "upstreamLineage.fromEntity.id",
           "upstreamLineage.fromEntity.fqnHash",
           "upstreamLineage.fromEntity.fullyQualifiedName",
           "upstreamLineage.createdAt",
