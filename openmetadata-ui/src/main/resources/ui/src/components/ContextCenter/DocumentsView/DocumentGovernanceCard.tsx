@@ -30,11 +30,11 @@ import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import DataProductsSection from '../../common/DataProductsSection/DataProductsSection';
 import DomainsSection from '../../common/DomainsSection/DomainsSection';
 import GlossaryTermsSection from '../../common/GlossaryTermsSection/GlossaryTermsSection';
+import Loader from '../../common/Loader/Loader';
 import TagsSection from '../../common/TagsSection/TagsSection';
 import TierSection from '../../common/TierSection/TierSection';
 import { UserTeamSelectableList } from '../../common/UserTeamSelectableList/UserTeamSelectableList.component';
 import RelatedDataAssets from '../../KnowledgeCenter/RelatedDataAssets/RelatedDataAssets';
-import Loader from '../../common/Loader/Loader';
 import { DocumentGovernanceCardProps } from './DocumentsView.interface';
 
 /**

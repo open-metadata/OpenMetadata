@@ -47,8 +47,8 @@ import {
 } from '../../../constants/ContextCenter.constants';
 import type { ContextFile } from '../../../generated/entity/data/contextFile';
 import { Folder } from '../../../generated/entity/data/folder';
-import { queryClient } from '../../../queryClient';
 import { useFolderTreeFilter } from '../../../hooks/discovery/context-center/useFolderTreeFilter';
+import { queryClient } from '../../../queryClient';
 import { deleteFolder, listFolderFiles } from '../../../rest/assetAPI';
 import { CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY } from '../../../utils/ContextCenterQueryKeys';
 import { getEntityName } from '../../../utils/EntityNameUtils';

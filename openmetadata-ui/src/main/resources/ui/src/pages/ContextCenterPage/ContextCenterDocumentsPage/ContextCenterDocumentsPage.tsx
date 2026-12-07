@@ -66,10 +66,10 @@ import {
   bulkDeleteDriveFiles,
   bulkMoveFilesToFolder,
   deleteDriveFile,
+  DocumentFileFilter,
   downloadDriveFiles,
   getContextFileById,
   listContextFiles,
-  DocumentFileFilter,
   listFolders,
 } from '../../../rest/assetAPI';
 import { searchQuery as fetchSearchResults } from '../../../rest/searchAPI';

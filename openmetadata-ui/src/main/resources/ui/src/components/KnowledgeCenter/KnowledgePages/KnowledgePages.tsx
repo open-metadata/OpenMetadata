@@ -49,8 +49,8 @@ import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getSafeHttpUrl } from '../../../utils/StringUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
-import ContextLinkPicker from './ContextLinkPicker';
 import ContextEntryRow from './ContextEntryRow';
+import ContextLinkPicker from './ContextLinkPicker';
 import {
   canLinkContextToEntity,
   canLinkDocumentsToEntity,

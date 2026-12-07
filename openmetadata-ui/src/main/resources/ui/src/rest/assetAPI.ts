@@ -17,6 +17,7 @@ import {
   CONTEXT_FILE_FIELDS,
   FOLDER_PAGE_SIZE,
 } from '../constants/ContextCenter.constants';
+import { SearchIndex } from '../enums/search.enum';
 import { Asset, AssetType } from '../generated/attachments/asset';
 import { ContextFile } from '../generated/entity/data/contextFile';
 import { Folder } from '../generated/entity/data/folder';
@@ -24,7 +25,6 @@ import { EntityReference } from '../generated/entity/type';
 import { BulkOperationResult } from '../generated/type/bulkOperationResult';
 import { Include } from '../generated/type/include';
 import { ListParams } from '../interface/API.interface';
-import { SearchIndex } from '../enums/search.enum';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 import { postAggregateFieldOptions } from './miscAPI';
