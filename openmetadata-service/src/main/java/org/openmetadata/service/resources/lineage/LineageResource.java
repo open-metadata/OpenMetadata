@@ -52,7 +52,6 @@ import jakarta.ws.rs.core.Response.Status;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
-import java.util.Optional;
 import java.util.UUID;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
@@ -75,6 +74,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.csv.CsvAsyncJob;
 import org.openmetadata.service.csv.CsvAsyncJobArgs;
 import org.openmetadata.service.csv.CsvAsyncJobManager;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.LineageRepository;
 import org.openmetadata.service.lineage.LineageHydrator;
 import org.openmetadata.service.lineage.LineagePermissionFilter;
@@ -198,25 +198,25 @@ public class LineageResource {
   }
 
   /**
-   * Search lineage roots its graph on the indexed entity with {@code fqn}; {@code type} is optional
-   * and the search never uses it to find the root. So the check covers that indexed entity, looked
-   * up the same way, whatever type the caller sent or left out. A root the index does not have yet
-   * falls back to the type and FQN the caller named, as before.
+   * The entity a search lineage request roots its graph on, authorized for the caller: by type and
+   * name from the database when the caller names the type, otherwise the single live indexed entity
+   * with that FQN (ADR:2026-12-07-search-lineage-roots-resolve-by-type-and-id).
    */
-  private void authorizeLineageRoot(SecurityContext securityContext, String entityType, String fqn)
-      throws IOException {
-    if (!nullOrEmpty(fqn) && !getSubjectContext(securityContext).isAdmin()) {
-      Entity.getSearchRepository()
-          .getLineageRoot(fqn)
-          .or(() -> namedLineageRoot(entityType, fqn))
-          .ifPresent(root -> authorizeLineageRootView(securityContext, root));
+  private EntityReference authorizeLineageRoot(
+      SecurityContext securityContext, String entityType, String fqn) throws IOException {
+    if (nullOrEmpty(fqn)) {
+      throw new IllegalArgumentException("fqn is required");
     }
-  }
-
-  private static Optional<EntityReference> namedLineageRoot(String entityType, String fqn) {
-    return !nullOrEmpty(entityType) && Entity.hasEntityRepository(entityType)
-        ? Optional.of(new EntityReference().withType(entityType).withFullyQualifiedName(fqn))
-        : Optional.empty();
+    EntityReference root =
+        nullOrEmpty(entityType)
+            ? Entity.getSearchRepository()
+                .getLineageRoot(fqn)
+                .orElseThrow(() -> EntityNotFoundException.byName(fqn))
+            : Entity.getEntityReferenceByName(entityType, fqn, Include.ALL);
+    if (!getSubjectContext(securityContext).isAdmin()) {
+      authorizeLineageRootView(securityContext, root);
+    }
+    return root;
   }
 
   private void authorizeLineageRootView(SecurityContext securityContext, EntityReference root) {
@@ -478,7 +478,7 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
     SubjectContext subjectContext = getSubjectContext(securityContext);
     SearchLineageResult lineage =
@@ -486,6 +486,8 @@ public class LineageResource {
             .searchLineage(
                 new SearchLineageRequest()
                     .withFqn(fqn)
+                    .withEntityType(root.getType())
+                    .withRootId(root.getId())
                     .withUpstreamDepth(upstreamDepth)
                     .withDownstreamDepth(downstreamDepth)
                     .withQueryFilter(queryFilter)
@@ -607,7 +609,7 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
     SubjectContext subjectContext = getSubjectContext(securityContext);
     SearchLineageResult lineage =
@@ -615,6 +617,8 @@ public class LineageResource {
             .searchLineageWithDirection(
                 new SearchLineageRequest()
                     .withFqn(fqn)
+                    .withEntityType(root.getType())
+                    .withRootId(root.getId())
                     .withUpstreamDepth(upstreamDepth)
                     .withDownstreamDepth(downstreamDepth)
                     .withQueryFilter(queryFilter)
@@ -1027,7 +1031,7 @@ public class LineageResource {
           @QueryParam("endTime")
           Long endTime)
       throws IOException {
-    authorizeLineageRoot(securityContext, entityType, fqn);
+    EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
     if (nullOrEmpty(direction)) {
       throw new IllegalArgumentException("Lineage Direction is required.");
@@ -1036,6 +1040,8 @@ public class LineageResource {
     EntityCountLineageRequest request =
         new EntityCountLineageRequest()
             .withFqn(fqn)
+            .withEntityType(root.getType())
+            .withRootId(root.getId())
             .withDirection(direction)
             .withFrom(from)
             .withSize(size)

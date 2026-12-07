@@ -5453,6 +5453,7 @@ public class SearchRepository {
         searchClient.searchLineage(
             new SearchLineageRequest()
                 .withFqn(fqn)
+                .withEntityType(entityType)
                 .withUpstreamDepth(upstreamDepth)
                 .withDownstreamDepth(downstreamDepth)
                 .withQueryFilter(queryFilter)

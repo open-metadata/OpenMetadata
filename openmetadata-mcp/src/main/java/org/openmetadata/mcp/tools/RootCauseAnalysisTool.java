@@ -284,6 +284,7 @@ public class RootCauseAnalysisTool implements McpTool {
       SearchLineageRequest downstreamRequest =
           new SearchLineageRequest()
               .withFqn(request.fqn())
+              .withEntityType(request.entityType())
               .withDirection(LineageDirection.DOWNSTREAM)
               .withUpstreamDepth(0)
               .withDownstreamDepth(request.downstreamDepth())
