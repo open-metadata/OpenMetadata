@@ -123,7 +123,6 @@ class DomainClassBase {
       key: EntityTabs.DATA_OBSERVABILITY,
       children: createElement(LazyDataQualityDashboard, {
         isGovernanceView: true,
-        className: 'data-quality-governance-tab-wrapper',
         initialFilters: domainDetailsPageProps.domain.fullyQualifiedName
           ? { domainFqn: domainDetailsPageProps.domain.fullyQualifiedName }
           : undefined,

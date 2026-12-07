@@ -1,21 +1,26 @@
 package org.openmetadata.service.security.listaccess;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.json.JsonWriteFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.listaccess.RowPredicate.And;
 import org.openmetadata.service.security.listaccess.RowPredicate.AnyTeamOwner;
 import org.openmetadata.service.security.listaccess.RowPredicate.Approx;
+import org.openmetadata.service.security.listaccess.RowPredicate.AuditReportVisibleTo;
 import org.openmetadata.service.security.listaccess.RowPredicate.CertifiedAny;
 import org.openmetadata.service.security.listaccess.RowPredicate.Cond;
 import org.openmetadata.service.security.listaccess.RowPredicate.Const;
+import org.openmetadata.service.security.listaccess.RowPredicate.ContextMemoryVisibleTo;
 import org.openmetadata.service.security.listaccess.RowPredicate.ExactDomains;
 import org.openmetadata.service.security.listaccess.RowPredicate.InDomains;
 import org.openmetadata.service.security.listaccess.RowPredicate.InResources;
@@ -41,7 +46,8 @@ import org.openmetadata.service.security.listaccess.RowPredicate.TaggedAny;
  * Fuseki's in-memory {@code AuthIndex} (inverted attribute bitsets + TDB2 NodeId filter).
  */
 public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
-  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final ObjectMapper MAPPER =
+      JsonMapper.builder().enable(JsonWriteFeature.ESCAPE_NON_ASCII).build();
   private static final String OP_FIELD = "op";
   private static final String CHILDREN_FIELD = "children";
   private static final String CHILD_FIELD = "child";
@@ -99,13 +105,20 @@ public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
       case ReviewedBy reviewers -> anyAttr("reviewer", sortedUuids(reviewers.reviewers()));
       case CertifiedAny certs -> anyAttr("cert", sortedStrings(certs.certificationFqns()));
       case ServiceTaggedAny tags -> anyAttr("svcTag", sortedStrings(tags.tagFqns()));
-      case ServiceTypeAny types -> anyAttr("svcType", sortedStrings(types.serviceTypes()));
-      case ServiceEnvironmentAny envs -> anyAttr("svcEnv", sortedStrings(envs.environments()));
+      case ServiceTypeAny types -> anyAttr("svcType", sortedLowerStrings(types.serviceTypes()));
+      case ServiceEnvironmentAny envs -> anyAttr("svcEnv", sortedLowerStrings(envs.environments()));
       case ServiceNameAny names -> anyAttr("svcName", sortedStrings(names.serviceNames()));
       case InResources resources -> anyAttr("type", sortedStrings(resources.resources()));
       case IsAdminUser ignored -> userFlag("isAdmin");
       case IsBotUser ignored -> userFlag("isBot");
+      case AuditReportVisibleTo ignored -> failClosedSearchOnlyLeaf(exactness);
+      case ContextMemoryVisibleTo ignored -> failClosedSearchOnlyLeaf(exactness);
     };
+  }
+
+  private ObjectNode failClosedSearchOnlyLeaf(Exactness exactness) {
+    exactness.exact = false;
+    return op("FALSE");
   }
 
   private ObjectNode renderOwnerUnderTeams(
@@ -191,6 +204,10 @@ public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
 
   private static List<String> sortedStrings(Collection<String> values) {
     return values.stream().sorted().toList();
+  }
+
+  private static List<String> sortedLowerStrings(Collection<String> values) {
+    return values.stream().map(v -> v.toLowerCase(Locale.ROOT)).distinct().sorted().toList();
   }
 
   private static List<String> sortedUuids(Collection<UUID> ids) {
