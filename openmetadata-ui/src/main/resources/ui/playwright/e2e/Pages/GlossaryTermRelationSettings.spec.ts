@@ -12,6 +12,7 @@
  */
 
 import test, { APIRequestContext, expect, Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { authenticateAdminPage } from '../../utils/admin';
 import {
   chooseSelectOption,
@@ -180,212 +181,255 @@ test.describe('Glossary Term Relation Settings', () => {
     await authenticateAdminPage(page);
   });
 
-  test('creates a custom relation type via the drawer', async ({ page }) => {
-    const relationName = buildRelationName();
-    const displayName = `PW Relation ${uuid()}`;
-    const { apiContext, afterAction } = await getApiContext(page);
+  test(
+    'creates a custom relation type via the drawer',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryTermRelationSettings.browser.test.tsx',
+      'RelationshipTypeResourceIT#post_entityCreate_200_OK'
+    ),
+    async ({ page }) => {
+      const relationName = buildRelationName();
+      const displayName = `PW Relation ${uuid()}`;
+      const { apiContext, afterAction } = await getApiContext(page);
 
-    try {
+      try {
+        await goToRelationSettings(page);
+
+        await page.getByTestId('add-relation-type-btn').click();
+        await expect(page.getByTestId('relation-type-drawer')).toBeVisible();
+
+        await fillInput(page, 'name-input', relationName);
+        await fillInput(page, 'display-name-input', displayName);
+        await fillInput(
+          page,
+          'rdf-predicate-input',
+          `https://example.org/${relationName}`
+        );
+        await selectOption(page, 'cardinality-select', 'One to Many');
+
+        await submitRelationForm(page, 'POST', RELATION_TYPES_API);
+
+        await toastNotification(page, 'Relation Type created successfully.');
+
+        await expect(
+          page.getByTestId(`relation-name-${relationName}`)
+        ).toBeVisible();
+      } finally {
+        await deleteRelationTypeByNameViaApi(apiContext, relationName);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'edits a custom relation type and keeps the name immutable',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermRelationSettings.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const relationName = buildRelationName();
+      const updatedDisplayName = `PW Updated ${uuid()}`;
+      const { apiContext, afterAction } = await getApiContext(page);
+
+      try {
+        await createRelationTypeViaApi(apiContext, {
+          name: relationName,
+          displayName: 'PW Original',
+        });
+
+        await goToRelationSettings(page);
+
+        await findRowAcrossPages(page, `edit-${relationName}-btn`);
+        await page.getByTestId(`edit-${relationName}-btn`).click();
+        await expect(page.getByTestId('relation-type-drawer')).toBeVisible();
+
+        await expect(
+          page.getByTestId('name-input').locator('input')
+        ).toBeDisabled();
+
+        await fillInput(page, 'display-name-input', updatedDisplayName);
+
+        await submitRelationForm(page, 'PUT', RELATION_TYPES_API);
+
+        await toastNotification(page, 'Relation Type updated successfully.');
+
+        await expect(page.getByText(updatedDisplayName)).toBeVisible();
+      } finally {
+        await deleteRelationTypeByNameViaApi(apiContext, relationName);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'rejects duplicate relation-type names and keeps the drawer open',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryTermRelationSettings.browser.test.tsx',
+      'RelationshipTypeResourceIT#post_entityAlreadyExists_409_conflict'
+    ),
+    async ({ page }) => {
       await goToRelationSettings(page);
 
       await page.getByTestId('add-relation-type-btn').click();
-      await expect(page.getByTestId('relation-type-drawer')).toBeVisible();
-
-      await fillInput(page, 'name-input', relationName);
-      await fillInput(page, 'display-name-input', displayName);
+      await fillInput(page, 'name-input', SYSTEM_DEFINED_RELATION);
+      await fillInput(page, 'display-name-input', 'PW Duplicate Copy');
       await fillInput(
         page,
         'rdf-predicate-input',
-        `https://example.org/${relationName}`
+        `https://example.org/duplicate-${uuid()}`
       );
-      await selectOption(page, 'cardinality-select', 'One to Many');
+      await selectOption(page, 'cardinality-select', 'Many to Many');
 
-      await submitRelationForm(page, 'POST', RELATION_TYPES_API);
+      await page.getByTestId('save-btn').click();
 
-      await toastNotification(page, 'Relation Type created successfully.');
-
-      await expect(
-        page.getByTestId(`relation-name-${relationName}`)
-      ).toBeVisible();
-    } finally {
-      await deleteRelationTypeByNameViaApi(apiContext, relationName);
-      await afterAction();
-    }
-  });
-
-  test('edits a custom relation type and keeps the name immutable', async ({
-    page,
-  }) => {
-    const relationName = buildRelationName();
-    const updatedDisplayName = `PW Updated ${uuid()}`;
-    const { apiContext, afterAction } = await getApiContext(page);
-
-    try {
-      await createRelationTypeViaApi(apiContext, {
-        name: relationName,
-        displayName: 'PW Original',
-      });
-
-      await goToRelationSettings(page);
-
-      await findRowAcrossPages(page, `edit-${relationName}-btn`);
-      await page.getByTestId(`edit-${relationName}-btn`).click();
+      await toastNotification(page, /already exists/i);
       await expect(page.getByTestId('relation-type-drawer')).toBeVisible();
-
-      await expect(
-        page.getByTestId('name-input').locator('input')
-      ).toBeDisabled();
-
-      await fillInput(page, 'display-name-input', updatedDisplayName);
-
-      await submitRelationForm(page, 'PUT', RELATION_TYPES_API);
-
-      await toastNotification(page, 'Relation Type updated successfully.');
-
-      await expect(page.getByText(updatedDisplayName)).toBeVisible();
-    } finally {
-      await deleteRelationTypeByNameViaApi(apiContext, relationName);
-      await afterAction();
     }
-  });
+  );
 
-  test('rejects duplicate relation-type names and keeps the drawer open', async ({
-    page,
-  }) => {
-    await goToRelationSettings(page);
+  test(
+    'deletes a custom relation type',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryTermRelationSettings.browser.test.tsx',
+      'RelationshipTypeDeleteGuardIT#anUnreferencedCustomTypeCanBeSoftDeletedRestoredAndHardDeleted'
+    ),
+    async ({ page }) => {
+      const relationName = buildRelationName();
+      const { apiContext, afterAction } = await getApiContext(page);
 
-    await page.getByTestId('add-relation-type-btn').click();
-    await fillInput(page, 'name-input', SYSTEM_DEFINED_RELATION);
-    await fillInput(page, 'display-name-input', 'PW Duplicate Copy');
-    await fillInput(
-      page,
-      'rdf-predicate-input',
-      `https://example.org/duplicate-${uuid()}`
-    );
-    await selectOption(page, 'cardinality-select', 'Many to Many');
+      try {
+        const relationshipType = await createRelationTypeViaApi(apiContext, {
+          name: relationName,
+          displayName: 'PW Delete',
+        });
 
-    await page.getByTestId('save-btn').click();
+        await goToRelationSettings(page);
 
-    await toastNotification(page, /already exists/i);
-    await expect(page.getByTestId('relation-type-drawer')).toBeVisible();
-  });
+        await findRowAcrossPages(page, `relation-name-${relationName}`);
+        await expect(
+          page.getByTestId(`relation-name-${relationName}`)
+        ).toBeVisible();
 
-  test('deletes a custom relation type', async ({ page }) => {
-    const relationName = buildRelationName();
-    const { apiContext, afterAction } = await getApiContext(page);
+        await deleteRelationInUi(page, relationshipType.id, relationName);
 
-    try {
-      const relationshipType = await createRelationTypeViaApi(apiContext, {
-        name: relationName,
-        displayName: 'PW Delete',
-      });
+        await toastNotification(page, 'Relation Type deleted successfully!');
 
+        await expect(
+          page.getByTestId(`relation-name-${relationName}`)
+        ).toHaveCount(0);
+      } finally {
+        await deleteRelationTypeByNameViaApi(apiContext, relationName);
+        await afterAction();
+      }
+    }
+  );
+
+  test(
+    'locks system-defined relation types from edit and delete',
+    migratedTo.split(
+      'src/test/browser/glossary/GlossaryTermRelationSettings.browser.test.tsx',
+      'RelationshipTypeDeleteGuardIT#aSystemTypeCannotBeDeleted'
+    ),
+    async ({ page }) => {
       await goToRelationSettings(page);
 
-      await findRowAcrossPages(page, `relation-name-${relationName}`);
+      await findRowAcrossPages(
+        page,
+        `relation-name-${SYSTEM_DEFINED_RELATION}`
+      );
       await expect(
-        page.getByTestId(`relation-name-${relationName}`)
+        page.getByTestId(`relation-name-${SYSTEM_DEFINED_RELATION}`)
       ).toBeVisible();
-
-      await deleteRelationInUi(page, relationshipType.id, relationName);
-
-      await toastNotification(page, 'Relation Type deleted successfully!');
-
       await expect(
-        page.getByTestId(`relation-name-${relationName}`)
-      ).toHaveCount(0);
-    } finally {
-      await deleteRelationTypeByNameViaApi(apiContext, relationName);
-      await afterAction();
-    }
-  });
-
-  test('locks system-defined relation types from edit and delete', async ({
-    page,
-  }) => {
-    await goToRelationSettings(page);
-
-    await findRowAcrossPages(page, `relation-name-${SYSTEM_DEFINED_RELATION}`);
-    await expect(
-      page.getByTestId(`relation-name-${SYSTEM_DEFINED_RELATION}`)
-    ).toBeVisible();
-    await expect(
-      page.getByTestId(`edit-${SYSTEM_DEFINED_RELATION}-btn`)
-    ).toBeDisabled();
-    await expect(
-      page.getByTestId(`delete-${SYSTEM_DEFINED_RELATION}-btn`)
-    ).toBeDisabled();
-  });
-
-  test('paginates relation types when they exceed a page', async ({ page }) => {
-    const createdRelationshipTypes: RelationshipTypeResponse[] = [];
-    const { apiContext, afterAction } = await getApiContext(page);
-
-    try {
-      for (let index = 0; index < PAGE_SIZE_BASE + 1; index++) {
-        const name = buildRelationName();
-        createdRelationshipTypes.push(
-          await createRelationTypeViaApi(apiContext, {
-            name,
-            displayName: `PW Page ${index}`,
-          })
-        );
-      }
-
-      await goToRelationSettings(page);
-
-      await expect(page.getByLabel('Current page')).toBeVisible();
+        page.getByTestId(`edit-${SYSTEM_DEFINED_RELATION}-btn`)
+      ).toBeDisabled();
       await expect(
-        page.getByTestId('relation-types-table').locator('tbody tr')
-      ).toHaveCount(PAGE_SIZE_BASE);
-
-      await page.getByRole('button', { name: 'Next Page' }).first().click();
-
-      await expect(page.getByLabel('Current page')).toHaveValue('2');
-    } finally {
-      for (const relationshipType of createdRelationshipTypes) {
-        await deleteRelationTypeViaApi(apiContext, relationshipType.id);
-      }
-      await afterAction();
+        page.getByTestId(`delete-${SYSTEM_DEFINED_RELATION}-btn`)
+      ).toBeDisabled();
     }
-  });
+  );
+
+  test(
+    'paginates relation types when they exceed a page',
+    migratedTo.browser(
+      'src/test/browser/glossary/GlossaryTermRelationSettings.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const createdRelationshipTypes: RelationshipTypeResponse[] = [];
+      const { apiContext, afterAction } = await getApiContext(page);
+
+      try {
+        for (let index = 0; index < PAGE_SIZE_BASE + 1; index++) {
+          const name = buildRelationName();
+          createdRelationshipTypes.push(
+            await createRelationTypeViaApi(apiContext, {
+              name,
+              displayName: `PW Page ${index}`,
+            })
+          );
+        }
+
+        await goToRelationSettings(page);
+
+        await expect(page.getByLabel('Current page')).toBeVisible();
+        await expect(
+          page.getByTestId('relation-types-table').locator('tbody tr')
+        ).toHaveCount(PAGE_SIZE_BASE);
+
+        await page.getByRole('button', { name: 'Next Page' }).first().click();
+
+        await expect(page.getByLabel('Current page')).toHaveValue('2');
+      } finally {
+        for (const relationshipType of createdRelationshipTypes) {
+          await deleteRelationTypeViaApi(apiContext, relationshipType.id);
+        }
+        await afterAction();
+      }
+    }
+  );
 
   // ── Parallel-execution regression tests ────────────────────────────────────
   //
   // These tests exercise the parallel and pagination paths that previously made this suite flaky
   // under multi-worker CI runs.
 
-  test('parallel API writers both create relationship types', async () => {
-    // Independent request contexts ensure the first-class relationship type API accepts concurrent
-    // writers rather than only serialized requests from one browser session.
-    const token = await getSavedAdminToken();
-    const [ctxA, ctxB] = await Promise.all([
-      getAuthContext(token),
-      getAuthContext(token),
-    ]);
-
-    const nameA = `pwParallelA${uuid()}`;
-    const nameB = `pwParallelB${uuid()}`;
-
-    try {
-      const [resA, resB] = await Promise.all([
-        createRelationTypeViaApi(ctxA, {
-          name: nameA,
-          displayName: 'PW Parallel A',
-        }),
-        createRelationTypeViaApi(ctxB, {
-          name: nameB,
-          displayName: 'PW Parallel B',
-        }),
+  test(
+    'parallel API writers both create relationship types',
+    migratedTo.javaIT(
+      'RelationshipTypeResourceIT#post_twoConcurrentCreates_201'
+    ),
+    async () => {
+      // Independent request contexts ensure the first-class relationship type API accepts concurrent
+      // writers rather than only serialized requests from one browser session.
+      const token = await getSavedAdminToken();
+      const [ctxA, ctxB] = await Promise.all([
+        getAuthContext(token),
+        getAuthContext(token),
       ]);
 
-      expect(resA.id).toBeTruthy();
-      expect(resB.id).toBeTruthy();
-    } finally {
-      await deleteRelationTypeByNameViaApi(ctxA, nameA);
-      await deleteRelationTypeByNameViaApi(ctxB, nameB);
-      await ctxA.dispose();
-      await ctxB.dispose();
+      const nameA = `pwParallelA${uuid()}`;
+      const nameB = `pwParallelB${uuid()}`;
+
+      try {
+        const [resA, resB] = await Promise.all([
+          createRelationTypeViaApi(ctxA, {
+            name: nameA,
+            displayName: 'PW Parallel A',
+          }),
+          createRelationTypeViaApi(ctxB, {
+            name: nameB,
+            displayName: 'PW Parallel B',
+          }),
+        ]);
+
+        expect(resA.id).toBeTruthy();
+        expect(resB.id).toBeTruthy();
+      } finally {
+        await deleteRelationTypeByNameViaApi(ctxA, nameA);
+        await deleteRelationTypeByNameViaApi(ctxB, nameB);
+        await ctxA.dispose();
+        await ctxB.dispose();
+      }
     }
-  });
+  );
 });

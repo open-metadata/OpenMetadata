@@ -363,7 +363,8 @@ public class AuditLogRepository {
                 eventType,
                 startTs,
                 endTs,
-                searchTerm),
+                searchTerm,
+                null),
             totalLimit,
             userName,
             actorType,
@@ -409,7 +410,8 @@ public class AuditLogRepository {
               null, // before
               afterCursor,
               false, // skip the count — it would re-run once per batch
-              readsUserEmails);
+              readsUserEmails,
+              null);
 
       if (batch.getData().isEmpty()) {
         break;
@@ -502,11 +504,49 @@ public class AuditLogRepository {
         startTs,
         endTs,
         searchTerm,
+        limitParam,
+        before,
+        after,
+        readsUserEmails,
+        null);
+  }
+
+  /**
+   * As above, limited to the rows of one entity when {@code entityId} is set. A name can be held by
+   * an entity that no longer exists and by another that took it, and the rows of the two are not
+   * the same reader's to see.
+   */
+  public ResultList<AuditLogEntry> list(
+      String userName,
+      String actorType,
+      String serviceName,
+      String entityType,
+      String entityFqn,
+      String eventType,
+      Long startTs,
+      Long endTs,
+      String searchTerm,
+      int limitParam,
+      String before,
+      String after,
+      boolean readsUserEmails,
+      UUID entityId) {
+    return list(
+        userName,
+        actorType,
+        serviceName,
+        entityType,
+        entityFqn,
+        eventType,
+        startTs,
+        endTs,
+        searchTerm,
         sanitizeLimit(limitParam),
         before,
         after,
         true,
-        readsUserEmails);
+        readsUserEmails,
+        entityId);
   }
 
   private ResultList<AuditLogEntry> list(
@@ -523,7 +563,8 @@ public class AuditLogRepository {
       String before,
       String after,
       boolean countTotal,
-      boolean readsUserEmails) {
+      boolean readsUserEmails,
+      UUID entityId) {
     RestUtil.validateCursors(before, after);
 
     int limit = Math.max(1, limitParam);
@@ -542,7 +583,8 @@ public class AuditLogRepository {
             eventType,
             startTs,
             endTs,
-            searchTerm);
+            searchTerm,
+            entityId);
 
     List<AuditLogRecord> records;
     boolean isBackward = beforeCursor != null;
@@ -900,7 +942,8 @@ public class AuditLogRepository {
       String eventType,
       Long startTs,
       Long endTs,
-      String searchTerm) {
+      String searchTerm,
+      UUID entityId) {
     StringBuilder condition = new StringBuilder("WHERE 1 = 1");
     appendEq(condition, userName, "user_name", "userName");
     appendEq(condition, actorType, "actor_type", "actorType");
@@ -909,6 +952,7 @@ public class AuditLogRepository {
     // entity_fqn has no index; its hash does, and the write path always populates both together.
     appendEq(condition, entityFqnHash, "entity_fqn_hash", "entityFQNHASH");
     appendEq(condition, eventType, "event_type", "eventType");
+    appendEntityId(condition, entityId);
     if (startTs != null) {
       condition.append(" AND event_ts >= :startTs");
     }
@@ -925,6 +969,16 @@ public class AuditLogRepository {
       }
     }
     return condition.toString();
+  }
+
+  /**
+   * The id is a {@link UUID}, so the literal holds only hex digits and dashes. The row filter binds
+   * no parameter because the listing and its count take a fixed set of them.
+   */
+  private void appendEntityId(StringBuilder condition, UUID entityId) {
+    if (entityId != null) {
+      condition.append(" AND entity_id = '").append(entityId).append("'");
+    }
   }
 
   private void appendEq(StringBuilder condition, String value, String column, String param) {

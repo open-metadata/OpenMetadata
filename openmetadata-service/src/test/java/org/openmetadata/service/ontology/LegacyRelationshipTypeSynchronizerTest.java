@@ -101,6 +101,17 @@ class LegacyRelationshipTypeSynchronizerTest {
   }
 
   @Test
+  void upsertFindsADottedNameUnderItsQuotedFqn() {
+    UUID existingId = UUID.randomUUID();
+    when(repository.findByNameOrNull("\"part.of\"", Include.ALL))
+        .thenReturn(existing(existingId, "part.of", false));
+
+    synchronizer.synchronize(null, settings("part.of"), null, UPDATED_BY);
+
+    assertEquals(existingId, capturePersisted().getId());
+  }
+
+  @Test
   void upsertOfNewTypeDoesNotCopyIdentityFields() {
     when(repository.findByNameOrNull("governs", Include.ALL)).thenReturn(null);
     GlossaryTermRelationSettings updated = settings("governs");
